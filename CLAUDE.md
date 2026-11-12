@@ -1,0 +1,62 @@
+# STF V4 — guía para Claude
+
+Simulador de torneos estilo battle royale + modo Jugar en 3D, todo en el navegador (HTML + módulos ES,
+sin build ni backend, datos en `localStorage`). La app vive en `nuevo_simulador/`; el `README.md` tiene
+la estructura general. **El usuario escribe en español: responde en español.** Los nombres, iconos y
+textos del juego son propios (no copies los de ningún juego real).
+
+## Ejecutar y probar
+
+- Servidor estático: configuración **`stf-v4`** de `.claude/launch.json` (puerto 8082, raíz
+  `nuevo_simulador`). Arráncalo con la herramienta de preview, nunca con Bash.
+- Páginas: `http://localhost:8082/` (simulador / torneos) y `http://localhost:8082/jugar.html` (modo Jugar).
+- No hay tests: se verifica en el navegador. `node --check fichero.js` sirve para la sintaxis.
+- El panel de navegador del entorno va a 1-2 FPS (GPU); no es una regresión. Para probar física o
+  movimiento, ejecuta la lógica en bucle por JS (p. ej. `Human.frame` a 0,05 s) en vez de esperar frames.
+- Ganchos de depuración:
+  - `window.__play` en `jugar.html`: `{ match, human, view }`. Empezar partida:
+    `[...document.querySelectorAll('button')].find(b => b.textContent.includes('Empezar partida')).click()`
+    (espera a que el mapa esté generado). Para que no te maten mientras pruebas: `__play.human.takeDamage = () => {}`.
+  - `window.sim` en `index.html`: la `Simulation` del torneo en curso (`sim.human`, `sim.humanState`,
+    `sim.queue`, `sim.humanMatch()`). Botón de empezar torneo: `#btn-init-tournament`.
+- En este Windows los heredocs largos de Bash fallan a veces ("unexpected EOF"): para ediciones
+  grandes escribe un script Python en el scratchpad con Write y ejecútalo.
+
+## Unidades y convenciones
+
+- Mapa en unidades 0–100; **1 unidad = 8 m** (`S = 8`). `World` usa una rejilla de 400×400 celdas
+  (`CELL` = 0,25 unidades = 2 m).
+- Construcción: casilla `TILE` = 0,5 unidades (4 m), piso `LEVEL_H` = 4 m, rejilla de media pared
+  (`base` 0 o 2). Piezas `{ kind, gx, gy, lvl, dir, base, … }`; las del mapa están en
+  `World.mapMatch.builds` con `static: true` y huecos (`hole`) para puertas y ventanas.
+- Interiores de edificios: la IA no entra (celdas bloqueadas); el humano sí (`World.isIndoor`).
+- Jugador humano: `HUMAN_ID = 999999`; `Human.makeHuman(p)` convierte un `MatchPlayer` en controlado
+  por teclado. Los bots saltan del autobús en `jumpProgress` y vuelan a 5 unidades/s a su spot.
+- Puntuación de torneo: bajas al momento (`scoring.kill`), colocación al caer
+  (`scoring.placements[puesto]`).
+- Preferencias del jugador en `localStorage` con prefijo `stf_play_` (spot, controles, sensibilidad,
+  participar en torneo…).
+
+## Mapa del código por tema
+
+El trabajo está repartido en conversaciones por tema. Cada una debe quedarse en sus archivos;
+si necesitas tocar un archivo de otro tema, que sea un cambio mínimo y dilo en el resumen.
+
+| Tema | Archivos |
+|---|---|
+| Modo Jugar: jugabilidad | `js/play/Human.js`, `js/play/controls.js`, `js/play/spot.js`, `js/play/main.js`, `js/play/Sound.js`, entrada en `js/play/PlayView.js` |
+| HUD e interfaz del modo Jugar | HUD en `js/play/PlayView.js`, `css/play.css`, `jugar.html`, `js/play/names.js`, `img/items/` |
+| Construcción y edición | `js/Builds.js`, `js/Builds3D.js` |
+| IA de los bots | `js/ai/Brain.js`, `js/MatchPlayer.js` |
+| Mapa y gráficos 3D | `js/World.js`, `js/Towns3D.js`, `js/Viewer3D.js`, `js/Terrain3D.js`, `js/Vegetation3D.js`, `js/Atmosphere3D.js` |
+| Simulador de torneos | `js/Simulation.js`, `js/Match.js`, parte de torneo de `js/main.js`, `js/tournament-presets.js`, `index.html` |
+| Torneo + jugador humano | `js/play/tournament.js` (y sus enganches en `Simulation.js` / `main.js`) |
+| Carrera, jugadores y menús | `js/career.js`, `js/menu.js`, `js/localdb.js`, `js/Player.js`, `js/PlayerCard.js`, `js/Stats.js` |
+
+Archivos compartidos con cuidado: `js/play/PlayView.js` (entrada vs HUD), `js/main.js` (torneo vs
+menús), `js/Match.js` (IA vs torneo), `js/constants_utils.js` (datos comunes).
+
+## Git
+
+Repositorio en `main`. Trabaja en tu rama, commits pequeños con mensaje en español, y no hagas
+push ni merge a `main` sin que el usuario lo pida.
