@@ -5,7 +5,7 @@ import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ } from '../Terrain3D.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
-import { TILE, DIRS, bottomOf, segmentHit, mapHit } from '../Builds.js';
+import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, MAT_ICONS, itemIconHtml } from './names.js';
@@ -905,6 +905,7 @@ export class PlayView extends Viewer3D {
             this.dmgNums.push({ el, at: now, pos: new THREE.Vector3(h[0] - HALF + (Math.random() - 0.5) * 0.6, h[1], h[2] - HALF + (Math.random() - 0.5) * 0.6) });
         }
         this.updateNums(now);
+        this.updateHpTags(match, p, now);
         this.updatePickups(p, now);
         this.updateSteps(match, p, now);
         if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
@@ -1009,6 +1010,44 @@ export class PlayView extends Viewer3D {
             if (mine) Sound.step(0.12, 0);
             else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
         }
+    }
+
+    // Vida de lo dañado que tienes cerca (construcciones, edificios, árboles, rocas...): "150/200"
+    updateHpTags(match, p, now) {
+        const pool = this._hpTags || (this._hpTags = []);
+        if (now - (this._hpTagAt || 0) > 150) {
+            this._hpTagAt = now;
+            const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+            this._hpList = p.alive && !p.inBus && !p.isFlying ? damagedNear(match, p.x, p.y, z) : [];
+        }
+        const list = this._hpList || [];
+        const W = this.renderer.domElement.clientWidth, H = this.renderer.domElement.clientHeight;
+        const v = new THREE.Vector3();
+        while (pool.length < list.length) {
+            const el = document.createElement('div');
+            el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;font:700 13px/1.1 system-ui,sans-serif;color:#fff;'
+                + 'background:rgba(15,23,42,.72);border-radius:4px;padding:2px 6px 3px;white-space:nowrap;text-shadow:0 1px 2px #000;';
+            el.innerHTML = '<span></span><div style="height:3px;margin-top:2px;background:rgba(255,255,255,.25);border-radius:2px"><div style="height:100%;border-radius:2px"></div></div>';
+            this.el.nums.appendChild(el);
+            pool.push(el);
+        }
+        pool.forEach((el, i) => {
+            const t = list[i];
+            if (!t) { el.style.display = 'none'; return; }
+            v.set(t.x * S - HALF, t.z, t.y * S - HALF).project(this.camera);
+            if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) { el.style.display = 'none'; return; }
+            el.style.display = '';
+            el.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(0)}px, ${((1 - v.y) / 2 * H).toFixed(0)}px) translate(-50%, -50%)`;
+            const hp = Math.ceil(t.hp), f = Math.max(0, Math.min(1, t.hp / t.max));
+            const txt = `${hp}/${Math.round(t.max)}`;
+            if (el._txt !== txt) {
+                el._txt = txt;
+                el.firstChild.textContent = txt;
+                const bar = el.lastChild.firstChild;
+                bar.style.width = (f * 100).toFixed(0) + '%';
+                bar.style.background = f > 0.5 ? '#4ade80' : f > 0.25 ? '#facc15' : '#f87171';
+            }
+        });
     }
 
     // Números de daño: flotan sobre el rival, suben y se desvanecen

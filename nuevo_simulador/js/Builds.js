@@ -659,6 +659,38 @@ export function wallBetween(match, x, y, z, tx, ty) {
     return false;
 }
 
+// Lo dañado (con menos vida que la máxima) cerca de (x, y) con los pies a z: construcciones de la
+// partida, piezas de los edificios y objetos del mapa (World.objects). Para enseñar su vida al
+// acercarse. Devuelve hasta max { x, y (mapa), z (m), hp, max, d } del más cercano al más lejano.
+export function damagedNear(match, x, y, z, r = 0.75, max = 4) {
+    const out = [];
+    const push = (cx, cy, cz, hp, mx) => {
+        if (!(hp > 0) || !(mx > 0) || hp >= mx - 0.5) return;
+        const d = Math.hypot(cx - x, cy - y);
+        if (d <= r && Math.abs(cz - z - 1) < 6) out.push({ x: cx, y: cy, z: cz, hp, max: mx, d });
+    };
+    const R = Math.ceil(r / TILE) + 1, gx = tileOf(x), gy = tileOf(y);
+    for (const m of [match, World.mapMatch]) {
+        if (!m || !m.builds || !m.builds.length) continue;
+        const I = ix(m), seen = new Set();
+        for (let dx = -R; dx <= R; dx++) for (let dy = -R; dy <= R; dy++) {
+            for (const q of piecesIn(I, gx + dx, gy + dy)) {
+                if (seen.has(q)) continue;
+                seen.add(q);
+                const c = pieceCenter(q);
+                push(c.x, c.y, c.z, q.hp, q.max);
+            }
+        }
+    }
+    if (World.objects) for (const ob of World.objects) {
+        if (!ob.alive || !(ob.hp < ob.maxHp - 0.5)) continue;
+        if (Math.abs(ob.x - x) > r + 0.3 || Math.abs(ob.y - y) > r + 0.3) continue;
+        push(ob.x, ob.y, ob.g + Math.min(2.2, (ob.top - ob.g) * 0.6), ob.hp, ob.maxHp);
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, max);
+}
+
 // Editar: abre un hueco (puerta) en una pieza propia durante un momento
 export function edit(q, now, ms = 1100, delay = 0) {
     if (q.openUntil && now < q.openUntil) return; // ya está editada
