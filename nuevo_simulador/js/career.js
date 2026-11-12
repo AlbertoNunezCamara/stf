@@ -1653,17 +1653,41 @@ class Career {
 
     // --- Serialization ---
 
-    serialize() {
+    // slim: versión reducida para cuando el almacenamiento está lleno (quita lo más prescindible)
+    serialize({ slim = false } = {}) {
+        const eventIndex = {};
+        const players = this.players.map(p => {
+            const { eventResults, ...rest } = p;
+            return {
+                ...rest,
+                eventResults: (eventResults || []).map(r => {
+                    eventIndex[r.eventId] = [r.eventName, r.date, r.dateString];
+                    return [r.eventId, r.season, r.rank, r.totalPlayers, r.points, r.kills, r.prEarned];
+                })
+            };
+        });
+        // Mapas del tablón: solo los más recientes conservan la lista de participantes
+        let keepMaps = slim ? 0 : 12;
+        let bulletin = (this.bulletin || []).map(e => {
+            if (e.type !== 'spotMap') return e;
+            if (keepMaps-- > 0) return e;
+            return { ...e, participants: [], archived: true };
+        });
+        if (slim) bulletin = bulletin.slice(0, 40);
         return {
             absoluteSeason: this.absoluteSeason,
             currentDate: this.currentDate,
             currentDay: this.currentDay,
             state: this.state,
-            players: this.players,
-            calendar: this.calendar,
-            eventHistory: this.eventHistory,
-            seasonHistory: this.seasonHistory,
-            bulletin: this.bulletin,
+            players,
+            eventIndex,
+            calendar: this.calendar.map(packEventLike),
+            eventHistory: this.eventHistory.map(packEventLike),
+            seasonHistory: this.seasonHistory.map(s => ({
+                ...s,
+                events: Array.isArray(s.events) ? s.events.map(ev => slim ? { ...packEventLike(ev), results: (packResults(ev.results) || []).slice(0, 20) } : packEventLike(ev)) : s.events
+            })),
+            bulletin,
             spotDay: this.spotDay || 0,
             spotMeta: this.spotMeta || {}
         };
@@ -1674,13 +1698,31 @@ class Career {
         c.absoluteSeason = data.absoluteSeason;
         c.currentDate = data.currentDate || getSeasonStartDate(data.absoluteSeason);
         c.currentDay = data.currentDay || 1;
-        c.players = data.players.map(p => { const cp = Object.assign(new CareerPlayer(p), p); syncCareerStats(cp); return cp; });
+        const eventIndex = data.eventIndex || {};
+        c.players = data.players.map(p => {
+            const cp = Object.assign(new CareerPlayer(p), p);
+            // Resultados compactados ([eventId, season, rank, totalPlayers, points, kills, prEarned]) → objetos
+            if (Array.isArray(cp.eventResults) && cp.eventResults.length && Array.isArray(cp.eventResults[0])) {
+                cp.eventResults = cp.eventResults.map(a => {
+                    const ix = eventIndex[a[0]] || [];
+                    return { eventId: a[0], eventName: ix[0] || '', date: ix[1], dateString: ix[2] || '', season: a[1], rank: a[2], totalPlayers: a[3], points: a[4], kills: a[5], prEarned: a[6] };
+                });
+            }
+            syncCareerStats(cp);
+            return cp;
+        });
+        const nameOf = (id) => c.players.find(p => p.id === id)?.nombre || '';
         c.calendar = data.calendar.map(e => {
             const evt = new CalendarEvent(e.date || { year: 2026, month: 1, day: e.day || 1 }, e.presetId, e.name, e.prMultiplier);
-            return Object.assign(evt, e);
+            Object.assign(evt, e);
+            evt.results = unpackResults(evt.results, nameOf);
+            return evt;
         });
-        c.eventHistory = data.eventHistory || [];
-        c.seasonHistory = data.seasonHistory || [];
+        c.eventHistory = (data.eventHistory || []).map(ev => ({ ...ev, results: unpackResults(ev.results, nameOf) }));
+        c.seasonHistory = (data.seasonHistory || []).map(s => ({
+            ...s,
+            events: Array.isArray(s.events) ? s.events.map(ev => ({ ...ev, results: unpackResults(ev.results, nameOf) })) : s.events
+        }));
         c.bulletin = data.bulletin || [];
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
@@ -1694,18 +1736,78 @@ class Career {
     }
 }
 
+// --- Compactación del guardado ---
+// El guardado de la carrera crecía ~650 KB por temporada (cada resultado repetía nombre del evento, fecha,
+// nombre del jugador...) y al llegar al límite de localStorage (~5 MB) el guardado fallaba EN SILENCIO: al
+// volver, la carrera aparecía en el último punto que sí se pudo guardar. Ahora los resultados se guardan en
+// arrays cortos y el nombre/fecha de cada evento una sola vez (eventIndex). Los guardados antiguos
+// (objetos completos) se siguen leyendo.
+
+function packResults(results) {
+    if (!Array.isArray(results)) return results;
+    return results.map(r => [r.id, r.rank, r.points, r.kills, r.gamesPlayed ?? null]);
+}
+
+function unpackResults(arr, nameOf) {
+    if (!Array.isArray(arr) || !arr.length || !Array.isArray(arr[0])) return arr;
+    return arr.map(a => {
+        const r = { id: a[0], nombre: nameOf(a[0]), rank: a[1], points: a[2], kills: a[3] };
+        if (a[4] != null) r.gamesPlayed = a[4];
+        return r;
+    });
+}
+
+function packEventLike(e) {
+    return (e && Array.isArray(e.results)) ? { ...e, results: packResults(e.results) } : e;
+}
+
 // --- LOCAL STORAGE PERSISTENCE (auto-continue) ---
 
 const CAREER_STORAGE_KEY = 'stf_last_career';
 
-function saveCareerCheckpoint(career) {
+let _careerSaveWarned = false;
+
+function _toastCareer(msg) {
     try {
-        localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify({
-            savedAt: Date.now(),
-            data: career.serialize()
-        }));
+        let t = document.getElementById('career-save-toast');
+        if (!t) {
+            t = document.createElement('div');
+            t.id = 'career-save-toast';
+            t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:10px 16px;border-radius:10px;font:600 0.85rem Inter,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);max-width:90vw;';
+            document.body.appendChild(t);
+        }
+        t.textContent = msg;
+        t.style.display = 'block';
+        clearTimeout(t._h);
+        t._h = setTimeout(() => { t.style.display = 'none'; }, 9000);
+    } catch (e) { /* sin DOM */ }
+}
+
+// Guarda la carrera. Antes un fallo (almacenamiento lleno) se tragaba en silencio y la carrera volvía
+// a un punto antiguo; ahora se reintenta con una versión reducida y, si tampoco cabe, se avisa en pantalla.
+function saveCareerCheckpoint(career) {
+    const write = (data) => localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), data }));
+    try {
+        write(career.serialize());
+        _careerSaveWarned = false;
+        return true;
     } catch (e) {
         console.warn('No se pudo guardar la carrera en localStorage:', e.message);
+    }
+    try {
+        write(career.serialize({ slim: true }));
+        if (!_careerSaveWarned) {
+            _careerSaveWarned = true;
+            _toastCareer('Almacenamiento casi lleno: la carrera se guarda en versión reducida (tablón e historial recortados).');
+        }
+        return true;
+    } catch (e) {
+        if (!_careerSaveWarned) {
+            _careerSaveWarned = true;
+            _toastCareer('⚠ No se pudo guardar la carrera (almacenamiento lleno). Libera espacio borrando torneos/datos guardados.');
+        }
+        console.warn('No se pudo guardar la carrera ni en versión reducida:', e.message);
+        return false;
     }
 }
 
@@ -2617,7 +2719,7 @@ function _openBulletinModal(career, filter = 'all') {
                     <div class="career-bulletin-title">Mapa de spots · ${escapeHtmlCareer(e.eventName || '')}</div>
                     <div class="career-bulletin-sub">${when} · ${n} participantes · ${shared} spot${shared === 1 ? '' : 's'} compartido${shared === 1 ? '' : 's'}</div>
                 </div>
-                <button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>
+                ${n ? `<button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>` : '<span class="career-bulletin-sub">mapa archivado</span>'}
             </div>`;
         }
         const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
