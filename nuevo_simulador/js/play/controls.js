@@ -29,7 +29,8 @@ export const ACTIONS = [
     { id: 'cone', label: 'Tejado', group: 'Construcción', def: 'KeyV' },
     { id: 'material', label: 'Cambiar material', group: 'Construcción', def: 'KeyG' },
     { id: 'edit', label: 'Abrir / cerrar pieza (puerta)', group: 'Construcción', def: 'KeyT' },
-    { id: 'mute', label: 'Silenciar sonido', group: 'Otros', def: 'KeyM' },
+    { id: 'map', label: 'Mapa grande (poner marcador)', group: 'Otros', def: 'KeyM' },
+    { id: 'mute', label: 'Silenciar sonido', group: 'Otros', def: 'KeyN' },
 ];
 const BY_ID = Object.fromEntries(ACTIONS.map(a => [a.id, a]));
 // Escape suelta el ratón (lo hace el navegador) y no se puede asignar
