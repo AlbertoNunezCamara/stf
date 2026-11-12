@@ -241,12 +241,8 @@ export function surfaceAt(match, x, y, zRef) {
         if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
         const b = bottomOf(q);
         let z;
-        if (q.kind === 'floor') { if (q.edit && isCut(q, cellAt(q, x, y, b))) continue; z = b + 0.2; }
-        else if (q.kind === 'cone') z = b + 0.6;
-        else {
-            const s = q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u;
-            z = b + s * LEVEL_H;
-        }
+        if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; z = b + 0.2; }
+        else { const h = surfaceHeight(q, u, v); if (h === null) continue; z = b + h; }
         if (z <= zRef + 1.3 && z > best) best = z;
     }
     return best;
@@ -267,11 +263,20 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
 }
 
 // ---------- Edición: plantilla de casillas ----------
-// Pared: 3×3 casillas (columna a lo largo de la pared, en el sentido de +x o +y; fila desde
-// abajo). Suelo y rampa: 2×2 (columna = x, fila = y). q.edit = máscara de casillas quitadas
-// (bit fila·n + columna). En la rampa no se quita nada: marcar las 2 casillas de un lado la gira
-// para que suba hacia ese lado.
-export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : (q.kind === 'floor' || q.kind === 'ramp') ? 2 : 0;
+// Casillas: pared 3×3 (columna a lo largo de la pared, en el sentido de +x o +y; fila desde
+// abajo); suelo, rampa y cono 2×2 (columna = x, fila = y). Bit de la casilla = fila·n + columna.
+//  · Pared y suelo: q.edit = casillas quitadas. Algunas combinaciones dan formas propias:
+//    pared → triángulo (quitar una esquina en escalera), arco (centro + fila de abajo) y medio
+//    arco; suelo → puente (quedan dos casillas en diagonal) y esquina redondeada (queda una).
+//    En la pared no puede quedar ningún trozo en el aire.
+//  · Cono: q.edit = esquinas levantadas (1 → cuarto de pirámide, 2 de un lado → rampa,
+//    2 en diagonal → media pirámide invertida, 3 → cuarto de pirámide invertida).
+//  · Rampa: se edita arrastrando por las casillas en el sentido en que sube. q.rp = por casilla
+//    null (quitada) o [dir, h0, h1] (dir = hacia dónde sube, -1 plano; alturas en pisos).
+//    2 casillas seguidas → media rampa; 3 → rampa en L; 4 en recorrido → rampa en U; las 4 de
+//    otra forma (en dos trazos o con un salto en diagonal) → rampa entera hacia donde se arrastra.
+export const CONE_H = 1.6;
+export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : 2;
 export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
 const clampI = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
 
@@ -287,34 +292,167 @@ export function cellAt(q, x, y, z) {
     return clampI((y / TILE - q.gy) * 2, 2) * 2 + clampI((x / TILE - q.gx) * 2, 2);
 }
 
-// Rampa: lado marcado → dirección (norte = casillas 0 y 1, este = 1 y 3, sur = 2 y 3, oeste = 0 y 2)
-const RAMP_SIDES = { 3: 0, 10: 1, 12: 2, 5: 3 };
+// Formas especiales: polígonos en (u, v) de 0 a 1 (pared: u a lo largo, v altura; suelo: u = x, v = y)
+function arc(cx, cy, rx, ry, a0, a1, n = 10) {
+    const out = [];
+    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
+    return out;
+}
+const mirrorU = (poly) => poly.map(([u, v]) => [1 - u, v]).reverse();
+const LEG = 0.13, SPRING = 0.3, ARCH_TOP = 2 / 3;
+const HALF_ARCH = [[0, 0], [LEG, 0], [LEG, SPRING], ...arc(LEG + 0.4, SPRING, 0.4, ARCH_TOP - SPRING, Math.PI, Math.PI / 2), [1, ARCH_TOP], [1, 1], [0, 1]];
+const WALL_SHAPES = {
+    416: [[0, 0], [1, 0], [0, 1]],      // triángulos: quitada la esquina de arriba a la derecha…
+    200: [[0, 0], [1, 0], [1, 1]],      // …de arriba a la izquierda
+    38: [[0, 0], [1, 1], [0, 1]],       // …de abajo a la derecha
+    11: [[1, 0], [1, 1], [0, 1]],       // …de abajo a la izquierda
+    23: [[0, 0], [LEG, 0], [LEG, SPRING], ...arc(0.5, SPRING, 0.5 - LEG, ARCH_TOP - SPRING, Math.PI, 0), [1 - LEG, 0], [1, 0], [1, 1], [0, 1]], // arco
+    54: HALF_ARCH,                      // medio arco con la pata a la izquierda
+    27: mirrorU(HALF_ARCH),             // … y a la derecha
+};
+const quarter = (c, r) => [[c, r], ...arc(c, r, c ? -0.5 : 0.5, r ? -0.5 : 0.5, 0, Math.PI / 2)];
+const FLOOR_SHAPES = {
+    6: [[0, 0], [0.4, 0], [1, 0.6], [1, 1], [0.6, 1], [0, 0.4]],   // puente (quedan 0 y 3)
+    9: [[1, 0], [1, 0.4], [0.4, 1], [0, 1], [0, 0.6], [0.6, 0]],   // puente (quedan 1 y 2)
+    14: quarter(0, 0), 13: quarter(1, 0), 11: quarter(0, 1), 7: quarter(1, 1), // esquinas
+};
+export const wallShape = (mask) => WALL_SHAPES[mask] || null;
+export const floorShape = (mask) => FLOOR_SHAPES[mask] || null;
 
-// Aplica la edición sel (máscara) a la pieza. Devuelve '' si vale o el motivo si no.
-export function applyEdit(match, q, sel) {
-    const n = editGrid(q);
-    if (!n) return 'Esta pieza no se puede editar';
-    sel = sel || 0;
-    if (q.kind === 'ramp') {
-        if (!sel) return '';
-        if (RAMP_SIDES[sel] === undefined) return 'Marca las 2 casillas del lado hacia el que sube';
-        q.dir = RAMP_SIDES[sel];
-    } else {
-        if (sel === (1 << (n * n)) - 1) return 'No puedes quitar todas las casillas';
-        if (sel) q.edit = sel; else delete q.edit;
+function inPoly(poly, x, y) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, yi] = poly[i], [xj, yj] = poly[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
     }
+    return inside;
+}
+// ¿Hay pared / suelo en (u, v)?
+function solidAt(q, u, v) {
+    if (!q.edit) return true;
+    const n = q.kind === 'wall' ? 3 : 2;
+    const poly = q.kind === 'wall' ? WALL_SHAPES[q.edit] : FLOOR_SHAPES[q.edit];
+    if (poly) return inPoly(poly, u, v);
+    return !isCut(q, clampI(v * n, n) * n + clampI(u * n, n));
+}
+// Pared: todo lo que queda tiene que estar unido a la fila de abajo (salvo las formas especiales)
+function wallValid(mask) {
+    if (WALL_SHAPES[mask]) return true;
+    const kept = ~mask & 511;
+    if (!kept) return false;
+    const seen = new Set(), st = [];
+    for (let c = 0; c < 3; c++) if ((kept >> c) & 1) { seen.add(c); st.push(c); }
+    while (st.length) {
+        const i = st.pop(), r = Math.floor(i / 3), c = i % 3;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const rr = r + dr, cc = c + dc, j = rr * 3 + cc;
+            if (rr < 0 || rr > 2 || cc < 0 || cc > 2 || !((kept >> j) & 1) || seen.has(j)) continue;
+            seen.add(j); st.push(j);
+        }
+    }
+    for (let i = 0; i < 9; i++) if (((kept >> i) & 1) && !seen.has(i)) return false;
+    return true;
+}
+
+// Altura (m sobre su base) de la superficie de una rampa o cono en (u, v) de su casilla; null si ahí no hay
+export function surfaceHeight(q, u, v) {
+    u = Math.max(0, Math.min(1, u)); v = Math.max(0, Math.min(1, v));
+    if (q.kind === 'cone') {
+        const m = q.edit || 0;
+        if (!m) return CONE_H * Math.max(0, 1 - 2 * Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)));
+        const h = (i) => ((m >> i) & 1) ? CONE_H : 0;
+        const A = h(0), B = h(1), C = h(2), D = h(3);
+        // Dos triángulos; se parte por la diagonal cuyas esquinas están a la misma altura
+        if (B === C) return u + v <= 1 ? A + (B - A) * u + (C - A) * v : D + (C - D) * (1 - u) + (B - D) * (1 - v);
+        return u >= v ? A + (B - A) * u + (D - B) * v : A + (D - C) * u + (C - A) * v;
+    }
+    if (!q.rp) return (q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u) * LEVEL_H;
+    const c = Math.min(1, Math.floor(u * 2)), r = Math.min(1, Math.floor(v * 2));
+    const e = q.rp[r * 2 + c];
+    return e ? rampCellH(e, u * 2 - c, v * 2 - r) * LEVEL_H : null;
+}
+// Altura (en pisos) de un trozo de rampa editada en (cu, cv) de su casilla
+export function rampCellH([d, h0, h1], cu, cv) {
+    if (d < 0) return h0;
+    return h0 + (h1 - h0) * (d === 0 ? 1 - cv : d === 1 ? cu : d === 2 ? cv : 1 - cu);
+}
+
+// Dirección del paso de la casilla a a la b (vecinas) o -1
+function stepDir(a, b) {
+    const dc = (b % 2) - (a % 2), dr = (b >> 1) - (a >> 1);
+    if (Math.abs(dc) + Math.abs(dr) !== 1) return -1;
+    return dc === 1 ? 1 : dc === -1 ? 3 : dr === 1 ? 2 : 0;
+}
+const dirOfVec = (dc, dr) => Math.abs(dc) > Math.abs(dr) ? (dc > 0 ? 1 : 3) : (dr > 0 ? 2 : 0);
+
+function rampEdit(q, strokes) {
+    const all = strokes.flat();
+    if (!all.length) return '';
+    const isPath = all.length >= 2 && (strokes.length === 1 || all.length === 2) && all.every((c, i) => i === 0 || stepDir(all[i - 1], c) >= 0);
+    if (isPath) {
+        // Las casillas rectas suben; las de las esquinas del recorrido son rellanos planos
+        const io = all.map((c, i) => [i ? stepDir(all[i - 1], c) : -1, i < all.length - 1 ? stepDir(c, all[i + 1]) : -1]);
+        const straight = io.map(([a, b]) => a < 0 || b < 0 || a === b);
+        const m = straight.filter(Boolean).length;
+        const rp = [null, null, null, null];
+        let h = 0;
+        all.forEach((c, i) => {
+            if (straight[i]) { rp[c] = [io[i][1] >= 0 ? io[i][1] : io[i][0], h, h + 1 / m]; h += 1 / m; }
+            else rp[c] = [-1, h, h];
+        });
+        const a = all[0], b = all[all.length - 1];
+        const dc = (b % 2) - (a % 2), dr = (b >> 1) - (a >> 1);
+        q.dir = Math.abs(dc) === Math.abs(dr) ? io[all.length - 1][0] : dirOfVec(dc, dr);
+        q.rp = rp;
+    } else if (all.length === 4) {
+        // Rampa entera: hacia donde se arrastra (suma de cada trazo; si empata, de las 2 primeras a las 2 últimas)
+        let dc = 0, dr = 0;
+        for (const s of strokes) { const a = s[0], b = s[s.length - 1]; dc += (b % 2) - (a % 2); dr += (b >> 1) - (a >> 1); }
+        if (Math.abs(dc) === Math.abs(dr)) {
+            dc = (all[2] % 2 + all[3] % 2) - (all[0] % 2 + all[1] % 2);
+            dr = ((all[2] >> 1) + (all[3] >> 1)) - ((all[0] >> 1) + (all[1] >> 1));
+        }
+        if (Math.abs(dc) === Math.abs(dr)) return 'Arrastra en el sentido en que quieres que suba';
+        q.dir = dirOfVec(dc, dr);
+        delete q.rp;
+    } else return 'Arrastra por las casillas en el sentido en que quieres que suba';
     q.editAt = Date.now();
     return '';
 }
 
-// ¿Dónde corta el segmento A→B (con alturas az, bz en metros) a la pieza q? (t en 0..1 o null)
-// Las casillas quitadas en la edición dejan pasar (salvo raw: la pieza entera, para editarla).
-function hitPiece(q, ax, ay, az, bx, by, bz, raw = false) {
-    const t = hitShape(q, ax, ay, az, bx, by, bz);
-    if (t === null || raw || !q.edit) return t;
-    return isCut(q, cellAt(q, ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)) ? null : t;
+// Aplica la edición: sel = máscara marcada (pared, suelo, cono); strokes = trazos de casillas
+// en orden (rampa). Devuelve '' si vale o el motivo si no.
+export function applyEdit(match, q, sel, strokes) {
+    const n = editGrid(q);
+    if (!n) return 'Esta pieza no se puede editar';
+    if (q.kind === 'ramp') return rampEdit(q, strokes || []);
+    sel = sel || 0;
+    if (sel === (1 << (n * n)) - 1) return q.kind === 'cone' ? 'No puedes levantar todas las esquinas' : 'No puedes quitar todas las casillas';
+    if (q.kind === 'wall' && !wallValid(sel)) return 'Así quedaría un trozo en el aire';
+    if (sel) q.edit = sel; else delete q.edit;
+    q.editAt = Date.now();
+    return '';
 }
-function hitShape(q, ax, ay, az, bx, by, bz) {
+// Deshacer la edición: la pieza vuelve a estar entera
+export function resetEdit(q) {
+    delete q.edit; delete q.rp;
+    q.editAt = Date.now();
+}
+
+// ¿Dónde corta el segmento A→B (con alturas az, bz en metros) a la pieza q? (t en 0..1 o null)
+// Lo quitado en la edición deja pasar (salvo raw: la pieza entera, para apuntar al editarla).
+function hitPiece(q, ax, ay, az, bx, by, bz, raw = false) {
+    const t = hitShape(q, ax, ay, az, bx, by, bz, raw);
+    if (t === null || raw || !q.edit || (q.kind !== 'wall' && q.kind !== 'floor')) return t;
+    const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    if (q.kind === 'wall') {
+        const horiz = q.ax === 'h';
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE;
+        return solidAt(q, along / TILE, (az + (bz - az) * t - bottomOf(q)) / LEVEL_H) ? t : null;
+    }
+    return solidAt(q, x / TILE - q.gx, y / TILE - q.gy) ? t : null;
+}
+function hitShape(q, ax, ay, az, bx, by, bz, raw) {
     const b = bottomOf(q);
     const zAt = (t) => az + (bz - az) * t;
     if (q.kind === 'wall') {
@@ -342,27 +480,29 @@ function hitShape(q, ax, ay, az, bx, by, bz) {
         const t = (Z - az) / (bz - az);
         return t >= t0 && t <= t1 ? t : null;
     }
-    if (q.kind === 'cone') {
-        // caja baja que ocupa la casilla entre b y b+1.6
+    if (raw) {
+        // Para editar: la caja que ocupa la rampa o el cono
+        const top = b + (q.kind === 'ramp' ? LEVEL_H : CONE_H) + 0.2;
         let lo = t0, hi = t1;
-        if (Math.abs(bz - az) < 1e-9) { if (az < b || az > b + 1.6) return null; }
+        if (Math.abs(bz - az) < 1e-9) { if (az < b - 0.2 || az > top) return null; }
         else {
-            let ta = (b - az) / (bz - az), tb = (b + 1.6 - az) / (bz - az);
+            let ta = (b - 0.2 - az) / (bz - az), tb = (top - az) / (bz - az);
             if (ta > tb) [ta, tb] = [tb, ta];
             lo = Math.max(lo, ta); hi = Math.min(hi, tb);
         }
         return lo <= hi ? lo : null;
     }
-    // Rampa: plano inclinado; corta si el segmento pasa de un lado al otro dentro de la casilla
-    const surf = (t) => {
-        const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-        const u = x / TILE - q.gx, v = y / TILE - q.gy;
-        const s = q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u;
-        return b + Math.max(0, Math.min(1, s)) * LEVEL_H;
-    };
-    const f0 = zAt(t0) - surf(t0), f1 = zAt(t1) - surf(t1);
-    if (f0 * f1 > 0) return null;
-    return f0 === f1 ? t0 : t0 + (t1 - t0) * (f0 / (f0 - f1));
+    // Rampa y cono: superficie por tramos planos; se busca dónde la cruza el segmento
+    const N = 8;
+    let prev = null, tp = t0;
+    for (let i = 0; i <= N; i++) {
+        const t = t0 + (t1 - t0) * i / N;
+        const h = surfaceHeight(q, (ax + (bx - ax) * t) / TILE - q.gx, (ay + (by - ay) * t) / TILE - q.gy);
+        const f = h === null ? null : zAt(t) - (b + h);
+        if (f !== null && prev !== null && (f === 0 || (f > 0) !== (prev > 0))) return prev === f ? tp : tp + (t - tp) * (prev / (prev - f));
+        prev = f; tp = t;
+    }
+    return null;
 }
 
 // Primera pieza que corta el segmento (opcional: skip(q) para ignorar algunas)

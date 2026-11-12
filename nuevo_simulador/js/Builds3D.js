@@ -2,7 +2,8 @@
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
 // chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
 import * as THREE from 'three';
-import { TILE, LEVEL_H, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid } from './Builds.js';
+import { TILE, LEVEL_H, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
+    wallShape, floorShape, surfaceHeight, rampCellH, CONE_H } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
 const MAX = 500;
@@ -107,7 +108,8 @@ export function makeGeometries() {
 
 // ---------- Piezas editadas ----------
 // Máscara de casillas quitadas en el sistema local de la malla. La pared vertical (eje y) gira
-// 90°: su +X local mira a -y, así que las columnas van al revés.
+// 90°: su +X local mira a -y, así que las columnas van al revés. Suelos, conos y rampas editadas
+// se dibujan sin girar (X local = +x, Z local = +y).
 function localMask(b) {
     const m = b.edit || 0;
     if (!m || b.kind !== 'wall' || b.ax !== 'v') return m;
@@ -116,13 +118,76 @@ function localMask(b) {
     return out;
 }
 
-// Pared o suelo editado: una caja por casilla que queda, con las UV de la pieza entera (la
-// textura no se repite en cada casilla). Se crean al vuelo y se guardan.
-const patternGeos = new Map();
-function patternGeometry(kind, mask) {
-    const key = kind + '#' + mask;
-    let g = patternGeos.get(key);
-    if (g) return g;
+// Nombre de la geometría de una pieza (las editadas llevan su forma en el nombre)
+function geoKey(b, open) {
+    if (b.kind === 'wall') return open ? 'wallOpen' : b.edit ? 'wall#' + localMask(b) : 'wall';
+    if (b.kind === 'ramp') return b.rp ? 'ramp@' + b.rp.map(e => e ? e.map(v => +(+v).toFixed(3)).join(',') : 'x').join(';') : 'ramp';
+    return b.edit ? b.kind + '#' + b.edit : b.kind;
+}
+
+// UV de la pieza entera según hacia dónde mira cada cara (la textura no se repite por trozo)
+function fixUV(g, wall) {
+    const pos = g.attributes.position, nor = g.attributes.normal;
+    let uv = g.attributes.uv;
+    if (!uv) { uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2); g.setAttribute('uv', uv); }
+    for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
+        if (wall && Math.abs(nz) > 0.5) uv.setXY(i, nz > 0 ? x / W + 0.5 : 0.5 - x / W, y / LEVEL_H);
+        else if (Math.abs(ny) > 0.5) uv.setXY(i, x / W + 0.5, 0.5 - z / W);
+        else if (Math.abs(nz) > 0.5) uv.setXY(i, x / W + 0.5, y / LEVEL_H);
+        else uv.setXY(i, nx > 0 ? 0.5 - z / W : z / W + 0.5, y / LEVEL_H);
+    }
+    uv.needsUpdate = true;
+    g.computeBoundingSphere();
+    return g;
+}
+
+// Forma especial (triángulo, arco, puente, esquina): el polígono extruido
+function extrudePoly(poly, wall) {
+    const shape = new THREE.Shape(poly.map(([u, v]) => new THREE.Vector2((u - 0.5) * W, wall ? v * LEVEL_H : (v - 0.5) * W)));
+    const g = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: false, curveSegments: 1 });
+    g.clearGroups();
+    if (wall) g.translate(0, 0, -0.15);
+    else { g.rotateX(Math.PI / 2); g.translate(0, 0.3, 0); }
+    return fixUV(g, wall);
+}
+
+// Lámina con grosor a partir de triángulos de su cara de arriba (conos y rampas editados)
+function surfaceGeometry(tris) {
+    const T = 0.25, out = [];
+    const push = (...ps) => { for (const p of ps) out.push(p[0], p[1], p[2]); };
+    for (let [a, b, c] of tris) {
+        const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        if (ny < 0) [b, c] = [c, b];                       // cara de arriba mirando hacia arriba
+        const d = (p) => [p[0], p[1] - T, p[2]];
+        push(a, b, c, d(a), d(c), d(b));
+        for (const [p, q] of [[a, b], [b, c], [c, a]]) push(p, q, d(q), p, d(q), d(p), p, d(q), q, p, d(p), d(q)); // bordes (por las dos caras)
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+    g.computeVertexNormals();
+    return fixUV(g, false);
+}
+const P = (u, v, h) => [(u - 0.5) * W, h, (v - 0.5) * W];
+function coneTris(mask) {
+    const h = (i) => ((mask >> i) & 1) ? CONE_H : 0;
+    const A = P(0, 0, h(0)), B = P(1, 0, h(1)), C = P(0, 1, h(2)), D = P(1, 1, h(3));
+    return h(1) === h(2) ? [[A, B, C], [D, C, B]] : [[A, B, D], [A, D, C]];
+}
+function rampTris(rp) {
+    const tris = [];
+    rp.forEach((e, i) => {
+        if (!e) return;
+        const c = i % 2, r = i >> 1;
+        const at = (cu, cv) => P((c + cu) / 2, (r + cv) / 2, rampCellH(e, cu, cv) * LEVEL_H);
+        tris.push([at(0, 0), at(1, 0), at(1, 1)], [at(0, 0), at(1, 1), at(0, 1)]);
+    });
+    return tris;
+}
+
+// Pared o suelo con casillas quitadas: una caja por casilla que queda
+function cellBoxes(kind, mask) {
     const boxes = [];
     if (kind === 'wall') {
         const cw = W / 3, ch = LEVEL_H / 3;
@@ -135,22 +200,29 @@ function patternGeometry(kind, mask) {
             if (!((mask >> (r * 2 + c)) & 1)) boxes.push([cw, 0.3, cw, -W / 2 + cw * (c + 0.5), 0.15, -W / 2 + cw * (r + 0.5)]);
         }
     }
-    g = mergeBoxes(boxes);
-    const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-        const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
-        if (Math.abs(nz) > 0.5) uv.setXY(i, nz > 0 ? x / W + 0.5 : 0.5 - x / W, kind === 'wall' ? y / LEVEL_H : z / W + 0.5);
-        else if (Math.abs(ny) > 0.5) uv.setXY(i, x / W + 0.5, 0.5 - z / W);
-        else uv.setXY(i, nx > 0 ? 0.5 - z / W : z / W + 0.5, kind === 'wall' ? y / LEVEL_H : 0.5);
+    return fixUV(mergeBoxes(boxes), kind === 'wall');
+}
+
+const patternGeos = new Map();
+function patternGeometry(key) {
+    let g = patternGeos.get(key);
+    if (g) return g;
+    if (key.startsWith('ramp@')) {
+        const rp = key.slice(5).split(';').map(s => s === 'x' ? null : s.split(',').map(Number));
+        g = surfaceGeometry(rampTris(rp));
+    } else {
+        const [kind, m] = key.split('#'), mask = +m;
+        if (kind === 'cone') g = surfaceGeometry(coneTris(mask));
+        else {
+            const poly = kind === 'wall' ? wallShape(mask) : floorShape(mask);
+            g = poly ? extrudePoly(poly, kind === 'wall') : cellBoxes(kind, mask);
+        }
     }
-    uv.needsUpdate = true;
-    g.computeBoundingSphere();
     patternGeos.set(key, g);
     return g;
 }
 
-const PAT_MAX = 96;                 // instancias por patrón editado y material
+const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_TILT = -Math.atan2(LEVEL_H, W);
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -165,18 +237,18 @@ export class BuildsView {
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
         for (const kind of KINDS) { for (const mat of MATS) this.mesh(kind, mat); this.bpMesh(kind); }
 
-        // Rejilla de edición: una caja fina por casilla, libre (blanca) o marcada (azul)
+        // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada
         const cell = 0.9;
         this.cellGeo = {
             wall: new THREE.BoxGeometry(W / 3 * cell, LEVEL_H / 3 * cell, 0.46),
-            floor: new THREE.BoxGeometry(W / 2 * cell, 0.46, W / 2 * cell),
+            flat: new THREE.BoxGeometry(W / 2 * cell, 0.46, W / 2 * cell),
             ramp: new THREE.BoxGeometry(W / 2 * cell, 0.46, Math.hypot(W, LEVEL_H) / 2 * cell),
         };
-        const free = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false });
-        const marked = new THREE.MeshBasicMaterial({ color: '#2f8cff', transparent: true, opacity: 0.62, depthWrite: false });
+        const kept = new THREE.MeshBasicMaterial({ color: '#1ea7ff', transparent: true, opacity: 0.45, depthWrite: false });
+        const marked = new THREE.MeshBasicMaterial({ color: '#9aa1a9', transparent: true, opacity: 0.7, depthWrite: false });
         this.editCells = {};
         for (const k of Object.keys(this.cellGeo)) {
-            for (const [state, m] of [['free', free], ['marked', marked]]) {
+            for (const [state, m] of [['kept', kept], ['marked', marked]]) {
                 const im = new THREE.InstancedMesh(this.cellGeo[k], m, 9);
                 im.count = 0;
                 im.frustumCulled = false;
@@ -195,9 +267,7 @@ export class BuildsView {
     }
 
     geometry(key) {
-        if (this.geos[key]) return this.geos[key];
-        const [kind, mask] = key.split('#');
-        return patternGeometry(kind, +mask);
+        return this.geos[key] || patternGeometry(key);
     }
 
     mesh(key, mat) {
@@ -232,9 +302,7 @@ export class BuildsView {
         for (const b of list) {
             if (!BUILD_MATS[b.mat]) continue;
             if (b._edit) editing = b;
-            const open = isOpen(b, now); // editada por un bot (puerta abierta un momento)
-            const mask = localMask(b);
-            const key = b.kind === 'wall' && open ? 'wallOpen' : mask && (b.kind === 'wall' || b.kind === 'floor') ? b.kind + '#' + mask : b.kind;
+            const key = geoKey(b, isOpen(b, now)); // isOpen: puerta que abre un bot un momento
             const mesh = this.mesh(key, b.mat);
             const cap = mesh.instanceMatrix.count;
             let mx = (b.gx + 0.5) * TILE, my = (b.gy + 0.5) * TILE, ry = 0;
@@ -242,7 +310,7 @@ export class BuildsView {
                 mx += DIRS[b.dir][0] * TILE / 2;
                 my += DIRS[b.dir][1] * TILE / 2;
                 ry = b.ax === 'v' ? Math.PI / 2 : 0;
-            } else if (b.kind === 'ramp') {
+            } else if (b.kind === 'ramp' && !b.rp) {
                 ry = RAMP_RY[b.dir];
             }
             p.set(toWorldX(mx), bottomOf(b), toWorldZ(my));
@@ -294,37 +362,37 @@ export class BuildsView {
         if (n) {
             const { _m4: m4, _q: q, _q2: q2, _e: e, _p: p, _s: s, _c: c } = this;
             const { sel = 0, hover = -1 } = b._edit;
-            const kind = b.kind;
             const base = bottomOf(b);
             s.set(1, 1, 1);
             for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) {
                 const cell = r * n + col;
-                let mx, my, y;
-                if (kind === 'wall') {
+                let mx, my, y, geo = 'flat';
+                if (b.kind === 'wall') {
                     const horiz = b.ax === 'h';
                     const along = ((horiz ? b.ex : b.ey) + (col + 0.5) / 3) * TILE, L = (horiz ? b.ey : b.ex) * TILE;
                     mx = horiz ? along : L; my = horiz ? L : along;
                     y = base + (r + 0.5) * LEVEL_H / 3;
                     e.set(0, horiz ? 0 : Math.PI / 2, 0); q.setFromEuler(e);
+                    geo = 'wall';
                 } else {
                     const u = (col + 0.5) / 2, v = (r + 0.5) / 2;
                     mx = (b.gx + u) * TILE; my = (b.gy + v) * TILE;
-                    if (kind === 'ramp') {
-                        const k = b.dir === 0 ? 1 - v : b.dir === 1 ? u : b.dir === 2 ? v : 1 - u;
-                        y = base + k * LEVEL_H;
+                    if (b.kind === 'ramp' && !b.rp) {
+                        y = base + surfaceHeight(b, u, v);
                         e.set(0, RAMP_RY[b.dir], 0); q.setFromEuler(e);
                         e.set(RAMP_TILT, 0, 0); q2.setFromEuler(e); q.multiply(q2);
+                        geo = 'ramp';
                     } else {
-                        y = base + 0.15;
+                        y = base + (b.kind === 'floor' ? 0.15 : (surfaceHeight(b, u, v) ?? 0) + 0.1);
                         q.identity();
                     }
                 }
                 p.set(toWorldX(mx), y, toWorldZ(my));
                 m4.compose(p, q, s);
-                const im = this.editCells[kind + '|' + (((sel >> cell) & 1) ? 'marked' : 'free')];
+                const im = this.editCells[geo + '|' + (((sel >> cell) & 1) ? 'marked' : 'kept')];
                 const i = im.count++;
                 im.setMatrixAt(i, m4);
-                c.setScalar(cell === hover ? 1.6 : 1);
+                c.setScalar(cell === hover ? 1.7 : 1);
                 im.setColorAt(i, c);
             }
         }

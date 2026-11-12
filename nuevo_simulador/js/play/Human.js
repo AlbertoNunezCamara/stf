@@ -665,10 +665,11 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
 }
 
 // ---------- Edición (T) ----------
-// T con una pieza propia delante: entra en edición y sale su rejilla (pared 3×3, suelo y rampa
-// 2×2). Con el botón de disparo se marcan o desmarcan casillas (arrastrando, varias de golpe);
-// T otra vez confirma (las marcadas se quitan; en la rampa, el lado marcado es hacia donde sube)
-// y recargar la deja entera. Cambiar de arma confirma; alejarse o que la rompan, cancela.
+// T con una pieza propia delante: entra en edición y sale su rejilla (pared 3×3; suelo, cono y
+// rampa 2×2). Con el botón de disparo se marcan o desmarcan casillas (arrastrando, varias de
+// golpe); en la rampa se arrastra por el recorrido en el sentido en que sube (ver Builds.applyEdit).
+// T otra vez confirma y recargar la deja entera. Cambiar de arma confirma; alejarse o que la
+// rompan, cancela.
 // La vista llama a editAim cada frame mientras p.editing.
 const EDIT_REACH = 1.1;   // unidades de mapa (≈ 9 m) del jugador al centro de la pieza
 
@@ -696,15 +697,16 @@ export function editFront(match, p, ray, now = Date.now()) {
     if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }
     const view = { sel: q.kind === 'ramp' ? 0 : (q.edit || 0), hover: h.cell };
     q._edit = view;
-    p.editing = { piece: q, view, paint: null, held: p.held };
+    p.editing = { piece: q, view, paint: null, held: p.held, strokes: [] };
     if (p.isHealing) cancelHeal(p);
-    note(p, q.kind === 'ramp' ? 'Editando: marca el lado hacia el que sube y confirma' : 'Editando: marca las casillas a quitar y confirma');
+    note(p, q.kind === 'ramp' ? 'Editando: arrastra por las casillas en el sentido en que sube'
+        : q.kind === 'cone' ? 'Editando: marca las esquinas que quieres levantar' : 'Editando: marca las casillas a quitar');
     return true;
 }
 
 function confirmEdit(match, p, now) {
     const E = p.editing;
-    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel) : '';
+    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel, E.strokes) : '';
     if (why) { note(p, why); return false; }   // sigue editando
     endEdit(p);
     p.buildAction = 'Editando'; p.buildActionAt = now;
@@ -720,8 +722,10 @@ export function endEdit(p) {
 // Recargar en edición: la pieza vuelve a estar entera
 export function editReset(match, p, now = Date.now()) {
     if (!p.editing) return false;
-    p.editing.view.sel = 0;
-    return confirmEdit(match, p, now);
+    if (match.builds.includes(p.editing.piece)) Builds.resetEdit(p.editing.piece);
+    endEdit(p);
+    p.buildAction = 'Editando'; p.buildActionAt = now;
+    return true;
 }
 
 // Cada frame en edición: casilla bajo la mira y, con el botón pulsado, marcar / desmarcar
@@ -736,6 +740,16 @@ export function editAim(match, p, ray, firing, now = Date.now()) {
     if (!firing) { E.paint = null; return; }
     if (!h || h.cell < 0) return;
     const bit = 1 << h.cell;
+    if (q.kind === 'ramp') {
+        // Rampa: cada trazo es un recorrido; pulsar sobre una casilla ya marcada empieza de cero
+        if (E.paint === null) {
+            E.paint = true;
+            if (E.view.sel & bit) { E.strokes = []; E.view.sel = 0; }
+            E.strokes.push([]);
+        }
+        if (!(E.view.sel & bit)) { E.strokes[E.strokes.length - 1].push(h.cell); E.view.sel |= bit; }
+        return;
+    }
     if (E.paint === null) E.paint = !(E.view.sel & bit);
     E.view.sel = E.paint ? E.view.sel | bit : E.view.sel & ~bit;
 }
