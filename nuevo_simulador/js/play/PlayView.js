@@ -273,7 +273,7 @@ export class PlayView extends Viewer3D {
                 else Human.reload(p);
             }
             if (act === 'material') Human.cycleMat(p);
-            if (act === 'edit' && m) Human.editFront(m, p, this.ray());
+            if ((act === 'edit' || act === 'edit2' || act === 'editReset') && m) this.editPress(code);
             if (act === 'cancel') Human.cancelUse(p);
             if (act === 'fire') {
                 this.firing = true;
@@ -291,6 +291,28 @@ export class PlayView extends Viewer3D {
             const act = Controls.actionOf(code);
             if (act === 'fire') this.firing = false;
             if (act === 'aim') this.aiming = false;
+            // Editar al soltar: soltar la tecla con la que se entró confirma la edición
+            if (this.editHeld === code) {
+                this.editHeld = null;
+                const p = this.human();
+                if (p && p.editing && this.match) Human.editFront(this.match, p, this.ray());
+            }
+        };
+        // Teclas de edición (editar, segunda tecla de editar, reiniciar; pueden compartir tecla).
+        // Editando, reiniciar tiene prioridad: deja la pieza entera sin confirmar. Si no, la tecla
+        // de editar entra en edición o la confirma (con "editar al soltar", la confirma al soltarla).
+        this.editPress = (code) => {
+            const p = this.human(), m = this.match, now = Date.now();
+            if (!p || !m) return;
+            if (code.startsWith('Wheel')) {           // un paso de rueda puede llegar en varios eventos
+                if (now - (this._wheelEditAt || 0) < 200) return;
+                this._wheelEditAt = now;
+            }
+            const acts = Controls.actionsOf(code);
+            if (p.editing && acts.includes('editReset')) { this.editHeld = null; Human.editReset(m, p); return; }
+            if (!acts.includes('edit') && !acts.includes('edit2')) return;
+            if (p.editing) { if (this.editHeld !== code) { this.editHeld = null; Human.editFront(m, p, this.ray()); } return; }
+            if (Human.editFront(m, p, this.ray()) && Controls.editOnRelease() && !code.startsWith('Wheel')) this.editHeld = code;
         };
         this.onKeyDown = (e) => {
             if (!this.running || Controls.isOpen()) return;
@@ -301,7 +323,7 @@ export class PlayView extends Viewer3D {
             this.press(e.code, e.repeat);
         };
         this.onKeyUp = (e) => this.release(e.code);
-        this.onBlur = () => { this.keys.clear(); this.firing = false; };
+        this.onBlur = () => { this.keys.clear(); this.firing = false; this.editHeld = null; };
         window.addEventListener('keydown', this.onKeyDown);
         window.addEventListener('keyup', this.onKeyUp);
         window.addEventListener('blur', this.onBlur);

@@ -1,7 +1,8 @@
 // Controles configurables del modo Jugar: cada acción va a una tecla o botón del ratón y se guarda
 // en el navegador (localStorage). Los códigos son los de KeyboardEvent.code ('KeyW', 'Space'…) o
-// 'Mouse0'…'Mouse4' para los botones del ratón y 'WheelUp' / 'WheelDown' para la rueda. Una tecla solo puede tener una acción: al asignarla
-// a otra, las dos se intercambian.
+// 'Mouse0'…'Mouse4' para los botones del ratón y 'WheelUp' / 'WheelDown' para la rueda. Una tecla solo puede tener una
+// acción (salvo editar + reiniciar la edición, ver canShare): al asignarla a otra, las dos se
+// intercambian. Las acciones optional pueden quedarse sin tecla (Supr al asignar).
 const KEY = 'stf_play_keys';
 
 export const ACTIONS = [
@@ -29,11 +30,15 @@ export const ACTIONS = [
     { id: 'cone', label: 'Tejado', group: 'Construcción', def: 'KeyV' },
     { id: 'material', label: 'Cambiar material', group: 'Construcción', def: 'KeyG' },
     { id: 'edit', label: 'Editar pieza (entrar / confirmar)', group: 'Construcción', def: 'KeyT' },
+    { id: 'edit2', label: 'Editar pieza (segunda tecla)', group: 'Construcción', def: 'WheelDown', optional: true },
+    { id: 'editReset', label: 'Reiniciar edición (pieza entera, sin confirmar)', group: 'Construcción', def: 'WheelDown', optional: true },
     { id: 'mute', label: 'Silenciar sonido', group: 'Otros', def: 'KeyM' },
 ];
 const BY_ID = Object.fromEntries(ACTIONS.map(a => [a.id, a]));
 // Escape suelta el ratón (lo hace el navegador) y no se puede asignar
 const RESERVED = new Set(['Escape']);
+// Reiniciar la edición puede ir en la misma tecla que editar: editando reinicia, si no, edita
+const canShare = (a, b) => (a === 'editReset') !== (b === 'editReset') && ['edit', 'edit2', 'editReset'].includes(a) && ['edit', 'edit2', 'editReset'].includes(b);
 
 let binds = load();
 const listeners = new Set();
@@ -42,7 +47,7 @@ function load() {
     const b = Object.fromEntries(ACTIONS.map(a => [a.id, a.def]));
     try {
         const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
-        for (const [id, code] of Object.entries(saved)) if (BY_ID[id] && typeof code === 'string' && !RESERVED.has(code)) b[id] = code;
+        for (const [id, code] of Object.entries(saved)) if (BY_ID[id] && typeof code === 'string' && !RESERVED.has(code) && (code || BY_ID[id].optional)) b[id] = code;
     } catch (e) { /* sin almacenamiento o dato roto: por defecto */ }
     return b;
 }
@@ -56,17 +61,33 @@ function save() {
 export const bindOf = (id) => binds[id];
 // Acción de un código (o null). Shift derecho cuenta como el izquierdo si correr va en Shift.
 export function actionOf(code) {
+    if (!code) return null;
     for (const a of ACTIONS) if (binds[a.id] === code) return a.id;
     if (code === 'ShiftRight' && binds.sprint === 'ShiftLeft') return 'sprint';
     return null;
+}
+// Todas las acciones de un código (editar y reiniciar la edición pueden compartir tecla)
+export const actionsOf = (code) => code ? ACTIONS.filter(a => binds[a.id] === code).map(a => a.id) : [];
+
+// Edición: confirmar al soltar la tecla de editar (true) o pulsándola otra vez (false)
+const EDIT_RELEASE_KEY = 'stf_play_edit_release';
+let editRelease = (() => { try { return localStorage.getItem(EDIT_RELEASE_KEY) === '1'; } catch (e) { return false; } })();
+export const editOnRelease = () => editRelease;
+export function setEditOnRelease(v) {
+    editRelease = !!v;
+    try { localStorage.setItem(EDIT_RELEASE_KEY, editRelease ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
+    listeners.forEach(f => f());
 }
 export function isBound(code) { return actionOf(code) != null; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
 
 export function setBind(id, code) {
-    if (!BY_ID[id] || RESERVED.has(code)) return;
-    const other = ACTIONS.find(a => a.id !== id && binds[a.id] === code);
-    if (other) binds[other.id] = binds[id];        // intercambio
+    if (!BY_ID[id] || RESERVED.has(code) || (!code && !BY_ID[id].optional)) return;
+    const other = code && ACTIONS.find(a => a.id !== id && binds[a.id] === code && !canShare(a.id, id));
+    if (other) {                                   // intercambio (si no se queda sin tecla una obligatoria)
+        if (!binds[id] && !other.optional) return;
+        binds[other.id] = binds[id];
+    }
     binds[id] = code;
     save();
 }
@@ -122,7 +143,10 @@ function render() {
     for (const a of ACTIONS) {
         if (a.group !== group) { group = a.group; html += `<div class="ctl-group">${group}</div>`; }
         const wait = capturing === a.id;
-        html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? 'Tecla, botón o rueda…' : keyOf(a.id)}</button></div>`;
+        html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? (a.optional ? 'Tecla… (Supr = ninguna)' : 'Tecla, botón o rueda…') : keyOf(a.id)}</button></div>`;
+        if (a.id === 'editReset') {
+            html += `<div class="ctl-row"><span>Confirmar la edición</span><button class="ctl-key" data-act="editrelease">${editRelease ? 'Al soltar la tecla' : 'Pulsando otra vez'}</button></div>`;
+        }
     }
     modal.querySelector('.ctl-body').innerHTML = html;
 }
@@ -131,7 +155,8 @@ function render() {
 function grab(code, e) {
     if (!capturing) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (code !== 'Escape') setBind(capturing, code);
+    if (code === 'Delete' && BY_ID[capturing].optional) setBind(capturing, '');
+    else if (code !== 'Escape') setBind(capturing, code);
     capturing = null;
     render();
 }
@@ -168,7 +193,7 @@ export function openControls() {
         document.body.appendChild(modal);
         modal.addEventListener('click', (e) => {
             if (modal._skipClick) { modal._skipClick = false; return; }
-            const k = e.target.closest('.ctl-key');
+            const k = e.target.closest('.ctl-key[data-id]');
             if (k) {
                 e.stopPropagation();
                 capturing = k.dataset.id;
@@ -178,6 +203,7 @@ export function openControls() {
             const act = e.target.closest('[data-act]')?.dataset.act;
             if (act === 'close' && !capturing) closeControls();
             if (act === 'reset' && !capturing) { resetBinds(); render(); }
+            if (act === 'editrelease' && !capturing) { setEditOnRelease(!editRelease); render(); }
             if (e.target === modal && !capturing) closeControls();
         });
         modal.addEventListener('contextmenu', (e) => e.preventDefault());
