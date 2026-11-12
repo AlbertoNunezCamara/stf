@@ -1,0 +1,1754 @@
+import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, REBOOT_VAN_SPOTS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
+import { MatchPlayer } from './MatchPlayer.js';
+import { World } from './World.js';
+import * as Builds from './Builds.js';
+import * as Brain from './ai/Brain.js';
+import * as Human from './play/Human.js';
+
+// Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
+const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
+
+export class Match {
+    constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null) {
+        this.id = id;
+        this.allPlayersInTournament = allTournamentPlayers; // Store reference for ranking
+        this.scoring = scoring;
+        this.returnToQueueCallback = returnToQueueCallback;
+        this.rebootMode = rebootMode;
+
+        // Duos: cada MatchPlayer debe ATERRIZAR en el spot del EQUIPO, no en el spot
+        // individual del jugador en el roster — se calcula antes de crear los MatchPlayer.
+        let spotOverrideMap = null;
+        if (teams && teams.length > 0) {
+            spotOverrideMap = new Map();
+            teams.forEach(team => {
+                if (!team.spot) return;
+                if (team.player1) spotOverrideMap.set(team.player1.id, team.spot);
+                if (team.player2) spotOverrideMap.set(team.player2.id, team.spot);
+            });
+        }
+
+        // Create wrappers
+        this.participants = globalPlayers.map(p => new MatchPlayer(p, spotOverrideMap ? spotOverrideMap.get(p.id) : null));
+
+        // Duos (básico): asigna team/teammate/teamRef a cada MatchPlayer del equipo.
+        // teams = array de Team (Team.js), null/vacío fuera de Duos.
+        this.teamsInMatch = (teams && teams.length > 0) ? teams : null;
+        this.REVIVE_DURATION_MS = 4000; // canal de reanimación (compañero derribado)
+        this.REBOOT_DURATION_MS = 10000; // canal de reanimación en Reboot Van (compañero muerto del todo)
+        this.KNOCK_BLEED_RATE = 3; // hp/seg de la "vida roja" del derribado (1 cada 1/3 de segundo)
+        // Duos: una Reboot Van en el centro de cada uno de estos 12 spots.
+        this.rebootVans = this.teamsInMatch
+            ? REBOOT_VAN_SPOTS.map(spot => {
+                const coords = SPOT_COORDS[spot];
+                return coords ? { spot, x: coords.x, y: coords.y } : null;
+            }).filter(Boolean)
+            : [];
+        if (this.teamsInMatch) {
+            const byId = new Map(this.participants.map(p => [p.id, p]));
+            this.teamsInMatch.forEach(team => {
+                const mp1 = byId.get(team.player1.id);
+                const mp2 = byId.get(team.player2.id);
+                if (mp1 && mp2) {
+                    mp1.team = team.id; mp1.teammate = mp2; mp1.teamRef = team;
+                    mp2.team = team.id; mp2.teammate = mp1; mp2.teamRef = team;
+                }
+            });
+        }
+
+        // Snapshot ranking at match start (static while the player is alive)
+        const tournamentSortedAtStart = [...allTournamentPlayers].sort(
+            (a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0)
+        );
+        const totalTournamentPlayersAtStart = tournamentSortedAtStart.length || 1;
+        this.participants.forEach(p => {
+            const idx = tournamentSortedAtStart.findIndex(x => x && p.globalPlayer && x.id === p.globalPlayer.id);
+            p.tournamentRankAtStart = (idx >= 0 ? (idx + 1) : totalTournamentPlayersAtStart);
+            p.tournamentTotalPlayersAtStart = totalTournamentPlayersAtStart;
+        });
+
+        // Rotation personality is now dynamic per-tick in MatchPlayer (based on confidence).
+
+        // Match State
+        this.phaseIndex = 0;
+        this.phaseState = 'WAITING'; // 'WAITING' (Notice) or 'CLOSING'
+        this.events = [];
+        this.startTime = Date.now();
+        this.lastPhaseChange = Date.now();
+        this.lastUpdateTime = Date.now();
+
+        // Storm Config (Adjusted for 4 minutes total match duration - 240s)
+        // SURGE values are taken from current configuration
+        const surgeLimits = this.scoring.surge || [16, 16, 14, 12, 10, 8, 4];
+        this.STORM_CONFIG = [
+            { wait: 35000, close: 0, radius: 44, dmg: 1, surge: surgeLimits[0] },     // Fase 0 (Bus/Loot)
+            { wait: 20000, close: 30000, radius: 32, dmg: 1, surge: surgeLimits[1] }, // Fase 1
+            { wait: 15000, close: 15000, radius: 20, dmg: 2, surge: surgeLimits[2] }, // Fase 2
+            { wait: 15000, close: 15000, radius: 12, dmg: 5, surge: surgeLimits[3] }, // Fase 3
+            { wait: 10000, close: 20000, radius: 6, dmg: 8, surge: surgeLimits[4] },  // Fase 4 (50/50 Zone)
+            { wait: 10000, close: 25000, radius: 2, moveDist: 8, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
+            { wait: 10000, close: 30000, radius: 0, moveDist: 6, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
+        ];
+
+        this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
+        this.MAP_MARGIN = 12; // Adjusted margin
+
+        // Battle Bus State
+        const side = Math.floor(Math.random() * 4);
+        let start = { x: 0, y: 0 }, end = { x: 100, y: 100 };
+        if (side === 0) { start = { x: Math.random() * 100, y: -5 }; end = { x: Math.random() * 100, y: 105 }; }
+        else if (side === 1) { start = { x: Math.random() * 100, y: 105 }; end = { x: Math.random() * 100, y: -5 }; }
+        else if (side === 2) { start = { x: -5, y: Math.random() * 100 }; end = { x: 105, y: Math.random() * 100 }; }
+        else { start = { x: 105, y: Math.random() * 100 }; end = { x: -5, y: Math.random() * 100 }; }
+
+        this.bus = {
+            startX: start.x, startY: start.y,
+            endX: end.x, endY: end.y,
+            x: start.x, y: start.y,
+            progress: 0,
+            speed: 0.004 // Approx 12-15 seconds total path
+        };
+
+        // Storm State
+        this.storm = {
+            prevX: 50, prevY: 50,
+            x: 50, y: 50,
+            targetX: 50, targetY: 50,
+            prevRadius: 100,
+            radius: 100,
+            targetRadius: 100
+        };
+
+        // Init Logic
+        this.participants.forEach(p => {
+            // Calculate best jump point for each player
+            const dx = this.bus.endX - this.bus.startX;
+            const dy = this.bus.endY - this.bus.startY;
+            const lenSq = dx * dx + dy * dy;
+            const dot = ((p.finalTargetX - this.bus.startX) * dx + (p.finalTargetY - this.bus.startY) * dy) / lenSq;
+            p.jumpProgress = Math.max(0.1, Math.min(0.9, dot));
+        });
+        this.alivePlayers = [...this.participants];
+        this.deadPlayers = [];
+
+        // Storm Surge State
+        this.stormSurge = {
+            status: 'INACTIVE', // 'INACTIVE', 'WARNING', 'ACTIVE'
+            limit: 16,
+            threshold: 0,
+            playersToDie: 0,
+            lastDmgTime: 0,
+            forcedActive: false // Track if we must stay active across phase changes
+        };
+
+        // Bullet System (Visual only)
+        this.bullets = [];
+        // Disparos recientes (la IA los "oye" para acudir o alejarse) — ver MatchPlayer._tactics
+        this.noises = [];
+
+        // Calculate Tournament Cut Estimate & Stacked Lobby Check
+        const totalPointsSum = globalPlayers.reduce((sum, p) => sum + (p.totalPoints || 0), 0);
+        const globalAvgPoints = totalPointsSum / globalPlayers.length;
+
+        // Stacked Lobby Criteria:
+        // 1. Avg Points of THIS MATCH > Top 25% Player Score in Tournament (Min 50)
+        // 2. Avg Stats (Micro+Macro+Sens) > 60 (Per stat average)
+
+        // Use THIS MATCH participants for avgStats, not globalPlayers
+        const totalStatsSum = this.participants.reduce((sum, p) => sum + (p.microGame + p.macroGame + p.gameSens), 0);
+        // Stats are additive (Max 300 total: 100+100+100), so we just divide by player count to get the average score.
+        const avgStats = totalStatsSum / this.participants.length;
+
+        const sortedGlobals = [...globalPlayers].sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0));
+        const top25Index = Math.floor(sortedGlobals.length * 0.25);
+        const top25Score = sortedGlobals[top25Index] ? (sortedGlobals[top25Index].totalPoints || 0) : 0;
+
+        // Calculate Lobby Average Points
+        const lobbyPointsSum = this.participants.reduce((sum, p) => sum + (p.globalPlayer.totalPoints || 0), 0);
+        const lobbyAvgPoints = lobbyPointsSum / this.participants.length;
+
+        // USER REQUEST: Top 25% score must be at least 50
+        this.isStackedLobby = (avgStats > 180) || (lobbyAvgPoints > top25Score && top25Score >= 50);
+        // Open o lobby cerrado (finales, rondas, heats): cambia cómo juega la IA (ai/Brain.js)
+        this.lobbyType = (typeof window !== 'undefined' && window.sim && window.sim.lobbyType) || 'open';
+        if (this.lobbyType === 'closed') this.isStackedLobby = true;
+
+        // USER REQUEST: High Kill mode threshold (Top 30% Microgame)
+        const sortedByMicro = [...globalPlayers].sort((a, b) => (b.baseMicro || 0) - (a.baseMicro || 0));
+        const top30PercentIdx = Math.floor(sortedByMicro.length * 0.30);
+        const microThreshold = sortedByMicro[top30PercentIdx] ? sortedByMicro[top30PercentIdx].baseMicro : 75;
+
+        // El estilo (W-key, pasivo...) ya sale de las sub-stats de cada jugador (ver Stats.styleOf)
+        this._byId = new Map(this.participants.map(p => [p.id, p]));
+
+        if (this.isStackedLobby) {
+            this.log(`⚠️ LOBBY STACKED DETECTADA - Nivel Alto (AvgPts: ${Math.floor(lobbyAvgPoints)}, AvgStats: ${Math.floor(avgStats)})`, "system");
+            this.cautionMultiplier = 1.0;
+        } else {
+            this.log(`ℹ️ Lobby Normal (AvgPts: ${Math.floor(lobbyAvgPoints)}, AvgStats: ${Math.floor(avgStats)})`, "system");
+            this.cautionMultiplier = 0.5; // Double aggression for normal lobbies
+        }
+
+        this.participants.forEach(p => {
+            p.tournamentCutEstimate = globalAvgPoints + 15;
+        });
+
+        // Chest Spawning
+        this.chests = [];
+        this.spawnChests();
+
+        this.updateStormTargets();
+        this.log("Partida Iniciada - Autobús despechando", "system");
+    }
+
+    // Tras una pausa: mueve hacia delante TODAS las marcas de tiempo (Date.now()) de la partida
+    // -- fases, tormenta, cooldowns, memoria y temporizadores del cerebro, ruidos, comunicación
+    // del dúo, curas, reanimaciones... -- para que la pausa no cuente como tiempo jugado.
+    shiftTime(duration) {
+        if (!(duration > 0)) return;
+        const lo = 1.5e12, hi = Date.now() + 1e9; // cualquier número en este rango es un Date.now()
+        const seen = new Set();
+        const skip = new Set(['allPlayersInTournament', 'returnToQueueCallback', 'globalPlayer', 'team', 'scoring']);
+        const walk = (o) => {
+            if (!o || typeof o !== 'object' || seen.has(o)) return;
+            if (ArrayBuffer.isView(o) || o.nodeType || o.isObject3D) return;
+            seen.add(o);
+            if (o instanceof Map) {
+                for (const [k, v] of o) {
+                    if (typeof v === 'number') { if (v > lo && v < hi) o.set(k, v + duration); } else walk(v);
+                }
+                return;
+            }
+            if (o instanceof Set) { for (const v of o) walk(v); return; }
+            if (Array.isArray(o)) {
+                for (let i = 0; i < o.length; i++) {
+                    const v = o[i];
+                    if (typeof v === 'number') { if (v > lo && v < hi) o[i] = v + duration; } else walk(v);
+                }
+                return;
+            }
+            for (const k in o) {
+                if (skip.has(k)) continue;
+                const v = o[k];
+                if (typeof v === 'number') { if (v > lo && v < hi) o[k] = v + duration; } else if (v && typeof v === 'object') walk(v);
+            }
+        };
+        walk(this);
+    }
+
+    spawnChests() {
+        for (let cityName in CITY_AREAS) {
+            const area = CITY_AREAS[cityName];
+            const coords = SPOT_COORDS[cityName];
+            const count = area.chests || 5;
+
+            for (let i = 0; i < count; i++) {
+                let cx, cy;
+                if (area.w) {
+                    cx = coords.x + (Math.random() - 0.5) * area.w;
+                    cy = coords.y + (Math.random() - 0.5) * area.h;
+                } else {
+                    const ang = Math.random() * Math.PI * 2;
+                    const r = Math.random() * area.radius;
+                    cx = coords.x + Math.cos(ang) * r;
+                    cy = coords.y + Math.sin(ang) * r;
+                }
+                this.chests.push({
+                    id: Math.random(),
+                    spot: cityName,
+                    x: Math.max(0, Math.min(100, cx)),
+                    y: Math.max(0, Math.min(100, cy)),
+                    opened: false
+                });
+            }
+        }
+    }
+
+    updateStormTargets() {
+        const config = this.STORM_CONFIG[this.phaseIndex];
+        if (!config) return;
+
+        this.storm.prevX = this.storm.x;
+        this.storm.prevY = this.storm.y;
+        this.storm.prevRadius = this.storm.radius;
+        this.storm.targetRadius = config.radius;
+
+        const R = config.radius;
+
+        if (this.phaseIndex === 0) {
+            // First circle must be fully inside Map Bounds (0-100)
+            const minC = Math.max(this.MAP_MARGIN, R);
+            const maxC = Math.min(100 - this.MAP_MARGIN, 100 - R);
+            this.storm.targetX = minC + Math.random() * (maxC - minC);
+            this.storm.targetY = minC + Math.random() * (maxC - minC);
+        } else {
+            let tx, ty;
+            if (this.phaseIndex <= 3) {
+                // Phases 1-3: Safe zones (center inside previous circle)
+                const maxOffset = Math.max(0, this.storm.prevRadius - R);
+                const ang = Math.random() * Math.PI * 2;
+                const dist = Math.random() * maxOffset;
+                tx = this.storm.prevX + Math.cos(ang) * dist;
+                ty = this.storm.prevY + Math.sin(ang) * dist;
+            } else if (this.phaseIndex === 4) {
+                // Phase 4: 50/50 Zone (center is exactly on the edge of current safe zone)
+                const ang = Math.random() * Math.PI * 2;
+                const dist = this.storm.prevRadius; // Center on the edge
+                tx = this.storm.prevX + Math.cos(ang) * dist;
+                ty = this.storm.prevY + Math.sin(ang) * dist;
+            } else {
+                // Phases 5+: Moving Zones
+                const ang = Math.random() * Math.PI * 2;
+                const dist = this.storm.prevRadius + (config.moveDist || 5);
+                tx = this.storm.prevX + Math.cos(ang) * dist;
+                ty = this.storm.prevY + Math.sin(ang) * dist;
+            }
+
+            // STricter Water Clamp: We REALLY don't want water centers
+            tx = Math.max(R + 5, Math.min(100 - (R + 5), tx));
+            ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
+
+            // Intensive land finding
+            if (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty)) {
+                for (let r = 2; r < 25; r += 2) {
+                    let found = false;
+                    for (let a = 0; a < 12; a++) {
+                        let ang = (a / 12) * Math.PI * 2;
+                        let nx = tx + Math.cos(ang) * r;
+                        let ny = ty + Math.sin(ang) * r;
+                        // USER REQUEST: Storm center cannot be '0' (Deep Water)
+                        if (getMapType(nx, ny) !== 'WATER' && getMapChar(nx, ny) !== '0' && nx > R && nx < 100 - R && ny > R && ny < 100 - R) {
+                            tx = nx; ty = ny; found = true; break;
+                        }
+                    }
+                    if (found) break;
+                }
+            }
+
+            this.storm.targetX = tx;
+            this.storm.targetY = ty;
+            this.zoneHistory.push({ x: tx, y: ty });
+        }
+    }
+
+    isNearMapEdge(x, y) {
+        return x < 10 || x > 90 || y < 10 || y > 90;
+    }
+
+    // Duos: "unidades" vivas = equipos con al menos un miembro vivo (no jugadores sueltos).
+    // Fuera de Duos equivale exactamente a alivePlayers.length (comportamiento Solo intacto).
+    aliveTeamsUnits() {
+        if (!this.teamsInMatch) return this.alivePlayers.length;
+        const ids = new Set();
+        this.alivePlayers.forEach(p => ids.add(p.team));
+        return ids.size;
+    }
+
+    // Rango para puntos de colocación: en Solo, jugadores vivos (incluido el que muere ahora).
+    // En Duos, EQUIPOS vivos (incluido el equipo del que muere ahora) — solo tiene sentido
+    // cuando el equipo queda eliminado con esta muerte (ver resolvePlacement).
+    computeRank(loser) {
+        return loser.team ? this.aliveTeamsUnits() : this.alivePlayers.length;
+    }
+
+    // Aplica puntos de colocación + sumOfPlacements + matchHistory + vuelta a la cola.
+    // Solo: se aplica de inmediato al propio jugador (comportamiento original, intacto).
+    // Duos: si el compañero sigue vivo, el equipo AÚN NO está eliminado — se difiere (se
+    // guarda un snapshot de kills/tiempo de vida) hasta que el compañero también caiga
+    // (entonces se resuelve aquí para AMBOS con la misma colocación de equipo) o hasta que
+    // el equipo gane la partida (resuelto en endMatch).
+    resolvePlacement(loser, rank, placementPts) {
+        if (!loser.team) {
+            if (placementPts > 0) loser.globalPlayer.totalPoints += placementPts;
+            loser.globalPlayer.sumOfPlacements += rank;
+            loser.globalPlayer.matchHistory.unshift({
+                matchId: this.id,
+                rank,
+                kills: loser.kills,
+                points: placementPts + (loser.kills * this.scoring.kill),
+                timestamp: Date.now(),
+                timeAlive: loser.timeAlive || 0
+            });
+            this.returnToQueueCallback(loser.globalPlayer);
+            return;
+        }
+
+        const teammateAlive = loser.teammate && loser.teammate.alive;
+        if (teammateAlive) {
+            loser._teamDeathSnapshot = { kills: loser.kills || 0, timeAlive: loser.timeAlive || 0 };
+            return;
+        }
+
+        // El compañero ya estaba muerto: el equipo queda eliminado AHORA.
+        // USER REQUEST: en Fortnite el DÚO tiene una puntuación conjunta — no se puntúa por
+        // separado y luego se suma (eso duplicaría la colocación). La colocación/puntos van
+        // UNA sola vez al equipo (Team.js); cada jugador solo se queda con un registro
+        // PERSONAL (matchHistory propio, sin sumar a su puntuación) para que Nemesis/rival
+        // más frecuente/gráfica de posición sigan funcionando.
+        const mate = loser.teammate;
+        const mateSnap = mate
+            ? (mate._teamDeathSnapshot || { kills: mate.kills || 0, timeAlive: mate.timeAlive || 0 })
+            : { kills: 0, timeAlive: 0 };
+        const loserSnap = { kills: loser.kills || 0, timeAlive: loser.timeAlive || 0 };
+        const teamKillsThisMatch = loserSnap.kills + mateSnap.kills;
+        const teamTimeAlive = Math.max(loserSnap.timeAlive, mateSnap.timeAlive);
+
+        const team = loser.teamRef;
+        if (team) {
+            if (placementPts > 0) team.totalPoints += placementPts;
+            team.sumOfPlacements += rank;
+            team.matchHistory.unshift({
+                matchId: this.id,
+                rank,
+                kills: teamKillsThisMatch,
+                points: placementPts + (teamKillsThisMatch * this.scoring.kill),
+                timestamp: Date.now(),
+                timeAlive: teamTimeAlive
+            });
+        }
+
+        [{ mp: loser, snap: loserSnap }, { mp: mate, snap: mateSnap }].forEach(({ mp, snap }) => {
+            if (!mp || !mp.globalPlayer) return;
+            mp.globalPlayer.matchHistory.unshift({
+                matchId: this.id,
+                rank,
+                kills: snap.kills,
+                points: placementPts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
+                timestamp: Date.now(),
+                timeAlive: snap.timeAlive
+            });
+        });
+
+        this.returnToQueueCallback(team);
+    }
+
+    update() {
+        if (this.phaseIndex === -1) return; // END
+
+        const now = Date.now();
+        const dtSec = Math.max(0, (now - this.lastUpdateTime) / 1000);
+        this.lastUpdateTime = now;
+
+        // --- MUNDO 3D (IA): presupuesto de caminos, cofres en sitios accesibles, ruido ---
+        World.beginTick();
+        if (World.ready) Builds.update(this, dtSec, now);
+        if (World.ready && !this._chestsPlaced) this.placeChestsInWorld();
+        // (las partidas restauradas de un guardado no pasan por el constructor: puede no existir)
+        this.noises = (this.noises || []).filter(n => now - n.t < 3000);
+        const elapsed = now - this.lastPhaseChange;
+        const config = this.STORM_CONFIG[this.phaseIndex];
+
+        this.storm.dmgConfig = config.dmg; // Always update damage for players
+
+        if (this.phaseState === 'WAITING') {
+            if (elapsed >= config.wait) {
+                if (config.close > 0) {
+                    this.phaseState = 'CLOSING';
+                    this.lastPhaseChange = now;
+                    this.log(`Tormenta cerrándose - ${this.getPhaseName()}`, "system");
+                } else {
+                    this.goToNextPhase();
+                }
+            }
+        } else {
+            // CLOSING logic
+            const progress = Math.min(1, elapsed / config.close);
+            this.storm.radius = this.storm.prevRadius + (this.storm.targetRadius - this.storm.prevRadius) * progress;
+            this.storm.x = this.storm.prevX + (this.storm.targetX - this.storm.prevX) * progress;
+            this.storm.y = this.storm.prevY + (this.storm.targetY - this.storm.prevY) * progress;
+
+            if (progress >= 1) {
+                this.goToNextPhase();
+            }
+        }
+
+        // Update Bus
+        if (this.bus.progress < 1) {
+            this.bus.progress = Math.min(1, this.bus.progress + this.bus.speed);
+            this.bus.x = this.bus.startX + (this.bus.endX - this.bus.startX) * this.bus.progress;
+            this.bus.y = this.bus.startY + (this.bus.endY - this.bus.startY) * this.bus.progress;
+        }
+
+        // Update positions and Chest interaction
+        this.participants.forEach(p => {
+            if (!p.alive) return;
+
+            // Survival time tracking (seconds)
+            p.timeAlive += dtSec;
+
+            // Con el mundo 3D: aterrizar en suelo libre y no quedarse nunca dentro de un muro
+            if (World.ready && !p.inBus) {
+                if (p.isShockwaving && typeof p._swZ === 'number') {
+                    p.z = p._swZ; // en el aire (onda de choque): sin choques ni daño de caída
+                } else if (p.isFlying) {
+                    if (!p._landingSnapped) {
+                        const w = World.nearestWalkable(p.finalTargetX, p.finalTargetY, 4);
+                        if (w) { p.finalTargetX = w.x; p.finalTargetY = w.y; }
+                        p._landingSnapped = true;
+                    }
+                } else if (!p.isHuman) { // (el humano tiene su propia física: salto y gravedad, play/Human.js)
+                    // Altura real: suelo o lo alto de una construcción (rampas, suelos...)
+                    const g = World.heightAt(p.x, p.y);
+                    const prevZ = typeof p.z === 'number' ? p.z : g;
+                    const z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ));
+                    // Caída (le rompieron la rampa o se tiró): daño a partir de ~3 pisos
+                    if (prevZ - z > 9) {
+                        p.takeDamage(Math.round((prevZ - z - 9) * 6));
+                        this.log(`${p.nombre} cae desde ${Math.round(prevZ - z)} m`, "info");
+                    }
+                    p.z = z;
+                    if (z < g + 1.5 && !World.isWalkable(p.x, p.y)) {
+                        const w = World.nearestWalkable(p.x, p.y, 4);
+                        if (w) { p.x = w.x; p.y = w.y; }
+                    }
+                }
+            } else if (p.inBus || p.isFlying) {
+                p.z = null;
+            }
+
+            // --- DUOS: DERRIBADO — "vida roja" (0-100): baja sola con el tiempo (1 cada 1/3
+            // de segundo) y la tormenta también le afecta si está fuera del círculo.
+            if (p.isKnocked) {
+                p.knockedHp -= dtSec * this.KNOCK_BLEED_RATE;
+                const distToStormCenter = Math.sqrt((p.x - this.storm.x) ** 2 + (p.y - this.storm.y) ** 2);
+                if (distToStormCenter > this.storm.radius) {
+                    p.knockedHp -= (this.storm.dmgConfig || 1) * dtSec;
+                }
+                if (p.knockedHp <= 0) {
+                    this.processStormDeath(p, "se desangró");
+                }
+                return;
+            }
+
+            // --- DUOS: CANAL DE REANIMACIÓN (el jugador ya está junto a su compañero derribado) ---
+            if (p.isReviving && p.teammate && p.teammate.isKnocked) {
+                p.reviveTimer = (p.reviveTimer > 0 ? p.reviveTimer : this.REVIVE_DURATION_MS) - dtSec * 1000;
+                if (p.reviveTimer <= 0) {
+                    const mate = p.teammate;
+                    mate.isKnocked = false;
+                    mate.knockedHp = 100;
+                    mate.hp = 60; // vuelve en pie con vida parcial, no al 100%
+                    p.isReviving = false;
+                    p.reviveTimer = 0;
+                    this.log(`${p.nombre} reanima a ${mate.nombre}`, "success");
+                    if (sim) sim.logGlobal(`${p.nombre} reanimó a ${mate.nombre} (Partida #${this.id})`);
+                }
+                return; // quieto mientras reanima
+            }
+
+            // --- DUOS: REBOOT VAN — el compañero está MUERTO DEL TODO (no derribado): se le
+            // puede reanimar yendo a cualquier Reboot Van, con un canal de 10s (como un
+            // cofre). El movimiento hacia la van lo decide MatchPlayer (_updatePositionInner);
+            // aquí solo se gestiona el canal una vez que ya está junto a ella.
+            if (p.isRebooting && p.teammate && !p.teammate.alive && !p.teammate.isKnocked) {
+                p.rebootTimer = (p.rebootTimer > 0 ? p.rebootTimer : this.REBOOT_DURATION_MS) - dtSec * 1000;
+                if (p.rebootTimer <= 0) {
+                    const mate = p.teammate;
+                    const spawn = p._rebootVanTarget || { x: p.x, y: p.y };
+                    this.deadPlayers = this.deadPlayers.filter(x => x !== mate);
+                    if (!this.alivePlayers.includes(mate)) this.alivePlayers.push(mate);
+                    mate.alive = true;
+                    mate.pendingDeath = false;
+                    mate.isKnocked = false;
+                    mate.hp = 100;
+                    mate.shield = 0;
+                    mate.x = spawn.x;
+                    mate.y = spawn.y;
+                    // USER REQUEST: vuelve con un fusil común y nada más.
+                    mate.inventory = { rifle: { type: 'RIFLE', rarity: 'COMUN' }, shotgun: null, slot3: null, slot4: null, slot5: null };
+                    mate._teamDeathSnapshot = null;
+                    mate._deathSnapshot = null; // por si muere otra vez, que se recalcule desde cero
+                    mate.lastAttacker = null;
+                    p.isRebooting = false;
+                    p.rebootTimer = 0;
+                    this.log(`${p.nombre} reanima a ${mate.nombre} en la Reboot Van`, "success");
+                    if (sim) sim.logGlobal(`${p.nombre} reanimó a ${mate.nombre} en la Reboot Van (Partida #${this.id})`);
+                }
+                return; // quieto mientras reanima
+            }
+
+            // Chest interaction
+            if (!p.inBus && !p.isFlying) {
+                if (p.isOpeningChest) {
+                    p.chestTimer -= 50;
+                    if (p.chestTimer <= 0) {
+                        this.finishOpeningChest(p);
+                    }
+                } else {
+                    // Look for nearby chest
+                    // USER REQUEST: Must be "on top" of chest (< 1.0 distance)
+                    // (el jugador humano los abre con la tecla E, un poco más lejos)
+                    const nearest = p.isHuman ? Human.nearestChest(this, p)
+                        : this.chests.find(c => !c.opened && Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0);
+                    if (p.isHuman && !(p._interact && nearest)) { p._interact = false; /* espera a que pulse E junto al cofre */ }
+                    else if (nearest) {
+                        p._interact = false;
+                        p.isOpeningChest = true;
+                        p.chestTimer = 500; // 0.5s as requested
+                        p.targetChest = nearest;
+                        this.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'chest' });
+                    }
+                }
+            }
+
+            // Move if not opening chest
+            if (!p.isOpeningChest) {
+                const tournamentInfo = {
+                    phaseIndex: this.phaseIndex,
+                    killPoint: this.scoring.kill,
+                    placementPoints: this.scoring.placements,
+                    maxGames: sim ? sim.maxGames : 10,
+                    maxTime: sim ? sim.maxTime : 0,
+                    elapsed: sim ? (Date.now() - sim.startTime) : 0,
+                    elapsedInPhase: (Date.now() - this.lastPhaseChange) / (this.phaseState === 'WAITING' ? config.wait : config.close),
+                    timeLeftInPhase: (this.phaseState === 'WAITING' ? config.wait : config.close) - (Date.now() - this.lastPhaseChange),
+                    zoneHistory: this.zoneHistory,
+                    stormSurgeStatus: this.stormSurge.status,
+                    rebootVans: this.rebootVans,
+                    noises: this.noises,
+                    match: this
+                };
+                p.updatePosition(dtSec, this.getPhaseName(), this.storm, this.participants, this.bus, this.chests, tournamentInfo);
+                // Construcciones (caja, paredes, rampas, conos, tarp) — solo con el mundo 3D
+                if (!p.isHuman) Builds.think(this, p, now);
+            }
+
+        });
+
+        // --- DUOS: REMATAR A DERRIBADOS ---
+        // USER REQUEST: rematar no es instantáneo — el enemigo tiene que dispararle de
+        // verdad (arma/alcance/cadencia reales, ver resolveFinishingShot), aunque con mucha
+        // más precisión que en un combate normal (un derribado no puede esquivar).
+        if (this.teamsInMatch) {
+            this.alivePlayers.filter(p => p.isKnocked).forEach(victim => {
+                if (!victim.alive || !victim.isKnocked) return; // pudo resolverse ya en este mismo tick
+                const finisher = this.alivePlayers.find(other =>
+                    other !== victim && other.alive && !other.isKnocked &&
+                    !(other.team && other.team === victim.team) &&
+                    !other.inBus && !other.isFlying &&
+                    Math.sqrt((other.x - victim.x) ** 2 + (other.y - victim.y) ** 2) < 8
+                );
+                if (finisher) {
+                    this.resolveFinishingShot(finisher, victim);
+                }
+            });
+        }
+
+        // --- DISPAROS ---
+        // Nada de "dados" de pelea por pareja: cada jugador dispara a quien su cerebro ha decidido
+        // (ai/Brain.js), si le ve y lo tiene a tiro. Una construcción en medio se edita (si es
+        // suya) o se rompe a tiros (si es del rival y va a por él).
+        if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
+        const shooters = this.alivePlayers.slice();
+        const off = Math.floor(Math.random() * Math.max(1, shooters.length));
+        for (let k = 0; k < shooters.length; k++) {
+            const p = shooters[(k + off) % shooters.length];
+            const e = p.shootTarget;
+            if (!e || !p.alive || p.isKnocked || p.pendingDeath || p.inBus || p.isFlying || p.isHealing || p.isOpeningChest || p.isReviving || p.isRebooting) {
+                // Perder el objetivo un instante (deja de verle un tick, cambia de idea y vuelve) no
+                // le hace reaccionar de nuevo: solo si lleva un rato sin apuntarle
+                if (!p._aimLostAt) p._aimLostAt = now;
+                else if (now - p._aimLostAt > 800) p._aimAt = null;
+                continue;
+            }
+            p._aimLostAt = 0;
+            if (!e.alive || e.pendingDeath || e.isKnocked || e.inBus || e.isFlying) continue;
+            if (p._aimAt !== e) {
+                // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
+                p._aimAt = e;
+                const br = p.brain;
+                p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
+            }
+            const dist = Math.hypot(p.x - e.x, p.y - e.y);
+            if (dist > WEAPONS.RIFLE.range) continue;
+            const sight = this.sightBetween(p, e, now);
+            if (!sight.visible) continue;
+            const piece = sight.piece;
+            if (piece) {
+                if (now < (p._reactAt || 0)) continue;
+                const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
+                if (mine) {
+                    Builds.edit(piece, now, 1100, Builds.editDelay(p));
+                    p.buildAction = 'Editando';
+                    p.buildActionAt = now;
+                } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3)) {
+                    this.shootBuild(p, piece, now);
+                }
+                continue;
+            }
+            const em = e.brain && e.brain.mem.get(p.id);
+            const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
+            this.worldShot(p, e, dist, this.getPhaseName(), now, unaware);
+        }
+
+        // Update bullets
+        this.bullets = this.bullets.filter(bullet => {
+            bullet.progress += bullet.speed;
+            return bullet.progress < 1.0;
+        });
+
+        if (this.phaseIndex !== -1 && this.aliveTeamsUnits() <= 1) {
+            this.endMatch();
+        }
+
+        // --- STORM SURGE LOGIC ---
+        if (this.phaseIndex >= 0 && this.phaseIndex < this.STORM_CONFIG.length) {
+            const config = this.STORM_CONFIG[this.phaseIndex];
+            const limit = config.surge || 100;
+            const aliveCount = this.alivePlayers.length;
+
+            if (aliveCount > limit) {
+                // Determine status: ACTIVE if we are closing or already had an ACTIVE surge (Accumulative)
+                if (this.phaseState === 'CLOSING' || this.stormSurge.status === 'ACTIVE') {
+                    if (this.stormSurge.status !== 'ACTIVE') {
+                        this.log(`⚠️ STORM SURGE ACTIVADO - Límite: ${limit} jugadores`, "system");
+                    }
+                    this.stormSurge.status = 'ACTIVE';
+                    // Accumulative: The target limit is always the SMALLEST limit encountered during active state
+                    this.stormSurge.activeLimit = Math.min(this.stormSurge.activeLimit || Infinity, limit);
+                } else {
+                    // WARNING mode: Only if not already ACTIVE
+                    if (this.stormSurge.status !== 'ACTIVE') {
+                        this.stormSurge.status = 'WARNING';
+                    }
+                }
+
+                const currentEnforcedLimit = (this.stormSurge.status === 'ACTIVE') ? this.stormSurge.activeLimit : limit;
+                this.stormSurge.limit = currentEnforcedLimit;
+                const playersToDie = aliveCount - currentEnforcedLimit;
+                this.stormSurge.playersToDie = playersToDie;
+
+                if (this.teamsInMatch) {
+                    // Duos: el umbral se calcula por EQUIPO (daño combinado de sus dos
+                    // miembros). Cuántos jugadores "deberían morir" se sigue calculando igual
+                    // que en Solo (población total), pero como un equipo no se puede partir,
+                    // se redondea hacia arriba a equipos completos: si "deberían morir" 3
+                    // jugadores, se ven afectados los 2 equipos con menos daño combinado.
+                    const aliveTeamIds = [...new Set(this.alivePlayers.map(p => p.team))];
+                    const teamDamage = new Map();
+                    aliveTeamIds.forEach(teamId => {
+                        const dmg = this.participants
+                            .filter(p => p.team === teamId)
+                            .reduce((sum, p) => sum + (p.damageDealt || 0), 0);
+                        teamDamage.set(teamId, dmg);
+                    });
+                    const teamsToDie = Math.min(aliveTeamIds.length, Math.ceil(playersToDie / 2));
+                    const sortedTeamIds = [...aliveTeamIds].sort((a, b) => {
+                        if (teamDamage.get(b) !== teamDamage.get(a)) return teamDamage.get(b) - teamDamage.get(a);
+                        return a - b;
+                    });
+                    const safeTeamCount = sortedTeamIds.length - teamsToDie;
+                    this.stormSurge.threshold = safeTeamCount > 0 ? teamDamage.get(sortedTeamIds[safeTeamCount - 1]) : -30;
+                    const firstBelowTeamId = sortedTeamIds[safeTeamCount];
+                    const firstBelowDamage = firstBelowTeamId !== undefined ? teamDamage.get(firstBelowTeamId) : -30;
+
+                    this.alivePlayers.forEach(p => {
+                        const dmg = teamDamage.get(p.team) || 0;
+                        const teamRank = sortedTeamIds.indexOf(p.team);
+                        if (teamRank < safeTeamCount) {
+                            p.surgeStatus = 'SAFE';
+                            let diff = Math.floor(dmg - firstBelowDamage);
+                            p.surgeDiff = diff === 0 ? 1 : diff;
+                        } else {
+                            p.surgeStatus = 'BELOW';
+                            let diff = Math.floor(dmg - this.stormSurge.threshold);
+                            p.surgeDiff = diff === 0 ? -1 : diff;
+                        }
+                    });
+                } else {
+                    // Solo (comportamiento original, intacto)
+                    const sortedByDmg = [...this.alivePlayers].sort((a, b) => {
+                        if (b.damageDealt !== a.damageDealt) return b.damageDealt - a.damageDealt;
+                        return this.participants.indexOf(a) - this.participants.indexOf(b);
+                    });
+
+                    this.stormSurge.threshold = sortedByDmg[currentEnforcedLimit - 1].damageDealt;
+                    const firstBelow = sortedByDmg[currentEnforcedLimit];
+
+                    this.alivePlayers.forEach(p => {
+                        const rank = sortedByDmg.indexOf(p);
+                        if (rank < currentEnforcedLimit) {
+                            p.surgeStatus = 'SAFE';
+                            let diff = Math.floor(p.damageDealt - (firstBelow ? firstBelow.damageDealt : -30));
+                            p.surgeDiff = diff === 0 ? 1 : diff;
+                        } else {
+                            p.surgeStatus = 'BELOW';
+                            let diff = Math.floor(p.damageDealt - this.stormSurge.threshold);
+                            p.surgeDiff = diff === 0 ? -1 : diff;
+                        }
+                    });
+                }
+
+                // Apply Surge Damage (25 HP every 5 seconds) — por jugador, igual en Solo y Duos.
+                // Un derribado ya tiene su propio temporizador de desangrado — no se le aplica
+                // daño de surge encima (su hp ya está a 0 a propósito, ver knockPlayer).
+                if (this.stormSurge.status === 'ACTIVE') {
+                    if (now - this.stormSurge.lastDmgTime >= 5000) {
+                        this.stormSurge.lastDmgTime = now;
+                        this.alivePlayers.forEach(p => {
+                            if (p.surgeStatus === 'BELOW' && !p.isKnocked) {
+                                let damage = 25;
+                                // "Jugadores más afectados por Storm Surge": daño total recibido (antes de
+                                // que el escudo lo absorba, igual que cualquier otro daño entrante).
+                                if (p.globalPlayer) p.globalPlayer.totalStormSurgeDamageTaken = (p.globalPlayer.totalStormSurgeDamageTaken || 0) + damage;
+                                if (p.shield > 0) {
+                                    if (p.shield >= damage) {
+                                        p.shield -= damage;
+                                        damage = 0;
+                                    } else {
+                                        damage -= p.shield;
+                                        p.shield = 0;
+                                    }
+                                }
+                                p.hp -= damage;
+                                if (p.hp <= 0 && p.alive) {
+                                    // Defer death processing: Match.js must log cause before cleanup.
+                                    p.pendingDeath = true;
+                                    p.pendingDeathTime = now;
+                                    p.lastStormDamageTime = now;
+                                }
+                            }
+                        });
+                    }
+                }
+            } else {
+                // If we are below the limit AND surge was active, we can deactivate it
+                if (this.stormSurge.status !== 'INACTIVE') {
+                    if (this.stormSurge.status === 'ACTIVE') {
+                        this.log(`✅ Storm Surge desactivado - Población estable`, "system");
+                    }
+                    this.stormSurge.status = 'INACTIVE';
+                    this.stormSurge.activeLimit = Infinity;
+                }
+
+                this.alivePlayers.forEach(p => {
+                    p.surgeStatus = 'SAFE';
+                    p.surgeDiff = 0;
+                });
+            }
+        }
+
+        // --- DEATH DETECTION / LOGGING / CLEANUP (STRICT ORDER) ---
+        // A. Detect HP <= 0
+        // B. Identify cause (storm recent? last attacker < 5s?)
+        // C. Emit log (processKill/processStormDeath)
+        // D. Cleanup happens inside processors AFTER logging
+        this.processPendingDeaths(now);
+    }
+
+    // Recoloca los cofres en suelo accesible (pegados a los edificios, como en sus puertas)
+    placeChestsInWorld() {
+        this._chestsPlaced = true;
+        const used = new Set();
+        const cellKey = (x, y) => Math.floor(x * 4) + ',' + Math.floor(y * 4);
+        this.chests.forEach(c => {
+            if (c.opened) return;
+            const accept = (x, y) => !used.has(cellKey(x, y)) && (!c.spot || isWithinSpotArea(x, y, c.spot));
+            const pos = World.placeChest(c.x, c.y, accept);
+            if (pos) { c.x = pos.x; c.y = pos.y; }
+            used.add(cellKey(c.x, c.y));
+        });
+    }
+
+    // ¿Se ven a y b? Relieve real con la altura de cada uno (pueden estar sobre construcciones),
+    // y la primera construcción que haya en medio (que no oculta, pero para las balas).
+    sightBetween(a, b, now) {
+        const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
+        const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
+        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + 1.3)) return { visible: false, piece: null };
+        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + 1.3, now);
+        return { visible: true, piece: hit ? hit.piece : null };
+    }
+
+    // Pelea con una construcción en medio: si es del que dispara, la "edita" (abre un hueco un
+    // momento) y dispara; si es del rival, dispara a la pieza para romperla.
+    resolveBuildFight(p1, p2, piece, firstShooter, context, now) {
+        let shooter = firstShooter || (Math.random() < 0.5 ? p1 : p2);
+        const other = shooter === p1 ? p2 : p1;
+        const mine = (pl) => piece.owner === pl.id || (pl.team != null && piece.team === pl.team);
+        if (mine(shooter)) {
+            Builds.edit(piece, now, 1100, Builds.editDelay(shooter));
+            shooter.buildAction = 'Editando';
+            shooter.buildActionAt = now;
+            this.resolveFight(shooter, other, context, shooter);
+            return;
+        }
+        if (mine(other) && !firstShooter && Math.random() < 0.5) {
+            // El de dentro también puede asomarse editando su pared
+            Builds.edit(piece, now, 1100, Builds.editDelay(other));
+            other.buildAction = 'Editando';
+            other.buildActionAt = now;
+            this.resolveFight(other, shooter, context, other);
+            return;
+        }
+        this.shootBuild(shooter, piece, now);
+    }
+
+    shootBuild(attacker, piece, now) {
+        const c = Builds.pieceCenter(piece);
+        const dist = Math.hypot(c.x - attacker.x, c.y - attacker.y);
+        const weaponEntry = dist < WEAPONS.SHOTGUN.range
+            ? (attacker.inventory.shotgun || attacker.inventory.rifle)
+            : (attacker.inventory.rifle || attacker.inventory.shotgun);
+        if (!weaponEntry) return;
+        const weaponConfig = WEAPONS[weaponEntry.type];
+        if (attacker.weaponSwitchCooldown > now) return;
+        if (attacker.lastWeaponUsed && attacker.lastWeaponUsed !== weaponEntry.type) {
+            attacker.weaponSwitchCooldown = now + 500;
+            attacker.lastWeaponUsed = weaponEntry.type;
+            return;
+        }
+        if (now - attacker.lastShotTime < 1000 / weaponConfig.fireRate) return;
+        if (dist > weaponConfig.range) return;
+        const dmg = weaponConfig.stats[weaponEntry.rarity].dmg;
+        const destroyed = Builds.damage(this, piece, dmg);
+        this.bullets.push({
+            x: attacker.x, y: attacker.y, targetX: c.x, targetY: c.y, za: attacker.z ?? undefined, zb: c.z - 1.3,
+            progress: 0, speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
+            type: weaponEntry.type, hit: false, build: true
+        });
+        attacker.lastShotTime = now;
+        attacker.lastWeaponUsed = weaponEntry.type;
+        attacker.aimAngle = Math.atan2(c.y - attacker.y, c.x - attacker.x);
+        attacker.aimUntil = now + 2500;
+        attacker.buildsDestroyed = (attacker.buildsDestroyed || 0) + (destroyed ? 1 : 0);
+        this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
+    }
+
+    // ---------- PELEAS CON EL MUNDO 3D ----------
+    // Un enfrentamiento dura: una vez empieza, los dos siguen disparándose cada tick (cada uno a
+    // la cadencia de su arma) mientras se vean, en vez de tirar un dado por disparo suelto.
+    // Cada disparo tiene en cuenta puntería (microGame), distancia, arma, cargador y recarga,
+    // tiempo de reacción, si tirador o blanco se mueven, altura, cobertura parcial y si el
+    // blanco le había visto. La escopeta pierde daño con la distancia; los tiros a la cabeza
+    // dependen de la puntería.
+    resolveWorldFight(p1, p2, context, only = null) {
+        const now = Date.now();
+        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        for (const [a, b] of [[p1, p2], [p2, p1]]) {
+            if (!a._fight || a._fight.foe !== b || now > a._fight.until) {
+                // Pelea nueva para "a": tarda en reaccionar (más si le han pillado desprevenido)
+                const surprised = only && only !== a;
+                a._reactAt = only === a ? now : now + (surprised ? 520 : 260) - (a.microGame || 50) * (surprised ? 3.4 : 1.8);
+            }
+            a._fight = { foe: b, until: now + 3500 };
+        }
+        const order = only ? [only] : (Math.random() < 0.5 ? [p1, p2] : [p2, p1]);
+        for (const a of order) {
+            const b = a === p1 ? p2 : p1;
+            if (!a.alive || a.isKnocked || a.pendingDeath || !b.alive || b.pendingDeath) continue;
+            this.worldShot(a, b, dist, context, now, only === a && !this.isAware(b, a, dist, now));
+        }
+    }
+
+    worldShot(a, b, dist, context, now, unaware) {
+        if (now < (a._reactAt || 0)) return;
+        const inv = a.inventory || {};
+        // Puntería (sub-stat), peor con tilt y, si tiene poca compostura, cuando va low
+        const tilt = (a.brain && a.brain.tilt) || 0;
+        const comp = Builds.stat(a, 'composure');
+        const lowHp = a.hp + a.shield < 80 ? 1 : 0;
+        const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
+        const reflex = Builds.stat(a, 'reflexes');
+        const ammo = a._ammo || (a._ammo = {});
+        for (const t of ['RIFLE', 'SHOTGUN']) {
+            // Fin de recarga; y fuera de pelea recarga sola (como hace cualquiera entre peleas)
+            if (ammo[t + '_r'] && now >= ammo[t + '_r']) { ammo[t] = MAGS[t].size; ammo[t + '_r'] = 0; }
+            if (ammo[t] == null || (!ammo[t + '_r'] && now - (a.lastShotTime || 0) > MAGS[t].reload)) ammo[t] = MAGS[t].size;
+        }
+        const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
+        const preferShotgun = dist < WEAPONS.SHOTGUN.range * 1.1;
+        const first = preferShotgun ? inv.shotgun : inv.rifle, second = preferShotgun ? inv.rifle : inv.shotgun;
+        const w = usable(first) ? first : usable(second) ? second : null;
+        if (!w) return; // recargando todo
+        const cfg = WEAPONS[w.type];
+        if (a.weaponSwitchCooldown > now) return;
+        if (a.lastWeaponUsed && a.lastWeaponUsed !== w.type) {
+            // Cambiar de arma: un pro lo hace casi al instante
+            a.weaponSwitchCooldown = now + 600 - reflex * 400;
+            a.lastWeaponUsed = w.type;
+            return;
+        }
+        if (now - (a.lastShotTime || 0) < 1000 / cfg.fireRate) return;
+        if (dist > cfg.range) return;
+        const stats = cfg.stats[w.rarity];
+        const r = dist / cfg.range;
+        const bMicro = Builds.stat(b, 'movement'); // esquivar balas (strafe, saltos, ir de lado)
+        let hit, dmgMult = 1;
+        if (w.type === 'SHOTGUN') {
+            // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
+            hit = 0.5 + micro * 0.38;
+            dmgMult = Math.max(0.3, 1.1 - r * 0.75);
+        } else {
+            hit = (0.22 + micro * 0.5) * (1 - 0.55 * Math.pow(r, 1.2));
+            // Dispersión al vaciar el cargador seguido (el bueno dispara a ráfagas cortas)
+            a._spray = now - (a.lastShotTime || 0) < 450 ? (a._spray || 0) + 1 : 0;
+            hit *= Math.max(0.55, 1 - a._spray * 0.06 * (1.2 - micro));
+        }
+        const moving = (q) => Math.hypot(q.vx || 0, q.vy || 0) > 0.015;
+        if (moving(a)) hit *= 1 - 0.3 * (1 - micro * 0.6);           // disparar corriendo (rotando, huyendo...)
+        if (unaware) hit *= 1.25;                                    // blanco quieto y confiado
+        else if (moving(b)) hit *= 1 - 0.28 * bMicro;                // el buen jugador hace strafe
+        const dh = (a.z ?? 0) - (b.z ?? 0);
+        if (dh > 1.5) hit *= 1 + Math.min(0.3, dh * 0.03);           // desde arriba
+        else if (dh < -1.5) hit *= Math.max(0.75, 1 + dh * 0.025);   // desde abajo solo asoma la cabeza
+        if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
+        if (b.isHealing) hit *= 1.1;
+        if (b.isHuman && b.airborne) hit *= 0.85;                   // saltando cuesta más darle
+        hit = Math.max(0.03, Math.min(0.95, hit));
+
+        let finalDamage = 0;
+        if (Math.random() < hit) {
+            const hsChance = w.type === 'SHOTGUN'
+                ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
+                : (0.05 + micro * 0.22) * (1 - r * 0.5);
+            let dmg = stats.dmg * dmgMult;
+            if (Math.random() < hsChance) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
+            finalDamage = Math.round(dmg);
+            a.damageDealt += finalDamage;
+            a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
+        }
+        ammo[w.type]--;
+        if (ammo[w.type] <= 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
+        this.bullets.push({
+            x: a.x, y: a.y, targetX: b.x, targetY: b.y,
+            za: a.z ?? undefined, zb: b.z ?? undefined,
+            progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25,
+            type: w.type, hit: finalDamage > 0
+        });
+        a.lastShotTime = now;
+        a.lastWeaponUsed = w.type;
+        this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id });
+        a.aimAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        a.aimUntil = now + 2500;
+        b.aimAngle = Math.atan2(a.y - b.y, a.x - b.x);
+        b.aimUntil = now + 3000;
+        b.lastThreat = a;
+        b.lastThreatTime = now;
+        if (finalDamage > 0) this.applyHit(a, b, finalDamage, dist, context, now);
+    }
+
+    // ¿Se ha dado cuenta "a" de que "b" está ahí? (con el mundo 3D; la línea de visión ya se comprobó)
+    isAware(a, b, dist, now) {
+        if (dist < 2.5) return true;                              // lo tiene encima: lo oye
+        if (now - (b.lastShotTime || 0) < 1500) return true;      // está disparando: se delata
+        const facing = (a.aimUntil && now < a.aimUntil) ? a.aimAngle : a.rotation;
+        if (typeof facing !== 'number' || Number.isNaN(facing)) return true;
+        let diff = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) - facing) % (Math.PI * 2);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        let half = (95 + (a.gameSens || 50) * 0.35) * Math.PI / 180; // 95°-130° a cada lado
+        if (a.isHealing || a.isOpeningChest) half *= 0.7;            // concentrado en otra cosa
+        return diff <= half;
+    }
+
+    snapshotDeathContext(player) {
+        if (!player) return null;
+        if (player._deathSnapshot) return player._deathSnapshot;
+        player._deathSnapshot = {
+            lastAttacker: player.lastAttacker || null,
+            lastAttackerTime: typeof player.lastAttackerTime === 'number' ? player.lastAttackerTime : null,
+            lastStormDamageTime: typeof player.lastStormDamageTime === 'number' ? player.lastStormDamageTime : null,
+            hasHealedSinceDamage: !!player.hasHealedSinceDamage
+        };
+        return player._deathSnapshot;
+    }
+
+    processPendingDeaths(now) {
+        // Un derribado tiene hp=0 a propósito (ver knockPlayer) — no es una muerte pendiente,
+        // su desenlace lo lleva el temporizador de desangrado / reanimación / remate en update().
+        const victims = this.alivePlayers.filter(p => p && p.alive && !p.isKnocked && ((p.hp || 0) <= 0 || p.pendingDeath));
+        for (const victim of victims) {
+            const snap = this.snapshotDeathContext(victim);
+            const stormRecent = !!(snap && snap.lastStormDamageTime && (now - snap.lastStormDamageTime) <= 1200);
+            const attackerRecent = !!(snap && snap.lastAttacker && snap.lastAttacker.alive && snap.lastAttackerTime && (now - snap.lastAttackerTime) <= 5000);
+
+            // Priority: prefer the real last damage source when we can infer it.
+            // If there was no storm tick recently and a player hit within 5s => elimination.
+            if (!stormRecent && attackerRecent) {
+                this.processKill(snap.lastAttacker, victim, "Eliminación");
+            } else {
+                this.processStormDeath(victim);
+            }
+        }
+    }
+
+    goToNextPhase() {
+        this.phaseIndex++;
+        if (this.phaseIndex >= this.STORM_CONFIG.length) {
+            this.phaseIndex = this.STORM_CONFIG.length - 1;
+        } else {
+            this.phaseState = 'WAITING';
+            this.lastPhaseChange = Date.now();
+            this.updateStormTargets();
+            this.log(`Fase: ${this.getPhaseName()} - Aviso`, "info");
+            this.degradeLoot();
+        }
+    }
+
+    getPhaseName() {
+        return `Fase ${this.phaseIndex}`;
+    }
+
+    degradeLoot() {
+        this.alivePlayers.forEach(p => {
+            if (p.lootLevel > 0) p.lootLevel--;
+        });
+    }
+
+    log(msg, type = "info") {
+        this.events.unshift({ message: msg, type, time: new Date().toLocaleTimeString() });
+    }
+
+
+    endMatch() {
+        const winner = this.alivePlayers[0] || (this.deadPlayers.length > 0 ? this.deadPlayers[this.deadPlayers.length - 1] : null);
+        this.phaseIndex = -1;
+
+        if (winner) {
+            const p = winner;
+
+            if (p.team && p.teamRef) {
+                // ===== DUOS: el equipo gana como UNA unidad =====
+                // USER REQUEST: el dúo tiene una puntuación conjunta (no se puntúa por
+                // separado y se suma) — la colocación/puntos de la victoria van UNA vez al
+                // equipo. Cada jugador se queda solo con un registro personal (para
+                // Nemesis/rival/gráfica/"High Kill Win"), sin sumar a su propia puntuación.
+                const team = p.teamRef;
+                const mate = p.teammate;
+                const pts = this.scoring.placements[1] || 0;
+                this.log(`¡${team.player1.nombre} y ${team.player2.nombre} ganan la partida! (1º -> +${pts}pts)`, "success");
+
+                if (!team.matchHistory.some(h => h.matchId === this.id && h.rank === 1)) {
+                    const mateSnap = mate
+                        ? (mate.alive
+                            ? { kills: mate.kills || 0, timeAlive: mate.timeAlive || 0 }
+                            : (mate._teamDeathSnapshot || { kills: mate.kills || 0, timeAlive: mate.timeAlive || 0 }))
+                        : { kills: 0, timeAlive: 0 };
+                    const pSnap = { kills: p.kills || 0, timeAlive: p.timeAlive || 0 };
+                    const teamKillsThisMatch = pSnap.kills + mateSnap.kills;
+                    const teamTimeAlive = Math.max(pSnap.timeAlive, mateSnap.timeAlive);
+
+                    team.totalPoints += pts;
+                    team.totalWins++;
+                    team.sumOfPlacements += 1;
+                    // "High Kill Win" — la victoria (rank 1) con más kills COMBINADAS del equipo.
+                    team.bestWinKills = Math.max(team.bestWinKills || 0, teamKillsThisMatch);
+                    team.matchHistory.unshift({
+                        matchId: this.id,
+                        rank: 1,
+                        kills: teamKillsThisMatch,
+                        points: pts + (teamKillsThisMatch * this.scoring.kill),
+                        timestamp: Date.now(),
+                        timeAlive: teamTimeAlive
+                    });
+
+                    // Estadísticas PERSONALES (rankings del torneo: daño, distancia, tiempo
+                    // en tormenta, "High Kill Win"...) y registro propio (Nemesis/rival/
+                    // gráfica) — sin sumar a la puntuación total, que ahora es del equipo.
+                    [{ mp: p, snap: pSnap }, { mp: mate, snap: mateSnap }].forEach(({ mp, snap }) => {
+                        if (!mp || !mp.globalPlayer) return;
+                        const g = mp.globalPlayer;
+                        g.bestWinKills = Math.max(g.bestWinKills || 0, snap.kills);
+                        g.matchHistory.unshift({
+                            matchId: this.id,
+                            rank: 1,
+                            kills: snap.kills,
+                            points: pts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
+                            timestamp: Date.now(),
+                            timeAlive: snap.timeAlive
+                        });
+                        if (mp.alive) {
+                            // Seguía vivo al terminar: nunca pasó por su propia limpieza de
+                            // muerte, así que sus stats de "fin de partida" se añaden aquí (si
+                            // ya murió antes en esta misma partida, ya se hizo en su momento).
+                            g.gamesPlayed = (g.gamesPlayed || 0) + 1;
+                            g.totalTimeAlive = (g.totalTimeAlive || 0) + (mp.timeAlive || 0);
+                            g.totalDamageDealt = (g.totalDamageDealt || 0) + (mp.matchDamageDealt || 0);
+                            g.totalDamageTaken = (g.totalDamageTaken || 0) + (mp.totalDamageTaken || 0);
+                            g.totalDistanceTraveled = (g.totalDistanceTraveled || 0) + (mp.distanceTraveled || 0);
+                            g.totalTimeInStorm = (g.totalTimeInStorm || 0) + (mp.timeInStorm || 0);
+                        }
+                    });
+                }
+
+                this.log(`Returning winning team to queue.`, "system");
+                this.returnToQueueCallback(team);
+            } else if (p.globalPlayer) {
+                // ===== SOLO: comportamiento original, intacto =====
+                const global = p.globalPlayer;
+                const pts = this.scoring.placements[1] || 0;
+                this.log(`¡${winner.nombre} gana la partida! (1º -> +${pts}pts)`, "success");
+
+                if (!global.matchHistory.some(h => h.matchId === this.id && h.rank === 1)) {
+                    global.totalPoints += pts;
+                    global.gamesPlayed = (global.gamesPlayed || 0) + 1; // Safe increment
+                    global.totalWins++;
+                    global.sumOfPlacements += 1;
+                    global.totalTimeAlive = (global.totalTimeAlive || 0) + (p.timeAlive || 0);
+                    global.totalDamageDealt = (global.totalDamageDealt || 0) + (p.matchDamageDealt || 0);
+                    global.totalDamageTaken = (global.totalDamageTaken || 0) + (p.totalDamageTaken || 0);
+                    global.totalDistanceTraveled = (global.totalDistanceTraveled || 0) + (p.distanceTraveled || 0);
+                    global.totalTimeInStorm = (global.totalTimeInStorm || 0) + (p.timeInStorm || 0);
+                    // "High Kill Win": la victoria (rank 1) con más kills conseguida en el torneo.
+                    global.bestWinKills = Math.max(global.bestWinKills || 0, p.kills || 0);
+                    global.matchHistory.unshift({
+                        matchId: this.id,
+                        rank: 1,
+                        kills: p.kills || 0,
+                        points: pts + ((p.kills || 0) * this.scoring.kill),
+                        timestamp: Date.now(), // para la gráfica de evolución de puntos (eje = tiempo real del torneo)
+                        timeAlive: p.timeAlive || 0
+                    });
+                    // Freeze final ranking
+                    const sorted = [...this.allPlayersInTournament].sort((a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills);
+                    p.tournamentRankAtEnd = sorted.findIndex(x => x.id === global.id) + 1;
+                }
+
+                this.log(`Returning winner ${global.nombre} to queue. GP: ${global.gamesPlayed}`, "system");
+                this.returnToQueueCallback(global);
+            } else {
+                this.log(`Error: Winner ${p.nombre} missing global reference`, "error");
+            }
+        } else {
+            this.log("No winner found/alive?", "error");
+        }
+        this.log("Partida Finalizada", "system");
+        this.alivePlayers = [];
+    }
+
+    finishOpeningChest(p) {
+        if (!p.targetChest || p.targetChest.opened) {
+            p.isOpeningChest = false;
+            return;
+        }
+        p.targetChest.opened = true;
+        p.isOpeningChest = false;
+        // Con construcciones: los cofres también dan materiales (30 de uno al azar)
+        if (World.ready && p.materials) {
+            const m = ['wood', 'wood', 'stone', 'metal'][Math.floor(Math.random() * 4)];
+            p.materials[m] = Math.min(p.maxMaterials || 500, (p.materials[m] || 0) + 30);
+        }
+        if (p.globalPlayer) p.globalPlayer.totalChestsOpened = (p.globalPlayer.totalChestsOpened || 0) + 1;
+
+        // 1. ALWAYS GIVE A WEAPON
+        const wKeys = Object.keys(WEAPONS);
+        const wType = wKeys[Math.floor(Math.random() * wKeys.length)];
+        const weaponData = WEAPONS[wType];
+
+        // Roll for rarity
+        const rRand = Math.random();
+        let rProb = 0;
+        let rarity = "COMUN";
+        for (let rKey in RARITIES) {
+            rProb += RARITIES[rKey].chance;
+            if (rRand <= rProb) { rarity = rKey; break; }
+        }
+        p.addLoot({ type: wType, rarity: rarity });
+
+        // 2. ALWAYS GIVE A CONSUMABLE
+        const iRand = Math.random();
+        let iProb = 0;
+        let itemKey = "MINI_SHIELD";
+        for (let entry of ITEM_POOL) {
+            iProb += entry.chance;
+            if (iRand <= iProb) { itemKey = entry.name; break; }
+        }
+        p.addLoot({ type: "ITEM", name: itemKey });
+    }
+
+    // USER REQUEST: rematar a un derribado requiere disparar de verdad (arma, alcance,
+    // cadencia — igual que un combate normal), pero con mucha más precisión (no puede
+    // esquivar ni devolver fuego). Cada impacto resta a su "vida roja" (knockedHp) en vez de
+    // matarlo al instante; cuando esa vida roja llega a 0, ahí sí se produce la eliminación.
+    resolveFinishingShot(attacker, victim) {
+        const now = Date.now();
+        const dist = Math.sqrt((attacker.x - victim.x) ** 2 + (attacker.y - victim.y) ** 2);
+
+        let weaponEntry = dist < WEAPONS.SHOTGUN.range ?
+            (attacker.inventory.shotgun || attacker.inventory.rifle) :
+            (attacker.inventory.rifle || attacker.inventory.shotgun);
+        if (!weaponEntry) return; // sin arma, no puede rematar
+
+        const weaponConfig = WEAPONS[weaponEntry.type];
+
+        if (attacker.weaponSwitchCooldown > now) return;
+        if (attacker.lastWeaponUsed && attacker.lastWeaponUsed !== weaponEntry.type) {
+            attacker.weaponSwitchCooldown = now + 500;
+            attacker.lastWeaponUsed = weaponEntry.type;
+            return;
+        }
+        const fireRateCooldown = 1000 / weaponConfig.fireRate;
+        if (now - attacker.lastShotTime < fireRateCooldown) return;
+        if (dist > weaponConfig.range) return;
+        if (World.ready && !World.hasLineOfSight(attacker.x, attacker.y, victim.x, victim.y, 1.6, 0.5)) return;
+        this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
+
+        const stats = weaponConfig.stats[weaponEntry.rarity];
+        const baseDamage = stats.dmg;
+
+        // Precisión muy alta (derribado = blanco fácil), con una caída suave por distancia.
+        let accuracy = 0.9;
+        const distRatio = dist / weaponConfig.range;
+        accuracy *= Math.max(0.75, 1 - distRatio * 0.25);
+
+        const hit = Math.random() < accuracy;
+        this.bullets.push({
+            x: attacker.x, y: attacker.y,
+            targetX: victim.x, targetY: victim.y,
+            za: victim.z == null ? undefined : attacker.z, zb: victim.z == null ? undefined : victim.z - 1.0,
+            progress: 0,
+            speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
+            type: weaponEntry.type,
+            hit
+        });
+
+        attacker.lastShotTime = now;
+        attacker.lastWeaponUsed = weaponEntry.type;
+
+        if (hit) {
+            victim.knockedHp -= baseDamage;
+            if (victim.knockedHp <= 0) {
+                this.processKill(attacker, victim, "Remate");
+            }
+        }
+    }
+
+    resolveFight(p1, p2, context, firstShooter = null) {
+        if (World.ready) return this.resolveWorldFight(p1, p2, context, firstShooter);
+        const now = Date.now();
+        const dist = Math.sqrt((p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2);
+
+        // NORMAL FIGHT
+        let attacker = p1;
+        let defender = p2;
+        if (firstShooter) {
+            // Solo uno ha visto al otro: dispara él (el otro le da la espalda)
+            attacker = firstShooter;
+            defender = firstShooter === p1 ? p2 : p1;
+        } else if (Math.random() < 0.5) {
+            attacker = p2;
+            defender = p1;
+        }
+        const defenderUnaware = firstShooter === attacker;
+
+        const buildingStrength = 0.5 + (defender.macroGame / 250) * 0.4;
+        const coverReliability = Math.random() < (0.4 + (defender.gameSens / 175));
+
+        let weaponEntry = dist < WEAPONS.SHOTGUN.range ?
+            (attacker.inventory.shotgun || attacker.inventory.rifle) :
+            (attacker.inventory.rifle || attacker.inventory.shotgun);
+
+        let finalDamage = 0;
+        if (weaponEntry) {
+            const weaponConfig = WEAPONS[weaponEntry.type];
+
+            // Check weapon switch cooldown (500ms)
+            if (attacker.weaponSwitchCooldown > now) {
+                return; // Still in weapon switch animation
+            }
+
+            // Check if weapon changed
+            if (attacker.lastWeaponUsed && attacker.lastWeaponUsed !== weaponEntry.type) {
+                // Weapon switched, apply 500ms cooldown
+                attacker.weaponSwitchCooldown = now + 500;
+                attacker.lastWeaponUsed = weaponEntry.type;
+                return; // Can't shoot immediately after switching
+            }
+
+            // Check fire rate cooldown
+            const fireRateCooldown = 1000 / weaponConfig.fireRate; // ms between shots
+            const timeSinceLastShot = now - attacker.lastShotTime;
+
+            if (timeSinceLastShot < fireRateCooldown) {
+                return; // Can't shoot yet, fire rate cooldown
+            }
+
+            // STRICT RANGE CHECK: If dist > weapon range, no hit possible
+            if (dist > weaponConfig.range) {
+                return; // Out of range
+            }
+
+            const stats = weaponConfig.stats[weaponEntry.rarity];
+            // FIXED DAMAGE: Stats NO LONGER affect base weapon damage (Universal damage)
+            let baseDamage = stats.dmg;
+
+            const accuracyBase = 0.10 + (attacker.microGame / 100) * 0.50;
+            // Linear falloff: 1.0 at dist=0, 0.5 at dist=range (or adjust curve)
+            // Let's use: Full accuracy close up, dropping to 30% at max range
+            const distRatio = dist / weaponConfig.range;
+            const distFactor = 1.0 - (distRatio * 0.7);
+
+            let accuracy = accuracyBase * Math.max(0.1, distFactor);
+
+            if (coverReliability) accuracy *= (1 - buildingStrength);
+            if (defender.isBoxed && !World.ready) accuracy *= 0.15;
+
+            // STAT IMPORTANCE (MICRO): Defensive mechanics/reflexes help avoid shots
+            // (no puede esquivar lo que no ve venir)
+            if (!defenderUnaware && Math.random() < (0.1 + (defender.microGame / 120))) accuracy *= 0.6;
+
+            const hAttacker = (World.ready && typeof attacker.z === 'number') ? attacker.z : getHeight(attacker.x, attacker.y);
+            const hDefender = (World.ready && typeof defender.z === 'number') ? defender.z : getHeight(defender.x, defender.y);
+            if (World.ready) {
+                // Ventaja de altura real (metros): hasta +35% desde arriba, hasta -25% desde abajo
+                const dh = hAttacker - hDefender;
+                if (dh > 1.5) accuracy *= 1 + Math.min(0.35, dh * 0.035);
+                else if (dh < -1.5) accuracy *= Math.max(0.75, 1 + dh * 0.025);
+                // Cobertura parcial: solo le asoma la cabeza por encima de un coche, muro, roca...
+                if (World.bodyCovered(defender, attacker)) accuracy *= 0.55;
+                // Blanco en movimiento (strafe) más difícil de acertar
+                if (Math.hypot(defender.vx || 0, defender.vy || 0) > 0.015) accuracy *= 0.88;
+            } else {
+                // USER REQUEST: Building Defense (3)
+                if (getMapChar(defender.x, defender.y) === '3') {
+                    accuracy *= 0.7; // Increased building defense impact
+                }
+
+                // USER REQUEST: Height Advantage
+                if (hAttacker > hDefender + 2) {
+                    accuracy *= 1.25; // 25% better chance to hit from above
+                }
+            }
+
+            if (Math.random() < accuracy) {
+                // Headshot Logic: 20% chance
+                if (Math.random() < 0.20) {
+                    baseDamage *= (stats.hs || 1.5);
+                }
+                finalDamage = baseDamage;
+                attacker.damageDealt += finalDamage; // Puntuación Storm Surge (neta: ver más abajo, se resta el daño recibido)
+                attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + finalDamage; // Stat limpia (sin el offset de -30) para el modal de estadísticas
+            }
+
+            // Create visual bullet
+            this.bullets.push({
+                x: attacker.x,
+                y: attacker.y,
+                targetX: defender.x,
+                targetY: defender.y,
+                za: attacker.z ?? undefined,
+                zb: defender.z ?? undefined,
+                progress: 0,
+                speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
+                type: weaponEntry.type,
+                hit: finalDamage > 0
+            });
+
+            // Update combat timestamps
+            attacker.lastShotTime = now;
+            attacker.lastWeaponUsed = weaponEntry.type;
+            this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
+            // Ambos se encaran: el atacante apunta y el defensor se gira hacia el disparo
+            attacker.aimAngle = Math.atan2(defender.y - attacker.y, defender.x - attacker.x);
+            attacker.aimUntil = now + 2500;
+            defender.aimAngle = Math.atan2(attacker.y - defender.y, attacker.x - defender.x);
+            defender.aimUntil = now + 3000;
+            defender.lastThreat = attacker;
+            defender.lastThreatTime = now;
+        }
+
+        this.applyHit(attacker, defender, finalDamage, dist, context, now);
+    }
+
+    // Impacto de un jugador a otro: daño, registro, huida temprana y derribo/eliminación
+    applyHit(attacker, defender, finalDamage, dist, context, now) {
+        if (finalDamage > 0) {
+            defender.lastAttacker = attacker;
+            defender.lastDamageTime = now;
+            defender.lastAttackerTime = now;
+            defender.hasHealedSinceDamage = false;
+            // Storm Surge: la puntuación de cada jugador es daño infligido - daño recibido de
+            // OTROS jugadores (la tormenta y el propio surge no restan, para no crear una
+            // espiral). Por eso se descuenta aquí, único punto donde un jugador daña a otro.
+            defender.damageDealt -= finalDamage;
+            if (typeof defender.takeDamage === 'function') {
+                defender.takeDamage(finalDamage);
+            } else {
+                // Fallback (shouldn't happen): apply damage directly
+                if (defender.shield > 0) {
+                    const toShield = Math.min(defender.shield, finalDamage);
+                    defender.shield -= toShield;
+                    if (finalDamage > toShield) defender.hp -= (finalDamage - toShield);
+                } else {
+                    defender.hp -= finalDamage;
+                }
+            }
+
+            // TEMP: Log Tags
+            this.log(`${attacker.nombre} hits ${defender.nombre} for ${Math.floor(finalDamage)} (${Math.floor(dist)}m)`, "info");
+
+            // User Request: Early fights don't always end in death
+            // If in early game and defender gets low, they might flee
+            const currentPhase = context; // resolveFight receives phaseName as context
+            if (defender.hp < 40 && (currentPhase === "Fase 0" || currentPhase === "Fase 1" || currentPhase === "Fase 2")) {
+                if (Math.random() < 0.7) {
+                    defender.waitTime = 1000; // Stunned/Building for a second
+                    // Force a retreat in opposite direction next tick
+                    const angle = Math.atan2(defender.y - attacker.y, defender.x - attacker.x);
+                    defender.targetX = defender.x + Math.cos(angle) * 10;
+                    defender.targetY = defender.y + Math.sin(angle) * 10;
+                    defender.targetChestId = null;
+                }
+            }
+        }
+
+        if (defender.hp <= 0 && defender.alive) {
+            // Duos: si el compañero del defensor sigue en pie (vivo y no derribado), lo derriba
+            // en vez de matarlo — le da opción a ser reanimado. Si no (compañero ya caído o
+            // derribado, o modo Solo), es una eliminación normal.
+            if (defender.team && !defender.isKnocked && defender.teammate && defender.teammate.alive && !defender.teammate.isKnocked) {
+                this.knockPlayer(defender, attacker);
+            } else {
+                this.processKill(attacker, defender, context);
+            }
+        }
+    }
+
+    knockPlayer(defender, attacker) {
+        defender.isKnocked = true;
+        defender.hp = 0;
+        defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
+        defender.lastAttacker = attacker;
+        defender.lastAttackerTime = Date.now();
+        defender.hasHealedSinceDamage = false;
+        this.log(`${attacker.nombre} derriba a ${defender.nombre}`, "kill");
+        if (sim) sim.logGlobal(`${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})`);
+    }
+
+    // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
+    // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (sin rematador),
+    // usando sus propias kills/tiempo de vida acumulados hasta ahora.
+    cascadeFinalizeKnockedTeammate(mp) {
+        if (!mp || !mp.alive) return;
+        mp.isKnocked = false;
+        mp.alive = false;
+        mp.pendingDeath = false;
+        if (!this.deadPlayers.includes(mp)) this.deadPlayers.push(mp);
+        this.alivePlayers = this.alivePlayers.filter(p => p !== mp);
+        this.clearCombatTargets(mp);
+        if (mp.globalPlayer) {
+            mp.globalPlayer.gamesPlayed++;
+            mp.hp = 100;
+            mp.shield = 100;
+            mp.globalPlayer.totalTimeAlive = (mp.globalPlayer.totalTimeAlive || 0) + (mp.timeAlive || 0);
+            mp.globalPlayer.totalDamageDealt = (mp.globalPlayer.totalDamageDealt || 0) + (mp.matchDamageDealt || 0);
+            mp.globalPlayer.totalDamageTaken = (mp.globalPlayer.totalDamageTaken || 0) + (mp.totalDamageTaken || 0);
+            mp.globalPlayer.totalDistanceTraveled = (mp.globalPlayer.totalDistanceTraveled || 0) + (mp.distanceTraveled || 0);
+            mp.globalPlayer.totalTimeInStorm = (mp.globalPlayer.totalTimeInStorm || 0) + (mp.timeInStorm || 0);
+        }
+    }
+
+    clearCombatTargets(deadPlayer) {
+        // Clear any stale combat references so nobody keeps "shooting a ghost".
+        this.participants.forEach(p => {
+            if (!p || !p.alive) return;
+            if (p.lastAttacker === deadPlayer) p.lastAttacker = null;
+            if (p.targetEnemy === deadPlayer) p.targetEnemy = null; // optional, if present
+        });
+    }
+
+    processKill(winner, loser, context) {
+        // Make idempotent: allow calling even if loser.alive is already false.
+        if (this.deadPlayers.includes(loser)) return;
+
+        // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
+        this.snapshotDeathContext(loser);
+
+        // Con construcciones: el ganador recoge los materiales del eliminado
+        if (World.ready && winner && winner.materials && loser.materials && winner !== loser) {
+            for (const m of ['wood', 'stone', 'metal']) {
+                winner.materials[m] = Math.min(winner.maxMaterials || 500, (winner.materials[m] || 0) + (loser.materials[m] || 0));
+                loser.materials[m] = 0;
+            }
+        }
+
+        // Duos: si el compañero está derribado (no puede seguir jugando ni reanimarse a sí
+        // mismo), el equipo queda eliminado ahora mismo con esta muerte — se le da por caído
+        // también a él, en el mismo instante (nadie queda para reanimarlo).
+        if (loser.team && loser.teammate && loser.teammate.isKnocked) {
+            this.cascadeFinalizeKnockedTeammate(loser.teammate);
+        }
+
+        // LOG ANTES del cleanup (rank calculado antes de sacar al jugador de alivePlayers)
+        const rank = this.computeRank(loser); // incluye al loser (o a su equipo, en Duos)
+        const teammateStillAlive = !!(loser.team && loser.teammate && loser.teammate.alive && !loser.teammate.isKnocked);
+        const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
+        const verb = context === 'Remate' ? 'remata a' : 'eliminó a';
+        if (teammateStillAlive) {
+            // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
+            this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
+        } else if (loser.team) {
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
+        } else {
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} (${rank}º -> +${placementPts}pts)`, "kill");
+        }
+        if (sim) {
+            sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
+            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: loser.x, y: loser.y, phase: this.phaseIndex });
+            // Registro del enfrentamiento — alimenta Nemesis / Víctima favorita / Rival más
+            // frecuente (stats personalizadas) y "1v1 más repetidos" (stats del torneo).
+            if (!sim.killLog) sim.killLog = [];
+            if (winner.globalPlayer && loser.globalPlayer) {
+                sim.killLog.push({ killerId: winner.globalPlayer.id, victimId: loser.globalPlayer.id, matchId: this.id });
+            }
+        }
+
+        // Headshot % — probabilidad de que la baja sea headshot, influida por el Micro Game
+        // (mecánicas/puntería) del atacante.
+        if (winner.globalPlayer) {
+            const headshotChance = 0.12 + ((winner.globalPlayer.baseMicro ?? 50) / 100) * 0.28; // 12%-40%
+            if (Math.random() < headshotChance) {
+                winner.globalPlayer.totalHeadshots = (winner.globalPlayer.totalHeadshots || 0) + 1;
+            }
+        }
+
+        // CLEANUP (solo después del log)
+        loser.alive = false;
+        loser.isKnocked = false;
+        loser.pendingDeath = false;
+        this.deadPlayers.push(loser);
+        this.alivePlayers = this.alivePlayers.filter(p => p !== loser);
+        this.clearCombatTargets(loser);
+
+        // USER REQUEST: la baja (conteo de eliminaciones/puntos) se la lleva quien DERRIBÓ,
+        // no necesariamente quien remata — "winner" solo cambia de quien derribó a otro
+        // rematador cuando "Remate" no viene por resolveFight (no toca lastAttacker), así que
+        // loser.lastAttacker sigue siendo el derribador mientras estuvo derribado. Si no hubo
+        // derribo (kill directo, o Solo), lastAttacker === winner y no cambia nada. El loot y
+        // el resto de efectos físicos de la baja se los queda "winner" (quien remata de verdad).
+        const creditPlayer = (loser.lastAttacker && loser.lastAttacker.alive) ? loser.lastAttacker : winner;
+
+        creditPlayer.kills++;
+        if (!creditPlayer.killTimestamps) creditPlayer.killTimestamps = [];
+        creditPlayer.killTimestamps.push(Date.now());
+        creditPlayer.currentMicro += 5;
+        // Stat PERSONAL (ranking de Headshot %, etc.) — siempre individual, independiente del equipo.
+        creditPlayer.globalPlayer.totalKills++;
+        if (creditPlayer.team && creditPlayer.teamRef) {
+            // Duos: la puntuación es del EQUIPO — una sola vez, no se le suma a cada jugador
+            // por separado (ver USER REQUEST: "el dúo tiene una puntuación conjunta").
+            creditPlayer.teamRef.totalKills++;
+            creditPlayer.teamRef.totalPoints += this.scoring.kill;
+        } else {
+            creditPlayer.globalPlayer.totalPoints += this.scoring.kill;
+        }
+        winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
+
+        // Loot Transfer & Stealing
+        if (loser.inventory.minis > 0) {
+            winner.inventory.minis = Math.min(6, winner.inventory.minis + loser.inventory.minis);
+        }
+
+        const weaponTypes = ["rifle", "shotgun"];
+        weaponTypes.forEach(wt => {
+            const winnerWeapon = winner.inventory[wt];
+            const loserWeapon = loser.inventory[wt];
+            if (loserWeapon) {
+                if (!winnerWeapon || winner.isBetterRarity(loserWeapon.rarity, winnerWeapon.rarity)) {
+                    winner.inventory[wt] = JSON.parse(JSON.stringify(loserWeapon)); // STEAL better loot
+                }
+            }
+        });
+
+        // SIPHON: +50 HP/Shield on elimination
+        const siphonAmount = 50;
+        let remaining = siphonAmount;
+
+        // First, fill HP up to 100
+        if (winner.hp < 100) {
+            const hpGain = Math.min(remaining, 100 - winner.hp);
+            winner.hp += hpGain;
+            remaining -= hpGain;
+        }
+
+        // Then, fill shield up to 100 with any remaining
+        if (remaining > 0 && winner.shield < 100) {
+            const shieldGain = Math.min(remaining, 100 - winner.shield);
+            winner.shield += shieldGain;
+        }
+
+        loser.globalPlayer.gamesPlayed++;
+        loser.hp = 100;
+        loser.shield = 100;
+        loser.globalPlayer.totalTimeAlive = (loser.globalPlayer.totalTimeAlive || 0) + (loser.timeAlive || 0);
+        loser.globalPlayer.totalDamageDealt = (loser.globalPlayer.totalDamageDealt || 0) + (loser.matchDamageDealt || 0);
+        loser.globalPlayer.totalDamageTaken = (loser.globalPlayer.totalDamageTaken || 0) + (loser.totalDamageTaken || 0);
+        loser.globalPlayer.totalDistanceTraveled = (loser.globalPlayer.totalDistanceTraveled || 0) + (loser.distanceTraveled || 0);
+        loser.globalPlayer.totalTimeInStorm = (loser.globalPlayer.totalTimeInStorm || 0) + (loser.timeInStorm || 0);
+
+        // (log emitido antes del cleanup)
+        // this.log(`${winner.nombre} eliminó a ${loser.nombre} (${rank}º -> +${placementPts}pts)`, "kill");
+        // if (sim) sim.logGlobal(`${winner.nombre} eliminó a ${loser.nombre} (Partida #${this.id})`);
+
+        // rank/placementPts calculados antes de la limpieza. En Duos esto difiere la
+        // colocación si el compañero sigue vivo (ver resolvePlacement).
+        this.resolvePlacement(loser, rank, placementPts);
+    }
+
+    processStormDeath(victim, customMsg = null) {
+        // Make idempotent: allow calling even if victim.alive is already false.
+        if (this.deadPlayers.includes(victim)) return;
+
+        // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
+        this.snapshotDeathContext(victim);
+
+        // CREDIT LAST ATTACKER IF THEY HAVEN'T HEALED
+        if (victim.lastAttacker && victim.lastAttacker.alive && !victim.hasHealedSinceDamage) {
+            this.processKill(victim.lastAttacker, victim, "Storm (Assist)");
+            return;
+        }
+
+        // Duos: si el compañero está derribado, el equipo queda eliminado ahora — se le da
+        // por caído también a él (nadie queda para reanimarlo).
+        if (victim.team && victim.teammate && victim.teammate.isKnocked) {
+            this.cascadeFinalizeKnockedTeammate(victim.teammate);
+        }
+
+        // LOG ANTES del cleanup (rank calculado antes de sacar al jugador de alivePlayers)
+        const rank = this.computeRank(victim); // incluye a la víctima (o a su equipo, en Duos)
+        const teammateStillAlive = !!(victim.team && victim.teammate && victim.teammate.alive && !victim.teammate.isKnocked);
+        const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
+        const msg = customMsg ? `${victim.nombre} ${customMsg}` : `${victim.nombre} murió por la tormenta`;
+        if (teammateStillAlive) {
+            // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
+            this.log(msg, "kill");
+        } else if (victim.team) {
+            this.log(`${msg} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
+        } else {
+            this.log(`${msg} (${rank}º -> +${placementPts}pts)`, "kill");
+        }
+        if (sim) {
+            sim.logGlobal(`${msg} (Partida #${this.id})`);
+            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: victim.x, y: victim.y, phase: this.phaseIndex });
+        }
+
+        // CLEANUP (solo después del log)
+        victim.alive = false;
+        victim.isKnocked = false;
+        victim.pendingDeath = false;
+        this.deadPlayers.push(victim);
+        this.alivePlayers = this.alivePlayers.filter(p => p !== victim);
+        this.clearCombatTargets(victim);
+        victim.globalPlayer.gamesPlayed++;
+        victim.hp = 100;
+        victim.shield = 100;
+        victim.globalPlayer.totalTimeAlive = (victim.globalPlayer.totalTimeAlive || 0) + (victim.timeAlive || 0);
+        victim.globalPlayer.totalDamageDealt = (victim.globalPlayer.totalDamageDealt || 0) + (victim.matchDamageDealt || 0);
+        victim.globalPlayer.totalDamageTaken = (victim.globalPlayer.totalDamageTaken || 0) + (victim.totalDamageTaken || 0);
+        victim.globalPlayer.totalDistanceTraveled = (victim.globalPlayer.totalDistanceTraveled || 0) + (victim.distanceTraveled || 0);
+        victim.globalPlayer.totalTimeInStorm = (victim.globalPlayer.totalTimeInStorm || 0) + (victim.timeInStorm || 0);
+        // (log emitido antes del cleanup)
+
+        // rank/placementPts calculados antes de la limpieza. En Duos esto difiere la
+        // colocación si el compañero sigue vivo (ver resolvePlacement).
+        this.resolvePlacement(victim, rank, placementPts);
+    }
+
+    getSummary() {
+        return {
+            id: this.id,
+            phase: this.getPhaseName(),
+            alive: this.alivePlayers.length
+        };
+    }
+}

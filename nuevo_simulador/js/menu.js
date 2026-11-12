@@ -1,0 +1,1181 @@
+import { jugadoresDb, duosDb } from './localdb.js';
+import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats } from './Stats.js';
+import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
+import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
+import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
+
+// --- OVR (media de Micro/Macro/Sens) ---
+const OVR_TIER_COLORS = { S: '#fbbf24', A: '#a78bfa', B: '#60a5fa', C: '#34d399', D: '#94a3b8' };
+function getOvrInfo(j) {
+    // OVR = 35% Micro + 35% Macro + 30% GameSense (ver Stats.js)
+    const ovr = j.stats ? ovrOf(j.stats) : Math.round(j.microGame * 0.35 + j.macroGame * 0.35 + j.gameSens * 0.30);
+    const tier = ovr >= 80 ? 'S' : ovr >= 60 ? 'A' : ovr >= 40 ? 'B' : ovr >= 20 ? 'C' : 'D';
+    return { ovr, color: OVR_TIER_COLORS[tier] };
+}
+
+// Filtra (nombre, spot, rango de OVR) y ordena (OVR/Nombre/cada media, asc o desc) una
+// lista de jugadores. Compartido por el roster y las 2 rejillas de selección de jugadores.
+function filterAndSortJugadores(list, { search = '', spot = '', ovrMin = null, ovrMax = null, sortKey = 'ovr', sortDir = 'desc' } = {}) {
+    let out = list;
+    if (search) out = out.filter(j => j.nombre.toLowerCase().includes(search));
+    if (spot) out = out.filter(j => j.spot === spot);
+    if (ovrMin !== null && !isNaN(ovrMin)) out = out.filter(j => getOvrInfo(j).ovr >= ovrMin);
+    if (ovrMax !== null && !isNaN(ovrMax)) out = out.filter(j => getOvrInfo(j).ovr <= ovrMax);
+
+    out = [...out].sort((a, b) => {
+        let valA, valB;
+        if (sortKey === 'ovr') { valA = getOvrInfo(a).ovr; valB = getOvrInfo(b).ovr; }
+        else if (sortKey === 'nombre') { valA = a.nombre.toLowerCase(); valB = b.nombre.toLowerCase(); }
+        else { valA = a[sortKey] ?? 0; valB = b[sortKey] ?? 0; }
+
+        if (typeof valA === 'string') {
+            return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        }
+        return sortDir === 'asc' ? valA - valB : valB - valA;
+    });
+    return out;
+}
+
+// Rellena un <select> de spots con las opciones de SPOT_COORDS (una vez).
+function populateSpotFilterSelect(selectEl) {
+    if (!selectEl || selectEl.dataset.populated) return;
+    Object.keys(SPOT_COORDS).sort().forEach(spot => {
+        const opt = document.createElement('option');
+        opt.value = spot;
+        opt.textContent = spot;
+        selectEl.appendChild(opt);
+    });
+    selectEl.dataset.populated = '1';
+}
+
+// Conecta una fila de filtros (.player-filter-row) a un objeto de estado mutable + callback
+// de re-render. Reutilizado por el roster y las 2 rejillas de selección de jugadores.
+function wirePlayerFilterRow({ spotSelectId, ovrMinId, ovrMaxId, sortKeyId, sortDirId, state, onChange }) {
+    const spotSelect = document.getElementById(spotSelectId);
+    const ovrMinInput = document.getElementById(ovrMinId);
+    const ovrMaxInput = document.getElementById(ovrMaxId);
+    const sortKeySelect = document.getElementById(sortKeyId);
+    const sortDirBtn = document.getElementById(sortDirId);
+
+    populateSpotFilterSelect(spotSelect);
+    if (sortKeySelect) sortKeySelect.value = state.sortKey;
+    updateSortDirIcon(sortDirBtn, state.sortDir);
+
+    if (spotSelect) spotSelect.addEventListener('change', () => { state.spot = spotSelect.value; onChange(); });
+    if (ovrMinInput) ovrMinInput.addEventListener('input', () => {
+        state.ovrMin = ovrMinInput.value === '' ? null : parseFloat(ovrMinInput.value);
+        onChange();
+    });
+    if (ovrMaxInput) ovrMaxInput.addEventListener('input', () => {
+        state.ovrMax = ovrMaxInput.value === '' ? null : parseFloat(ovrMaxInput.value);
+        onChange();
+    });
+    if (sortKeySelect) sortKeySelect.addEventListener('change', () => { state.sortKey = sortKeySelect.value; onChange(); });
+    if (sortDirBtn) sortDirBtn.addEventListener('click', () => {
+        state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+        updateSortDirIcon(sortDirBtn, state.sortDir);
+        onChange();
+    });
+}
+
+function updateSortDirIcon(btn, dir) {
+    if (!btn) return;
+    btn.innerHTML = dir === 'asc' ? '<i class="fas fa-arrow-up-wide-short"></i>' : '<i class="fas fa-arrow-down-wide-short"></i>';
+    btn.title = dir === 'asc' ? 'Ascendente (cambiar a descendente)' : 'Descendente (cambiar a ascendente)';
+}
+
+let currentSection = null;
+let menuJugadores = [];
+let editingMenuPlayerId = null;
+let jugadoresLoaded = false;
+let selectedPreset = null;
+let presetSelectedPlayers = new Set();
+let _careerMode = false;
+// Nuevo Torneo Duos: reutiliza el selector de formato (preset-select-modal); tras elegir
+// formato, en vez de la rejilla de jugadores sueltos se abre la de dúos guardados.
+let duosTournamentMode = false;
+let duoTournamentSelected = new Set();
+
+// Estado de filtro/orden del roster
+let menuFilterState = { spot: '', ovrMin: null, ovrMax: null, sortKey: 'ovr', sortDir: 'desc' };
+// Estado de filtro/orden de la rejilla de selección (Nuevo Torneo / Nueva Carrera)
+let presetFilterState = { spot: '', ovrMin: null, ovrMax: null, sortKey: 'ovr', sortDir: 'desc' };
+
+// --- MODO DUOS (roster de parejas) ---
+let duosModeActive = false;
+let duosList = [];
+// Mientras se está formando/editando un dúo: { editingId: number|null, selectedIds: number[] }
+let duoPicking = null;
+// Selección de jugadores confirmada, esperando que se elija el spot en el mapa
+let duoPendingSelection = null; // { editingId, player1Id, player2Id }
+const duoMapImage = new Image();
+duoMapImage.src = 'img/mapa.png';
+
+export function initMenu(onStartTournamentSetup) {
+    const menuUI = document.getElementById('menu-ui');
+    const setupUI = document.getElementById('setup-ui');
+    const menuItems = document.querySelectorAll('.menu-nav-item:not(.menu-nav-link)');
+    const menuPanels = document.querySelectorAll('.menu-panel');
+    const btnBack = document.getElementById('btn-menu-back');
+
+    menuItems.forEach(item => {
+        item.addEventListener('click', () => {
+            const section = item.dataset.section;
+            if (currentSection === section) return;
+
+            menuItems.forEach(i => i.classList.remove('active'));
+            item.classList.add('active');
+
+            menuPanels.forEach(p => {
+                p.classList.remove('active');
+                if (p.id === `menu-panel-${section}`) {
+                    p.classList.add('active');
+                }
+            });
+
+            currentSection = section;
+
+            if (section === 'jugadores' && !jugadoresLoaded) {
+                loadJugadores();
+            }
+            if (section === 'torneo' || section === 'carrera') {
+                refreshContinueCards();
+            }
+        });
+    });
+
+    // Torneo sub-options
+    document.getElementById('menu-btn-personalizar').addEventListener('click', () => {
+        menuUI.style.display = 'none';
+        setupUI.style.display = 'flex';
+        document.querySelector('.main-header').style.display = '';
+        document.getElementById('header-status-text').textContent = 'CONFIGURATION';
+    });
+
+    document.getElementById('menu-btn-cargar-torneo').addEventListener('click', () => {
+        if (typeof window.hasSavedTournament === 'function' && window.hasSavedTournament()) {
+            window.restoreTournamentFromStorage();
+        } else {
+            alert('No hay ningún torneo en curso guardado. Empieza uno nuevo para poder continuarlo más tarde.');
+        }
+    });
+
+    const btnCargarCarrera = document.getElementById('menu-btn-cargar-carrera');
+    if (btnCargarCarrera) {
+        btnCargarCarrera.addEventListener('click', () => {
+            if (hasSavedCareer()) {
+                continueSavedCareer();
+            } else {
+                alert('No hay ninguna carrera en curso guardada. Empieza una nueva para poder continuarla más tarde.');
+            }
+        });
+    }
+
+    refreshContinueCards();
+
+    // Nuevo Torneo flow
+    document.getElementById('menu-btn-nuevo-torneo').addEventListener('click', () => {
+        duosTournamentMode = false;
+        openPresetSelector();
+    });
+    document.getElementById('preset-mode-solo').addEventListener('click', () => {
+        if (!duosTournamentMode) return;
+        duosTournamentMode = false;
+        updatePresetModeButtons();
+        renderPresetGrid();
+    });
+    document.getElementById('preset-mode-duos').addEventListener('click', () => {
+        if (duosTournamentMode) return;
+        duosTournamentMode = true;
+        updatePresetModeButtons();
+        renderPresetGrid();
+    });
+    document.getElementById('preset-select-close').addEventListener('click', () => {
+        document.getElementById('preset-select-modal').classList.remove('active');
+    });
+    document.getElementById('preset-players-close').addEventListener('click', () => {
+        document.getElementById('preset-players-modal').classList.remove('active');
+    });
+    document.getElementById('preset-select-all').addEventListener('click', () => {
+        presetSelectedPlayers.clear();
+        menuJugadores.forEach(j => presetSelectedPlayers.add(j.id));
+        renderPresetPlayersGrid();
+    });
+    document.getElementById('preset-deselect-all').addEventListener('click', () => {
+        presetSelectedPlayers.clear();
+        renderPresetPlayersGrid();
+    });
+    document.getElementById('preset-player-search').addEventListener('input', renderPresetPlayersGrid);
+    document.getElementById('preset-players-confirm').addEventListener('click', confirmPresetTournament);
+
+    // Nuevo Torneo Duos: selección de dúos guardados
+    const duoTournModal = document.getElementById('duo-tournament-select-modal');
+    if (duoTournModal) {
+        document.getElementById('duo-tournament-close').addEventListener('click', () => {
+            duoTournModal.classList.remove('active');
+        });
+        document.getElementById('duo-tournament-select-all').addEventListener('click', () => {
+            duosDb.getDuos().forEach(d => duoTournamentSelected.add(d.id));
+            renderDuoTournamentGrid();
+        });
+        document.getElementById('duo-tournament-deselect-all').addEventListener('click', () => {
+            duoTournamentSelected.clear();
+            renderDuoTournamentGrid();
+        });
+        document.getElementById('duo-tournament-confirm').addEventListener('click', confirmDuoTournament);
+    }
+
+    // Filtro/orden de la rejilla de selección (Nuevo Torneo / Nueva Carrera)
+    wirePlayerFilterRow({
+        spotSelectId: 'preset-filter-spot',
+        ovrMinId: 'preset-filter-ovr-min',
+        ovrMaxId: 'preset-filter-ovr-max',
+        sortKeyId: 'preset-sort-key',
+        sortDirId: 'preset-sort-dir',
+        state: presetFilterState,
+        onChange: renderPresetPlayersGrid
+    });
+
+    // Nueva Carrera
+    const btnNuevaCarrera = document.getElementById('menu-btn-nueva-carrera');
+    if (btnNuevaCarrera) {
+        btnNuevaCarrera.addEventListener('click', () => {
+            if (!jugadoresLoaded) {
+                loadJugadores().then(() => btnNuevaCarrera.click());
+                return;
+            }
+            _careerMode = true;
+            selectedPreset = { playersPerMatch: 16, name: 'Nueva Carrera' };
+            presetSelectedPlayers.clear();
+            menuJugadores.forEach(j => presetSelectedPlayers.add(j.id));
+            document.getElementById('preset-players-subtitle').textContent = 'Selecciona los jugadores para la carrera';
+            document.getElementById('preset-player-search').value = '';
+            renderPresetPlayersGrid();
+            document.getElementById('preset-players-modal').classList.add('active');
+        });
+    }
+
+    // Back button from setup to menu
+    if (btnBack) {
+        btnBack.addEventListener('click', () => {
+            setupUI.style.display = 'none';
+            document.getElementById('game-ui').style.display = 'none';
+            document.querySelector('.main-header').style.display = 'none';
+            menuUI.style.display = '';
+        });
+    }
+
+    // Jugadores panel buttons
+    document.getElementById('menu-btn-add-jugador').addEventListener('click', openAddJugadorForm);
+    document.getElementById('menu-jugador-form-cancel').addEventListener('click', closeJugadorForm);
+    document.getElementById('menu-jugador-form-save').addEventListener('click', saveJugadorForm);
+
+    // Bulk import buttons
+    document.getElementById('menu-btn-bulk-jugador').addEventListener('click', openBulkForm);
+    document.getElementById('menu-bulk-form-cancel').addEventListener('click', closeBulkForm);
+    document.getElementById('menu-bulk-form-clear').addEventListener('click', () => {
+        document.getElementById('menu-bulk-textarea').value = '';
+        const errDiv = document.getElementById('menu-bulk-errors');
+        errDiv.style.display = 'none';
+        errDiv.innerHTML = '';
+    });
+    document.getElementById('menu-bulk-form-save').addEventListener('click', processBulkImport);
+
+    // Search
+    document.getElementById('menu-jugador-search').addEventListener('input', renderJugadoresGrid);
+
+    // Populate spot select
+    const spotSelect = document.getElementById('menu-jugador-spot');
+    Object.keys(SPOT_COORDS).forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s;
+        opt.textContent = s;
+        spotSelect.appendChild(opt);
+    });
+
+    // Filtro/orden del roster
+    wirePlayerFilterRow({
+        spotSelectId: 'menu-jugador-filter-spot',
+        ovrMinId: 'menu-jugador-filter-ovr-min',
+        ovrMaxId: 'menu-jugador-filter-ovr-max',
+        sortKeyId: 'menu-jugador-sort-key',
+        sortDirId: 'menu-jugador-sort-dir',
+        state: menuFilterState,
+        onChange: renderJugadoresGrid
+    });
+
+    // --- Modo Duos ---
+    document.getElementById('menu-btn-toggle-duos').addEventListener('click', toggleDuosMode);
+    document.getElementById('menu-duo-picking-cancel').addEventListener('click', cancelDuoPicking);
+    document.getElementById('menu-duo-picking-confirm').addEventListener('click', confirmDuoPicking);
+    document.getElementById('btn-close-duo-spot-map').addEventListener('click', closeDuoSpotMapModal);
+    const duoSpotCanvas = document.getElementById('duo-spot-map-canvas');
+    if (duoSpotCanvas) {
+        duoSpotCanvas.addEventListener('click', (e) => {
+            const spot = getSpotAtCanvasEvent(duoSpotCanvas, e);
+            if (spot) confirmDuoSpot(spot);
+        });
+    }
+
+    // Menu theme toggle
+    const btnMenuTheme = document.getElementById('btn-menu-theme');
+    if (btnMenuTheme) {
+        btnMenuTheme.addEventListener('click', () => {
+            const current = document.body.dataset.theme;
+            const next = current === 'light' ? 'dark' : 'light';
+            document.body.dataset.theme = next;
+            try { localStorage.setItem('stf_theme', next); } catch {}
+            const menuIcon = document.getElementById('menu-theme-icon');
+            const mainIcon = document.getElementById('theme-toggle-icon');
+            if (menuIcon) menuIcon.className = next === 'light' ? 'fas fa-moon' : 'fas fa-sun';
+            if (mainIcon) mainIcon.className = next === 'light' ? 'fas fa-moon' : 'fas fa-sun';
+        });
+
+        const saved = localStorage.getItem('stf_theme') || 'dark';
+        document.body.dataset.theme = saved;
+        const menuIcon = document.getElementById('menu-theme-icon');
+        if (menuIcon) menuIcon.className = saved === 'light' ? 'fas fa-moon' : 'fas fa-sun';
+    }
+
+    // Auto-select Torneo on load
+    document.querySelector('[data-section="torneo"]').click();
+}
+
+// --- JUGADORES MANAGEMENT ---
+
+async function loadJugadores() {
+    menuJugadores = jugadoresDb.getJugadores();
+    jugadoresLoaded = true;
+    renderJugadoresGrid();
+}
+
+// Contenido interno (tier, nombre, stats, spot) de una jugador-card. Compartido por el
+// roster, la rejilla de selección de dúo y las mini-tarjetas dentro del marco de cada dúo.
+function jugadorCardInnerHTML(j, { showSpot = true } = {}) {
+    const { ovr, color } = getOvrInfo(j);
+    return `
+        <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
+        <div class="jugador-card-name">${j.nombre}</div>
+        <div class="jugador-card-stats">
+            <span title="Micro Game"><i class="fas fa-crosshairs"></i> ${j.microGame}</span>
+            <span title="Macro Game"><i class="fas fa-brain"></i> ${j.macroGame}</span>
+            <span title="Game Sense"><i class="fas fa-eye"></i> ${j.gameSens}</span>
+        </div>
+        ${showSpot ? `<div class="jugador-card-spot"><i class="fas fa-map-pin"></i> ${j.spot}</div>` : ''}`;
+}
+
+function renderJugadoresGrid() {
+    const grid = document.getElementById('menu-jugadores-grid');
+    const search = (document.getElementById('menu-jugador-search').value || '').toLowerCase();
+    const count = document.getElementById('menu-jugadores-count');
+
+    const filtered = filterAndSortJugadores(menuJugadores, { search, ...menuFilterState });
+
+    count.textContent = `${filtered.length} jugadores`;
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '<div class="menu-empty">No se encontraron jugadores</div>';
+        return;
+    }
+
+    const isPicking = !!duoPicking;
+    // Jugadores ya usados por OTROS dúos (no el que estamos editando ahora mismo)
+    const takenByOtherDuo = new Set();
+    if (isPicking) {
+        duosDb.getDuos().forEach(d => {
+            if (d.id === duoPicking.editingId) return;
+            takenByOtherDuo.add(d.player1Id);
+            takenByOtherDuo.add(d.player2Id);
+        });
+    }
+
+    grid.innerHTML = filtered.map(j => {
+        const selected = isPicking && duoPicking.selectedIds.includes(j.id);
+        const taken = isPicking && !selected && takenByOtherDuo.has(j.id);
+        const classes = ['jugador-card'];
+        if (selected) classes.push('selected');
+        if (taken) classes.push('duo-taken');
+
+        return `
+        <div class="${classes.join(' ')}" data-id="${j.id}" ${isPicking ? 'style="cursor:pointer;"' : ''}>
+            ${jugadorCardInnerHTML(j)}
+            ${isPicking ? '' : `
+            <div class="jugador-card-actions">
+                <button class="jugador-btn-edit" data-id="${j.id}" title="Editar"><i class="fas fa-pen"></i></button>
+                <button class="jugador-btn-delete" data-id="${j.id}" title="Eliminar"><i class="fas fa-trash"></i></button>
+            </div>`}
+        </div>`;
+    }).join('');
+
+    if (isPicking) {
+        grid.querySelectorAll('.jugador-card').forEach(card => {
+            card.addEventListener('click', () => toggleDuoPlayerSelection(parseInt(card.dataset.id)));
+        });
+        return;
+    }
+
+    grid.querySelectorAll('.jugador-btn-edit').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openEditJugadorForm(parseInt(btn.dataset.id));
+        });
+    });
+
+    grid.querySelectorAll('.jugador-btn-delete').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteJugador(parseInt(btn.dataset.id));
+        });
+    });
+}
+
+function openAddJugadorForm() {
+    editingMenuPlayerId = null;
+    document.getElementById('menu-jugador-form-title').textContent = 'Nuevo Jugador';
+    document.getElementById('menu-jugador-name').value = '';
+    menuStatsEditor().set(null);
+    document.getElementById('menu-jugador-spot').value = Object.keys(SPOT_COORDS)[0];
+    document.getElementById('menu-jugador-form').classList.add('active');
+}
+
+function openEditJugadorForm(id) {
+    const j = menuJugadores.find(p => p.id === id);
+    if (!j) return;
+
+    editingMenuPlayerId = id;
+    document.getElementById('menu-jugador-form-title').textContent = 'Editar Jugador';
+    document.getElementById('menu-jugador-name').value = j.nombre;
+    normalizePlayerStats(j);
+    menuStatsEditor().set(j.stats);
+    document.getElementById('menu-jugador-spot').value = j.spot;
+    document.getElementById('menu-jugador-form').classList.add('active');
+}
+
+// Editor de las 12 sub-stats de la ficha (se crea la primera vez que se abre)
+let _menuStatsEditor = null;
+function menuStatsEditor() {
+    if (!_menuStatsEditor) _menuStatsEditor = createStatsEditor(document.getElementById('menu-jugador-stats'));
+    return _menuStatsEditor;
+}
+
+function closeJugadorForm() {
+    document.getElementById('menu-jugador-form').classList.remove('active');
+    editingMenuPlayerId = null;
+}
+
+function saveJugadorForm() {
+    const nombre = document.getElementById('menu-jugador-name').value.trim();
+    const spot = document.getElementById('menu-jugador-spot').value;
+
+    if (!nombre) return;
+
+    // Las medias (micro/macro/gameSens) se recalculan a partir de las 12 sub-stats
+    const jugador = { nombre, stats: menuStatsEditor().get(), spot };
+    normalizePlayerStats(jugador);
+
+    if (editingMenuPlayerId) {
+        jugadoresDb.updateJugador(editingMenuPlayerId, jugador);
+    } else {
+        jugadoresDb.addJugador(jugador);
+    }
+    reloadJugadores();
+    closeJugadorForm();
+}
+
+function deleteJugador(id) {
+    const j = menuJugadores.find(p => p.id === id);
+    if (!j || !confirm(`Eliminar a "${j.nombre}"?`)) return;
+
+    jugadoresDb.deleteJugador(id);
+    reloadJugadores();
+}
+
+function reloadJugadores() {
+    menuJugadores = jugadoresDb.getJugadores();
+    renderJugadoresGrid();
+}
+
+// --- BULK IMPORT ---
+
+function openBulkForm() {
+    document.getElementById('menu-bulk-textarea').value = '';
+    const errDiv = document.getElementById('menu-bulk-errors');
+    errDiv.style.display = 'none';
+    errDiv.innerHTML = '';
+    document.getElementById('menu-bulk-form').classList.add('active');
+}
+
+function closeBulkForm() {
+    document.getElementById('menu-bulk-form').classList.remove('active');
+}
+
+async function processBulkImport() {
+    const textarea = document.getElementById('menu-bulk-textarea');
+    const errDiv = document.getElementById('menu-bulk-errors');
+    const rawText = textarea.value.trim();
+
+    if (!rawText) return;
+
+    const validSpots = Object.keys(SPOT_COORDS);
+    const added = [];
+    const errors = [];
+    const invalidLines = [];
+
+    const lines = rawText.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length !== 5 && parts.length !== 14) {
+            errors.push(`Linea ${i + 1}: formato invalido, se esperan 5 valores (Nombre, Micro, Macro, GameSens, Spot) o 14 (Nombre, 12 sub-stats, Spot).`);
+            invalidLines.push(line);
+            continue;
+        }
+
+        const nombre = parts[0];
+        const spotText = parts[parts.length - 1];
+        const parsed = parseStatsFromParts(parts);
+        const lineErrors = [];
+
+        if (!nombre) lineErrors.push('nombre vacio');
+        if (parsed.error) lineErrors.push(parsed.error);
+
+        // Match spot case-insensitively
+        const spotMatch = validSpots.find(s => s.toLowerCase() === spotText.trim().toLowerCase());
+        if (!spotMatch) lineErrors.push(`spot invalido (${spotText})`);
+
+        if (lineErrors.length) {
+            errors.push(`Linea ${i + 1}: ${lineErrors.join(', ')}.`);
+            invalidLines.push(line);
+            continue;
+        }
+
+        const jugador = { nombre, ...parsed, spot: spotMatch };
+        normalizePlayerStats(jugador);
+
+        jugadoresDb.addJugador(jugador);
+        added.push(nombre);
+    }
+
+    // Show errors if any
+    if (errors.length) {
+        errDiv.style.display = 'block';
+        errDiv.innerHTML = errors.map(e => `<div style="margin-bottom: 0.3rem;">${e}</div>`).join('');
+        textarea.value = invalidLines.join('\n');
+    } else {
+        errDiv.style.display = 'none';
+        errDiv.innerHTML = '';
+        textarea.value = '';
+    }
+
+    if (added.length) {
+        await reloadJugadores();
+        if (!errors.length) {
+            closeBulkForm();
+        }
+    }
+}
+
+// --- NUEVO TORNEO (Presets) ---
+
+// USER REQUEST: un solo "Nuevo Torneo" — primero eliges Solo o Duos (arriba del modal),
+// luego se filtran los formatos disponibles para ese modo.
+function openPresetSelector() {
+    _careerMode = false;
+    if (!jugadoresLoaded) {
+        loadJugadores().then(() => openPresetSelector());
+        return;
+    }
+    updatePresetModeButtons();
+    renderPresetGrid();
+    document.getElementById('preset-select-modal').classList.add('active');
+}
+
+function updatePresetModeButtons() {
+    const btnSolo = document.getElementById('preset-mode-solo');
+    const btnDuos = document.getElementById('preset-mode-duos');
+    if (btnSolo) btnSolo.classList.toggle('active', !duosTournamentMode);
+    if (btnDuos) btnDuos.classList.toggle('active', duosTournamentMode);
+}
+
+function renderPresetGrid() {
+    const grid = document.getElementById('preset-grid');
+    const list = duosTournamentMode ? PRESET_LIST_DUOS : PRESET_LIST;
+    grid.innerHTML = list.map(p => `
+        <div class="preset-card" data-preset="${p.id}">
+            <div class="preset-card-icon" style="background: ${p.color}20; color: ${p.color};"><i class="${p.icon}"></i></div>
+            <div class="preset-card-name">${p.name}</div>
+            <div class="preset-card-desc">${p.description}</div>
+            <div class="preset-card-stats">
+                <span class="preset-card-stat">${p.playersPerMatch} jug/lobby</span>
+                <span class="preset-card-stat">${p.maxGames} partidas</span>
+                <span class="preset-card-stat">${p.scoring.kill} pts/kill</span>
+                ${p.cutoff.enabled ? `<span class="preset-card-stat" style="color: #fbbf24;">Top ${p.cutoff.top}</span>` : ''}
+            </div>
+        </div>
+    `).join('');
+
+    grid.querySelectorAll('.preset-card').forEach(card => {
+        card.addEventListener('click', () => {
+            const presetId = card.dataset.preset;
+            selectedPreset = list.find(p => p.id === presetId);
+            document.getElementById('preset-select-modal').classList.remove('active');
+            if (duosTournamentMode) {
+                openDuoTournamentSelection();
+            } else {
+                openPresetPlayerSelection();
+            }
+        });
+    });
+}
+
+function openPresetPlayerSelection() {
+    if (!selectedPreset) return;
+
+    presetSelectedPlayers.clear();
+    menuJugadores.forEach(j => presetSelectedPlayers.add(j.id));
+
+    document.getElementById('preset-players-subtitle').textContent =
+        `${selectedPreset.name} — Mínimo ${selectedPreset.playersPerMatch} jugadores`;
+    document.getElementById('preset-player-search').value = '';
+
+    renderPresetPlayersGrid();
+    document.getElementById('preset-players-modal').classList.add('active');
+}
+
+function renderPresetPlayersGrid() {
+    const grid = document.getElementById('preset-players-grid');
+    const search = (document.getElementById('preset-player-search').value || '').toLowerCase();
+    const filtered = filterAndSortJugadores(menuJugadores, { search, ...presetFilterState });
+
+    const countEl = document.getElementById('preset-selected-count');
+    countEl.textContent = `${presetSelectedPlayers.size} / ${selectedPreset?.playersPerMatch || 16}`;
+
+    grid.innerHTML = filtered.map(j => {
+        const sel = presetSelectedPlayers.has(j.id);
+        const { ovr, color } = getOvrInfo(j);
+        return `
+        <div class="jugador-card${sel ? ' selected' : ''}" data-id="${j.id}" style="cursor:pointer;">
+            <input type="checkbox" class="jugador-card-checkbox" ${sel ? 'checked' : ''} data-id="${j.id}">
+            <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
+            <div class="jugador-card-name" style="padding-left: 1.6rem;">${j.nombre}</div>
+            <div class="jugador-card-stats">
+                <span><i class="fas fa-crosshairs"></i> ${j.microGame}</span>
+                <span><i class="fas fa-brain"></i> ${j.macroGame}</span>
+                <span><i class="fas fa-eye"></i> ${j.gameSens}</span>
+            </div>
+            <div class="jugador-card-spot"><i class="fas fa-map-pin"></i> ${j.spot}</div>
+        </div>`;
+    }).join('');
+
+    grid.querySelectorAll('.jugador-card').forEach(card => {
+        card.addEventListener('click', (e) => {
+            if (e.target.tagName === 'INPUT') return;
+            const id = parseInt(card.dataset.id);
+            if (presetSelectedPlayers.has(id)) {
+                presetSelectedPlayers.delete(id);
+            } else {
+                presetSelectedPlayers.add(id);
+            }
+            renderPresetPlayersGrid();
+        });
+
+        const cb = card.querySelector('input[type=checkbox]');
+        if (cb) {
+            cb.addEventListener('change', () => {
+                const id = parseInt(cb.dataset.id);
+                if (cb.checked) presetSelectedPlayers.add(id);
+                else presetSelectedPlayers.delete(id);
+                renderPresetPlayersGrid();
+            });
+        }
+    });
+}
+
+// --- NUEVO TORNEO DUOS ---
+
+function openDuoTournamentSelection() {
+    if (!selectedPreset) return;
+
+    duoTournamentSelected.clear();
+    duosDb.getDuos().forEach(d => duoTournamentSelected.add(d.id)); // preseleccionados, como en Solo
+
+    const minTeams = Math.max(1, Math.floor(selectedPreset.playersPerMatch / 2));
+    document.getElementById('duo-tournament-subtitle').textContent =
+        `${selectedPreset.name} — Mínimo ${minTeams} equipos`;
+
+    renderDuoTournamentGrid();
+    document.getElementById('duo-tournament-select-modal').classList.add('active');
+}
+
+function renderDuoTournamentGrid() {
+    const grid = document.getElementById('duo-tournament-grid');
+    const allDuos = duosDb.getDuos();
+    const jugadores = jugadoresDb.getJugadores(); // fresco: el roster puede no estar cargado aún
+    const minTeams = Math.max(1, Math.floor((selectedPreset?.playersPerMatch || 16) / 2));
+
+    document.getElementById('duo-tournament-selected-count').textContent =
+        `${duoTournamentSelected.size} / ${minTeams} equipos`;
+
+    if (allDuos.length === 0) {
+        grid.innerHTML = '<div class="menu-empty">No has formado ningún dúo todavía. Ve a Jugadores → Duos para crear alguno.</div>';
+        return;
+    }
+
+    grid.innerHTML = allDuos.map(d => {
+        const p1 = jugadores.find(j => j.id === d.player1Id);
+        const p2 = jugadores.find(j => j.id === d.player2Id);
+        const sel = duoTournamentSelected.has(d.id);
+        return `
+        <div class="duo-frame duo-frame-selectable${sel ? ' selected' : ''}" data-duo-id="${d.id}">
+            <div class="duo-frame-players">
+                <div class="jugador-card duo-frame-player">${p1 ? jugadorCardInnerHTML(p1, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
+                <div class="jugador-card duo-frame-player">${p2 ? jugadorCardInnerHTML(p2, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
+            </div>
+            <div class="duo-frame-footer">
+                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${d.spot || 'Sin spot'}</div>
+            </div>
+        </div>`;
+    }).join('');
+
+    grid.querySelectorAll('.duo-frame').forEach(card => {
+        card.addEventListener('click', () => {
+            const id = parseInt(card.dataset.duoId);
+            if (duoTournamentSelected.has(id)) duoTournamentSelected.delete(id);
+            else duoTournamentSelected.add(id);
+            renderDuoTournamentGrid();
+        });
+    });
+}
+
+function confirmDuoTournament() {
+    if (!selectedPreset) return;
+
+    const minTeams = Math.max(1, Math.floor(selectedPreset.playersPerMatch / 2));
+    if (duoTournamentSelected.size < minTeams) {
+        alert(`Necesitas al menos ${minTeams} equipos.`);
+        return;
+    }
+
+    const jugadores = jugadoresDb.getJugadores();
+    const chosenDuos = duosDb.getDuos().filter(d => duoTournamentSelected.has(d.id));
+
+    const duoPairs = [];
+    const playerDataList = [];
+    const seenPlayerIds = new Set();
+    chosenDuos.forEach(d => {
+        const p1 = jugadores.find(j => j.id === d.player1Id);
+        const p2 = jugadores.find(j => j.id === d.player2Id);
+        if (!p1 || !p2) return; // dúo con jugador borrado del roster — se ignora
+        duoPairs.push({ player1Id: p1.id, player2Id: p2.id, spot: d.spot });
+        [p1, p2].forEach(p => {
+            if (!seenPlayerIds.has(p.id)) {
+                seenPlayerIds.add(p.id);
+                playerDataList.push({
+                    id: p.id, nombre: p.nombre,
+                    microGame: p.microGame, macroGame: p.macroGame, gameSens: p.gameSens,
+                    stats: p.stats ? { ...p.stats } : null,
+                    spot: p.spot
+                });
+            }
+        });
+    });
+
+    document.getElementById('duo-tournament-select-modal').classList.remove('active');
+
+    const config = getPresetConfig(selectedPreset.id);
+    config.isDuos = true;
+    config.duoPairs = duoPairs;
+
+    document.getElementById('menu-ui').style.display = 'none';
+
+    if (typeof window.launchTournament === 'function') {
+        window.launchTournament(playerDataList, config);
+    }
+}
+
+function confirmPresetTournament() {
+    if (!selectedPreset) return;
+
+    const minPlayers = _careerMode ? 16 : selectedPreset.playersPerMatch;
+    if (presetSelectedPlayers.size < minPlayers) {
+        alert(`Necesitas al menos ${minPlayers} jugadores.`);
+        return;
+    }
+
+    const playerDataList = menuJugadores
+        .filter(j => presetSelectedPlayers.has(j.id))
+        .map(j => ({
+            id: j.id,
+            nombre: j.nombre,
+            microGame: j.microGame,
+            macroGame: j.macroGame,
+            gameSens: j.gameSens,
+            stats: j.stats ? { ...j.stats } : null,
+            spot: j.spot
+        }));
+
+    document.getElementById('preset-players-modal').classList.remove('active');
+
+    if (_careerMode) {
+        _careerMode = false;
+        startNewCareer(playerDataList);
+        return;
+    }
+
+    const config = getPresetConfig(selectedPreset.id);
+    document.getElementById('menu-ui').style.display = 'none';
+
+    if (typeof window.launchTournament === 'function') {
+        window.launchTournament(playerDataList, config);
+    }
+}
+
+// --- CONTINUAR TORNEO / CARRERA (localStorage) ---
+
+function formatSavedDate(timestamp) {
+    if (!timestamp) return '';
+    return new Date(timestamp).toLocaleDateString('es-ES', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
+}
+
+function refreshContinueCards() {
+    // Torneo
+    const torneoCard = document.getElementById('menu-btn-cargar-torneo');
+    const torneoDesc = document.getElementById('menu-torneo-continue-desc');
+    const torneoBadge = document.getElementById('menu-torneo-continue-badge');
+    let torneoSavedAt = null;
+    try {
+        const raw = localStorage.getItem('stf_last_tournament');
+        // Un torneo ligado a un evento de Carrera no se ofrece aquí: se continúa desde
+        // la propia pantalla de Carrera ("Continuar Torneo" en la tarjeta del evento).
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (!parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
+        }
+    } catch (e) { /* ignore */ }
+
+    if (torneoCard) {
+        torneoCard.classList.toggle('disabled', !torneoSavedAt);
+        if (torneoDesc) {
+            torneoDesc.textContent = torneoSavedAt
+                ? `Guardado automáticamente · ${formatSavedDate(torneoSavedAt)}`
+                : 'No hay ningún torneo en curso';
+        }
+        if (torneoBadge) torneoBadge.style.display = torneoSavedAt ? '' : 'none';
+    }
+
+    // Carrera
+    const carreraCard = document.getElementById('menu-btn-cargar-carrera');
+    const carreraDesc = document.getElementById('menu-carrera-continue-desc');
+    const carreraBadge = document.getElementById('menu-carrera-continue-badge');
+    const savedCareer = getSavedCareerInfo();
+
+    if (carreraCard) {
+        carreraCard.classList.toggle('disabled', !savedCareer);
+        if (carreraDesc) {
+            carreraDesc.textContent = savedCareer
+                ? `Guardado automáticamente · ${formatSavedDate(savedCareer.savedAt)}`
+                : 'No hay ninguna carrera en curso';
+        }
+        if (carreraBadge) carreraBadge.style.display = savedCareer ? '' : 'none';
+    }
+}
+
+// Puente global: main.js llama a esto al volver al menú (botón "Volver" o fin de torneo)
+// para que las tarjetas "Continuar Torneo/Carrera" se refresquen aunque la sección del menú
+// no haya cambiado (un simple click de navegación no dispara refreshContinueCards en ese caso).
+window.refreshContinueCards = refreshContinueCards;
+
+export function getMenuJugadores() {
+    return menuJugadores;
+}
+
+// --- MODO DUOS ---
+
+function toggleDuosMode() {
+    duosModeActive = !duosModeActive;
+    if (!duosModeActive) cancelDuoPicking();
+
+    const btn = document.getElementById('menu-btn-toggle-duos');
+    if (btn) btn.classList.toggle('active', duosModeActive);
+    const label = document.getElementById('menu-btn-toggle-duos-label');
+    if (label) label.textContent = duosModeActive ? 'Solos' : 'Duos';
+
+    document.getElementById('menu-jugadores-grid').style.display = duosModeActive ? 'none' : '';
+    document.getElementById('menu-duos-grid').style.display = duosModeActive ? '' : 'none';
+
+    if (duosModeActive) renderDuosGrid();
+}
+
+function renderDuosGrid() {
+    duosList = duosDb.getDuos();
+    const grid = document.getElementById('menu-duos-grid');
+    if (!grid) return;
+
+    const cards = duosList.map(d => {
+        const p1 = menuJugadores.find(j => j.id === d.player1Id);
+        const p2 = menuJugadores.find(j => j.id === d.player2Id);
+        return `
+        <div class="duo-frame" data-duo-id="${d.id}">
+            <div class="duo-frame-players">
+                <div class="jugador-card duo-frame-player">${p1 ? jugadorCardInnerHTML(p1, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
+                <div class="jugador-card duo-frame-player">${p2 ? jugadorCardInnerHTML(p2, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
+            </div>
+            <div class="duo-frame-footer">
+                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${d.spot || 'Sin spot'}</div>
+                <div class="duo-frame-actions">
+                    <button class="jugador-btn-edit duo-btn-edit" data-duo-id="${d.id}" title="Cambiar spot"><i class="fas fa-map-pin"></i></button>
+                    <button class="jugador-btn-delete duo-btn-delete" data-duo-id="${d.id}" title="Eliminar dúo"><i class="fas fa-trash"></i></button>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+
+    const addCard = `
+        <div class="jugador-card duo-card-add" id="menu-duo-add-card">
+            <i class="fas fa-plus"></i>
+            <span>Duo ${duosList.length + 1}</span>
+        </div>`;
+
+    grid.innerHTML = cards + addCard;
+
+    document.getElementById('menu-duo-add-card').addEventListener('click', () => startDuoPicking(null));
+
+    grid.querySelectorAll('.duo-btn-edit').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const duo = duosList.find(d => d.id === parseInt(btn.dataset.duoId));
+            if (duo) openDuoSpotPicker(duo.id, duo.player1Id, duo.player2Id);
+        });
+    });
+
+    grid.querySelectorAll('.duo-btn-delete').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = parseInt(btn.dataset.duoId);
+            const duo = duosList.find(d => d.id === id);
+            const p1 = duo && menuJugadores.find(j => j.id === duo.player1Id);
+            const p2 = duo && menuJugadores.find(j => j.id === duo.player2Id);
+            const label = p1 && p2 ? `${p1.nombre} x ${p2.nombre}` : 'este dúo';
+            if (!confirm(`¿Eliminar el dúo ${label}?`)) return;
+            duosDb.deleteDuo(id);
+            renderDuosGrid();
+        });
+    });
+}
+
+function startDuoPicking(editingDuo) {
+    duoPicking = {
+        editingId: editingDuo ? editingDuo.id : null,
+        selectedIds: editingDuo ? [editingDuo.player1Id, editingDuo.player2Id] : []
+    };
+
+    document.getElementById('menu-duos-grid').style.display = 'none';
+    document.getElementById('menu-jugadores-grid').style.display = '';
+    document.getElementById('menu-duo-picking-banner').style.display = 'flex';
+
+    updateDuoPickingBanner();
+    renderJugadoresGrid();
+}
+
+function toggleDuoPlayerSelection(id) {
+    if (!duoPicking) return;
+    const idx = duoPicking.selectedIds.indexOf(id);
+    if (idx !== -1) {
+        duoPicking.selectedIds.splice(idx, 1);
+    } else if (duoPicking.selectedIds.length < 2) {
+        duoPicking.selectedIds.push(id);
+    }
+    updateDuoPickingBanner();
+    renderJugadoresGrid();
+}
+
+function updateDuoPickingBanner() {
+    if (!duoPicking) return;
+    const n = duoPicking.selectedIds.length;
+    document.getElementById('menu-duo-picking-text').textContent =
+        `Elige 2 jugadores para el dúo (${n}/2)`;
+    const confirmBtn = document.getElementById('menu-duo-picking-confirm');
+    confirmBtn.textContent = `Confirmar (${n}/2)`;
+    confirmBtn.disabled = n !== 2;
+}
+
+function cancelDuoPicking() {
+    duoPicking = null;
+    document.getElementById('menu-duo-picking-banner').style.display = 'none';
+    if (duosModeActive) {
+        document.getElementById('menu-jugadores-grid').style.display = 'none';
+        document.getElementById('menu-duos-grid').style.display = '';
+        renderDuosGrid();
+    } else {
+        renderJugadoresGrid();
+    }
+}
+
+function confirmDuoPicking() {
+    if (!duoPicking || duoPicking.selectedIds.length !== 2) return;
+    const [player1Id, player2Id] = duoPicking.selectedIds;
+    const editingId = duoPicking.editingId;
+    document.getElementById('menu-duo-picking-banner').style.display = 'none';
+    document.getElementById('menu-jugadores-grid').style.display = 'none';
+    duoPicking = null;
+    openDuoSpotPicker(editingId, player1Id, player2Id);
+}
+
+// --- Mapa de spots del dúo ---
+
+function openDuoSpotPicker(editingId, player1Id, player2Id) {
+    duoPendingSelection = { editingId, player1Id, player2Id };
+
+    const p1 = menuJugadores.find(j => j.id === player1Id);
+    const p2 = menuJugadores.find(j => j.id === player2Id);
+    document.getElementById('duo-spot-map-subtitle').textContent =
+        `${p1 ? p1.nombre : '???'} x ${p2 ? p2.nombre : '???'}`;
+
+    const modal = document.getElementById('duo-spot-map-modal');
+    modal.style.display = 'flex';
+    requestAnimationFrame(() => renderDuoSpotMap());
+}
+
+function closeDuoSpotMapModal() {
+    document.getElementById('duo-spot-map-modal').style.display = 'none';
+    duoPendingSelection = null;
+    // Si se canceló sin elegir spot, volvemos a la rejilla de dúos.
+    if (duosModeActive) {
+        document.getElementById('menu-jugadores-grid').style.display = 'none';
+        document.getElementById('menu-duos-grid').style.display = '';
+        renderDuosGrid();
+    }
+}
+
+function confirmDuoSpot(spot) {
+    if (!duoPendingSelection) return;
+    const { editingId, player1Id, player2Id } = duoPendingSelection;
+
+    if (editingId) {
+        duosDb.updateDuo(editingId, { player1Id, player2Id, spot });
+    } else {
+        duosDb.addDuo({ player1Id, player2Id, spot });
+    }
+
+    duoPendingSelection = null;
+    document.getElementById('duo-spot-map-modal').style.display = 'none';
+    document.getElementById('menu-jugadores-grid').style.display = 'none';
+    document.getElementById('menu-duos-grid').style.display = '';
+    renderDuosGrid();
+}
+
+// Traduce el click del canvas (píxeles reales del elemento) a coordenadas del mapa (0-100)
+// y busca en qué spot cayó. Devuelve el nombre del spot o null.
+function getSpotAtCanvasEvent(canvas, e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const px = (e.clientX - rect.left) * scaleX;
+    const py = (e.clientY - rect.top) * scaleY;
+    const pw = canvas.width / 100;
+    const mx = px / pw;
+    const my = py / pw;
+
+    for (const [spotName, coords] of Object.entries(SPOT_COORDS)) {
+        const area = CITY_AREAS[spotName];
+        if (!area) continue;
+        if (area.radius) {
+            if (Math.hypot(mx - coords.x, my - coords.y) <= area.radius) return spotName;
+        } else if (area.w && area.h) {
+            if (Math.abs(mx - coords.x) <= area.w / 2 && Math.abs(my - coords.y) <= area.h / 2) return spotName;
+        }
+    }
+    return null;
+}
+
+function renderDuoSpotMap() {
+    const canvas = document.getElementById('duo-spot-map-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width = canvas.offsetWidth;
+    const h = canvas.height = canvas.offsetHeight;
+
+    if (duoMapImage.complete && duoMapImage.naturalWidth > 0) {
+        ctx.drawImage(duoMapImage, 0, 0, w, h);
+    } else {
+        ctx.fillStyle = '#0c1220';
+        ctx.fillRect(0, 0, w, h);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.30)';
+    ctx.fillRect(0, 0, w, h);
+
+    const pw = w / 100;
+
+    // Dúos ya colocados en cada spot (informativo — varios dúos pueden compartir spot,
+    // así que esto NO bloquea el click, solo ayuda a ver la distribución).
+    const spotDuos = {};
+    duosDb.getDuos().forEach(d => {
+        if (duoPendingSelection && d.id === duoPendingSelection.editingId) return;
+        if (!d.spot) return;
+        const p1 = menuJugadores.find(j => j.id === d.player1Id);
+        const p2 = menuJugadores.find(j => j.id === d.player2Id);
+        (spotDuos[d.spot] = spotDuos[d.spot] || []).push(`${p1 ? p1.nombre : '?'} x ${p2 ? p2.nombre : '?'}`);
+    });
+
+    Object.entries(SPOT_COORDS).forEach(([spotName, coords]) => {
+        const area = CITY_AREAS[spotName];
+        if (!area) return;
+
+        const cx = coords.x * pw;
+        const cy = coords.y * pw;
+        const occupants = spotDuos[spotName] || [];
+        const count = occupants.length;
+
+        const zoneColor = count === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(236,72,153,0.45)';
+        const borderColor = count === 0 ? 'rgba(255,255,255,0.4)' : 'rgba(236,72,153,0.85)';
+
+        ctx.save();
+        if (area.radius) {
+            const r = area.radius * pw;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.fillStyle = zoneColor;
+            ctx.fill();
+            ctx.strokeStyle = borderColor;
+            ctx.lineWidth = count > 0 ? 2 : 1;
+            ctx.stroke();
+        } else {
+            const halfW = (area.w / 2) * pw;
+            const halfH = (area.h / 2) * pw;
+            ctx.beginPath();
+            ctx.roundRect(cx - halfW, cy - halfH, halfW * 2, halfH * 2, 3);
+            ctx.fillStyle = zoneColor;
+            ctx.fill();
+            ctx.strokeStyle = borderColor;
+            ctx.lineWidth = count > 0 ? 2 : 1;
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        const fontSize = Math.max(8, Math.min(11, pw * 0.9));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(0,0,0,0.85)';
+        ctx.shadowBlur = 3;
+
+        const labelY = cy + (area.radius ? area.radius * pw : (area.h / 2) * pw) + fontSize * 0.9;
+        ctx.font = `600 ${fontSize}px 'Outfit', 'Inter', sans-serif`;
+        ctx.fillStyle = count > 0 ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.4)';
+        ctx.fillText(spotName, cx, labelY);
+
+        if (count > 0) {
+            ctx.font = `700 ${Math.max(8, fontSize - 1)}px 'Outfit', 'Inter', sans-serif`;
+            ctx.fillStyle = '#fbcfe8';
+            const lineH = fontSize + 2;
+            const startY = cy - ((count - 1) * lineH) / 2;
+            occupants.forEach((label, i) => {
+                ctx.fillText(label, cx, startY + i * lineH);
+            });
+        }
+        ctx.shadowBlur = 0;
+    });
+}

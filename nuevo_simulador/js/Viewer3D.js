@@ -1,0 +1,1026 @@
+// Visor 3D de una partida en vivo (prototipo).
+// Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
+// la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
+import { Atmosphere } from './Atmosphere3D.js';
+import { World } from './World.js';
+import { BuildsView } from './Builds3D.js';
+
+const BUS_ALT = 140;
+const GLIDE_MAX_ALT = 110;
+const FREE_CAM_MIN_SPEED = 18;  // m/s cerca del suelo; más alto, más rápido (Shift = ×3)
+const FREE_CAM_LOOK = 0.0035;    // rad por píxel de ratón
+
+const SOLO_COLORS = ['#f87171', '#fb923c', '#facc15', '#4ade80', '#22d3ee', '#818cf8', '#e879f9', '#fb7185', '#a3e635', '#2dd4bf', '#60a5fa', '#f472b6', '#fde68a', '#c4b5fd', '#99f6e4', '#fca5a5'];
+const SKIN_COLORS = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac'];
+
+// ---------- Lo que lleva en la mano ----------
+// Cada objeto se modela con el cañón/mango hacia +Z y luego se gira para seguir el brazo derecho
+// (que apunta hacia delante al disparar). El color de la franja es el de la rareza del arma.
+const RARITY_COLORS = { COMUN: '#9ca3af', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
+const ITEM_MATS = {};
+const itemMat = (color, extra = {}) => ITEM_MATS[color + JSON.stringify(extra)] || (ITEM_MATS[color + JSON.stringify(extra)] = new THREE.MeshStandardMaterial({ color, ...extra }));
+function box(w, h, d, x, y, z, mat) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    return m;
+}
+function makeHeldItems() {
+    const items = {};
+    const dark = itemMat('#1f2937'), metal = itemMat('#4b5563', { metalness: 0.6, roughness: 0.4 }), wood = itemMat('#7c4a24');
+    // Fusil de asalto: largo y fino, cargador curvo, culata
+    const rifle = new THREE.Group();
+    rifle.add(box(0.12, 0.16, 1.15, 0, 0, 0.25, dark), box(0.06, 0.06, 0.45, 0, 0.03, 1.0, metal),
+        box(0.1, 0.32, 0.14, 0, -0.2, 0.3, metal), box(0.1, 0.22, 0.3, 0, -0.04, -0.45, dark),
+        box(0.13, 0.05, 0.5, 0, 0.1, 0.25, itemMat('#9ca3af')));
+    rifle.userData.strip = rifle.children[4];
+    items.RIFLE = rifle;
+    // Escopeta: más corta y gruesa, corredera de madera, cañón ancho
+    const shotgun = new THREE.Group();
+    shotgun.add(box(0.17, 0.18, 0.8, 0, 0, 0.2, dark), box(0.13, 0.13, 0.45, 0, 0.02, 0.75, metal),
+        box(0.15, 0.12, 0.3, 0, -0.12, 0.6, wood), box(0.13, 0.24, 0.32, 0, -0.06, -0.35, wood),
+        box(0.18, 0.05, 0.4, 0, 0.11, 0.2, itemMat('#9ca3af')));
+    shotgun.userData.strip = shotgun.children[4];
+    items.SHOTGUN = shotgun;
+    // Pico: mango largo y cabeza en T
+    const pick = new THREE.Group();
+    pick.add(box(0.07, 0.07, 1.2, 0, 0, 0.35, wood), box(0.12, 0.85, 0.12, 0, 0, 0.95, itemMat('#8b5cf6', { metalness: 0.5, roughness: 0.4 })),
+        box(0.08, 0.2, 0.08, 0, 0.5, 0.95, metal), box(0.08, 0.2, 0.08, 0, -0.5, 0.95, metal));
+    items.PICKAXE = pick;
+    // Curaciones
+    const medkit = new THREE.Group();
+    medkit.add(box(0.5, 0.32, 0.4, 0, 0, 0.2, itemMat('#f8fafc')), box(0.08, 0.34, 0.26, 0, 0, 0.2, itemMat('#dc2626')), box(0.08, 0.34, 0.08, 0, 0, 0.2, itemMat('#dc2626')));
+    medkit.children[2].scale.set(1, 0.3, 3.2);
+    items.MEDKIT = medkit;
+    const bandage = new THREE.Group();
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
+    roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
+    bandage.add(roll);
+    items.BANDAGE = bandage;
+    const potion = (r, h, color) => {
+        const g = new THREE.Group();
+        const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 12), itemMat(color, { emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: 0.85 }));
+        glass.rotation.x = Math.PI / 2; glass.position.z = h / 2;
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.1, 8), metal);
+        cap.rotation.x = Math.PI / 2; cap.position.z = h + 0.05;
+        g.add(glass, cap);
+        return g;
+    };
+    items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
+    items.BIG_SHIELD = potion(0.16, 0.42, '#2563eb');
+    items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
+    // Modo construcción: plano azul translúcido
+    const plan = new THREE.Group();
+    plan.add(box(0.6, 0.6, 0.04, 0, 0, 0.3, itemMat('#56c8ff', { transparent: true, opacity: 0.7, emissive: '#1e90ff', emissiveIntensity: 0.5 })));
+    items.BUILD = plan;
+    for (const [k, g] of Object.entries(items)) {
+        // +Z del objeto -> dirección del brazo (-Y del brazo); la mano está al final del brazo
+        g.rotation.x = Math.PI / 2;
+        g.position.set(0, -0.85, 0.05);
+        g.visible = false;
+        g.userData.kind = k;
+    }
+    return items;
+}
+
+// ¿Qué tiene en la mano ahora mismo? (lo deduce del estado de la simulación)
+function heldItemOf(p, now) {
+    if (p.isKnocked || p.isFlying || p.inBus) return null;
+    if (p.isHealing && p.activeHealItem) return p.activeHealItem.info?.key || 'MEDKIT';
+    const inv = p.inventory || {};
+    const recent = (t, ms) => t && now - t < ms;
+    if (recent(p.lastShotTime, 2500) && p.lastWeaponUsed && inv[p.lastWeaponUsed === 'SHOTGUN' ? 'shotgun' : 'rifle']) return p.lastWeaponUsed;
+    if (recent(p.buildActionAt, 900)) {
+        if (p.buildAction === 'Rompiendo pared') return inv.shotgun || inv.rifle ? (inv.shotgun ? 'SHOTGUN' : 'RIFLE') : 'PICKAXE';
+        if (p.buildAction === 'Editando') return 'BUILD';
+        return 'BUILD';
+    }
+    if (p.isFarming) return 'PICKAXE';
+    // Sin disparar: el arma que usaría según lo cerca que tenga al rival
+    const t = p._threat && p._threat.alive ? p._threat : null;
+    const close = t && Math.hypot(t.x - p.x, t.y - p.y) < 2.2;
+    if (close && inv.shotgun) return 'SHOTGUN';
+    if (inv.rifle) return 'RIFLE';
+    if (inv.shotgun) return 'SHOTGUN';
+    return 'PICKAXE';
+}
+const rarityOf = (p, kind) => {
+    const e = p.inventory && p.inventory[kind === 'SHOTGUN' ? 'shotgun' : 'rifle'];
+    return e ? e.rarity : null;
+};
+
+
+// ---------- Pose de brazos y torso ----------
+// Los brazos cuelgan del hombro (-Y); rotation.x negativa los lleva hacia delante y arriba
+// (-π/2 = horizontal), rotation.z los cierra hacia el centro (la derecha con valores negativos).
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth01 = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+const easeOut = (t) => 1 - (1 - t) * (1 - t);
+const easeIn = (t) => t * t * t;
+export const SWING_MS = 420;       // = Human.SWING_MS (duración de un golpe de pico)
+// st: { item, aim (objetivo 0..1: arma bajada / encarada), ads, pitch (rad, + arriba), shotAt,
+//       swingT (0..1 dentro de un golpe de pico o null), reload (0..1 o null), swing (paso), dt }
+export function poseUpper(a, st, now) {
+    const { armL, armR, body } = a;
+    const sw = st.swing || 0;
+    // Transiciones suaves entre arma bajada y encarada
+    a.aimS = a.aimS == null ? st.aim : a.aimS + (st.aim - a.aimS) * Math.min(1, (st.dt || 0.016) * 16);
+    a.adsS = a.adsS == null ? 0 : a.adsS + ((st.ads ? 1 : 0) - a.adsS) * Math.min(1, (st.dt || 0.016) * 12);
+    let rx = sw * 0.6, rz = 0, lx = -sw * 0.6, lz = 0, twist = 0, lean = 0;
+    const item = st.item;
+    if (item === 'RIFLE' || item === 'SHOTGUN') {
+        // A dos manos: la derecha en la empuñadura, la izquierda en el guardamanos. Encarada sigue
+        // la inclinación de la mirada; apuntando (ADS) se la sube al hombro y se cierra hacia el centro.
+        const up = a.aimS, ads = a.adsS, pitch = Math.max(-1.1, Math.min(1.1, st.pitch || 0));
+        rx = lerp(-0.8 + sw * 0.12, -1.52 - pitch - 0.08 * ads, up);
+        rz = lerp(-0.22, -0.34 - 0.14 * ads, up);
+        lx = lerp(-1.0 + sw * 0.1, -1.4 - pitch - 0.06 * ads, up);
+        lz = lerp(0.62, 0.8 + 0.12 * ads, up);
+        twist = -0.1 * up - 0.06 * ads;
+        // Retroceso: el cañón sube y el cuerpo cede un poco; la escopeta además se bombea
+        const since = now - (st.shotAt || 0), sg = item === 'SHOTGUN', dur = sg ? 300 : 120;
+        if (since >= 0 && since < dur) {
+            const k = 1 - since / dur, kick = (sg ? 0.5 : 0.2) * k * k * (1 - 0.4 * ads);
+            rx -= kick; lx -= kick * 0.8; lean = -kick * 0.3;
+            if (sg && since > 90) lx += Math.sin((since - 90) / (dur - 90) * Math.PI) * 0.45;
+        }
+        // Recarga: baja el arma, la izquierda saca y mete el cargador
+        if (st.reload != null) {
+            const k = Math.sin(Math.max(0, Math.min(1, st.reload)) * Math.PI);
+            rx = lerp(rx, -0.55, k); rz = lerp(rz, -0.45, k);
+            lx = lerp(lx, -0.35 + Math.sin(st.reload * Math.PI * 3) * 0.3, k); lz = lerp(lz, 0.35, k);
+            twist = lerp(twist, 0.12, k);
+        }
+    } else if (item === 'PICKAXE' && st.swingT != null) {
+        // Golpe de pico: coger impulso (arriba y atrás) -> golpe rápido -> acompañar -> recuperar
+        const t = st.swingT;
+        if (t < 0.32) { const k = easeOut(t / 0.32); rx = lerp(-0.5, -3.2, k); twist = 0.32 * k; lean = -0.08 * k; }
+        else if (t < 0.5) { const k = easeIn((t - 0.32) / 0.18); rx = lerp(-3.2, -1.3, k); twist = lerp(0.32, -0.28, k); lean = lerp(-0.08, 0.16, k); }
+        else if (t < 0.65) { const k = easeOut((t - 0.5) / 0.15); rx = lerp(-1.3, -0.95, k); twist = -0.28; lean = 0.16; }
+        else { const k = smooth01((t - 0.65) / 0.35); rx = lerp(-0.95, -0.5, k); twist = lerp(-0.28, 0, k); lean = lerp(0.16, 0, k); }
+        rz = -0.18; lx = rx * 0.55; lz = 0.4;     // la izquierda acompaña el mango
+    } else if (item === 'PICKAXE') {
+        rx = -0.45 + sw * 0.15; rz = -0.05;
+    } else if (item === 'BUILD') {
+        rx = -1.2 - (st.pitch || 0) * 0.5; lx = -0.5; lz = 0.3;
+    } else if (st.healing) {
+        rx = -1.9 + Math.sin(now / 160) * 0.15; lx = -0.6; lz = 0.3;  // bebiendo / vendándose
+    }
+    armR.rotation.set(rx, 0, rz);
+    armL.rotation.set(lx, 0, lz);
+    body.rotation.y = twist;
+    body.rotation.x = lean;
+}
+
+// ---------- Personaje low-poly ----------
+function makeCharacter(color, skin) {
+    const g = new THREE.Group();
+    const shirt = new THREE.MeshStandardMaterial({ color });
+    const pants = new THREE.MeshStandardMaterial({ color: '#334155' });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skin });
+    const dark = new THREE.MeshStandardMaterial({ color: '#111827' });
+
+    const body = new THREE.Group(); // todo lo que se inclina al ser derribado
+    g.add(body);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.0, 0.5), shirt);
+    torso.position.y = 1.55;
+    body.add(torso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), skinMat);
+    head.position.y = 2.4;
+    body.add(head);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#3f2a1d' }));
+    hair.position.y = 2.45;
+    body.add(hair);
+
+    const legGeo = new THREE.BoxGeometry(0.36, 1.0, 0.4);
+    legGeo.translate(0, -0.5, 0); // pivote en la cadera
+    const legL = new THREE.Mesh(legGeo, pants); legL.position.set(-0.22, 1.05, 0);
+    const legR = new THREE.Mesh(legGeo, pants); legR.position.set(0.22, 1.05, 0);
+    body.add(legL, legR);
+
+    const armGeo = new THREE.BoxGeometry(0.26, 0.9, 0.28);
+    armGeo.translate(0, -0.4, 0);
+    const armL = new THREE.Mesh(armGeo, shirt); armL.position.set(-0.6, 2.0, 0);
+    const armR = new THREE.Mesh(armGeo, shirt); armR.position.set(0.6, 2.0, 0);
+    body.add(armL, armR);
+
+    // Objetos que puede llevar en la mano derecha (solo uno visible a la vez)
+    const held = makeHeldItems();
+    Object.values(held).forEach(it => armR.add(it));
+
+    // Planeador (solo visible al caer)
+    const glider = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.6, 3), new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide }));
+    glider.position.y = 4.2;
+    glider.scale.set(1.4, 0.25, 0.8);
+    glider.visible = false;
+    g.add(glider);
+
+    // Caja de 4 paredes (isBoxed)
+    const boxMat = new THREE.MeshStandardMaterial({ color: '#b98a54', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    const box = new THREE.Group();
+    const wallGeo = new THREE.PlaneGeometry(4, 3.6);
+    for (let k = 0; k < 4; k++) {
+        const wall = new THREE.Mesh(wallGeo, boxMat);
+        const a = k * Math.PI / 2;
+        wall.position.set(Math.sin(a) * 2, 1.8, Math.cos(a) * 2);
+        wall.rotation.y = a;
+        box.add(wall);
+    }
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), boxMat);
+    roof.rotation.x = -Math.PI / 2; roof.position.y = 3.6;
+    box.add(roof);
+    box.visible = false;
+
+    // Anillo de curación
+    const healRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.2, 24), new THREE.MeshBasicMaterial({ color: '#22c55e', transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+    healRing.rotation.x = -Math.PI / 2; healRing.position.y = 0.08;
+    healRing.visible = false;
+
+    body.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return { group: g, body, legL, legR, armL, armR, glider, box, healRing, held, heldKind: null };
+}
+
+// Etiqueta (cajita de Storm Surge + nombre + vida/escudo) como sprite de tamaño constante en pantalla
+const LABEL_H = 108, SURGE_H = 36; // la parte de arriba es para la cajita del Storm Surge
+function makeLabel() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = LABEL_H;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
+    sprite.scale.set(0.16, 0.16 * LABEL_H / 256, 1);
+    sprite.renderOrder = 10;
+    sprite.center.set(0.5, 0);
+    return { sprite, canvas, tex, key: '' };
+}
+
+function drawLabel(label, p, followed, surge) {
+    const hp = Math.round(p.isKnocked ? (p.knockedHp || 0) : p.hp);
+    const sh = Math.round(p.isKnocked ? 0 : p.shield);
+    // Storm Surge (como en 2D): daño neto encima del jugador, verde si está a salvo, rojo si está por debajo
+    const diff = surge ? Math.floor(p.surgeDiff || 0) : null;
+    const below = surge && p.surgeStatus !== 'SAFE';
+    const key = `${p.nombre}|${hp}|${sh}|${p.isKnocked}|${followed}|${diff}|${below}`;
+    if (key === label.key) return;
+    label.key = key;
+    const c = label.canvas.getContext('2d');
+    c.clearRect(0, 0, 256, LABEL_H);
+    if (surge) {
+        const text = `${diff >= 0 ? '+' : ''}${diff}${below ? ' ⚠️' : ''}`;
+        c.font = 'bold 24px monospace';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        const w = c.measureText(text).width + 16;
+        c.fillStyle = below ? 'rgba(239, 68, 68, 0.92)' : 'rgba(16, 185, 129, 0.92)';
+        c.fillRect(128 - w / 2, 2, w, SURGE_H - 6);
+        c.strokeStyle = 'black';
+        c.lineWidth = 2;
+        c.strokeRect(128 - w / 2, 2, w, SURGE_H - 6);
+        c.fillStyle = 'white';
+        c.fillText(text, 128, 2 + (SURGE_H - 6) / 2 + 1);
+    }
+    c.save();
+    c.translate(0, SURGE_H);
+    c.font = 'bold 26px Inter, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    c.lineWidth = 5;
+    c.strokeStyle = 'rgba(0,0,0,0.9)';
+    c.strokeText(p.nombre, 128, 2);
+    c.fillStyle = followed ? '#facc15' : (p.isKnocked ? '#fca5a5' : '#ffffff');
+    c.fillText(p.nombre, 128, 2);
+    const bw = 150, bx = 128 - bw / 2;
+    c.fillStyle = 'rgba(0,0,0,0.65)';
+    c.fillRect(bx - 3, 36, bw + 6, 26);
+    if (p.isKnocked) {
+        c.fillStyle = '#dc2626';
+        c.fillRect(bx, 39, bw * Math.max(0, hp) / 100, 20);
+    } else {
+        c.fillStyle = '#00e676';
+        c.fillRect(bx, 39, bw * Math.max(0, hp) / 100, 10);
+        c.fillStyle = '#2979ff';
+        c.fillRect(bx, 50, bw * Math.max(0, sh) / 100, 9);
+    }
+    c.restore();
+    label.tex.needsUpdate = true;
+}
+
+// ---------- Visor ----------
+export class Viewer3D {
+    constructor(container, getMatch) {
+        this.container = container;
+        this.getMatch = getMatch;
+        this.running = false;
+        this.match = null;
+        this.actors = new Map(); // id -> actor
+        this.effects = [];
+        this.cameraMode = 'auto'; // 'auto' | 'follow' | 'free'
+        this.followId = null;
+        this.directorTimer = 0;
+        this.clock = new THREE.Clock();
+
+        this.initRenderer();
+        this.initHud();
+    }
+
+    initRenderer() {
+        const r = this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        r.setPixelRatio(1); // ver Atmosphere3D.applyQuality
+        r.outputColorSpace = THREE.SRGBColorSpace;
+        r.domElement.style.display = 'block';
+        this.container.appendChild(r.domElement);
+
+        const scene = this.scene = new THREE.Scene();
+
+        this.camera = new THREE.PerspectiveCamera(55, 1, 0.5, 6000);
+        this.camera.position.set(0, 520, 640);
+
+        this.controls = new OrbitControls(this.camera, r.domElement);
+        this.controls.enableDamping = true;
+        this.controls.maxPolarAngle = Math.PI * 0.48;
+        this.controls.minDistance = 6;
+        this.controls.maxDistance = 1800;
+        // Cámara libre tipo dron: arrastrar (cualquier botón) = mirar alrededor, rueda = avanzar o
+        // retroceder hacia donde mira, WASD = desplazarse, Q/E = bajar/subir. Arrastrar o usar la
+        // rueda en otro modo pasa a cámara libre desde donde esté la cámara.
+        this.fly = { yaw: 0, pitch: -0.5, vel: new THREE.Vector3(), push: new THREE.Vector3() };
+        let down = null;
+        const el = r.domElement;
+        el.addEventListener('contextmenu', (e) => e.preventDefault());
+        el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; el.setPointerCapture(e.pointerId); });
+        el.addEventListener('pointerup', (e) => {
+            // Clic sin arrastrar: seleccionar al jugador más cercano al cursor (abre su ficha)
+            if (down && !down.moved && e.button === 0 && this.onPick) this.onPick(this.pickAt(e.clientX, e.clientY));
+            down = null;
+            if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+        });
+        el.addEventListener('pointermove', (e) => {
+            if (!down) return;
+            if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
+                down.moved = true;
+                if (this.cameraMode !== 'free') this.setCameraMode('free');
+            }
+            if (this.cameraMode === 'free' && down.moved) {
+                this.fly.yaw -= e.movementX * FREE_CAM_LOOK;
+                this.fly.pitch = Math.max(-1.5, Math.min(1.2, this.fly.pitch - e.movementY * FREE_CAM_LOOK));
+            }
+        });
+        el.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            if (this.cameraMode !== 'free') this.setCameraMode('free');
+            // Empujón hacia donde mira, proporcional a la altura (cerca del suelo, pasos cortos)
+            const dir = new THREE.Vector3();
+            this.camera.getWorldDirection(dir);
+            const step = Math.max(3, this.heightAboveGround() * 0.25) * (e.deltaY < 0 ? 1 : -1);
+            this.fly.push.addScaledVector(dir, step);
+        }, { passive: false });
+
+        // Cielo, sol, sombras, niebla, nubes y post-procesado (ver Atmosphere3D.js)
+        this.atmosphere = new Atmosphere(r, scene, this.camera);
+
+        this.initKeyboard();
+
+        this.buildWorld();
+
+        this.resizeObserver = new ResizeObserver(() => this.resize());
+        this.resizeObserver.observe(this.container);
+        this.resize();
+    }
+
+    buildWorld() {
+        const scene = this.scene;
+        this.ready = false;
+
+        // Terreno, biomas, vegetación y edificios generados (ver Terrain3D.js)
+        this.worldPromise = buildWorld3D(scene).then((info) => {
+            this.atmosphere.createWater(info);
+            this.buildsView = new BuildsView(scene);
+            this.ready = true;
+            if (this.match) this.buildChests(this.match); // re-asentar cofres/furgonetas sobre el terreno real
+        }).catch(err => console.error('Error generando el mundo 3D', err));
+
+        // Tormenta: pared cilíndrica + anillo de la siguiente zona
+        const stormGeo = new THREE.CylinderGeometry(1, 1, 800, 128, 1, true);
+        this.stormWall = new THREE.Mesh(stormGeo, new THREE.MeshBasicMaterial({ color: '#8b5cf6', transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+        this.stormWall.position.y = 200;
+        scene.add(this.stormWall);
+
+        const ringPts = new Float32Array(129 * 3);
+        const ringGeo = new THREE.BufferGeometry();
+        ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPts, 3));
+        this.nextRing = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 }));
+        this.nextRing.visible = false;
+        scene.add(this.nextRing);
+
+        // Bus de batalla: cuerpo + globo
+        const bus = this.bus = new THREE.Group();
+        const busBody = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 10), new THREE.MeshStandardMaterial({ color: '#2563eb' }));
+        const busRoof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.6, 10.2), new THREE.MeshStandardMaterial({ color: '#f8fafc' }));
+        busRoof.position.y = 2.2;
+        const balloon = new THREE.Mesh(new THREE.SphereGeometry(6, 20, 14), new THREE.MeshStandardMaterial({ color: '#38bdf8' }));
+        balloon.scale.set(1, 0.8, 1.4);
+        balloon.position.y = 11;
+        bus.add(busBody, busRoof, balloon);
+        scene.add(bus);
+
+        // Trazadoras de balas (un único LineSegments que se reescribe cada frame)
+        this.maxTracers = 256;
+        const tGeo = new THREE.BufferGeometry();
+        tGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxTracers * 6), 3));
+        tGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxTracers * 6), 3));
+        this.tracers = new THREE.LineSegments(tGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }));
+        this.tracers.frustumCulled = false;
+        this.tracers.renderOrder = 5;
+        scene.add(this.tracers);
+
+        this.chestMesh = null;
+        this.vanMeshes = [];
+    }
+
+    initHud() {
+        const hud = this.hud = document.createElement('div');
+        hud.style.cssText = 'position:absolute;inset:0;pointer-events:none;font-family:Inter,sans-serif;color:#fff;';
+        hud.innerHTML = `
+            <div style="position:absolute;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;">
+                <div data-el="info" style="background:rgba(0,0,0,0.6);padding:5px 12px;border-radius:6px;font-weight:700;font-size:0.9rem;white-space:nowrap;"></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto;margin-left:auto;">
+                <select data-el="mode" title="Cámara libre: arrastra para mirar · rueda para avanzar/retroceder · WASD para moverte (Shift: rápido, Q/E o Espacio/Ctrl: bajar/subir)" style="background:rgba(15,23,42,0.9);color:#fff;border:1px solid #8b5cf6;border-radius:6px;padding:4px 6px;">
+                    <option value="auto">🎬 Director automático</option>
+                    <option value="follow">🎯 Seguir jugador</option>
+                    <option value="free">🕹️ Cámara libre</option>
+                </select>
+                <select data-el="player" style="background:rgba(15,23,42,0.9);color:#fff;border:1px solid #8b5cf6;border-radius:6px;padding:4px 6px;max-width:180px;"></select>
+                <select data-el="quality" title="Calidad gráfica" style="background:rgba(15,23,42,0.9);color:#fff;border:1px solid #8b5cf6;border-radius:6px;padding:4px 6px;">
+                    <option value="ultra">💎 Ultra</option>
+                    <option value="high" selected>✨ Alta</option>
+                    <option value="medium">Media</option>
+                    <option value="low">Baja</option>
+                </select>
+                </div>
+            </div>
+            <div data-el="follow" style="position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.6);padding:6px 14px;border-radius:6px;font-weight:700;white-space:nowrap;max-width:95%;overflow:hidden;text-overflow:ellipsis;"></div>
+        `;
+        this.container.appendChild(hud);
+        this.hudInfo = hud.querySelector('[data-el="info"]');
+        this.hudFollow = hud.querySelector('[data-el="follow"]');
+        this.modeSelect = hud.querySelector('[data-el="mode"]');
+        this.playerSelect = hud.querySelector('[data-el="player"]');
+        this.modeSelect.addEventListener('change', () => this.setCameraMode(this.modeSelect.value));
+        this.qualitySelect = hud.querySelector('[data-el="quality"]');
+        this.qualitySelect.addEventListener('change', () => {
+            const q = this.qualitySelect.value;
+            this.atmosphere.setQuality(q);
+        });
+        this.playerSelect.addEventListener('change', () => {
+            this.followId = this.playerSelect.value || null;
+            this.setCameraMode('follow');
+        });
+        this.playerListKey = '';
+    }
+
+    // WASD (+ Q/E o Espacio/Ctrl para subir/bajar, Shift para correr). Pasa a cámara libre.
+    initKeyboard() {
+        this.keys = new Set();
+        const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'ControlLeft', 'ShiftLeft', 'ShiftRight'];
+        const isTyping = (e) => {
+            const t = e.target;
+            return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+        };
+        this.onKeyDown = (e) => {
+            if (!this.running || isTyping(e) || !MOVE_KEYS.includes(e.code)) return;
+            this.keys.add(e.code);
+            if (e.code === 'Space') e.preventDefault();
+            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space'].includes(e.code) && this.cameraMode !== 'free') this.setCameraMode('free');
+        };
+        this.onKeyUp = (e) => this.keys.delete(e.code);
+        this.onBlur = () => this.keys.clear();
+        window.addEventListener('keydown', this.onKeyDown);
+        window.addEventListener('keyup', this.onKeyUp);
+        window.addEventListener('blur', this.onBlur);
+    }
+
+    heightAboveGround() {
+        const c = this.camera.position;
+        return Math.max(0, c.y - groundAt((c.x + HALF) / S, (c.z + HALF) / S));
+    }
+
+    // Cámara libre: movimiento con inercia suave, velocidad según la altura y sin atravesar el suelo
+    updateFreeMove(dt) {
+        if (this.cameraMode !== 'free') return;
+        const f = this.fly, k = this.keys;
+        const fwd = new THREE.Vector3(-Math.sin(f.yaw), 0, -Math.cos(f.yaw));
+        const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+        const want = new THREE.Vector3();
+        if (k.has('KeyW')) want.add(fwd);
+        if (k.has('KeyS')) want.sub(fwd);
+        if (k.has('KeyD')) want.add(right);
+        if (k.has('KeyA')) want.sub(right);
+        if (want.lengthSq() > 0) want.normalize();
+        if (k.has('KeyE') || k.has('Space')) want.y += 1;
+        if (k.has('KeyQ') || k.has('ControlLeft')) want.y -= 1;
+        const speed = Math.max(FREE_CAM_MIN_SPEED, Math.min(400, this.heightAboveGround() * 1.1)) * (k.has('ShiftLeft') || k.has('ShiftRight') ? 3 : 1);
+        want.multiplyScalar(speed);
+        // Inercia: acelera y frena con suavidad (sin tirones)
+        f.vel.lerp(want, 1 - Math.exp(-dt * 7));
+        const cam = this.camera.position;
+        cam.addScaledVector(f.vel, dt);
+        // La rueda da un empujón que se va gastando
+        const used = 1 - Math.exp(-dt * 8);
+        cam.addScaledVector(f.push, used);
+        f.push.multiplyScalar(1 - used);
+        // Límites: sobre el suelo y dentro del mapa
+        const minY = groundAt((cam.x + HALF) / S, (cam.z + HALF) / S) + 1.8;
+        if (cam.y < minY) cam.y = minY;
+        cam.y = Math.min(cam.y, 1600);
+        cam.x = Math.max(-HALF * 1.6, Math.min(HALF * 1.6, cam.x));
+        cam.z = Math.max(-HALF * 1.6, Math.min(HALF * 1.6, cam.z));
+        // Orientación (yaw/pitch) y un objetivo delante para la atmósfera/sombras
+        this.camera.rotation.set(f.pitch, f.yaw, 0, 'YXZ');
+        const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+        this.controls.target.copy(cam).addScaledVector(dir, Math.max(20, Math.min(300, this.heightAboveGround() * 1.5)));
+    }
+
+    // Jugador más cercano (en pantalla) al punto (cx, cy), o null
+    pickAt(cx, cy) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const v = new THREE.Vector3();
+        let best = null, bd = 30;
+        for (const a of this.actors.values()) {
+            if (!a.placed || !a.p.alive || a.p.inBus) continue;
+            v.copy(a.pos);
+            v.y += 1.2;
+            v.project(this.camera);
+            if (v.z > 1) continue; // detrás de la cámara
+            const sx = rect.left + (v.x + 1) / 2 * rect.width, sy = rect.top + (1 - v.y) / 2 * rect.height;
+            const d = Math.hypot(sx - cx, sy - cy);
+            if (d < bd) { bd = d; best = a.p; }
+        }
+        return best;
+    }
+
+    setCameraMode(mode) {
+        const wasFree = this.cameraMode === 'free';
+        this.cameraMode = mode;
+        this.modeSelect.value = mode;
+        if (mode === 'auto') this.directorTimer = 0;
+        if (mode === 'free' && !wasFree) {
+            // Empezar a volar mirando hacia donde miraba la cámara
+            const dir = new THREE.Vector3();
+            this.camera.getWorldDirection(dir);
+            this.fly.yaw = Math.atan2(-dir.x, -dir.z);
+            this.fly.pitch = Math.asin(Math.max(-1, Math.min(1, dir.y)));
+            this.fly.vel.set(0, 0, 0);
+            this.fly.push.set(0, 0, 0);
+        }
+        // OrbitControls solo fuera de la cámara libre (en libre manda el control de dron)
+        this.controls.enabled = mode !== 'free';
+    }
+
+    resize() {
+        const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+        this.renderer.setSize(w, h);
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        if (!this.atmosphere.composer) this.atmosphere.initPost(w, h);
+        this.atmosphere.resize(w, h);
+    }
+
+    start() {
+        if (this.running) return;
+        this.running = true;
+        this.clock.getDelta();
+        const loop = () => {
+            if (!this.running) return;
+            this.frame();
+            this.raf = requestAnimationFrame(loop);
+        };
+        this.raf = requestAnimationFrame(loop);
+    }
+
+    stop() {
+        this.running = false;
+        if (this.keys) this.keys.clear();
+        cancelAnimationFrame(this.raf);
+    }
+
+    // ---------- Sincronización con la partida ----------
+    setMatch(match) {
+        if (this.match === match) return;
+        this.match = match;
+        for (const a of this.actors.values()) this.disposeActor(a);
+        this.actors.clear();
+        this.effects.forEach(e => this.scene.remove(e.mesh));
+        this.effects = [];
+        this.followId = null;
+        this.playerListKey = '';
+        this.buildChests(match);
+        if (!match) return;
+        match.participants.forEach((p, idx) => {
+            const color = (window.getDuoTeamColor && window.getDuoTeamColor(p)) || SOLO_COLORS[idx % SOLO_COLORS.length];
+            const ch = makeCharacter(color, SKIN_COLORS[idx % SKIN_COLORS.length]);
+            const label = makeLabel();
+            ch.group.add(label.sprite);
+            label.sprite.position.y = 3.3;
+            this.scene.add(ch.group, ch.box, ch.healRing);
+            this.actors.set(p.id, { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false });
+        });
+    }
+
+    buildChests(match) {
+        if (this.chestMesh) { this.scene.remove(this.chestMesh); this.chestMesh.geometry.dispose(); this.chestMesh = null; }
+        this.vanMeshes.forEach(v => this.scene.remove(v));
+        this.vanMeshes = [];
+        if (!match) return;
+        const chests = match.chests || [];
+        if (chests.length) {
+            const geo = new THREE.BoxGeometry(1.2, 0.8, 0.8);
+            geo.translate(0, 0.4, 0);
+            this.chestMesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#a16207', emissiveIntensity: 0.5 }), chests.length);
+            this.chestMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this.scene.add(this.chestMesh);
+        }
+        (match.rebootVans || []).forEach(v => {
+            const van = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 5), new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#0e7490', emissiveIntensity: 0.4 }));
+            van.position.set(toWorldX(v.x), groundAt(v.x, v.y) + 1.3, toWorldZ(v.y));
+            this.scene.add(van);
+            this.vanMeshes.push(van);
+        });
+    }
+
+    disposeActor(a) {
+        this.scene.remove(a.group, a.box, a.healRing);
+        a.label.tex.dispose();
+    }
+
+    frame() {
+        const dt = Math.min(0.1, this.clock.getDelta());
+        const match = this.getMatch();
+        // Modal cerrado (por cualquier vía): dejamos de renderizar hasta que se vuelva a abrir
+        if (this.container.offsetParent === null) { this.stop(); return; }
+        if (match !== this.match) this.setMatch(match);
+        if (!this.ready) {
+            this.hudInfo.textContent = '⏳ Generando mapa...';
+            this.atmosphere.render();
+            return;
+        }
+        if (!match) {
+            this.hudInfo.textContent = 'Partida finalizada';
+            this.atmosphere.render();
+            return;
+        }
+        const now = Date.now();
+
+        this.updateStorm(match);
+        this.updateBus(match);
+        this.updateChests(match);
+        this.updateActors(match, dt, now);
+        if (this.buildsView) this.buildsView.update(match, now);
+        this.updateTracers(match);
+        this.updateEffects(dt);
+        this.updateHud(match);
+        this.updateCamera(match, dt, now);
+        this.updateFreeMove(dt);
+        this.atmosphere.update(dt, this.controls.target);
+
+        if (this.cameraMode !== 'free') this.controls.update();
+        this.atmosphere.render();
+    }
+
+    updateStorm(match) {
+        const st = match.storm;
+        const r = Math.max(0.5, st.radius * S);
+        this.stormWall.position.x = toWorldX(st.x);
+        this.stormWall.position.z = toWorldZ(st.y);
+        this.stormWall.scale.set(r, 1, r);
+        this.stormWall.visible = st.radius < 99;
+
+        const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length;
+        this.nextRing.visible = showNext;
+        if (showNext) {
+            const arr = this.nextRing.geometry.attributes.position.array;
+            for (let k = 0; k <= 128; k++) {
+                const a = (k / 128) * Math.PI * 2;
+                const mx = st.targetX + Math.cos(a) * st.targetRadius;
+                const my = st.targetY + Math.sin(a) * st.targetRadius;
+                arr[k * 3] = toWorldX(mx);
+                arr[k * 3 + 1] = groundAt(mx, my) + 0.8;
+                arr[k * 3 + 2] = toWorldZ(my);
+            }
+            this.nextRing.geometry.attributes.position.needsUpdate = true;
+        }
+    }
+
+    updateBus(match) {
+        const b = match.bus;
+        const visible = !!b && b.progress < 1 && match.phaseIndex === 0;
+        this.bus.visible = visible;
+        if (!visible) return;
+        this.bus.position.set(toWorldX(b.x), BUS_ALT, toWorldZ(b.y));
+        this.bus.rotation.y = Math.atan2(b.endX - b.startX, b.endY - b.startY);
+    }
+
+    updateChests(match) {
+        if (!this.chestMesh) return;
+        const m = new THREE.Matrix4();
+        match.chests.forEach((c, k) => {
+            if (c.opened) m.makeScale(0, 0, 0);
+            else m.makeTranslation(toWorldX(c.x), groundAt(c.x, c.y), toWorldZ(c.y));
+            this.chestMesh.setMatrixAt(k, m);
+        });
+        this.chestMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    updateActors(match, dt, now) {
+        const smooth = 1 - Math.exp(-dt * 12);
+        const target = new THREE.Vector3();
+        for (const a of this.actors.values()) {
+            const p = a.p;
+            const visible = p.alive && !p.inBus;
+            if (a.wasAlive && !p.alive) this.spawnDeathEffect(a.pos);
+            // Onda de choque: explosión morada al lanzarse
+            if (p.sw && a.swT0 !== p.sw.t0) {
+                a.swT0 = p.sw.t0;
+                this.spawnBurst(new THREE.Vector3(toWorldX(p.sw.x0), groundAt(p.sw.x0, p.sw.y0), toWorldZ(p.sw.y0)), '#a855f7');
+            }
+            a.wasAlive = p.alive;
+
+            a.group.visible = visible;
+            // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
+            a.box.visible = visible && !!p.isBoxed && !World.ready;
+            a.healRing.visible = visible && !!p.isHealing;
+            if (!visible) continue;
+
+            const ground = groundAt(p.x, p.y);
+            let y = typeof p.z === 'number' ? p.z : ground; // sobre rampas/suelos construidos
+            if (p.isFlying) {
+                const d = Math.hypot((p.finalTargetX ?? p.x) - p.x, (p.finalTargetY ?? p.y) - p.y);
+                y = ground + Math.min(GLIDE_MAX_ALT, d * S + 1);
+            }
+            target.set(toWorldX(p.x), y, toWorldZ(p.y));
+
+            if (!a.placed || a.pos.distanceTo(target) > 40) {
+                a.pos.copy(target);
+                a.placed = true;
+            }
+            const prev = a.pos.clone();
+            a.pos.lerp(target, smooth);
+            const move = Math.hypot(a.pos.x - prev.x, a.pos.z - prev.z);
+
+            // Orientación: hacia donde dispara si acaba de disparar, si no, hacia donde camina
+            let desired = a.heading;
+            const aimTarget = this.findAimTarget(match, p, now);
+            if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
+            else if (move > 0.002) desired = Math.atan2(a.pos.x - prev.x, a.pos.z - prev.z);
+            let diff = desired - a.heading;
+            diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+            a.heading += diff * Math.min(1, dt * 10);
+
+            a.group.position.copy(a.pos);
+            a.group.rotation.y = a.heading;
+            a.box.position.set(a.pos.x, ground, a.pos.z);
+            a.healRing.position.set(a.pos.x, a.pos.y + 0.05, a.pos.z);
+
+            // Animación: caminar / planear / derribado
+            a.glider.visible = !!p.isFlying;
+            const speed = move / Math.max(dt, 1e-4);
+            a.body.rotation.y = 0;
+            if (p.isKnocked) {
+                a.body.rotation.x = 1.2;
+                a.body.position.y = -0.6;
+                a.walk += dt * 3;
+                a.legL.rotation.x = Math.sin(a.walk) * 0.3;
+                a.legR.rotation.x = -Math.sin(a.walk) * 0.3;
+            } else {
+                a.body.rotation.x = 0;
+                a.body.position.y = 0;
+                if (p.isFlying) {
+                    a.legL.rotation.x = a.legR.rotation.x = 0.2;
+                    a.armL.rotation.z = 2.6; a.armR.rotation.z = -2.6;
+                } else if (p.isShockwaving) {
+                    // En el aire por la onda de choque: brazos arriba, piernas recogidas y algo inclinado
+                    a.armL.rotation.z = 2.2; a.armR.rotation.z = -2.2;
+                    a.armL.rotation.x = a.armR.rotation.x = 0;
+                    a.legL.rotation.x = -0.6; a.legR.rotation.x = 0.4;
+                    a.body.rotation.x = 0.25;
+                } else {
+                    a.armL.rotation.z = a.armR.rotation.z = 0;
+                    a.walk += dt * Math.min(14, speed * 2.2);
+                    const swing = speed > 0.3 ? Math.sin(a.walk) * 0.7 : 0;
+                    a.legL.rotation.x = swing;
+                    a.legR.rotation.x = -swing;
+                    // Picando: golpes seguidos (cada bot con su propio ritmo)
+                    const item = a.heldKind;
+                    const farming = item === 'PICKAXE' && (p.isFarming || p.buildAction === 'Rompiendo pared');
+                    const period = SWING_MS * 1.25;
+                    let pitch = 0;
+                    if (aimTarget) {
+                        const dist = Math.hypot(aimTarget.x - p.x, aimTarget.y - p.y) * S;
+                        pitch = Math.atan2(groundAt(aimTarget.x, aimTarget.y) - ground, Math.max(1, dist));
+                    }
+                    poseUpper(a, {
+                        item, swing, dt, pitch,
+                        aim: aimTarget || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,
+                        shotAt: p.lastShotTime,
+                        swingT: farming ? ((now + (a.phase || 0)) % period) / SWING_MS : null,
+                        healing: !!p.isHealing,
+                    }, now);
+                }
+            }
+            this.updateHeldItem(a, p, now);
+
+            drawLabel(a.label, p, p.id === this.followId, !!(match.stormSurge && match.stormSurge.status && match.stormSurge.status !== 'INACTIVE'));
+        }
+    }
+
+    updateHeldItem(a, p, now) {
+        const kind = heldItemOf(p, now);
+        const key = kind ? kind + '|' + (rarityOf(p, kind) || '') : '';
+        if (key === a.heldKey) return;
+        a.heldKey = key;
+        a.heldKind = kind;
+        for (const [k, g] of Object.entries(a.held)) g.visible = k === kind;
+        const g = kind && a.held[kind];
+        if (g && g.userData.strip) {
+            const col = RARITY_COLORS[rarityOf(p, kind)] || '#9ca3af';
+            g.userData.strip.material = itemMat(col, { emissive: col, emissiveIntensity: 0.35 });
+        }
+    }
+
+    // Si el jugador ha disparado hace <400ms, busca a quién (la bala que sale de su posición)
+    findAimTarget(match, p, now) {
+        if (!p.lastShotTime || now - p.lastShotTime > 400) return null;
+        let best = null, bestD = 1.5;
+        for (const b of match.bullets) {
+            const d = Math.hypot(b.x - p.x, b.y - p.y);
+            if (d < bestD) { bestD = d; best = { x: b.targetX, y: b.targetY }; }
+        }
+        return best;
+    }
+
+    updateTracers(match) {
+        const posArr = this.tracers.geometry.attributes.position.array;
+        const colArr = this.tracers.geometry.attributes.color.array;
+        const n = Math.min(this.maxTracers, match.bullets.length);
+        const c = new THREE.Color();
+        for (let k = 0; k < n; k++) {
+            const b = match.bullets[k];
+            const t1 = Math.min(1, b.progress + 0.15);
+            const t0 = Math.max(0, t1 - 0.45);
+            const x0 = b.x + (b.targetX - b.x) * t0, y0 = b.y + (b.targetY - b.y) * t0;
+            const x1 = b.x + (b.targetX - b.x) * t1, y1 = b.y + (b.targetY - b.y) * t1;
+            const o = k * 6;
+            // Altura de tirador y blanco (pueden estar sobre construcciones)
+            const za = (typeof b.za === 'number' ? b.za : groundAt(b.x, b.y)) + 1.6;
+            const zb = (typeof b.zb === 'number' ? b.zb : groundAt(b.targetX, b.targetY)) + 1.3;
+            posArr[o] = toWorldX(x0); posArr[o + 1] = za + (zb - za) * t0; posArr[o + 2] = toWorldZ(y0);
+            posArr[o + 3] = toWorldX(x1); posArr[o + 4] = za + (zb - za) * t1; posArr[o + 5] = toWorldZ(y1);
+            c.set(b.type === 'SHOTGUN' ? '#ef4444' : '#fbbf24');
+            if (!b.hit) c.multiplyScalar(0.45);
+            colArr[o] = colArr[o + 3] = c.r;
+            colArr[o + 1] = colArr[o + 4] = c.g;
+            colArr[o + 2] = colArr[o + 5] = c.b;
+        }
+        this.tracers.geometry.setDrawRange(0, n * 2);
+        this.tracers.geometry.attributes.position.needsUpdate = true;
+        this.tracers.geometry.attributes.color.needsUpdate = true;
+    }
+
+    spawnBurst(pos, color) {
+        const mesh = new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(pos.x, pos.y + 0.3, pos.z);
+        const beam = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false }));
+        beam.position.set(pos.x, pos.y + 1, pos.z);
+        this.scene.add(mesh, beam);
+        this.effects.push({ mesh, beam, t: 0, grow: true });
+    }
+
+    spawnDeathEffect(pos) {
+        const mesh = new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 32), new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(pos.x, pos.y + 0.2, pos.z);
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 30, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.7, depthWrite: false }));
+        beam.position.set(pos.x, pos.y + 15, pos.z);
+        this.scene.add(mesh, beam);
+        this.effects.push({ mesh, beam, t: 0 });
+    }
+
+    updateEffects(dt) {
+        this.effects = this.effects.filter(e => {
+            e.t += dt;
+            const k = e.t / 1.5;
+            e.mesh.scale.setScalar(1 + k * 6);
+            e.mesh.material.opacity = Math.max(0, 1 - k);
+            e.beam.material.opacity = Math.max(0, 0.7 * (1 - k));
+            if (e.grow) e.beam.scale.setScalar(1 + k * 2.5);
+            if (k >= 1) {
+                this.scene.remove(e.mesh, e.beam);
+                e.mesh.geometry.dispose(); e.beam.geometry.dispose();
+                return false;
+            }
+            return true;
+        });
+    }
+
+    updateHud(match) {
+        const alive = match.participants.filter(p => p.alive);
+        const phase = match.phaseIndex === -1 ? 'Finalizada' : `Fase ${Math.max(0, match.phaseIndex)}`;
+        this.hudInfo.textContent = `👥 ${alive.length} vivos · 🌀 ${phase}`;
+
+        const key = alive.map(p => p.id).join(',');
+        if (key !== this.playerListKey) {
+            this.playerListKey = key;
+            const sel = this.followId;
+            this.playerSelect.innerHTML = '<option value="">— Elegir jugador —</option>' +
+                alive.map(p => `<option value="${p.id}">${String(p.nombre).replace(/</g, '&lt;')} (${p.kills} K)</option>`).join('');
+            if (sel != null) this.playerSelect.value = String(sel);
+        }
+
+        const f = this.followId != null && match.participants.find(p => String(p.id) === String(this.followId));
+        this.hudFollow.style.display = f && this.cameraMode !== 'free' ? 'block' : 'none';
+        if (f) {
+            const now = Date.now();
+            const doing = f.buildAction && now - (f.buildActionAt || 0) < 1500 ? f.buildAction : (f.brain ? f.brain.thought : f.tactic);
+            const m = f.materials || {};
+            const mats = World.ready ? ` · 🪵${Math.floor(m.wood || 0)} 🧱${Math.floor(m.stone || 0)} ⚙️${Math.floor(m.metal || 0)}` : '';
+            this.hudFollow.textContent = `${f.alive ? '👁️ Espectando' : '💀 Eliminado'}: ${f.nombre} · ${f.kills} kills` + (f.alive && doing ? ` · ${doing}` : '') + (f.alive ? mats : '');
+        }
+    }
+
+    pickDirectorTarget(match, now) {
+        const alive = match.participants.filter(p => p.alive);
+        if (!alive.length) return null;
+        // Prioridad: quien está en una pelea ahora mismo; si no, el líder de kills
+        const fighting = alive.filter(p => p.lastShotTime && now - p.lastShotTime < 3000 && !p.inBus);
+        if (fighting.length) return fighting.sort((a, b) => b.lastShotTime - a.lastShotTime)[0];
+        return [...alive].sort((a, b) => b.kills - a.kills || (b.hp + b.shield) - (a.hp + a.shield))[0];
+    }
+
+    updateCamera(match, dt, now) {
+        if (this.cameraMode === 'free') return;
+
+        if (this.cameraMode === 'auto') {
+            this.directorTimer -= dt;
+            const cur = this.followId != null && match.participants.find(p => String(p.id) === String(this.followId));
+            if (this.directorTimer <= 0 || !cur || !cur.alive) {
+                const t = this.pickDirectorTarget(match, now);
+                this.followId = t ? t.id : null;
+                this.directorTimer = 6;
+            }
+        }
+
+        // Durante el bus (nadie ha saltado aún), la cámara sigue al bus
+        const followed = this.followId != null && match.participants.find(p => String(p.id) === String(this.followId));
+        let focus, heading = 0, dist = 14, height = 6;
+        if (followed && followed.alive && !followed.inBus) {
+            const a = this.actors.get(followed.id);
+            focus = a.pos.clone().add(new THREE.Vector3(0, 2.2, 0));
+            heading = a.heading;
+            if (followed.isFlying) { dist = 22; height = 10; }
+        } else if (this.bus.visible) {
+            focus = this.bus.position.clone();
+            heading = this.bus.rotation.y;
+            dist = 45; height = 18;
+        } else {
+            return;
+        }
+
+        // Cámara en tercera persona detrás del jugador, suavizada.
+        // Si un edificio, roca o colina se interpone, se acerca y se eleva hasta ver al jugador.
+        const camAt = (dd, hh) => new THREE.Vector3(focus.x - Math.sin(heading) * dd, focus.y + hh, focus.z - Math.cos(heading) * dd);
+        let desired = camAt(dist, height);
+        if (World.ready && followed && followed.alive && !followed.inBus && !followed.isFlying) {
+            const px = (focus.x + HALF) / S, py = (focus.z + HALF) / S;
+            const seen = (v) => {
+                const cx = (v.x + HALF) / S, cy = (v.z + HALF) / S;
+                return World.hasLineOfSight(cx, cy, px, py, v.y - groundAt(cx, cy), 2.2);
+            };
+            for (const [f, hh] of [[0.75, height + 3], [0.5, height + 7], [0.3, height + 14]]) {
+                if (seen(desired)) break;
+                desired = camAt(dist * f, hh);
+            }
+        }
+        const minY = groundAt((desired.x + HALF) / S, (desired.z + HALF) / S) + 2;
+        if (desired.y < minY) desired.y = minY;
+        const k = 1 - Math.exp(-dt * 3);
+        this.camera.position.lerp(desired, k);
+        this.controls.target.lerp(focus, 1 - Math.exp(-dt * 8));
+    }
+
+    dispose() {
+        this.stop();
+        window.removeEventListener('keydown', this.onKeyDown);
+        window.removeEventListener('keyup', this.onKeyUp);
+        window.removeEventListener('blur', this.onBlur);
+        this.resizeObserver.disconnect();
+        for (const a of this.actors.values()) this.disposeActor(a);
+        this.renderer.dispose();
+        this.container.innerHTML = '';
+    }
+}

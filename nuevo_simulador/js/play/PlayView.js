@@ -1,0 +1,1059 @@
+// Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
+// pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import * as THREE from 'three';
+import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
+import { S, HALF, groundAt, toWorldX, toWorldZ } from '../Terrain3D.js';
+import { World } from '../World.js';
+import { makeGeometries } from '../Builds3D.js';
+import { TILE, DIRS, bottomOf, segmentHit, mapHit } from '../Builds.js';
+import * as Human from './Human.js';
+import * as Sound from './Sound.js';
+import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, MAT_ICONS, itemIconHtml } from './names.js';
+import * as Controls from './controls.js';
+
+const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
+const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
+const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
+const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
+// Acciones (js/play/controls.js) -> ranura del inventario / pieza de construcción
+const SLOT_ACTS = { rifle: 'rifle', shotgun: 'shotgun', slot3: 'slot3', slot4: 'slot4', slot5: 'slot5', pickaxe: 'PICKAXE' };
+const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
+const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
+const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
+const BUILD_ICONS = { wall: '▮', floor: '▬', ramp: '◢', cone: '▲' };
+const STRIP_MATS = new Map(); // material de la franja de rareza del arma (uno por color)
+const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+export class PlayView extends Viewer3D {
+    constructor(container, getMatch, getHuman) {
+        super(container, getMatch);
+        this.getHuman = getHuman;
+        this.cameraMode = 'free';           // el control de cámara es nuestro (no OrbitControls ni director)
+        this.controls.enabled = false;
+        this.look = { yaw: 0, pitch: -0.15 };
+        this.firing = false;
+        this.aiming = false;
+        this.spectating = false;
+        this.feed = [];
+        this._hudCache = {};
+        this.buildKind = null;           // pieza elegida en modo construcción (null = armas)
+        this.lastBuildKind = 'wall';
+        this.makeGhost();
+        this.makeFx();
+        this.kick = 0; this.kickYaw = 0;   // retroceso (rad), se recupera solo
+        this.dmgNums = [];
+        this.sens = loadNum('stf_play_sens', 1);       // sensibilidad del ratón
+        this.adsSens = loadNum('stf_play_ads', 0.6);   // multiplicador al apuntar
+        // Los impactos se calculan contra lo que se ve y las balas salen del cañón (ver Human.js)
+        Human.setViewHooks({ posOf: (e) => this.visualPos(e), muzzleOf: (pl) => this.muzzleOf(pl) });
+    }
+
+    // Dónde se dibuja a un jugador ahora mismo (en coordenadas de la simulación)
+    visualPos(e) {
+        if (!this.running) return null;
+        const a = this.actors.get(e.id);
+        if (!a || !a.placed || !a.group.visible || e.isFlying) return null;
+        return { x: (a.pos.x + HALF) / S, y: (a.pos.z + HALF) / S, z: a.pos.y };
+    }
+
+    // Punta del cañón del arma que lleva en la mano (metros, como los rayos de Human.js)
+    muzzleOf(p) {
+        if (!this.running) return null;
+        const a = this.actors.get(p.id);
+        const kind = a && a.heldKind;
+        const g = kind && a.held[kind];
+        if (!g || !g.visible || (kind !== 'RIFLE' && kind !== 'SHOTGUN')) return null;
+        a.group.updateMatrixWorld(true);
+        const v = g.localToWorld(new THREE.Vector3(0, 0.03, kind === 'SHOTGUN' ? 1.0 : 1.25));
+        this._muzzle = v;
+        return [v.x + HALF, v.y, v.z + HALF];
+    }
+
+    // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
+    makeFx() {
+        this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
+        this.flash.visible = false;
+        this.flashLight = new THREE.PointLight('#ffb347', 0, 9, 2); // siempre en la escena (sin recompilar shaders)
+        this.scene.add(this.flash, this.flashLight);
+        this.flashUntil = 0;
+        const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+        this.sparkMats = {};
+        this.sparks = [];
+        for (let i = 0; i < 90; i++) {
+            const m = new THREE.Mesh(geo, this.sparkMat('#ffffff'));
+            m.visible = false;
+            this.scene.add(m);
+            this.sparks.push({ mesh: m, vel: new THREE.Vector3(), life: 0 });
+        }
+        this.sparkNext = 0;
+        // Trazadoras propias, animadas cada frame (las de la simulación van a saltos de 50 ms)
+        const TN = 48;
+        const tg = new THREE.BufferGeometry();
+        tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
+        tg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
+        this.ownTracers = new THREE.LineSegments(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+        this.ownTracers.frustumCulled = false;
+        this.scene.add(this.ownTracers);
+        this.tracerList = [];
+        this.TN = TN;
+    }
+
+    // a, b en metros de los rayos ([X, Y, Z] con X = x·8)
+    addTracer(a, b, shotgun, hit) {
+        const A = new THREE.Vector3(a[0] - HALF, a[1], a[2] - HALF), B = new THREE.Vector3(b[0] - HALF, b[1], b[2] - HALF);
+        const len = A.distanceTo(B);
+        if (len < 0.5) return;
+        if (this.tracerList.length >= this.TN) this.tracerList.shift();
+        this.tracerList.push({ A, dir: B.sub(A).divideScalar(len), len, d: 0, streak: shotgun ? 2.5 : 6, speed: Math.max(220, Math.min(650, len / 0.07)), // se ve al menos ~4 frames
+            col: new THREE.Color(hit ? '#fff7d6' : (shotgun ? '#fca5a5' : '#fde68a')) });
+    }
+
+    updateOwnTracers(dt) {
+        const pos = this.ownTracers.geometry.attributes.position.array, col = this.ownTracers.geometry.attributes.color.array;
+        this.tracerList = this.tracerList.filter(t => (t.d += t.speed * dt) - t.streak < t.len);
+        let k = 0;
+        for (const t of this.tracerList) {
+            const h = Math.min(t.len, t.d), tail = Math.max(0, t.d - t.streak);
+            const o = k * 6;
+            pos[o] = t.A.x + t.dir.x * tail; pos[o + 1] = t.A.y + t.dir.y * tail; pos[o + 2] = t.A.z + t.dir.z * tail;
+            pos[o + 3] = t.A.x + t.dir.x * h; pos[o + 4] = t.A.y + t.dir.y * h; pos[o + 5] = t.A.z + t.dir.z * h;
+            col[o] = t.col.r * 0.25; col[o + 1] = t.col.g * 0.25; col[o + 2] = t.col.b * 0.25;   // cola tenue
+            col[o + 3] = t.col.r; col[o + 4] = t.col.g; col[o + 5] = t.col.b;
+            k++;
+        }
+        this.ownTracers.geometry.setDrawRange(0, k * 2);
+        this.ownTracers.geometry.attributes.position.needsUpdate = true;
+        this.ownTracers.geometry.attributes.color.needsUpdate = true;
+    }
+
+    // Las balas propias las dibuja updateOwnTracers (salvo espectando)
+    updateTracers(match) {
+        if (this.spectating || !match.bullets.some(b => b.own)) return super.updateTracers(match);
+        super.updateTracers({ ...match, bullets: match.bullets.filter(b => !b.own) });
+    }
+
+    sparkMat(color) {
+        return this.sparkMats[color] || (this.sparkMats[color] = new THREE.MeshBasicMaterial({ color }));
+    }
+
+    spawnSparks(pos, color, n, speed) {
+        for (let i = 0; i < n; i++) {
+            const sp = this.sparks[this.sparkNext];
+            this.sparkNext = (this.sparkNext + 1) % this.sparks.length;
+            sp.mesh.material = this.sparkMat(color);
+            sp.mesh.position.copy(pos);
+            sp.mesh.visible = true;
+            sp.vel.set((Math.random() - 0.5) * speed, Math.random() * speed * 0.8, (Math.random() - 0.5) * speed);
+            sp.life = 0.25 + Math.random() * 0.2;
+        }
+    }
+
+    updateFx(dt, now) {
+        for (const sp of this.sparks) {
+            if (!sp.mesh.visible) continue;
+            sp.life -= dt;
+            if (sp.life <= 0) { sp.mesh.visible = false; continue; }
+            sp.vel.y -= 14 * dt;
+            sp.mesh.position.addScaledVector(sp.vel, dt);
+            sp.mesh.scale.setScalar(Math.max(0.2, sp.life * 3));
+        }
+        const on = now < this.flashUntil;
+        this.flash.visible = on;
+        this.flashLight.intensity = on ? 3 : 0;
+    }
+
+    // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no)
+    makeGhost() {
+        const geos = makeGeometries();
+        this.ghostOk = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.4, depthWrite: false });
+        this.ghostBad = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.35, depthWrite: false });
+        this.ghost = {};
+        for (const k of BUILD_ORDER) {
+            const m = new THREE.Mesh(geos[k], this.ghostOk);
+            m.visible = false;
+            m.renderOrder = 4;
+            this.scene.add(m);
+            this.ghost[k] = m;
+        }
+    }
+
+    // Entrar / salir del modo construcción
+    setBuild(kind) {
+        const p = this.human();
+        this.buildKind = kind;
+        if (kind) this.lastBuildKind = kind;
+        if (p) {
+            p.buildMode = kind;
+            if (kind) Human.cancelUse(p);
+            p._switchAt = Date.now();
+        }
+        this.firing = false;
+    }
+
+    updateGhost() {
+        const p = this.human();
+        for (const k of BUILD_ORDER) this.ghost[k].visible = false;
+        if (!p || !this.buildKind || !this.match || !Human.canBuild(p) || this.spectating) return;
+        const kind = this.buildKind;
+        let q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
+        let ok = !!q && !!Human.buildMat(p);
+        if (!q) { const t = Human.buildTargets(this.match, p, kind, this.look.yaw, this.look.pitch)[0]; q = t && { base: 0, ...t }; }
+        if (!q) return;
+        const g = this.ghost[kind];
+        let mx = (q.gx + 0.5) * TILE, my = (q.gy + 0.5) * TILE, ry = 0;
+        if (kind === 'wall') {
+            mx += DIRS[q.dir][0] * TILE / 2;
+            my += DIRS[q.dir][1] * TILE / 2;
+            ry = q.dir === 1 || q.dir === 3 ? Math.PI / 2 : 0;
+        } else if (kind === 'ramp') ry = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][q.dir];
+        g.position.set(toWorldX(mx), bottomOf(q), toWorldZ(my));
+        g.rotation.set(0, ry, 0);
+        g.scale.setScalar(1.02);
+        g.material = ok ? this.ghostOk : this.ghostBad;
+        g.visible = true;
+    }
+
+    // ---------- Mundo: el autobús volador es aquí un dirigible ----------
+    buildWorld() {
+        super.buildWorld();
+        const b = this.bus;
+        while (b.children.length) b.remove(b.children[0]);
+        const hull = new THREE.Mesh(new THREE.SphereGeometry(5, 24, 16), new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.6 }));
+        hull.scale.set(1, 1, 3.2);
+        hull.position.y = 9;
+        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(5.05, 5.05, 2, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide }));
+        stripe.rotation.x = Math.PI / 2;
+        stripe.scale.set(1, 1, 1);
+        stripe.position.y = 9;
+        const gondola = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 8), new THREE.MeshStandardMaterial({ color: '#334155' }));
+        gondola.position.y = 2.6;
+        const finMat = new THREE.MeshStandardMaterial({ color: '#f97316' });
+        const finV = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5, 3), finMat);
+        finV.position.set(0, 12, -14);
+        const finH = new THREE.Mesh(new THREE.BoxGeometry(9, 0.4, 3), finMat);
+        finH.position.set(0, 9, -14);
+        b.add(hull, stripe, gondola, finV, finH);
+    }
+
+    // ---------- Entrada ----------
+    initKeyboard() {
+        this.keys = new Set();
+        const el = this.renderer.domElement;
+        // Pulsar / soltar una tecla o botón del ratón ('Mouse0'…), según los controles configurados
+        this.press = (code, repeat = false) => {
+            this.keys.add(code);
+            const act = Controls.actionOf(code);
+            if (!act) return;
+            if (act === 'mute' && !repeat) {
+                const mp = this.human();
+                const muted = Sound.toggleMute();
+                const k = Controls.keyOf('mute');
+                if (mp) mp._note = { text: muted ? `🔇 Sonido desactivado (${k})` : `🔊 Sonido activado (${k})`, at: Date.now() };
+            }
+            const p = this.human();
+            if (!p || !p.alive || this.spectating) return;
+            const m = this.match;
+            if (act === 'jump' && !repeat) {
+                if (p.inBus) p.input.jump = true;      // saltar del dirigible
+                else p.input.jumpAt = Date.now();      // salto con margen: vale pulsarlo justo antes de aterrizar
+            }
+            if (repeat && !BUILD_ACTS[act]) return;
+            if (SLOT_ACTS[act]) { if (this.buildKind) this.setBuild(null); Human.selectSlot(p, SLOT_ACTS[act]); }
+            if (BUILD_ACTS[act]) {
+                // Muro/suelo/rampa/tejado: elige la pieza (y entra en construcción). Si ya estaba elegida, la coloca.
+                const k = BUILD_ACTS[act];
+                if (this.buildKind === k && m) Human.build(m, p, k, this.look.yaw, this.look.pitch);
+                else if (!repeat) this.setBuild(k);
+            }
+            if (act === 'build') this.setBuild(this.buildKind ? null : this.lastBuildKind);
+            if (act === 'interact' && m) Human.interact(m, p);
+            if (act === 'reload') {
+                if (this.buildKind) p.rampRot = ((p.rampRot || 0) + 1) % 4;   // girar la rampa
+                else Human.reload(p);
+            }
+            if (act === 'material') Human.cycleMat(p);
+            if (act === 'edit' && m) Human.editFront(m, p, this.ray());
+            if (act === 'cancel') Human.cancelUse(p);
+            if (act === 'fire') {
+                this.firing = true;
+                if (this.buildKind && m) Human.build(m, p, this.buildKind, this.look.yaw, this.look.pitch);
+                else if (m) Human.primary(m, p, this.ray());
+            }
+            if (act === 'aim') {
+                if (this.buildKind) Human.cycleMat(p);                         // en construcción: cambia material
+                else this.aiming = true;
+            }
+        };
+        this.release = (code) => {
+            this.keys.delete(code);
+            const act = Controls.actionOf(code);
+            if (act === 'fire') this.firing = false;
+            if (act === 'aim') this.aiming = false;
+        };
+        this.onKeyDown = (e) => {
+            if (!this.running || Controls.isOpen()) return;
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+            Sound.unlock();
+            if (e.code === 'Tab' || (Controls.isBound(e.code) && !e.ctrlKey && !e.metaKey)) e.preventDefault();
+            this.press(e.code, e.repeat);
+        };
+        this.onKeyUp = (e) => this.release(e.code);
+        this.onBlur = () => { this.keys.clear(); this.firing = false; };
+        window.addEventListener('keydown', this.onKeyDown);
+        window.addEventListener('keyup', this.onKeyUp);
+        window.addEventListener('blur', this.onBlur);
+
+        // Ratón: clic = capturar el puntero; con él capturado, mover = mirar, botones = disparar/apuntar
+        // Si el navegador no deja capturar el ratón (algunos visores embebidos), se mira arrastrando.
+        this.noLock = false;
+        this.lockPointer = () => {
+            if (this.spectating || this.noLock || document.pointerLockElement === el || !el.requestPointerLock) return;
+            const plain = () => {
+                try {
+                    const r = el.requestPointerLock();
+                    if (r && r.catch) r.catch(() => { this.noLock = true; });
+                } catch (e) { this.noLock = true; }
+            };
+            // Movimiento del ratón en bruto (sin la aceleración del sistema): apuntar es más fiable
+            try {
+                const r = el.requestPointerLock({ unadjustedMovement: true });
+                if (r && r.catch) r.catch((err) => { if (err && err.name === 'NotSupportedError') plain(); else this.noLock = true; });
+            } catch (e) { plain(); }
+        };
+        document.addEventListener('pointerlockerror', () => { this.noLock = true; });
+        el.addEventListener('click', this.lockPointer);
+        el.addEventListener('pointerdown', () => Sound.unlock());
+        const locked = () => document.pointerLockElement === el;
+        document.addEventListener('mousemove', (e) => {
+            if (!locked() && !(this.noLock && e.buttons)) return;
+            const k = this.sens * (this.aiming ? this.adsSens : 1) * (locked() ? 1 : 1.6);
+            this.look.yaw -= e.movementX * LOOK * k;
+            this.look.pitch = Math.max(-1.35, Math.min(1.25, this.look.pitch - e.movementY * LOOK * k));
+        });
+        el.addEventListener('mousedown', (e) => {
+            if ((!locked() && !this.noLock) || Controls.isOpen()) return;
+            e.preventDefault();
+            this.press('Mouse' + e.button);
+        });
+        window.addEventListener('mouseup', (e) => {
+            // Los botones laterales no deben hacer "atrás / adelante" en el navegador mientras juegas
+            if (this.running && (e.button === 3 || e.button === 4)) e.preventDefault();
+            this.release('Mouse' + e.button);
+        });
+        el.addEventListener('auxclick', (e) => e.preventDefault());
+        document.addEventListener('pointerlockchange', () => {
+            if (document.pointerLockElement !== el) { this.firing = false; this.aiming = false; }
+        });
+        el.addEventListener('wheel', (e) => {
+            if (!e.deltaY || Controls.isOpen()) return;
+            // Rueda asignada a una acción en los controles: un toque de esa acción por cada paso
+            const code = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+            if (Controls.actionOf(code)) { e.preventDefault(); this.press(code); this.release(code); return; }
+            const p = this.human();
+            if (!p || !p.alive || this.spectating) return;
+            if (this.buildKind) {
+                const i = BUILD_ORDER.indexOf(this.buildKind);
+                this.setBuild(BUILD_ORDER[(i + (e.deltaY > 0 ? 1 : 3)) % 4]);
+            } else Human.cycleSlot(p, e.deltaY > 0 ? 1 : -1);
+        });
+    }
+
+    setCameraMode(mode) {
+        if (!this.spectating) return; // jugando, la cámara es siempre la del jugador
+        this.cameraMode = mode;
+        this.controls.enabled = mode !== 'free';
+    }
+
+    // Al dejar de dibujar (salir al torneo, perder el foco...): que no siga corriendo ni disparando
+    stop() {
+        super.stop();
+        this.firing = this.aiming = false;
+        const p = this.getHuman && this.getHuman();
+        if (p && p.input) { p.input.dx = p.input.dy = 0; p.input.sprint = false; p.input.jump = false; p.input.jumpAt = 0; }
+        if (p) p._vel = [0, 0];
+        if (p) p.ads = false;
+    }
+
+    // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
+    playMatch() {
+        this.spectating = false;
+        this.cameraMode = 'free';
+        this.controls.enabled = false;
+        this.hudPlay.style.display = '';
+        this.setBuild(null);
+        this.firing = this.aiming = false;
+        this.feed = [];
+        this._hudCache = {};
+        this._ev = null;
+        this._inv = null;
+        this.picks = [];
+        this.dmgMarks = [];
+        const m = this.getMatch();
+        if (m && m.bus) this.look.yaw = Math.atan2(-(m.bus.endX - m.bus.startX), -(m.bus.endY - m.bus.startY));
+        this.look.pitch = -0.35;
+    }
+
+    spectate() {
+        this.spectating = true;
+        document.exitPointerLock?.();
+        this.cameraMode = 'auto';
+        this.directorTimer = 0;
+        this.controls.enabled = true;
+        this.hudPlay.style.display = 'none';
+    }
+
+    human() { return this.getHuman ? this.getHuman() : null; }
+
+    // Rayo por el centro de la pantalla, en metros (X = x·8, Y = altura, Z = y·8)
+    ray() {
+        const c = this.camera.position;
+        const d = new THREE.Vector3();
+        this.camera.getWorldDirection(d);
+        return { o: [c.x + HALF, c.y, c.z + HALF], d: [d.x, d.y, d.z] };
+    }
+
+    // ---------- Cámara en tercera persona + entrada continua (se llama cada frame) ----------
+    updateFreeMove(dt) {
+        if (this.spectating) return super.updateFreeMove(dt); // espectando: cámara de dron normal
+        const p = this.human();
+        if (!p) return;
+        const { yaw, pitch } = this.look;
+        this.updateFx(dt, Date.now());
+        this.updateOwnTracers(dt);
+        // Retroceso: la mira sube un poco con cada disparo y vuelve sola
+        const rec = Math.exp(-dt * 8);
+        this.kick *= rec; this.kickYaw *= rec;
+        p.ads = this.aiming && !this.buildKind;         // apuntando: más precisión
+        if (!p.alive && this.buildKind) this.setBuild(null);
+        if (this.firing && this.match && p.alive) {
+            if (this.buildKind) Human.build(this.match, p, this.buildKind, yaw, pitch); // construcción continua
+            else Human.primary(this.match, p, this.ray());
+        }
+
+        const D = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+        const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        let focus, dist;
+        const a = this.actors.get(p.id);
+        if (p.inBus && this.bus.visible) {
+            focus = this.bus.position.clone().add(new THREE.Vector3(0, 6, 0));
+            dist = CAM_DIST_BUS;
+        } else if (a) {
+            focus = a.pos.clone().add(new THREE.Vector3(0, 2.3, 0)).addScaledVector(right, 1.15);
+            dist = p.isFlying ? CAM_DIST_AIR : (this.aiming ? 3.2 : CAM_DIST);
+        } else return;
+
+        // Acercar la cámara si el terreno se mete entre ella y el jugador
+        let d = dist;
+        for (let t = 0.15; t <= 1.001; t += 0.15) {
+            const q = focus.clone().addScaledVector(D, -dist * t);
+            if (q.y < groundAt((q.x + HALF) / S, (q.z + HALF) / S) + 0.4) { d = Math.max(0.8, dist * (t - 0.15)); break; }
+        }
+        // ...y si hay una construcción en medio (por ejemplo, dentro de una caja), también
+        if (this.match && this.match.builds && this.match.builds.length && !p.inBus) {
+            const b = focus.clone().addScaledVector(D, -d);
+            const h = segmentHit(this.match, (focus.x + HALF) / S, (focus.z + HALF) / S, focus.y, (b.x + HALF) / S, (b.z + HALF) / S, b.y, Date.now());
+            if (h) d = Math.max(0.6, d * h.t - 0.35);
+        }
+        // ...o una pared, suelo o techo de un edificio (dentro de las casas)
+        if (!p.inBus) {
+            const b = focus.clone().addScaledVector(D, -d);
+            const h = mapHit((focus.x + HALF) / S, (focus.z + HALF) / S, focus.y, (b.x + HALF) / S, (b.z + HALF) / S, b.y);
+            if (h) d = Math.max(0.6, d * h.t - 0.35);
+        }
+        // Cámara pegada al personaje: se oculta para que no tape la pantalla
+        if (a && d < 1.6) a.group.visible = false;
+        const cam = focus.clone().addScaledVector(D, -d);
+        const minY = groundAt((cam.x + HALF) / S, (cam.z + HALF) / S) + 0.4;
+        if (cam.y < minY) cam.y = minY;
+        this.camera.position.copy(cam);
+        this.camera.rotation.set(Math.min(1.4, pitch + this.kick), yaw + this.kickYaw, 0, 'YXZ');
+        const fov = this.aiming && !p.isFlying ? 42 : 70;
+        if (Math.abs(this.camera.fov - fov) > 0.2) {
+            this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
+            this.camera.updateProjectionMatrix();
+        }
+        this.controls.target.copy(focus);
+        this.updateGhost();
+    }
+
+    // ---------- Actores: el humano mira hacia donde apunta la cámara y cae a su altura real ----------
+    // Teclas -> entrada del jugador y movimiento de este frame (antes de dibujar a nadie)
+    driveHuman(match, p, dt, now) {
+        const yaw = this.look.yaw, k = this.keys;
+        // Movimiento relativo a la cámara (en coordenadas de mapa: x = mundo X, y = mundo Z)
+        if (p.input) {
+            const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
+            const rx = Math.cos(yaw), ry = -Math.sin(yaw);
+            let f = 0, r = 0;
+            const B = Controls.bindOf;
+            if (k.has(B('forward'))) f++;
+            if (k.has(B('back'))) f--;
+            if (k.has(B('right'))) r++;
+            if (k.has(B('left'))) r--;
+            p.input.dx = fx * f + rx * r;
+            p.input.dy = fy * f + ry * r;
+            p.input.sprint = k.has(B('sprint')) || (B('sprint') === 'ShiftLeft' && k.has('ShiftRight'));
+        }
+        // Salto mantenido: vuelve a saltar en cuanto toca el suelo
+        if (p.input && k.has(Controls.bindOf('jump')) && !p.inBus) p.input.jumpAt = now;
+        p.lookYaw = yaw;                                // la IA sabe hacia dónde miras (ver Human.awareOf)
+        p.ads = this.aiming && !this.buildKind;
+        Human.frame(p, match, dt, now);
+    }
+
+    updateActors(match, dt, now) {
+        const p = this.human();
+        if (p && !this.spectating) this.driveHuman(match, p, dt, now);
+        super.updateActors(match, dt, now);
+        if (!p) return;
+        const a = this.actors.get(p.id);
+        if (!a || !a.group.visible) return;
+        a.label.sprite.visible = this.spectating;
+        if (!this.spectating && a.placed) {
+            // Tu personaje va exactamente donde está (sin el suavizado de los demás): control directo
+            const y = p.isFlying && typeof p.airZ === 'number' ? p.airZ : (typeof p.z === 'number' ? p.z : groundAt(p.x, p.y));
+            a.pos.set(toWorldX(p.x), y, toWorldZ(p.y));
+            a.group.position.copy(a.pos);
+            a.healRing.position.set(a.pos.x, a.pos.y + 0.05, a.pos.z);
+        }
+        if (p.isFlying && typeof p.airZ === 'number') {
+            a.pos.y = p.airZ;
+            a.group.position.y = p.airZ;
+            a.glider.visible = !!p.glider;
+        }
+        if (!p.isKnocked) {
+            a.heading = Math.atan2(-Math.sin(this.look.yaw), -Math.cos(this.look.yaw));
+            a.group.rotation.y = a.heading;
+            let sw = 0;
+            if (p.airborne && !p.isFlying) {
+                // En el aire (salto o caída): piernas recogidas
+                a.legL.rotation.x = -0.7; a.legR.rotation.x = 0.35;
+            } else if (!p.isFlying) {
+                // Paso al ritmo de la velocidad real (la base lo calcula con la posición suavizada)
+                const v = p._vel ? Math.hypot(p._vel[0], p._vel[1]) * S : 0;
+                if (!this.spectating && !p.isShockwaving) {
+                    a.walk += dt * Math.min(14, v * 2.2);
+                    sw = v > 0.3 ? Math.sin(a.walk) * 0.7 : 0;
+                    a.legL.rotation.x = sw; a.legR.rotation.x = -sw;
+                }
+            }
+            if (!p.isFlying && !p.isShockwaving) {
+                // Brazos: arma a dos manos que sigue la mirada, retroceso, recarga y golpes de pico
+                const item = a.heldKind;
+                const w = item === 'RIFLE' || item === 'SHOTGUN' ? item : null;
+                const until = w && p._reloadUntil ? p._reloadUntil[w] : 0;
+                if (until && (!a._rl || a._rl.until !== until)) a._rl = { until, start: now };
+                if (!until) a._rl = null;
+                const swingAge = now - (p._swingAt || 0);
+                poseUpper(a, {
+                    item, swing: sw, dt,
+                    aim: (this.aiming && !this.buildKind) || this.firing || now - (p.lastShotTime || 0) < 600 ? 1 : 0,
+                    ads: !!p.ads, pitch: this.look.pitch, shotAt: p.lastShotTime,
+                    swingT: item === 'PICKAXE' && swingAge >= 0 && swingAge < SWING_MS ? swingAge / SWING_MS : null,
+                    reload: a._rl ? (now - a._rl.start) / Math.max(1, a._rl.until - a._rl.start) : null,
+                    healing: !!p.isHealing,
+                }, now);
+                if (p.airborne && !w) { a.armL.rotation.z = 0.5; a.armR.rotation.z = Math.min(a.armR.rotation.z, -0.3); }
+            }
+        }
+    }
+
+    updateHeldItem(a, p, now) {
+        if (!p.isHuman) return super.updateHeldItem(a, p, now);
+        let kind = null, rarity = null;
+        if (!p.isFlying && !p.inBus && !p.isKnocked) {
+            if (p.isHealing && p.activeHealItem) kind = p.activeHealItem.info?.key;
+            else if (p.buildMode || (p.buildAction === 'Construyendo' && now - (p.buildActionAt || 0) < 700)) kind = 'BUILD';
+            else if (p.held === 'PICKAXE') kind = 'PICKAXE';
+            else {
+                const it = p.inventory[p.held];
+                if (it) { kind = it.type || it.key; rarity = it.rarity || null; }
+            }
+        }
+        if (kind && !a.held[kind]) kind = null;
+        const key = (kind || '') + '|' + (rarity || '');
+        if (key === a.heldKey) return;
+        a.heldKey = key;
+        a.heldKind = kind;
+        for (const [k, g] of Object.entries(a.held)) g.visible = k === kind;
+        const g = kind && a.held[kind];
+        if (g && g.userData.strip && rarity) {
+            const col = (RARITY[rarity] || RARITY.COMUN).color;
+            if (!STRIP_MATS.has(col)) STRIP_MATS.set(col, new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35 }));
+            g.userData.strip.material = STRIP_MATS.get(col);
+        }
+    }
+
+    // ---------- HUD ----------
+    initHud() {
+        const hud = this.hud = document.createElement('div');
+        hud.className = 'play-hud';
+        hud.innerHTML = `
+            <div class="ph-top">
+                <div data-el="info" class="ph-chip"></div>
+                <div data-el="storm" class="ph-chip"></div>
+            </div>
+            <div data-el="play">
+                <div class="ph-vig" data-el="vig"></div>
+                <div class="ph-dmg" data-el="dmg"></div>
+                <div class="ph-nums" data-el="nums"></div>
+                <div class="ph-block" data-el="block">⊘</div>
+                <div class="ph-cross" data-el="cross"><i></i><i></i><i></i><i></i><b></b><s></s></div>
+                <div class="ph-hx" data-el="hx"><i></i><i></i><i></i><i></i></div>
+                <div class="ph-reload" data-el="reload"></div>
+                <div class="ph-ammo" data-el="ammo"></div>
+                <div class="ph-hit" data-el="hit"></div>
+                <div class="ph-prompt" data-el="prompt"></div>
+                <div class="ph-heal" data-el="heal"><div data-el="healbar"></div><span data-el="healtxt"></span></div>
+                <div class="ph-note" data-el="note"></div>
+                <div class="ph-pick" data-el="pick"></div>
+                <div class="ph-pts" data-el="pts"></div>
+                <div class="ph-ptsfeed" data-el="ptsfeed"></div>
+                <div class="ph-feed" data-el="feed"></div>
+                <canvas class="ph-map" data-el="map" width="180" height="180"></canvas>
+                <div class="ph-bars">
+                    <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
+                    <div class="ph-bar hp"><div data-el="hp"></div><span data-el="hptxt"></span></div>
+                </div>
+                <div class="ph-mats" data-el="mats"></div>
+                <div class="ph-hotbar" data-el="hotbar"></div>
+                <div class="ph-lock" data-el="lock">
+                    <div class="ph-lock-go" data-el="lockgo">▶ Haz clic para jugar</div>
+                    <label>Sensibilidad <input type="range" min="0.2" max="3" step="0.05" data-el="sens"><span data-el="sensv"></span></label>
+                    <label>Al apuntar <input type="range" min="0.2" max="1.2" step="0.05" data-el="adss"><span data-el="adsv"></span></label>
+                    <div class="ph-lock-ctl" data-el="ctl">⌨️ Cambiar controles</div>
+                </div>
+            </div>`;
+        this.container.appendChild(hud);
+        const q = (n) => hud.querySelector(`[data-el="${n}"]`);
+        this.hudInfo = q('info');
+        this.hudPlay = q('play');
+        this.el = {};
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'storm', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed']) this.el[n] = q(n);
+        this.mapCtx = this.el.map.getContext('2d');
+        // Ajustes del ratón (en el panel que sale con el ratón suelto)
+        if (this.sens == null) this.sens = loadNum('stf_play_sens', 1);   // (initHud va antes que el constructor)
+        if (this.adsSens == null) this.adsSens = loadNum('stf_play_ads', 0.6);
+        const sens = q('sens'), adss = q('adss'), sv = q('sensv'), av = q('adsv');
+        const show = () => { sv.textContent = this.sens.toFixed(2); av.textContent = '×' + this.adsSens.toFixed(2); };
+        sens.value = this.sens; adss.value = this.adsSens; show();
+        sens.addEventListener('input', () => { this.sens = parseFloat(sens.value); saveNum('stf_play_sens', this.sens); show(); });
+        adss.addEventListener('input', () => { this.adsSens = parseFloat(adss.value); saveNum('stf_play_ads', this.adsSens); show(); });
+        for (const n of [sens, adss]) n.addEventListener('keydown', (e) => e.stopPropagation());
+        q('lockgo').addEventListener('click', () => this.lockPointer && this.lockPointer());
+        q('ctl').addEventListener('click', () => Controls.openControls());
+        Controls.onChange(() => { this._hudCache = {}; });   // las teclas que enseña el HUD se redibujan
+    }
+
+    // ---------- Puntos del torneo (solo jugando un torneo) ----------
+    // Abajo en el centro: puntos del torneo y lo ganado en esta partida. Las bajas suman al momento
+    // (Match.js: scoring.kill) y la colocación se cobra al caer (scoring.placements[puesto]); mientras
+    // sigues vivo se cuenta ya la del puesto asegurado (vivos que quedan), que es la que se te dará.
+    // Cada vez que sube, un aviso a la derecha: "Eliminación +2 pts", "Top 5 +3 pts".
+    updatePoints(match, p, now) {
+        const sim = window.sim;
+        const gp = p && p.globalPlayer;
+        const on = !!(sim && sim.human && gp === sim.human && match.scoring && !p.team);
+        if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
+        const sc = match.scoring, place = sc.placements || {};
+        const rank = match.alivePlayers.length;
+        const secured = p.alive ? (place[rank] || 0) : 0;       // muerto: ya está dentro de totalPoints
+        if (this._ptsMatch !== match) {
+            this._ptsMatch = match; this._ptsKills = p.kills || 0; this._ptsPlace = secured; this._ptsRank = rank;
+            this.ptsFeed = [];
+        }
+        const add = (text, pts, col) => { this.ptsFeed.push({ text, pts, col, at: now }); if (this.ptsFeed.length > 5) this.ptsFeed.shift(); };
+        const kills = p.kills || 0;
+        if (kills > this._ptsKills) {
+            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add('Eliminación', sc.kill, '#f87171');
+            this._ptsKills = kills;
+        }
+        if (p.alive && rank < this._ptsRank) {
+            if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? '#fbbf24' : '#38bdf8');
+            this._ptsRank = rank;
+            this._ptsPlace = Math.max(this._ptsPlace, secured);
+        }
+        const total = (gp.totalPoints || 0) + secured;
+        const thisMatch = total - (p.tournamentPointsAtStart || 0);
+        this.setHtml('pts', `<span class="lbl">🏆 Torneo</span><b>${total}</b><span class="lbl">pts</span>`
+            + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
+        this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
+        this.setHtml('ptsfeed', this.ptsFeed.map(x =>
+            `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+    }
+
+    pushFeed(text) {
+        this.feed.unshift({ text, at: Date.now() });
+        this.feed.length = Math.min(this.feed.length, 5);
+    }
+
+    setHtml(name, html) {
+        if (this._hudCache[name] === html) return;
+        this._hudCache[name] = html;
+        this.el[name].innerHTML = html;
+    }
+
+    updateHud(match) {
+        const now = Date.now();
+        const p = this.human();
+        const alive = match.alivePlayers.length;
+        this.updatePoints(match, p, now);
+        this.hudInfo.innerHTML = `👥 ${alive} vivos` + (p ? ` · 🎯 ${p.kills} bajas` : '');
+
+        // Tormenta
+        const cfg = match.STORM_CONFIG[match.phaseIndex];
+        if (cfg && match.phaseIndex >= 0) {
+            const el = now - match.lastPhaseChange;
+            const left = Math.max(0, Math.ceil(((match.phaseState === 'WAITING' ? cfg.wait : cfg.close) - el) / 1000));
+            const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
+            this.el.storm.textContent = match.phaseIndex === 0 && match.phaseState === 'WAITING'
+                ? `🌀 Primera tormenta en ${mm}:${ss}`
+                : (match.phaseState === 'WAITING' ? `🌀 La tormenta se cierra en ${mm}:${ss}` : `🌀 Cerrándose · ${mm}:${ss}`);
+        }
+
+        // Feed de bajas (lo rellena sim.logGlobal)
+        this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
+
+        this.drawMap(match, p);
+        if (!p || this.spectating) return;
+        this.updateEvents(match, p, now);
+
+        this.el.lock.style.display = document.pointerLockElement === this.renderer.domElement || this.noLock ? 'none' : 'block';
+
+        // Vida y escudo
+        this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;
+        this.el.hp.style.width = `${Math.max(0, Math.min(100, p.hp))}%`;
+        this.el.shtxt.textContent = `🛡️ ${Math.ceil(p.shield)}`;
+        this.el.hptxt.textContent = `❤️ ${Math.ceil(p.hp)}`;
+
+        // Materiales
+        const m = p.materials || {};
+        this.setHtml('mats', ['wood', 'stone', 'metal'].map(k =>
+            `<div class="${p.buildMat === k ? 'on' : ''}" title="${MAT_NAMES[k]}">${MAT_ICONS[k]} ${Math.floor(m[k] || 0)}</div>`).join(''));
+
+        // Barra de objetos (en modo construcción, las cuatro piezas)
+        const K = Controls.keyOf;
+        const slots = [['PICKAXE', K('pickaxe')], ['rifle', K('rifle')], ['shotgun', K('shotgun')], ['slot3', K('slot3')], ['slot4', K('slot4')], ['slot5', K('slot5')]];
+        const mat = Human.buildMat(p) || p.buildMat;
+        if (this.buildKind) this.setHtml('hotbar', BUILD_ORDER.map(k => {
+            const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${MAT_ICONS[mat]}`;
+            return `<div class="ph-slot build ${this.buildKind === k ? 'on' : ''}"><b>${esc(K(k))}</b><span class="ic">${BUILD_ICONS[k]}</span><span class="nm">${BUILD_NAMES[k]}</span><span class="sb">${sub}</span></div>`;
+        }).join('') + `<div class="ph-buildhint">${esc(K('build'))} salir · ${esc(K('fire'))} colocar · ${esc(K('reload'))} girar · ${esc(K('aim'))} material</div>`);
+        else this.setHtml('hotbar', slots.map(([s, key]) => {
+            let icon = '', name = '', sub = '', col = '#475569';
+            if (s === 'PICKAXE') { icon = ITEM_ICONS.PICKAXE; name = ITEM_NAMES.PICKAXE; }
+            else {
+                const it = p.inventory[s];
+                if (it && (it.type || it.key)) {
+                    const k = it.type || it.key;
+                    icon = itemIconHtml(k);
+                    name = ITEM_NAMES[k] || k;
+                    if (it.rarity) {
+                        col = (RARITY[it.rarity] || RARITY.COMUN).color;
+                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo[k]}/${Human.MAGS[k].size}`;
+                    } else sub = `×${it.count}`;
+                }
+            }
+            return `<div class="ph-slot ${p.held === s ? 'on' : ''}" style="border-color:${col};${col !== '#475569' ? `background:linear-gradient(180deg, ${col}33, rgba(15,23,42,0.85))` : ''}">
+                <b>${esc(key)}</b><span class="ic">${icon}</span><span class="sb">${sub}</span></div>`;
+        }).join(''));
+
+        // Aviso contextual
+        let prompt = '';
+        if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
+        else if (p.inBus) prompt = p.autoDrop
+            ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
+            : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;
+        else if (p.isFlying && p._drop && !p._manualFly) prompt = `Cayendo a <b>${esc(p.spot)}</b> · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir tú`;
+        else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
+        else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
+        else if (this.match && Human.nearestChest(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para abrir el cofre`;
+        else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
+        this.setHtml('prompt', prompt);
+
+        // Curación en curso
+        if (p.isHealing && p.activeHealItem && p._healTotal) {
+            const k = p.activeHealItem.info.key;
+            const done = 1 - Math.max(0, p.waitTime) / p._healTotal;
+            this.el.heal.style.display = 'block';
+            this.el.healbar.style.width = `${Math.round(done * 100)}%`;
+            this.el.healtxt.textContent = `${ITEM_NAMES[k] || k}… (H cancela)`;
+        } else this.el.heal.style.display = 'none';
+
+        // Marcador de impacto / baja
+        let hit = '';
+        if (p._lastKill && now - p._lastKill.at < 2200) hit = `<span class="kill">✖ Has eliminado a ${esc(p._lastKill.name)}</span>`;
+        this.setHtml('hit', hit);
+        this.updateCrosshair(match, p, now);
+
+        // Notas (sin materiales, cura inútil...) y recogidas
+        let note = '';
+        if (p._note && now - p._note.at < 1800) note = p._note.text;
+        else if (p._lastFarm && now - p._lastFarm.at < 700) note = `+${p._lastFarm.gain} ${MAT_ICONS[p._lastFarm.mat]}`;
+        this.setHtml('note', esc(note));
+    }
+
+    // Punto de mira: cruz (carabina) o círculo (escopeta) del tamaño de la dispersión REAL del
+    // próximo disparo; punto con la piqueta u objetos; marca de impacto (X), recarga y munición.
+    updateCrosshair(match, p, now) {
+        const w = Human.heldWeapon(p);
+        const cross = this.el.cross;
+        const mode = this.buildKind || p.inBus || p.isFlying ? 'none' : (w ? (w.type === 'SHOTGUN' ? 'shotgun' : 'rifle') : 'dot');
+        if (cross._mode !== mode) { cross._mode = mode; cross.className = 'ph-cross ' + mode; }
+        if (w) {
+            const H = this.renderer.domElement.clientHeight || 600;
+            const focal = (H / 2) / Math.tan(this.camera.fov * Math.PI / 360);
+            const r = focal * Math.tan(Human.spreadOf(p, w, now) * Math.PI / 180);
+            cross.style.setProperty('--gap', `${Math.max(3, r).toFixed(1)}px`);
+        }
+        // X de impacto: blanca, amarilla a la cabeza, roja al eliminar
+        const kill = p._lastKill && now - p._lastKill.at < 450;
+        const hitOn = kill || (p._lastHit && now - p._lastHit.at < 160);
+        const hx = this.el.hx;
+        hx.style.opacity = hitOn ? '1' : '0';
+        hx.className = 'ph-hx' + (kill ? ' kill' : (p._lastHit && p._lastHit.head ? ' head' : ''));
+        // Recarga (anillo) y munición junto a la mira
+        let ammo = '', ring = '';
+        if (w) {
+            const t = w.type, mag = Human.MAGS[t];
+            if (Human.isReloading(p, t)) {
+                const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / mag.reload));
+                ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
+            } else {
+                const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
+                ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span>`;
+            }
+        }
+        this.el.reload.style.display = ring ? 'block' : 'none';
+        if (ring) this.el.reload.style.background = ring;
+        this.setHtml('ammo', ammo);
+        // ¿Lo tapa algo? (en tercera persona la cámara ve por encima de lo que tienes delante)
+        if (w && !this.buildKind && now - (this._blockAt || 0) > 100) {
+            this._blockAt = now;
+            const b = Human.aimCheck(match, p, this.ray(), now);
+            this._blocked = b.blocked ? new THREE.Vector3(b.at[0] - HALF, b.at[1], b.at[2] - HALF) : null;
+        } else if (!w || this.buildKind) this._blocked = null;
+        const bl = this.el.block;
+        if (this._blocked) {
+            const v = this._blocked.clone().project(this.camera);
+            const W = this.renderer.domElement.clientWidth, H = this.renderer.domElement.clientHeight;
+            bl.style.display = v.z < 1 ? 'block' : 'none';
+            bl.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(0)}px, ${((1 - v.y) / 2 * H).toFixed(0)}px) translate(-50%, -50%)`;
+        } else bl.style.display = 'none';
+    }
+
+    // Sonidos, indicadores de daño y viñetas a partir de lo que ha cambiado desde el último frame
+    updateEvents(match, p, now) {
+        const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield, noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
+        if ((p.lastShotTime || 0) !== ev.shot) {
+            ev.shot = p.lastShotTime;
+            Sound.shot(p.lastWeaponUsed, 1, 0);
+            const sg = p.lastWeaponUsed === 'SHOTGUN';
+            const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
+            this.kick += k;
+            this.kickYaw += (Math.random() - 0.5) * k * 0.8;
+            if (this._muzzle) {
+                this.flash.position.copy(this._muzzle);
+                this.flashLight.position.copy(this._muzzle);
+                this.flash.scale.setScalar(sg ? 1.6 : 1);
+                this.flashUntil = now + (sg ? 70 : 45);
+            }
+            for (const i of p._impacts || []) {
+                if (i.at !== p.lastShotTime) continue;
+                const pos = new THREE.Vector3(i.p[0] - HALF, i.p[1], i.p[2] - HALF);
+                if (i.kind === 'player') this.spawnSparks(pos, i.head ? '#facc15' : (i.shield ? '#38bdf8' : '#f87171'), 4, 5);
+                else if (i.kind === 'build') this.spawnSparks(pos, i.mat === 'metal' ? '#cbd5e1' : i.mat === 'stone' ? '#94a3b8' : '#c08a4e', sg ? 1 : 3, 4);
+                else if (i.kind === 'ground') this.spawnSparks(pos, '#a8a29e', sg ? 1 : 3, 3);
+                // Trazadora propia: sale del cañón y llega al impacto en unas décimas
+                if (p._lastMuzzle && (!sg || Math.random() < 0.5)) this.addTracer(p._lastMuzzle, i.p, sg, i.kind === 'player');
+            }
+        }
+        if (p._lastHit && p._lastHit.at !== ev.numAt && p._lastHit.pos) {
+            ev.numAt = p._lastHit.at;
+            const el = document.createElement('div');
+            el.className = 'ph-num' + (p._lastHit.head ? ' head' : (p._lastHit.shield ? ' shield' : ''));
+            el.textContent = p._lastHit.dmg;
+            this.el.nums.appendChild(el);
+            const h = p._lastHit.pos;
+            this.dmgNums.push({ el, at: now, pos: new THREE.Vector3(h[0] - HALF + (Math.random() - 0.5) * 0.6, h[1], h[2] - HALF + (Math.random() - 0.5) * 0.6) });
+        }
+        this.updateNums(now);
+        this.updatePickups(p, now);
+        this.updateSteps(match, p, now);
+        if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
+        if (p._lastKill && p._lastKill.at !== ev.kill) { ev.kill = p._lastKill.at; Sound.kill(); }
+        if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(); }
+        if ((p._swingAt || 0) !== ev.swing) {
+            ev.swing = p._swingAt;
+            Sound.pick(!!(p._lastFarm && p._lastFarm.at === p._swingAt) || !!(p._lastHit && p._lastHit.at === p._swingAt));
+        }
+        if (p.isOpeningChest && !ev.chest) Sound.chest();
+        ev.chest = !!p.isOpeningChest;
+
+        // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
+        const yaw = this.look.yaw;
+        const fx = -Math.sin(yaw), fy = -Math.cos(yaw), rx = Math.cos(yaw), ry = -Math.sin(yaw);
+        let heard = 0, newest = ev.noiseT;
+        for (const n of match.noises || []) {
+            if (n.t <= ev.noiseT) continue;
+            if (n.t > newest) newest = n.t;
+            if (n.kind !== 'shot' || n.id === p.id) continue;
+            const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
+            if (d > 45 || heard++ > 6) continue;
+            const shooter = match.participants.find(o => o.id === n.id);
+            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.min(0.9, 1.4 / (1 + d / 2.5)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+        }
+        ev.noiseT = newest;
+
+        // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
+        const total = p.hp + p.shield;
+        if (total < ev.total - 0.5 && p.alive && now - (p.lastStormDamageTime || 0) > 200) {
+            ev.hurtAt = now;
+            const a = p.lastAttacker && typeof p.lastAttacker === 'object' ? p.lastAttacker : null;
+            let pan = 0;
+            if (a) {
+                const dx = a.x - p.x, dy = a.y - p.y, L = Math.hypot(dx, dy) || 1;
+                pan = (rx * dx + ry * dy) / L;
+                this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id);
+                this.dmgMarks.push({ id: a.id, ref: a, at: now });
+            }
+            Sound.hurt(pan);
+        }
+        ev.total = total;
+        // Las flechas apuntan al rival y se recolocan al girar la cámara
+        this.dmgMarks = (this.dmgMarks || []).filter(m => now - m.at < 1400);
+        this.el.dmg.innerHTML = this.dmgMarks.map(m => {
+            const dx = m.ref.x - p.x, dy = m.ref.y - p.y, L = Math.hypot(dx, dy) || 1;
+            const ang = Math.atan2((rx * dx + ry * dy) / L, (fx * dx + fy * dy) / L) * 180 / Math.PI;
+            const op = (1 - (now - m.at) / 1400).toFixed(2);
+            return `<i style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"></i>`;
+        }).join('');
+        const hurtK = Math.max(0, 1 - (now - ev.hurtAt) / 600);
+        this.el.vig.style.boxShadow = p.inStorm && p.alive
+            ? `inset 0 0 160px rgba(139,92,246,${(0.55 + 0.2 * Math.sin(now / 300)).toFixed(2)})`
+            : (hurtK > 0 ? `inset 0 0 140px rgba(239,68,68,${(0.7 * hurtK).toFixed(2)})` : 'none');
+    }
+
+    // Lo que acabas de conseguir (cofre, baja): arma nueva o mejor, curas y materiales
+    updatePickups(p, now) {
+        const inv = p.inventory || {};
+        const sig = {};
+        for (const s of ['rifle', 'shotgun']) sig[s] = inv[s] ? inv[s].type + '|' + inv[s].rarity : '';
+        for (const s of ['slot3', 'slot4', 'slot5']) if (inv[s]) sig['i:' + inv[s].key] = (sig['i:' + inv[s].key] || 0) + inv[s].count;
+        for (const m of ['wood', 'stone', 'metal']) sig['m:' + m] = Math.floor((p.materials || {})[m] || 0);
+        const old = this._inv;
+        this._inv = sig;
+        this.picks = (this.picks || []).filter(x => now - x.at < 2600);
+        if (old && p.alive) {
+            const add = (text, col, icon = '') => { this.picks.push({ text, col, icon, at: now }); if (this.picks.length > 4) this.picks.shift(); };
+            for (const s of ['rifle', 'shotgun']) if (sig[s] && sig[s] !== old[s]) {
+                const it = inv[s], r = RARITY[it.rarity] || RARITY.COMUN;
+                add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${s === 'rifle' ? '1' : '2'}`, r.color, itemIconHtml(it.type, 'pk-img'));
+            }
+            for (const key of Object.keys(sig)) if (key.startsWith('i:') && sig[key] > (old[key] || 0)) {
+                const k = key.slice(2);
+                add(`${ITEM_NAMES[k] || k} +${sig[key] - (old[key] || 0)}`, '#e2e8f0', itemIconHtml(k, 'pk-img'));
+            }
+            // Materiales: solo lo que llega de golpe (cofres, bajas), no lo que se va picando
+            for (const m of ['wood', 'stone', 'metal']) {
+                const d = sig['m:' + m] - (old['m:' + m] || 0);
+                if (d >= 15 && !(p._lastFarm && now - p._lastFarm.at < 100)) add(`${MAT_ICONS[m]} ${MAT_NAMES[m]} +${d}`, '#c08a4e');
+            }
+        }
+        this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
+    }
+
+    // Pasos de los rivales cercanos (y los tuyos, flojitos): a izquierda o derecha según dónde estén
+    updateSteps(match, p, now) {
+        const st = this._steps || (this._steps = new Map());
+        const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
+        let n = 0;
+        for (const e of match.alivePlayers) {
+            if (e.inBus || e.isFlying || e.airborne) continue;
+            const sp = Math.hypot(e.vx || 0, e.vy || 0);
+            if (sp < 0.012) { st.delete(e.id); continue; }
+            const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
+            const mine = e === p;
+            if (!mine && (d > 3.2 || n >= 4)) continue;   // a menos de ~25 m
+            const next = st.get(e.id) || 0;
+            if (now < next) { n++; continue; }
+            st.set(e.id, now + (sp > 0.042 ? 290 : 360));
+            n++;
+            if (mine) Sound.step(0.12, 0);
+            else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+        }
+    }
+
+    // Números de daño: flotan sobre el rival, suben y se desvanecen
+    updateNums(now) {
+        const W = this.renderer.domElement.clientWidth, H = this.renderer.domElement.clientHeight;
+        const v = new THREE.Vector3();
+        this.dmgNums = this.dmgNums.filter(n => {
+            const t = (now - n.at) / 900;
+            if (t >= 1) { n.el.remove(); return false; }
+            v.copy(n.pos); v.y += t * 1.2;
+            v.project(this.camera);
+            if (v.z > 1) { n.el.style.display = 'none'; return true; }
+            n.el.style.display = '';
+            n.el.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(0)}px, ${((1 - v.y) / 2 * H).toFixed(0)}px) translate(-50%, -50%) scale(${(1.25 - t * 0.35).toFixed(2)})`;
+            n.el.style.opacity = (t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4).toFixed(2);
+            return true;
+        });
+    }
+
+    // Minimapa: relieve (una vez), tormenta, próxima zona, dirigible y tú
+    drawMap(match, p) {
+        const ctx = this.mapCtx, W = 180;
+        if (!this._mapBg && World.ready) {
+            const c = document.createElement('canvas');
+            c.width = c.height = 100;
+            const g = c.getContext('2d');
+            const img = g.createImageData(100, 100);
+            for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) {
+                const i = (y * 100 + x) * 4;
+                const h = groundAt(x + 0.5, y + 0.5);
+                let r, gg, b;
+                if (World.isWater(x + 0.5, y + 0.5)) { r = 30; gg = 80; b = 150; }
+                else if (!World.isWalkable(x + 0.5, y + 0.5)) { r = 120; gg = 110; b = 100; }
+                else { const t = Math.max(0, Math.min(1, h / 60)); r = 50 + t * 90; gg = 120 + t * 40; b = 50 + t * 60; }
+                img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255;
+            }
+            g.putImageData(img, 0, 0);
+            this._mapBg = c;
+        }
+        ctx.clearRect(0, 0, W, W);
+        if (this._mapBg) { ctx.imageSmoothingEnabled = true; ctx.drawImage(this._mapBg, 0, 0, W, W); }
+        const k = W / 100;
+        const st = match.storm;
+        // Tormenta: todo lo de fuera del círculo, morado
+        ctx.save();
+        ctx.fillStyle = 'rgba(139,92,246,0.45)';
+        ctx.beginPath();
+        ctx.rect(0, 0, W, W);
+        ctx.arc(st.x * k, st.y * k, Math.max(0, st.radius) * k, 0, Math.PI * 2, true);
+        ctx.fill('evenodd');
+        ctx.restore();
+        if (match.phaseIndex > 0 && st.targetRadius != null) {
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(st.targetX * k, st.targetY * k, Math.max(0.3, st.targetRadius) * k, 0, Math.PI * 2); ctx.stroke();
+        }
+        const b = match.bus;
+        if (b && b.progress < 1 && match.phaseIndex === 0) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(b.startX * k, b.startY * k); ctx.lineTo(b.endX * k, b.endY * k); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(b.x * k, b.y * k, 4, 0, Math.PI * 2); ctx.fill();
+        }
+        if (p && p.alive && !p.inBus) {
+            const x = p.x * k, y = p.y * k, yaw = this.look.yaw;
+            const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
+            ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + fx * 7, y + fy * 7);
+            ctx.lineTo(x - fx * 4 + fy * 4, y - fy * 4 - fx * 4);
+            ctx.lineTo(x - fx * 4 - fy * 4, y - fy * 4 + fx * 4);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+    }
+}

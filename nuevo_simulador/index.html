@@ -1,0 +1,1519 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fortnite Tournament Sim</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=JetBrains+Mono:wght@700&family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/play.css">
+    <!-- Three.js para el visor 3D de partidas (se carga solo al abrir "Ver en 3D") -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <style>
+        body {
+            font-family: 'Outfit', 'Inter', sans-serif;
+        }
+
+        /* Setup UI Refinements */
+        .player-select-item:hover {
+            background: rgba(255, 255, 255, 0.08) !important;
+            border-color: var(--accent-color) !important;
+            transform: translateY(-3px);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+        }
+
+        .modal-overlay {
+            backdrop-filter: blur(8px);
+            animation: fadeIn 0.2s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+
+        .modal-content {
+            animation: zoomIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @keyframes zoomIn {
+            from {
+                transform: scale(0.95);
+                opacity: 0;
+            }
+
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        /* Scrollbar refinement */
+        .hover-row:hover {
+            background: rgba(255, 255, 255, 0.05) !important;
+            transition: background 0.2s;
+        }
+
+        .scroll-area::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .scroll-area::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 10px;
+        }
+
+        .scroll-area::-webkit-scrollbar-thumb {
+            background: rgba(139, 92, 246, 0.3);
+            border-radius: 10px;
+            border: 2px solid transparent;
+            background-clip: content-box;
+        }
+
+        .scroll-area::-webkit-scrollbar-thumb:hover {
+            background: rgba(139, 92, 246, 0.5);
+        }
+        .scroll-area {
+            min-height: 0;
+        }
+        .custom-select {
+            appearance: none;
+            -webkit-appearance: none;
+            background-color: rgba(255, 255, 255, 0.08);
+            background-image: linear-gradient(45deg, transparent 50%, white 50%), linear-gradient(135deg, white 50%, transparent 50%);
+            background-position: calc(100% - 1rem) center, calc(100% - 0.6rem) center;
+            background-size: 8px 8px, 8px 8px;
+            background-repeat: no-repeat;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+            color: var(--text-primary);
+            padding-right: 2.5rem;
+        }
+        .custom-select option {
+            color: black;
+        }
+        body[data-theme="light"] .custom-select {
+            background-color: rgba(15, 23, 42, 0.05);
+            background-image: linear-gradient(45deg, transparent 50%, #0f172a 50%), linear-gradient(135deg, #0f172a 50%, transparent 50%);
+            box-shadow: inset 0 0 0 1px rgba(15,23,42,0.12);
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- ==================== MAIN MENU (FIFA STYLE) ==================== -->
+    <div id="menu-ui" class="menu-container">
+        <!-- Background decoration -->
+        <div class="menu-bg-overlay"></div>
+        <div class="menu-bg-pattern"></div>
+
+        <!-- Header bar -->
+        <div class="menu-header">
+            <div class="menu-header-logo">
+                <span class="menu-logo-icon">🏆</span>
+                <div>
+                    <h1>FN SIMULATOR</h1>
+                    <span class="menu-version">PRO V2.2</span>
+                </div>
+            </div>
+            <button id="btn-menu-theme" class="theme-toggle" title="Cambiar tema">
+                <i id="menu-theme-icon" class="fas fa-sun"></i>
+            </button>
+        </div>
+
+        <!-- Menu body -->
+        <div class="menu-body">
+            <!-- Left navigation -->
+            <nav class="menu-nav">
+                <div class="menu-nav-item active" data-section="torneo">
+                    <div class="menu-nav-icon"><i class="fas fa-trophy"></i></div>
+                    <div class="menu-nav-text">
+                        <span class="menu-nav-label">TORNEO</span>
+                        <span class="menu-nav-desc">Simula competiciones</span>
+                    </div>
+                    <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+                <div class="menu-nav-item" data-section="carrera">
+                    <div class="menu-nav-icon"><i class="fas fa-road"></i></div>
+                    <div class="menu-nav-text">
+                        <span class="menu-nav-label">CARRERA</span>
+                        <span class="menu-nav-desc">Modo historia</span>
+                    </div>
+                    <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+                <div class="menu-nav-item" data-section="jugadores">
+                    <div class="menu-nav-icon"><i class="fas fa-users"></i></div>
+                    <div class="menu-nav-text">
+                        <span class="menu-nav-label">JUGADORES</span>
+                        <span class="menu-nav-desc">Gestiona el roster</span>
+                    </div>
+                    <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+                <a class="menu-nav-item menu-nav-link" href="jugar.html" style="text-decoration:none;color:inherit;">
+                    <div class="menu-nav-icon"><i class="fas fa-gamepad"></i></div>
+                    <div class="menu-nav-text">
+                        <span class="menu-nav-label">JUGAR</span>
+                        <span class="menu-nav-desc">Juega tú una partida</span>
+                    </div>
+                    <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
+                </a>
+            </nav>
+
+            <!-- Right content panels -->
+            <div class="menu-content">
+
+                <!-- TORNEO PANEL -->
+                <div id="menu-panel-torneo" class="menu-panel active">
+                    <div class="menu-panel-header">
+                        <h2><i class="fas fa-trophy"></i> TORNEO</h2>
+                        <p>Elige cómo quieres competir</p>
+                    </div>
+                    <div class="menu-panel-grid">
+                        <div class="menu-option-card" id="menu-btn-nuevo-torneo">
+                            <div class="menu-option-icon" style="background: rgba(16,185,129,0.15); color: #10b981;"><i class="fas fa-plus"></i></div>
+                            <div class="menu-option-info">
+                                <h3>Nuevo Torneo</h3>
+                                <p>Elige un formato y selecciona jugadores</p>
+                            </div>
+                            <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
+                        </div>
+                        <div class="menu-option-card disabled" id="menu-btn-cargar-torneo">
+                            <div class="menu-option-icon" style="background: rgba(59,130,246,0.15); color: #3b82f6;"><i class="fas fa-play"></i></div>
+                            <div class="menu-option-info">
+                                <h3>Continuar Torneo</h3>
+                                <p id="menu-torneo-continue-desc">Retoma el último torneo en curso</p>
+                            </div>
+                            <span class="menu-option-badge" id="menu-torneo-continue-badge" style="display:none;">GUARDADO</span>
+                            <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
+                        </div>
+                        <div class="menu-option-card highlight" id="menu-btn-personalizar">
+                            <div class="menu-option-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i class="fas fa-sliders-h"></i></div>
+                            <div class="menu-option-info">
+                                <h3>Personalizar Torneo</h3>
+                                <p>Configura todos los parámetros: jugadores, puntuación, formato...</p>
+                            </div>
+                            <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
+                        </div>
+                    </div>
+                    <label class="play-join">
+                        <input type="checkbox" id="play-join">
+                        <span><b>🎮 Participar yo</b><small>Juega tus partidas del torneo (solo individual). Entras en la cola con el botón «Listo».</small></span>
+                        <input type="text" id="play-join-name" maxlength="18" placeholder="Tu nombre">
+                        <select id="play-join-spot" title="Spot de caída: con uno elegido saltas y caes solo, como los bots"></select>
+                    </label>
+                </div>
+
+                <!-- CARRERA PANEL -->
+                <div id="menu-panel-carrera" class="menu-panel">
+                    <div class="menu-panel-header">
+                        <h2><i class="fas fa-road"></i> CARRERA</h2>
+                        <p>Vive la experiencia competitiva partido a partido</p>
+                    </div>
+                    <div class="menu-panel-grid">
+                        <div class="menu-option-card" id="menu-btn-nueva-carrera">
+                            <div class="menu-option-icon" style="background: rgba(16,185,129,0.15); color: #10b981;"><i class="fas fa-flag-checkered"></i></div>
+                            <div class="menu-option-info">
+                                <h3>Nueva Carrera</h3>
+                                <p>Comienza una nueva carrera competitiva</p>
+                            </div>
+                            <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
+                        </div>
+                        <div class="menu-option-card disabled" id="menu-btn-cargar-carrera">
+                            <div class="menu-option-icon" style="background: rgba(59,130,246,0.15); color: #3b82f6;"><i class="fas fa-play"></i></div>
+                            <div class="menu-option-info">
+                                <h3>Continuar Carrera</h3>
+                                <p id="menu-carrera-continue-desc">Retoma la última carrera en curso</p>
+                            </div>
+                            <span class="menu-option-badge" id="menu-carrera-continue-badge" style="display:none;">GUARDADO</span>
+                            <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- JUGADORES PANEL -->
+                <div id="menu-panel-jugadores" class="menu-panel">
+                    <div class="menu-panel-header">
+                        <h2><i class="fas fa-users"></i> JUGADORES</h2>
+                        <p>Gestiona tu roster de competidores</p>
+                        <div class="menu-jugadores-toolbar">
+                            <div class="menu-jugador-search-wrap">
+                                <i class="fas fa-search"></i>
+                                <input type="text" id="menu-jugador-search" placeholder="Buscar jugador...">
+                            </div>
+                            <span id="menu-jugadores-count" class="menu-jugadores-count">0 jugadores</span>
+                            <button id="menu-btn-add-jugador" class="menu-btn-add"><i class="fas fa-plus"></i> Añadir</button>
+                            <button id="menu-btn-bulk-jugador" class="menu-btn-add" style="background: rgba(59,130,246,0.8);"><i class="fas fa-file-import"></i> Importar</button>
+                            <button id="menu-btn-toggle-duos" class="menu-btn-add" style="background: rgba(236,72,153,0.8);"><i class="fas fa-user-friends"></i> <span id="menu-btn-toggle-duos-label">Duos</span></button>
+                        </div>
+                        <div class="player-filter-row">
+                            <select id="menu-jugador-filter-spot" class="player-filter-select">
+                                <option value="">Todos los spots</option>
+                            </select>
+                            <input type="number" id="menu-jugador-filter-ovr-min" class="player-filter-input" placeholder="OVR mín." min="0" max="100">
+                            <input type="number" id="menu-jugador-filter-ovr-max" class="player-filter-input" placeholder="OVR máx." min="0" max="100">
+                            <select id="menu-jugador-sort-key" class="player-filter-select">
+                                <option value="ovr">Ordenar: OVR</option>
+                                <option value="nombre">Ordenar: Nombre</option>
+                                <option value="microGame">Ordenar: Micro</option>
+                                <option value="macroGame">Ordenar: Macro</option>
+                                <option value="gameSens">Ordenar: Sens</option>
+                            </select>
+                            <button type="button" id="menu-jugador-sort-dir" class="player-filter-sortdir" title="Invertir orden"><i class="fas fa-arrow-down-wide-short"></i></button>
+                        </div>
+                    </div>
+
+                    <!-- Player form overlay -->
+                    <div id="menu-jugador-form" class="menu-jugador-form">
+                        <div class="menu-jugador-form-card">
+                            <h3 id="menu-jugador-form-title">Nuevo Jugador</h3>
+                            <div class="form-row">
+                                <label>Nombre</label>
+                                <input type="text" id="menu-jugador-name" placeholder="Nombre del jugador">
+                            </div>
+                            <!-- 12 sub-stats en 3 grupos (Stats.js): las medias y el OVR se calculan solos -->
+                            <div id="menu-jugador-stats"></div>
+                            <div class="form-row">
+                                <label><i class="fas fa-map-pin"></i> Spot</label>
+                                <select id="menu-jugador-spot" class="custom-select"></select>
+                            </div>
+                            <div class="form-actions">
+                                <button id="menu-jugador-form-cancel" class="btn btn-secondary">Cancelar</button>
+                                <button id="menu-jugador-form-save" class="btn btn-primary">Guardar</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bulk import overlay -->
+                    <div id="menu-bulk-form" class="menu-jugador-form">
+                        <div class="menu-jugador-form-card" style="max-width: 580px;">
+                            <h3>Importar Jugadores en Masa</h3>
+                            <div style="background: rgba(139, 92, 246, 0.1); padding: 1rem; border-radius: 8px; border-left: 4px solid var(--accent-color); margin-bottom: 1rem;">
+                                <p style="margin: 0; font-size: 0.85rem; color: var(--text-secondary);"><strong>Formato corto</strong> (se generan las 12 sub-stats):<br>Nombre, MicroGame, MacroGame, GameSens, Spot<br><br><strong>Formato largo</strong> (las 12 sub-stats):<br>Nombre, Puntería, Construcción, Movimiento, Reflejos, Rotación, Posicionamiento, Recursos, Supervivencia, Percepción, Elegir peleas, Compostura, Agresividad, Spot<br><br>Ejemplo:<br>Nuevo Jugador, 85, 90, 80, Pisos Picados<br>Otro Jugador, 80, 75, 72, 78, 70, 74, 69, 77, 71, 76, 68, 85, Ciudad Comercio</p>
+                            </div>
+                            <textarea id="menu-bulk-textarea" placeholder="Pega aqui los jugadores en el formato indicado..."
+                                style="width: 100%; min-height: 180px; padding: 1rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; outline: none; resize: vertical; font-family: 'Courier New', monospace; font-size: 0.9rem;"></textarea>
+                            <div id="menu-bulk-errors" style="display: none; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; border-radius: 8px; padding: 1rem; max-height: 120px; overflow-y: auto; margin-top: 0.75rem; font-size: 0.85rem; color: #fca5a5;">
+                            </div>
+                            <div class="form-actions">
+                                <button id="menu-bulk-form-cancel" class="btn btn-secondary">Cancelar</button>
+                                <button id="menu-bulk-form-clear" class="btn btn-secondary" style="flex: 0.5;"><i class="fas fa-eraser"></i> Limpiar</button>
+                                <button id="menu-bulk-form-save" class="btn btn-primary"><i class="fas fa-check"></i> Agregar Jugadores</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Banner de selección de pareja (modo Duos: elegir 2 jugadores) -->
+                    <div id="menu-duo-picking-banner" class="menu-duo-picking-banner" style="display: none;">
+                        <span id="menu-duo-picking-text">Elige 2 jugadores para el Dúo</span>
+                        <div class="menu-duo-picking-actions">
+                            <button id="menu-duo-picking-cancel" class="btn btn-secondary">Cancelar</button>
+                            <button id="menu-duo-picking-confirm" class="btn btn-primary" disabled>Confirmar (0/2)</button>
+                        </div>
+                    </div>
+
+                    <div id="menu-jugadores-grid" class="menu-jugadores-grid scroll-area">
+                        <!-- JS generated -->
+                    </div>
+
+                    <div id="menu-duos-grid" class="menu-jugadores-grid scroll-area" style="display: none;">
+                        <!-- JS generated -->
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Preset selection modal -->
+        <div id="preset-select-modal" class="menu-modal-overlay">
+            <div class="menu-modal-card" style="max-width: 800px;">
+                <div class="menu-modal-header">
+                    <h3><i class="fas fa-gamepad"></i> Elegir Formato</h3>
+                    <button id="preset-select-close" class="menu-modal-close">&times;</button>
+                </div>
+                <div style="display: flex; gap: 0.6rem; padding: 0 1.5rem 1rem;">
+                    <button type="button" id="preset-mode-solo" class="preset-mode-btn active">
+                        <i class="fas fa-user"></i> Solo
+                    </button>
+                    <button type="button" id="preset-mode-duos" class="preset-mode-btn">
+                        <i class="fas fa-user-friends"></i> Duos
+                    </button>
+                </div>
+                <div id="preset-grid" class="preset-grid scroll-area">
+                    <!-- JS generated -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Preset player selection modal -->
+        <div id="preset-players-modal" class="menu-modal-overlay">
+            <div class="menu-modal-card" style="max-width: 1000px; max-height: 85vh;">
+                <div class="menu-modal-header">
+                    <div>
+                        <h3 id="preset-players-title"><i class="fas fa-users"></i> Seleccionar Jugadores</h3>
+                        <p id="preset-players-subtitle" style="margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--text-secondary);">Cash Cup Open — Mínimo 16 jugadores</p>
+                    </div>
+                    <button id="preset-players-close" class="menu-modal-close">&times;</button>
+                </div>
+                <div style="padding: 0.75rem 1.5rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.06);">
+                    <div class="menu-jugador-search-wrap" style="flex: 1; min-width: 180px;">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="preset-player-search" placeholder="Buscar jugador...">
+                    </div>
+                    <span id="preset-selected-count" style="font-size: 0.8rem; color: var(--text-secondary); font-weight: 700; white-space: nowrap;">0 / 16</span>
+                    <button id="preset-select-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem; border-radius: 8px;">Todos</button>
+                    <button id="preset-deselect-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem; border-radius: 8px;">Ninguno</button>
+                    <div class="player-filter-row" style="width: 100%;">
+                        <select id="preset-filter-spot" class="player-filter-select">
+                            <option value="">Todos los spots</option>
+                        </select>
+                        <input type="number" id="preset-filter-ovr-min" class="player-filter-input" placeholder="OVR mín." min="0" max="100">
+                        <input type="number" id="preset-filter-ovr-max" class="player-filter-input" placeholder="OVR máx." min="0" max="100">
+                        <select id="preset-sort-key" class="player-filter-select">
+                            <option value="ovr">Ordenar: OVR</option>
+                            <option value="nombre">Ordenar: Nombre</option>
+                            <option value="microGame">Ordenar: Micro</option>
+                            <option value="macroGame">Ordenar: Macro</option>
+                            <option value="gameSens">Ordenar: Sens</option>
+                        </select>
+                        <button type="button" id="preset-sort-dir" class="player-filter-sortdir" title="Invertir orden"><i class="fas fa-arrow-down-wide-short"></i></button>
+                    </div>
+                </div>
+                <div id="preset-players-grid" class="menu-jugadores-grid scroll-area" style="padding: 1rem; max-height: 55vh;">
+                    <!-- JS generated -->
+                </div>
+                <div style="padding: 1rem 1.5rem; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: flex-end;">
+                    <button id="preset-players-confirm" class="btn btn-primary" style="width: auto; padding: 0.75rem 2rem; border-radius: 10px; font-weight: 800; margin: 0;">COMENZAR TORNEO</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Duo tournament selection modal -->
+        <div id="duo-tournament-select-modal" class="menu-modal-overlay">
+            <div class="menu-modal-card" style="max-width: 1000px; max-height: 85vh;">
+                <div class="menu-modal-header">
+                    <div>
+                        <h3><i class="fas fa-user-friends"></i> Seleccionar Dúos</h3>
+                        <p id="duo-tournament-subtitle" style="margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--text-secondary);">Cash Cup Open — Mínimo 8 equipos</p>
+                    </div>
+                    <button id="duo-tournament-close" class="menu-modal-close">&times;</button>
+                </div>
+                <div style="padding: 0.75rem 1.5rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.06);">
+                    <span id="duo-tournament-selected-count" style="font-size: 0.8rem; color: var(--text-secondary); font-weight: 700; white-space: nowrap;">0 / 8 equipos</span>
+                    <button id="duo-tournament-select-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem; border-radius: 8px;">Todos</button>
+                    <button id="duo-tournament-deselect-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem; border-radius: 8px;">Ninguno</button>
+                </div>
+                <div id="duo-tournament-grid" class="menu-jugadores-grid scroll-area" style="padding: 1rem; max-height: 55vh;">
+                    <!-- JS generated -->
+                </div>
+                <div style="padding: 1rem 1.5rem; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: flex-end;">
+                    <button id="duo-tournament-confirm" class="btn btn-primary" style="width: auto; padding: 0.75rem 2rem; border-radius: 10px; font-weight: 800; margin: 0;">COMENZAR TORNEO</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <header class="main-header" style="display: none;">
+        <div class="header-logo">
+            <h1>🏆 FN SIMULATOR <span class="badge">PRO</span></h1>
+        </div>
+
+        <div class="header-center">
+            <div id="header-status-pill" class="status-indicator">
+                <div id="header-status-dot" class="status-dot"></div>
+                <span id="header-status-text">CONFIGURATION</span>
+            </div>
+        </div>
+
+        <div class="header-right">
+            <!-- Theme Toggle -->
+            <button id="btn-theme-toggle" class="theme-toggle" title="Cambiar tema" aria-label="Cambiar tema">
+                <i id="theme-toggle-icon" class="fas fa-sun"></i>
+            </button>
+
+            <!-- Setup Stats (Visible only during setup) -->
+            <div id="header-setup-stats" class="header-stats">
+                <div class="stat-group">
+                    <span class="stat-label">Players Loaded</span>
+                    <span id="header-total-players" class="stat-value">0</span>
+                </div>
+                <div class="stat-group" style="border-left: 1px solid rgba(255,255,255,0.1); padding-left: 1rem;">
+                    <span class="stat-label">Format</span>
+                    <span id="header-format-label" class="stat-value">20 Per Match</span>
+                </div>
+            </div>
+
+            <!-- Tournament Stats (Visible only during tournament) -->
+            <div id="header-tournament-stats" class="header-stats" style="display: none;">
+                <button id="btn-back-tournament" title="Volver (se guarda el progreso automáticamente)"
+                    style="display: flex; align-items: center; gap: 0.5rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--text-secondary); padding: 0.55rem 1rem; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 0.85rem; transition: all 0.2s;"
+                    onmouseover="this.style.background='rgba(139,92,246,0.15)'; this.style.color='white'; this.style.borderColor='rgba(139,92,246,0.4)'"
+                    onmouseout="this.style.background='rgba(255,255,255,0.06)'; this.style.color='var(--text-secondary)'; this.style.borderColor='rgba(255,255,255,0.12)'">
+                    <i class="fas fa-arrow-left"></i> Volver
+                </button>
+                <div class="stat-group" style="border-left: 1px solid rgba(255,255,255,0.1); padding-left: 1rem;">
+                    <span class="stat-label">Active Matches</span>
+                    <span id="header-active-matches" class="stat-value">0</span>
+                </div>
+                <div class="stat-group" style="border-left: 1px solid rgba(255,255,255,0.1); padding-left: 1rem;">
+                    <span class="stat-label">In Queue</span>
+                    <span id="header-queue-players" class="stat-value">0</span>
+                </div>
+                
+                <div id="next-match-countdown-container" class="stat-group" style="display: none; border-left: 1px solid rgba(255,255,255,0.1); padding-left: 1rem; color: #fbbf24;">
+                    <span class="stat-label" style="color: #fbbf24;">Next Match</span>
+                    <span id="next-match-countdown" class="stat-value">15.0s</span>
+                </div>
+
+                <div id="tournament-timer-container" class="timer-container" style="display: flex; align-items: center; gap: 1rem;">
+                    <div style="display: flex; flex-direction: column; align-items: flex-end;">
+                        <span class="stat-label" style="color: var(--accent-color);">Live</span>
+                        <span class="stat-label">Timer</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <div id="tournament-timer" class="timer-display">00:00</div>
+                        <button id="btn-toggle-timer" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 1.2rem; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='var(--text-secondary)'" title="Alternar cuenta atrás">
+                            <i class="fas fa-stopwatch"></i>
+                        </button>
+                        <button id="btn-pause-resume" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 1.2rem; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='var(--text-secondary)'" title="Pausar Torneo">
+                            <i class="fas fa-pause"></i>
+                        </button>
+                        <button id="btn-finish-tournament" class="btn-finish-tournament" disabled title="Finalizar Torneo">
+                            <i class="fas fa-flag-checkered"></i> Finalizar
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <div id="setup-ui" style="max-width: 900px; margin: 3rem auto; display: none; flex-direction: column; gap: 2rem;">
+        <div style="text-align: center; margin-bottom: 1rem;">
+            <button id="btn-menu-back" style="position: absolute; left: 2rem; top: 5rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: var(--text-secondary); padding: 0.6rem 1.2rem; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s;" onmouseover="this.style.background='rgba(139,92,246,0.15)'; this.style.color='white'; this.style.borderColor='rgba(139,92,246,0.4)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'; this.style.color='var(--text-secondary)'; this.style.borderColor='rgba(255,255,255,0.1)'"><i class="fas fa-arrow-left"></i> Menú</button>
+            <h2
+                style="font-size: 2.5rem; font-weight: 800; background: linear-gradient(to right, #8b5cf6, #3b82f6); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0.5rem;">
+                CONFIGURACIÓN DEL TORNEO</h2>
+            <p style="color: var(--text-secondary); font-size: 1.1rem;">Ajusta los parámetros y selecciona a los
+                competidores</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
+            <!-- Card 1: Configuration -->
+            <div class="panel" style="padding: 1.5rem;">
+                <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem;">
+                    <span style="font-size: 1.5rem;">⚙️</span>
+                    <h3 style="margin: 0; font-size: 1.25rem;">Ajustes Generales</h3>
+                </div>
+
+                <div style="display: flex; gap: 0.6rem; margin-bottom: 1.25rem;">
+                    <button type="button" id="setup-mode-solo" class="preset-mode-btn active">
+                        <i class="fas fa-user"></i> Solo
+                    </button>
+                    <button type="button" id="setup-mode-duos" class="preset-mode-btn">
+                        <i class="fas fa-user-friends"></i> Duos
+                    </button>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 1rem;">
+                    <div id="setup-summary-box" style="background: rgba(0,0,0,0.2); border-radius: 12px; padding: 1rem 1.1rem; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.85rem; color: var(--text-secondary);">
+                        <div style="display: flex; justify-content: space-between;"><span>Partidas Máximas</span><strong id="summary-max-matches" style="color: var(--text-primary);">10</strong></div>
+                        <div style="display: flex; justify-content: space-between;"><span>Tiempo Máximo</span><strong id="summary-max-time" style="color: var(--text-primary);">30 min</strong></div>
+                        <div style="display: flex; justify-content: space-between;" id="summary-players-row"><span id="summary-players-label">Jugadores por Partida</span><strong id="summary-players" style="color: var(--text-primary);">20</strong></div>
+                        <div style="display: flex; justify-content: space-between;"><span>Corte</span><strong id="summary-cutoff" style="color: var(--accent-color); text-align: right; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Sin tramos activos</strong></div>
+                        <div style="display: flex; justify-content: space-between;"><span>Modo Reboot</span><strong id="summary-reboot" style="color: var(--text-primary);">Desactivado</strong></div>
+                    </div>
+
+                    <button type="button" id="btn-open-advanced-settings" class="btn btn-secondary" style="width:100%; border-radius:8px; padding: 0.9rem; display: flex; justify-content: center; align-items: center; gap: 0.6rem; font-weight: 700;">
+                        <i class="fas fa-sliders-h"></i> Ajustes Avanzados
+                    </button>
+                </div>
+            </div>
+
+            <!-- Card 2: Players -->
+            <div class="panel" style="padding: 1.5rem;">
+                <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem;">
+                    <span style="font-size: 1.5rem;">👥</span>
+                    <h3 style="margin: 0; font-size: 1.25rem;" id="label-players-selected">Jugadores Seleccionados</h3>
+                </div>
+
+                <div
+                    style="background: rgba(0,0,0,0.2); border-radius: 12px; padding: 1.5rem; text-align: center; border: 1px dashed rgba(255,255,255,0.1);">
+                    <div style="font-size: 3rem; font-weight: 800; color: var(--accent-color); line-height: 1;"
+                        id="selected-count-big">0</div>
+                    <div
+                        style="color: var(--text-secondary); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 1px; margin-top: 0.5rem;" id="label-players-ready">
+                        Jugadores Listos</div>
+                    <button id="btn-open-players" class="btn btn-primary"
+                        style="margin-top: 1.5rem; border-radius: 8px; width: auto; padding: 0.75rem 1.5rem;">SELECCIONAR
+                        JUGADORES</button>
+                    <button id="btn-open-duos-setup" class="btn btn-primary" style="display: none; margin-top: 1.5rem; border-radius: 8px; width: auto; padding: 0.75rem 1.5rem;">SELECCIONAR
+                        DÚOS</button>
+                </div>
+
+                <div style="margin-top: 1.5rem;">
+                    <label
+                        style="display:block; margin-bottom:0.5rem; color:var(--text-secondary); font-size: 0.9rem;">Sistema
+                        de Puntos</label>
+                    <button id="btn-open-scoring" class="btn btn-secondary"
+                        style="width:100%; border-radius:8px; padding: 0.75rem; display: flex; justify-content: space-between; align-items: center;">
+                        <span>Ver Tabla de Puntos</span>
+                        <span style="opacity: 0.6;">➔</span>
+                    </button>
+                    <div id="scoring-summary"
+                        style="font-size: 0.75rem; color: var(--accent-color); margin-top: 0.5rem; text-align: center; font-weight: 600;">
+                        Kill: 1 | Win: 10 | Top 2: 5
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top: 1rem; display: flex; justify-content: center;">
+            <button id="btn-init-tournament" class="btn btn-primary"
+                style="width: 100%; max-width: 400px; padding: 1.25rem; font-size: 1.25rem; font-weight: 800; border-radius: 12px; box-shadow: 0 10px 20px -5px rgba(139, 92, 246, 0.4); text-transform: uppercase; letter-spacing: 2px;">
+                🚀 Comenzar Simulación
+            </button>
+        </div>
+    </div>
+
+    <div id="game-ui" class="main-container" style="display: none;">
+        <!-- Left: Global Leaderboard -->
+        <aside class="panel" style="flex: 1.2;">
+            <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3>Clasificación Global</h3>
+                <button id="btn-open-full-leaderboard"
+                    style="background: var(--accent-color); border: none; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; cursor: pointer; font-weight: 600;">Full
+                    Stats</button>
+            </div>
+            <div class="scroll-area">
+                <table>
+                    <thead id="global-leaderboard-head">
+                        <tr>
+                            <th style="padding: 0.75rem 0.5rem; width: 10%;">Pos</th>
+                            <th style="width: 45%;">Jugador</th>
+                            <th style="width: 15%;">Pts</th>
+                            <th style="width: 15%;">Kills</th>
+                            <th style="width: 15%;">Partidas</th>
+                        </tr>
+                    </thead>
+                    <tbody id="global-leaderboard-body">
+                        <!-- JS Generated -->
+                    </tbody>
+                </table>
+            </div>
+        </aside>
+
+        <!-- Center: Active Matches -->
+        <main class="panel" style="flex: 2; margin: 0 1rem;">
+            <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3>Partidas en Curso</h3>
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <small id="colaleft">Cola: 0</small>
+                </div>
+            </div>
+            <div id="active-matches-list" class="scroll-area"
+                style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; padding: 1rem;">
+                <!-- JS Generated Cards -->
+                <!-- Example Card:
+                <div class="match-card">
+                    <h4>Partida #8</h4>
+                    <div class="match-status">Mid Game - 12 Vivos</div>
+                    <button>Ver Detalles</button>
+                </div>
+                -->
+            </div>
+        </main>
+
+        <!-- Right Column: cards (match reference screenshot) -->
+        <aside class="right-column">
+            <!-- MAPA -->
+            <section id="card-map" class="panel interactive-card right-card">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon"><i class="fas fa-map"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">MAPA</div>
+                            <div class="right-card__desc">Ver distribución de spots del torneo.</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-arrow-right"></i></div>
+                </div>
+            </section>
+
+            <!-- ESTADÍSTICAS -->
+            <section id="card-stats" class="panel interactive-card right-card">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon"><i class="fas fa-chart-line"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">ESTADÍSTICAS</div>
+                            <div class="right-card__desc">Evolución, rankings y mapa de calor del torneo.</div>
+                        </div>
+                    </div>
+                    <div class="right-card__right">
+                        <div class="right-card__arrow"><i class="fas fa-arrow-right"></i></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- AJUSTES -->
+            <section id="card-settings" class="panel interactive-card right-card">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon"><i class="fas fa-gear"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">AJUSTES</div>
+                            <div class="right-card__desc">Configuración en vivo (puntuación, spots, corte…).</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-arrow-right"></i></div>
+                </div>
+            </section>
+
+            <!-- CORTE -->
+            <section id="card-cutoff" class="panel interactive-card right-card">
+                <div class="right-card__row" style="margin-bottom: 0.85rem;">
+                    <div class="right-card__left">
+                        <div class="right-card__icon"><i class="fas fa-bullseye"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">CORTE</div>
+                            <div class="right-card__desc">Puntos necesarios para entrar en el TOP.</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-arrow-right"></i></div>
+                </div>
+
+                <div id="cutoff-widget" class="cutoff-card">
+                    <div id="cutoff-inactive-msg" class="cutoff-note" style="display: block;">
+                        Corte desactivado. Actívalo en <strong>Ajustes</strong> para ver el TOP y los puntos en tiempo real.
+                    </div>
+
+                    <div id="cutoff-active-content" class="cutoff-active" style="display: none;">
+                        <div class="cutoff-active__label">
+                            <span>Puntos de Corte</span>
+                            <span class="cutoff-live">LIVE</span>
+                        </div>
+                        <div id="cutoff-blocks"></div>
+                    </div>
+                </div>
+            </section>
+        </aside>
+    </div>
+
+    <!-- Career Mode UI -->
+    <div id="career-ui" style="display: none; flex-direction: column; height: 100vh; overflow: hidden;">
+        <!-- JS generated by career.js renderCareerUI() -->
+    </div>
+
+    <!-- Match Detail Modal -->
+    <div id="match-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2000; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content"
+            style="background: var(--bg-secondary); width: 98%; max-width: 1800px; height: 95%; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--accent-color); box-shadow: 0 0 50px rgba(0,0,0,0.5);">
+            <div class="modal-header"
+                style="padding: 1.25rem 2rem; background: rgba(0,0,0,0.3); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.05);">
+                <h2 id="modal-match-title" style="margin: 0; color: var(--accent-color); font-size: 1.75rem;">Partida #X
+                </h2>
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                <button id="btn-toggle-3d" class="btn btn-secondary"
+                    style="background: rgba(139,92,246,0.2); border: 1px solid #8b5cf6; color: #fff; padding: 0.5rem 1rem; border-radius: 8px; font-weight: 700; cursor: pointer;">🧊 Ver en 3D</button>
+                <button id="btn-close-modal"
+                    style="background: none; border: none; color: var(--text-primary); font-size: 2.5rem; cursor: pointer; line-height: 1;">&times;</button>
+                </div>
+            </div>
+            <div class="modal-body"
+                style="flex: 1; display: flex; overflow: hidden; background: #070b14; position: relative; gap: 0;">
+                <!-- Left: Leaderboard -->
+                <div
+                    style="flex: 0 0 600px; padding: 1rem; overflow-y: auto; border-right: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.6); z-index: 10;">
+                    <h4
+                        style="margin-bottom: 1rem; color: var(--text-secondary); text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px;">
+                        Jugadores en Partida</h4>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+                        <thead id="modal-match-leaderboard-head">
+                            <tr
+                                style="text-align: left; border-bottom: 1px solid rgba(255,255,255,0.1); color: var(--text-secondary);">
+                                <th style="padding: 0.5rem 0.25rem;">Nombre</th>
+                                <th style="padding: 0.5rem 0.25rem;">Salud</th>
+                                <th style="padding: 0.5rem 0.25rem;">Inventario</th>
+                                <th style="padding: 0.5rem 0.25rem; text-align: center;">Kills</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modal-match-leaderboard"></tbody>
+                    </table>
+                </div>
+
+                <!-- Center: Map Zone -->
+                <div id="match-map-zone"
+                    style="flex: 1; position: relative; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0;">
+                    <div id="match-3d-container" style="display: none; position: absolute; inset: 0; z-index: 60; background: #000;"></div>
+                    <div
+                        style="height: 100%; aspect-ratio: 1; background: #0c1220; position: relative; box-shadow: 0 0 40px rgba(139, 92, 246, 0.2);">
+                        <canvas id="match-map-canvas" style="width: 100%; height: 100%;"></canvas>
+
+                        <!-- Storm Surge Widget (Overlay) -->
+                        <div id="storm-surge-widget"
+                            style="display: none; position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.8); border: 2px solid #ef4444; padding: 10px; border-radius: 8px; text-align: center; pointer-events: none; z-index: 50; width: 140px;">
+                            <div style="font-weight: 800; font-size: 1rem; color: #ef4444; margin-bottom: 4px;">STORM
+                                SURGE</div>
+                            <div id="surge-status" style="font-size: 0.9rem; color: white; font-weight: bold;">ACTIVE
+                            </div>
+                            <div id="surge-info" style="font-size: 0.75rem; color: #ccc;">Cap: 15 Players</div>
+                        </div>
+
+                        <!-- Phase Info (Overlay) -->
+                        <div id="match-phase-info"
+                            style="display: none; position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px; color: white; font-weight: bold; pointer-events: none; z-index: 50;">
+                            Fase: 1
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right: Event Log -->
+                <div
+                    style="flex: 0 0 400px; padding: 1rem; overflow-y: auto; border-left: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.6); z-index: 10; display: flex; flex-direction: column;">
+                    <h4
+                        style="margin-bottom: 1rem; color: var(--text-secondary); text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px;">
+                        Registro de Eventos</h4>
+                    <div id="modal-match-log"
+                        style="font-size: 0.8rem; display: flex; flex-direction: column; gap: 0.6rem;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scoring Modal -->
+    <div id="scoring-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 2000; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content"
+            style="background: var(--bg-secondary); width: 95%; max-width: 950px; border-radius: 24px; border: 1px solid rgba(139, 92, 246, 0.3); box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); overflow: hidden; display: flex; flex-direction: column;">
+            
+            <!-- Header -->
+            <div style="padding: 1.5rem 2rem; background: linear-gradient(135deg, rgba(139, 92, 246, 0.1), transparent); border-bottom: 1px solid rgba(255, 255, 255, 0.05); display: flex; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                    <div style="width: 44px; height: 44px; background: rgba(139, 92, 246, 0.2); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; border: 1px solid rgba(139, 92, 246, 0.3);">🏆</div>
+                    <div>
+                        <h3 style="margin: 0; font-size: 1.4rem; font-weight: 800; letter-spacing: -0.5px; color: var(--text-primary);">Sistema de Puntos</h3>
+                        <p style="margin: 0; font-size: 0.75rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1px; font-weight: 600;">Personaliza la puntuación del torneo</p>
+                    </div>
+                </div>
+                <button id="btn-cancel-scoring-top" style="width: 36px; height: 36px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-secondary); font-size: 1.2rem; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center;" onmouseover="this.style.background='rgba(239, 68, 68, 0.1)'; this.style.color='#ef4444'; this.style.borderColor='rgba(239, 68, 68, 0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.05)'; this.style.color='var(--text-secondary)'; this.style.borderColor='rgba(255,255,255,0.1)'">&times;</button>
+            </div>
+
+            <div style="padding: 2rem; display: flex; flex-direction: column; gap: 2rem; overflow-y: auto; max-height: 75vh;" class="scroll-area">
+                
+                <!-- TOP SECTION: Presets & Kill Pts -->
+                <div style="display: grid; grid-template-columns: 1fr 320px; gap: 2rem; align-items: flex-end; background: rgba(255,255,255,0.02); padding: 1.5rem; border-radius: 20px; border: 1px solid rgba(255,255,255,0.05);">
+                    <!-- Presets -->
+                    <div>
+                        <label style="display: block; font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 1rem;">Formatos Rápidos</label>
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem;">
+                            <button class="btn-preset active" data-preset="standard" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 12px; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">
+                                <span style="font-size: 1.2rem;">⚖️</span>
+                                <span style="font-size: 0.85rem; font-weight: 700;">Estándar</span>
+                            </button>
+                            <button class="btn-preset" data-preset="onlywin" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; color: var(--text-secondary); cursor: pointer; transition: all 0.2s;">
+                                <span style="font-size: 1.2rem;">🥇</span>
+                                <span style="font-size: 0.85rem; font-weight: 700;">Solo Win</span>
+                            </button>
+                            <button class="btn-preset" data-preset="survival" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; color: var(--text-secondary); cursor: pointer; transition: all 0.2s;">
+                                <span style="font-size: 1.2rem;">🛡️</span>
+                                <span style="font-size: 0.85rem; font-weight: 700;">Survival</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Kills -->
+                    <div>
+                        <label style="display: block; font-size: 0.75rem; font-weight: 800; color: #10b981; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 1rem;">Eliminaciones</label>
+                        <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 12px; padding: 0.7rem 1.25rem; display: flex; align-items: center; justify-content: space-between;">
+                            <div style="display: flex; align-items: center; gap: 0.75rem;">
+                                <i class="fas fa-crosshairs" style="color: #10b981;"></i>
+                                <span style="font-weight: 700; color: var(--text-primary); font-size: 0.9rem;">Pts/Kill</span>
+                            </div>
+                            <input type="number" id="input-kill-pts" value="1" min="0" 
+                                style="width: 70px; padding: 0.4rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: #10b981; border-radius: 8px; text-align: center; font-weight: 800; font-size: 1.1rem; outline: none;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BOTTOM SECTION: Placement Grid -->
+                <div style="background: rgba(255,255,255,0.01); padding: 1.5rem; border-radius: 20px; border: 1px solid rgba(255,255,255,0.03);">
+                    <label style="display: block; font-size: 0.75rem; font-weight: 800; color: #f59e0b; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 1.25rem;">Puntos por Posición</label>
+                    <div id="placement-inputs-grid" style="display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 0.75rem; max-width: 850px; margin: 0 auto;">
+                        <!-- Dinámico -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div style="padding: 1.5rem 2rem; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255, 255, 255, 0.05); display: flex; justify-content: flex-end; gap: 1rem;">
+                <button id="btn-cancel-scoring" class="btn btn-secondary" style="padding: 0.75rem 1.5rem; border-radius: 12px; font-weight: 700;">Cancelar</button>
+                <button id="btn-save-scoring" class="btn btn-primary" style="padding: 0.75rem 2rem; border-radius: 12px; font-weight: 700; background: var(--accent-color); border: none; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.3);">Guardar Configuración</button>
+            </div>
+        </div>
+    </div>
+    </div>
+
+    <!-- Player Selection Modal -->
+    <div id="player-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2100; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content"
+            style="background: var(--bg-secondary); width: 95%; max-width: 1000px; height: 90%; padding: 1.5rem; border-radius: 12px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem;">
+                <div>
+                    <h3 style="margin: 0; color: var(--accent-color); font-size: 1.5rem;">Gestionar Competidores</h3>
+                    <p style="color: var(--text-secondary); margin-top: 0.25rem; font-size: 0.9rem;">
+                        Total jugadores: <span id="modal-total-count" style="color: var(--text-primary);">0</span> |
+                        Seleccionados: <span id="modal-selected-count"
+                            style="color: var(--accent-color); font-weight: bold;">0</span>
+                    </p>
+                </div>
+                <button id="btn-close-players"
+                    style="background: none; border: none; color: var(--text-primary); font-size: 2.5rem; cursor: pointer; line-height: 0.8;">&times;</button>
+            </div>
+
+            <!-- Tabs -->
+            <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem; border-bottom: 2px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem;">
+                <button id="tab-select-players" class="tab-button"
+                    style="padding: 0.75rem 1.5rem; background: var(--accent-color); color: white; border: none; border-radius: 8px 8px 0 0; cursor: pointer; font-weight: 700; transition: all 0.2s;">
+                    📋 Seleccionar
+                </button>
+                <button id="tab-create-players" class="tab-button"
+                    style="padding: 0.75rem 1.5rem; background: transparent; color: var(--text-secondary); border: none; border-radius: 8px 8px 0 0; cursor: pointer; font-weight: 700; transition: all 0.2s;">
+                    ➕ Crear Jugadores
+                </button>
+            </div>
+
+            <!-- Tab 1: Select Players -->
+            <div id="tab-content-select" style="display: flex; flex-direction: column; flex: 1; gap: 1rem;">
+                <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; display: flex; gap: 0.75rem; align-items: center; border: 1px solid rgba(255,255,255,0.05);">
+                    <div style="position: relative; flex: 1;">
+                        <span style="position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); opacity: 0.5;">🔍</span>
+                        <input type="text" id="player-search" placeholder="Buscar por nombre..."
+                            style="width: 100%; padding: 0.75rem 0.75rem 0.75rem 2.5rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; outline: none; border-color: transparent; transition: border-color 0.2s;">
+                    </div>
+                    <button id="btn-select-all" class="btn btn-secondary"
+                        style="width: auto; margin: 0; padding: 0.75rem 1.25rem; font-size: 0.85rem; border-radius: 8px;">Todos</button>
+                    <button id="btn-deselect-all" class="btn btn-secondary"
+                        style="width: auto; margin: 0; padding: 0.75rem 1.25rem; font-size: 0.85rem; border-radius: 8px;">Ninguno</button>
+                    <button id="btn-random-players" class="btn btn-secondary"
+                        style="width: auto; margin: 0; padding: 0.75rem 1.25rem; font-size: 0.85rem; border-radius: 8px;">Aleatorio</button>
+                </div>
+
+                <div class="player-filter-row">
+                    <select id="modal-filter-spot" class="player-filter-select">
+                        <option value="">Todos los spots</option>
+                    </select>
+                    <input type="number" id="modal-filter-ovr-min" class="player-filter-input" placeholder="OVR mín." min="0" max="100">
+                    <input type="number" id="modal-filter-ovr-max" class="player-filter-input" placeholder="OVR máx." min="0" max="100">
+                    <select id="modal-sort-key" class="player-filter-select">
+                        <option value="ovr">Ordenar: OVR</option>
+                        <option value="nombre">Ordenar: Nombre</option>
+                        <option value="microGame">Ordenar: Micro</option>
+                        <option value="macroGame">Ordenar: Macro</option>
+                        <option value="gameSens">Ordenar: Sens</option>
+                    </select>
+                    <button type="button" id="modal-sort-dir" class="player-filter-sortdir" title="Invertir orden"><i class="fas fa-arrow-down-wide-short"></i></button>
+                </div>
+
+                <div id="player-selection-list" class="scroll-area"
+                    style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.75rem; background: rgba(0,0,0,0.1); padding: 1rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); flex: 1;">
+                    <!-- JS Generated -->
+                </div>
+            </div>
+
+            <!-- Tab 2: Create Players -->
+            <div id="tab-content-create" style="display: none; flex-direction: column; flex: 1; gap: 1rem;">
+                <!-- Subtabs: Individual vs Bulk -->
+                <div style="display: flex; gap: 0.5rem;">
+                    <button id="subtab-individual" class="subtab-button"
+                        style="padding: 0.5rem 1.25rem; background: var(--accent-color); color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 0.85rem; transition: all 0.2s;">
+                        Crear 1 a 1
+                    </button>
+                    <button id="subtab-bulk" class="subtab-button"
+                        style="padding: 0.5rem 1.25rem; background: transparent; color: var(--text-secondary); border: none; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 0.85rem; transition: all 0.2s;">
+                        Agregar en Masa
+                    </button>
+                </div>
+
+                <!-- Individual Creation Form -->
+                <div id="subcontent-individual" style="display: flex; gap: 1.5rem; flex: 1;">
+                    <div style="flex: 1; display: flex; flex-direction: column; gap: 1rem;">
+                        <div>
+                            <label style="display: block; color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 0.5rem; font-weight: 600;">Nombre</label>
+                            <input type="text" id="create-player-name" placeholder="Ingresa el nombre"
+                                style="width: 100%; padding: 0.75rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; outline: none;">
+                        </div>
+                        <!-- 12 sub-stats en 3 grupos (Stats.js): las medias y el OVR se calculan solos -->
+                        <div id="create-player-stats"></div>
+                        <div>
+                            <label style="display: block; color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 0.5rem; font-weight: 600;">Spot</label>
+                                <select id="create-player-spot" class="custom-select"
+                                    style="width: 100%; padding: 0.75rem; border-radius: 8px; outline: none;">
+                                    <!-- JS Generated options -->
+                                </select>
+                        </div>
+                        <div style="display: flex; gap: 0.75rem; align-items: center;">
+                            <button id="btn-add-individual-player" class="btn btn-primary"
+                                style="flex: 1; padding: 0.85rem; font-weight: 700; border-radius: 8px;">
+                                ➕ Agregar Jugador
+                            </button>
+                            <button id="btn-cancel-edit" class="btn btn-secondary"
+                                style="flex: 1; padding: 0.85rem; font-weight: 700; border-radius: 8px; display: none;">
+                                ✕ Cancelar edición
+                            </button>
+                        </div>
+                    </div>
+                    <div id="create-individual-message" style="padding: 1rem; background: rgba(0,0,0,0.14); border-radius: 8px; border-left: 4px solid var(--accent-color); display: none; flex-direction: column; gap: 0.5rem; min-height: 120px; align-items: flex-start; justify-content: center; text-align: left;">
+                        <!-- Success message shown here -->
+                    </div>
+                </div>
+
+                <!-- Bulk Creation Textarea -->
+                <div id="subcontent-bulk" style="display: none; flex-direction: column; gap: 1rem; flex: 1;">
+                    <div style="background: rgba(139, 92, 246, 0.1); padding: 1rem; border-radius: 8px; border-left: 4px solid var(--accent-color);">
+                        <p style="margin: 0; font-size: 0.85rem; color: var(--text-secondary);"><strong>Formato corto</strong> (se generan las 12 sub-stats):<br>Nombre, MicroGame, MacroGame, GameSens, Spot<br><br><strong>Formato largo</strong> (las 12 sub-stats):<br>Nombre, Puntería, Construcción, Movimiento, Reflejos, Rotación, Posicionamiento, Recursos, Supervivencia, Percepción, Elegir peleas, Compostura, Agresividad, Spot<br><br>Ejemplo:<br>Nuevo Jugador, 85, 90, 80, Pisos Picados<br>Otro Jugador, 80, 75, 72, 78, 70, 74, 69, 77, 71, 76, 68, 85, Ciudad Comercio</p>
+                    </div>
+                    <textarea id="bulk-players-textarea" placeholder="Pega aquí los jugadores en el formato indicado..."
+                        style="flex: 1; padding: 1rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; outline: none; resize: none; font-family: 'Courier New', monospace; font-size: 0.9rem;"></textarea>
+                    <div id="bulk-errors" style="display: none; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; border-radius: 8px; padding: 1rem; max-height: 150px; overflow-y: auto;">
+                        <!-- Errors shown here -->
+                    </div>
+                    <div style="display: flex; gap: 1rem;">
+                        <button id="btn-add-bulk-players" class="btn btn-primary"
+                            style="flex: 1; padding: 0.85rem; font-weight: 700; border-radius: 8px;">
+                            ✓ Agregar Jugadores Válidos
+                        </button>
+                        <button id="btn-clear-bulk" class="btn btn-secondary"
+                            style="flex: 1; padding: 0.85rem; font-weight: 700; border-radius: 8px;">
+                            🗑️ Limpiar
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top: auto; padding-top: 1.5rem; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+                <button id="btn-copy-format" class="btn btn-secondary"
+                    style="width: auto; margin: 0; padding: 0.85rem 1.5rem; font-size: 0.85rem; border-radius: 10px; background: rgba(139, 92, 246, 0.1); border-color: rgba(139, 92, 246, 0.2); color: var(--accent-color); font-weight: 700;">📋 Copiar jugadores</button>
+                <button id="btn-confirm-players" class="btn btn-primary"
+                    style="width: auto; padding: 0.85rem 3rem; font-weight: 800; border-radius: 10px; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.3);">CONFIRMAR
+                    SELECCIÓN</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Player Alert Modal -->
+    <div id="player-alert-modal" class="alert-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="player-alert-title">
+        <div class="alert-modal-card">
+            <button id="player-alert-close" class="alert-modal-close">&times;</button>
+            <h4 id="player-alert-title">Aviso</h4>
+            <p id="player-alert-message"></p>
+            <div style="display: flex; justify-content: center;">
+                <button id="player-alert-btn" class="btn btn-primary">Aceptar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full Leaderboard Modal -->
+    <div id="full-leaderboard-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1005; justify-content: center; align-items: center;">
+        <div class="modal-content"
+            style="background: var(--bg-secondary); width: 95%; max-width: 1200px; height: 90%; padding: 2rem; border-radius: 12px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem;">
+                <div>
+                    <h2 id="full-leaderboard-title" style="margin: 0; color: var(--accent-color); font-size: 2rem;">
+                        Clasificación General Extendida</h2>
+                    <p id="full-leaderboard-subtitle" style="display: none; color: var(--text-secondary); margin-top: 0.5rem;">
+                        Estadísticas detalladas de todos los competidores</p>
+                </div>
+                <div style="display: flex; gap: 1rem; align-items: center;">
+                    <button id="btn-back-leaderboard" class="btn btn-secondary"
+                        style="display: none; padding: 0.5rem 1rem; margin: 0;">← Volver</button>
+                    <button id="btn-close-full-leaderboard"
+                        style="background: none; border: none; color: var(--text-primary); font-size: 2.5rem; cursor: pointer; line-height: 0.8;">&times;</button>
+                </div>
+            </div>
+
+            <div id="leaderboard-filters" style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 1rem;">
+                <div style="position: relative; flex: 1; min-width: 200px;">
+                    <i class="fas fa-search" style="position: absolute; left: 0.85rem; top: 50%; transform: translateY(-50%); opacity: 0.5;"></i>
+                    <input type="text" id="leaderboard-search" placeholder="Buscar jugador..."
+                        style="width: 100%; padding: 0.65rem 0.85rem 0.65rem 2.2rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.9rem; outline: none;">
+                </div>
+                <input type="number" id="leaderboard-min-points" placeholder="Puntos mín."
+                    style="width: 130px; padding: 0.65rem 0.85rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.9rem; outline: none;">
+                <input type="number" id="leaderboard-max-points" placeholder="Puntos máx."
+                    style="width: 130px; padding: 0.65rem 0.85rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.9rem; outline: none;">
+                <button id="leaderboard-filters-clear" type="button"
+                    style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: var(--text-secondary); padding: 0.65rem 1rem; border-radius: 8px; cursor: pointer; font-size: 0.85rem; font-weight: 700; white-space: nowrap;">Limpiar</button>
+                <span id="leaderboard-filter-count" style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap;"></span>
+            </div>
+
+            <div id="leaderboard-table-container" class="scroll-area"
+                style="flex: 1; background: rgba(0,0,0,0.2); border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); overflow-y: auto;">
+                <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                    <thead style="position: sticky; top: 0; background: var(--bg-secondary); z-index: 10;">
+                        <tr style="border-bottom: 2px solid var(--accent-color);">
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="rank">Pos</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="nombre">Jugador</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="totalPoints">Puntos</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="gamesPlayed">Partidas</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="totalWins">Wins</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="totalKills">Kills</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="avgPos">Avg Pos</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="avgKills">Avg Kills</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="avgPts">Avg Pts</th>
+                            <th style="padding: 1rem; cursor: pointer;" data-sort="avgTime">Avg Time</th>
+                        </tr>
+                    </thead>
+                    <tbody id="full-leaderboard-body">
+                        <!-- JS Generated -->
+                    </tbody>
+                </table>
+            </div>
+
+            <div id="player-detail-container"
+                style="display: none; flex: 1; flex-direction: column; gap: 2rem; overflow-y: auto;">
+                <!-- JS Generated Player Detail -->
+            </div>
+
+            <div
+                style="margin-top: 1.5rem; text-align: center; color: var(--text-secondary); font-size: 0.9rem; padding: 1rem; border-top: 1px solid rgba(255,255,255,0.05);">
+                Haz clic en cualquier jugador para ver sus estadísticas detalladas y rendimiento individual.
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Config Modal (opened from "Ajustes") -->
+    <div id="live-config-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1010; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content no-scrollbar"
+            style="background: var(--bg-secondary); width: 98%; max-width: 980px; max-height: 92vh; padding: 1.5rem; border-radius: 14px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: auto;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+                <div>
+                    <h2 style="margin: 0; color: var(--accent-color); font-size: 1.6rem;">⚙️ Ajustes</h2>
+                    <div style="color: var(--text-secondary); font-size: 0.8rem;">Configuración en vivo del torneo</div>
+                </div>
+                <button id="btn-close-live-config"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); width: 40px; height: 40px; border-radius: 12px; font-size: 1.6rem; cursor: pointer; line-height: 0.9;">&times;</button>
+            </div>
+
+            <div class="no-scrollbar" style="display: flex; flex-direction: column; gap: 1rem; overflow: auto;">
+                <!-- General Settings -->
+                <div style="background: rgba(0,0,0,0.3); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
+                    <h3 style="margin-top: 0; margin-bottom: 1rem; color: var(--accent-color); font-size: 1.15rem;">⏱️ Configuración General</h3>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                        <div>
+                            <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Tiempo Máximo (minutos)</label>
+                            <input type="number" id="live-max-time" value="30" min="1" max="180"
+                                style="width:100%; padding:0.65rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 0.95rem; outline: none;">
+                        </div>
+                        <div>
+                            <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Máximo de Partidas</label>
+                            <input type="number" id="live-max-games" value="10" min="1" max="100"
+                                style="width:100%; padding:0.65rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 0.95rem; outline: none;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Reboot Mode Live Toggle -->
+                <div style="background: rgba(139, 92, 246, 0.1); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(139, 92, 246, 0.2); display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 1rem;">
+                        <span style="font-size: 1.4rem;">🔄</span>
+                        <div>
+                            <h3 style="margin: 0; color: var(--text-primary); font-size: 1.05rem;">Modo Reboot</h3>
+                            <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary);">Permitir partidas con menos de 16 jugadores (decrece por partida)</p>
+                        </div>
+                    </div>
+                    <label class="switch" style="position: relative; display: inline-block; width: 50px; height: 26px;">
+                        <input type="checkbox" id="live-reboot-mode" style="opacity: 0; width: 0; height: 0;">
+                        <span class="slider" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(0,0,0,0.3); transition: .4s; border-radius: 34px; border: 1px solid rgba(255,255,255,0.1);"></span>
+                    </label>
+                </div>
+
+                <!-- Scoring Configuration -->
+                <div style="background: rgba(0,0,0,0.3); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
+                    <h3 style="margin-top: 0; margin-bottom: 1rem; color: var(--accent-color); font-size: 1.15rem;">📊 Sistema de Puntuación</h3>
+                    <div style="margin-bottom: 1rem;">
+                        <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Puntos por Eliminación</label>
+                        <input type="number" id="live-kill-pts" value="2" min="0" max="100"
+                            style="width:100%; padding:0.65rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 0.95rem; outline: none;">
+                    </div>
+                    <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Puntos por Posición</label>
+                    <div id="live-placements-container" class="no-scrollbar"
+                        style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 0.75rem; max-height: 260px; overflow: auto; padding-right: 0.25rem;">
+                        <!-- JS Dynamic Placement Inputs -->
+                    </div>
+                </div>
+
+                <!-- Spot Configuration -->
+                <div style="background: rgba(0,0,0,0.3); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
+                    <h3 style="margin-top: 0; margin-bottom: 1rem; color: var(--accent-color); font-size: 1.15rem;">📍 Configuración de Spots</h3>
+                    <div style="display: flex; flex-direction: column; gap: 1rem;">
+                        <div>
+                            <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Cambiar Spot para TODOS (Siguiente Partida)</label>
+                            <select id="live-change-all-spots"
+                                style="width:100%; padding:0.65rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 0.95rem; outline: none; cursor: pointer;">
+                                <option value="">-- No cambiar --</option>
+                                <option value="RANDOM">🎲 Aleatorizar Todos</option>
+                                <!-- JS will populate other spots -->
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; margin-bottom:0.4rem; color:var(--text-secondary); font-size: 0.85rem; font-weight: 600;">Configuración Individual</label>
+                            <div style="position: relative; margin-bottom: 0.5rem;">
+                                <input type="text" id="live-player-spot-search" placeholder="Filtrar jugadores..."
+                                    style="width:100%; padding:0.5rem; padding-left: 2rem; background:rgba(0,0,0,0.2); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 0.85rem; outline: none;">
+                                <span style="position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); opacity: 0.5;">🔍</span>
+                            </div>
+                            <div id="live-individual-spots-container" class="no-scrollbar"
+                                style="max-height: 260px; overflow: auto; background: rgba(0,0,0,0.2); border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); padding: 0.5rem;">
+                                <!-- JS Dynamic Content -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Cutoff Configuration: abre el modal dedicado -->
+                <div style="background: rgba(0,0,0,0.3); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
+                    <div style="min-width: 0;">
+                        <h3 style="margin: 0 0 0.35rem; color: var(--accent-color); font-size: 1.1rem;">🎯 Corte</h3>
+                        <div id="cutoff-summary-text-live" style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Sin tramos activos</div>
+                    </div>
+                    <button type="button" id="btn-open-cutoff-config-live" class="btn"
+                        style="flex-shrink: 0; background: var(--accent-color); color: white; border: none; padding: 0.7rem 1.15rem; border-radius: 10px; font-weight: 800; cursor: pointer; white-space: nowrap;">
+                        Configurar
+                    </button>
+                </div>
+            </div>
+
+            <div style="margin-top: 1.25rem; display: flex; gap: 1rem; justify-content: flex-end;">
+                <button id="btn-apply-live-config" class="btn"
+                    style="background: var(--accent-color); color: white; border: none; padding: 0.8rem 1.25rem; border-radius: 12px; font-size: 1rem; font-weight: 800; cursor: pointer;">
+                    Aplicar Cambios
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Advanced Settings Modal: Partidas Máximas, Tiempo Máximo, Jugadores por Partida, Corte, Modo Reboot -->
+    <div id="advanced-settings-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1015; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content no-scrollbar"
+            style="background: var(--bg-secondary); width: 98%; max-width: 620px; max-height: 92vh; padding: 1.75rem; border-radius: 16px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: auto;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+                <div>
+                    <h2 style="margin: 0; color: var(--accent-color); font-size: 1.5rem;"><i class="fas fa-sliders-h"></i> Ajustes Avanzados</h2>
+                    <div style="color: var(--text-secondary); font-size: 0.8rem;">Duración, formato de lobby, corte y modo reboot</div>
+                </div>
+                <button id="btn-close-advanced-settings"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); width: 40px; height: 40px; border-radius: 12px; font-size: 1.6rem; cursor: pointer; line-height: 0.9;">&times;</button>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                    <div>
+                        <label
+                            style="display:block; margin-bottom:0.5rem; color:var(--text-secondary); font-size: 0.9rem;">Partidas
+                            Máximas</label>
+                        <input type="number" id="config-max-matches" value="10" min="1" max="100"
+                            style="width:100%; padding:0.75rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 1rem; outline: none; border-color: var(--accent-color);">
+                    </div>
+                    <div>
+                        <label
+                            style="display:block; margin-bottom:0.5rem; color:var(--text-secondary); font-size: 0.9rem;">Tiempo
+                            Máximo (min)</label>
+                        <input type="number" id="config-max-time" value="30" min="1"
+                            style="width:100%; padding:0.75rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size: 1rem; outline: none; border-color: var(--accent-color);">
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 1rem; align-items: flex-end;">
+                    <div style="flex: 2;">
+                        <label
+                            style="display:block; margin-bottom:0.5rem; color:var(--text-secondary); font-size: 0.9rem;" id="label-players-per-match">Jugadores
+                            por Partida</label>
+                        <div
+                            style="display: flex; align-items: center; gap: 1rem; background: rgba(0,0,0,0.3); padding: 0.75rem; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px;">
+                            <input type="range" id="config-players-per-match" min="16" max="100" step="4" value="20"
+                                style="flex: 1; accent-color: var(--accent-color);">
+                            <span id="val-players-per-match"
+                                style="font-weight: 800; color: var(--text-primary); width: 25px;">20</span>
+                        </div>
+                        <div id="val-teams-per-match-hint" style="display:none; font-size: 0.75rem; color: var(--accent-color); margin-top: 0.35rem;"></div>
+                    </div>
+                </div>
+
+                <!-- Corte: abre el modal dedicado con los 3 tramos (Ascenso 1 / Ascenso 2 / Descenso) -->
+                <div style="background: rgba(0,0,0,0.2); padding: 1rem 1.1rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
+                    <div style="display: flex; align-items: center; gap: 0.75rem; min-width: 0;">
+                        <span style="font-size: 1.25rem;">🎯</span>
+                        <div style="min-width: 0;">
+                            <div style="font-weight: 700; color: var(--text-primary); font-size: 0.9rem;">Corte</div>
+                            <div id="cutoff-summary-text-setup" style="font-size: 0.78rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Sin tramos activos</div>
+                        </div>
+                    </div>
+                    <button type="button" id="btn-open-cutoff-config" class="btn btn-secondary" style="flex-shrink: 0; padding:0.6rem 1.1rem; border-radius: 10px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--text-primary); font-weight: 700; cursor: pointer;">Configurar Corte</button>
+                </div>
+
+                <!-- Reboot Mode -->
+                <div style="background: rgba(139, 92, 246, 0.1); padding: 1rem; border-radius: 12px; border: 1px solid rgba(139, 92, 246, 0.2); display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                        <span style="font-size: 1.25rem;">🔄</span>
+                        <div>
+                            <div style="font-weight: 700; color: var(--text-primary); font-size: 0.9rem;">Modo Reboot</div>
+                            <div style="font-size: 0.75rem; color: var(--text-secondary);">Inicia partidas con menos jugadores si es necesario</div>
+                        </div>
+                    </div>
+                    <label class="switch" style="position: relative; display: inline-block; width: 50px; height: 26px;">
+                        <input type="checkbox" id="config-reboot-mode" style="opacity: 0; width: 0; height: 0;">
+                        <span class="slider" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(0,0,0,0.3); transition: .4s; border-radius: 34px; border: 1px solid rgba(255,255,255,0.1);"></span>
+                        <style>
+                            #config-reboot-mode:checked + .slider { background-color: var(--accent-color); }
+                            #config-reboot-mode:checked + .slider:before { transform: translateX(24px); }
+                            .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 4px; bottom: 3px; background-color: white; transition: .4s; border-radius: 50%; }
+                        </style>
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cutoff Config Modal: configuración pro de los 3 tramos de corte -->
+    <div id="cutoff-config-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1020; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content no-scrollbar"
+            style="background: var(--bg-secondary); width: 98%; max-width: 640px; max-height: 92vh; padding: 1.75rem; border-radius: 16px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: auto;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+                <div>
+                    <h2 style="margin: 0; color: var(--accent-color); font-size: 1.5rem;">🎯 Configuración de Corte</h2>
+                    <div style="color: var(--text-secondary); font-size: 0.8rem;">Hasta 3 tramos de color independientes en la clasificación</div>
+                </div>
+                <button id="btn-close-cutoff-config"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); width: 40px; height: 40px; border-radius: 12px; font-size: 1.6rem; cursor: pointer; line-height: 0.9;">&times;</button>
+            </div>
+
+            <style>
+                #cutoff-modal-ascend1-enabled:checked + .slider { background-color: #10b981; }
+                #cutoff-modal-ascend2-enabled:checked + .slider { background-color: #6ee7b7; }
+                #cutoff-modal-descend-enabled:checked + .slider { background-color: #ef4444; }
+                #cutoff-modal-ascend1-enabled:checked + .slider:before,
+                #cutoff-modal-ascend2-enabled:checked + .slider:before,
+                #cutoff-modal-descend-enabled:checked + .slider:before { transform: translateX(20px); }
+            </style>
+
+            <!-- Vista previa en vivo -->
+            <div style="margin-bottom: 1.5rem;">
+                <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 0.4rem;">Vista previa</div>
+                <div id="cutoff-preview-bar" style="display: flex; height: 14px; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,0.06);"></div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.68rem; color: var(--text-secondary); margin-top: 0.35rem;">
+                    <span>Top 1</span>
+                    <span id="cutoff-preview-total-label">Top 20</span>
+                </div>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 1rem;">
+                <!-- Ascenso 1 -->
+                <div style="background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.3); border-radius: 14px; padding: 1rem 1.1rem;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem;">
+                        <div style="display: flex; align-items: center; gap: 0.65rem; flex: 1; min-width: 0;">
+                            <span style="width: 10px; height: 10px; border-radius: 50%; background: #10b981; flex-shrink: 0;"></span>
+                            <input type="text" id="cutoff-modal-ascend1-label" value="Ascenso 1" maxlength="30" placeholder="Nombre del tramo"
+                                style="flex: 1; min-width: 0; background: transparent; border: none; border-bottom: 1px dashed rgba(255,255,255,0.25); color: var(--text-primary); font-weight: 800; font-size: 1rem; padding: 0.2rem 0.1rem; outline: none;">
+                        </div>
+                        <label class="switch" style="position: relative; display: inline-block; width: 46px; height: 24px; flex-shrink: 0;">
+                            <input type="checkbox" id="cutoff-modal-ascend1-enabled" style="opacity: 0; width: 0; height: 0;">
+                            <span class="slider" style="position: absolute; cursor: pointer; top:0; left:0; right:0; bottom:0; background-color: rgba(0,0,0,0.3); transition: .4s; border-radius: 34px; border: 1px solid rgba(255,255,255,0.1);"></span>
+                        </label>
+                    </div>
+                    <label style="display: block; margin-bottom: 0.35rem; color: var(--text-secondary); font-size: 0.78rem;">Del Top 1 hasta el Top</label>
+                    <input type="number" id="cutoff-modal-ascend1-top" min="1" max="500" value="16"
+                        style="width: 100%; padding: 0.6rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.95rem; outline: none;">
+                </div>
+
+                <!-- Ascenso 2 -->
+                <div style="background: rgba(110,231,183,0.08); border: 1px solid rgba(110,231,183,0.3); border-radius: 14px; padding: 1rem 1.1rem;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem;">
+                        <div style="display: flex; align-items: center; gap: 0.65rem; flex: 1; min-width: 0;">
+                            <span style="width: 10px; height: 10px; border-radius: 50%; background: #6ee7b7; flex-shrink: 0;"></span>
+                            <input type="text" id="cutoff-modal-ascend2-label" value="Ascenso 2" maxlength="30" placeholder="Nombre del tramo"
+                                style="flex: 1; min-width: 0; background: transparent; border: none; border-bottom: 1px dashed rgba(255,255,255,0.25); color: var(--text-primary); font-weight: 800; font-size: 1rem; padding: 0.2rem 0.1rem; outline: none;">
+                        </div>
+                        <label class="switch" style="position: relative; display: inline-block; width: 46px; height: 24px; flex-shrink: 0;">
+                            <input type="checkbox" id="cutoff-modal-ascend2-enabled" style="opacity: 0; width: 0; height: 0;">
+                            <span class="slider" style="position: absolute; cursor: pointer; top:0; left:0; right:0; bottom:0; background-color: rgba(0,0,0,0.3); transition: .4s; border-radius: 34px; border: 1px solid rgba(255,255,255,0.1);"></span>
+                        </label>
+                    </div>
+                    <label style="display: block; margin-bottom: 0.35rem; color: var(--text-secondary); font-size: 0.78rem;">Desde donde acaba Ascenso 1 hasta el Top</label>
+                    <input type="number" id="cutoff-modal-ascend2-top" min="1" max="500" placeholder="p.ej. 8"
+                        style="width: 100%; padding: 0.6rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.95rem; outline: none;">
+                </div>
+
+                <!-- Descenso -->
+                <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.3); border-radius: 14px; padding: 1rem 1.1rem;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem;">
+                        <div style="display: flex; align-items: center; gap: 0.65rem; flex: 1; min-width: 0;">
+                            <span style="width: 10px; height: 10px; border-radius: 50%; background: #ef4444; flex-shrink: 0;"></span>
+                            <input type="text" id="cutoff-modal-descend-label" value="Descenso" maxlength="30" placeholder="Nombre del tramo"
+                                style="flex: 1; min-width: 0; background: transparent; border: none; border-bottom: 1px dashed rgba(255,255,255,0.25); color: var(--text-primary); font-weight: 800; font-size: 1rem; padding: 0.2rem 0.1rem; outline: none;">
+                        </div>
+                        <label class="switch" style="position: relative; display: inline-block; width: 46px; height: 24px; flex-shrink: 0;">
+                            <input type="checkbox" id="cutoff-modal-descend-enabled" style="opacity: 0; width: 0; height: 0;">
+                            <span class="slider" style="position: absolute; cursor: pointer; top:0; left:0; right:0; bottom:0; background-color: rgba(0,0,0,0.3); transition: .4s; border-radius: 34px; border: 1px solid rgba(255,255,255,0.1);"></span>
+                        </label>
+                    </div>
+                    <label style="display: block; margin-bottom: 0.35rem; color: var(--text-secondary); font-size: 0.78rem;">Desde el Top hasta el último</label>
+                    <input type="number" id="cutoff-modal-descend-from" min="1" max="500" placeholder="p.ej. 13"
+                        style="width: 100%; padding: 0.6rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); border-radius: 8px; font-size: 0.95rem; outline: none;">
+                </div>
+
+                <div style="font-size: 0.72rem; color: var(--text-secondary); line-height: 1.4;">
+                    Cada tramo es independiente: puede quedar una zona sin colorear entre Ascenso 2 y Descenso si sus valores no son contiguos.
+                </div>
+            </div>
+
+            <div style="margin-top: 1.5rem; display: flex; gap: 1rem; justify-content: flex-end;">
+                <button id="btn-cancel-cutoff-config"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); padding: 0.75rem 1.25rem; border-radius: 12px; font-weight: 700; cursor: pointer;">
+                    Cancelar
+                </button>
+                <button id="btn-apply-cutoff-config"
+                    style="background: var(--accent-color); color: white; border: none; padding: 0.75rem 1.25rem; border-radius: 12px; font-weight: 800; cursor: pointer;">
+                    Aplicar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Stats Modal -->
+    <div id="stats-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1008; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content no-scrollbar"
+            style="background: var(--bg-secondary); width: 96%; max-width: 1180px; height: 90%; padding: 1.75rem; border-radius: 14px; border: 1px solid rgba(245,158,11,0.5); display: flex; flex-direction: column; overflow: hidden;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 1.25rem; flex-shrink: 0;">
+                <div>
+                    <h2 style="margin:0; color:#fbbf24; font-size:1.6rem;">📈 Estadísticas del Torneo</h2>
+                    <div id="stats-modal-subtitle" style="color: var(--text-secondary); font-size: 0.8rem;">Analítica en vivo de la simulación</div>
+                </div>
+                <button id="btn-close-stats"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--text-primary); width: 40px; height: 40px; border-radius: 12px; font-size: 1.6rem; cursor: pointer; line-height: 0.9;">&times;</button>
+            </div>
+
+            <div id="stats-modal-body" class="scroll-area" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 1.5rem; padding-right: 0.25rem;">
+                <!-- JS generated -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Spot Map Modal -->
+    <div id="spot-map-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.92); z-index: 3000; justify-content: center; align-items: center; padding: 1.5rem;">
+        <div class="modal-content"
+            style="background: #070b14; width: 98%; max-width: 1100px; height: 92vh; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(139,92,246,0.4); box-shadow: 0 0 60px rgba(139,92,246,0.2);">
+            <!-- Header -->
+            <div style="padding: 1rem 1.5rem; background: rgba(0,0,0,0.4); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <span style="font-size: 1.5rem;">🗺️</span>
+                    <div>
+                        <h3 style="margin: 0; font-size: 1.2rem; color: var(--text-primary); font-weight: 800;">Mapa de Spots</h3>
+                        <p style="margin: 0; font-size: 0.75rem; color: var(--text-secondary);">Distribución de jugadores por zona</p>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                    <!-- Legend -->
+                    <div style="display: flex; align-items: center; gap: 0.75rem; font-size: 0.75rem; color: var(--text-secondary);">
+                        <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(255,255,255,0.3); border-radius:2px;"></span> Vacío</span>
+                        <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(250,204,21,0.55); border-radius:2px;"></span> 1 jugador</span>
+                        <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(239,68,68,0.55); border-radius:2px;"></span> 2+ jugadores</span>
+                    </div>
+                    <button id="btn-close-spot-map"
+                        style="background: none; border: none; color: var(--text-primary); font-size: 2rem; cursor: pointer; line-height: 1; opacity: 0.7; transition: opacity 0.2s;"
+                        onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.7'">&times;</button>
+                </div>
+            </div>
+            <!-- Map Canvas Area -->
+            <div style="flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0.5rem;">
+                <div style="height: 100%; aspect-ratio: 1; position: relative;">
+                    <canvas id="spot-map-canvas" style="width: 100%; height: 100%; display: block;"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Duo Spot Map Modal -->
+    <div id="duo-spot-map-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.92); z-index: 9500; justify-content: center; align-items: center; padding: 1.5rem;">
+        <div class="modal-content"
+            style="background: #070b14; width: 98%; max-width: 1100px; height: 92vh; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(236,72,153,0.4); box-shadow: 0 0 60px rgba(236,72,153,0.2);">
+            <!-- Header -->
+            <div style="padding: 1rem 1.5rem; background: rgba(0,0,0,0.4); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <span style="font-size: 1.5rem;">📍</span>
+                    <div>
+                        <h3 style="margin: 0; font-size: 1.2rem; color: var(--text-primary); font-weight: 800;">Elegir Spot del Dúo</h3>
+                        <p id="duo-spot-map-subtitle" style="margin: 0; font-size: 0.8rem; color: var(--accent-color); font-weight: 700;">Jugador 1 x Jugador 2</p>
+                    </div>
+                </div>
+                <button id="btn-close-duo-spot-map"
+                    style="background: none; border: none; color: var(--text-primary); font-size: 2rem; cursor: pointer; line-height: 1; opacity: 0.7; transition: opacity 0.2s;"
+                    onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.7'">&times;</button>
+            </div>
+            <!-- Map Canvas Area -->
+            <div style="flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0.5rem;">
+                <div style="height: 100%; aspect-ratio: 1; position: relative;">
+                    <canvas id="duo-spot-map-canvas" style="width: 100%; height: 100%; display: block; cursor: pointer;"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Duo selection modal (flujo "Personalizar Torneo") -->
+    <div id="custom-duo-modal" class="modal-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2100; justify-content: center; align-items: center; padding: 2rem;">
+        <div class="modal-content"
+            style="background: var(--bg-secondary); width: 95%; max-width: 1000px; height: 90%; padding: 1.5rem; border-radius: 12px; border: 1px solid var(--accent-color); display: flex; flex-direction: column; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem;">
+                <div>
+                    <h3 style="margin: 0; color: var(--accent-color); font-size: 1.5rem;">Seleccionar Dúos</h3>
+                    <p style="color: var(--text-secondary); margin-top: 0.25rem; font-size: 0.9rem;">
+                        Total dúos: <span id="custom-duo-total-count" style="color: var(--text-primary);">0</span> |
+                        Seleccionados: <span id="custom-duo-selected-count"
+                            style="color: var(--accent-color); font-weight: bold;">0</span>
+                    </p>
+                </div>
+                <button id="btn-close-custom-duo"
+                    style="background: none; border: none; color: var(--text-primary); font-size: 2.5rem; cursor: pointer; line-height: 0.8;">&times;</button>
+            </div>
+            <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem;">
+                <button id="custom-duo-select-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.75rem 1.25rem; font-size: 0.85rem; border-radius: 8px;">Todos</button>
+                <button id="custom-duo-deselect-all" class="btn btn-secondary" style="width: auto; margin: 0; padding: 0.75rem 1.25rem; font-size: 0.85rem; border-radius: 8px;">Ninguno</button>
+            </div>
+            <div id="custom-duo-grid" class="menu-jugadores-grid scroll-area" style="flex: 1; background: rgba(0,0,0,0.1); padding: 1rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
+                <!-- JS generated -->
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="js/main.js?v=3"></script>
+    <script type="module">
+        import { initMenu } from './js/menu.js';
+        initMenu();
+    </script>
+</body>
+
+</html>

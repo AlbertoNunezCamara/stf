@@ -1,0 +1,3317 @@
+import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
+
+// --- CONSTANTS ---
+
+const MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+const MONTH_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+const DAY_SHORT = ['Dom','Lun','Mar','Mie','Jue','Vie','Sab'];
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]; // non-leap always
+
+// Etiquetas de corte para eventos cuya siguiente ronda no se resuelve mediante el
+// enlace simple "qualifiesFrom" (brackets de semifinales FNCS, LCQ Final, Heats de
+// DreamHack) — ver Career.getEventCutoffInfo().
+const CUTOFF_LABEL_OVERRIDES = {
+    FNCS_R3: 'Grand Finals',
+    FNCS_UPPER1: 'Grand Finals',
+    FNCS_LOWER1: 'FNCS Upper 2',
+    FNCS_UPPER2: 'Grand Finals',
+    FNCS_LOWER2: 'FNCS Upper 3',
+    FNCS_UPPER3_REBOOT: 'Grand Finals',
+    FNCS_LOWER3: 'Grand Finals',
+    FNCS_LCQ_FINAL: 'Grand Finals',
+    DREAMHACK_OPEN: 'DreamHack Heats',
+    DREAMHACK_HEAT1: 'DreamHack Final',
+    DREAMHACK_HEAT2: 'DreamHack Final'
+};
+
+// Cortes de 2-3 tramos para las semifinales FNCS (Upper/Lower 1-3): el corte "top 1" a solas
+// no basta, porque en Upper 1 y Upper 2 hay una segunda barra real (quién se mantiene arriba
+// vs. quién desciende a Lower) que antes no se mostraba. Los tramos siguen el formato ya
+// documentado en la vista "Formato FNCS" (ver renderBracketTable más abajo).
+const FNCS_CUTOFF_TIERS = {
+    FNCS_UPPER1: { ascend2Top: 13, ascend2Label: 'Se mantienen en Upper 2', descendFrom: 14, descendLabel: 'Descienden a Lower 2' },
+    FNCS_UPPER2: { ascend2Top: 13, ascend2Label: 'Suben a Upper 3', descendFrom: 14, descendLabel: 'Descienden a Lower 3' },
+    FNCS_UPPER3_REBOOT: { descendFrom: 6, descendLabel: 'Descienden a Lower 3' },
+    FNCS_LOWER1: { descendFrom: 5, descendLabel: 'FNCS Lower 2' },
+    FNCS_LOWER2: { ascend2Top: 9, ascend2Label: 'FNCS Lower 3', descendFrom: 10, descendLabel: 'Eliminados' },
+    FNCS_LOWER3: { descendFrom: 3, descendLabel: 'Eliminados' }
+};
+
+// --- DATE HELPERS ---
+
+function dateToString(d) {
+    return `${d.day} ${MONTH_SHORT[d.month - 1]}`;
+}
+
+function dateToLongString(d) {
+    return `${d.day} ${MONTH_NAMES[d.month - 1]} ${d.year}`;
+}
+
+function daysInMonth(month, _year) {
+    // All years treated as non-leap (365 days)
+    return DAYS_IN_MONTH[month - 1];
+}
+
+function addDays(date, n) {
+    let { year, month, day } = { ...date };
+    let remaining = n;
+    while (remaining > 0) {
+        const dim = daysInMonth(month, year);
+        const daysLeftInMonth = dim - day;
+        if (remaining <= daysLeftInMonth) {
+            day += remaining;
+            remaining = 0;
+        } else {
+            remaining -= (daysLeftInMonth + 1);
+            day = 1;
+            month++;
+            if (month > 12) {
+                month = 1;
+                year++;
+            }
+        }
+    }
+    while (remaining < 0) {
+        if (day + remaining >= 1) {
+            day += remaining;
+            remaining = 0;
+        } else {
+            remaining += day;
+            month--;
+            if (month < 1) {
+                month = 12;
+                year--;
+            }
+            day = daysInMonth(month, year);
+        }
+    }
+    return { year, month, day };
+}
+
+function dateToDayOfSeason(date, seasonStart) {
+    // Returns 1-based day number within the season
+    let count = 1;
+    let cur = { ...seasonStart };
+    while (cur.year !== date.year || cur.month !== date.month || cur.day !== date.day) {
+        cur = addDays(cur, 1);
+        count++;
+        if (count > 100) break; // safety
+    }
+    return count;
+}
+
+function dayOfWeek(d) {
+    // Zeller-ish: JS Date gives 0=Sun..6=Sat
+    return new Date(d.year, d.month - 1, d.day).getDay();
+}
+
+function dateEquals(a, b) {
+    return a.year === b.year && a.month === b.month && a.day === b.day;
+}
+
+function dateBefore(a, b) {
+    if (a.year !== b.year) return a.year < b.year;
+    if (a.month !== b.month) return a.month < b.month;
+    return a.day < b.day;
+}
+
+function dateBeforeOrEqual(a, b) {
+    return dateEquals(a, b) || dateBefore(a, b);
+}
+
+// --- SEASON / CHAPTER MAPPING ---
+
+function getSeasonStartDate(absoluteSeason) {
+    // Season 1 starts Jan 1 2026
+    // Each season = 3 months. Season 1 = Jan-Mar, Season 2 = Apr-Jun, etc.
+    // absoluteSeason 1 → Jan 2026, 2 → Apr 2026, 3 → Jul 2026, 4 → Oct 2026
+    // absoluteSeason 5 → Jan 2027 (Chapter 2), etc.
+    const zeroIdx = absoluteSeason - 1;
+    const totalMonthsOffset = zeroIdx * 3; // each season is 3 months
+    const startMonth = (totalMonthsOffset % 12) + 1; // 1-based month
+    const startYear = 2026 + Math.floor(totalMonthsOffset / 12);
+    return { year: startYear, month: startMonth, day: 1 };
+}
+
+function getSeasonEndDate(absoluteSeason) {
+    // End date = last day of the 3rd month
+    const start = getSeasonStartDate(absoluteSeason);
+    // 3rd month of the season
+    let endMonth = start.month + 2;
+    let endYear = start.year;
+    if (endMonth > 12) {
+        endMonth -= 12;
+        endYear++;
+    }
+    const endDay = daysInMonth(endMonth, endYear);
+    return { year: endYear, month: endMonth, day: endDay };
+}
+
+function getSeasonDayCount(absoluteSeason) {
+    const start = getSeasonStartDate(absoluteSeason);
+    let total = 0;
+    for (let i = 0; i < 3; i++) {
+        let m = start.month + i;
+        let y = start.year;
+        if (m > 12) { m -= 12; y++; }
+        total += daysInMonth(m, y);
+    }
+    return total;
+}
+
+function getChapterAndSeason(absoluteSeason) {
+    const chapter = Math.floor((absoluteSeason - 1) / 4) + 1;
+    const season = ((absoluteSeason - 1) % 4) + 1;
+    const startDate = getSeasonStartDate(absoluteSeason);
+    return { chapter, season, year: startDate.year };
+}
+
+// --- DATA MODELS ---
+
+class CareerPlayer {
+    constructor(base) {
+        this.id = base.id;
+        this.nombre = base.nombre;
+        this.microGame = base.microGame;
+        this.macroGame = base.macroGame;
+        this.gameSens = base.gameSens;
+        this.spot = base.spot;
+
+        // Stats "de temporada" (se resetean en endSeason)
+        this.prPoints = 0; // se recalcula cada render vía Career.recomputeAllPR() — ver más abajo
+        this.totalCareerKills = 0;
+        this.totalCareerPoints = 0;
+        this.eventsPlayed = 0;
+
+        // Stats "de por vida" (nunca se resetean entre temporadas)
+        this.lifetimeKills = 0;
+        this.lifetimePoints = 0;
+        this.lifetimeEventsPlayed = 0;
+        this.titles = 0; // nº de Grand Finals ganadas
+
+        // Historial completo de eventos jugados (de TODAS las temporadas, nunca se vacía:
+        // hace falta entero para el decaimiento de PR y para la pantalla de historial).
+        this.eventResults = [];
+    }
+}
+
+// --- OVR (media de las stats) ---
+
+function getOvr(stats) {
+    return Math.round((stats.microGame + stats.macroGame + stats.gameSens) / 3);
+}
+
+function getOvrTier(ovr) {
+    return ovr >= 80 ? 'S' : ovr >= 60 ? 'A' : ovr >= 40 ? 'B' : ovr >= 20 ? 'C' : 'D';
+}
+
+const OVR_TIER_COLORS = { S: '#fbbf24', A: '#a78bfa', B: '#60a5fa', C: '#34d399', D: '#94a3b8' };
+
+// --- Progresión lenta de OVR (solo en Carrera) ---
+//
+// Tras cada evento se compara el percentil de posición del jugador (1 = ganó, 0 = último)
+// con la media de sus últimos eventos. Si supera claramente su nivel habitual, sube; si
+// decepciona claramente, baja. El cambio total en la media (OVR) es pequeño y fijo
+// (+0.05 / -0.03), pero se reparte de forma DESIGUAL entre Micro/Macro/Sens (no todas las
+// stats suben/bajan lo mismo). Solo vive en la copia de Carrera (CareerPlayer), nunca toca
+// el roster global.
+const OVR_PROGRESSION_WINDOW = 5;      // nº de eventos previos usados como "media reciente"
+const OVR_PROGRESSION_THRESHOLD = 0.12; // margen mínimo sobre la media para considerar buen/mal torneo
+const OVR_PROGRESSION_GOOD = 0.05;      // subida media de OVR en un buen torneo
+const OVR_PROGRESSION_BAD = -0.03;      // bajada media de OVR en un mal torneo
+
+function rankPercentile(rank, totalPlayers) {
+    if (!totalPlayers || totalPlayers <= 1) return 1;
+    return 1 - (rank - 1) / (totalPlayers - 1); // 1 = ganador, 0 = último
+}
+
+function applyOvrProgression(cp, rank, totalPlayers) {
+    const priorResults = cp.eventResults.slice(-OVR_PROGRESSION_WINDOW);
+    if (priorResults.length === 0) return; // sin histórico previo, no hay "media reciente" con la que comparar
+
+    const baseline = priorResults.reduce((sum, r) => sum + rankPercentile(r.rank, r.totalPlayers || 16), 0) / priorResults.length;
+    const current = rankPercentile(rank, totalPlayers);
+    const diff = current - baseline;
+
+    let avgDelta = 0;
+    if (diff >= OVR_PROGRESSION_THRESHOLD) avgDelta = OVR_PROGRESSION_GOOD;
+    else if (diff <= -OVR_PROGRESSION_THRESHOLD) avgDelta = OVR_PROGRESSION_BAD;
+    if (avgDelta === 0) return;
+
+    // Reparto desigual entre las 3 stats (mismo sentido, distinta magnitud)
+    const totalRawDelta = avgDelta * 3;
+    const weights = [Math.random() + 0.15, Math.random() + 0.15, Math.random() + 0.15];
+    const sumW = weights[0] + weights[1] + weights[2];
+    const clampStat = v => Math.max(0, Math.min(100, Math.round(v * 100) / 100));
+
+    cp.microGame = clampStat(cp.microGame + totalRawDelta * (weights[0] / sumW));
+    cp.macroGame = clampStat(cp.macroGame + totalRawDelta * (weights[1] / sumW));
+    cp.gameSens = clampStat(cp.gameSens + totalRawDelta * (weights[2] / sumW));
+}
+
+// --- Decaimiento de PR ---
+//
+// El PR de cada torneo empieza a decaer a los 12 meses de jugado y llega a 0 a los 18 meses
+// (decaimiento lineal en ese tramo). El PR total de un jugador es la suma de los PR de todos
+// sus eventos (de TODAS las temporadas) ya decaídos según la fecha actual de la carrera.
+const PR_DECAY_START_MONTHS = 12;
+const PR_DECAY_END_MONTHS = 18;
+
+function monthsBetween(dateA, dateB) {
+    return (dateB.year - dateA.year) * 12 + (dateB.month - dateA.month) + (dateB.day - dateA.day) / 30;
+}
+
+function prDecayFactor(monthsAge) {
+    if (monthsAge <= PR_DECAY_START_MONTHS) return 1;
+    if (monthsAge >= PR_DECAY_END_MONTHS) return 0;
+    return 1 - (monthsAge - PR_DECAY_START_MONTHS) / (PR_DECAY_END_MONTHS - PR_DECAY_START_MONTHS);
+}
+
+class CalendarEvent {
+    constructor(date, presetId, name, prMultiplier, opts = {}) {
+        this.id = crypto.randomUUID();
+        this.date = date; // { year, month, day }
+        this.presetId = presetId;
+        this.name = name;
+        this.prMultiplier = prMultiplier;
+        this.status = 'SCHEDULED'; // SCHEDULED | COMPLETED
+        this.qualifiesFrom = opts.qualifiesFrom || null;
+        this.qualifyTop = opts.qualifyTop || 0;
+        this.results = null;
+    }
+}
+
+// --- SEASON CALENDAR GENERATION ---
+
+function sortEvents(events) {
+    return events.sort((a, b) => {
+        if (a.date.year !== b.date.year) return a.date.year - b.date.year;
+        if (a.date.month !== b.date.month) return a.date.month - b.date.month;
+        return a.date.day - b.date.day;
+    });
+}
+
+function generateSeasonCalendar(absoluteSeason) {
+    const seasonStart = getSeasonStartDate(absoluteSeason);
+    
+    // Find the first Monday of the season's month to use as a reliable base
+    const jsDate = new Date(seasonStart.year, seasonStart.month - 1, 1);
+    let firstDayJS = jsDate.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+    if (firstDayJS === 0) firstDayJS = 7; // make Sunday = 7
+    const daysToFirstMonday = (8 - firstDayJS) % 7;
+    const baseMonday = addDays(seasonStart, daysToFirstMonday);
+
+    const events = [];
+
+    // --- EVALUATION CUP (Jan 2nd) ---
+    const evalDate = addDays(seasonStart, 1);
+    const evalCup = new CalendarEvent(evalDate, 'EVALUATION_CUP', 'Evaluation Cup', 0.5);
+    events.push(evalCup);
+
+    // --- CASH CUPS ---
+    // Open los martes (+1), Final los miércoles (+2)
+    const excludedCashCupWeeks = [1, 3, 5, 7, 10, 12];
+    let ccCount = 1;
+    for (let week = 1; week <= 12; week++) {
+        if (excludedCashCupWeeks.includes(week)) continue;
+        
+        const weekOffset = (week - 1) * 7;
+        const openDate = addDays(baseMonday, weekOffset + 1); // Martes
+        const ccOpen = new CalendarEvent(openDate, 'CASH_CUP_OPEN', `Cash Cup Open #${ccCount}`, 1);
+        events.push(ccOpen);
+
+        const finalDate = addDays(baseMonday, weekOffset + 2); // Miércoles
+        const ccFinal = new CalendarEvent(finalDate, 'CASH_CUP_FINAL', `Cash Cup Final #${ccCount}`, 1.5, {
+            qualifiesFrom: ccOpen.id,
+            qualifyTop: 16
+        });
+        events.push(ccFinal);
+        
+        ccCount++;
+    }
+
+    // --- FNCS: 3 weeks of qualifiers + semi-finals + grand finals ---
+    // Qualifier weeks: weeks 3, 5, 7 of the season
+    const fncsWeeks = [3, 5, 7];
+    const fncsR1Events = [];
+    const fncsR2Events = [];
+    const fncsR3Events = [];
+
+    for (let i = 0; i < fncsWeeks.length; i++) {
+        const weekOffset = (fncsWeeks[i] - 1) * 7;
+
+        // R1 (Open) - Viernes (+4)
+        const r1Date = addDays(baseMonday, weekOffset + 4);
+        const r1 = new CalendarEvent(r1Date, 'FNCS_OPEN', `FNCS R1 Semana ${i + 1}`, 1.5);
+        r1.fncsPhase = 'QUALIFIER';
+        r1.fncsWeek = i + 1;
+        events.push(r1);
+        fncsR1Events.push(r1);
+
+        // R2 - Sábado (+5)
+        const r2Date = addDays(baseMonday, weekOffset + 5);
+        const r2 = new CalendarEvent(r2Date, 'FNCS_R2', `FNCS R2 Semana ${i + 1}`, 2, {
+            qualifiesFrom: r1.id,
+            qualifyTop: 48
+        });
+        r2.fncsPhase = 'QUALIFIER';
+        r2.fncsWeek = i + 1;
+        events.push(r2);
+        fncsR2Events.push(r2);
+
+        // R3 - Domingo (+6)
+        const r3Date = addDays(baseMonday, weekOffset + 6);
+        const r3 = new CalendarEvent(r3Date, 'FNCS_R3', `FNCS R3 Semana ${i + 1}`, 3, {
+            qualifiesFrom: r2.id,
+            qualifyTop: 16
+        });
+        r3.fncsPhase = 'QUALIFIER';
+        r3.fncsWeek = i + 1;
+        events.push(r3);
+        fncsR3Events.push(r3);
+    }
+
+    // FNCS Semi-Finals - Week 9
+    const semiWeekOffset = 8 * 7;
+
+    // Day 1 (Viernes): Upper 1 & Lower 1
+    const semiDay1 = addDays(baseMonday, semiWeekOffset + 4);
+    const upper1 = new CalendarEvent(semiDay1, 'FNCS_UPPER1', 'FNCS Upper 1', 3);
+    upper1.fncsPhase = 'SEMI';
+    upper1.fncsBracket = 'UPPER1';
+    upper1.fncsR3Ids = fncsR3Events.map(e => e.id);
+    events.push(upper1);
+
+    const lower1 = new CalendarEvent(semiDay1, 'FNCS_LOWER1', 'FNCS Lower 1', 2);
+    lower1.fncsPhase = 'SEMI';
+    lower1.fncsBracket = 'LOWER1';
+    lower1.fncsR3Ids = fncsR3Events.map(e => e.id);
+    events.push(lower1);
+
+    // Day 2 (Sábado): Upper 2 & Lower 2
+    const semiDay2 = addDays(baseMonday, semiWeekOffset + 5);
+    const upper2 = new CalendarEvent(semiDay2, 'FNCS_UPPER2', 'FNCS Upper 2', 3);
+    upper2.fncsPhase = 'SEMI';
+    upper2.fncsBracket = 'UPPER2';
+    events.push(upper2);
+
+    const lower2 = new CalendarEvent(semiDay2, 'FNCS_LOWER2', 'FNCS Lower 2', 2);
+    lower2.fncsPhase = 'SEMI';
+    lower2.fncsBracket = 'LOWER2';
+    events.push(lower2);
+
+    // Day 3 (Domingo): Upper 3 & Lower 3
+    const semiDay3 = addDays(baseMonday, semiWeekOffset + 6);
+    const upper3 = new CalendarEvent(semiDay3, 'FNCS_UPPER3_REBOOT', 'FNCS Upper 3', 3);
+    upper3.fncsPhase = 'SEMI';
+    upper3.fncsBracket = 'UPPER3';
+    events.push(upper3);
+
+    const lower3 = new CalendarEvent(semiDay3, 'FNCS_LOWER3', 'FNCS Lower 3', 2);
+    lower3.fncsPhase = 'SEMI';
+    lower3.fncsBracket = 'LOWER3';
+    events.push(lower3);
+
+    // LCQ - Week 10
+    const lcqWeekOffset = 9 * 7;
+    const lcqOpenDate = addDays(baseMonday, lcqWeekOffset + 5); // Sábado
+    const lcqOpen = new CalendarEvent(lcqOpenDate, 'FNCS_LCQ_OPEN', 'FNCS LCQ Open', 1.5);
+    lcqOpen.fncsPhase = 'LCQ';
+    events.push(lcqOpen);
+
+    const lcqFinalDate = addDays(baseMonday, lcqWeekOffset + 6); // Domingo
+    const lcqFinal = new CalendarEvent(lcqFinalDate, 'FNCS_LCQ_FINAL', 'FNCS LCQ Final', 2, {
+        qualifiesFrom: lcqOpen.id,
+        qualifyTop: 16
+    });
+    lcqFinal.fncsPhase = 'LCQ';
+    events.push(lcqFinal);
+
+    // Grand Finals - Week 11 (Sábado y Domingo, se marca en Sábado el evento principal de 2 días)
+    const gfWeekOffset = 10 * 7;
+    const gfDate = addDays(baseMonday, gfWeekOffset + 5); // Sábado
+    const grandFinals = new CalendarEvent(gfDate, 'FNCS_GRAND_FINALS', 'FNCS Grand Finals', 10);
+    grandFinals.fncsPhase = 'GRAND_FINALS';
+    events.push(grandFinals);
+
+    // Store bracket event IDs for participant resolution
+    upper1._semiIds = { upper2: upper2.id, lower2: lower2.id };
+    upper2._semiIds = { upper3: upper3.id, lower3: lower3.id };
+    lower1._semiIds = { upper2: upper2.id, lower2: lower2.id };
+    lower2._semiIds = { upper3: upper3.id, lower3: lower3.id };
+
+    // Store all FNCS event IDs for bracket resolution
+    const fncsIds = {
+        r1: fncsR1Events.map(e => e.id),
+        r2: fncsR2Events.map(e => e.id),
+        r3: fncsR3Events.map(e => e.id),
+        upper1: upper1.id, lower1: lower1.id,
+        upper2: upper2.id, lower2: lower2.id,
+        upper3: upper3.id, lower3: lower3.id,
+        lcqOpen: lcqOpen.id, lcqFinal: lcqFinal.id,
+        grandFinals: grandFinals.id
+    };
+    [upper1, lower1, upper2, lower2, upper3, lower3, lcqOpen, lcqFinal, grandFinals].forEach(e => {
+        e.fncsIds = fncsIds;
+    });
+
+    // --- DREAMHACK: Después de la FNCS, Week 12 (Viernes, Sábado, Domingo) ---
+    const dhWeekOffset = 11 * 7; // Week 12
+    
+    // Open (Viernes)
+    const dhOpenDate = addDays(baseMonday, dhWeekOffset + 4);
+    const dhOpen = new CalendarEvent(dhOpenDate, 'DREAMHACK_OPEN', 'DreamHack Open', 1.5);
+    events.push(dhOpen);
+
+    // Heats (Sábado)
+    const dhHeatsDate = addDays(baseMonday, dhWeekOffset + 5);
+    const dhHeat1 = new CalendarEvent(dhHeatsDate, 'DREAMHACK_HEAT1', 'DreamHack Heat 1', 2);
+    dhHeat1.qualifiesFrom = dhOpen.id;
+    dhHeat1.qualifyTop = 32;
+    dhHeat1.dhHeatNumber = 1;
+    events.push(dhHeat1);
+
+    const dhHeat2 = new CalendarEvent(dhHeatsDate, 'DREAMHACK_HEAT2', 'DreamHack Heat 2', 2);
+    dhHeat2.qualifiesFrom = dhOpen.id;
+    dhHeat2.qualifyTop = 32;
+    dhHeat2.dhHeatNumber = 2;
+    events.push(dhHeat2);
+
+    // Final (Domingo)
+    const dhFinalDate = addDays(baseMonday, dhWeekOffset + 6);
+    const dhFinal = new CalendarEvent(dhFinalDate, 'DREAMHACK_FINAL', 'DreamHack Final', 3);
+    dhFinal.dhHeat1Id = dhHeat1.id;
+    dhFinal.dhHeat2Id = dhHeat2.id;
+    events.push(dhFinal);
+
+    return sortEvents(events);
+}
+
+// --- FAST SIMULATION ---
+
+function fastSimMatch(players, scoring, playersPerMatch) {
+    // Split into lobbies
+    const shuffled = [...players].sort(() => Math.random() - 0.5);
+    const lobbies = [];
+    for (let i = 0; i < shuffled.length; i += playersPerMatch) {
+        lobbies.push(shuffled.slice(i, i + playersPerMatch));
+    }
+
+    // Results map: id → { points, kills }
+    const matchResults = new Map();
+
+    for (const lobby of lobbies) {
+        // Weighted performance system
+        const perf = lobby.map(p => {
+            let performance = p.microGame * 0.4 + p.macroGame * 0.35 + p.gameSens * 0.25;
+            // Base randomness (players with high macro are more consistent)
+            const consistencyFactor = 1 - (p.macroGame / 100) * 0.4; // 0.6 to 1.0
+            performance += (Math.random() * 25 - 12.5) * consistencyFactor;
+            // Hot streak: 20% chance, +15
+            if (Math.random() < 0.20) performance += 15;
+            // Cold streak: 15% chance, -10
+            else if (Math.random() < 0.15) performance -= 10;
+            return { ...p, score: performance };
+        });
+
+        // Sort by performance (higher = better placement = lower rank number)
+        perf.sort((a, b) => b.score - a.score);
+
+        // Assign placements and kills
+        perf.forEach((p, i) => {
+            const rank = i + 1;
+            const placementPts = scoring.placements[rank] || 0;
+            // Realistic kill distribution
+            const kills = Math.floor(
+                (p.microGame / 100) * 5 * (0.5 + Math.random()) +
+                (p.gameSens / 100) * 2 * Math.random()
+            );
+            const killPts = kills * scoring.kill;
+
+            const prev = matchResults.get(p.id) || { points: 0, kills: 0 };
+            matchResults.set(p.id, {
+                points: prev.points + placementPts + killPts,
+                kills: prev.kills + kills
+            });
+        });
+    }
+
+    return matchResults;
+}
+
+// --- CAREER CLASS ---
+
+class Career {
+    constructor(players) {
+        this.absoluteSeason = 1;
+        this.currentDate = getSeasonStartDate(1);
+        this.currentDay = 1; // day within the season (1-based)
+        this.players = players.map(p => new CareerPlayer(p));
+        this.calendar = generateSeasonCalendar(1);
+        this.eventHistory = [];
+        this.seasonHistory = [];
+        this.state = 'IDLE'; // IDLE | ADVANCING | EVENT_PENDING | EVENT_RUNNING | FAST_SIM
+        this._currentEventId = null;
+        this._onUIUpdate = null;
+        this._advanceInterval = null;
+
+        // Check if there's an event on the start day
+        this._checkNextTodayEvent();
+    }
+
+    get info() {
+        const s = getChapterAndSeason(this.absoluteSeason);
+        const totalDays = getSeasonDayCount(this.absoluteSeason);
+        return {
+            ...s,
+            label: `Capítulo ${s.chapter} — Temporada ${s.season}`,
+            yearLabel: `${s.year}`,
+            date: this.currentDate,
+            dateString: dateToLongString(this.currentDate),
+            day: this.currentDay,
+            totalDays
+        };
+    }
+
+    get nextEvent() {
+        return this.calendar.find(e =>
+            e.status === 'SCHEDULED' && dateBefore(this.currentDate, e.date)
+        ) || null;
+    }
+
+    get todayEvent() {
+        return this.calendar.find(e =>
+            e.status === 'SCHEDULED' && dateEquals(this.currentDate, e.date)
+        ) || null;
+    }
+
+    get currentEvent() {
+        return this.calendar.find(e => e.id === this._currentEventId) || null;
+    }
+
+    _checkNextTodayEvent() {
+        const next = this.todayEvent;
+        if (next) {
+            this.state = 'EVENT_PENDING';
+            this._currentEventId = next.id;
+            this._notify();
+            return true;
+        }
+        return false;
+    }
+
+    get prLeaderboard() {
+        return [...this.players].sort((a, b) => b.prPoints - a.prPoints || b.totalCareerKills - a.totalCareerKills);
+    }
+
+    // PR de un jugador a día de hoy: suma de los PR de todo su historial de eventos
+    // (de todas las temporadas), cada uno decaído según su antigüedad respecto a currentDate.
+    getPlayerPR(cp) {
+        return cp.eventResults.reduce((sum, r) => {
+            const age = monthsBetween(r.date, this.currentDate);
+            return sum + r.prEarned * prDecayFactor(age);
+        }, 0);
+    }
+
+    // Refresca cp.prPoints de todos los jugadores. Se llama en cada render de la UI de
+    // carrera para que el PR "vaya bajando solo" con el paso del tiempo, sin necesidad de
+    // recordar hacerlo en cada sitio que avanza currentDate.
+    recomputeAllPR() {
+        this.players.forEach(p => {
+            p.prPoints = Math.round(this.getPlayerPR(p) * 10) / 10;
+        });
+    }
+
+    // --- Resultados de un evento terminado (torneo en vivo o simulación rápida) ---
+    // Único punto de entrada usado por onEventComplete() y por fastSimulateEvent(): PR,
+    // historial, progresión de OVR y palmarés de campeón.
+    applyEventResults(event, results) {
+        const preset = TOURNAMENT_PRESETS[event.presetId];
+        const multiplier = event.prMultiplier || preset?.prMultiplier || 1;
+        const totalPlayers = results.length;
+
+        results.forEach(r => {
+            const cp = this.players.find(p => p.id === r.id);
+            if (!cp) return;
+
+            const prEarned = calculatePR(r.rank, totalPlayers, multiplier);
+
+            // Progresión de OVR (usa el historial ANTES de añadir este evento)
+            applyOvrProgression(cp, r.rank, totalPlayers);
+
+            cp.prPoints += prEarned; // valor "optimista" inmediato; recomputeAllPR() lo corrige con el decaimiento en el próximo render
+            cp.totalCareerKills += r.kills;
+            cp.totalCareerPoints += r.points;
+            cp.eventsPlayed++;
+            cp.lifetimeKills += r.kills;
+            cp.lifetimePoints += r.points;
+            cp.lifetimeEventsPlayed++;
+            if (event.presetId === 'FNCS_GRAND_FINALS' && r.rank === 1) cp.titles++;
+
+            cp.eventResults.push({
+                eventId: event.id,
+                eventName: event.name,
+                date: event.date,
+                dateString: dateToString(event.date),
+                season: this.absoluteSeason,
+                rank: r.rank,
+                totalPlayers,
+                points: r.points,
+                kills: r.kills,
+                prEarned
+            });
+        });
+
+        this.eventHistory.push({
+            eventId: event.id,
+            name: event.name,
+            date: event.date,
+            dateString: dateToString(event.date),
+            presetId: event.presetId,
+            results
+        });
+    }
+
+    // --- Day advance animation ---
+
+    startAdvancing() {
+        if (this.state === 'EVENT_PENDING' || this.state === 'EVENT_RUNNING' || this.state === 'FAST_SIM') return;
+
+        // Check if season is over
+        if (this.calendar.every(e => e.status === 'COMPLETED')) {
+            this.endSeason();
+            renderCareerUI(this);
+            return;
+        }
+
+        this.state = 'ADVANCING';
+        this._notify();
+        renderCareerUI(this);
+
+        this._advanceInterval = setInterval(() => {
+            this._advanceTick();
+        }, 1000);
+    }
+
+    stopAdvancing() {
+        if (this._advanceInterval) {
+            clearInterval(this._advanceInterval);
+            this._advanceInterval = null;
+        }
+        if (this.state === 'ADVANCING') {
+            this.state = 'IDLE';
+            this._notify();
+            renderCareerUI(this);
+        }
+    }
+
+    _advanceTick() {
+        const seasonEnd = getSeasonEndDate(this.absoluteSeason);
+
+        // Advance one day
+        this.currentDate = addDays(this.currentDate, 1);
+        this.currentDay++;
+
+        // Always animate the slide first
+        this._updateDateDisplay();
+
+        // Check if we passed the season end
+        if (dateBefore(seasonEnd, this.currentDate)) {
+            if (this._advanceInterval) {
+                clearInterval(this._advanceInterval);
+                this._advanceInterval = null;
+            }
+            setTimeout(() => {
+                this.state = 'IDLE';
+                this.endSeason();
+                renderCareerUI(this);
+            }, 450);
+            return;
+        }
+
+        // Check if an event falls on this day
+        const todayEv = this.todayEvent;
+        if (todayEv) {
+            if (this._advanceInterval) {
+                clearInterval(this._advanceInterval);
+                this._advanceInterval = null;
+            }
+            setTimeout(() => {
+                this.state = 'EVENT_PENDING';
+                this._currentEventId = todayEv.id;
+                this._notify();
+                renderCareerUI(this);
+            }, 450);
+            return;
+        }
+    }
+
+    _updateDateDisplay() {
+        const track = document.querySelector('.cal-strip-track');
+        if (!track) return;
+
+        // Build the new day that's entering from the right (offset +2 from new current)
+        const newFarDate = addDays(this.currentDate, 2);
+        const evts = this.calendar.filter(e => dateEquals(e.date, newFarDate));
+        const dow = DAY_SHORT[dayOfWeek(newFarDate)];
+        const evtDots = evts.map(e => {
+            const preset = TOURNAMENT_PRESETS[e.presetId];
+            const color = preset?.color || '#8b5cf6';
+            const done = e.status === 'COMPLETED';
+            return `<span class="cal-strip-dot${done ? ' cal-strip-dot-done' : ''}" style="background:${color}" title="${e.name}"></span>`;
+        }).join('');
+
+        const newDayHtml = `<div class="cal-strip-day" data-offset="3">
+            <div class="cal-strip-dow">${dow}</div>
+            <div class="cal-strip-num">${newFarDate.day}</div>
+            <div class="cal-strip-month">${MONTH_SHORT[newFarDate.month - 1]}</div>
+            <div class="cal-strip-dots">${evtDots}</div>
+        </div>`;
+        track.insertAdjacentHTML('beforeend', newDayHtml);
+
+        // Slide left
+        track.classList.add('cal-strip-slide');
+
+        setTimeout(() => {
+            track.classList.remove('cal-strip-slide');
+            // Remove the first day (slid out)
+            const first = track.querySelector('.cal-strip-day');
+            if (first) first.remove();
+            // Update offsets and today class
+            track.querySelectorAll('.cal-strip-day').forEach((el, i) => {
+                const off = i - 2;
+                el.setAttribute('data-offset', off);
+                el.classList.toggle('cal-strip-today', off === 0);
+            });
+        }, 400);
+    }
+
+    // --- Legacy advance (jump to next event) ---
+
+    advanceToNextEvent() {
+        const next = this.nextEvent || this.todayEvent;
+        if (!next) {
+            this.endSeason();
+            return null;
+        }
+        const seasonStart = getSeasonStartDate(this.absoluteSeason);
+        this.currentDate = { ...next.date };
+        this.currentDay = dateToDayOfSeason(this.currentDate, seasonStart);
+        this.state = 'EVENT_PENDING';
+        this._currentEventId = next.id;
+        this._notify();
+        return next;
+    }
+
+    // --- Event participants ---
+
+    getEventParticipants(event) {
+        // DreamHack heats: distribute equitably from Open results
+        if (event.dhHeatNumber && event.qualifiesFrom) {
+            const parent = this.calendar.find(e => e.id === event.qualifiesFrom);
+            if (parent?.results) {
+                const top = parent.results.slice(0, event.qualifyTop);
+                const heatPlayers = top.filter((_, i) => (i % 2) === (event.dhHeatNumber === 1 ? 0 : 1));
+                const ids = heatPlayers.map(r => r.id);
+                return this.players.filter(p => ids.includes(p.id));
+            }
+        }
+
+        // DreamHack final: top 8 from each heat
+        if (event.dhHeat1Id && event.dhHeat2Id) {
+            const h1 = this.calendar.find(e => e.id === event.dhHeat1Id);
+            const h2 = this.calendar.find(e => e.id === event.dhHeat2Id);
+            const ids = [];
+            if (h1?.results) ids.push(...h1.results.slice(0, 8).map(r => r.id));
+            if (h2?.results) ids.push(...h2.results.slice(0, 8).map(r => r.id));
+            return this.players.filter(p => ids.includes(p.id));
+        }
+
+        // FNCS bracket resolution
+        if (event.fncsPhase === 'SEMI' || event.fncsPhase === 'LCQ' || event.fncsPhase === 'GRAND_FINALS') {
+            return this._getFncsParticipants(event);
+        }
+
+        // Standard qualification
+        if (event.qualifiesFrom) {
+            const parentEvent = this.calendar.find(e => e.id === event.qualifiesFrom);
+            if (parentEvent?.results) {
+                const qualifiedIds = parentEvent.results
+                    .slice(0, event.qualifyTop)
+                    .map(r => r.id);
+                return this.players.filter(p => qualifiedIds.includes(p.id));
+            }
+        }
+        return [...this.players];
+    }
+
+    _getFncsParticipants(event) {
+        const ids = event.fncsIds;
+        if (!ids) return [...this.players];
+        const getResults = (evtId) => this.calendar.find(e => e.id === evtId)?.results || [];
+        const grandsQualified = this._fncsGrandsQualified || [];
+
+        if (event.fncsBracket === 'UPPER1') {
+            // Top players from R3 cumulative: fill 16 for upper bracket
+            const cumulativeIds = this._getFncsCumulativeUpper(ids);
+            return this.players.filter(p => cumulativeIds.includes(p.id)).slice(0, 16);
+        }
+        if (event.fncsBracket === 'LOWER1') {
+            const grandsIds = this._getPreBracketGrandsIds(ids);
+            const upperIds = new Set(this._getFncsCumulativeUpper(ids));
+            const cumulative = this._getFncsCumulativeRanking(ids);
+            const lowerIds = cumulative.filter(id => !grandsIds.has(id) && !upperIds.has(id)).slice(0, 32);
+            return this.players.filter(p => lowerIds.includes(p.id));
+        }
+        if (event.fncsBracket === 'UPPER2') {
+            const u1 = getResults(ids.upper1);
+            const l1 = getResults(ids.lower1);
+            const fromU1 = u1.slice(1, 13).map(r => r.id); // #2-13
+            const fromL1 = l1.slice(0, 4).map(r => r.id); // #1-4
+            const combined = [...fromU1, ...fromL1].slice(0, 16);
+            return this.players.filter(p => combined.includes(p.id));
+        }
+        if (event.fncsBracket === 'LOWER2') {
+            const u1 = getResults(ids.upper1);
+            const l1 = getResults(ids.lower1);
+            const fromU1 = u1.slice(13, 16).map(r => r.id); // #14-16
+            const fromL1 = l1.slice(4, 32).map(r => r.id); // #5-32
+            const combined = [...fromU1, ...fromL1];
+            return this.players.filter(p => combined.includes(p.id));
+        }
+        if (event.fncsBracket === 'UPPER3') {
+            const u2 = getResults(ids.upper2);
+            const l2 = getResults(ids.lower2);
+            const fromU2 = u2.slice(1, 13).map(r => r.id); // #2-13
+            const fromL2 = l2.slice(0, 4).map(r => r.id); // #1-4
+            const combined = [...fromU2, ...fromL2].slice(0, 16);
+            return this.players.filter(p => combined.includes(p.id));
+        }
+        if (event.fncsBracket === 'LOWER3') {
+            // OJO: los #14-16 de Upper 1 NO entran aquí — ya se resolvieron el Día 2 (caen a
+            // Lower 2, ver más arriba), así que traerlos de vuelta con su resultado de Upper 1
+            // (del Día 1) sería duplicar gente y ademas ignorar lo que hicieron en Lower 2.
+            const u2 = getResults(ids.upper2);
+            const u3 = getResults(ids.upper3);
+            const l2 = getResults(ids.lower2);
+            const fromU2 = u2.slice(13, 16).map(r => r.id); // #14-16 de Upper 2 (bajan directos, se saltan Lower 2)
+            const fromL2 = l2.slice(4, 9).map(r => r.id); // #5-9 de Lower 2
+            const fromU3 = u3.slice(5, 13).map(r => r.id); // #6-13 de Upper 3 (no clasifican directos, pero tampoco quedan eliminados)
+            const combined = [...fromU2, ...fromL2, ...fromU3];
+            return this.players.filter(p => combined.includes(p.id));
+        }
+        if (event.presetId === 'FNCS_LCQ_OPEN') {
+            // El LCQ es la "última oportunidad" para quien AÚN no tiene plaza en Grand
+            // Finals — quien ya la aseguró (ganadores semanales de R3, top 2 del acumulado,
+            // ganadores de Upper 1/2, top 5 de Upper 3 y top 2 de Lower 3) no compite aquí.
+            const grandsIds = new Set(this._collectGrandsQualified(ids));
+            return this.players.filter(p => !grandsIds.has(p.id));
+        }
+        if (event.presetId === 'FNCS_LCQ_FINAL') {
+            // Antes esto no se aplicaba nunca: getEventParticipants() enruta las fases LCQ a
+            // _getFncsParticipants(), que no tenía caso para LCQ Final, así que qualifiesFrom/
+            // qualifyTop (definidos en el calendario) se ignoraban y pasaba TODO el roster del
+            // Open a la Final en vez de solo el Top 16.
+            const grandsIds = new Set(this._collectGrandsQualified(ids));
+            const openResults = getResults(ids.lcqOpen).filter(r => !grandsIds.has(r.id));
+            const topIds = openResults.slice(0, event.qualifyTop || 16).map(r => r.id);
+            return this.players.filter(p => topIds.includes(p.id));
+        }
+        if (event.fncsPhase === 'GRAND_FINALS') {
+            // Collect all grands qualifiers from brackets
+            const qualified = this._collectGrandsQualified(ids);
+            // Add LCQ top 2
+            const lcqResults = getResults(ids.lcqFinal);
+            if (lcqResults.length >= 2) {
+                qualified.push(lcqResults[0].id, lcqResults[1].id);
+            }
+            const unique = [...new Set(qualified)].slice(0, 16);
+            return this.players.filter(p => unique.includes(p.id));
+        }
+
+        return [...this.players];
+    }
+
+    _collectGrandsQualified(ids) {
+        const getResults = (evtId) => this.calendar.find(e => e.id === evtId)?.results || [];
+        const qualified = [];
+        const alreadyIn = new Set();
+
+        // Phase 1: R3 winners (top 1 each week) → Grands
+        for (const r3Id of ids.r3) {
+            const r = getResults(r3Id);
+            if (r.length > 0 && !alreadyIn.has(r[0].id)) {
+                qualified.push(r[0].id);
+                alreadyIn.add(r[0].id);
+            }
+        }
+
+        // Phase 2: Cumulative top 2 (excluding weekly winners) → Grands
+        const cumulative = this._getFncsCumulativeRanking(ids);
+        for (const id of cumulative) {
+            if (!alreadyIn.has(id) && qualified.length < 5) {
+                qualified.push(id);
+                alreadyIn.add(id);
+            }
+        }
+
+        // Phase 3: Bracket winners (from semi-finals)
+        const u1 = getResults(ids.upper1);
+        if (u1.length > 0 && !alreadyIn.has(u1[0].id)) { qualified.push(u1[0].id); alreadyIn.add(u1[0].id); }
+
+        const u2 = getResults(ids.upper2);
+        if (u2.length > 0 && !alreadyIn.has(u2[0].id)) { qualified.push(u2[0].id); alreadyIn.add(u2[0].id); }
+
+        const u3 = getResults(ids.upper3);
+        for (const r of u3.slice(0, 5)) {
+            if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); }
+        }
+
+        const l3 = getResults(ids.lower3);
+        for (const r of l3.slice(0, 2)) {
+            if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); }
+        }
+
+        return qualified;
+    }
+
+    // Returns IDs for Grands from qualifiers only (pre-brackets)
+    _getPreBracketGrandsIds(ids) {
+        const getResults = (evtId) => this.calendar.find(e => e.id === evtId)?.results || [];
+        const grandsIds = new Set();
+
+        // Weekly R3 winners
+        for (const r3Id of ids.r3) {
+            const r = getResults(r3Id);
+            if (r.length > 0) grandsIds.add(r[0].id);
+        }
+
+        // Cumulative top 2 (excluding weekly winners)
+        const cumulative = this._getFncsCumulativeRanking(ids);
+        let added = 0;
+        for (const id of cumulative) {
+            if (!grandsIds.has(id) && added < 2) {
+                grandsIds.add(id);
+                added++;
+            }
+        }
+
+        return grandsIds;
+    }
+
+    // Upper 1 = Top 16 de la tabla acumulativa (excluyendo a quien ya está en Grands).
+    _getFncsCumulativeUpper(ids) {
+        const grandsIds = this._getPreBracketGrandsIds(ids);
+        const cumulative = this._getFncsCumulativeRanking(ids);
+        return cumulative.filter(id => !grandsIds.has(id)).slice(0, 16);
+    }
+
+    // Tabla acumulativa "de verdad": para cada una de las 3 semanas de clasificatorios,
+    // cada jugador se queda con los Series Points de la fase MÁS ALTA a la que llegó esa
+    // semana (R1/R2/R3, ver SERIES_POINTS en tournament-presets.js — el mismo sistema que ya
+    // usa la pestaña "Tabla Acumulativa" del leaderboard extendido). Antes esto solo sumaba
+    // puntos de R3 (top 16 de 3 semanas = 48 huecos como mucho, y con jugadores repitiendo en
+    // R3 varias semanas el pool real solía quedarse muy por debajo), dejando a Lower 1 con muy
+    // pocos jugadores en vez de los 32 que le corresponden. Al usar TODO el campo de R1
+    // (roster completo) el pool ya no se queda corto.
+    _getFncsCumulativeRanking(ids) {
+        const getResults = (evtId) => this.calendar.find(e => e.id === evtId)?.results || [];
+        const pointsMap = {};
+
+        const weekCount = ids.r3.length;
+        for (let w = 0; w < weekCount; w++) {
+            const weekBest = {};
+            const phases = [
+                { phase: 'R1', results: ids.r1 ? getResults(ids.r1[w]) : [] },
+                { phase: 'R2', results: ids.r2 ? getResults(ids.r2[w]) : [] },
+                { phase: 'R3', results: getResults(ids.r3[w]) }
+            ];
+            for (const { phase, results } of phases) {
+                for (const r of results) {
+                    const pts = calculateSeriesPoints(phase, r.rank);
+                    if (weekBest[r.id] === undefined || pts > weekBest[r.id]) weekBest[r.id] = pts;
+                }
+            }
+            for (const [id, pts] of Object.entries(weekBest)) {
+                pointsMap[id] = (pointsMap[id] || 0) + pts;
+            }
+        }
+
+        // Weekly R3 winners go to Grands, exclude from this ranking
+        const weeklyWinners = new Set();
+        for (const r3Id of ids.r3) {
+            const results = getResults(r3Id);
+            if (results.length > 0) weeklyWinners.add(results[0].id);
+        }
+
+        return Object.entries(pointsMap)
+            .filter(([id]) => !weeklyWinners.has(parseInt(id)))
+            .sort((a, b) => b[1] - a[1])
+            .map(([id]) => parseInt(id));
+    }
+
+    // Old name kept as alias for compatibility
+    _getFncsCumulativeAll(ids) {
+        return this._getFncsCumulativeRanking(ids);
+    }
+
+    // --- Corte (clasificación) de un evento ---
+    //
+    // Las rondas simples (Cash Cup Open→Final, FNCS R1→R2→R3, LCQ Open→LCQ Final)
+    // enlazan con la siguiente ronda mediante "qualifiesFrom", así que su nombre
+    // (incluido el número de semana/edición) se resuelve solo.
+    //
+    // Las rondas de bracket (semifinales FNCS, LCQ Final, Heats de DreamHack) no usan
+    // ese enlace porque su clasificación se calcula con reglas propias
+    // (ver _getFncsParticipants/_collectGrandsQualified), así que aquí se les da
+    // una etiqueta explícita para que el corte no muestre el genérico "siguiente ronda".
+    getEventCutoffInfo(event, config) {
+        if (!config?.cutoff?.enabled) return { top: 0, label: '' };
+        // Las overrides tienen prioridad: cubren tanto los casos sin enlace (brackets, LCQ
+        // Final) como los casos donde el enlace "qualifiesFrom" existe pero es ambiguo
+        // (el Open de DreamHack enlaza con AMBOS Heats; find() solo devolvería el primero).
+        const override = CUTOFF_LABEL_OVERRIDES[event.presetId];
+        if (override) {
+            // Flechitas de dirección SOLO en los brackets de semifinales (Upper/Lower 1-3):
+            // ↑ = sigue vivo/sube de bracket, ↓ = desciende de bracket o queda eliminado.
+            const isBracket = !!event.fncsBracket;
+            const extraTiers = FNCS_CUTOFF_TIERS[event.presetId];
+            const tiers = extraTiers ? { ...extraTiers } : {};
+            if (isBracket) {
+                if (tiers.ascend2Label) tiers.ascend2Label = `↑ ${tiers.ascend2Label}`;
+                if (tiers.descendLabel) tiers.descendLabel = `↓ ${tiers.descendLabel}`;
+            }
+            return { top: config.cutoff.top || 0, label: isBracket ? `↑ ${override}` : override, ...tiers };
+        }
+        const childEvent = this.calendar.find(e => e.qualifiesFrom === event.id);
+        return {
+            top: childEvent?.qualifyTop || config.cutoff.top || 0,
+            label: childEvent ? childEvent.name : ''
+        };
+    }
+
+    // --- Start full event (launches game-ui) ---
+
+    startEvent() {
+        const event = this.currentEvent;
+        if (!event) return null;
+
+        this.state = 'EVENT_RUNNING';
+        const participants = this.getEventParticipants(event);
+
+        const playerDataList = participants.map(p => ({
+            id: p.id,
+            nombre: p.nombre,
+            microGame: p.microGame,
+            macroGame: p.macroGame,
+            gameSens: p.gameSens,
+            stats: p.stats ? { ...p.stats } : null,
+            spot: p.spot
+        }));
+
+        const config = getPresetConfig(event.presetId);
+        if (!config) return null;
+
+        const menuUI = document.getElementById('menu-ui');
+        const careerUI = document.getElementById('career-ui');
+        if (menuUI) menuUI.style.display = 'none';
+        if (careerUI) careerUI.style.display = 'none';
+
+        if (typeof window.launchTournament === 'function') {
+            const launchConfig = { ...config };
+            if (playerDataList.length <= config.playersPerMatch) {
+                launchConfig.maxTime = 0;
+            }
+            const cutoffInfo = this.getEventCutoffInfo(event, config);
+            if (cutoffInfo.label) {
+                launchConfig.cutoff = { ...launchConfig.cutoff, ascend1Label: cutoffInfo.label };
+                // Tramos extra (ver FNCS_CUTOFF_TIERS): en Upper 1/2 hay una segunda barra real
+                // (quién se mantiene arriba vs. quién desciende) que antes no se mostraba.
+                if (cutoffInfo.ascend2Top) {
+                    launchConfig.cutoff.ascend2Enabled = true;
+                    launchConfig.cutoff.ascend2Top = cutoffInfo.ascend2Top;
+                    launchConfig.cutoff.ascend2Label = cutoffInfo.ascend2Label || 'Ascenso 2';
+                }
+                if (cutoffInfo.descendFrom) {
+                    launchConfig.cutoff.descendEnabled = true;
+                    launchConfig.cutoff.descendFrom = cutoffInfo.descendFrom;
+                    launchConfig.cutoff.descendLabel = cutoffInfo.descendLabel || 'Descenso';
+                }
+            }
+            // Marca el torneo como perteneciente a este evento de Carrera: así main.js sabe
+            // que al terminar (o al pulsar "Volver") debe resolverlo aquí, no en el menú.
+            launchConfig.careerEvent = { id: event.id };
+            window.launchTournament(playerDataList, launchConfig);
+        }
+
+        return event;
+    }
+
+    // --- Fast simulation ---
+
+    fastSimulateEvent(event) {
+        if (!event) return;
+
+        this.state = 'FAST_SIM';
+        this._notify();
+
+        const participants = this.getEventParticipants(event);
+        const preset = TOURNAMENT_PRESETS[event.presetId];
+        const config = getPresetConfig(event.presetId);
+        if (!config || !preset) return;
+
+        const playerDataList = participants.map(p => ({
+            id: p.id, nombre: p.nombre,
+            microGame: p.microGame, macroGame: p.macroGame,
+            gameSens: p.gameSens, spot: p.spot,
+            stats: p.stats ? { ...p.stats } : null
+        }));
+
+        const scoring = config.scoring;
+        const playersPerMatch = config.playersPerMatch;
+        const maxGames = config.maxGames;
+        const singleLobby = playerDataList.length <= playersPerMatch;
+        const SIM_DURATION = singleLobby ? Infinity : 30000;
+        const MATCH_DURATION = 5000;
+        const TICK = 100;
+
+        // Player tournament state
+        const pState = new Map();
+        playerDataList.forEach(p => {
+            pState.set(p.id, { ...p, gamesPlayed: 0, totalPoints: 0, totalKills: 0, inMatch: false });
+        });
+
+        // Queue (shuffled)
+        const queue = playerDataList.map(p => p.id).sort(() => Math.random() - 0.5);
+        const activeMatches = [];
+        let matchCounter = 0;
+        let totalMatchesCreated = 0;
+        const simStart = Date.now();
+        let noMoreMatches = false;
+
+        // Cutoff info for the leaderboard divider (puede traer hasta 3 tramos: ver FNCS_CUTOFF_TIERS)
+        const cutoffInfo = this.getEventCutoffInfo(event, config);
+        const cutoffTop = cutoffInfo.top, cutoffLabel = cutoffInfo.label;
+
+        _showFastSimOverlayLive(event.name);
+
+        console.log(`%c══════════════════════════════════════════`, 'color:#8b5cf6;font-weight:bold');
+        console.log(`%c  ⚡ SIMULACION RAPIDA — ${event.name}`, 'color:#8b5cf6;font-weight:bold;font-size:14px');
+        console.log(`%c  Max ${maxGames} partidas/jugador · ${playerDataList.length} jugadores · ${playersPerMatch} jug/lobby · 30s`, 'color:#a78bfa');
+        console.log(`%c══════════════════════════════════════════`, 'color:#8b5cf6;font-weight:bold');
+
+        // --- Fast Match logic ---
+        function createMatch() {
+            const count = Math.min(queue.length, playersPerMatch);
+            const matchPlayers = [];
+            for (let i = 0; i < count; i++) {
+                const id = queue.shift();
+                const ps = pState.get(id);
+                ps.gamesPlayed++;
+                ps.inMatch = true;
+                matchPlayers.push(ps);
+            }
+            matchCounter++;
+            totalMatchesCreated++;
+            const m = {
+                id: matchCounter,
+                alive: matchPlayers.map(p => ({ ...p, matchKills: 0 })),
+                eliminated: [],
+                kills: new Map(),
+                startTime: Date.now(),
+                finished: false,
+                winnerLogged: false
+            };
+            matchPlayers.forEach(p => m.kills.set(p.id, 0));
+            activeMatches.push(m);
+
+            const elapsed = ((Date.now() - simStart) / 1000).toFixed(1);
+            console.log(`%c[${elapsed}s] Partida #${m.id} — ${count} jugadores en lobby`, 'color:#60a5fa;font-weight:bold');
+        }
+
+        function tickMatch(m) {
+            if (m.finished) return;
+            const elapsed = Date.now() - m.startTime;
+            const progress = Math.min(elapsed / MATCH_DURATION, 1);
+
+            if (m.alive.length <= 1 || progress >= 1) {
+                finishMatch(m);
+                return;
+            }
+
+            // Kill probability curve: most deaths at seconds 3-5
+            let killChance;
+            if (progress < 0.2) killChance = 0.10;
+            else if (progress < 0.4) killChance = 0.12;
+            else if (progress < 0.6) killChance = 0.22;
+            else if (progress < 0.8) killChance = 0.40;
+            else killChance = 0.55;
+
+            // Force kills near end
+            if (progress > 0.85 && m.alive.length > 4) killChance = 0.65;
+            if (progress > 0.92 && m.alive.length > 2) killChance = 0.85;
+
+            if (Math.random() < killChance && m.alive.length > 1) {
+                doKill(m);
+            }
+        }
+
+        function doKill(m) {
+            const progress = Math.min((Date.now() - m.startTime) / MATCH_DURATION, 1);
+
+            // MacroGame dodge: smart players avoid fights early/mid
+            const vulnerable = m.alive.filter(p => {
+                if (progress > 0.7) return true;
+                const dodgeChance = (p.macroGame / 100) * 0.4 * (1 - progress);
+                return Math.random() > dodgeChance;
+            });
+            if (vulnerable.length < 2) return;
+
+            // Killer selection: skill is a small edge, randomness dominates
+            // A 100-skill player vs 50-skill: ~30 vs ~15 base, but random adds 0-80
+            const killerWeights = vulnerable.map(p => {
+                const base = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.05;
+                return base + Math.random() * 80;
+            });
+            const killerIdx = killerWeights.indexOf(Math.max(...killerWeights));
+            const killer = vulnerable[killerIdx];
+
+            // Victim selection: low skill = slightly more likely, but very noisy
+            const candidates = vulnerable.filter((_, i) => i !== killerIdx);
+            const victimWeights = candidates.map(p => {
+                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15;
+                return Math.max(10, 60 - skill + Math.random() * 80);
+            });
+            const totalW = victimWeights.reduce((a, b) => a + b, 0);
+            let r = Math.random() * totalW;
+            let victimIdx = 0;
+            for (let i = 0; i < victimWeights.length; i++) {
+                r -= victimWeights[i];
+                if (r <= 0) { victimIdx = i; break; }
+            }
+            const victim = candidates[victimIdx];
+
+            // Record kill
+            killer.matchKills++;
+            m.kills.set(killer.id, (m.kills.get(killer.id) || 0) + 1);
+
+            // Eliminate victim
+            const placement = m.alive.length;
+            m.alive = m.alive.filter(p => p.id !== victim.id);
+            m.eliminated.push({ ...victim, placement });
+
+            // Award placement points
+            const placementPts = scoring.placements[placement] || 0;
+            const ps = pState.get(victim.id);
+            ps.totalPoints += placementPts;
+            ps.inMatch = false;
+
+            // Return to queue if under max games
+            if (ps.gamesPlayed < maxGames) {
+                queue.push(victim.id);
+            }
+
+            const elapsed = ((Date.now() - simStart) / 1000).toFixed(1);
+            console.log(`%c[${elapsed}s] #${m.id}  ${killer.nombre} eliminó a ${victim.nombre} (${m.alive.length} vivos)`, 'color:#94a3b8');
+        }
+
+        function finishMatch(m) {
+            if (m.finished) return;
+            m.finished = true;
+
+            // Force-eliminate remaining alive except winner
+            while (m.alive.length > 1) {
+                doKill(m);
+            }
+
+            const winner = m.alive[0];
+            if (winner) {
+                // Winner gets 1st placement
+                const placementPts = scoring.placements[1] || 0;
+                const killPts = winner.matchKills * scoring.kill;
+                const ps = pState.get(winner.id);
+                ps.totalPoints += placementPts + killPts;
+                ps.totalKills += winner.matchKills;
+                ps.inMatch = false;
+                if (ps.gamesPlayed < maxGames) queue.push(winner.id);
+            }
+
+            // Award kill points to all eliminated players
+            m.eliminated.forEach(e => {
+                const ps = pState.get(e.id);
+                const kills = m.kills.get(e.id) || 0;
+                ps.totalKills += kills;
+                ps.totalPoints += kills * scoring.kill;
+            });
+
+            const elapsed = ((Date.now() - simStart) / 1000).toFixed(1);
+            if (winner) {
+                console.log(`%c[${elapsed}s] #${m.id}  🏆 Victoria: ${winner.nombre} — ${winner.matchKills} kills`, 'color:#10b981;font-weight:bold');
+            }
+        }
+
+        // --- Main tick loop ---
+        const career = this;
+        const tickLoop = setInterval(() => {
+            const now = Date.now();
+            const simElapsed = now - simStart;
+
+            if (simElapsed >= SIM_DURATION) noMoreMatches = true;
+
+            // Single lobby: stop when all players hit maxGames
+            if (singleLobby && !noMoreMatches) {
+                const allMaxed = [...pState.values()].every(p => p.gamesPlayed >= maxGames);
+                if (allMaxed) noMoreMatches = true;
+            }
+
+            // Create matches when enough players in queue
+            if (!noMoreMatches) {
+                while (queue.length >= playersPerMatch) {
+                    createMatch();
+                }
+            }
+
+            // Tick all active matches
+            activeMatches.forEach(m => tickMatch(m));
+
+            // Update overlay every 3 ticks (~300ms)
+            if (Math.floor(simElapsed / TICK) % 3 === 0) {
+                const standings = [...pState.values()]
+                    .sort((a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills);
+                const activeCount = activeMatches.filter(m => !m.finished).length;
+                const pctVal = singleLobby
+                    ? Math.round((Math.max(...[...pState.values()].map(p => p.gamesPlayed)) / maxGames) * 100)
+                    : Math.min(100, Math.round((simElapsed / SIM_DURATION) * 100));
+                _updateFastSimOverlayLive(simElapsed, singleLobby ? 0 : SIM_DURATION, activeCount, queue.length, totalMatchesCreated, standings, pctVal, false, cutoffInfo);
+            }
+
+            // Check completion: time/games up + all active matches finished
+            const allDone = activeMatches.every(m => m.finished);
+            if (noMoreMatches && allDone) {
+                clearInterval(tickLoop);
+                finishTournament();
+            }
+        }, TICK);
+
+        const finishTournament = () => {
+            const results = [...pState.values()]
+                .sort((a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills)
+                .map((r, i) => ({ id: r.id, nombre: r.nombre, points: r.totalPoints, kills: r.totalKills, rank: i + 1, gamesPlayed: r.gamesPlayed }));
+
+            event.results = results;
+            event.status = 'COMPLETED';
+
+            career.applyEventResults(event, results);
+
+            console.log(`%c\n══════════════════════════════════════════`, 'color:#10b981;font-weight:bold');
+            console.log(`%c  🏁 RESULTADOS FINALES — ${event.name}`, 'color:#10b981;font-weight:bold;font-size:13px');
+            console.log(`%c  ${totalMatchesCreated} partidas creadas`, 'color:#10b981');
+            console.log(`%c══════════════════════════════════════════`, 'color:#10b981;font-weight:bold');
+            results.slice(0, 10).forEach(r => {
+                const medal = r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`;
+                console.log(`%c  ${medal} ${r.nombre} — ${r.points} pts · ${r.kills} kills · ${r.gamesPlayed} partidas`, r.rank <= 3 ? 'color:#fbbf24;font-weight:bold' : 'color:#94a3b8');
+            });
+            if (results.length > 10) console.log(`%c  ... y ${results.length - 10} jugadores mas`, 'color:#64748b');
+
+            career._currentEventId = null;
+            if (!career._checkNextTodayEvent()) {
+                career.state = 'IDLE';
+            }
+
+            const finalStandings = results.map(r => ({ id: r.id, nombre: r.nombre, points: r.points, kills: r.kills }));
+            _updateFastSimOverlayLive(SIM_DURATION, SIM_DURATION, 0, 0, totalMatchesCreated, finalStandings, 100, true, cutoffInfo);
+            _showFastSimCloseButton(() => {
+                _hideFastSimOverlay();
+                renderCareerUI(career);
+            });
+        };
+    }
+
+    // --- Event completion (from full sim) ---
+
+    onEventComplete(sim, event) {
+        // Mismos criterios de desempate que la clasificación en vivo (ver main.js
+        // comparePlayersByRank): puntos, victorias, media de kills, media de posición, media
+        // de puntos, kills, menos partidas, menor OVR y por último aleatorio (estable).
+        const comparator = typeof window.comparePlayersByRank === 'function'
+            ? window.comparePlayersByRank
+            : (a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0);
+        const sorted = [...sim.allPlayers].sort(comparator);
+
+        const results = sorted.map((p, i) => ({
+            id: p.id,
+            nombre: p.nombre,
+            rank: i + 1,
+            points: p.totalPoints || 0,
+            kills: p.totalKills || 0
+        }));
+
+        event.results = results;
+        event.status = 'COMPLETED';
+
+        this.applyEventResults(event, results);
+
+        this._currentEventId = null;
+        if (!this._checkNextTodayEvent()) {
+            this.state = 'IDLE';
+        }
+
+        setTimeout(() => {
+            this.showCareerScreen();
+        }, 500);
+    }
+
+    // --- Season end ---
+
+    endSeason() {
+        this.recomputeAllPR();
+
+        // Campeón de la temporada: el ganador de la Grand Finals si se completó.
+        const gfEvent = this.calendar.find(e => e.presetId === 'FNCS_GRAND_FINALS' && e.status === 'COMPLETED');
+        const champion = gfEvent?.results?.[0]
+            ? { id: gfEvent.results[0].id, nombre: gfEvent.results[0].nombre }
+            : null;
+
+        this.seasonHistory.push({
+            absoluteSeason: this.absoluteSeason,
+            info: { ...this.info },
+            champion,
+            finalStandings: this.prLeaderboard.map((p, i) => ({
+                rank: i + 1, id: p.id, nombre: p.nombre, prPoints: p.prPoints,
+                kills: p.totalCareerKills, points: p.totalCareerPoints, eventsPlayed: p.eventsPlayed
+            })),
+            // Se archivan los torneos jugados con sus clasificaciones completas (no solo el
+            // conteo): cada uno queda etiquetado con esta temporada, y la temporada nueva
+            // arranca con un calendario fresco sin que esto la afecte para nada.
+            events: this.eventHistory
+        });
+
+        this.absoluteSeason++;
+        this.currentDate = getSeasonStartDate(this.absoluteSeason);
+        this.currentDay = 1;
+        this.players.forEach(p => {
+            // Solo se resetean las stats "de temporada". El PR (con su decaimiento) y las
+            // stats "de por vida" viven en eventResults/lifetime* y NUNCA se vacían, así se
+            // conservan íntegras al pasar de temporada.
+            p.eventsPlayed = 0;
+            p.totalCareerKills = 0;
+            p.totalCareerPoints = 0;
+        });
+        this.calendar = generateSeasonCalendar(this.absoluteSeason);
+        this.eventHistory = [];
+        this.state = 'IDLE';
+        this._currentEventId = null;
+        this._notify();
+    }
+
+    // --- Show career screen ---
+
+    showCareerScreen() {
+        // Clear any running advance interval
+        if (this._advanceInterval) {
+            clearInterval(this._advanceInterval);
+            this._advanceInterval = null;
+        }
+
+        document.getElementById('menu-ui').style.display = 'none';
+        const mainHeader = document.querySelector('.main-header');
+        if (mainHeader) mainHeader.style.display = 'none';
+        document.getElementById('setup-ui').style.display = 'none';
+        document.getElementById('game-ui').style.display = 'none';
+        document.getElementById('career-ui').style.display = 'flex';
+        renderCareerUI(this);
+    }
+
+    _notify() {
+        if (typeof this._onUIUpdate === 'function') this._onUIUpdate();
+    }
+
+    // --- Serialization ---
+
+    serialize() {
+        return {
+            absoluteSeason: this.absoluteSeason,
+            currentDate: this.currentDate,
+            currentDay: this.currentDay,
+            state: this.state,
+            players: this.players,
+            calendar: this.calendar,
+            eventHistory: this.eventHistory,
+            seasonHistory: this.seasonHistory
+        };
+    }
+
+    static deserialize(data) {
+        const c = new Career([]);
+        c.absoluteSeason = data.absoluteSeason;
+        c.currentDate = data.currentDate || getSeasonStartDate(data.absoluteSeason);
+        c.currentDay = data.currentDay || 1;
+        c.players = data.players.map(p => Object.assign(new CareerPlayer(p), p));
+        c.calendar = data.calendar.map(e => {
+            const evt = new CalendarEvent(e.date || { year: 2026, month: 1, day: e.day || 1 }, e.presetId, e.name, e.prMultiplier);
+            return Object.assign(evt, e);
+        });
+        c.eventHistory = data.eventHistory || [];
+        c.seasonHistory = data.seasonHistory || [];
+        // El estado y el evento actual se recalculan siempre a partir del calendario:
+        // los checkpoints solo se guardan en puntos seguros (nunca a mitad de un evento en vivo),
+        // así que esto reconstruye correctamente si hoy toca un evento pendiente o no.
+        c.state = 'IDLE';
+        c._currentEventId = null;
+        c._checkNextTodayEvent();
+        return c;
+    }
+}
+
+// --- LOCAL STORAGE PERSISTENCE (auto-continue) ---
+
+const CAREER_STORAGE_KEY = 'stf_last_career';
+
+function saveCareerCheckpoint(career) {
+    try {
+        localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify({
+            savedAt: Date.now(),
+            data: career.serialize()
+        }));
+    } catch (e) {
+        console.warn('No se pudo guardar la carrera en localStorage:', e.message);
+    }
+}
+
+function getSavedCareerInfo() {
+    try {
+        const raw = localStorage.getItem(CAREER_STORAGE_KEY);
+        if (!raw) return null;
+        return JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+}
+
+function hasSavedCareer() {
+    return !!getSavedCareerInfo();
+}
+
+function continueSavedCareer() {
+    const saved = getSavedCareerInfo();
+    if (!saved) return null;
+    const career = Career.deserialize(saved.data);
+    setActiveCareer(career);
+    career.showCareerScreen();
+    return career;
+}
+
+function clearSavedCareer() {
+    try { localStorage.removeItem(CAREER_STORAGE_KEY); } catch (e) {}
+}
+
+// --- FAST SIM OVERLAY ---
+
+function _showFastSimOverlayLive(eventName) {
+    let overlay = document.getElementById('career-fastsim-overlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'career-fastsim-overlay';
+        overlay.className = 'career-fastsim-overlay';
+        document.getElementById('career-ui').appendChild(overlay);
+    }
+
+    overlay.innerHTML = `
+    <div class="career-fastsim-card">
+        <div class="career-fastsim-title"><i class="fas fa-bolt"></i> Simulacion Rapida</div>
+        <div class="career-fastsim-status" id="fastsim-event-name">${eventName}</div>
+        <div class="career-fastsim-progress">
+            <div class="career-fastsim-bar" id="fastsim-bar" style="width: 0%;"></div>
+        </div>
+        <div class="career-fastsim-info" id="fastsim-info">
+            <span id="fastsim-timer">00:00</span>
+            <span id="fastsim-matches"></span>
+            <span id="fastsim-queue"></span>
+        </div>
+        <div class="career-fastsim-leaderboard scroll-area" id="fastsim-leaderboard"></div>
+    </div>
+    `;
+    overlay.style.display = 'flex';
+}
+
+function _updateFastSimOverlayLive(elapsed, total, activeCount, queueCount, matchesCreated, standings, pct, isFinal, cutoffInfo) {
+    const cutoffTop = cutoffInfo?.top || 0;
+    const cutoffLabel = cutoffInfo?.label || '';
+    const bar = document.getElementById('fastsim-bar');
+    const timer = document.getElementById('fastsim-timer');
+    const matches = document.getElementById('fastsim-matches');
+    const queueEl = document.getElementById('fastsim-queue');
+    const lb = document.getElementById('fastsim-leaderboard');
+    if (!bar) return;
+
+    bar.style.width = pct + '%';
+
+    if (timer) {
+        const secs = Math.floor(elapsed / 1000);
+        const ms = Math.floor((elapsed % 1000) / 100);
+        timer.textContent = isFinal ? `Completado` : total === 0 ? `${secs}.${ms}s` : `${secs}.${ms}s / ${Math.round(total/1000)}s`;
+    }
+    if (matches) {
+        matches.innerHTML = isFinal
+            ? `<i class="fas fa-flag-checkered"></i> ${matchesCreated} partidas`
+            : `<i class="fas fa-crosshairs"></i> ${activeCount} activa${activeCount !== 1 ? 's' : ''} · ${matchesCreated} total`;
+    }
+    if (queueEl) {
+        queueEl.innerHTML = isFinal ? '' : `<i class="fas fa-users"></i> ${queueCount} en cola`;
+    }
+
+    if (lb) {
+        const ascend2Top = cutoffInfo?.ascend2Top || 0;
+        const descendFrom = cutoffInfo?.descendFrom || 0;
+        let html = '';
+        standings.forEach((p, i) => {
+            const rank = i + 1;
+            const aboveCut = cutoffTop && rank <= cutoffTop;
+            html += `<div class="fastsim-lb-row${i < 3 ? ' fastsim-top3' : ''}${aboveCut ? ' fastsim-lb-qualified' : ''}">
+                <span class="fastsim-lb-rank">${rank}</span>
+                <span class="fastsim-lb-name">${p.nombre}</span>
+                <span class="fastsim-lb-pts">${p.totalPoints ?? p.points ?? 0} pts</span>
+                <span class="fastsim-lb-kills">${p.totalKills ?? p.kills ?? 0} kills</span>
+            </div>`;
+            if (cutoffTop && rank === cutoffTop) {
+                html += `<div class="fastsim-lb-cutoff"><span>Clasificado a ${cutoffLabel || 'siguiente ronda'}</span></div>`;
+            }
+            // Tramos extra de las semifinales FNCS (ver FNCS_CUTOFF_TIERS): quién se mantiene
+            // arriba vs. quién desciende — antes solo se dibujaba el corte de arriba.
+            if (ascend2Top && rank === ascend2Top) {
+                html += `<div class="fastsim-lb-cutoff"><span>${cutoffInfo.ascend2Label || 'Ascenso 2'}</span></div>`;
+            }
+            if (descendFrom && rank === descendFrom - 1) {
+                html += `<div class="fastsim-lb-cutoff"><span>${cutoffInfo.descendLabel || 'Descenso'}</span></div>`;
+            }
+        });
+        lb.innerHTML = html;
+    }
+}
+
+function _showFastSimCloseButton(onClose) {
+    const card = document.querySelector('.career-fastsim-card');
+    if (!card) return;
+    const existing = card.querySelector('.fastsim-close-btn');
+    if (existing) return;
+    const btn = document.createElement('button');
+    btn.className = 'fastsim-close-btn';
+    btn.innerHTML = '<i class="fas fa-times"></i> Cerrar';
+    btn.addEventListener('click', onClose);
+    card.appendChild(btn);
+}
+
+function _hideFastSimOverlay() {
+    const overlay = document.getElementById('career-fastsim-overlay');
+    if (overlay) overlay.style.display = 'none';
+}
+
+// --- CALENDAR GRID GENERATION ---
+
+function _getCalendarViewMonth(career) {
+    return career._calViewMonth || career.currentDate.month;
+}
+
+function _getCalendarViewYear(career) {
+    return career._calViewYear || career.currentDate.year;
+}
+
+function _generateCalendarGrid(career, viewMonth, viewYear) {
+    const dim = daysInMonth(viewMonth, viewYear);
+    // Day of week for first day (0=Mon, 6=Sun) using Zeller-like approach
+    // JS Date: 0=Sun, 1=Mon...6=Sat. We want Mon=0.
+    const firstDayJS = new Date(viewYear, viewMonth - 1, 1).getDay();
+    const firstDayMon = firstDayJS === 0 ? 6 : firstDayJS - 1; // Convert to Mon=0
+
+    // Build event map for this month
+    const eventMap = {};
+    career.calendar.forEach(e => {
+        if (e.date.month === viewMonth && e.date.year === viewYear) {
+            if (!eventMap[e.date.day]) eventMap[e.date.day] = [];
+            eventMap[e.date.day].push(e);
+        }
+    });
+
+    const dayNames = ['Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab', 'Dom'];
+    let html = '<div class="cal-grid">';
+    html += '<div class="cal-grid-header">';
+    dayNames.forEach(d => { html += `<div class="cal-grid-dayname">${d}</div>`; });
+    html += '</div>';
+    html += '<div class="cal-grid-body">';
+
+    let dayNum = 1;
+    const totalCells = Math.ceil((dim + firstDayMon) / 7) * 7;
+
+    for (let i = 0; i < totalCells; i++) {
+        if (i % 7 === 0) html += '<div class="cal-grid-week">';
+
+        if (i < firstDayMon || dayNum > dim) {
+            html += '<div class="cal-grid-cell cal-grid-empty"></div>';
+        } else {
+            const isToday = viewMonth === career.currentDate.month &&
+                            viewYear === career.currentDate.year &&
+                            dayNum === career.currentDate.day;
+            const events = eventMap[dayNum] || [];
+            const cellClass = `cal-grid-cell${isToday ? ' cal-grid-today' : ''}${events.length > 0 ? ' cal-grid-has-events' : ''}`;
+
+            html += `<div class="${cellClass}" data-day="${dayNum}">`;
+            html += `<div class="cal-grid-num">${dayNum}</div>`;
+            if (events.length > 0) {
+                html += '<div class="cal-grid-events">';
+                events.forEach(e => {
+                    const preset = TOURNAMENT_PRESETS[e.presetId];
+                    const color = preset?.color || '#8b5cf6';
+                    const isDone = e.status === 'COMPLETED';
+                    const isPast = isDone;
+                    html += `<div class="cal-grid-event${isPast ? ' cal-grid-event-past' : ''}" data-event-id="${e.id}" style="--evt-color: ${color};">`;
+                    html += `<img src="img/torneos/${e.presetId}.png" class="cal-event-img" title="${e.name}" alt="${e.name}">`;
+                    if (isDone) html += '<div class="cal-event-done-overlay"><i class="fas fa-check"></i></div>';
+                    html += '</div>';
+                });
+                html += '</div>';
+            }
+            html += '</div>';
+            dayNum++;
+        }
+
+        if (i % 7 === 6) html += '</div>';
+    }
+
+    html += '</div></div>';
+    return html;
+}
+
+// --- FORMAT DESCRIPTIONS ---
+
+// Tarjeta de una ronda de bracket (Upper/Lower 1-3 de las semifinales FNCS): sustituye la
+// antigua línea de texto plano ("Upper 2 - #2-13 de U1 + Top 4 de L1 - Top 1 to Grand
+// Finals") por una tarjeta legible con de dónde vienen los jugadores y, en píldoras de
+// color, a dónde va cada tramo del resultado — mismo código de color que la barra de corte
+// en directo y el modal FNCS > Semifinales: dorado = Grand Finals, verde = sube/se mantiene,
+// ámbar = sigue vivo en el Lower, rojo = desciende del Upper o queda eliminado.
+function _formatRoundCard({ day, name, count, source, pills }) {
+    const pillsHtml = pills.map(p => {
+        const arrow = p.dir === 'up' ? 'fa-arrow-up' : 'fa-arrow-down';
+        return `<span class="format-pill" style="color:${p.color}; border-color:${p.color}33; background:${p.color}1a;"><i class="fas ${arrow}"></i> ${p.text}</span>`;
+    }).join('');
+    return `<div class="format-round-card">
+        <div class="format-round-head">
+            <span class="format-round-day">DÍA ${day}</span>
+            <span class="format-round-name">${name}</span>
+            <span class="format-round-count">${count} jug.</span>
+        </div>
+        <div class="format-round-source"><i class="fas fa-level-up-alt fa-rotate-90"></i> ${source}</div>
+        <div class="format-round-outcomes">${pillsHtml}</div>
+    </div>`;
+}
+
+function _getFormatDescriptions() {
+    return {
+        cashcup: {
+            title: 'Cash Cup',
+            icon: 'fas fa-coins',
+            color: '#10b981',
+            html: `
+                <div class="format-desc">
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(16,185,129,0.15); color: #10b981;"><i class="fas fa-door-open"></i></div>
+                        <div>
+                            <div class="format-phase-title">Open (Abierto)</div>
+                            <div class="format-phase-text">Torneo abierto a todos los jugadores. 10 partidas en lobbies de 16. Los <strong>16 mejores</strong> clasifican a la Final.</div>
+                        </div>
+                    </div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 16 clasifican</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(245,158,11,0.15); color: #f59e0b;"><i class="fas fa-medal"></i></div>
+                        <div>
+                            <div class="format-phase-title">Final</div>
+                            <div class="format-phase-text">Los 16 clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
+                        </div>
+                    </div>
+                    <div class="format-note"><i class="fas fa-info-circle"></i> Se juega 1 Cash Cup por semana (12 en total por temporada).</div>
+                </div>
+            `
+        },
+        fncs: {
+            title: 'FNCS',
+            icon: 'fas fa-crown',
+            color: '#8b5cf6',
+            html: `
+                <div class="format-desc">
+                    <div class="format-subtitle">Clasificatorios (3 semanas)</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i class="fas fa-door-open"></i></div>
+                        <div>
+                            <div class="format-phase-title">R1 (Abierto)</div>
+                            <div class="format-phase-text">Abierto a todos. Top 48 clasifican a R2.</div>
+                        </div>
+                    </div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i></div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(167,139,250,0.15); color: #a78bfa;"><i class="fas fa-filter"></i></div>
+                        <div>
+                            <div class="format-phase-title">R2</div>
+                            <div class="format-phase-text">48 jugadores. Top 16 clasifican a R3.</div>
+                        </div>
+                    </div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i></div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(192,132,252,0.15); color: #c084fc;"><i class="fas fa-star"></i></div>
+                        <div>
+                            <div class="format-phase-title">R3</div>
+                            <div class="format-phase-text">16 jugadores, 6 partidas. El ganador clasifica directo a Grand Finals.</div>
+                        </div>
+                    </div>
+
+                    <div class="format-divider"></div>
+                    <div class="format-subtitle">Semi-Finals (3 dias)</div>
+
+                    <div class="format-bracket">
+                        <div class="format-bracket-col">
+                            <div class="format-bracket-label"><i class="fas fa-arrow-up"></i> Upper Bracket</div>
+                            ${_formatRoundCard({ day: 1, name: 'Upper 1', count: 16, source: 'Top 16 del acumulado', pills: [
+                                { dir: 'up', color: '#fbbf24', text: '1º → Grand Finals' },
+                                { dir: 'up', color: '#10b981', text: '2º-13º se mantienen en Upper 2' },
+                                { dir: 'down', color: '#ef4444', text: '14º-16º descienden a Lower 2' }
+                            ] })}
+                            ${_formatRoundCard({ day: 2, name: 'Upper 2', count: 16, source: '#2-13 de Upper 1 + Top 4 de Lower 1', pills: [
+                                { dir: 'up', color: '#fbbf24', text: '1º → Grand Finals' },
+                                { dir: 'up', color: '#10b981', text: '2º-13º suben a Upper 3' },
+                                { dir: 'down', color: '#ef4444', text: '14º-16º descienden a Lower 3' }
+                            ] })}
+                            ${_formatRoundCard({ day: 3, name: 'Upper 3 (Reboot)', count: 16, source: '#2-13 de Upper 2 + Top 4 de Lower 2', pills: [
+                                { dir: 'up', color: '#fbbf24', text: '1º-5º → Grand Finals' },
+                                { dir: 'down', color: '#ef4444', text: '6º-13º pasan a Lower 3' },
+                                { dir: 'down', color: '#ef4444', text: '14º-16º eliminados' }
+                            ] })}
+                        </div>
+                        <div class="format-bracket-col">
+                            <div class="format-bracket-label"><i class="fas fa-arrow-down"></i> Lower Bracket</div>
+                            ${_formatRoundCard({ day: 1, name: 'Lower 1', count: 32, source: 'Siguientes 32 del acumulado', pills: [
+                                { dir: 'up', color: '#10b981', text: '1º-4º ascienden a Upper 2' },
+                                { dir: 'down', color: '#f59e0b', text: '5º-32º continúan en Lower 2' }
+                            ] })}
+                            ${_formatRoundCard({ day: 2, name: 'Lower 2', count: 31, source: '#14-16 de Upper 1 + #5-32 de Lower 1', pills: [
+                                { dir: 'up', color: '#10b981', text: '1º-4º ascienden a Upper 3' },
+                                { dir: 'down', color: '#f59e0b', text: '5º-9º continúan en Lower 3' },
+                                { dir: 'down', color: '#ef4444', text: '10º-16º eliminados' }
+                            ] })}
+                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: 16, source: '#14-16 de Upper 2 + #5-9 de Lower 2 + 6º-13º de Upper 3', pills: [
+                                { dir: 'up', color: '#fbbf24', text: '1º-2º → Grand Finals' },
+                                { dir: 'down', color: '#ef4444', text: '3º-16º eliminados' }
+                            ] })}
+                        </div>
+                    </div>
+
+                    <div class="format-divider"></div>
+                    <div class="format-subtitle">LCQ (Last Chance Qualifier)</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i class="fas fa-redo"></i></div>
+                        <div>
+                            <div class="format-phase-title">Ultima oportunidad</div>
+                            <div class="format-phase-text">Abierto solo a quien todavía no tiene plaza en Grand Finals. Open + Final (top 16 del Open). Los 2 mejores de la Final clasifican a Grand Finals.</div>
+                        </div>
+                    </div>
+
+                    <div class="format-divider"></div>
+                    <div class="format-subtitle">Grand Finals</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(251,191,36,0.15); color: #fbbf24;"><i class="fas fa-trophy"></i></div>
+                        <div>
+                            <div class="format-phase-title">La Gran Final</div>
+                            <div class="format-phase-text">16 jugadores, 12 partidas en 2 dias. PR multiplicado x10. El torneo mas importante de la temporada.</div>
+                        </div>
+                    </div>
+                </div>
+            `
+        },
+        dreamhack: {
+            title: 'DreamHack',
+            icon: 'fas fa-gamepad',
+            color: '#ec4899',
+            html: `
+                <div class="format-desc">
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(236,72,153,0.15); color: #ec4899;"><i class="fas fa-door-open"></i></div>
+                        <div>
+                            <div class="format-phase-title">Open (Abierto)</div>
+                            <div class="format-phase-text">Torneo abierto. 10 partidas, lobbies de 16. Los <strong>32 mejores</strong> clasifican a los Heats.</div>
+                        </div>
+                    </div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 32 clasifican</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(244,63,94,0.15); color: #f43f5e;"><i class="fas fa-fire"></i></div>
+                        <div>
+                            <div class="format-phase-title">Heats (2 heats simultaneos)</div>
+                            <div class="format-phase-text">Los 32 clasificados se reparten equitativamente en 2 Heats de 16 jugadores cada uno (alternando posiciones: 1o, 3o, 5o... al Heat 1; 2o, 4o, 6o... al Heat 2). 6 partidas. Top 8 de cada Heat a la Final.</div>
+                        </div>
+                    </div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 8 de cada Heat</div>
+                    <div class="format-phase">
+                        <div class="format-phase-icon" style="background: rgba(225,29,72,0.15); color: #e11d48;"><i class="fas fa-star"></i></div>
+                        <div>
+                            <div class="format-phase-title">Final</div>
+                            <div class="format-phase-text">16 jugadores (8 de cada Heat), 8 partidas. Las kills valen mas en esta fase. PR multiplicado x3.</div>
+                        </div>
+                    </div>
+                    <div class="format-note"><i class="fas fa-info-circle"></i> Se juega 1 DreamHack por temporada, alrededor de la semana 6.</div>
+                </div>
+            `
+        }
+    };
+}
+
+// --- CAREER UI ---
+
+function renderCareerUI(career) {
+    const container = document.getElementById('career-ui');
+    if (!container) return;
+
+    // El PR decae con el tiempo: se recalcula en cada render para que siempre esté al día
+    // (incluye eventos de temporadas anteriores, ya decaídos según currentDate).
+    career.recomputeAllPR();
+
+    // Checkpoint automático: renderCareerUI solo se llama en puntos seguros
+    // (nunca a mitad de un evento en vivo, que usa game-ui), así que es un
+    // buen punto para persistir el progreso de la carrera en localStorage.
+    saveCareerCheckpoint(career);
+
+    const info = career.info;
+    const pendingEvent = career.state === 'EVENT_PENDING' ? career.currentEvent : null;
+    const nextUpcoming = pendingEvent || career.todayEvent || career.nextEvent;
+    // ¿Este evento se abandonó a mitad de partida con "Volver"? Si es así, se ofrece
+    // "Continuar Torneo" en vez de "Jugar Evento" (ver btn-back-tournament en main.js).
+    const resumableEventId = (pendingEvent && typeof window.hasResumableCareerTournament === 'function' && window.hasResumableCareerTournament(pendingEvent.id))
+        ? pendingEvent.id
+        : null;
+    const lb = career.prLeaderboard;
+    const completedEvents = career.calendar.filter(e => e.status === 'COMPLETED');
+    const allDone = career.calendar.every(e => e.status === 'COMPLETED');
+    const isAdvancing = career.state === 'ADVANCING';
+
+    // Build advance button
+    let advanceBtnContent, advanceBtnClass, advanceBtnDisabled;
+    if (allDone) {
+        advanceBtnContent = '<i class="fas fa-flag-checkered"></i> Fin de Temporada';
+        advanceBtnClass = 'career-btn-advance';
+        advanceBtnDisabled = false;
+    } else if (isAdvancing) {
+        advanceBtnContent = '<i class="fas fa-pause"></i> Pausar';
+        advanceBtnClass = 'career-btn-advance career-btn-pause';
+        advanceBtnDisabled = false;
+    } else {
+        advanceBtnContent = '<i class="fas fa-play"></i> Avanzar';
+        advanceBtnClass = 'career-btn-advance';
+        advanceBtnDisabled = career.state === 'EVENT_PENDING' || career.state === 'EVENT_RUNNING' || career.state === 'FAST_SIM';
+    }
+
+    // Build calendar strip (2 past + today + 2 future)
+    function buildCalendarStrip(centerDate, calendar) {
+        const days = [];
+        for (let i = -2; i <= 2; i++) {
+            const d = i < 0 ? addDays(centerDate, i) : i === 0 ? centerDate : addDays(centerDate, i);
+            const evts = calendar.filter(e => dateEquals(e.date, d));
+            days.push({ date: d, offset: i, events: evts });
+        }
+        return days.map(({ date, offset, events }) => {
+            const dow = DAY_SHORT[dayOfWeek(date)];
+            const isCurrent = offset === 0;
+            const evtDots = events.map(e => {
+                const preset = TOURNAMENT_PRESETS[e.presetId];
+                const color = preset?.color || '#8b5cf6';
+                const done = e.status === 'COMPLETED';
+                return `<span class="cal-strip-dot${done ? ' cal-strip-dot-done' : ''}" style="background:${color}" title="${e.name}"></span>`;
+            }).join('');
+            return `<div class="cal-strip-day${isCurrent ? ' cal-strip-today' : ''}" data-offset="${offset}">
+                <div class="cal-strip-dow">${dow}</div>
+                <div class="cal-strip-num">${date.day}</div>
+                <div class="cal-strip-month">${MONTH_SHORT[date.month - 1]}</div>
+                <div class="cal-strip-dots">${evtDots}</div>
+            </div>`;
+        }).join('');
+    }
+
+    const calendarStripHtml = buildCalendarStrip(career.currentDate, career.calendar);
+
+    // PR summary for panel card
+    const prTop3 = lb.slice(0, 3);
+    const totalEvents = completedEvents.length;
+
+    container.innerHTML = `
+    <div class="career-header">
+        <div class="career-header-left">
+            <div class="career-title"><i class="fas fa-road"></i> MODO CARRERA</div>
+            <div class="career-season">${info.label} — ${info.yearLabel}</div>
+        </div>
+        <div class="career-header-center">
+            <div class="cal-strip-container">
+                <div class="cal-strip-track">${calendarStripHtml}</div>
+            </div>
+        </div>
+        <div class="career-header-right">
+            <button id="career-btn-advance" class="${advanceBtnClass}"${advanceBtnDisabled ? ' disabled' : ''}>${advanceBtnContent}</button>
+            <button id="career-btn-back" class="career-btn-back"><i class="fas fa-arrow-left"></i> Menu</button>
+        </div>
+    </div>
+    <div class="career-body career-panel-grid">
+        <!-- PROXIMO EVENTO (prominent, top center) -->
+        <div class="career-panel-main">
+            ${nextUpcoming ? `
+            <div class="career-next-event-panel panel">
+                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('img/torneos/${nextUpcoming.presetId.startsWith('FNCS') ? 'FNCS' : nextUpcoming.presetId.startsWith('CASH_CUP') ? 'CASH_CUP' : nextUpcoming.presetId.startsWith('DREAMHACK') ? 'DREAMHACK' : nextUpcoming.presetId}_bg.png'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
+                    <div class="career-event-main-info">
+                        <div class="career-event-label">PROXIMO EVENTO</div>
+                        <div class="career-event-name-big">${nextUpcoming.name}</div>
+                        <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
+                        <div class="career-event-stats">
+                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.playersPerMatch || 16} jug/lobby</span>
+                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas</span>
+                        </div>
+                        ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
+                    </div>
+                    <div class="career-event-buttons-big">
+                        <button id="career-btn-play" class="career-btn-play"${career.state === 'EVENT_PENDING' ? '' : ' disabled'}>
+                            <i class="fas fa-play"></i> ${resumableEventId ? 'Continuar Torneo' : 'Jugar Evento'}
+                        </button>
+                        <button id="career-btn-fastsim" class="career-btn-fastsim"${(career.state === 'EVENT_PENDING' && !resumableEventId) ? '' : ' disabled'} title="${resumableEventId ? 'No disponible: hay un torneo en directo pendiente de continuar' : ''}">
+                            <i class="fas fa-bolt"></i> Simulacion Rapida
+                        </button>
+                    </div>
+                </div>
+            </div>` : `
+            <div class="career-next-event-panel panel">
+                <div class="career-event-card-big" style="text-align: center; justify-content: center;">
+                    <div style="font-size: 2.5rem; margin-bottom: 1rem;">&#127942;</div>
+                    <div style="font-weight: 800; font-size: 1.2rem; color: var(--text-primary);">No quedan mas eventos</div>
+                    <div style="color: var(--text-secondary); margin-top: 0.5rem;">Pulsa "Fin de Temporada" para pasar a la siguiente</div>
+                </div>
+            </div>`}
+        </div>
+
+        <!-- 3 CLICKABLE PANELS below -->
+        <div class="career-panel-cards">
+            <!-- CALENDARIO -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-calendar">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon"><i class="fas fa-calendar-alt"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">CALENDARIO</div>
+                            <div class="right-card__desc">${totalEvents} eventos completados de ${career.calendar.length}</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
+
+            <!-- POWER RANKING -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-pr">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon" style="background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.3); color: #fbbf24;"><i class="fas fa-chart-line"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">POWER RANKING</div>
+                            <div class="right-card__desc">${prTop3.length > 0 ? `#1 ${prTop3[0].nombre} (${prTop3[0].prPoints} PR)` : 'Sin datos aun'}</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
+
+            <!-- FORMATOS -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-formats">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon" style="background: rgba(236,72,153,0.12); border-color: rgba(236,72,153,0.3); color: #ec4899;"><i class="fas fa-book"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">FORMATOS</div>
+                            <div class="right-card__desc">Cash Cup, FNCS, DreamHack</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
+
+            <!-- FNCS -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-fncs">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon" style="background: rgba(139,92,246,0.12); border-color: rgba(139,92,246,0.3); color: #8b5cf6;"><i class="fas fa-list-ol"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">FNCS</div>
+                            <div class="right-card__desc">Acumulativo, Clasificados, Semifinales</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
+
+            <!-- HISTORIAL -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-history">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon" style="background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.3); color: #10b981;"><i class="fas fa-clock-rotate-left"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">HISTORIAL</div>
+                            <div class="right-card__desc">${career.seasonHistory.length} temporada${career.seasonHistory.length === 1 ? '' : 's'} archivada${career.seasonHistory.length === 1 ? '' : 's'}</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- HISTORY MODAL -->
+    <div id="career-history-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3 id="career-history-title"><i class="fas fa-clock-rotate-left"></i> Historial de Temporadas</h3>
+                <button id="career-history-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div id="career-history-body" class="scroll-area" style="padding: 1rem; max-height: 65vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- CALENDAR MODAL -->
+    <div id="career-calendar-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3><i class="fas fa-calendar-alt"></i> Calendario</h3>
+                <div class="cal-nav">
+                    <button id="cal-prev" class="cal-nav-btn"><i class="fas fa-chevron-left"></i></button>
+                    <span id="cal-month-label" class="cal-month-label"></span>
+                    <button id="cal-next" class="cal-nav-btn"><i class="fas fa-chevron-right"></i></button>
+                </div>
+                <button id="career-calendar-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div id="career-calendar-body" class="career-calendar-body">
+            </div>
+        </div>
+    </div>
+
+    <!-- POWER RANKING MODAL -->
+    <div id="career-pr-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3><i class="fas fa-chart-line"></i> Power Ranking</h3>
+                <button id="career-pr-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div id="career-pr-body" class="scroll-area" style="padding: 1rem; max-height: 65vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- PLAYER DETAIL MODAL -->
+    <div id="career-player-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3 id="career-player-title"><i class="fas fa-user"></i> Jugador</h3>
+                <button id="career-player-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div id="career-player-body" class="scroll-area" style="padding: 1rem; max-height: 65vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- FORMATOS MODAL -->
+    <div id="career-formats-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3><i class="fas fa-book"></i> Formatos de Torneos</h3>
+                <button id="career-formats-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div class="career-formats-tabs">
+                <button class="career-format-tab active" data-tab="cashcup"><i class="fas fa-coins"></i> Cash Cup</button>
+                <button class="career-format-tab" data-tab="fncs"><i class="fas fa-crown"></i> FNCS</button>
+                <button class="career-format-tab" data-tab="dreamhack"><i class="fas fa-gamepad"></i> DreamHack</button>
+            </div>
+            <div id="career-formats-body" class="scroll-area" style="padding: 1.5rem; max-height: 60vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- FNCS MODAL -->
+    <div id="career-fncs-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3><i class="fas fa-crown"></i> FNCS</h3>
+                <button id="career-fncs-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div class="career-formats-tabs" id="career-fncs-tabs">
+                <button class="career-format-tab active" data-fncs-tab="cumulative"><i class="fas fa-list-ol"></i> Tabla Acumulativa</button>
+                <button class="career-format-tab" data-fncs-tab="qualified"><i class="fas fa-trophy"></i> Clasificados a Grands</button>
+                <button class="career-format-tab" data-fncs-tab="semis"><i class="fas fa-sitemap"></i> Semifinales</button>
+            </div>
+            <div id="career-fncs-body" class="scroll-area" style="padding: 1rem; max-height: 60vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- Event results modal -->
+    <div id="career-results-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card" style="max-width: 700px; max-height: 80vh;">
+            <div class="menu-modal-header">
+                <h3 id="career-results-title"><i class="fas fa-trophy"></i> Resultados</h3>
+                <button id="career-results-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div id="career-results-body" class="scroll-area" style="padding: 1rem;">
+            </div>
+        </div>
+    </div>
+    `;
+
+    // --- Wire events ---
+
+    // Advance / Pause button
+    document.getElementById('career-btn-advance')?.addEventListener('click', () => {
+        if (allDone) {
+            career.endSeason();
+            renderCareerUI(career);
+        } else if (isAdvancing) {
+            career.stopAdvancing();
+        } else {
+            career.startAdvancing();
+        }
+    });
+
+    // Play event (full sim) — o "Continuar Torneo" si se dejó a mitad con "Volver"
+    document.getElementById('career-btn-play')?.addEventListener('click', () => {
+        if (career.state !== 'EVENT_PENDING') return;
+        if (resumableEventId && typeof window.restoreTournamentFromStorage === 'function') {
+            const careerUiEl = document.getElementById('career-ui');
+            if (careerUiEl) careerUiEl.style.display = 'none';
+            window.restoreTournamentFromStorage();
+        } else {
+            career.startEvent();
+        }
+    });
+
+    // Fast sim
+    document.getElementById('career-btn-fastsim')?.addEventListener('click', () => {
+        if (career.state === 'EVENT_PENDING' && !resumableEventId) {
+            const event = career.currentEvent;
+            if (event) career.fastSimulateEvent(event);
+        }
+    });
+
+    // Back to menu
+    document.getElementById('career-btn-back')?.addEventListener('click', () => {
+        if (career._advanceInterval) {
+            clearInterval(career._advanceInterval);
+            career._advanceInterval = null;
+        }
+        if (career.state === 'ADVANCING') {
+            career.state = 'IDLE';
+        }
+        document.getElementById('career-ui').style.display = 'none';
+        document.getElementById('menu-ui').style.display = '';
+    });
+
+    // --- Calendar panel ---
+    document.getElementById('career-panel-calendar')?.addEventListener('click', () => {
+        _openCalendarModal(career);
+    });
+
+    // --- PR panel ---
+    document.getElementById('career-panel-pr')?.addEventListener('click', () => {
+        _openPRModal(career);
+    });
+
+    // --- Formats panel ---
+    document.getElementById('career-panel-formats')?.addEventListener('click', () => {
+        _openFormatsModal();
+    });
+
+    // --- FNCS panel ---
+    document.getElementById('career-panel-fncs')?.addEventListener('click', () => {
+        _openFNCSModal(career);
+    });
+
+    // --- Historial de temporadas panel ---
+    document.getElementById('career-panel-history')?.addEventListener('click', () => {
+        _openHistoryModal(career);
+    });
+
+    // Close modals
+    document.getElementById('career-calendar-close')?.addEventListener('click', () => {
+        document.getElementById('career-calendar-modal').classList.remove('active');
+    });
+    document.getElementById('career-pr-close')?.addEventListener('click', () => {
+        document.getElementById('career-pr-modal').classList.remove('active');
+    });
+    document.getElementById('career-formats-close')?.addEventListener('click', () => {
+        document.getElementById('career-formats-modal').classList.remove('active');
+    });
+    document.getElementById('career-results-close')?.addEventListener('click', () => {
+        document.getElementById('career-results-modal').classList.remove('active');
+    });
+
+    document.getElementById('career-fncs-close')?.addEventListener('click', () => {
+        document.getElementById('career-fncs-modal').classList.remove('active');
+    });
+
+    // Close modals on overlay click
+    document.getElementById('career-player-close')?.addEventListener('click', () => {
+        document.getElementById('career-player-modal').classList.remove('active');
+    });
+
+    document.getElementById('career-history-close')?.addEventListener('click', () => {
+        document.getElementById('career-history-modal').classList.remove('active');
+    });
+
+    ['career-calendar-modal', 'career-pr-modal', 'career-formats-modal', 'career-results-modal', 'career-fncs-modal', 'career-player-modal', 'career-history-modal'].forEach(id => {
+        document.getElementById(id)?.addEventListener('click', (e) => {
+            if (e.target.id === id) e.target.classList.remove('active');
+        });
+    });
+}
+
+// --- CALENDAR MODAL ---
+
+function _openCalendarModal(career) {
+    const modal = document.getElementById('career-calendar-modal');
+    if (!modal) return;
+
+    // Initialize view to current date
+    career._calViewMonth = career.currentDate.month;
+    career._calViewYear = career.currentDate.year;
+
+    _renderCalendarMonth(career);
+    modal.classList.add('active');
+
+    // Nav buttons (only attach once)
+    const prevBtn = document.getElementById('cal-prev');
+    const nextBtn = document.getElementById('cal-next');
+
+    if (prevBtn && !prevBtn.dataset.listener) {
+        prevBtn.addEventListener('click', () => {
+            if (!activeCareer) return;
+            activeCareer._calViewMonth--;
+            if (activeCareer._calViewMonth < 1) { activeCareer._calViewMonth = 12; activeCareer._calViewYear--; }
+            _renderCalendarMonth(activeCareer);
+        });
+        prevBtn.dataset.listener = 'true';
+    }
+
+    if (nextBtn && !nextBtn.dataset.listener) {
+        nextBtn.addEventListener('click', () => {
+            if (!activeCareer) return;
+            activeCareer._calViewMonth++;
+            if (activeCareer._calViewMonth > 12) { activeCareer._calViewMonth = 1; activeCareer._calViewYear++; }
+            _renderCalendarMonth(activeCareer);
+        });
+        nextBtn.dataset.listener = 'true';
+    }
+}
+
+function _renderCalendarMonth(career) {
+    const m = _getCalendarViewMonth(career);
+    const y = _getCalendarViewYear(career);
+    const label = document.getElementById('cal-month-label');
+    const body = document.getElementById('career-calendar-body');
+    if (!label || !body) return;
+
+    label.textContent = `${MONTH_NAMES[m - 1]} ${y}`;
+    body.innerHTML = _generateCalendarGrid(career, m, y);
+
+    // Wire event clicks inside calendar
+    body.querySelectorAll('.cal-grid-event').forEach(el => {
+        el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const eventId = el.dataset.eventId;
+            const event = career.calendar.find(ev => ev.id === eventId);
+            if (event?.results) {
+                showEventResults(event);
+            }
+        });
+    });
+}
+
+// --- POWER RANKING MODAL ---
+
+function _openPRModal(career) {
+    const modal = document.getElementById('career-pr-modal');
+    const body = document.getElementById('career-pr-body');
+    if (!modal || !body) return;
+
+    const lb = career.prLeaderboard;
+
+    // Compute 1st/2nd/3rd counts
+    // Podios de por vida (de todo el historial del jugador, no solo la temporada actual)
+    const podiumCounts = {};
+    career.players.forEach(p => {
+        const pc = { first: 0, second: 0, third: 0 };
+        (p.eventResults || []).forEach(r => {
+            if (r.rank === 1) pc.first++;
+            else if (r.rank === 2) pc.second++;
+            else if (r.rank === 3) pc.third++;
+        });
+        podiumCounts[p.id] = pc;
+    });
+
+    let currentSort = 'pr'; // Default sort
+    const renderTable = (sortKey) => {
+        let sorted = [...lb];
+        if (sortKey === 'kills') sorted.sort((a, b) => b.totalCareerKills - a.totalCareerKills);
+        else if (sortKey === 'events') sorted.sort((a, b) => b.eventsPlayed - a.eventsPlayed);
+        else if (sortKey === 'first') sorted.sort((a, b) => (podiumCounts[b.id]?.first || 0) - (podiumCounts[a.id]?.first || 0));
+        else if (sortKey === 'second') sorted.sort((a, b) => (podiumCounts[b.id]?.second || 0) - (podiumCounts[a.id]?.second || 0));
+        else if (sortKey === 'third') sorted.sort((a, b) => (podiumCounts[b.id]?.third || 0) - (podiumCounts[a.id]?.third || 0));
+        // default: pr (already sorted)
+
+        body.innerHTML = `
+            <input type="text" class="fncs-search" id="pr-search" placeholder="Buscar jugador...">
+            <table class="pr-modal-table">
+                <thead><tr>
+                    <th style="width: 40px;">#</th>
+                    <th class="pr-sortable${sortKey === 'name' ? ' pr-sorted' : ''}" data-sort="name">Jugador</th>
+                    <th class="pr-sortable${sortKey === 'pr' ? ' pr-sorted' : ''}" data-sort="pr" style="text-align: right;">PR</th>
+                    <th class="pr-sortable${sortKey === 'kills' ? ' pr-sorted' : ''}" data-sort="kills" style="text-align: right;">Kills</th>
+                    <th class="pr-sortable${sortKey === 'events' ? ' pr-sorted' : ''}" data-sort="events" style="text-align: right;">Eventos</th>
+                    <th class="pr-sortable${sortKey === 'first' ? ' pr-sorted' : ''}" data-sort="first" style="text-align: right;">1&ordm;</th>
+                    <th class="pr-sortable${sortKey === 'second' ? ' pr-sorted' : ''}" data-sort="second" style="text-align: right;">2&ordm;</th>
+                    <th class="pr-sortable${sortKey === 'third' ? ' pr-sorted' : ''}" data-sort="third" style="text-align: right;">3&ordm;</th>
+                </tr></thead>
+                <tbody>
+                    ${sorted.map((p, i) => {
+                        const pc = podiumCounts[p.id] || { first: 0, second: 0, third: 0 };
+                        return `
+                        <tr class="hover-row pr-player-row" data-player-id="${p.id}" data-nombre="${p.nombre.toLowerCase()}" style="cursor:pointer;">
+                            <td style="font-weight: 800; color: ${i < 3 ? '#fbbf24' : 'var(--text-secondary)'};">${i + 1}</td>
+                            <td style="font-weight: 700;">${p.nombre}</td>
+                            <td style="text-align: right; font-weight: 800; color: var(--accent-color);">${p.prPoints}</td>
+                            <td style="text-align: right; color: var(--text-secondary);">${p.totalCareerKills}</td>
+                            <td style="text-align: right; color: var(--text-secondary);">${p.eventsPlayed}</td>
+                            <td style="text-align: right; color: #fbbf24; font-weight: 700;">${pc.first || '-'}</td>
+                            <td style="text-align: right; color: #cbd5e1; font-weight: 700;">${pc.second || '-'}</td>
+                            <td style="text-align: right; color: #d97706; font-weight: 700;">${pc.third || '-'}</td>
+                        </tr>`;
+                    }).join('')}
+                </tbody>
+            </table>
+        `;
+
+        // Wire sortable headers
+        body.querySelectorAll('.pr-sortable').forEach(th => {
+            th.style.cursor = 'pointer';
+            th.addEventListener('click', () => {
+                const newSort = th.dataset.sort;
+                currentSort = newSort;
+                renderTable(newSort);
+            });
+        });
+
+        // Wire player detail click
+        body.querySelectorAll('.pr-player-row').forEach(row => {
+            row.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const playerId = parseInt(row.dataset.playerId);
+                _openPlayerDetailModal(career, playerId);
+            });
+        });
+
+        // Wire search
+        document.getElementById('pr-search')?.addEventListener('input', (e) => {
+            const q = e.target.value.toLowerCase();
+            body.querySelectorAll('.pr-player-row').forEach(row => {
+                const name = row.dataset.nombre || '';
+                row.style.display = !q || name.includes(q) ? '' : 'none';
+            });
+        });
+    };
+
+    renderTable(currentSort);
+    modal.classList.add('active');
+}
+
+// --- HISTORIAL DE TEMPORADAS MODAL ---
+
+function _openHistoryModal(career) {
+    const modal = document.getElementById('career-history-modal');
+    const body = document.getElementById('career-history-body');
+    if (!modal || !body) return;
+
+    const seasons = [...career.seasonHistory].reverse(); // más reciente primero
+
+    if (seasons.length === 0) {
+        body.innerHTML = `<div style="text-align:center; color:var(--text-secondary); padding:2.5rem 1rem;">
+            Todavía no se ha completado ninguna temporada. Cuando termine la actual (Temporada ${career.absoluteSeason}) aparecerá aquí, con su calendario, su campeón y la evolución del Power Ranking.
+        </div>`;
+        modal.classList.add('active');
+        return;
+    }
+
+    body.innerHTML = seasons.map(s => {
+        const label = `Capítulo ${s.info?.chapter ?? '?'} — Temporada ${s.info?.season ?? '?'}`;
+        const top5 = (s.finalStandings || []).slice(0, 5);
+        // Compatibilidad con guardados antiguos donde "events" era solo un número (recuento)
+        const completedEvents = Array.isArray(s.events) ? s.events.filter(e => e.results && e.results.length > 0) : [];
+
+        return `
+        <div class="career-history-season" style="background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 1.1rem; margin-bottom: 1rem;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom: 0.85rem;">
+                <div>
+                    <div style="font-size:0.7rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Temporada ${s.absoluteSeason}</div>
+                    <div style="font-weight:800; font-size:1.15rem;">${label}</div>
+                </div>
+                ${s.champion ? `
+                <div style="display:flex; align-items:center; gap:0.5rem; background:rgba(251,191,36,0.1); border:1px solid rgba(251,191,36,0.3); border-radius:10px; padding:0.5rem 0.85rem;">
+                    <span style="font-size:1.1rem;">🏆</span>
+                    <div>
+                        <div style="font-size:0.65rem; color:#fbbf24; text-transform:uppercase; letter-spacing:0.5px;">Campeón Grand Finals</div>
+                        <div style="font-weight:700;">${escapeHtmlCareer(s.champion.nombre)}</div>
+                    </div>
+                </div>` : `<div style="font-size:0.8rem; color:var(--text-secondary);">Sin Grand Finals completada</div>`}
+            </div>
+
+            <table class="pr-modal-table" style="margin-bottom: 0.75rem;">
+                <thead><tr>
+                    <th style="width:40px;">#</th><th>Jugador</th>
+                    <th style="text-align:right;">PR</th><th style="text-align:right;">Eventos</th>
+                </tr></thead>
+                <tbody>
+                    ${top5.map(p => `
+                    <tr>
+                        <td style="font-weight:800; color:${p.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${p.rank}</td>
+                        <td style="font-weight:700;">${escapeHtmlCareer(p.nombre)}</td>
+                        <td style="text-align:right; font-weight:700; color:var(--accent-color);">${Math.round(p.prPoints)}</td>
+                        <td style="text-align:right; color:var(--text-secondary);">${p.eventsPlayed}</td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+
+            <div class="career-history-events-toggle" data-season="${s.absoluteSeason}" style="font-size:0.8rem; color:var(--accent-color); cursor:pointer; font-weight:700; display:flex; align-items:center; gap:0.4rem;">
+                <i class="fas fa-chevron-right"></i> ${completedEvents.length} torneo${completedEvents.length === 1 ? '' : 's'} jugado${completedEvents.length === 1 ? '' : 's'} esta temporada
+            </div>
+            <div class="career-history-events-list" data-season-list="${s.absoluteSeason}" style="display:none; margin-top:0.6rem; flex-direction:column; gap:0.4rem;">
+                ${completedEvents.map(e => `
+                <div class="career-history-event-row hover-row" data-event-id="${e.eventId}" style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0.7rem; background:rgba(255,255,255,0.03); border-radius:8px; cursor:pointer;">
+                    <div>
+                        <div style="font-weight:600;">${escapeHtmlCareer(e.name)}</div>
+                        <div style="font-size:0.68rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Temporada ${s.absoluteSeason} · ${e.dateString}</div>
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-secondary);">
+                        🥇 ${escapeHtmlCareer(e.results[0]?.nombre || '-')}
+                    </div>
+                </div>`).join('')}
+            </div>
+        </div>`;
+    }).join('');
+
+    // Toggle de la lista de torneos de cada temporada
+    body.querySelectorAll('.career-history-events-toggle').forEach(toggle => {
+        toggle.addEventListener('click', () => {
+            const season = toggle.dataset.season;
+            const list = body.querySelector(`.career-history-events-list[data-season-list="${season}"]`);
+            if (!list) return;
+            const isOpen = list.style.display === 'flex';
+            list.style.display = isOpen ? 'none' : 'flex';
+            const icon = toggle.querySelector('i');
+            if (icon) icon.className = isOpen ? 'fas fa-chevron-right' : 'fas fa-chevron-down';
+        });
+    });
+
+    // Click en un torneo archivado -> reutiliza el modal de resultados existente
+    body.querySelectorAll('.career-history-event-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const eventId = row.dataset.eventId;
+            let found = null;
+            for (const s of seasons) {
+                found = (s.events || []).find(ev => ev.eventId === eventId);
+                if (found) break;
+            }
+            if (found) showEventResults(found);
+        });
+    });
+
+    modal.classList.add('active');
+}
+
+function escapeHtmlCareer(str) {
+    return String(str ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+// --- PLAYER DETAIL MODAL ---
+
+function _openPlayerDetailModal(career, playerId) {
+    const modal = document.getElementById('career-player-modal');
+    const title = document.getElementById('career-player-title');
+    const body = document.getElementById('career-player-body');
+    if (!modal || !body) return;
+
+    const player = career.players.find(p => p.id === playerId);
+    if (!player) return;
+
+    const lb = career.prLeaderboard;
+    const rank = lb.findIndex(p => p.id === playerId) + 1;
+
+    // Podium counts (de por vida)
+    let first = 0, second = 0, third = 0;
+    (player.eventResults || []).forEach(r => {
+        if (r.rank === 1) first++;
+        else if (r.rank === 2) second++;
+        else if (r.rank === 3) third++;
+    });
+
+    // Average placement
+    const results = player.eventResults || [];
+    const avgTop = results.length > 0 ? (results.reduce((s, r) => s + r.rank, 0) / results.length).toFixed(1) : '-';
+    const ovr = getOvr(player);
+    const ovrColor = OVR_TIER_COLORS[getOvrTier(ovr)];
+
+    title.innerHTML = `<i class="fas fa-user"></i> ${player.nombre}`;
+
+    let currentSort = 'date';
+    let currentFilter = 'all';
+
+    const renderEvents = () => {
+        let filtered = [...results];
+        if (currentFilter === 'cashcup') filtered = filtered.filter(r => r.eventName.includes('Cash Cup'));
+        else if (currentFilter === 'fncs') filtered = filtered.filter(r => r.eventName.includes('FNCS'));
+        else if (currentFilter === 'dreamhack') filtered = filtered.filter(r => r.eventName.includes('DreamHack'));
+
+        if (currentSort === 'rank') filtered.sort((a, b) => a.rank - b.rank);
+
+        return filtered.map(r => `
+            <tr>
+                <td style="font-weight:700; color:${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
+                <td>
+                    ${r.eventName}
+                    <div style="font-size:0.68rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Temporada ${r.season || '-'}</div>
+                </td>
+                <td style="text-align:right; color:var(--accent-color); font-weight:700;">${r.points}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${r.kills}</td>
+                <td style="text-align:right; color:#10b981; font-weight:600;">+${Math.round(r.prEarned)}</td>
+            </tr>
+        `).join('');
+    };
+
+    const render = () => {
+        body.innerHTML = `
+            <div class="player-detail-stats">
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:${ovrColor};">${ovr}</div>
+                    <div class="player-detail-stat-label">OVR</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val">#${rank}</div>
+                    <div class="player-detail-stat-label">Posicion</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:var(--accent-color);">${Math.round(player.prPoints)}</div>
+                    <div class="player-detail-stat-label">PR Points</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val">${player.lifetimeKills}</div>
+                    <div class="player-detail-stat-label">Kills (vida)</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val">${avgTop}</div>
+                    <div class="player-detail-stat-label">Top Medio</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:#a78bfa;">${player.titles}</div>
+                    <div class="player-detail-stat-label">T&iacute;tulos</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:#fbbf24;">${first}</div>
+                    <div class="player-detail-stat-label">1&ordm;</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:#cbd5e1;">${second}</div>
+                    <div class="player-detail-stat-label">2&ordm;</div>
+                </div>
+                <div class="player-detail-stat">
+                    <div class="player-detail-stat-val" style="color:#d97706;">${third}</div>
+                    <div class="player-detail-stat-label">3&ordm;</div>
+                </div>
+            </div>
+
+            <div class="player-detail-controls">
+                <div class="player-detail-filters">
+                    <button class="player-filter-btn${currentFilter === 'all' ? ' active' : ''}" data-filter="all">Todos</button>
+                    <button class="player-filter-btn${currentFilter === 'cashcup' ? ' active' : ''}" data-filter="cashcup">Cash Cup</button>
+                    <button class="player-filter-btn${currentFilter === 'fncs' ? ' active' : ''}" data-filter="fncs">FNCS</button>
+                    <button class="player-filter-btn${currentFilter === 'dreamhack' ? ' active' : ''}" data-filter="dreamhack">DreamHack</button>
+                </div>
+                <div class="player-detail-sort">
+                    <button class="player-filter-btn${currentSort === 'date' ? ' active' : ''}" data-sort="date">Cronologia</button>
+                    <button class="player-filter-btn${currentSort === 'rank' ? ' active' : ''}" data-sort="rank">Por Top</button>
+                </div>
+            </div>
+
+            <table class="pr-modal-table" style="margin-top:0.5rem;">
+                <thead><tr>
+                    <th style="width:40px;">Top</th>
+                    <th>Evento</th>
+                    <th style="text-align:right;">Pts</th>
+                    <th style="text-align:right;">Kills</th>
+                    <th style="text-align:right;">PR</th>
+                </tr></thead>
+                <tbody>${renderEvents()}</tbody>
+            </table>
+            ${results.length === 0 ? '<div style="text-align:center;color:var(--text-secondary);padding:2rem;">Sin eventos completados</div>' : ''}
+        `;
+
+        body.querySelectorAll('.player-filter-btn[data-filter]').forEach(btn => {
+            btn.addEventListener('click', () => { currentFilter = btn.dataset.filter; render(); });
+        });
+        body.querySelectorAll('.player-filter-btn[data-sort]').forEach(btn => {
+            btn.addEventListener('click', () => { currentSort = btn.dataset.sort; render(); });
+        });
+    };
+
+    render();
+    modal.classList.add('active');
+}
+
+// --- FORMATOS MODAL ---
+
+function _openFormatsModal() {
+    const modal = document.getElementById('career-formats-modal');
+    const body = document.getElementById('career-formats-body');
+    if (!modal || !body) return;
+
+    const formats = _getFormatDescriptions();
+
+    const showTab = (tabKey) => {
+        body.innerHTML = formats[tabKey].html;
+        modal.querySelectorAll('.career-format-tab').forEach(t => {
+            t.classList.toggle('active', t.dataset.tab === tabKey);
+        });
+    };
+
+    // Wire tabs
+    modal.querySelectorAll('.career-format-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+            showTab(tab.dataset.tab);
+        });
+    });
+
+    showTab('cashcup');
+    modal.classList.add('active');
+}
+
+// --- EVENT RESULTS ---
+
+function showEventResults(event) {
+    const title = document.getElementById('career-results-title');
+    const body = document.getElementById('career-results-body');
+    if (!title || !body) return;
+
+    title.innerHTML = `<i class="fas fa-trophy"></i> ${event.name} — ${dateToLongString(event.date)}`;
+    body.innerHTML = `
+        <table style="width: 100%; border-collapse: collapse;">
+            <thead><tr style="border-bottom: 2px solid var(--accent-color);">
+                <th style="padding: 0.5rem; text-align: left;">Pos</th>
+                <th style="padding: 0.5rem; text-align: left;">Jugador</th>
+                <th style="padding: 0.5rem; text-align: right;">Puntos</th>
+                <th style="padding: 0.5rem; text-align: right;">Kills</th>
+            </tr></thead>
+            <tbody>
+                ${event.results.map(r => `
+                <tr class="hover-row" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
+                    <td style="padding: 0.5rem; font-weight: 800; color: ${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
+                    <td style="padding: 0.5rem; font-weight: 700;">${r.nombre}</td>
+                    <td style="padding: 0.5rem; text-align: right; font-weight: 700; color: var(--accent-color);">${r.points}</td>
+                    <td style="padding: 0.5rem; text-align: right; color: var(--text-secondary);">${r.kills}</td>
+                </tr>`).join('')}
+            </tbody>
+        </table>
+    `;
+
+    document.getElementById('career-results-modal').classList.add('active');
+}
+
+// --- FNCS CUMULATIVE MODAL ---
+
+function _openFNCSModal(career) {
+    const modal = document.getElementById('career-fncs-modal');
+    const body = document.getElementById('career-fncs-body');
+    if (!modal || !body) return;
+
+    let activeTab = 'cumulative';
+
+    const showTab = (tab) => {
+        activeTab = tab;
+        modal.querySelectorAll('[data-fncs-tab]').forEach(t => t.classList.toggle('active', t.dataset.fncsTab === tab));
+        if (tab === 'cumulative') renderCumulativeTab();
+        else if (tab === 'qualified') renderQualifiedTab();
+        else if (tab === 'semis') renderSemisTab();
+    };
+
+    // Wire tabs
+    modal.querySelectorAll('[data-fncs-tab]').forEach(t => {
+        t.addEventListener('click', () => showTab(t.dataset.fncsTab));
+    });
+
+    // --- HELPERS ---
+    function buildCumulativeData() {
+        const playerStats = {};
+        career.players.forEach(p => {
+            playerStats[p.id] = {
+                id: p.id, nombre: p.nombre,
+                S1_pos: '-', PTS_S1: 0, S1_phase: '',
+                S2_pos: '-', PTS_S2: 0, S2_phase: '',
+                S3_pos: '-', PTS_S3: 0, S3_phase: '',
+                totalPoints: 0, bestTop: 999
+            };
+        });
+
+        career.calendar.forEach(e => {
+            if (e.status === 'COMPLETED' && e.fncsPhase === 'QUALIFIER' && e.results) {
+                const week = e.fncsWeek;
+                const phase = e.presetId === 'FNCS_R3' ? 'R3' : (e.presetId === 'FNCS_R2' ? 'R2' : 'R1');
+                e.results.forEach(r => {
+                    const stat = playerStats[r.id];
+                    if (!stat) return;
+                    const pts = calculateSeriesPoints(phase, r.rank);
+                    if (week === 1 && pts >= stat.PTS_S1) { stat.S1_pos = r.rank; stat.PTS_S1 = pts; stat.S1_phase = phase; }
+                    if (week === 2 && pts >= stat.PTS_S2) { stat.S2_pos = r.rank; stat.PTS_S2 = pts; stat.S2_phase = phase; }
+                    if (week === 3 && pts >= stat.PTS_S3) { stat.S3_pos = r.rank; stat.PTS_S3 = pts; stat.S3_phase = phase; }
+                });
+            }
+        });
+
+        return Object.values(playerStats).map(stat => {
+            stat.totalPoints = stat.PTS_S1 + stat.PTS_S2 + stat.PTS_S3;
+            const positions = [stat.S1_pos, stat.S2_pos, stat.S3_pos].filter(p => p !== '-');
+            stat.weeksPlayed = positions.length;
+            stat.sumPositions = positions.reduce((a, b) => a + b, 0);
+            stat.topMedio = stat.weeksPlayed > 0 ? (stat.sumPositions / stat.weeksPlayed) : 999;
+            stat.topMedioStr = stat.weeksPlayed > 0 ? stat.topMedio.toFixed(1) : '-';
+            stat.bestTop = positions.length > 0 ? Math.min(...positions) : 999;
+            return stat;
+        });
+    }
+
+    function getWeeklyWinners() {
+        const r3Events = career.calendar.filter(e => e.fncsPhase === 'QUALIFIER' && e.presetId === 'FNCS_R3' && e.status === 'COMPLETED');
+        const winners = [];
+        r3Events.forEach(e => {
+            if (e.results?.length >= 1) winners.push({ id: e.results[0].id, week: e.fncsWeek });
+        });
+        return winners;
+    }
+
+    function getQualificationSets(leaderboard) {
+        const winners = getWeeklyWinners();
+        const weeklyWinnerIds = new Set(winners.map(w => w.id));
+        // Nota: ya no hay slots "garantizados" por acabar #2/#3 en R3 — Upper 1 es
+        // simplemente el Top 16 de la tabla acumulativa (ver Career._getFncsCumulativeUpper),
+        // y Lower 1 los siguientes 32. Se mantiene por compatibilidad con quien llame a esto.
+        const guaranteed = new Set();
+
+        const cumulativeGrandsIds = new Set();
+        const sortedByPts = leaderboard.filter(p => !weeklyWinnerIds.has(p.id) && p.totalPoints > 0)
+            .sort((a, b) => b.totalPoints - a.totalPoints || a.topMedio - b.topMedio || a.bestTop - b.bestTop || a.nombre.localeCompare(b.nombre));
+        if (sortedByPts.length >= 1) cumulativeGrandsIds.add(sortedByPts[0].id);
+        if (sortedByPts.length >= 2) cumulativeGrandsIds.add(sortedByPts[1].id);
+
+        const allGrandsIds = new Set([...weeklyWinnerIds, ...cumulativeGrandsIds]);
+
+        // Upper bracket: Top 16 de la tabla acumulativa (excluyendo a Grands)
+        const upperIds = new Set();
+        const restSorted = leaderboard.filter(p => !allGrandsIds.has(p.id) && p.totalPoints > 0)
+            .sort((a, b) => b.totalPoints - a.totalPoints || a.topMedio - b.topMedio || a.bestTop - b.bestTop || a.nombre.localeCompare(b.nombre));
+        for (const p of restSorted) { if (upperIds.size >= 16) break; upperIds.add(p.id); }
+
+        // Lower bracket: siguientes 32
+        const lowerIds = new Set();
+        for (const p of restSorted) { if (!upperIds.has(p.id) && lowerIds.size < 32) lowerIds.add(p.id); }
+
+        return { weeklyWinnerIds, cumulativeGrandsIds, allGrandsIds, guaranteed, upperIds, lowerIds, winners };
+    }
+
+    // --- TAB 1: TABLA ACUMULATIVA ---
+    function renderCumulativeTab() {
+        const leaderboard = buildCumulativeData();
+        const q = getQualificationSets(leaderboard);
+
+        // Sort: weekly winners first (by week), then by points, then avg top, then best top, then alphabetical
+        const sorted = [...leaderboard].sort((a, b) => {
+            const aWinner = q.winners.find(w => w.id === a.id);
+            const bWinner = q.winners.find(w => w.id === b.id);
+            if (aWinner && !bWinner) return -1;
+            if (!aWinner && bWinner) return 1;
+            if (aWinner && bWinner) return aWinner.week - bWinner.week;
+            if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+            if (a.topMedio !== b.topMedio) return a.topMedio - b.topMedio;
+            if (a.bestTop !== b.bestTop) return a.bestTop - b.bestTop;
+            return a.nombre.localeCompare(b.nombre);
+        });
+
+        // Determine where to place the Upper cutoff bar
+        // Find the last player who qualifies for Upper (either by points or guaranteed)
+        let lastUpperIdx = -1;
+        let upperCount = 0;
+        sorted.forEach((p, i) => {
+            if (q.allGrandsIds.has(p.id)) return;
+            if (q.upperIds.has(p.id)) { upperCount++; lastUpperIdx = i; }
+        });
+
+        let lastLowerIdx = -1;
+        let lowerCount = 0;
+        sorted.forEach((p, i) => {
+            if (q.allGrandsIds.has(p.id) || q.upperIds.has(p.id)) return;
+            if (q.lowerIds.has(p.id)) { lowerCount++; lastLowerIdx = i; }
+        });
+
+        // Build rank labels: players with guaranteed Upper who are below cutoff by points
+        // get their points-based rank, not their actual position
+        let ptsRank = 0;
+        const rows = sorted.map((p, i) => {
+            const isGrands = q.allGrandsIds.has(p.id);
+            const isUpper = q.upperIds.has(p.id);
+            const isLower = q.lowerIds.has(p.id);
+            const isGuaranteed = q.guaranteed.has(p.id);
+
+            let rankLabel, rankColor;
+            if (isGrands) {
+                rankLabel = 'Grands';
+                rankColor = 'color:#fbbf24; font-size:0.7rem;';
+            } else {
+                ptsRank++;
+                rankLabel = ptsRank.toString();
+                rankColor = isUpper ? 'color:#10b981;' : isLower ? 'color:#f59e0b;' : 'color:var(--text-secondary);';
+            }
+
+            let row = `<tr class="hover-row fncs-row" data-nombre="${p.nombre.toLowerCase()}"${isGuaranteed ? ' style="background:rgba(16,185,129,0.06);"' : ''}>
+                <td style="font-weight:900; ${rankColor}">${rankLabel}</td>
+                <td style="font-weight:700;">${p.nombre}${isGuaranteed ? ' <span style="font-size:0.6rem;color:#10b981;">★</span>' : ''}</td>
+                <td style="text-align:right; font-weight:800; color:var(--accent-color);">${p.totalPoints}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.topMedioStr}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S1_pos !== '-' ? `${p.S1_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S1_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S1}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S2_pos !== '-' ? `${p.S2_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S2_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S2}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S3_pos !== '-' ? `${p.S3_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S3_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S3}</td>
+            </tr>`;
+
+            if (i === lastUpperIdx) {
+                row += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Upper Bracket (${upperCount})</span></div></td></tr>`;
+            }
+            if (i === lastLowerIdx) {
+                row += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Lower Bracket (${lowerCount})</span></div></td></tr>`;
+            }
+
+            return row;
+        }).join('');
+
+        // Insert Grands divider
+        const grandsCount = q.allGrandsIds.size;
+        let finalRows = '';
+        let grandsInserted = false;
+        sorted.forEach((p, i) => {
+            if (!q.allGrandsIds.has(p.id) && !grandsInserted && grandsCount > 0) {
+                grandsInserted = true;
+                finalRows += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Grand Finals (${grandsCount})</span></div></td></tr>`;
+            }
+            // Find the row for this index
+            const rowParts = rows.split('</tr>');
+            // Actually let's just rebuild with dividers inline
+        });
+
+        // Simpler approach: rebuild with dividers inline
+        let tableHtml = '';
+        let grandsDiv = false;
+        ptsRank = 0;
+        sorted.forEach((p, i) => {
+            const isGrands = q.allGrandsIds.has(p.id);
+            const isUpper = q.upperIds.has(p.id);
+            const isLower = q.lowerIds.has(p.id);
+            const isGuaranteed = q.guaranteed.has(p.id);
+
+            if (!isGrands && !grandsDiv && grandsCount > 0) {
+                grandsDiv = true;
+                tableHtml += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Grand Finals (${grandsCount})</span></div></td></tr>`;
+            }
+
+            let rankLabel, rankColor;
+            if (isGrands) {
+                rankLabel = 'Grands';
+                rankColor = 'color:#fbbf24; font-size:0.7rem;';
+            } else {
+                ptsRank++;
+                rankLabel = ptsRank.toString();
+                rankColor = isUpper ? 'color:#10b981;' : isLower ? 'color:#f59e0b;' : 'color:var(--text-secondary);';
+            }
+
+            tableHtml += `<tr class="hover-row fncs-row" data-nombre="${p.nombre.toLowerCase()}"${isGuaranteed ? ' style="background:rgba(16,185,129,0.06);"' : ''}>
+                <td style="font-weight:900; ${rankColor}">${rankLabel}</td>
+                <td style="font-weight:700;">${p.nombre}${isGuaranteed ? ' <span style="font-size:0.6rem;color:#10b981;">★</span>' : ''}</td>
+                <td style="text-align:right; font-weight:800; color:var(--accent-color);">${p.totalPoints}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.topMedioStr}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S1_pos !== '-' ? `${p.S1_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S1_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S1}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S2_pos !== '-' ? `${p.S2_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S2_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S2}</td>
+                <td style="text-align:right; color:var(--text-secondary);">${p.S3_pos !== '-' ? `${p.S3_pos} <span style="font-size:0.65rem;opacity:0.6;">(${p.S3_phase})</span>` : '-'}</td>
+                <td style="text-align:right; color:#a78bfa; font-weight:700;">${p.PTS_S3}</td>
+            </tr>`;
+
+            if (i === lastUpperIdx) {
+                tableHtml += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Upper Bracket (${upperCount})</span></div></td></tr>`;
+            }
+            if (i === lastLowerIdx) {
+                tableHtml += `<tr class="fncs-row"><td colspan="10" style="padding:0.2rem 0;"><div class="fastsim-lb-cutoff"><span>Lower Bracket (${lowerCount})</span></div></td></tr>`;
+            }
+        });
+
+        body.innerHTML = `
+            <input type="text" class="fncs-search" id="fncs-cum-search" placeholder="Buscar jugador...">
+            <table class="pr-modal-table">
+                <thead><tr>
+                    <th style="width:50px;">#</th>
+                    <th style="text-align:left;">Jugador</th>
+                    <th style="text-align:right;">Puntos</th>
+                    <th style="text-align:right;">Top Medio</th>
+                    <th style="text-align:right;">S1</th>
+                    <th style="text-align:right;">PTS S1</th>
+                    <th style="text-align:right;">S2</th>
+                    <th style="text-align:right;">PTS S2</th>
+                    <th style="text-align:right;">S3</th>
+                    <th style="text-align:right;">PTS S3</th>
+                </tr></thead>
+                <tbody>${tableHtml}</tbody>
+            </table>
+        `;
+
+        document.getElementById('fncs-cum-search')?.addEventListener('input', (e) => {
+            const q = e.target.value.toLowerCase();
+            body.querySelectorAll('.fncs-row').forEach(row => {
+                const name = row.dataset.nombre || '';
+                row.style.display = !q || name.includes(q) ? '' : 'none';
+            });
+        });
+    }
+
+    // --- TAB 2: CLASIFICADOS A GRANDS ---
+    function renderQualifiedTab() {
+        const leaderboard = buildCumulativeData();
+        const q = getQualificationSets(leaderboard);
+
+        const slots = [
+            { label: 'Ganador S1', source: 'Qualifiers', id: null },
+            { label: 'Ganador S2', source: 'Qualifiers', id: null },
+            { label: 'Ganador S3', source: 'Qualifiers', id: null },
+            { label: 'Acumulativo #1', source: 'Qualifiers', id: null },
+            { label: 'Acumulativo #2', source: 'Qualifiers', id: null },
+            { label: 'Upper 1 Winner', source: 'Upper', id: null },
+            { label: 'Upper 2 Winner', source: 'Upper', id: null },
+            { label: 'Upper 3 VR #1', source: 'Upper', id: null },
+            { label: 'Upper 3 VR #2', source: 'Upper', id: null },
+            { label: 'Upper 3 VR #3', source: 'Upper', id: null },
+            { label: 'Upper 3 VR #4', source: 'Upper', id: null },
+            { label: 'Upper 3 Winner', source: 'Upper', id: null },
+            { label: 'Lower 3 #1', source: 'Lower', id: null },
+            { label: 'Lower 3 #2', source: 'Lower', id: null },
+            { label: 'LCQ #1', source: 'LCQ', id: null },
+            { label: 'LCQ #2', source: 'LCQ', id: null },
+        ];
+
+        // Fill weekly winners
+        q.winners.forEach(w => {
+            const idx = w.week - 1;
+            if (idx < 3) { slots[idx].id = w.id; }
+        });
+
+        // Fill cumulative
+        const cumSorted = leaderboard.filter(p => !q.weeklyWinnerIds.has(p.id) && p.totalPoints > 0)
+            .sort((a, b) => b.totalPoints - a.totalPoints);
+        if (cumSorted.length >= 1) slots[3].id = cumSorted[0].id;
+        if (cumSorted.length >= 2) slots[4].id = cumSorted[1].id;
+
+        // Fill bracket winners from completed events
+        const fncsIds = career.calendar.find(e => e.fncsIds)?.fncsIds;
+        if (fncsIds) {
+            const getRes = (evtId) => career.calendar.find(e => e.id === evtId)?.results || [];
+            const u1 = getRes(fncsIds.upper1); if (u1[0]) slots[5].id = u1[0].id;
+            const u2 = getRes(fncsIds.upper2); if (u2[0]) slots[6].id = u2[0].id;
+            const u3 = getRes(fncsIds.upper3);
+            for (let i = 0; i < 5 && i < u3.length; i++) slots[7 + i].id = u3[i].id;
+            const l3 = getRes(fncsIds.lower3);
+            if (l3[0]) slots[12].id = l3[0].id;
+            if (l3[1]) slots[13].id = l3[1].id;
+            const lcq = getRes(fncsIds.lcqFinal);
+            if (lcq[0]) slots[14].id = lcq[0].id;
+            if (lcq[1]) slots[15].id = lcq[1].id;
+        }
+
+        const sourceColors = { Qualifiers: '#8b5cf6', Upper: '#10b981', Lower: '#f59e0b', LCQ: '#f43f5e' };
+
+        body.innerHTML = `
+            <div class="grands-slots">
+                ${slots.map(s => {
+                    const player = s.id ? career.players.find(p => p.id === s.id) : null;
+                    const color = sourceColors[s.source] || '#8b5cf6';
+                    return `<div class="grands-slot${player ? ' grands-slot-filled' : ''}" style="border-color:${player ? color : 'rgba(255,255,255,0.08)'};">
+                        <div class="grands-slot-source" style="color:${color};">${s.source}</div>
+                        <div class="grands-slot-name">${player ? player.nombre : ''}</div>
+                        <div class="grands-slot-label">${player ? '' : s.label}</div>
+                    </div>`;
+                }).join('')}
+            </div>
+        `;
+    }
+
+    // --- TAB 3: SEMIFINALES ---
+    function renderSemisTab() {
+        const fncsIds = career.calendar.find(e => e.fncsIds)?.fncsIds;
+        if (!fncsIds) { body.innerHTML = '<div style="text-align:center;color:var(--text-secondary);padding:2rem;">Semifinales no disponibles todavia</div>'; return; }
+
+        // ↑ = sigue vivo/sube de bracket (verde u oro si es a Grand Finals), ↓ = desciende de
+        // bracket o queda eliminado (naranja si sigue vivo en el Lower, rojo si es un descenso
+        // real desde el Upper o una eliminación definitiva) — ver petición de "flechitas" y
+        // "descensos y eliminaciones en rojo".
+        const brackets = [
+            { id: fncsIds.upper1, label: 'Upper 1', lines: [
+                { pos: 1, text: '↑ 1º a Grand Finals', color: '#fbbf24' },
+                { pos: 13, text: '↑ Top 13 se mantienen en Upper 2', color: '#10b981' },
+                { pos: 16, text: '↓ Descienden a Lower 2', color: '#ef4444' }
+            ] },
+            { id: fncsIds.upper2, label: 'Upper 2', lines: [
+                { pos: 1, text: '↑ 1º a Grand Finals', color: '#fbbf24' },
+                { pos: 13, text: '↑ Top 13 a Upper 3', color: '#10b981' },
+                { pos: 16, text: '↓ Descienden a Lower 3', color: '#ef4444' }
+            ] },
+            { id: fncsIds.upper3, label: 'Upper 3 (Reboot)', lines: [
+                { pos: 5, text: '↑ Top 5 a Grand Finals', color: '#fbbf24' },
+                { pos: 13, text: '↓ 6º-13º a Lower 3', color: '#ef4444' },
+                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+            ] },
+            { id: fncsIds.lower1, label: 'Lower 1', lines: [
+                { pos: 4, text: '↑ Top 4 ascienden a Upper 2', color: '#10b981' },
+                { pos: 32, text: '↓ Resto a Lower 2', color: '#f59e0b' }
+            ] },
+            { id: fncsIds.lower2, label: 'Lower 2', lines: [
+                { pos: 4, text: '↑ Top 4 ascienden a Upper 3', color: '#10b981' },
+                { pos: 9, text: '↓ 5º-9º a Lower 3', color: '#f59e0b' },
+                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+            ] },
+            { id: fncsIds.lower3, label: 'Lower 3', lines: [
+                { pos: 2, text: '↑ Top 2 a Grand Finals', color: '#fbbf24' },
+                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+            ] },
+        ];
+
+        const upperHtml = brackets.slice(0, 3).map(b => renderBracketTable(b)).join('');
+        const lowerHtml = brackets.slice(3).map(b => renderBracketTable(b)).join('');
+
+        body.innerHTML = `
+            <div style="font-weight:800; font-size:0.9rem; color:var(--accent-color); margin-bottom:0.5rem;"><i class="fas fa-arrow-up"></i> UPPER BRACKET</div>
+            <div class="semis-grid">${upperHtml}</div>
+            <div style="font-weight:800; font-size:0.9rem; color:#6366f1; margin:1rem 0 0.5rem;"><i class="fas fa-arrow-down"></i> LOWER BRACKET</div>
+            <div class="semis-grid">${lowerHtml}</div>
+        `;
+    }
+
+    function renderBracketTable(bracket) {
+        const evt = career.calendar.find(e => e.id === bracket.id);
+        const results = evt?.results || [];
+        const completed = evt?.status === 'COMPLETED';
+
+        let rows = '';
+        if (completed && results.length > 0) {
+            results.forEach((r, i) => {
+                const rank = i + 1;
+                const line = bracket.lines.find(l => l.pos === rank);
+                rows += `<tr>
+                    <td style="font-weight:800; color:${rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${rank}</td>
+                    <td style="font-weight:600;">${r.nombre}</td>
+                    <td style="text-align:right; color:var(--accent-color); font-weight:700;">${r.points}</td>
+                    <td style="text-align:right; color:var(--text-secondary);">${r.kills}</td>
+                </tr>`;
+                if (line) {
+                    rows += `<tr><td colspan="4" style="padding:0.15rem 0;"><div class="fastsim-lb-cutoff"><span style="color:${line.color};">${line.text}</span></div></td></tr>`;
+                }
+            });
+        } else {
+            bracket.lines.forEach(l => {
+                for (let j = 0; j < l.pos - (rows.split('<tr>').length - 1); j++) {
+                    rows += `<tr><td colspan="4" style="padding:0.3rem; color:var(--text-secondary); opacity:0.3;">—</td></tr>`;
+                }
+                rows += `<tr><td colspan="4" style="padding:0.15rem 0;"><div class="fastsim-lb-cutoff"><span style="color:${l.color};">${l.text}</span></div></td></tr>`;
+            });
+        }
+
+        return `<div class="semi-bracket-card">
+            <div class="semi-bracket-title">${bracket.label}${completed ? ' <span style="color:#10b981;font-size:0.7rem;">✓</span>' : ''}</div>
+            <table class="pr-modal-table semi-table">
+                <thead><tr><th>#</th><th>Jugador</th><th style="text-align:right;">Pts</th><th style="text-align:right;">Kills</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        </div>`;
+    }
+
+    showTab('cumulative');
+    modal.classList.add('active');
+}
+
+// --- GLOBAL CAREER STATE ---
+
+let activeCareer = null;
+
+function startNewCareer(playerDataList) {
+    activeCareer = new Career(playerDataList);
+    activeCareer.showCareerScreen();
+    return activeCareer;
+}
+
+function getActiveCareer() {
+    return activeCareer;
+}
+
+function setActiveCareer(career) {
+    activeCareer = career;
+}
+
+// --- PUENTES GLOBALES CON main.js PARA EL BOTÓN "VOLVER" DE UN TORNEO ---
+//
+// main.js no importa career.js (evita import circular), así que usa estos dos puentes
+// globales para avisar cuando el usuario abandona o termina un torneo de Carrera:
+//   - window.__onCareerTournamentBack(eventId): el usuario pulsó "Volver" a mitad de partida.
+//   - window.__resolveCareerCheckpoint(eventId, sim): el torneo terminó normalmente.
+// A su vez, career.js expone window.hasResumableCareerTournament (definida en main.js) para
+// saber si el evento actual tiene un checkpoint pendiente y mostrar "Continuar Torneo".
+
+window.__onCareerTournamentBack = function (eventId) {
+    const career = activeCareer;
+    if (!career) return;
+    if (career._currentEventId === eventId) {
+        career.state = 'EVENT_PENDING';
+    }
+    career.showCareerScreen();
+};
+
+window.__resolveCareerCheckpoint = function (eventId, simulation) {
+    if (!activeCareer) {
+        // El torneo se restauró sin haber entrado antes en Carrera esta sesión (p.ej. tras
+        // recargar la página y pulsar "Continuar Torneo" desde el menú principal).
+        continueSavedCareer();
+    }
+    const career = activeCareer;
+    if (!career) {
+        document.getElementById('menu-ui').style.display = '';
+        return;
+    }
+    const event = career.calendar.find(e => e.id === eventId);
+    if (event) {
+        career.onEventComplete(simulation, event);
+    } else {
+        career.showCareerScreen();
+    }
+};
+
+// --- EXPORTS ---
+
+export {
+    Career, startNewCareer, getActiveCareer, setActiveCareer, renderCareerUI,
+    hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer
+};

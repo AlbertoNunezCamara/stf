@@ -1,0 +1,843 @@
+// Generación procedural del mundo 3D (terreno, biomas, ríos, carreteras, vegetación y pueblos).
+// Fuentes de datos (las mismas que usa la simulación + la imagen del mapa como "plano"):
+//  - mapGrid (casillas de agua de la simulación)
+//  - img/mapa.png: NO se pinta tal cual; se lee para clasificar cada zona en un bioma
+//    (agua, nieve, desierto, hierba, hierba seca, bosque), detectar ríos y carreteras,
+//    y con eso se generan el heightmap, el splat map de materiales y la capa de calles.
+import * as THREE from 'three';
+import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
+import { layoutTowns, buildTownMeshes, getGroundPlan } from './Towns3D.js';
+import { VegetationSystem, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
+import { installRenderHooks } from './FpsMeter.js';
+import { decodeHeightmap } from './HeightmapImport.js';
+import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
+
+// Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
+// procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
+// Formatos: PNG de 8/16 bits o RAW .r16 (uint16 little-endian, cuadrado).
+//  - rotation: grados antihorarios que hay que girar la imagen para que el norte quede arriba (0/90/180/270)
+//  - rect: dónde cae el mapa (0-100) dentro de la imagen ya girada, en fracciones de la imagen
+//    (ajustado por mínimos cuadrados con la costa de img/mapa.png)
+//  - seaLevel: valor (0-1) de la orilla (por debajo, agua)
+//  - shoreLevel/shoreHeight: entre seaLevel y shoreLevel la imagen solo tiene la rampa difuminada de la
+//    costa; se comprime a una playa de 0,5 a shoreHeight metros (si no, toda la isla queda en acantilado)
+//  - heightScale: metros entre shoreLevel y el blanco
+export const CUSTOM_HEIGHTMAP = {
+    urls: ['img/heightmap.png', 'img/heightmap.r16'],
+    rotation: 90,
+    rect: { x: 0.0177, y: -0.015, w: 0.813, h: 0.8133 },
+    seaLevel: 0.38,
+    shoreLevel: 0.56,
+    shoreHeight: 2.5,
+    heightScale: 40,
+};
+
+// Valor (0-1) del heightmap propio en coordenadas de mapa, con el giro/recorte de CUSTOM_HEIGHTMAP
+function sampleCustom(hm, mx, my) {
+    const { rotation, rect } = CUSTOM_HEIGHTMAP;
+    const u = rect.x + mx / 100 * rect.w, v = rect.y + my / 100 * rect.h;
+    // (u, v) en la imagen girada -> (x, y) en la imagen original
+    const [x, y] = rotation === 90 ? [1 - v, u] : rotation === 180 ? [1 - u, 1 - v] : rotation === 270 ? [v, 1 - u] : [u, v];
+    const W = hm.width, H = hm.height, d = hm.data;
+    const px = Math.max(0, Math.min(W - 1.001, x * (W - 1))), py = Math.max(0, Math.min(H - 1.001, y * (H - 1)));
+    const x0 = Math.floor(px), y0 = Math.floor(py), fx = px - x0, fy = py - y0;
+    return (d[y0 * W + x0] * (1 - fx) + d[y0 * W + x0 + 1] * fx) * (1 - fy) + (d[(y0 + 1) * W + x0] * (1 - fx) + d[(y0 + 1) * W + x0 + 1] * fx) * fy;
+}
+
+async function loadCustomHeightmap() {
+    for (const url of CUSTOM_HEIGHTMAP.urls) {
+        try {
+            const r = await fetch(url, { cache: 'no-cache' });
+            if (!r.ok) continue;
+            const hm = await decodeHeightmap(await r.arrayBuffer());
+            console.info(`[Terreno] Heightmap propio: ${url} (${hm.width}×${hm.height}, ${hm.depth} bits)`);
+            return hm;
+        } catch (e) {
+            console.warn(`[Terreno] No se pudo leer ${url}, se usa el relieve procedural:`, e);
+        }
+    }
+    return null;
+}
+
+// Escala: 1 unidad del mapa (0-100) = S metros. El relieve es un heightmap de NV×NV muestras.
+export const S = 8;
+export const HALF = 50 * S;
+const RES = 512;              // segmentos del terreno por lado (heightmap de NV×NV muestras)
+const NV = RES + 1;           // vértices por lado
+const K = RES / 100;          // vértices por unidad de mapa
+const BRES = 256;             // resolución de la clasificación de biomas
+const MRES = 1024;            // resolución de las máscaras (ríos, carreteras) = la de la imagen
+const TEX_RES = 4096;         // resolución de la textura generada del terreno (~5 px/m: calles nítidas)
+const WATER_DEPTH = -3.2;
+const RIVER_DEPTH = -2.2;
+const SEA_FLOOR = '#1d5a80';
+
+// Los pueblos 3D ocupan algo más que la zona de la simulación (se parecen más a la imagen)
+export const POI_VISUAL_SCALE = 1.35;
+
+export const toWorldX = (mx) => mx * S - HALF;
+export const toWorldZ = (my) => my * S - HALF;
+
+let heights = null;   // Float32Array NV*NV (altura en mundo)
+let biomes = null;    // Uint8Array BRES*BRES
+let roadMask = null;  // Uint8Array MRES*MRES: 0 nada, 1 carretera, 2 explanada/asfalto urbano
+let riverField = null; // Float32Array MRES*MRES (0..1, suavizado)
+let mapPixels = null;  // RGBA de la imagen a MRES (para el relieve por sombreado)
+let poiMask = null;    // Uint8Array MRES*MRES: 1 dentro de un pueblo (zona visual)
+
+export const BIOME = { WATER: 0, SNOW: 1, SAND: 2, GRASS: 3, DRY: 4, FOREST: 5, PAVED: 6 };
+
+// Altura del suelo (mundo) en coordenadas de mapa, interpolada bilinealmente
+export function groundAt(mx, my) {
+    if (!heights) return 0;
+    const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    const h00 = heights[j * NV + i], h10 = heights[j * NV + i + 1];
+    const h01 = heights[(j + 1) * NV + i], h11 = heights[(j + 1) * NV + i + 1];
+    const h = (h00 * (1 - fx) + h10 * fx) * (1 - fy) + (h01 * (1 - fx) + h11 * fx) * fy;
+    return Math.max(h, -0.3); // en el agua, "flotan" a nivel del agua
+}
+
+// Altura real del terreno (incluido el fondo del agua)
+export function terrainAt(mx, my) {
+    if (!heights) return 0;
+    const i = Math.max(0, Math.min(RES, Math.round(mx * K))), j = Math.max(0, Math.min(RES, Math.round(my * K)));
+    return heights[j * NV + i];
+}
+
+export function biomeAt(mx, my) {
+    if (!biomes) return BIOME.GRASS;
+    const i = Math.max(0, Math.min(BRES - 1, Math.floor(mx * BRES / 100)));
+    const j = Math.max(0, Math.min(BRES - 1, Math.floor(my * BRES / 100)));
+    return biomes[j * BRES + i];
+}
+
+const maskIdx = (mx, my) => {
+    const i = Math.max(0, Math.min(MRES - 1, Math.floor(mx * MRES / 100)));
+    const j = Math.max(0, Math.min(MRES - 1, Math.floor(my * MRES / 100)));
+    return j * MRES + i;
+};
+export const roadAt = (mx, my) => roadMask ? roadMask[maskIdx(mx, my)] : 0;
+export const isWaterAt = (mx, my) => terrainAt(mx, my) < -0.5;
+
+// ---------- Ruido determinista ----------
+export function hash(x, y) {
+    let h = (x * 374761393 + y * 668265263) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177 | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function valueNoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+}
+export function fbm(x, y) {
+    return valueNoise(x, y) * 0.55 + valueNoise(x * 2.1, y * 2.1) * 0.3 + valueNoise(x * 4.3, y * 4.3) * 0.15;
+}
+export function mulberry32(seed) {
+    return () => {
+        seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+        let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Caja promedio (box blur) sobre un array cuadrado, radio r — con imagen integral
+function boxBlur(src, n, r) {
+    const integ = new Float64Array((n + 1) * (n + 1));
+    for (let y = 0; y < n; y++) {
+        let row = 0;
+        for (let x = 0; x < n; x++) {
+            row += src[y * n + x];
+            integ[(y + 1) * (n + 1) + x + 1] = integ[y * (n + 1) + x + 1] + row;
+        }
+    }
+    const out = new Float32Array(n * n);
+    for (let y = 0; y < n; y++) {
+        const y0 = Math.max(0, y - r), y1 = Math.min(n, y + r + 1);
+        for (let x = 0; x < n; x++) {
+            const x0 = Math.max(0, x - r), x1 = Math.min(n, x + r + 1);
+            const sum = integ[y1 * (n + 1) + x1] - integ[y0 * (n + 1) + x1] - integ[y1 * (n + 1) + x0] + integ[y0 * (n + 1) + x0];
+            out[y * n + x] = sum / ((x1 - x0) * (y1 - y0));
+        }
+    }
+    return out;
+}
+
+// ---------- Lectura de la imagen: biomas + máscaras ----------
+async function loadMapPixels(size) {
+    // fetch + createImageBitmap: también funciona con la pestaña en segundo plano (un <img>
+    // puede quedarse sin decodificar y el mapa no terminaría de generarse)
+    let img;
+    try {
+        img = await createImageBitmap(await (await fetch('img/mapa.png')).blob());
+    } catch (e) {
+        img = new Image();
+        img.src = 'img/mapa.png';
+        await img.decode();
+    }
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, size, size);
+    return ctx.getImageData(0, 0, size, size).data;
+}
+
+function classifyBiomes(data) {
+    const out = new Uint8Array(BRES * BRES);
+    for (let k = 0; k < BRES * BRES; k++) {
+        const r = data[k * 4], g = data[k * 4 + 1], b = data[k * 4 + 2];
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+        let t;
+        if (b > r + 35 && b > g - 5) t = BIOME.WATER;
+        else if (min > 150 && b >= r - 15) t = BIOME.SNOW;
+        else if (r > g + 12 && g > b + 25 && r > 140) t = BIOME.SAND;
+        else if (b < 70 && r > 95 && g > 105 && Math.abs(r - g) < 45) t = BIOME.DRY;
+        else if (max - min < 28 && lum > 85) t = BIOME.PAVED;
+        else if (g >= r && g >= b && lum < 95) t = BIOME.FOREST;
+        else t = BIOME.GRASS;
+        out[k] = t;
+    }
+    // Filtro de moda 3×3 para quitar píxeles sueltos; lo "pavimentado" se reasigna al bioma vecino
+    // (las carreteras y plazas van en su propia máscara)
+    const clean = new Uint8Array(out);
+    const counts = new Uint8Array(7);
+    for (let y = 1; y < BRES - 1; y++) {
+        for (let x = 1; x < BRES - 1; x++) {
+            counts.fill(0);
+            for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+                const yy = Math.max(0, Math.min(BRES - 1, y + dy)), xx = Math.max(0, Math.min(BRES - 1, x + dx));
+                counts[out[yy * BRES + xx]]++;
+            }
+            counts[BIOME.PAVED] = 0;
+            let best = out[y * BRES + x] === BIOME.PAVED ? BIOME.GRASS : out[y * BRES + x];
+            for (let t = 0; t < 7; t++) if (counts[t] > counts[best]) best = t;
+            if (counts[best] >= 13 || out[y * BRES + x] === BIOME.PAVED) clean[y * BRES + x] = best;
+        }
+    }
+    return clean;
+}
+
+function buildMasks(data) {
+    const N = MRES;
+    mapPixels = data;
+    poiMask = new Uint8Array(N * N);
+    for (const [name, area] of Object.entries(CITY_AREAS)) {
+        const c = SPOT_COORDS[name];
+        if (!c) continue;
+        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
+        for (let y = Math.max(0, Math.floor((c.y - ry) * N / 100)); y <= Math.min(N - 1, Math.ceil((c.y + ry) * N / 100)); y++)
+            for (let x = Math.max(0, Math.floor((c.x - rx) * N / 100)); x <= Math.min(N - 1, Math.ceil((c.x + rx) * N / 100)); x++) {
+                const mx = x * 100 / N, my = y * 100 / N;
+                if (!area.radius || Math.hypot(mx - c.x, my - c.y) <= rx) poiMask[y * N + x] = 1;
+            }
+    }
+    const river = new Float32Array(N * N);
+    const road = new Uint8Array(N * N);
+    for (let k = 0; k < N * N; k++) {
+        const r = data[k * 4], g = data[k * 4 + 1], b = data[k * 4 + 2];
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+        const x = k % N, y = Math.floor(k / N);
+        const biome = biomes[Math.floor(y * BRES / N) * BRES + Math.floor(x * BRES / N)];
+        // Río: azul verdoso oscuro (distinto del mar, que es más saturado y claro)
+        if (b > g && g >= r - 5 && b > 70 && b < 135 && r < 80 && b - r > 28 && !(b > r + 60 && g > 85)) river[k] = 1;
+        // Carretera: gris poco saturado (en la nieve solo el asfalto oscuro)
+        else if (biome !== BIOME.SNOW && max - min < 24 && lum > 95 && lum < 185 && min < 160) road[k] = 1;
+        else if (max - min < 22 && lum < 80 && lum > 18 && biome === BIOME.SAND) road[k] = 1; // asfalto oscuro (desierto, circuito)
+    }
+    // Limpieza: fuera píxeles de carretera aislados
+    const cleaned = new Uint8Array(road);
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+        if (!road[y * N + x]) continue;
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) n += road[(y + dy) * N + x + dx];
+        if (n < 4) cleaned[y * N + x] = 0;
+    }
+    // Fuera manchas sueltas (bordes de rocas, sombras): solo sobreviven trazos conectados grandes
+    const label = new Int32Array(N * N);
+    const stack = new Int32Array(N * N);
+    for (let start = 0; start < N * N; start++) {
+        if (!cleaned[start] || label[start]) continue;
+        let sp = 0, size = 0;
+        const comp = [];
+        stack[sp++] = start; label[start] = 1;
+        while (sp) {
+            const k = stack[--sp];
+            comp.push(k); size++;
+            const x = k % N, y = (k / N) | 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const xx = x + dx, yy = y + dy;
+                if (xx < 0 || yy < 0 || xx >= N || yy >= N) continue;
+                const kk = yy * N + xx;
+                if (cleaned[kk] && !label[kk]) { label[kk] = 1; stack[sp++] = kk; }
+            }
+        }
+        if (size < 60) for (const k of comp) cleaned[k] = 0;
+    }
+    // Carretera fina (1) vs. explanada urbana (2), según la densidad alrededor
+    const density = boxBlur(cleaned, N, 5);
+    for (let k = 0; k < N * N; k++) if (cleaned[k]) cleaned[k] = density[k] > 0.5 ? 2 : 1;
+    roadMask = cleaned;
+    riverField = boxBlur(river, N, 2);
+}
+
+// ---------- Relieve (heightmap) ----------
+// El terreno es un heightmap propio de NV×NV muestras (una por vértice del PlaneGeometry), generado de
+// forma determinista a partir de la imagen del mapa: la tierra firme se eleva sobre la costa hasta una
+// meseta, con más altura en la nieve; encima, colinas redondeadas, mesetas y macizos dispersos (sin
+// pisar pueblos, ríos ni carreteras); valles anchos en los ríos, carreteras suavizadas y explanadas
+// llanas en los pueblos.
+const HILL_SEED = 1207;
+const MAX_HILLS = 260;
+
+// Distancia (en u. de mapa) de un punto al borde de la zona visual de un pueblo (0 dentro)
+function poiDistance(mx, my) {
+    let best = Infinity;
+    for (const [name, area] of Object.entries(CITY_AREAS)) {
+        const c = SPOT_COORDS[name];
+        if (!c) continue;
+        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
+        const d = area.radius ? Math.max(0, Math.hypot(mx - c.x, my - c.y) - rx)
+            : Math.hypot(Math.max(0, Math.abs(mx - c.x) - rx), Math.max(0, Math.abs(my - c.y) - ry));
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+// Colinas, mesetas y macizos: posiciones y formas (deterministas)
+function placeHills(land) {
+    const rng = mulberry32(HILL_SEED);
+    const landAt = (mx, my) => {
+        const i = Math.round(mx * K), j = Math.round(my * K);
+        return i >= 0 && j >= 0 && i <= RES && j <= RES && land[j * NV + i] > 0.5;
+    };
+    const clear = (mx, my) => landAt(mx, my) && riverField[maskIdx(mx, my)] < 0.05 && !roadAt(mx, my);
+    const hills = [];
+    for (let t = 0; t < 14000 && hills.length < MAX_HILLS; t++) {
+        const mx = 2 + rng() * 96, my = 2 + rng() * 96;
+        const b = biomeAt(mx, my);
+        if (b === BIOME.WATER) continue;
+        // Muchas lomas pequeñas y algunas grandes
+        const big = rng() < 0.3;
+        let r = big ? 3 + rng() * 2.6 : 1.2 + rng() * 1.6, h = big ? 7 + rng() * 9 : 3 + rng() * 5, type = rng() < 0.22 ? 'plateau' : 'dome';
+        if (b === BIOME.SNOW) { h *= 1.7; r *= 1.2; }
+        if (b === BIOME.SAND && rng() < 0.65) { type = 'mesa'; h = 7 + rng() * 9; }
+        if ((b === BIOME.SNOW && rng() < 0.15) || (b === BIOME.FOREST && rng() < 0.05)) { type = 'massif'; r = 6 + rng() * 5; h = 22 + rng() * 18; }
+        if (poiDistance(mx, my) < r * 0.9 + 2.5) continue;
+        if (!clear(mx, my)) continue;
+        let ok = true;
+        for (let a = 0; a < 8 && ok; a++) {
+            const ax = Math.cos(a * Math.PI / 4), ay = Math.sin(a * Math.PI / 4);
+            if (!clear(mx + ax * r * 0.65, my + ay * r * 0.65) || !landAt(mx + ax * r, my + ay * r)) ok = false;
+        }
+        if (!ok || hills.some(o => Math.hypot(o.mx - mx, o.my - my) < (o.r + r) * 0.72)) continue;
+        hills.push({ mx, my, r, h, type, seed: rng() * 97 });
+    }
+    return hills;
+}
+
+// Perfil radial de cada tipo de colina (d = distancia normalizada, 0 centro, 1 borde)
+function hillProfile(type, d) {
+    if (d >= 1) return 0;
+    if (type === 'plateau') return smoothstep(1, 0.5, d);                                  // cima plana
+    if (type === 'mesa') return 0.45 * smoothstep(1, 0.86, d) + 0.55 * smoothstep(0.66, 0.56, d); // dos escalones
+    if (type === 'massif') return Math.pow(1 - d * d, 1.6);
+    const t = 1 - d * d; return t * t;                                                    // cúpula
+}
+
+function buildHeights(custom) {
+    // 2-4) Relieve base: el heightmap propio si lo hay (con su costa), si no el procedural.
+    // 5-8) Ajustes que necesita el juego (se aplican siempre)
+    if (custom) return fitToGame(customRelief(custom));
+    // 1) Tierra / agua
+    const land = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+        const mx = i / K, my = j / K, b = biomeAt(mx, my);
+        const simWater = (mapGrid[Math.min(99, Math.floor(my))] || [])[Math.min(99, Math.floor(mx))] === 'WATER';
+        land[j * NV + i] = b === BIOME.WATER || (simWater && b !== BIOME.SNOW && b !== BIOME.SAND) ? 0 : 1;
+    }
+    return fitToGame(proceduralRelief(land));
+}
+
+// Relieve desde un heightmap externo (CUSTOM_HEIGHTMAP): manda también la costa y los lagos (lo que
+// queda bajo seaLevel es agua, con el fondo bajando poco a poco desde la orilla).
+function customRelief(hm) {
+    const { heightScale, seaLevel, shoreLevel, shoreHeight } = CUSTOM_HEIGHTMAP;
+    const h = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+        const s = sampleCustom(hm, i / K, j / K);
+        h[j * NV + i] = s >= shoreLevel ? shoreHeight + (s - shoreLevel) / (1 - shoreLevel) * heightScale
+            : s >= seaLevel ? 0.5 + (shoreHeight - 0.5) * (s - seaLevel) / (shoreLevel - seaLevel)
+            : -0.6 + (WATER_DEPTH + 0.6) * smoothstep(seaLevel, seaLevel - 0.06, s);
+    }
+    return boxBlur(h, NV, 1);
+}
+
+function proceduralRelief(land) {
+    // 2) Perfil de la costa: la tierra sube desde la playa hasta la meseta (~5 u. de mapa tierra adentro)
+    const rc = Math.round(2.5 * K);
+    const inland = boxBlur(boxBlur(land, NV, rc), NV, rc);
+    // 3) Altura regional por bioma, muy suavizada (la nieve más alta, el desierto con mesetas)
+    const BIAS = { [BIOME.SNOW]: 10, [BIOME.SAND]: 3, [BIOME.GRASS]: 1.5, [BIOME.DRY]: 0.5, [BIOME.FOREST]: 3.5, [BIOME.PAVED]: 1, [BIOME.WATER]: 0 };
+    let bias = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) bias[j * NV + i] = BIAS[biomeAt(i / K, j / K)];
+    const rb = Math.round(4 * K);
+    bias = boxBlur(boxBlur(bias, NV, rb), NV, rb);
+
+    let h = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+        const k = j * NV + i, mx = i / K, my = j / K;
+        if (!land[k]) { h[k] = WATER_DEPTH; continue; }
+        const coast = smoothstep(0.5, 0.93, inland[k]);
+        const regional = (fbm(mx * 0.055 + 3.1, my * 0.055 + 8.7) - 0.45) * 12;  // ondulación amplia
+        const detail = (fbm(mx * 0.45, my * 0.45) - 0.5) * 1.8;                  // irregularidad suave
+        h[k] = Math.max(0.5, 0.6 + coast * Math.max(0.5, 3 + bias[k] + regional) + detail * coast);
+    }
+    h = boxBlur(h, NV, 2);
+    h = boxBlur(h, NV, 1);
+
+    // 4) Colinas, mesetas y macizos (bordes irregulares con ruido)
+    for (const hl of placeHills(land)) {
+        const R = hl.r * 1.25;
+        const i0 = Math.max(0, Math.floor((hl.mx - R) * K)), i1 = Math.min(RES, Math.ceil((hl.mx + R) * K));
+        const j0 = Math.max(0, Math.floor((hl.my - R) * K)), j1 = Math.min(RES, Math.ceil((hl.my + R) * K));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const k = j * NV + i;
+            if (h[k] < 0.3) continue;
+            const mx = i / K, my = j / K;
+            const warp = 1 + (valueNoise(mx * 0.8 + hl.seed, my * 0.8 - hl.seed) - 0.5) * 0.5;
+            const p = hillProfile(hl.type, Math.hypot(mx - hl.mx, my - hl.my) / hl.r * warp);
+            if (p <= 0) continue;
+            let add = hl.h * p;
+            if (hl.type === 'massif') add *= 0.85 + 0.3 * valueNoise(mx * 1.3 + hl.seed, my * 1.3); // crestas
+            h[k] += add * smoothstep(0.5, 2.5, h[k]);
+        }
+    }
+    return h;
+}
+
+function fitToGame(h) {
+    // 5) Valles fluviales anchos (el cauce se excava al final)
+    const riv = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) riv[j * NV + i] = riverField[maskIdx(i / K, j / K)];
+    const valley = boxBlur(riv, NV, Math.round(2 * K));
+    for (let k = 0; k < NV * NV; k++) {
+        const w = smoothstep(0.02, 0.3, valley[k]) * 0.85;
+        if (w > 0 && h[k] > 1.2) h[k] = h[k] * (1 - w) + 1.2 * w;
+    }
+
+    // 6) Carreteras: sin baches ni cuestas bruscas
+    const hb = boxBlur(h, NV, 3);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+        const k = j * NV + i;
+        if (h[k] > 0.3 && roadAt(i / K, j / K)) h[k] = h[k] * 0.2 + hb[k] * 0.8;
+    }
+
+    // 7) Explanadas en los pueblos (los edificios necesitan suelo llano), a la altura media de la zona
+    for (const [name, area] of Object.entries(CITY_AREAS)) {
+        const c = SPOT_COORDS[name];
+        if (!c) continue;
+        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
+        const i0 = Math.max(0, Math.floor((c.x - rx - 3) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + 3) * K));
+        const j0 = Math.max(0, Math.floor((c.y - ry - 3) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + 3) * K));
+        let sum = 0, n = 0;
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const mx = i / K, my = j / K;
+            if (Math.abs(mx - c.x) <= rx && Math.abs(my - c.y) <= ry && h[j * NV + i] > 0) { sum += h[j * NV + i]; n++; }
+        }
+        const target = Math.max(0.6, n ? sum / n : 0.6);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const mx = i / K, my = j / K;
+            const dx = Math.max(0, Math.abs(mx - c.x) - rx), dy = Math.max(0, Math.abs(my - c.y) - ry);
+            const w = 1 - smoothstep(0, 3, Math.hypot(dx, dy));
+            const k = j * NV + i;
+            if (h[k] < 0) continue; // no rellenar lagos (Balsa Botín)
+            let t = target;
+            if (name === 'Socavón Soterrado') t = target - 6 * (1 - smoothstep(0, rx + 1, Math.hypot(mx - c.x, my - c.y))); // cráter
+            h[k] = h[k] * (1 - w) + t * w;
+        }
+    }
+
+    // 8) Cauces de los ríos (después del suavizado, para que no se rellenen)
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+        const f = riverField[maskIdx(i / K, j / K)];
+        if (f <= 0.12) continue;
+        const k = j * NV + i;
+        const w = smoothstep(0.12, 0.55, f);
+        h[k] = Math.min(h[k], h[k] * (1 - w) + RIVER_DEPTH * w);
+    }
+    return h;
+}
+
+// Altura sin recortar con interpolación bilineal (para el splat map)
+function heightAt(mx, my) {
+    const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    return (heights[j * NV + i] * (1 - fx) + heights[j * NV + i + 1] * fx) * (1 - fy) +
+           (heights[(j + 1) * NV + i] * (1 - fx) + heights[(j + 1) * NV + i + 1] * fx) * fy;
+}
+
+// Heightmap en escala de grises (PNG) para revisarlo o editarlo fuera: negro = H_MIN, blanco = H_MAX
+const H_MIN = WATER_DEPTH, H_MAX = 60;
+export function exportHeightmapPNG() {
+    if (!heights) return null;
+    const c = document.createElement('canvas');
+    c.width = c.height = NV;
+    const ctx = c.getContext('2d'), img = ctx.createImageData(NV, NV);
+    for (let k = 0; k < NV * NV; k++) {
+        const v = Math.round(Math.max(0, Math.min(1, (heights[k] - H_MIN) / (H_MAX - H_MIN))) * 255);
+        img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = v; img.data[k * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+}
+
+// ---------- Materiales del terreno: splat map RGBA + texturas repetibles ----------
+// El color del suelo natural sale de mezclar 4 capas repetibles (hierba, roca, nieve, arena) con los
+// pesos de un splat map RGBA (R hierba, G roca, B nieve, A arena) calculado a partir del bioma, la
+// altura y la pendiente (ShaderMaterial de SplatMaterial.js). Encima va una capa "overlay" con alfa:
+// carreteras, explanadas, fondos de agua y el suelo de los pueblos (calles, aceras, césped...).
+const SPLAT_RES = 1024;        // splat map (≈0,8 m/px)
+
+// Texturas de las capas: null = generada; o la ruta de una imagen repetible (sin costuras). En un PNG,
+// el alfa se usa como relieve para la mezcla. tileMeters: metros que cubre una repetición de cada capa.
+// blendDepth: suavidad de las transiciones; heightBlend: cuánto se nota el relieve de la capa en ellas.
+export const TERRAIN_LAYERS = {
+    textures: { grass: null, rock: null, snow: null, sand: null, dirt: null },
+    tileMeters: [4, 5, 4, 4, 3],   // hierba, roca, nieve, arena, tierra
+    blendDepth: 0.5,
+    heightBlend: 0.35,
+};
+
+const BIOME_COLORS = {          // tono de la hierba según el bioma (recolorea la capa de hierba, hecha con GRASS_REF)
+    [BIOME.WATER]: '#6cbf47',
+    [BIOME.SNOW]: '#7fb36a',
+    [BIOME.SAND]: '#c9b45a',
+    [BIOME.GRASS]: '#6cbf47',
+    [BIOME.DRY]: '#c4c13e',
+    [BIOME.FOREST]: '#3f8f35',
+    [BIOME.PAVED]: '#6cbf47',
+};
+const ROAD_COLOR = new THREE.Color('#686d75');
+const PLAZA_COLOR = new THREE.Color('#b9b6ae');
+const SIDEWALK_COLOR = new THREE.Color('#cfcac0');
+const SEA_COLOR = new THREE.Color(SEA_FLOOR);
+const RIVERBED_COLOR = new THREE.Color('#2f6f86');
+
+// Suelo de los pueblos (calles, aceras, pasos de cebra, césped, piscinas, campos...) que genera
+// Towns3D: figuras planas en coordenadas de mapa, con tamaños en metros
+function paintGroundPlan(ctx, size) {
+    const pu = size / 100, ppm = pu / S;
+    for (const p of getGroundPlan()) {
+        const w = p.w * ppm, h = p.h * ppm;
+        ctx.setTransform(1, 0, 0, 1, p.x * pu, p.y * pu);
+        ctx.rotate(-p.r);
+        if (p.t === 'rect') { ctx.fillStyle = p.c; ctx.fillRect(-w / 2, -h / 2, w, h); }
+        else {
+            ctx.beginPath();
+            ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+            if (p.t === 'ring') { ctx.strokeStyle = p.c; ctx.lineWidth = (p.lw || 0.3) * ppm; ctx.stroke(); }
+            else { ctx.fillStyle = p.c; ctx.fill(); }
+        }
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// Textura de datos RGBA. Las filas se guardan de sur a norte para que coincidan con la UV del plano
+// (en las CanvasTexture lo resuelve flipY).
+function dataTexture(data, n, srgb) {
+    const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+}
+
+// Splat map: R hierba, G roca, B nieve, A arena (suman 255)
+function buildSplatMap() {
+    const N = SPLAT_RES;
+    // Pesos de nieve y arena por bioma, suavizados para transiciones graduales
+    const snowB = new Float32Array(BRES * BRES), sandB = new Float32Array(BRES * BRES);
+    for (let k = 0; k < BRES * BRES; k++) { snowB[k] = biomes[k] === BIOME.SNOW ? 1 : 0; sandB[k] = biomes[k] === BIOME.SAND ? 1 : 0; }
+    const snowW = boxBlur(snowB, BRES, 2), sandW = boxBlur(sandB, BRES, 2);
+    const atB = (arr, mx, my) => {
+        const u = Math.max(0, Math.min(BRES - 1.001, mx * BRES / 100 - 0.5)), v = Math.max(0, Math.min(BRES - 1.001, my * BRES / 100 - 0.5));
+        const i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
+        return (arr[j * BRES + i] * (1 - fx) + arr[j * BRES + i + 1] * fx) * (1 - fy) + (arr[(j + 1) * BRES + i] * (1 - fx) + arr[(j + 1) * BRES + i + 1] * fx) * fy;
+    };
+    const out = new Uint8Array(N * N * 4);
+    const e = 0.3, run = 2 * e * S; // diferencias centradas a ±0,3 u. de mapa (2,4 m)
+    for (let y = 0; y < N; y++) {
+        const my = (y + 0.5) * 100 / N;
+        for (let x = 0; x < N; x++) {
+            const mx = (x + 0.5) * 100 / N;
+            const h = heightAt(mx, my);
+            const slope = Math.hypot(heightAt(mx + e, my) - heightAt(mx - e, my), heightAt(mx, my + e) - heightAt(mx, my - e)) / run;
+            const n = fbm(mx * 1.7, my * 1.7) - 0.5;
+            const rock = smoothstep(0.62, 1.05, slope + n * 0.3); // solo laderas fuertes (las lomas suaves quedan verdes)
+            const snow = Math.min(1, atB(snowW, mx, my) + smoothstep(24, 34, h + n * 6)) * (1 - rock * 0.7);
+            const beach = h > -1 && h < 1.2 ? smoothstep(1.2, 0.5, h + n * 0.6) : 0;
+            const sand = Math.min(1, atB(sandW, mx, my) + beach) * (1 - rock) * (1 - snow);
+            const grass = Math.max(0, 1 - rock - snow - sand);
+            const sum = grass + rock + snow + sand || 1;
+            const o = ((N - 1 - y) * N + x) * 4;
+            out[o] = grass / sum * 255; out[o + 1] = rock / sum * 255; out[o + 2] = snow / sum * 255; out[o + 3] = sand / sum * 255;
+        }
+    }
+    return dataTexture(out, N, false);
+}
+
+// Tono por zona: RGB = color de la hierba del bioma, A = cuánto "desierto" hay (la roca se vuelve rojiza)
+function buildTintMap() {
+    const N = BRES, ch = [0, 1, 2, 3].map(() => new Float32Array(N * N));
+    const cols = Object.fromEntries(Object.entries(BIOME_COLORS).map(([k, v]) => [k, new THREE.Color(v)]));
+    for (let k = 0; k < N * N; k++) {
+        const c = cols[biomes[k]], x = k % N, y = (k / N) | 0, v = 0.9 + fbm(x * 0.35, y * 0.35) * 0.2;
+        ch[0][k] = c.r * v; ch[1][k] = c.g * v; ch[2][k] = c.b * v; ch[3][k] = biomes[k] === BIOME.SAND ? 1 : 0;
+    }
+    const bl = ch.map(a => boxBlur(a, N, 2));
+    const out = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const k = y * N + x, o = ((N - 1 - y) * N + x) * 4;
+        // Lineal -> sRGB al guardar (la textura se declara sRGB)
+        for (let c = 0; c < 3; c++) out[o + c] = Math.round(Math.pow(Math.min(1, bl[c][k]), 1 / 2.2) * 255);
+        out[o + 3] = bl[3][k] * 255;
+    }
+    return dataTexture(out, N, true);
+}
+
+// Oclusión ambiental del relieve (NV×NV, un texel por vértice): cuánto queda cada punto por debajo de
+// la altura media de su entorno a 3 escalas (valles, pies de laderas, hondonadas)
+function buildTerrainAO() {
+    const ao = new Float32Array(NV * NV).fill(1);
+    for (const [r, k] of [[2, 0.06], [6, 0.035], [16, 0.02]]) {
+        const avg = boxBlur(heights, NV, r);
+        for (let i = 0; i < NV * NV; i++) if (heights[i] > -0.5) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
+    }
+    const out = new Uint8Array(NV * NV * 4);
+    for (let y = 0; y < NV; y++) for (let x = 0; x < NV; x++) {
+        const o = ((NV - 1 - y) * NV + x) * 4, v = Math.round(ao[y * NV + x] * 255);
+        out[o] = out[o + 1] = out[o + 2] = v; out[o + 3] = 255;
+    }
+    return dataTexture(out, NV, false);
+}
+
+// Capa superior con alfa: carreteras, explanadas, fondos de agua y el suelo de los pueblos. Las
+// carreteras van con alfa ROAD_ALPHA (el shader las reconoce y les da borde irregular y desgaste).
+const ROAD_ALPHA = 0.96;
+function buildOverlay() {
+    const N = MRES;
+    const img = new ImageData(N, N), d = img.data, c = new THREE.Color();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const mx = (x + 0.5) * 100 / N, my = (y + 0.5) * 100 / N, hC = heightAt(mx, my);
+        let a = 0;
+        if (hC <= -0.5) { c.copy(riverField[y * N + x] > 0.2 ? RIVERBED_COLOR : SEA_COLOR); a = Math.min(1, (-0.5 - hC) / 1.2); }
+        else {
+            const rd = roadMask[y * N + x];
+            if (rd === 1) {
+                // En los pueblos, el borde de la calzada es acera
+                let edge = false;
+                if (poiMask[y * N + x]) for (let k = -2; k <= 2 && !edge; k++)
+                    if (!roadMask[y * N + Math.min(N - 1, Math.max(0, x + k))] || !roadMask[Math.min(N - 1, Math.max(0, y + k)) * N + x]) edge = true;
+                c.copy(edge ? SIDEWALK_COLOR : ROAD_COLOR).multiplyScalar(0.95 + hash(x * 3, y * 7) * 0.1); a = ROAD_ALPHA;
+            } else if (rd === 2) { c.copy(PLAZA_COLOR).multiplyScalar(0.95 + hash(x * 5, y * 3) * 0.1); a = ROAD_ALPHA; }
+        }
+        const o = (y * N + x) * 4;
+        d[o] = c.r * 255; d[o + 1] = c.g * 255; d[o + 2] = c.b * 255; d[o + 3] = a * 255;
+    }
+    const small = document.createElement('canvas');
+    small.width = small.height = N;
+    small.getContext('2d').putImageData(img, 0, 0);
+    const big = document.createElement('canvas');
+    big.width = big.height = TEX_RES;
+    const bctx = big.getContext('2d');
+    bctx.imageSmoothingEnabled = true;
+    bctx.imageSmoothingQuality = 'high';
+    bctx.drawImage(small, 0, 0, TEX_RES, TEX_RES);
+    paintGroundPlan(bctx, TEX_RES);
+    const tex = new THREE.CanvasTexture(big);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+}
+
+// Malla del terreno: un vértice por muestra del heightmap (NV×NV), repartida en trozos de
+// TERRAIN_CHUNK×TERRAIN_CHUNK celdas para que Three.js descarte los que quedan fuera de cámara (en la
+// vista, en el AO y en la sombra). Cada trozo es un THREE.LOD: de lejos se usa una malla con 1 de cada
+// 2, 4 u 8 muestras (los triángulos más pequeños que un píxel son lo más caro para la GPU). Un faldón
+// vertical en el borde de cada malla tapa las grietas entre trozos de distinto nivel. Normales
+// calculadas sobre la malla entera: sin costuras entre trozos.
+const TERRAIN_CHUNK = 64; // celdas (100 m)
+const TERRAIN_LODS = [[1, 0], [2, 160], [4, 320], [8, 560]]; // [paso en muestras, distancia desde la que se usa (m)]
+const SKIRT = 4;          // metros que baja el faldón
+
+// Geometría de un trozo con paso `step`, en coordenadas del mundo (el splat se lee de la posición)
+function terrainChunkGeometry(i0, j0, sx, sz, step, normals) {
+    const cell = 100 * S / RES, nx = sx / step + 1, nz = sz / step + 1, grid = nx * nz, edge = 2 * (nx + nz) - 4;
+    const pos = new Float32Array((grid + edge) * 3), nrm = new Float32Array((grid + edge) * 3), index = [];
+    const put = (k, g, dy) => {
+        const i = g % NV, j = (g - i) / NV;
+        pos[k * 3] = -HALF + i * cell; pos[k * 3 + 1] = heights[g] - dy; pos[k * 3 + 2] = -HALF + j * cell;
+        nrm[k * 3] = normals[g * 3]; nrm[k * 3 + 1] = normals[g * 3 + 1]; nrm[k * 3 + 2] = normals[g * 3 + 2];
+    };
+    for (let r = 0; r < nz; r++) for (let c = 0; c < nx; c++) put(r * nx + c, (j0 + r * step) * NV + i0 + c * step, 0);
+    for (let r = 0; r < nz - 1; r++) for (let c = 0; c < nx - 1; c++) {
+        const a = r * nx + c, b = a + 1, d = a + nx, e = d + 1;
+        index.push(a, d, b, b, d, e);
+    }
+    // Faldón: recorre el borde y baja cada vértice SKIRT m (caras por los dos lados)
+    const ring = [];
+    for (let c = 0; c < nx; c++) ring.push(c);
+    for (let r = 1; r < nz; r++) ring.push(r * nx + nx - 1);
+    for (let c = nx - 2; c >= 0; c--) ring.push((nz - 1) * nx + c);
+    for (let r = nz - 2; r > 0; r--) ring.push(r * nx);
+    ring.forEach((v, n) => put(grid + n, (j0 + Math.floor(v / nx) * step) * NV + i0 + (v % nx) * step, SKIRT));
+    for (let n = 0; n < ring.length; n++) {
+        const a = ring[n], b = ring[(n + 1) % ring.length], a2 = grid + n, b2 = grid + (n + 1) % ring.length;
+        index.push(a, b, a2, b, b2, a2, a, a2, b, b, a2, b2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setIndex(index);
+    geo.computeBoundingSphere();
+    return geo;
+}
+
+function buildTerrainMesh(layers) {
+    const full = new THREE.PlaneGeometry(100 * S, 100 * S, NV - 1, NV - 1);
+    full.rotateX(-Math.PI / 2);
+    const fpos = full.attributes.position;
+    for (let k = 0; k < fpos.count; k++) fpos.setY(k, heights[k]);
+    full.computeVertexNormals();
+    const fnrm = full.attributes.normal.array;
+
+    const mat = createSplatMaterial({
+        splat: buildSplatMap(),
+        layers,
+        size: new THREE.Vector2(100 * S, 100 * S),
+        tileMeters: TERRAIN_LAYERS.tileMeters,
+        blendDepth: TERRAIN_LAYERS.blendDepth,
+        heightBlend: TERRAIN_LAYERS.heightBlend,
+        overlay: buildOverlay(),
+        tint: buildTintMap(),
+        ao: buildTerrainAO(),
+    });
+    const terrain = new THREE.Group();
+    terrain.name = 'terrain';
+    const cell = 100 * S / RES;
+    for (let j0 = 0; j0 < RES; j0 += TERRAIN_CHUNK) for (let i0 = 0; i0 < RES; i0 += TERRAIN_CHUNK) {
+        const sx = Math.min(TERRAIN_CHUNK, RES - i0), sz = Math.min(TERRAIN_CHUNK, RES - j0);
+        // El LOD se coloca en el centro del trozo (desde ahí mide la distancia) y sus mallas se
+        // desplazan al revés, así la geometría sigue en coordenadas del mundo
+        const lod = new THREE.LOD();
+        lod.position.set(-HALF + (i0 + sx / 2) * cell, 0, -HALF + (j0 + sz / 2) * cell);
+        for (const [step, dist] of TERRAIN_LODS) {
+            if (sx % step || sz % step) continue;
+            const mesh = new THREE.Mesh(terrainChunkGeometry(i0, j0, sx, sz, step, fnrm), mat);
+            mesh.position.copy(lod.position).negate();
+            mesh.receiveShadow = true;
+            lod.addLevel(mesh, dist);
+        }
+        terrain.add(lod);
+    }
+    full.dispose();
+    return terrain;
+}
+
+// ---------- Vegetación y rocas ----------
+// Se lee de data/vegetacion.json (posición, rotación y escala de cada ejemplar; ver Vegetation3D.js).
+// Si no existe, se genera de forma procedural (layoutVegetation). Los ejemplares son datos puros:
+// los usa también la IA para ver y cubrirse.
+const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF };
+
+async function loadVegetation(isOccupied) {
+    const json = await fetchVegetationJSON();
+    if (json) {
+        const items = itemsFromJSON(json, VEG_ENV);
+        console.info(`[Vegetación] ${VEGETATION_URL}: ${Object.values(items).reduce((n, l) => n + l.length, 0)} ejemplares`);
+        return items;
+    }
+    console.info(`[Vegetación] Sin ${VEGETATION_URL}: se genera la procedural (exportVegetationJSON() la guarda)`);
+    return layoutVegetation(isOccupied);
+}
+
+// JSON de la vegetación actual (para guardarlo como data/vegetacion.json y editarlo a mano o con otra herramienta)
+export async function exportVegetationJSON() {
+    const data = await generateWorldData();
+    return stringifyVegetation(itemsToJSON(data.vegetation, VEG_ENV));
+}
+
+// Distribución procedural: [mx, my, y, sx, sy, sz, rx, ry, rz] por ejemplar
+function layoutVegetation(isOccupied) {
+    const rand = mulberry32(1337);
+    const items = { pine: [], snowPine: [], round: [], cactus: [], rock: [] };
+    const STEP = 0.42;
+    for (let my = 0.5; my < 99.5; my += STEP) {
+        for (let mx = 0.5; mx < 99.5; mx += STEP) {
+            const x = mx + (rand() - 0.5) * STEP, y = my + (rand() - 0.5) * STEP;
+            const b = biomeAt(x, y);
+            if (b === BIOME.WATER || isOccupied(x, y) || roadAt(x, y)) continue;
+            const g = terrainAt(x, y);
+            if (g < 0.4 || riverField[maskIdx(x, y)] > 0.05) continue;
+            const r = rand();
+            const clump = fbm(x * 0.4 + 11, y * 0.4); // los árboles se agrupan en manchas
+            if (b === BIOME.FOREST && r < 0.5 * clump * 1.6) items[clump > 0.55 ? 'pine' : 'round'].push([x, y, g]);
+            else if (b === BIOME.GRASS && r < 0.05 * clump) items.round.push([x, y, g]);
+            else if (b === BIOME.DRY && r < 0.035 * clump) items.round.push([x, y, g]);
+            else if (b === BIOME.SNOW && r < 0.09 * clump) items.snowPine.push([x, y, g]);
+            else if (b === BIOME.SAND && r < 0.02) items.cactus.push([x, y, g]);
+            else if (r > 0.994) items.rock.push([x, y, g]);
+        }
+    }
+    // Escala y giro de cada elemento (deterministas)
+    const srand = mulberry32(4242);
+    const ranges = { pine: [0.9, 1.45], snowPine: [0.9, 1.4], round: [0.8, 1.4], cactus: [0.8, 1.3], rock: [0.7, 2.2] };
+    for (const [kind, list] of Object.entries(items)) {
+        const [a, b] = ranges[kind];
+        list.forEach(it => { const sc = a + srand() * (b - a); it.push(sc, sc * (0.85 + srand() * 0.3), sc, 0, srand() * Math.PI * 2, 0); });
+    }
+    return items;
+}
+
+// Datos del mundo (relieve, máscaras, distribución de pueblos y vegetación). Se generan una sola
+// vez y los comparten la vista 3D y la IA de la simulación (World.js).
+let worldData = null;
+export function generateWorldData() {
+    if (!worldData) {
+        worldData = (async () => {
+            biomes = classifyBiomes(await loadMapPixels(BRES));
+            buildMasks(await loadMapPixels(MRES));
+            heights = buildHeights(await loadCustomHeightmap());
+            const towns = layoutTowns({ S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
+            const vegetation = await loadVegetation(towns.isOccupied);
+            return { heights, NV, HALF, S, towns, vegetation, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+        })();
+        worldData.catch(() => { worldData = null; });
+    }
+    return worldData;
+}
+
+// Genera todo el mundo y lo añade a la escena
+export async function buildWorld3D(scene) {
+    const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures)]);
+    scene.add(buildTerrainMesh(layers));
+    // Fondo marino más allá del borde del terreno (si no, se ve el "cuadrado" del mapa bajo el agua)
+    const seaFloor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: SEA_FLOOR, roughness: 1 }));
+    seaFloor.rotation.x = -Math.PI / 2;
+    seaFloor.position.y = WATER_DEPTH - 0.05;
+    scene.add(seaFloor);
+
+    buildTownMeshes(scene, data.towns);
+    const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV); // InstancedMesh + recorte por chunks de 128 m
+    installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
+    return { ...data, vegetationSystem: vegetation };
+}

@@ -1,0 +1,244 @@
+// Vegetación (árboles, cactus y rocas) con THREE.InstancedMesh, leída de un JSON con la posición, la
+// rotación y la escala de cada ejemplar. Los ejemplares se reparten en chunks de CHUNK_SIZE×CHUNK_SIZE m
+// alineados con el mapa; cada chunk tiene su caja envolvente y antes de cada render se ocultan los que
+// quedan fuera del frustum de la cámara (y, para piezas pequeñas, los que están demasiado lejos). Los
+// chunks lejanos usan modelos de pocos polígonos (LOD).
+//
+// Formato de data/vegetacion.json:
+// {
+//   "version": 1,
+//   "units": "m",               // metros del mundo: x hacia el este, z hacia el sur, origen en el centro del mapa
+//   "snapToGround": true,       // true: la altura (y) se recalcula con el terreno al cargar
+//   "instances": [
+//     { "type": "pine", "position": [x, y, z], "rotation": 1.57, "scale": [1.1, 1.25, 1.1] },
+//     { "type": "rock", "position": [x, y, z], "rotation": [0, 2.1, 0], "scale": 1.4 }
+//   ]
+// }
+//  - type: pine, snowPine, round, cactus o rock
+//  - position: pie del ejemplar (se entierra BURY m para que no flote en las pendientes)
+//  - rotation: radianes; un número gira sobre el eje Y, un array [x, y, z] es un Euler XYZ
+//  - scale: un número (uniforme) o [x, y, z]
+//
+// Dentro del juego cada ejemplar es [mx, my, y, sx, sy, sz, rx, ry, rz] (mx, my en unidades de mapa
+// 0-100); la IA (World.js) usa los 5 primeros.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+export const VEGETATION_URL = 'data/vegetacion.json';
+export const CHUNK_SIZE = 128;          // metros por lado de cada chunk
+export const VEGETATION_TYPES = ['pine', 'snowPine', 'round', 'cactus', 'rock'];
+const BURY = 0.2;
+const SHADOW_MARGIN = 12;               // las sombras salen del chunk: se amplía la caja al recortar
+const LOD_DIST = 110;                  // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
+
+// ---------- JSON <-> ejemplares ----------
+// env: { toWorldX, toWorldZ, toMapX, toMapZ, groundAt }
+export async function fetchVegetationJSON(url = VEGETATION_URL) {
+    try {
+        const r = await fetch(url, { cache: 'no-cache' });
+        if (!r.ok) return null;
+        return await r.json();
+    } catch (e) {
+        console.warn(`[Vegetación] No se pudo leer ${url}:`, e);
+        return null;
+    }
+}
+
+export function itemsFromJSON(json, env) {
+    const items = Object.fromEntries(VEGETATION_TYPES.map(t => [t, []]));
+    const snap = json.snapToGround !== false;
+    let skipped = 0;
+    for (const it of json.instances || []) {
+        const list = items[it.type];
+        const p = it.position;
+        if (!list || !Array.isArray(p) || p.length < 3) { skipped++; continue; }
+        const mx = env.toMapX(p[0]), my = env.toMapZ(p[2]);
+        if (mx < 0 || my < 0 || mx > 100 || my > 100) { skipped++; continue; }
+        const s = it.scale ?? 1, [sx, sy, sz] = Array.isArray(s) ? s : [s, s, s];
+        const r = it.rotation ?? 0, [rx, ry, rz] = Array.isArray(r) ? r : [0, r, 0];
+        list.push([mx, my, snap ? env.groundAt(mx, my) : p[1], sx, sy, sz, rx, ry, rz]);
+    }
+    if (skipped) console.warn(`[Vegetación] ${skipped} ejemplares del JSON ignorados (tipo desconocido o fuera del mapa)`);
+    return items;
+}
+
+const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
+export function itemsToJSON(items, env) {
+    const instances = [];
+    for (const type of VEGETATION_TYPES) for (const [mx, my, y, sx, sy, sz, rx, ry, rz] of items[type] || []) {
+        instances.push({
+            type,
+            position: [r2(env.toWorldX(mx)), r2(y), r2(env.toWorldZ(my))],
+            rotation: rx || rz ? [r3(rx), r3(ry), r3(rz)] : r3(ry),
+            scale: sx === sy && sy === sz ? r3(sx) : [r3(sx), r3(sy), r3(sz)],
+        });
+    }
+    return { version: 1, units: 'm', snapToGround: true, instances };
+}
+
+// Texto del JSON con un ejemplar por línea (fácil de editar y de comparar)
+export function stringifyVegetation(json) {
+    const { instances, ...head } = json;
+    const top = JSON.stringify(head, null, 2).slice(0, -2);
+    return `${top},\n  "instances": [\n${instances.map(i => '    ' + JSON.stringify(i)).join(',\n')}\n  ]\n}\n`;
+}
+
+// ---------- Modelos ----------
+function hash(i, salt) {
+    let h = (i * 374761393 + salt * 668265263) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177 | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+const pick = (list) => (i, salt) => list[Math.floor(hash(i, salt) * list.length)];
+
+// Cada tipo: partes [geometría, material, colores por ejemplar o null] con la misma matriz por ejemplar;
+// cullDist > 0 oculta el tipo en los chunks más lejanos que esa distancia. lod: versión de pocos
+// polígonos para los chunks a más de LOD_DIST, [geometría, material, parte de la que toma los colores].
+function buildModels() {
+    // Sin tapas: la de abajo queda enterrada y la de arriba dentro de la copa
+    const trunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 2.6, 7, 1, true).translate(0, 1.3, 0);
+    const trunkLow = new THREE.CylinderGeometry(0.3, 0.5, 2.6, 4, 1, true).translate(0, 1.3, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.9 });
+    const white = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true });
+    const soft = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 });
+
+    // Pinos: varios pisos de ramas
+    const pineGeo = mergeGeometries([
+        new THREE.ConeGeometry(2.4, 4.2, 8).translate(0, 3.6, 0),
+        new THREE.ConeGeometry(1.9, 3.6, 8).translate(0, 5.6, 0),
+    ]);
+    const pineTop = new THREE.ConeGeometry(1.3, 3.0, 8).translate(0, 7.6, 0);
+    const greens = pick(['#2f6b2a', '#2a5f26', '#3a7a31']);
+    // Copa "de brócoli": varias bolas fusionadas (la central más redonda; 160 triángulos en total)
+    const crownGeo = mergeGeometries([
+        new THREE.IcosahedronGeometry(2.2, 1).translate(0, 4.6, 0),
+        new THREE.IcosahedronGeometry(1.6, 0).translate(1.5, 4.0, 0.4),
+        new THREE.IcosahedronGeometry(1.6, 0).translate(-1.3, 4.1, -0.6),
+        new THREE.IcosahedronGeometry(1.5, 0).translate(0.2, 4.2, 1.5),
+        new THREE.IcosahedronGeometry(1.4, 0).translate(-0.3, 5.9, -0.4),
+    ]);
+    const cactusGeo = new THREE.CylinderGeometry(0.4, 0.45, 3.4, 6).translate(0, 1.7, 0);
+    const armGeo = new THREE.CylinderGeometry(0.25, 0.25, 1.4, 6).translate(0.65, 2.3, 0);
+    const rockGeo = new THREE.DodecahedronGeometry(1.4, 0).scale(1.3, 0.8, 1);
+    const cactusGreen = () => '#4d7c3a';
+    // LOD lejano: pino de 5 lados (30 triángulos en vez de 62) y copa de una sola bola (20 en vez de 160)
+    const pineLow = mergeGeometries([
+        new THREE.ConeGeometry(2.4, 4.2, 5).translate(0, 3.6, 0),
+        new THREE.ConeGeometry(1.9, 3.6, 5).translate(0, 5.6, 0),
+    ]);
+    const pineTopLow = new THREE.ConeGeometry(1.3, 3.0, 5).translate(0, 7.6, 0);
+    const crownLow = new THREE.IcosahedronGeometry(2.5, 0).scale(1.25, 0.95, 1.2).translate(0, 4.7, 0);
+    const pineLod = [[trunkLow, trunkMat, 0], [pineLow, white, 1], [pineTopLow, white, 2]];
+
+    return {
+        pine: { parts: [[trunkGeo, trunkMat, null], [pineGeo, white, greens], [pineTop, white, greens]], lod: pineLod },
+        snowPine: { parts: [[trunkGeo, trunkMat, null], [pineGeo, white, () => '#2b5a3a'], [pineTop, white, pick(['#e8eef3', '#f8fafc', '#dfe7ee'])]], lod: pineLod },
+        round: { parts: [[trunkGeo, trunkMat, null], [crownGeo, soft, pick(['#4f9e3a', '#5cae45', '#3f8a35', '#7cb342'])]], lod: [[trunkLow, trunkMat, 0], [crownLow, soft, 1]] },
+        cactus: { parts: [[cactusGeo, white, cactusGreen], [armGeo, white, cactusGreen]], cullDist: 300 },
+        rock: { parts: [[rockGeo, white, pick(['#8d8a83', '#7c7a74', '#a19d94'])]], cullDist: 300 },
+    };
+}
+
+// ---------- Sistema de vegetación ----------
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(),
+    _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
+
+export class VegetationSystem {
+    // items: { tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz], ...] }; env: { toWorldX, toWorldZ, half }
+    constructor(scene, items, env) {
+        this.group = new THREE.Group();
+        this.group.name = 'vegetation';
+        this.chunks = new Map();     // "cx,cz" -> { box, cullBox, groups: [{ cullDist, meshes }] }
+        this.frustum = new THREE.Frustum();
+        this.stats = { chunks: 0, visibleChunks: 0, instances: 0 };
+        const models = buildModels();
+
+        for (const type of VEGETATION_TYPES) {
+            const list = items[type] || [], model = models[type];
+            if (!list.length) continue;
+            // Caja del modelo (todas las partes) para la caja de cada chunk
+            const modelBox = new THREE.Box3();
+            for (const [geo] of model.parts) { geo.computeBoundingBox(); modelBox.union(geo.boundingBox); }
+            // Reparto por chunks (rejilla desde la esquina noroeste del mapa)
+            const byChunk = new Map();
+            list.forEach((it, i) => {
+                const cx = Math.floor((env.toWorldX(it[0]) + env.half) / CHUNK_SIZE), cz = Math.floor((env.toWorldZ(it[1]) + env.half) / CHUNK_SIZE);
+                const key = cx + ',' + cz;
+                if (!byChunk.has(key)) byChunk.set(key, []);
+                byChunk.get(key).push(i);
+            });
+            for (const [key, idx] of byChunk) {
+                const chunk = this.chunk(key);
+                const make = (geo, mat, name) => {
+                    const m = new THREE.InstancedMesh(geo, mat, idx.length);
+                    m.castShadow = m.receiveShadow = true;
+                    m.name = name;
+                    return m;
+                };
+                const meshes = model.parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
+                idx.forEach((i, k) => {
+                    const [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0] = list[i];
+                    _p.set(env.toWorldX(mx), y - BURY, env.toWorldZ(my));
+                    _q.setFromEuler(_e.set(rx, ry, rz));
+                    _m4.compose(_p, _q, _s.set(sx, sy, sz));
+                    chunk.box.union(_box.copy(modelBox).applyMatrix4(_m4));
+                    meshes.forEach((mesh, mi) => {
+                        mesh.setMatrixAt(k, _m4);
+                        const color = model.parts[mi][2];
+                        if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
+                    });
+                });
+                meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; this.group.add(m); });
+                // LOD: comparte matrices y colores (los mismos búferes en la GPU) con la parte de origen
+                const lod = (model.lod || []).map(([geo, mat, src]) => {
+                    const m = make(geo, mat, `veg:${type}:${key}:lod`);
+                    m.instanceMatrix = meshes[src].instanceMatrix;
+                    m.instanceColor = meshes[src].instanceColor;
+                    m.visible = false;
+                    this.group.add(m);
+                    return m;
+                });
+                chunk.groups.push({ cullDist: model.cullDist || 0, meshes, lod });
+                this.stats.instances += idx.length;
+            }
+        }
+        // Three.js también recorta cada malla con la esfera de su chunk, y así la pasada de sombras solo
+        // dibuja los chunks que caen dentro de la cámara de la sombra
+        for (const chunk of this.chunks.values()) {
+            chunk.cullBox.copy(chunk.box).expandByVector(_p.set(SHADOW_MARGIN, 0, SHADOW_MARGIN));
+            const sphere = chunk.box.getBoundingSphere(new THREE.Sphere());
+            for (const g of chunk.groups) for (const m of g.meshes.concat(g.lod)) m.boundingSphere = sphere;
+        }
+        this.stats.chunks = this.chunks.size;
+        scene.add(this.group);
+
+        // Recorte antes de cada render (también antes de la pasada de sombras, que así no paga lo oculto)
+        const prev = scene.onBeforeRender;
+        scene.onBeforeRender = (renderer, sc, camera, ...rest) => {
+            if (prev) prev.call(scene, renderer, sc, camera, ...rest);
+            this.update(camera);
+        };
+    }
+
+    chunk(key) {
+        if (!this.chunks.has(key)) this.chunks.set(key, { key, box: new THREE.Box3(), cullBox: new THREE.Box3(), groups: [] });
+        return this.chunks.get(key);
+    }
+
+    update(camera) {
+        this.frustum.setFromProjectionMatrix(_proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        const cam = camera.position;
+        let visible = 0;
+        for (const chunk of this.chunks.values()) {
+            const inView = this.frustum.intersectsBox(chunk.cullBox);
+            if (inView) visible++;
+            const dist = inView ? chunk.box.distanceToPoint(cam) : Infinity;
+            for (const g of chunk.groups) {
+                const v = inView && (!g.cullDist || dist < g.cullDist), far = g.lod.length > 0 && dist > LOD_DIST;
+                for (const m of g.meshes) m.visible = v && !far;
+                for (const m of g.lod) m.visible = v && far;
+            }
+        }
+        this.stats.visibleChunks = visible;
+    }
+}

@@ -1,0 +1,1273 @@
+import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
+import { Player } from './Player.js';
+import { World } from './World.js';
+import * as Builds from './Builds.js';
+import * as Human from './play/Human.js';
+import * as Brain from './ai/Brain.js';
+import { styleOf } from './Stats.js';
+
+export class MatchPlayer {
+    constructor(globalPlayer, spotOverride = null) {
+        this.globalPlayer = globalPlayer;
+
+        // Copy IDs for easy access
+        this.id = globalPlayer.id;
+        this.nombre = globalPlayer.nombre;
+        // Duos: el spot de ATERRIZAJE es el del EQUIPO (spotOverride), no el individual del
+        // jugador en el roster — Match.js lo calcula a partir de los Team de esta partida.
+        this.spot = spotOverride || globalPlayer.spot;
+
+        // Initial Match State
+        this.alive = true;
+        this.inBus = true; // NEW: Starts in bus
+
+        // Duos (básico) — asignados por Match.js si esta partida tiene equipos; null en Solo.
+        this.team = null;          // id del Team (Team.js)
+        this.teammate = null;      // MatchPlayer compañero en esta partida
+        this.teamRef = null;       // Team (Team.js) — usado para devolver el equipo a la cola
+        this._teamDeathSnapshot = null; // { kills, timeAlive } al morir, si el compañero sigue vivo (colocación diferida)
+
+        // Duos (básico) — Derribado + Reanimar (Fase 2). Gestionados por Match.js.
+        this.isKnocked = false;    // derribado: sigue "alive" en la partida, pero incapacitado
+        this.knockedHp = 100;      // "vida roja" del derribado (0-100) — baja con el tiempo y con la tormenta
+        this.isReviving = false;   // este jugador está reanimando a su compañero derribado (quieto)
+        this.reviveTimer = 0;      // ms restantes del canal de reanimación en curso
+
+        // Duos — Reboot Van: reanimar a un compañero MUERTO DEL TODO (no derribado).
+        this.isRebooting = false;  // está junto a una Reboot Van, canal en curso
+        this.rebootTimer = 0;      // ms restantes del canal de reboot en curso
+        this._rebootVanTarget = null; // { spot, x, y } — la van hacia la que se dirige/está
+
+        this.isFlying = false; // NEW: Flying to spot
+        this.hp = 100;
+        this.visualHp = 100; // NEW: For smooth animations (red bar)
+        this.shield = 0; // Starts with 0 shield
+        this.visualShield = 0; // NEW: For smooth animations
+        this.kills = 0; // Kills in this match
+
+        // Inventory System (5 Slots)
+        this.inventory = {
+            rifle: null,    // Slot 1
+            shotgun: null,  // Slot 2
+            slot3: null,    // Slot 3 (Utility/Heal)
+            slot4: null,    // Slot 4 (Heal)
+            slot5: null     // Slot 5 (Heal)
+        };
+
+        this.isOpeningChest = false;
+        this.chestTimer = 0;
+        this.targetChest = null;
+
+        this.isBoxed = false;
+        this.boxTimer = 0;
+
+        // Position State (Start at Bus)
+        this.x = 50;
+        this.y = 50;
+
+        // Resource Management
+        this.materials = {
+            wood: 150,
+            stone: 50,
+            metal: 0
+        };
+        this.maxMaterials = 500; // Limit per type (Arena style)
+
+        const coords = SPOT_COORDS[this.spot] || { x: 50, y: 50 };
+        const area = CITY_AREAS[this.spot];
+
+        let tx = coords.x;
+        let ty = coords.y;
+
+        if (area) {
+            if (area.radius) {
+                const ang = Math.random() * Math.PI * 2;
+                const dist = Math.random() * area.radius;
+                tx = coords.x + Math.cos(ang) * dist;
+                ty = coords.y + Math.sin(ang) * dist;
+            } else if (area.w && area.h) {
+                tx = coords.x + (Math.random() * area.w - area.w / 2);
+                ty = coords.y + (Math.random() * area.h - area.h / 2);
+            }
+        } else {
+            tx = coords.x + (Math.random() * 6 - 3);
+            ty = coords.y + (Math.random() * 6 - 3);
+        }
+
+        this.finalTargetX = Math.max(0, Math.min(100, tx));
+        this.finalTargetY = Math.max(0, Math.min(100, ty));
+        this.targetX = this.finalTargetX;
+        this.targetY = this.finalTargetY;
+
+        // Base movement speed (scaled)
+        this.normalSpeed = (0.015 + Math.random() * 0.01) * 1;
+        this.speed = this.normalSpeed;
+        this.jumpProgress = 0.1 + Math.random() * 0.7; // Progression along the bus path to jump
+
+        this.waitTime = 0;
+        this.lastKillTime = 0;
+        this.isFleeingFromSpot = false;
+        this.targetChestId = null;
+        this.isRotatingForLoot = false;
+        this.surgeDiff = 0;
+        this.surgeStatus = 'SAFE';
+
+        // DEBUG FIELDS
+        this.intent = 'Looting';
+        this.lastDecision = 'Initialize';
+
+        // Personality & Combat State
+        this.rotationPersonality = 1.0; // Set later by Match based on avg macro
+        this.confidence = 0.0;
+        this.killTimestamps = [];
+        this.lastAttacker = null;
+        this.lastAttackerTime = 0;
+        this.hasHealedSinceDamage = false;
+        this.lastDamageTime = 0;
+        this.damageEvents = []; // NEW: Track individual damage instances for the red-bar effect
+        this.lastStormDamageTime = 0;
+        this.stormDamageTimer = 1.0; // NEW: Timer for discrete 1-sec ticks (1000ms grace)
+        this.pendingDeath = false;
+        this.pendingDeathTime = 0;
+        this._lastHealthTotal = this.hp + this.shield;
+
+        // Frozen stats for history
+        this.tournamentRankAtEnd = null;
+        this.timeAlive = 0; // Final survival time in seconds
+        // Shockwave states
+        this.isShockwaving = false;
+        this.shockwaveTicks = 0;
+        this.shockwaveVX = 0;
+        this.shockwaveVY = 0;
+        this.tournamentPointsAtStart = globalPlayer.totalPoints;
+        this.lastFightBuildTime = 0;
+
+        // Stats Copy (Crucial for movement logic)
+        this.macroGame = globalPlayer.baseMacro || 10;
+        this.gameSens = globalPlayer.baseGameSens || 10;
+        this.microGame = globalPlayer.baseMicro || 10;
+        this.currentMicro = this.microGame; // for loot modifiers
+        // Sub-stats (FIFA) y estilo de juego: los usa el cerebro de la IA (ai/Brain.js)
+        this.stats = { ...(globalPlayer.stats || {}) };
+        this.style = globalPlayer.style || styleOf(this.stats);
+        this.ovr = globalPlayer.ovr || Math.round((this.microGame + this.macroGame + this.gameSens) / 3);
+
+        // Movement state (adds inertia/turning so motion isn't perfectly robotic)
+        this.vx = 0;
+        this.vy = 0;
+
+        // Storm Surge Data
+        this.damageDealt = -30; // Puntuación del Storm Surge: -30 + daño infligido - daño recibido de jugadores
+
+        // Clamp targets to the map to avoid getting stuck
+        this.finalTargetX = Math.max(0, Math.min(100, this.finalTargetX));
+        this.finalTargetY = Math.max(0, Math.min(100, this.finalTargetY));
+        this.targetX = this.finalTargetX;
+        this.targetY = this.finalTargetY;
+
+        // Store spot area for boundary checking
+        this.spotArea = CITY_AREAS[this.spot];
+        this.spotCoords = SPOT_COORDS[this.spot];
+        this.spotLooted = false; // New flag to track if player is done with their spot
+
+        // Tournament Stats
+        this.totalPointsBeforeMatch = globalPlayer.totalPoints || 0;
+        this.tournamentCutEstimate = 0; // Will be set by Match
+        this.isWKeying = this.style === 'wkey';
+        this.cautionMultiplier = 1.0;
+
+        // Combat System: Fire Rate & Weapon Switching
+        this.lastShotTime = 0; // Timestamp of last shot fired
+        this.lastWeaponUsed = null; // Type of last weapon used ('RIFLE' or 'SHOTGUN')
+        this.weaponSwitchCooldown = 0; // Cooldown when switching weapons (ms)
+        this.totalDamageTaken = 0;
+        this.nextHealCheckTime = 0;
+
+        // Stats del modal "Estadísticas del torneo" (no afectan a la IA/balance del juego)
+        this.matchDamageDealt = 0;   // daño real infligido esta partida (damageDealt lleva un offset de -30 para el Storm Surge)
+        this.distanceTraveled = 0;   // unidades de mapa (100 unidades = 5km) recorridas esta partida
+        this.timeInStorm = 0;        // ms pasados dentro de la tormenta esta partida
+
+        // Sticky targets + smooth steering
+        this.targetLockTime = 0; // ms timestamp until which we keep current target
+        this.lockedTargetType = null; // 'CHEST' | 'ROTATE' | 'FLEE' | 'STORM'
+        this.lockedChestRef = null;
+        this.rotation = null; // radians
+
+        // Advanced Positioning & Reaction Traits
+        this.edgePreference = Math.random() * 4; // Wants to be 0 to 4 meters away from the edge in endgame
+        // Reaction Speed: 100 macroGame = 20ms base. 0 macroGame = 400ms base.
+        this.baseReactionTime = Math.max(20, 400 - (this.macroGame * 3.8));
+    }
+
+    hasItem(itemKey) {
+        return ['slot3', 'slot4', 'slot5'].some(s => this.inventory[s] && this.inventory[s].key === itemKey && this.inventory[s].count > 0);
+    }
+
+    getSpeed(storm = null, otherPlayers = [], tournamentInfo = {}) {
+        if (!this.alive) return 0.0;
+        const globalSpeedMult = 0.04;
+
+        // Healing/Boxed: static
+        if (this.isHealing || this.isBoxed) return 0.0;
+
+        // Swimming: slow
+        if (World.ready ? World.isWater(this.x, this.y) : getMapType(this.x, this.y) === 'WATER') return 0.6 * globalSpeedMult;
+
+        // Storm panic: move faster to escape
+        if (this.inStorm) return 1.2 * globalSpeedMult;
+
+        // Sprinting: only when safe, and when far from next safe zone
+        const hasEnemiesNear = this.brain && this.brain.ctx ? this.brain.ctx.nearestD < 10 : false;
+
+        let farFromZone = false;
+        if (storm && typeof tournamentInfo.phaseIndex === 'number') {
+            const nextDist = Math.sqrt((this.x - storm.targetX) ** 2 + (this.y - storm.targetY) ** 2);
+            const nextEdge = Math.max(0, nextDist - (storm.targetRadius || 0));
+            farFromZone = nextEdge > 10;
+        }
+
+        if (!hasEnemiesNear && farFromZone) return 1.6 * globalSpeedMult;
+
+        // Base
+        return 1.0 * globalSpeedMult;
+    }
+
+    takeDamage(amount = 0, isStormDamage = false) {
+        if (!this.alive || this.pendingDeath) return;
+        if (!amount || amount <= 0) return;
+
+        this.totalDamageTaken += amount;
+        this.lastDamageTime = Date.now();
+        this.hasHealedSinceDamage = false;
+
+        if (isStormDamage) {
+            // Storm only damages HP (white/green health), not shield
+            this.hp -= amount;
+            this.damageEvents.push({ amount, type: 'hp', timestamp: Date.now() });
+        } else {
+            // Normal damage: Shield first, then HP.
+            let remaining = amount;
+            if (this.shield > 0) {
+                const toShield = Math.min(this.shield, remaining);
+                this.shield -= toShield;
+                remaining -= toShield;
+                this.damageEvents.push({ amount: toShield, type: 'shield', timestamp: Date.now() });
+            }
+            if (remaining > 0) {
+                this.hp -= remaining;
+                this.damageEvents.push({ amount: remaining, type: 'hp', timestamp: Date.now() });
+            }
+        }
+
+        if (this.hp <= 0) {
+            this.hp = Math.max(this.hp, 0);
+            this.pendingDeath = true;
+            this.pendingDeathTime = Date.now();
+        }
+    }
+
+    getMaxPossibleHealth() {
+        let maxHP = 100;
+        let maxShield = 0;
+
+        const hasHPHeal = this.hasItem("MEDKIT") || this.hasItem("CHUG_SPLASH");
+        const hasBandage = this.hasItem("BANDAGE");
+
+        if (hasHPHeal) maxHP = 100;
+        else if (hasBandage) maxHP = Math.max(75, this.hp);
+        else maxHP = this.hp;
+
+        const hasBigShield = this.hasItem("BIG_SHIELD") || this.hasItem("CHUG_SPLASH");
+        const hasMini = this.hasItem("MINI_SHIELD");
+
+        if (hasBigShield) maxShield = 100;
+        else if (hasMini) maxShield = Math.max(50, this.shield);
+        else maxShield = this.shield;
+
+        return maxHP + maxShield;
+    }
+
+    // Envoltorio fino: mide distancia recorrida y tiempo en tormenta por tick, sin tocar
+    // la lógica de movimiento/IA (que vive intacta en _updatePositionInner). Funciona
+    // aunque el método interno tenga múltiples "return" tempranos (bus, aterrizaje, etc.),
+    // porque mide la posición final independientemente de qué camino interno se tomó.
+    updatePosition(dtSec, phase, storm, otherPlayers, bus, chests = [], tournamentInfo = {}) {
+        const wasInBus = this.inBus;
+        const startX = this.x;
+        const startY = this.y;
+
+        this._updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests, tournamentInfo);
+
+        if (!wasInBus && this.alive) {
+            const dist = Math.hypot(this.x - startX, this.y - startY);
+            if (isFinite(dist)) this.distanceTraveled += dist;
+            if (this.inStorm) this.timeInStorm += dtSec * 1000;
+        }
+    }
+
+    _updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests = [], tournamentInfo = {}) {
+        if (!this.alive || this.pendingDeath) return;
+        this._lastStormRef = storm || null;
+        const match = tournamentInfo.match;
+        const now = Date.now();
+
+        // --- DUOS: DERRIBADO --- no actúa: espera a que lo rematen o lo reanimen (Match.js)
+        if (this.isKnocked) {
+            this.intent = 'Derribado';
+            this.lastDecision = 'Esperando reanimación';
+            this.shootTarget = null;
+            return;
+        }
+
+        // Jugador humano (modo Jugar): lo mueve el teclado, no el cerebro
+        if (this.isHuman) { Human.tick(this, match, dtSec, now, storm, bus); return; }
+
+        // 1. Autobús
+        if (this.inBus) {
+            this.x = bus.x;
+            this.y = bus.y;
+            if (bus.progress >= this.jumpProgress) {
+                this.inBus = false;
+                this.isFlying = true;
+                this.speed = 5;
+            }
+            return;
+        }
+
+        // 2. Caída hasta su spot
+        if (this.isFlying) {
+            this.intent = 'Flying';
+            this.lastDecision = 'Cayendo a su spot';
+            const d = Math.sqrt((this.finalTargetX - this.x) ** 2 + (this.finalTargetY - this.y) ** 2);
+            if (d < 1) {
+                this.isFlying = false;
+                this.speed = this.normalSpeed;
+                this.x = this.finalTargetX;
+                this.y = this.finalTargetY;
+                return;
+            }
+            const angle = Math.atan2(this.finalTargetY - this.y, this.finalTargetX - this.x);
+            this.x += Math.cos(angle) * this.speed * dtSec;
+            this.y += Math.sin(angle) * this.speed * dtSec;
+            return;
+        }
+
+        // 3. Tormenta (daño por segundos enteros) y curación interrumpida por disparos
+        const distToStormCenter = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2);
+        this.inStorm = distToStormCenter > storm.radius;
+
+        const healthTotalNow = this.hp + this.shield;
+        const tookDamageThisTick = healthTotalNow < (this._lastHealthTotal || healthTotalNow);
+        const wasStormDamage = (now - (this.lastStormDamageTime || 0)) < 100;
+        if (this.isHealing && tookDamageThisTick && !wasStormDamage) {
+            this.isHealing = false;
+            this.activeHealItem = null;
+            this.waitTime = 0;
+            this.speed = this.normalSpeed;
+            this.lastDecision = 'Curación cancelada: le disparan';
+        }
+        this._lastHealthTotal = healthTotalNow;
+
+        if (!this.inStorm && !this.isOpeningChest) this.gatherMaterials(this.isFarming);
+        this.isTarping = false;
+
+        if (this.inStorm) {
+            this.stormDamageTimer -= dtSec;
+            if (this.stormDamageTimer <= 0) {
+                this.takeDamage(storm.dmgConfig || 1, true);
+                this.stormDamageTimer = 1.0;
+                this.lastStormDamageTime = Date.now();
+            }
+            if (this.isHealing && this.hp < 10 && distToStormCenter - storm.radius > 10) {
+                this.isHealing = false;
+                this.activeHealItem = null;
+                this.waitTime = 0;
+                this.speed = this.normalSpeed;
+                this.isBoxed = false;
+                this.lastDecision = 'Tormenta: deja de curarse para correr';
+            }
+        } else {
+            this.lastStormDamageTime = 0;
+            this.stormDamageTimer = 1.0;
+        }
+
+        if (this.hp <= 0) return;
+        this.tickVisuals();
+
+        // Esperas cortas fuera de la curación (aturdido, aterrizaje de la onda de choque...)
+        if (!this.isHealing && this.waitTime > 0) this.waitTime = Math.max(0, this.waitTime - dtSec * 1000);
+
+        if (this.isHealing) {
+            this.tickHeal();
+        } else if (this.isBoxed && !this.isShockwaving) {
+            this.boxTimer -= 50;
+            if (this.boxTimer <= 0 || this.inStorm) {
+                this.isBoxed = false;
+                this.boxTimer = 0;
+            }
+        }
+
+        // 4. Cerebro: percibe (vista, oído, compañero, intuición), decide y dice a dónde ir
+        let goal = null;
+        if (this.isShockwaving) {
+            this.intent = 'Shockwave';
+            this.tickShockwave(now);
+            return;
+        }
+        if (match && World.ready) {
+            Brain.perceive(match, this, now);
+            Brain.think(match, this, now);
+            goal = Brain.act(match, this, now);
+            const g = this.brain.goal;
+            if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
+        }
+        if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
+        this._moveGoal = goal;
+        // PHYSICAL MOVEMENT EXECUTION
+        {
+            // 1. Calculate base desired velocity (then apply inertia/turning)
+            // Con el mundo 3D: la táctica puede cambiar el destino inmediato (cobertura, altura,
+            // strafe...) y el camino rodea edificios, rocas, mar y acantilados.
+            const nowMs = Date.now();
+            const goal = (this._buildGoal && nowMs < this._buildGoal.until ? this._buildGoal : this._moveGoal) || { x: this.x, y: this.y };
+            const onBuild = World.ready && typeof this.z === 'number' && this.z > World.heightAt(this.x, this.y) + 1.5;
+            const steerTo = World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs) : goal;
+            const d = Math.sqrt((goal.x - this.x) ** 2 + (goal.y - this.y) ** 2);
+            let desiredVX = 0;
+            let desiredVY = 0;
+            let moveSpeed = this.getSpeed(storm, otherPlayers, tournamentInfo);
+
+            if (d > 0.01) {
+                // Suavizado de ruta (curvatura): "desvío por miedo" proporcional a (1 - confidence)
+                const fear = Math.max(0, Math.min(1, 1 - ((this.stats && this.stats.positioning) || 50) / 100)) * (this.intent === 'Combat' ? 0 : 1);
+                const toTX = steerTo.x - this.x;
+                const toTY = steerTo.y - this.y;
+                const toLen = Math.sqrt(toTX * toTX + toTY * toTY) || 0.0001;
+                const nTX = toTX / toLen;
+                const nTY = toTY / toLen;
+                const pX = -nTY;
+                const pY = nTX;
+                if (this._fearSeed === undefined) this._fearSeed = (this._rotateSeed !== undefined ? this._rotateSeed : (this.id * 0.1337));
+                const side = Math.sin(this._fearSeed * 3.7) >= 0 ? 1 : -1;
+                const dev = fear * (World.ready ? 0.2 : 0.55); // 0..0.55 (0 => línea recta); con caminos, menos desvío
+                const mixX = nTX + pX * dev * side;
+                const mixY = nTY + pY * dev * side;
+                const mixLen = Math.sqrt(mixX * mixX + mixY * mixY) || 0.0001;
+                const desiredAngle = Math.atan2(mixY / mixLen, mixX / mixLen);
+
+                if (this.rotation === null || Number.isNaN(this.rotation)) this.rotation = desiredAngle;
+                // Normalize delta to [-pi, pi] then lerp by 0.1
+                let delta = desiredAngle - this.rotation;
+                while (delta <= -Math.PI) delta += Math.PI * 2;
+                while (delta > Math.PI) delta -= Math.PI * 2;
+                this.rotation = this.rotation + delta * 0.1;
+
+                const angle = this.rotation;
+
+                // Terrain Height Penalty
+                const curH = getHeight(this.x, this.y);
+                const tarH = getHeight(this.x + Math.cos(angle) * 0.5, this.y + Math.sin(angle) * 0.5);
+                moveSpeed /= (1 + (Math.max(0, tarH - curH) * 0.15));
+
+                // Terrain Type Modifiers
+                const char = getMapChar(this.x, this.y);
+                if (char === '1' && !World.ready) moveSpeed *= 1.2; // Water boost (river flow)
+
+                if (this.isRotatingForLoot) moveSpeed *= 1.3;
+                if (this.waitTime > 0 && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
+
+                // Ease-in near target (prevents jittery perfect stops)
+                const slowRadius = this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
+
+                const step = Math.min(moveSpeed * slowFactor, d);
+                desiredVX = Math.cos(angle) * step;
+                desiredVY = Math.sin(angle) * step;
+            }
+
+            // 2. Add Repulsion (Anti-clumping)
+            let repelX = 0;
+            let repelY = 0;
+            const repelRadius = 1.5; // Slightly increased for better personal space
+            otherPlayers.forEach(p => {
+                if (p === this || !p.alive || p.inBus || p.isFlying) return;
+                const dx = this.x - p.x;
+                const dy = this.y - p.y;
+                const distSq = dx * dx + dy * dy;
+                if (distSq < repelRadius * repelRadius && distSq > 0.01) {
+                    const dist = Math.sqrt(distSq);
+                    const force = (repelRadius - dist) / repelRadius;
+                    repelX += (dx / dist) * force * 0.05;
+                    repelY += (dy / dist) * force * 0.05;
+                }
+            });
+
+            desiredVX += repelX;
+            desiredVY += repelY;
+
+            // 2.5 Add "human" correction noise (lower skill = more wobble)
+            // Kept small so it doesn't break pathing, but it prevents laser-straight lines.
+            if (!this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
+                const skill = Math.max(0, Math.min(100, (this.stats && this.stats.movement) || this.microGame));
+                const wobble = (1 - skill / 100) * 0.012; // 0..0.012
+                if (wobble > 0) {
+                    // Perpendicular to desired direction
+                    const mag = Math.sqrt(desiredVX * desiredVX + desiredVY * desiredVY) || 0.0001;
+                    const px = -desiredVY / mag;
+                    const py = desiredVX / mag;
+                    const n = (Math.random() * 2 - 1) * wobble;
+                    desiredVX += px * n;
+                    desiredVY += py * n;
+                }
+            }
+
+            if (Math.abs(desiredVX) < 0.0005 && Math.abs(desiredVY) < 0.0005) {
+                // Natural friction to settle instead of freezing mid-slide
+                this.vx *= 0.65;
+                this.vy *= 0.65;
+                if (Math.abs(this.vx) < 0.0005 && Math.abs(this.vy) < 0.0005) return;
+            }
+
+            // 3. Inertia/turning (high sens reacts faster, low sens "drifts" more)
+            const sens01 = Math.max(0, Math.min(1, (((this.stats && this.stats.reflexes) || 50) * 0.5 + ((this.stats && this.stats.movement) || 50) * 0.5) / 100));
+            const turnRate = 0.08 + sens01 * 0.22; // 0.08..0.30 per tick
+            const accel = 0.35 + sens01 * 0.45;    // 0.35..0.80 per tick
+
+            // Move velocity toward desired velocity, but don't snap instantly.
+            this.vx += (desiredVX - this.vx) * accel;
+            this.vy += (desiredVY - this.vy) * accel;
+
+            // Clamp turning so direction changes aren't instantaneous.
+            const curMag = Math.sqrt(this.vx * this.vx + this.vy * this.vy) || 0.0001;
+            const desMag = Math.sqrt(desiredVX * desiredVX + desiredVY * desiredVY) || 0.0001;
+            const curNX = this.vx / curMag, curNY = this.vy / curMag;
+            const desNX = desiredVX / desMag, desNY = desiredVY / desMag;
+            const dot = Math.max(-1, Math.min(1, curNX * desNX + curNY * desNY));
+            const maxTurn = turnRate;
+            // If we need to turn a lot, bleed speed slightly (more realistic footwork).
+            if (dot < 0.75) {
+                this.vx *= 0.92;
+                this.vy *= 0.92;
+            }
+            // Soft limit: blend direction gradually.
+            const blend = maxTurn;
+            const blendedNX = curNX + (desNX - curNX) * blend;
+            const blendedNY = curNY + (desNY - curNY) * blend;
+            const blendedMag = Math.sqrt(blendedNX * blendedNX + blendedNY * blendedNY) || 1;
+            const outNX = blendedNX / blendedMag, outNY = blendedNY / blendedMag;
+            const outSpeed = Math.min(curMag, Math.max(curMag, desMag));
+            this.vx = outNX * outSpeed;
+            this.vy = outNY * outSpeed;
+
+            // 4. Collision and Storm Boundary Handling (Sliding)
+            let nextX = this.x + this.vx;
+            let nextY = this.y + this.vy;
+
+            const isBarrier = (tx, ty) => getMapChar(tx, ty) === '0' || (World.ready && !onBuild && !World.isWalkable(tx, ty));
+
+            // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)
+            const match = tournamentInfo.match;
+            if (World.ready && match && this._buildBlocks(match, nextX, nextY, nowMs)) {
+                this.vx *= 0.2;
+                this.vy *= 0.2;
+                return;
+            }
+            const amISafe = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) <= storm.radius;
+            const willBeSafe = Math.sqrt((nextX - storm.x) ** 2 + (nextY - storm.y) ** 2) <= storm.radius;
+
+            // If we hit a barrier or a storm edge we want to stay inside of
+            const blockedByBarrier = isBarrier(nextX, nextY);
+            const blockedByStorm = amISafe && !willBeSafe && this.intent !== 'Flee' &&
+                Math.sqrt((this.targetX - storm.x) ** 2 + (this.targetY - storm.y) ** 2) <= storm.radius;
+
+            if (blockedByBarrier || blockedByStorm) {
+                // Try sliding on X only
+                if (!isBarrier(this.x + this.vx, this.y) && (!blockedByStorm || Math.sqrt((this.x + this.vx - storm.x) ** 2 + (this.y - storm.y) ** 2) <= storm.radius)) {
+                    this.x += this.vx;
+                    this.vy *= 0.4;
+                }
+                // Try sliding on Y only
+                else if (!isBarrier(this.x, this.y + this.vy) && (!blockedByStorm || Math.sqrt((this.x - storm.x) ** 2 + (this.y + this.vy - storm.y) ** 2) <= storm.radius)) {
+                    this.y += this.vy;
+                    this.vx *= 0.4;
+                }
+                // Else fully blocked
+                this.vx *= 0.25;
+                this.vy *= 0.25;
+                return;
+            }
+
+            this.x = Math.max(0.1, Math.min(99.9, nextX));
+            this.y = Math.max(0.1, Math.min(99.9, nextY));
+        }
+    }
+
+    // ¿Le corta el paso una pared al ir a (nx, ny)? Si es suya (o del compañero) la edita para
+    // pasar; si es del rival intenta rodearla y, si no puede (o está peleando), la rompe.
+    // Devuelve true si este tick no puede avanzar (o ya se ha movido rodeándola).
+    _buildBlocks(match, nx, ny, nowMs) {
+        if (!World.ready || !match || !match.builds || !match.builds.length) return false;
+        const wall = Builds.moveBlocked(match, this, this.x, this.y, nx, ny);
+        if (!wall) return false;
+        if (Builds.isMine(wall, this)) {
+            Builds.edit(wall, nowMs, 1100, Builds.editDelay(this));
+            this.buildAction = 'Editando';
+            this.buildActionAt = nowMs;
+            return true; // al tick siguiente la puerta ya está abierta
+        }
+        if (!this._threat) {
+            // Rodearla: deslizarse a lo largo de la pared
+            const dx = nx - this.x, dy = ny - this.y;
+            const sx = wall.ax === 'h' ? this.x + dx : this.x, sy = wall.ax === 'h' ? this.y : this.y + dy;
+            if ((sx !== this.x || sy !== this.y) && !Builds.moveBlocked(match, this, this.x, this.y, sx, sy) && World.isWalkable(sx, sy)) {
+                this.x = sx; this.y = sy;
+                return true;
+            }
+        }
+        const w = this.inventory && (this.inventory.shotgun || this.inventory.rifle);
+        const dps = w ? Math.min(160, WEAPONS[w.type].stats[w.rarity].dps) : 45; // con el pico si no tiene arma
+        Builds.damage(match, wall, dps * 0.05);
+        this.buildAction = 'Rompiendo pared';
+        this.buildActionAt = nowMs;
+        return true;
+    }
+
+    // --- LOOT LOGIC ---
+    addLoot(loot) {
+        if (!this.alive) return;
+        if (loot.type === "RIFLE") {
+            if (!this.inventory.rifle || this.isBetterRarity(loot.rarity, this.inventory.rifle.rarity)) {
+                this.inventory.rifle = loot;
+            }
+        } else if (loot.type === "SHOTGUN") {
+            if (!this.inventory.shotgun || this.isBetterRarity(loot.rarity, this.inventory.shotgun.rarity)) {
+                this.inventory.shotgun = loot;
+            }
+        } else if (loot.type === "ITEM") {
+            this.manageConsumableSlot(loot.name);
+        }
+    }
+
+    manageConsumableSlot(itemKey) {
+        if (!this.alive) return;
+        const itemInfo = ITEMS[itemKey];
+        if (!itemInfo) return;
+
+        // 1. Try to stack
+        const slots = ['slot3', 'slot4', 'slot5'];
+        for (let s of slots) {
+            if (this.inventory[s] && this.inventory[s].key === itemKey) {
+                this.inventory[s].count = Math.min(itemInfo.maxStack, this.inventory[s].count + (itemKey === 'CHUG_SPLASH' ? 2 : 1));
+                return;
+            }
+        }
+
+        // 2. Try empty slot
+        for (let s of slots) {
+            if (!this.inventory[s]) {
+                let initialCount = 1;
+                if (itemKey === 'BANDAGE') initialCount = 5;
+                else if (itemKey === 'MINI_SHIELD') initialCount = 3;
+                else if (itemKey === 'CHUG_SPLASH' || itemKey === 'SHOCKWAVE') initialCount = 2;
+
+                this.inventory[s] = { key: itemKey, count: initialCount };
+                return;
+            }
+        }
+
+        // 3. Smart Swap (Dynamic Decision)
+        const evaluate = (key, currentSlot) => {
+            const info = ITEMS[key];
+            let score = 0;
+            const bases = {
+                'BIG_SHIELD': 80, 'CHUG_SPLASH': 85, 'MINI_SHIELD': 75,
+                'SHOCKWAVE': 70, 'MEDKIT': 60, 'BANDAGE': 25 // Bandages are very low priority
+            };
+            score = bases[key] || 50;
+
+            // Diversification bonus
+            let hasHP = false, hasShield = false, hasMobility = false;
+            slots.forEach(s => {
+                const it = this.inventory[s];
+                if (!it || (currentSlot && s === currentSlot)) return;
+                const i = ITEMS[it.key];
+                if (i.type === "HEAL_HP") hasHP = true;
+                if (i.type === "HEAL_SHIELD") hasShield = true;
+                if (i.type === "HEAL_BOTH") { hasHP = true; hasShield = true; }
+                if (i.type === "UTILITY") hasMobility = true;
+            });
+
+            if (key === 'SHOCKWAVE' && !hasMobility) score += 60;
+            if (key === 'MEDKIT' && !hasHP) score += 30; // Moderated bonus
+            if (key === 'BANDAGE' && !hasHP) score += 10; // Very small bonus for bandages
+            if (info.type === "HEAL_SHIELD" && !hasShield) score += 40;
+
+            return score;
+        };
+
+        const newItemScore = evaluate(itemKey, null);
+        let worstSlot = null;
+        let worstScore = newItemScore;
+
+        for (let s of slots) {
+            const currentItemScore = evaluate(this.inventory[s].key, s);
+            if (currentItemScore < worstScore) {
+                worstScore = currentItemScore;
+                worstSlot = s;
+            }
+        }
+
+        if (worstSlot) {
+            let initialCount = 1;
+            if (itemKey === 'BANDAGE') initialCount = 5;
+            else if (itemKey === 'MINI_SHIELD') initialCount = 3;
+            else if (itemKey === 'CHUG_SPLASH' || itemKey === 'SHOCKWAVE') initialCount = 2;
+
+            this.inventory[worstSlot] = { key: itemKey, count: initialCount };
+        }
+    }
+
+    isBetterRarity(newR, oldR) {
+        const order = ["COMUN", "ESPECIAL", "SUPERESPECIAL", "EPICO", "LEGENDARIO"];
+        return order.indexOf(newR) > order.indexOf(oldR);
+    }
+
+    calculateLootQuality() {
+        // Returns a 0..1 score based on all 5 inventory slots:
+        // - rifle + shotgun: rarity (1..5) => (rarity/5)*100 each
+        // - slot3/4/5: proportional to max stack with per-item caps
+        const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+        const rarityToLevel = (rarityKey) => {
+            const order = ["COMUN", "ESPECIAL", "SUPERESPECIAL", "EPICO", "LEGENDARIO"]; // 1..5
+            const idx = order.indexOf(rarityKey);
+            return idx >= 0 ? (idx + 1) : 0;
+        };
+
+        let total = 0;
+
+        const rifleLevel = this.inventory?.rifle ? rarityToLevel(this.inventory.rifle.rarity) : 0;
+        const shotgunLevel = this.inventory?.shotgun ? rarityToLevel(this.inventory.shotgun.rarity) : 0;
+        total += (rifleLevel / 5) * 100;
+        total += (shotgunLevel / 5) * 100;
+
+        const scoreConsumable = (slotItem) => {
+            if (!slotItem || !slotItem.key || !slotItem.count) return 0;
+            const count = Math.max(0, slotItem.count);
+            switch (slotItem.key) {
+                case 'MINI_SHIELD': return clamp01(count / 6) * 80;
+                case 'BIG_SHIELD': return clamp01(count / 3) * 100;
+                case 'CHUG_SPLASH': return clamp01(count / 6) * 100;
+                case 'MEDKIT': return clamp01(count / 3) * 70;
+                case 'BANDAGE': return clamp01(count / 15) * 40;
+                case 'SHOCKWAVE': return clamp01(count / 6) * 90;
+                default: return 0;
+            }
+        };
+
+        total += scoreConsumable(this.inventory?.slot3);
+        total += scoreConsumable(this.inventory?.slot4);
+        total += scoreConsumable(this.inventory?.slot5);
+
+        // Max theoretical: 2 gold weapons (200) + best 3 utility/heal slots (100 + 100 + 90) = 490
+        const maxTheoretical = 490;
+        return clamp01(total / maxTheoretical);
+    }
+
+    getMaxPossibleHealth() {
+        let possibleHP = this.hp;
+        let possibleShield = this.shield;
+
+        const slots = ['slot3', 'slot4', 'slot5'];
+        for (let s of slots) {
+            const item = this.inventory[s];
+            if (!item || item.count <= 0) continue;
+            const info = ITEMS[item.key];
+
+            if (info.type === "HEAL_HP" || info.type === "HEAL_BOTH") {
+                const cap = info.maxCap || 100;
+                possibleHP = Math.max(possibleHP, Math.min(100, cap));
+            }
+            if (info.type === "HEAL_SHIELD" || info.type === "HEAL_BOTH") {
+                const cap = info.maxCap || 100;
+                possibleShield = Math.max(possibleShield, Math.min(100, cap));
+            }
+        }
+        return possibleHP + possibleShield;
+    }
+    useHeal(isFighting = false, storm = null, otherPlayers = []) {
+        if (!this.alive) return false;
+        if (this.isHealing) return true;
+        if (this.waitTime > 0) return false;
+        // Mundo 3D: si va de camino a una cobertura, se cura al llegar (no a la vista del rival)
+        if (this._seekingCover && Date.now() < this._seekingCover.until) return false;
+
+        const now = Date.now();
+        // Frequency: only evaluate healing once per second.
+        if (now < (this.nextHealCheckTime || 0)) return false;
+        this.nextHealCheckTime = now + 1000;
+
+        const hp = this.hp;
+        const shield = this.shield;
+        const total = hp + shield;
+
+        const maxPotential = this.getMaxPossibleHealth();
+        if (total >= maxPotential) return false;
+
+        const slots = ['slot3', 'slot4', 'slot5'];
+        const inv = (k) => slots.some(s => this.inventory[s]?.key === k && this.inventory[s]?.count > 0);
+
+        const inStorm = !!(storm && (Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) > storm.radius));
+        const distToStormCenter = storm ? Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) : 0;
+        const distToSafeEdge = storm ? (distToStormCenter - storm.radius) : 0;
+        const stormDamage = storm ? (storm.dmgConfig || 1) : 0;
+
+        // Enemy proximity (used for "safe moment" vs "panic")
+        const enemiesClose = otherPlayers.filter(p =>
+            p.id !== this.id && p.alive && !p.inBus &&
+            Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 10
+        );
+        const veryCloseEnemy = enemiesClose.some(p => Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 2);
+        const enemyWithin7 = enemiesClose.some(p => Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 7);
+
+        // Post-combat check: right after a kill or after combat has gone quiet, prefer healing before rotating/looting.
+        const justGotKill = (now - (this.lastKillTime || 0)) < 2000;
+        const combatQuiet = (this.lastDamageTime || 0) > 0 && (now - this.lastDamageTime) > 2500;
+        const postCombatWindow = justGotKill || combatQuiet;
+
+        // Proactive thresholds
+        const panic = hp < 50;
+        const shieldCritical = shield < 50 && inv('MINI_SHIELD');
+        const shieldOptimal = shield < 100 && inv('BIG_SHIELD') && (now - (this.lastDamageTime || 0)) > 5000;
+        const combatHPTopup = hp < 100 && (inv('MEDKIT') || inv('BANDAGE')) && postCombatWindow;
+        const needsBasic = total < 100;
+
+        const tickRateMs = 50;
+        const canSurviveCast = (hpNow, waitTimeMs) => {
+            if (!inStorm) return true;
+            const secondsToWait = waitTimeMs / 1000;
+            const dmgTotal = Math.ceil(secondsToWait) * stormDamage;
+            return (hpNow - dmgTotal) > 5;
+        };
+
+        const castDamage = (waitTimeMs) => {
+            const secondsToWait = waitTimeMs / 1000;
+            return Math.ceil(secondsToWait) * stormDamage;
+        };
+
+        // Rule: if panic (<50 HP), healing is absolute priority even if enemies are nearby.
+        // Try to box up if there are enemies around.
+        if (panic && enemiesClose.length > 0 && !this.isBoxed) {
+            const buildCost = 60 + enemiesClose.length * 10;
+            if (this.hasMaterials(buildCost)) {
+                this.isBoxed = true;
+                this.boxTimer = 4000;
+                if (!World.ready) this.useMaterials(buildCost, 'hard');
+                this.lastDecision = "Panic Heal: Box Up";
+            }
+        }
+
+        // Safe moment detection (relaxed so healing actually happens)
+        const targetEnemy = (this.lastAttacker && this.lastAttacker.alive) ? this.lastAttacker : null;
+        const enemyThreat = targetEnemy && Math.sqrt((targetEnemy.x - this.x) ** 2 + (targetEnemy.y - this.y) ** 2) < 12;
+        const tookDamageThisTick = (now - (this.lastDamageTime || 0)) < 150;
+        const takingShotsNow = tookDamageThisTick || (now - (this.lastDamageTime || 0)) < 250;
+        const zoneSafe = !inStorm || hp >= 20; // more permissive
+
+        // If we're low, we accept more risk; only block if we're actively getting hit right now.
+        const lowHP = hp < 70 || total < 110;
+        const safeToHeal =
+            zoneSafe &&
+            !takingShotsNow &&
+            (!veryCloseEnemy || panic) &&
+            (!enemyThreat || panic || this.isBoxed || lowHP);
+
+        if (!panic && !safeToHeal) return false;
+
+        // Choose best heal item
+        const missingHP = 100 - hp;
+        const missingShield = 100 - shield;
+        let bestSlot = null;
+        let bestScore = -1;
+
+        // In-storm: purely mathematical choice + strict priority order.
+        // ABORT LOOP PREVENTION: Don't start if we would immediately abort in updatePosition.
+        if (inStorm) {
+            // Relaxed storm healing: removed hard 3 units / 40 HP block.
+            // Survival check is now primary.
+
+            const priority = ['CHUG_SPLASH', 'BANDAGE', 'MINI_SHIELD', 'BIG_SHIELD', 'MEDKIT'];
+            for (const key of priority) {
+                const slot = slots.find(s => this.inventory[s]?.key === key && this.inventory[s]?.count > 0);
+                if (!slot) continue;
+                const info = ITEMS[key];
+                if (!info || info.type === 'UTILITY') continue;
+
+                const dmgDuringCast = castDamage(info.timeToUse);
+                
+                let effectiveHpHeal = 0;
+                let effectiveShieldHeal = 0;
+                
+                if (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') {
+                    const maxCap = info.maxCap || 100;
+                    effectiveHpHeal = Math.max(0, Math.min(maxCap - this.hp, info.healAmount));
+                }
+                if (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') {
+                    const maxCap = info.maxCap || 100;
+                    effectiveShieldHeal = Math.max(0, Math.min(maxCap - this.shield, info.healAmount));
+                }
+                
+                const totalEffectiveHeal = effectiveHpHeal + effectiveShieldHeal;
+                
+                if (totalEffectiveHeal <= 0) continue;
+
+                // Profitability check:
+                if (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') {
+                    if (dmgDuringCast >= effectiveHpHeal) continue; // Losing HP overall
+                } else if (info.type === 'HEAL_SHIELD') {
+                    // For shield, we trade HP for Shield. Don't trade more than 1 HP for 2 Shield.
+                    if (dmgDuringCast * 2 > effectiveShieldHeal) continue;
+                }
+
+                // Survival check: must survive with >5 HP after the remaining cast time.
+                if (!canSurviveCast(this.hp, info.timeToUse)) continue;
+
+                bestSlot = slot;
+                bestScore = 999;
+                break;
+            }
+
+            if (!bestSlot) return false;
+
+            const chosen = this.inventory[bestSlot];
+            const chosenInfo = ITEMS[chosen.key];
+
+            // Static healing rule: stop and box up when starting a heal.
+            this.targetX = this.x;
+            this.targetY = this.y;
+            this.vx = 0;
+            this.vy = 0;
+            this.speed = 0;
+            if (!this.isBoxed) {
+                this.isBoxed = true;
+                this.boxTimer = chosenInfo.timeToUse + 2500;
+            }
+
+            this.waitTime = chosenInfo.timeToUse;
+            this.activeHealItem = { slot: bestSlot, info: chosenInfo };
+            this.isHealing = true;
+            this.lastDecision = "Healing (Storm Math)";
+            return true;
+        }
+
+        for (const s of slots) {
+            const item = this.inventory[s];
+            if (!item || item.count <= 0) continue;
+            const info = ITEMS[item.key];
+            if (!info || info.type === "UTILITY") continue;
+
+            let score = 0;
+
+            if (!inStorm) {
+                // Outside storm:
+                // - Panic: prioritize HP recovery.
+                // - New proactive rules: minis when shield < 50 (no enemies < 7), big when quiet 5s, HP topup after fights.
+                if (panic) {
+                    if (info.key === 'CHUG_SPLASH') score = 240;
+                    else if (info.key === 'MEDKIT') score = 220;
+                    else if (info.key === 'BANDAGE' && hp < 75) score = 180;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 120;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 110;
+                } else if (shieldCritical && !enemyWithin7) {
+                    if (info.key === 'MINI_SHIELD') score = 200;
+                } else if (shieldOptimal) {
+                    if (info.key === 'BIG_SHIELD') score = 180;
+                } else if (combatHPTopup) {
+                    // After fights: reach 100 HP if possible.
+                    if (info.key === 'BANDAGE' && hp < 75) score = 170;
+                    else if (info.key === 'MEDKIT' && missingHP > 0) score = 160;
+                    else if (info.key === 'CHUG_SPLASH' && missingHP > 0) score = 175;
+                } else if (needsBasic || postCombatWindow) {
+                    // Medium danger: prefer fast items first.
+                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 10 || missingShield >= 10)) score = 165;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 155;
+                    else if (info.key === 'BANDAGE' && hp < 75 && missingHP > 0) score = 145;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 120;
+                    else if (info.key === 'MEDKIT' && missingHP > 20) score = 110;
+                } else {
+                    // Normal top-up behavior
+                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 15 || missingShield >= 15)) score = 120;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 90;
+                    else if (info.key === 'BIG_SHIELD' && missingShield > 25) score = 80;
+                    else if (info.key === 'BANDAGE' && missingHP > 10 && hp < 75) score = 70;
+                    else if (info.key === 'MEDKIT' && missingHP > 35) score = 75;
+                }
+            }
+
+            // Small bonus if already boxed or in building tile
+            if (this.isBoxed || getMapChar(this.x, this.y) === '3') score += 10;
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestSlot = s;
+            }
+        }
+
+        if (!bestSlot || bestScore <= 0) return false;
+
+        const chosen = this.inventory[bestSlot];
+        const chosenInfo = ITEMS[chosen.key];
+
+        // Static healing rule: stop and box up when starting a heal.
+        this.targetX = this.x;
+        this.targetY = this.y;
+        this.vx = 0;
+        this.vy = 0;
+        this.speed = 0;
+        if (!this.isBoxed) {
+            this.isBoxed = true;
+            this.boxTimer = chosenInfo.timeToUse + 2500;
+        }
+
+        // Start healing
+        this.waitTime = chosenInfo.timeToUse;
+        this.activeHealItem = { slot: bestSlot, info: chosenInfo };
+        this.isHealing = true;
+        this.lastDecision = inStorm ? "Healing (Storm)" : (panic ? "Healing (Panic)" : (postCombatWindow ? "Healing (Post-Combat)" : "Healing"));
+        return true;
+    }
+
+    tickHeal() {
+        if (!this.alive) return;
+        if (!this.isHealing || !this.activeHealItem) return;
+
+        // Storm math safety: abort if we would not survive the remaining cast with >5 HP.
+        // (Purely mathematical, no fixed HP thresholds.)
+        const storm = this._lastStormRef || null;
+        if (storm) {
+            const inStorm = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) > storm.radius;
+            if (inStorm) {
+                const stormDamage = (storm.dmgConfig || 1);
+                const secondsRemaining = this.waitTime / 1000;
+                const dmgTotal = Math.ceil(secondsRemaining) * stormDamage;
+                if ((this.hp - dmgTotal) <= 5) {
+                    this.isHealing = false;
+                    this.activeHealItem = null;
+                    this.waitTime = 0;
+                    this.speed = this.normalSpeed;
+                    this.isBoxed = false; // NEW: Clear box so we can run
+                    this.targetLockTime = 0; // NEW: Force target re-evaluation
+                    this.lastDecision = "Heal Aborted: Storm Math";
+                    return;
+                }
+            }
+        }
+
+        this.waitTime -= 50;
+        if (this.waitTime <= 0) {
+            const { slot, info } = this.activeHealItem;
+            const item = this.inventory[slot];
+
+            if (item && item.key === info.key) { // Verify item still there (using .key)
+                // Apply Effect
+                if (info.type === "HEAL_SHIELD" || info.type === "HEAL_BOTH") {
+                    this.shield = Math.min(info.maxCap, this.shield + info.healAmount);
+                }
+                if (info.type === "HEAL_HP" || info.type === "HEAL_BOTH") {
+                    this.hp = Math.min(info.maxCap, this.hp + info.healAmount);
+                }
+                item.count--;
+                if (item.count <= 0) this.inventory[slot] = null;
+                this.hasHealedSinceDamage = true;
+            }
+
+            this.isHealing = false;
+            this.activeHealItem = null;
+            this.speed = this.normalSpeed;
+        }
+    }
+
+    tickVisuals() {
+        // --- VISUAL HP UPDATE ---
+        // Clean up expired damage events (older than 1s)
+        const now = Date.now();
+        this.damageEvents = (this.damageEvents || []).filter(e => now - e.timestamp < 1000);
+
+        // If real HP increases (healing), jump visualHP immediately and clear relevant events
+        if (this.hp > this.visualHp) {
+            this.visualHp = this.hp;
+            this.damageEvents = this.damageEvents.filter(e => e.type !== 'hp');
+        } else {
+            const pendingHpDamage = this.damageEvents.filter(e => e.type === 'hp').reduce((s, e) => s + e.amount, 0);
+            const targetVisualHp = this.hp + pendingHpDamage;
+            if (Math.abs(targetVisualHp - this.visualHp) < 0.5) {
+                this.visualHp = targetVisualHp;
+            } else {
+                this.visualHp += (targetVisualHp - this.visualHp) * 0.15;
+            }
+        }
+
+        if (this.shield > this.visualShield) {
+            this.visualShield = this.shield;
+            this.damageEvents = this.damageEvents.filter(e => e.type !== 'shield');
+        } else {
+            const pendingShieldDamage = this.damageEvents.filter(e => e.type === 'shield').reduce((s, e) => s + e.amount, 0);
+            const targetVisualShield = this.shield + pendingShieldDamage;
+            if (Math.abs(targetVisualShield - this.visualShield) < 0.5) {
+                this.visualShield = targetVisualShield;
+            } else {
+                this.visualShield += (targetVisualShield - this.visualShield) * 0.15;
+            }
+        }
+    }
+
+    // --- ONDA DE CHOQUE ---
+    // Te lanza por los aires en parábola (~45 m de lado, ~15 m de alto, unos 2,5 s) y al caer no
+    // hay daño. Cuándo y hacia dónde usarla lo decide el cerebro (ai/Brain.js).
+    // ¿Dónde caería si la lanza hacia (tx, ty)? null si no hay sitio (agua, fuera del mapa...)
+    shockwaveLanding(tx, ty) {
+        if (!this.hasItem('SHOCKWAVE')) return null;
+        const d = Math.hypot(tx - this.x, ty - this.y);
+        if (d < 1.5) return null;
+        const D = Math.min(5.8, d);
+        // Puntería del lanzamiento: los que se mueven peor caen algo desviados
+        const err = (1 - Math.max(0, Math.min(1, ((this.stats && this.stats.movement) || 50) / 100))) * 0.8;
+        let x = this.x + (tx - this.x) / d * D + (Math.random() - 0.5) * err;
+        let y = this.y + (ty - this.y) / d * D + (Math.random() - 0.5) * err;
+        if (x < 1 || y < 1 || x > 99 || y > 99) return null;
+        if (World.ready) {
+            const w = World.nearestWalkable(x, y, 1.2);
+            if (!w || World.isWater(w.x, w.y)) return null;
+            x = w.x; y = w.y;
+        }
+        return { x, y, D: Math.hypot(x - this.x, y - this.y) };
+    }
+
+    launchShockwave(land, why = '') {
+        if (!land || this.isShockwaving || this.isHealing || this.isKnocked || !this.alive) return false;
+        const slot = ['slot3', 'slot4', 'slot5'].find(k => this.inventory[k] && this.inventory[k].key === 'SHOCKWAVE' && this.inventory[k].count > 0);
+        if (!slot) return false;
+        const item = this.inventory[slot];
+        item.count--;
+        if (item.count <= 0) this.inventory[slot] = null;
+        const g0 = World.ready ? World.heightAt(this.x, this.y) : 0;
+        const z0 = typeof this.z === 'number' ? this.z : g0;
+        this.sw = { x0: this.x, y0: this.y, z0, x1: land.x, y1: land.y, t0: Date.now(), T: 1700 + land.D * 140, H: 11 + land.D * 1.3, why };
+        this.isShockwaving = true;
+        this.isBoxed = false;
+        this.boxTimer = 0;
+        this._buildGoal = null;
+        this._push = null;
+        this.isFarming = false;
+        this._swZ = z0;
+        this.lastDecision = 'Onda de choque' + (why ? ': ' + why : '');
+        this.shockwavesUsed = (this.shockwavesUsed || 0) + 1;
+        return true;
+    }
+
+    // Un tick de vuelo: posición en la parábola (Match.js usa _swZ como altura)
+    tickShockwave(now) {
+        const s = this.sw;
+        if (!s) { this.isShockwaving = false; return; }
+        const f = Math.max(0, Math.min(1, (now - s.t0) / s.T));
+        const px = this.x, py = this.y;
+        this.x = s.x0 + (s.x1 - s.x0) * f;
+        this.y = s.y0 + (s.y1 - s.y0) * f;
+        const g1 = World.ready ? World.heightAt(s.x1, s.y1) : 0;
+        this._swZ = s.z0 + (g1 - s.z0) * f + 4 * s.H * f * (1 - f);
+        this.vx = this.x - px;
+        this.vy = this.y - py;
+        if (f >= 1) {
+            this.isShockwaving = false;
+            this.sw = null;
+            this.vx *= 0.3;
+            this.vy *= 0.3;
+            this._swLandedAt = now;
+        }
+    }
+
+    getLootName() {
+        let rifle = this.inventory.rifle ? this.inventory.rifle.rarity[0] : "-";
+        let shotgun = this.inventory.shotgun ? this.inventory.shotgun.rarity[0] : "-";
+        let hCount = 0;
+        ['slot3', 'slot4', 'slot5'].forEach(s => { if (this.inventory[s]) hCount++; });
+        return `R:${rifle} S:${shotgun} I:${hCount}`;
+    }
+
+    gatherMaterials(isFarming = false, multiplier = 1.0) {
+        if (!this.alive) return;
+        if (World.ready) {
+            // Con el mundo 3D se recolecta de verdad: hay que estar picando algo (ver _farmTactic).
+            // Madera ~12/s, ladrillo ~8/s, metal ~6/s; muy poquito pasivo (munición, suelo...).
+            const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
+            if (mat) {
+                const rate = { wood: 0.6, stone: 0.4, metal: 0.3 }[mat];
+                this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
+            } else {
+                this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);
+            }
+            return;
+        }
+        const terrain = getMapType(this.x, this.y);
+
+        // Passive gathering rate
+        // USER REQUEST: Allow passive gathering even when boxed (simulating farming inside)
+        let rate = (isFarming ? 1.0 : 0.25) * multiplier;
+        if (this.isBoxed) rate = 0.60 * multiplier; // Increased from 0.4 to reward tactical camping
+
+        if (terrain === 'CITY') {
+            this.materials.metal = Math.min(this.maxMaterials, this.materials.metal + rate * 0.8);
+            this.materials.stone = Math.min(this.maxMaterials, this.materials.stone + rate * 0.4);
+        } else if (terrain === 'FOREST') {
+            this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + rate * 1.5);
+        } else if (terrain === 'MOUNTAIN' || terrain === 'INDUSTRIAL') {
+            this.materials.stone = Math.min(this.maxMaterials, this.materials.stone + rate * 1.2);
+        } else {
+            // Grass/Default
+            this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + rate * 1.0);
+        }
+    }
+
+    hasMaterials(amount = 10) {
+        return (this.materials.wood + this.materials.stone + this.materials.metal) >= amount;
+    }
+
+    get totalMaterials() {
+        return this.materials.wood + this.materials.stone + this.materials.metal;
+    }
+
+    /**
+     * @param {number} amount 
+     * @param {string} preference 'wood', 'hard' (stone/metal), or null
+     */
+    useMaterials(amount = 30, preference = null) {
+        let remaining = amount;
+
+        const spend = (type) => {
+            const spent = Math.min(this.materials[type], remaining);
+            this.materials[type] -= spent;
+            remaining -= spent;
+            return remaining <= 0;
+        };
+
+        if (preference === 'wood') {
+            if (spend('wood')) return true;
+            if (spend('stone')) return true;
+            if (spend('metal')) return true;
+        } else if (preference === 'hard') {
+            if (spend('metal')) return true;
+            if (spend('stone')) return true;
+            if (spend('wood')) return true;
+        } else {
+            // Default: Stone -> Wood -> Metal (Balanced)
+            if (spend('stone')) return true;
+            if (spend('wood')) return true;
+            if (spend('metal')) return true;
+        }
+
+        return remaining <= 0;
+    }
+}
+
+

@@ -1,0 +1,39 @@
+// Nombres e iconos propios del modo Jugar (no son los del simulador ni los de ningún juego real)
+export const ITEM_NAMES = {
+    PICKAXE: 'Piqueta',
+    RIFLE: 'Carabina',
+    SHOTGUN: 'Escopeta',
+    MINI_SHIELD: 'Vial de escudo',
+    BIG_SHIELD: 'Batería de escudo',
+    MEDKIT: 'Botiquín',
+    BANDAGE: 'Vendas',
+    CHUG_SPLASH: 'Frasco de bruma',
+    SHOCKWAVE: 'Granada de impulso',
+};
+
+export const ITEM_ICONS = {
+    PICKAXE: '⛏️', RIFLE: '🔫', SHOTGUN: '💥', MINI_SHIELD: '🧪', BIG_SHIELD: '🔋',
+    MEDKIT: '🩹', BANDAGE: '🩹', CHUG_SPLASH: '⚗️', SHOCKWAVE: '🌀',
+};
+
+// Dibujos propios de armas y consumibles (img/items); el pico sigue con su emoji
+const ITEM_IMG = {
+    RIFLE: 'rifle', SHOTGUN: 'shotgun', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
+    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
+};
+// HTML del icono de un objeto: <img> si tiene dibujo, si no el emoji
+export function itemIconHtml(k, cls = 'it-img') {
+    const f = ITEM_IMG[k];
+    return f ? `<img class="${cls}" src="img/items/${f}.png" alt="" draggable="false">` : (ITEM_ICONS[k] || '❔');
+}
+
+export const RARITY = {
+    COMUN: { name: 'Común', color: '#9ca3af' },
+    ESPECIAL: { name: 'Poco común', color: '#22c55e' },
+    SUPERESPECIAL: { name: 'Rara', color: '#3b82f6' },
+    EPICO: { name: 'Épica', color: '#a855f7' },
+    LEGENDARIO: { name: 'Legendaria', color: '#f59e0b' },
+};
+
+export const MAT_NAMES = { wood: 'Madera', stone: 'Piedra', metal: 'Acero' };
+export const MAT_ICONS = { wood: '🪵', stone: '🪨', metal: '🔩' };

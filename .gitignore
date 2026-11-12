@@ -1,0 +1,16 @@
+# Salidas generadas (se regeneran con /graphify)
+graphify-out/
+
+# Copias de seguridad y temporales
+*.bak
+*.tmp
+.uploads/
+
+# Sistema / editores
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Ajustes locales de Claude Code (los compartidos, launch.json y el servidor, sí se versionan)
+.claude/settings.local.json
+.claude/worktrees/

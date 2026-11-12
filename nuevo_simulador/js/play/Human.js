@@ -1,0 +1,700 @@
+// Jugador humano dentro de una partida normal (Match.js). La IA le trata como a uno más: le ve,
+// le oye y le dispara. Aquí va todo lo que en un bot decide el cerebro (ai/Brain.js): moverse,
+// caer del dirigible, disparar apuntando de verdad, abrir cofres, curarse, picar y construir.
+//
+// Coordenadas: las de la simulación (mapa 0-100). Para apuntar se trabaja en metros:
+// X = x·8, Z = y·8 e Y = altura (igual que el mundo 3D, sin el desplazamiento de HALF).
+import { World } from '../World.js';
+import * as Builds from '../Builds.js';
+import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
+
+const S = 8;
+export const BUS_ALT = 140;
+export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
+export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
+const FIRE_RATE = { RIFLE: 5.5, SHOTGUN: 0.9 };         // disparos por segundo
+const RANGE_M = { RIFLE: 120, SHOTGUN: 22, PICKAXE: 2.8 };
+const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
+const BOT_FLY_SPEED = 5;                                  // = MatchPlayer (speed al saltar del autobús)
+const GLIDER_AT = 55;                                     // metros sobre el suelo: se abre el planeador
+const SWING_MS = 420;
+const GRAVITY = 22, JUMP_V = 7.6;                         // m/s² y m/s (salto de ~1,3 m)
+const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
+const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
+
+const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+// Ganchos de la vista (PlayView): los impactos se calculan contra donde se VE a cada rival (el
+// dibujo va suavizado unos ms por detrás de la simulación) y las balas salen del cañón del arma.
+//  posOf(e)    -> { x, y, z } (mapa, mapa, metros de los pies) o null
+//  muzzleOf(p) -> [X, Y, Z] en metros (como los rayos) o null
+let hooks = { posOf: null, muzzleOf: null };
+export function setViewHooks(h) { hooks = { ...hooks, ...h }; }
+
+// "Bloom": cuánto se ha abierto la mira por disparar seguido (0..1). Cada disparo la abre y se
+// va cerrando sola de forma continua (no de golpe): ráfagas cortas = precisas.
+const BLOOM_SHOT = 0.17, BLOOM_DECAY = 2.4;   // por disparo / por segundo
+export function bloomOf(p, now = Date.now()) {
+    return Math.max(0, (p._bloom || 0) - (now - (p._bloomAt || 0)) / 1000 * BLOOM_DECAY);
+}
+
+// Dispersión (grados, radio del cono) del PRÓXIMO disparo: la usa el disparo y la dibuja el
+// punto de mira. Apuntando (clic derecho) y quieto, el primer tiro de la carabina va casi recto.
+export function spreadOf(p, w, now = Date.now()) {
+    if (!w) return 0;
+    const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
+    const air = p.airborne ? 1 : 0;
+    if (w.type === 'SHOTGUN') return (p.ads ? 2.6 : 3.4) + (moving ? 0.7 : 0) + air * 1.2;
+    const b = bloomOf(p, now);
+    return p.ads
+        ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
+        : 0.45 + b * 2.0 + (moving ? 0.75 : 0) + air * 2.2;
+}
+
+export function makeHuman(p) {
+    p.isHuman = true;
+    // Con spot elegido salta y cae solo como los bots (Match ya le ha calculado el punto de salto);
+    // sin spot no salta solo: salta cuando el jugador pulsa Espacio
+    p.autoDrop = !!(p.spot && SPOT_COORDS[p.spot]);
+    if (!p.autoDrop) p.jumpProgress = 2;
+    p.held = 'PICKAXE';
+    p.buildMat = 'wood';
+    p.input = { dx: 0, dy: 0, sprint: false, jump: false };
+    p._ammo = { RIFLE: MAGS.RIFLE.size, SHOTGUN: MAGS.SHOTGUN.size };
+    p.shootTarget = null;
+    p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
+    return p;
+}
+
+// ---------- Un tick (50 ms) ----------
+export function tick(p, match, dt, now, storm, bus) {
+    const inp = p.input || {};
+    p.shootTarget = null;
+
+    if (p.inBus) {
+        p.x = bus.x; p.y = bus.y;
+        const overMap = bus.x > 1 && bus.x < 99 && bus.y > 1 && bus.y < 99;
+        const autoJump = p.autoDrop && overMap && bus.progress >= p.jumpProgress;
+        if ((inp.jump && overMap) || autoJump || bus.progress >= 0.98) {
+            inp.jump = false;
+            p.inBus = false;
+            p.isFlying = true;
+            p.airZ = BUS_ALT;
+            // Si el dirigible le echa al final del trayecto (fuera del mapa), cae en el borde
+            p.x = Math.max(1, Math.min(99, p.x));
+            p.y = Math.max(1, Math.min(99, p.y));
+            p._landingSnapped = true;
+            // Caída automática a su spot (punto transitable); moverse en el aire le da el control
+            p._drop = null; p._manualFly = false;
+            if (p.autoDrop) {
+                const w = World.nearestWalkable(p.finalTargetX, p.finalTargetY, 4);
+                p._drop = w ? { x: w.x, y: w.y } : { x: p.finalTargetX, y: p.finalTargetY };
+            }
+            match.log(`${p.nombre} salta del dirigible`, 'info');
+        }
+        return;
+    }
+
+    // Con la vista abierta, el movimiento lo hace cada frame (Human.frame): sin el retraso del
+    // tick de 50 ms. Si la vista no dibuja (minimizada, overlay cerrado), lo hace el tick.
+    const viewDriven = now - (p._frameAt || 0) < 250;
+
+    if (p.isFlying) {
+        if (!viewDriven) fly(p, inp, dt);
+        return;
+    }
+
+    if (p.isShockwaving) { p.tickShockwave(now); p.vz = 0; p.airborne = false; p._fallFrom = null; return; }
+
+    // Tormenta
+    p.inStorm = hyp(p.x, p.y, storm.x, storm.y) > storm.radius;
+    if (p.inStorm) {
+        p.stormDamageTimer -= dt;
+        if (p.stormDamageTimer <= 0) {
+            p.takeDamage(storm.dmgConfig || 1, true);
+            p.stormDamageTimer = 1;
+            p.lastStormDamageTime = now;
+        }
+    } else p.stormDamageTimer = 1;
+    if (p.hp <= 0) return;
+
+    // Un disparo recibido corta la curación
+    const total = p.hp + p.shield;
+    if (p.isHealing && total < (p._lastTotal ?? total) && now - (p.lastStormDamageTime || 0) > 100) cancelHeal(p);
+    p._lastTotal = total;
+    p.tickVisuals();
+    if (p.isHealing) p.tickHeal();
+
+    // Se le acabó lo que tenía en la mano (última cura, última granada): vuelve a la piqueta
+    if (p.held !== 'PICKAXE' && !p.inventory[p.held] && !p.isHealing) { p.held = 'PICKAXE'; p._switchAt = now; }
+
+    // Recarga
+    for (const t of ['RIFLE', 'SHOTGUN']) {
+        if (p._reloadUntil && p._reloadUntil[t] && now >= p._reloadUntil[t]) { p._ammo[t] = MAGS[t].size; p._reloadUntil[t] = 0; }
+    }
+
+    if (!viewDriven) groundStep(p, match, inp, dt, now);
+}
+
+// Caída libre (más rápida si empuja hacia delante) y, cerca del suelo, planeador
+function fly(p, inp, dt) {
+    const g = World.heightAt(p.x, p.y);
+    p.glider = p.airZ - g < GLIDER_AT;
+    const hs = p.glider ? 1.3 : 2.1, vs = p.glider ? 6 : 17;
+    if (p._drop && !p._manualFly && Math.hypot(inp.dx || 0, inp.dy || 0) > 0.01) p._manualFly = true;
+    if (p._drop && !p._manualFly) {
+        // Piloto automático: cae igual que los bots (MatchPlayer: 5 u/s en línea recta al spot, con
+        // la altura que les da la vista, min(GLIDE_MAX_ALT, distancia + 1 m))
+        const dx = p._drop.x - p.x, dy = p._drop.y - p.y, d = Math.hypot(dx, dy);
+        if (d > 0.02) { const st = Math.min(d, BOT_FLY_SPEED * dt); p.x += dx / d * st; p.y += dy / d * st; }
+        const left = Math.hypot(p._drop.x - p.x, p._drop.y - p.y);
+        p.airZ = Math.min(p.airZ - vs * dt, World.heightAt(p.x, p.y) + left * S + 1);
+        p.glider = p.airZ - World.heightAt(p.x, p.y) < GLIDER_AT;
+    } else { moveFree(p, inp, hs * dt); p.airZ -= vs * dt; }
+    p.finalTargetX = p.x; p.finalTargetY = p.y;
+    inp.jump = false; inp.jumpAt = 0;
+    if (p.airZ <= g + 0.2) {
+        p.isFlying = false;
+        p.vz = 0; p.airborne = false;
+        p.glider = false;
+        const w = World.nearestWalkable(p.x, p.y, 4);
+        if (w) { p.x = w.x; p.y = w.y; }
+        p.z = World.heightAt(p.x, p.y);
+        p._landedAt = Date.now();
+        p._drop = null;
+    }
+}
+
+function groundStep(p, match, inp, dt, now) {
+    if (p.isOpeningChest) { p.vx = p.vy = 0; p._vel = [0, 0]; inp.jump = false; inp.jumpAt = 0; }
+    else moveGround(p, match, inp, dt, now);
+    vertical(p, match, inp, dt, now);
+}
+
+// Movimiento de un frame (lo llama la vista con el dt real del navegador)
+export function frame(p, match, dt, now = Date.now()) {
+    if (!p || !p.alive || p.inBus || p.isShockwaving || paused()) return;
+    if (p.hp <= 0) return;
+    p._frameAt = now;
+    dt = Math.min(0.05, Math.max(0, dt));
+    if (p.isFlying) fly(p, p.input || {}, dt);
+    else groundStep(p, match, p.input || {}, dt, now);
+}
+
+const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
+
+// Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
+function vertical(p, match, inp, dt, now) {
+    const g = World.heightAt(p.x, p.y);
+    let z = typeof p.z === 'number' ? p.z : g;
+    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z));
+    p.vz = p.vz || 0;
+    const wantJump = !p.isOpeningChest && (inp.jump || now - (inp.jumpAt || 0) < JUMP_BUFFER);
+    if (!p.airborne) {
+        if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
+        else z = support;                                         // pegado al suelo (sube rampas y escalones)
+        if (wantJump) { p.airborne = true; p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; }
+        if (p.airborne) p._fallFrom = z;
+    } else if (wantJump && p._coyote && now - p._coyote < COYOTE && p.vz <= 0) {
+        // Acaba de pisar el vacío: aún puede saltar
+        p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; p._fallFrom = z;
+    }
+    inp.jump = false;
+    if (p.airborne) {
+        p.vz -= GRAVITY * dt;
+        z += p.vz * dt;
+        p._fallFrom = Math.max(p._fallFrom ?? z, z);
+        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0)); // superficies hasta 0,3 m por encima de los pies
+        if (p.vz <= 0 && z <= land) {
+            const drop = (p._fallFrom ?? land) - land;
+            z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
+            // Daño de caída a partir de ~3 pisos (como los bots)
+            if (drop > 9) {
+                p.takeDamage(Math.round((drop - 9) * 6));
+                match.log(`${p.nombre} cae desde ${Math.round(drop)} m`, 'info');
+            }
+        }
+    }
+    p.z = z;
+    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y)) {
+        const w = World.nearestWalkable(p.x, p.y, 4);
+        if (w) { p.x = w.x; p.y = w.y; }
+    }
+}
+
+function moveFree(p, inp, step) {
+    const len = Math.hypot(inp.dx || 0, inp.dy || 0);
+    if (len < 0.01) return;
+    p.x = Math.max(0.5, Math.min(99.5, p.x + inp.dx / len * step));
+    p.y = Math.max(0.5, Math.min(99.5, p.y + inp.dy / len * step));
+}
+
+function moveGround(p, match, inp, dt, now) {
+    const len = Math.hypot(inp.dx || 0, inp.dy || 0);
+    const firing = now - (p.lastShotTime || 0) < 500;
+    // Apuntando se anda algo más despacio (y más preciso); corriendo no se dispara
+    const sp = p.isHealing ? HEAL_WALK : (inp.sprint && !firing && !p.ads ? SPRINT : (p.ads ? RUN * 0.8 : RUN));
+    const tvx = len > 0.01 ? inp.dx / len * sp : 0;
+    const tvy = len > 0.01 ? inp.dy / len * sp : 0;
+    // Inercia corta: arranca y frena rápido; en el aire se controla menos
+    const v = p._vel || (p._vel = [0, 0]);
+    const k = 1 - Math.exp(-dt * (p.airborne ? 4 : 16));
+    v[0] += (tvx - v[0]) * k;
+    v[1] += (tvy - v[1]) * k;
+    if (Math.abs(v[0]) < 1e-3 && Math.abs(v[1]) < 1e-3) v[0] = v[1] = 0;
+    // vx/vy: lo que avanza en un tick de 50 ms (lo usan la IA, la dispersión y el resto del simulador)
+    p.vx = v[0] * 0.05; p.vy = v[1] * 0.05;
+    if (!v[0] && !v[1]) return;
+    if (len > 0.01) p.rotation = Math.atan2(inp.dy, inp.dx);
+
+    const sx = v[0] * dt, sy = v[1] * dt;
+    // Fuera de lo transitable (agua, edificios del mapa) solo se puede estar encima de una construcción
+    // (antes bastaba con ir alto: saltando cuesta abajo te colabas y luego te recolocaba de golpe)
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const supported = (x, y) => match.builds && match.builds.length && Builds.surfaceAt(match, x, y, z) > World.heightAt(x, y) + 1.5;
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y))
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
+    if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return; }
+    // Deslizarse a lo largo de la pared / el obstáculo
+    if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return; }
+    if (free(p.x, p.y + sy)) { p.y += sy; v[0] *= 0.3; return; }
+    v[0] *= 0.2; v[1] *= 0.2;
+}
+
+// ---------- Acciones (las llama la vista con el ratón y el teclado) ----------
+export function selectSlot(p, slot) {
+    if (!SLOTS.includes(slot) || p.held === slot) return;
+    if (slot !== 'PICKAXE' && slot !== 'rifle' && slot !== 'shotgun' && !p.inventory[slot]) return;
+    if ((slot === 'rifle' || slot === 'shotgun') && !p.inventory[slot]) return;
+    if (p.isHealing) cancelHeal(p);
+    // Cambiar de arma corta la recarga de la que guardas (hay que acabarla con ella en la mano)
+    const prev = heldWeapon(p);
+    if (prev && p._reloadUntil && p._reloadUntil[prev.type]) p._reloadUntil[prev.type] = 0;
+    p.held = slot;
+    p._switchAt = Date.now();
+}
+
+export function cycleSlot(p, step) {
+    const usable = SLOTS.filter(s => s === 'PICKAXE' || p.inventory[s]);
+    const i = Math.max(0, usable.indexOf(p.held));
+    selectSlot(p, usable[(i + step + usable.length) % usable.length]);
+}
+
+export const heldWeapon = (p) => (p.held === 'rifle' || p.held === 'shotgun') ? p.inventory[p.held] : null;
+
+export function reload(p, now = Date.now()) {
+    const w = heldWeapon(p);
+    if (!w) return;
+    const t = w.type;
+    p._reloadUntil = p._reloadUntil || {};
+    if (p._reloadUntil[t] || p._ammo[t] >= MAGS[t].size) return;
+    p._reloadUntil[t] = now + MAGS[t].reload;
+}
+
+export const isReloading = (p, t) => !!(p._reloadUntil && p._reloadUntil[t]);
+
+function cancelHeal(p) {
+    p.isHealing = false;
+    p.activeHealItem = null;
+    p.waitTime = 0;
+}
+
+// Botón izquierdo. ray = { o: [X, Y, Z], d: [dx, dy, dz] } en metros (desde la cámara, por el centro de la pantalla)
+const paused = () => typeof window !== 'undefined' && window.sim && window.sim.isPaused;
+
+export function primary(match, p, ray, now = Date.now()) {
+    if (paused()) return;
+    if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest || p.isShockwaving) return;
+    if (now - (p._switchAt || 0) < 150 || p.buildMode) return;
+    if (p.held === 'PICKAXE') return swing(match, p, ray, now);
+    const w = heldWeapon(p);
+    if (w) return shoot(match, p, w, ray, now);
+    useItem(match, p, p.held, ray, now);
+}
+
+function eyeOf(p) {
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    return [p.x * S, z + 1.7, p.y * S];
+}
+
+// Del rayo de la cámara al rayo del jugador: apunta a lo que hay en el centro de la pantalla
+// (ignorando lo que queda entre la cámara y el jugador) y dispara desde sus ojos.
+function aimFrom(match, p, ray, now) {
+    const eye = eyeOf(p);
+    const [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
+    const skip = (eye[0] - ox) * dx + (eye[1] - oy) * dy + (eye[2] - oz) * dz; // metros hasta el jugador
+    const far = castRay(match, p, [ox, oy, oz], [dx, dy, dz], Math.max(0, skip), 400, now);
+    const tx = ox + dx * far.t, ty = oy + dy * far.t, tz = oz + dz * far.t;
+    const v = [tx - eye[0], ty - eye[1], tz - eye[2]];
+    const L = Math.hypot(...v) || 1;
+    return { eye, dir: [v[0] / L, v[1] / L, v[2] / L], dist: L, aimKind: far.kind };
+}
+
+// ¿Hay algo entre sus ojos y lo que hay en el centro de la pantalla? (en tercera persona la
+// cámara ve por encima de un muro que tapa al personaje). Devuelve { blocked, at: [X,Y,Z] }.
+export function aimCheck(match, p, ray, now = Date.now()) {
+    const { eye, dir, dist } = aimFrom(match, p, ray, now);
+    if (dist < 1) return { blocked: false };
+    const h = castRay(match, p, eye, dir, 0.3, Math.max(0.4, dist - 0.6), now);
+    if (h.kind === 'build' || h.kind === 'ground') return { blocked: true, at: [eye[0] + dir[0] * h.t, eye[1] + dir[1] * h.t, eye[2] + dir[2] * h.t] };
+    return { blocked: false };
+}
+
+function spreadDir(d, deg) {
+    if (deg <= 0) return d;
+    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * deg * Math.PI / 180;
+    // Base ortonormal alrededor de d
+    const up = Math.abs(d[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0];
+    let u = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]];
+    const ul = Math.hypot(...u); u = u.map(x => x / ul);
+    const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+    const k = Math.tan(r), ca = Math.cos(a) * k, sa = Math.sin(a) * k;
+    const o = [d[0] + u[0] * ca + v[0] * sa, d[1] + u[1] * ca + v[1] * sa, d[2] + u[2] * ca + v[2] * sa];
+    const ol = Math.hypot(...o);
+    return o.map(x => x / ol);
+}
+
+// Lo primero que toca un rayo: un rival (cuerpo o cabeza), una construcción o el terreno.
+// Devuelve { t, kind: 'player'|'build'|'ground'|null, target, head, piece }
+function castRay(match, p, o, d, tMin, tMax, now) {
+    let best = { t: tMax, kind: null };
+    // Jugadores: cápsula vertical (cuerpo) + esfera (cabeza)
+    for (const e of match.alivePlayers) {
+        if (e === p || e.inBus || !e.alive || (p.team != null && e.team === p.team)) continue;
+        const vp = hooks.posOf && hooks.posOf(e);
+        const fz = vp ? vp.z : (typeof e.z === 'number' ? e.z : (e.isFlying ? (e.airZ ?? World.heightAt(e.x, e.y)) : World.heightAt(e.x, e.y)));
+        const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
+        const knocked = e.isKnocked;
+        // Cabeza
+        const hc = [c[0], fz + (knocked ? 0.6 : 2.4), c[2]];
+        const th = (hc[0] - o[0]) * d[0] + (hc[1] - o[1]) * d[1] + (hc[2] - o[2]) * d[2];
+        if (th > tMin && th < best.t) {
+            const q = [o[0] + d[0] * th - hc[0], o[1] + d[1] * th - hc[1], o[2] + d[2] * th - hc[2]];
+            if (Math.hypot(...q) < 0.46) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
+        }
+        // Cuerpo: punto del rayo más cercano al eje vertical
+        const hh = d[0] * d[0] + d[2] * d[2];
+        if (hh < 1e-6) continue;
+        const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
+        if (tb <= tMin || tb >= best.t) continue;
+        const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
+        const top = fz + (knocked ? 0.9 : 2.05);
+        if (Math.hypot(px - c[0], pz - c[2]) < 0.62 && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
+    }
+    // Construcciones (en coordenadas de mapa)
+    const a = [o[0] + d[0] * tMin, o[1] + d[1] * tMin, o[2] + d[2] * tMin];
+    const b = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
+    const bh = Builds.segmentHit(match, a[0] / S, a[2] / S, a[1], b[0] / S, b[2] / S, b[1], now);
+    if (bh) best = { t: tMin + (best.t - tMin) * bh.t, kind: 'build', piece: bh.piece };
+    const b2 = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
+    const mh = Builds.mapHit(a[0] / S, a[2] / S, a[1], b2[0] / S, b2[2] / S, b2[1]);
+    if (mh) best = { t: tMin + (best.t - tMin) * mh.t, kind: 'ground', mapPiece: mh.piece };
+    // Terreno y objetos del mapa (casas, muros, coches, rocas) con su altura real: antes cada
+    // casilla no transitable era una caja invisible de 4 m (tiros por encima de un coche o a la
+    // planta de arriba de una casa chocaban contra nada o atravesaban paredes)
+    const tg = solidAlong(o, d, Math.max(tMin, 0.3), best.t);
+    if (tg != null) best = { t: tg, kind: 'ground' };
+    return best;
+}
+
+// Primer punto del rayo (entre t0 y t1, metros) dentro del suelo o de algo sólido del mapa
+function solidAlong(o, d, t0, t1) {
+    const lo = World.solidLo, hi = World.solidHi;
+    const N = 400, CELL = 0.25;               // rejilla de World (celdas de 2 m)
+    for (let t = t0; t < t1; t += 0.5) {
+        const mx = (o[0] + d[0] * t) / S, my = (o[2] + d[2] * t) / S, y = o[1] + d[1] * t;
+        if (y < World.heightAt(mx, my)) return t;
+        if (lo && mx >= 0 && my >= 0 && mx < 100 && my < 100) {
+            const k = Math.floor(my / CELL) * N + Math.floor(mx / CELL);
+            // Dentro de un edificio hueco solo es sólido lo de encima del techo (el tejado)
+            if (y > lo[k] && y < hi[k] && !(World.indoor && World.indoor[k] && y < World.indoorTop[k])) return t;
+        }
+    }
+    return null;
+}
+
+function shoot(match, p, w, ray, now) {
+    const t = w.type;
+    if (isReloading(p, t)) return;
+    if (now - (p.lastShotTime || 0) < 1000 / FIRE_RATE[t]) return;
+    if (p._ammo[t] <= 0) { reload(p, now); return; }
+    if (p.isHealing) cancelHeal(p);
+    const stats = WEAPONS[t].stats[w.rarity];
+    const { eye, dir } = aimFrom(match, p, ray, now);
+    // Dispersión: el primer tiro (tras una pausa) es preciso; disparar seguido abre la mira;
+    // moverse o estar en el aire la abre más y apuntar (clic derecho) la cierra
+    const spread = spreadOf(p, w, now);
+    if (t === 'RIFLE') { p._bloom = Math.min(1, bloomOf(p, now) + BLOOM_SHOT); p._bloomAt = now; }
+    const pellets = t === 'SHOTGUN' ? 10 : 1;
+    const impacts = [];
+
+    let total = 0, head = false, victim = null, hitPos = null, built = null;
+    for (let k = 0; k < pellets; k++) {
+        const d = spreadDir(dir, spread);
+        const h = castRay(match, p, eye, d, 0.3, RANGE_M[t], now);
+        const end = [eye[0] + d[0] * h.t, eye[1] + d[1] * h.t, eye[2] + d[2] * h.t];
+        if (!hitPos || h.kind === 'player') hitPos = end;
+        impacts.push({ p: end, kind: h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: h.piece && h.piece.mat });
+        if (h.kind === 'player') {
+            let dmg;
+            if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);
+            else dmg = stats.dmg * (h.t < 40 ? 1 : Math.max(0.6, 1 - (h.t - 40) / 160));
+            if (h.head) { dmg *= stats.hs || 1.5; head = true; }
+            if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo
+            victim = h.target;
+            total += dmg;
+        } else if (h.kind === 'build') {
+            Builds.damage(match, h.piece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
+            built = h.piece;
+        }
+    }
+    p._ammo[t]--;
+    if (p._ammo[t] <= 0) reload(p, now);
+    // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
+    p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
+    p._shotSeq = (p._shotSeq || 0) + 1;
+    p.lastShotTime = now;
+    p.lastWeaponUsed = t;
+    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null });
+    const end = hitPos || [eye[0] + dir[0] * 60, eye[1] + dir[1] * 60, eye[2] + dir[2] * 60];
+    const mz = (hooks.muzzleOf && hooks.muzzleOf(p)) || [eye[0], eye[1], eye[2]];
+    p._lastMuzzle = mz;
+    match.bullets.push({
+        x: mz[0] / S, y: mz[2] / S, targetX: end[0] / S, targetY: end[2] / S,
+        za: mz[1] - 1.6, zb: end[1] - 1.3, progress: 0, speed: t === 'SHOTGUN' ? 0.2 : 0.3,
+        type: t, hit: !!victim, own: p.id   // la vista del jugador dibuja las suyas cada frame
+    });
+    p.aimAngle = Math.atan2(dir[2], dir[0]);
+    p.aimUntil = now + 1500;
+    // Balas que pasan rozando (a menos de ~2,5 m): el rival se entera de que le disparan, aunque falles
+    const reach = Math.min(RANGE_M[t], Math.hypot(end[0] - eye[0], end[1] - eye[1], end[2] - eye[2]) + 1); // no atraviesa paredes
+    for (const e of match.alivePlayers) {
+        if (e === p || e === victim || e.inBus || e.isFlying || (p.team != null && e.team === p.team)) continue;
+        const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
+        const c = [e.x * S - eye[0], ez + 1.3 - eye[1], e.y * S - eye[2]];
+        const along = c[0] * dir[0] + c[1] * dir[1] + c[2] * dir[2];
+        if (along < 0 || along > reach) continue;
+        const off = Math.hypot(c[0] - dir[0] * along, c[1] - dir[1] * along, c[2] - dir[2] * along);
+        if (off < 2.5) { e.lastThreat = p; e.lastThreatTime = now; }
+    }
+    const shieldBefore = victim ? victim.shield > 0 : false;
+    if (victim) hit(match, p, victim, Math.round(total), now, head);
+    if (victim) {
+        const vp = hooks.posOf && hooks.posOf(victim);
+        const vz = vp ? vp.z : (typeof victim.z === 'number' ? victim.z : World.heightAt(victim.x, victim.y));
+        p._lastHit = { at: now, dmg: Math.round(total), head, name: victim.nombre, shield: shieldBefore,
+            pos: [(vp ? vp.x : victim.x) * S, vz + 2.9, (vp ? vp.y : victim.y) * S] };
+    }
+    return { victim, built };
+}
+
+function hit(match, p, e, dmg, now, head) {
+    if (dmg <= 0) return;
+    if (head) p.headshots = (p.headshots || 0) + 1;
+    p.damageDealt += dmg;
+    p.matchDamageDealt = (p.matchDamageDealt || 0) + dmg;
+    e.lastThreat = p;
+    e.lastThreatTime = now;
+    e.aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
+    e.aimUntil = now + 3000;
+    const kills = p.kills;
+    match.applyHit(p, e, dmg, hyp(p.x, p.y, e.x, e.y), match.getPhaseName(), now);
+    if (p.kills > kills) p._lastKill = { at: now, name: e.nombre };
+}
+
+// Pico: picar árboles, rocas, coches... (materiales), romper construcciones o golpear a alguien
+function swing(match, p, ray, now) {
+    if (now - (p._swingAt || 0) < SWING_MS) return;
+    p._swingAt = now;
+    p.buildAction = 'Picando';
+    p.buildActionAt = now;
+    const { eye, dir } = aimFrom(match, p, ray, now);
+    const h = castRay(match, p, eye, dir, 0.2, RANGE_M.PICKAXE, now);
+    if (h.kind === 'player') {
+        const e = h.target, shield = e.shield > 0;
+        hit(match, p, e, 20, now, false);
+        const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
+        p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.9, e.y * S] };
+        return;
+    }
+    if (h.kind === 'build') { Builds.damage(match, h.piece, 50); return; }
+    // Recurso delante (o pegado)
+    const fx = (eye[0] + dir[0] * 1.8) / S, fy = (eye[2] + dir[2] * 1.8) / S;
+    const mat = (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
+    if (!mat) return;
+    const gain = { wood: 7, stone: 5, metal: 4 }[mat];
+    p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
+    p._lastFarm = { at: now, mat, gain };
+    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
+}
+
+// Curas y granada (ranuras 3-5)
+function useItem(match, p, slot, ray, now) {
+    const it = p.inventory[slot];
+    if (!it || p.isHealing) return;
+    const info = ITEMS[it.key];
+    if (!info) return;
+    if (it.key === 'SHOCKWAVE') {
+        const { dir } = aimFrom(match, p, ray, now);
+        const L = Math.hypot(dir[0], dir[2]) || 1;
+        const land = p.shockwaveLanding(p.x + dir[0] / L * 6, p.y + dir[2] / L * 6);
+        if (land) p.launchShockwave(land, '');
+        return;
+    }
+    const shieldFull = p.shield >= Math.min(100, info.maxCap);
+    const hpFull = p.hp >= Math.min(100, info.maxCap);
+    if (info.type === 'HEAL_SHIELD' && shieldFull) return note(p, 'El escudo ya está al máximo para eso');
+    if (info.type === 'HEAL_HP' && hpFull) return note(p, 'La vida ya está al máximo para eso');
+    if (info.type === 'HEAL_BOTH' && shieldFull && hpFull) return note(p, 'No te falta nada');
+    p.isHealing = true;
+    p.activeHealItem = { slot, info };
+    p.waitTime = info.timeToUse;
+    p._healStart = now;
+    p._healTotal = info.timeToUse;
+}
+
+export function cancelUse(p) { if (p.isHealing) cancelHeal(p); }
+
+// E: abrir el cofre que tenga encima (Match.js lo abre en 0,5 s)
+export function interact(match, p) {
+    if (paused()) return;
+    if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest) return;
+    const c = nearestChest(match, p);
+    if (c) p._interact = true;
+}
+
+export function nearestChest(match, p, maxD = 1.3) {
+    let best = null, bd = maxD;
+    for (const c of match.chests) {
+        if (c.opened) continue;
+        const d = hyp(c.x, c.y, p.x, p.y);
+        if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+}
+
+// ---------- Construcción ----------
+// Dónde iría cada pieza según hacia dónde mira el jugador (yaw) y cuánto sube o baja la vista
+// (pitch). Devuelve las posiciones a probar en orden: { kind, gx, gy, lvl, dir }.
+//  · Muro: en el borde de su casilla que tiene delante (mirando arriba, un piso más).
+//  · Suelo: delante; mirando abajo, bajo los pies; mirando arriba, encima de la cabeza.
+//  · Rampa: delante, subiendo hacia donde mira (R la gira). Si ya está sobre una rampa que sube
+//    en esa dirección, la siguiente va un piso más arriba: así se encadenan al correr.
+//  · Tejado: delante; mirando arriba, encima de la cabeza.
+export function buildTargets(match, p, kind, yaw, pitch) {
+    const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
+    const dir = Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 1 : 3) : (fy > 0 ? 2 : 0);
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
+    const [ddx, ddy] = Builds.DIRS[dir];
+    const up = pitch > 0.45, down = pitch < -0.5;
+    // Rejilla de media pared: la base sale de lo que ya hay construido al lado o del suelo
+    const base = Builds.gridBase(match, p.x, p.y, z);
+    const feet = Builds.feetLvl(z, base);
+    const out = [];
+    const add = (tx, ty, lvl, d) => out.push({ kind, gx: tx, gy: ty, lvl, dir: d, base });
+    if (kind === 'wall') {
+        const L = Builds.bodyLvl(z, base) + (up ? 1 : 0);
+        add(gx, gy, L, dir);
+        if (down) add(gx + ddx, gy + ddy, L - 1, dir);
+    } else if (kind === 'floor') {
+        if (up) add(gx, gy, feet + 1, 0);
+        else if (down) { add(gx, gy, feet, 0); add(gx, gy, feet + 1, 0); }
+        else { add(gx + ddx, gy + ddy, feet, 0); add(gx + ddx, gy + ddy, feet + 1, 0); }
+    } else if (kind === 'ramp') {
+        const rd = (dir + (p.rampRot || 0)) % 4;
+        const under = rampUnder(match, p, gx, gy, z);
+        if (under && under.dir === dir && !p.rampRot) out.push({ kind, gx: gx + ddx, gy: gy + ddy, lvl: under.lvl + 1, dir: rd, base: under.base });
+        add(gx + ddx, gy + ddy, feet, rd);
+        add(gx + ddx, gy + ddy, feet + 1, rd);
+        if (down) add(gx, gy, feet, rd);
+    } else if (kind === 'cone') {
+        if (up) add(gx, gy, feet + 1, 0);
+        else { add(gx + ddx, gy + ddy, feet, 0); add(gx + ddx, gy + ddy, feet + 1, 0); }
+    }
+    return out;
+}
+
+// ¿Ya hay una pieza en ese hueco? (rampa y tejado comparten hueco)
+const taken = (match, t) => !!match.builds && Builds.has(match, t.kind, t.gx, t.gy, t.lvl, t.dir, t.base || 0);
+
+// La rampa sobre la que está de pie (si la hay)
+function rampUnder(match, p, gx, gy, z) {
+    for (const q of match.builds || []) {
+        if (q.kind !== 'ramp' || q.gx !== gx || q.gy !== gy) continue;
+        const b = Builds.bottomOf(q);
+        if (z >= b - 0.3 && z <= b + Builds.LEVEL_H + 0.3) return q;
+    }
+    return null;
+}
+
+// La primera posición en la que cabe la pieza (sin colocarla): para la vista previa
+export function buildPreview(match, p, kind, yaw, pitch) {
+    for (const t of buildTargets(match, p, kind, yaw, pitch)) {
+        if (taken(match, t)) return null;   // ya hay pieza ahí: no se busca otro hueco
+        const q = Builds.candidate(match, p, t.kind, t.gx, t.gy, t.lvl, t.dir, t.base || 0);
+        if (q) return q;
+    }
+    return null;
+}
+
+export function buildMat(p) {
+    let mat = p.buildMat;
+    if ((p.materials[mat] || 0) < Builds.BUILD_COST) mat = Builds.pickMat(p, 'fight');
+    return mat;
+}
+
+export const canBuild = (p) => p.alive && !p.inBus && !p.isFlying && !p.isShockwaving && !p.isKnocked;
+
+// Colocar la pieza (tecla o clic en modo construcción). Con el botón pulsado se llama sin parar:
+// el ritmo lo limita BUILD_GAP (construcción continua al moverse).
+const BUILD_GAP = 60;
+export function build(match, p, kind, yaw, pitch, now = Date.now()) {
+    if (!canBuild(p) || paused()) return false;
+    if (now - (p._buildAt || 0) < BUILD_GAP) return false;
+    const mat = buildMat(p);
+    if (!mat) { note(p, 'No te quedan materiales'); return false; }
+    let q = null;
+    for (const t of buildTargets(match, p, kind, yaw, pitch)) {
+        if (taken(match, t)) break;          // ocupado: las otras alturas solo son para cuestas
+        q = Builds.place(match, p, t.kind, t.gx, t.gy, t.lvl, t.dir, mat, t.base || 0, now);
+        if (q) break;
+    }
+    if (q) { p._buildAt = now; p.buildAction = 'Construyendo'; p.buildActionAt = now; if (p.isHealing) cancelHeal(p); }
+    return !!q;
+}
+
+// T: abrir/cerrar una pieza propia que tenga delante (como una puerta)
+export function editFront(match, p, ray, now = Date.now()) {
+    const { eye, dir } = aimFrom(match, p, ray, now);
+    const end = [eye[0] + dir[0] * 4.5, eye[1] + dir[1] * 4.5, eye[2] + dir[2] * 4.5];
+    const h = Builds.segmentHit(match, eye[0] / S, eye[2] / S, eye[1], end[0] / S, end[2] / S, end[1], now);
+    if (!h || !Builds.isMine(h.piece, p)) {
+        // ¿Ya abierta? ciérrala (la que tengas delante o, si no, la más cercana)
+        const open = match.builds.filter(q => Builds.isMine(q, p) && Builds.isOpen(q, now) && hyp(Builds.pieceCenter(q).x, Builds.pieceCenter(q).y, p.x, p.y) < 0.9)
+            .sort((a, b) => hyp(Builds.pieceCenter(a).x, Builds.pieceCenter(a).y, p.x, p.y) - hyp(Builds.pieceCenter(b).x, Builds.pieceCenter(b).y, p.x, p.y))[0];
+        if (open) { open.openUntil = now; open.editAt = now; return true; }
+        return false;
+    }
+    // La edición se queda hasta que la deshagas (otra T); los bots siguen abriendo y cerrando solos
+    Builds.edit(h.piece, now, 3600e3, 60);
+    p.buildAction = 'Editando'; p.buildActionAt = now;
+    return true;
+}
+
+export function cycleMat(p) {
+    const order = ['wood', 'stone', 'metal'];
+    p.buildMat = order[(order.indexOf(p.buildMat) + 1) % 3];
+}
+
+// ¿Se ha dado cuenta de que este rival le dispara? (para la IA, igual que su memoria en los bots)
+// Sí si mira hacia él (±75°) o le han hecho daño / ha disparado hace poco.
+export function awareOf(p, shooter, now = Date.now()) {
+    if (now - (p.lastDamageTime || 0) < 3000 || now - (p.lastShotTime || 0) < 1500) return true;
+    if (typeof p.lookYaw !== 'number') return false;
+    const fx = -Math.sin(p.lookYaw), fy = -Math.cos(p.lookYaw);
+    const dx = shooter.x - p.x, dy = shooter.y - p.y, L = Math.hypot(dx, dy) || 1;
+    return (fx * dx + fy * dy) / L > Math.cos(75 * Math.PI / 180);
+}
+
+function note(p, text) { p._note = { text, at: Date.now() }; }

@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Tabla de Posiciones - FNCS (Canvas Engine)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Montserrat (Black e Italic) y Space Grotesk -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@1,900&family=Space+Grotesk:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Space Grotesk', sans-serif;
+            background-color: #f0f0f5;
+        }
+        /* Forzamos la carga de la fuente antes de dibujar en el canvas */
+        .font-preload {
+            font-family: 'Montserrat', sans-serif;
+            font-weight: 900;
+            font-style: italic;
+            position: absolute;
+            left: -9999px;
+            visibility: hidden;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Elementos invisibles para forzar la carga de fuentes en el navegador -->
+    <div class="font-preload">PRELOAD MONTSERRAT</div>
+
+    <!-- PANEL DE CONTROL (IZQUIERDA) -->
+    <div class="w-full lg:w-96 bg-slate-900 text-white p-6 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-700 shrink-0">
+        <div>
+            <!-- Encabezado del Panel -->
+            <div class="flex items-center gap-3 mb-6">
+                <div class="w-8 h-8 bg-[#004bff] flex items-center justify-center font-black rounded italic text-white text-xs" style="font-family: 'Montserrat'; font-style: italic; font-weight: 900;">FN</div>
+                <h2 class="text-xl font-bold tracking-tight">Configuración (Canvas Live)</h2>
+            </div>
+
+            <!-- Entrada del Título del Torneo -->
+            <div class="mb-4">
+                <label class="block text-xs uppercase font-semibold text-slate-400 mb-2 tracking-wider">Nombre del Torneo</label>
+                <input type="text" id="tournamentNameInput" value="CASH CUP FINALS 4" 
+                    class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-white focus:outline-none focus:border-[#004bff] transition-colors font-bold uppercase"
+                    oninput="requestRender()">
+            </div>
+
+            <!-- Entrada de Logo personalizado -->
+            <div class="mb-4">
+                <label class="block text-xs uppercase font-semibold text-slate-400 mb-2 tracking-wider">Logo del Torneo (Imagen)</label>
+                <input type="file" id="logoUpload" accept="image/*"
+                    class="w-full text-xs text-slate-400 file:mr-4 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer"
+                    onchange="handleLogoUpload(event)">
+                <p class="text-[10px] text-slate-500 mt-1">Sube un logo transparente para mejores resultados.</p>
+            </div>
+
+            <!-- Configuración de Cortes -->
+            <div class="mb-5 p-4 bg-slate-800 rounded border border-slate-700">
+                <label class="block text-xs uppercase font-semibold text-slate-400 mb-3 tracking-wider">Cortes de Clasificación</label>
+                
+                <div class="mb-3">
+                    <label class="block text-[10px] uppercase font-semibold text-slate-500 mb-1">Ascenso 1 (hasta posición)</label>
+                    <input type="number" id="ascenso1Cut" value="3" min="1" 
+                        class="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-white text-sm focus:outline-none focus:border-blue-500 transition-colors"
+                        oninput="requestRender()">
+                </div>
+
+                <div class="mb-3">
+                    <label class="block text-[10px] uppercase font-semibold text-slate-500 mb-1">Ascenso 2 (hasta posición)</label>
+                    <input type="number" id="ascenso2Cut" value="6" min="1" 
+                        class="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-white text-sm focus:outline-none focus:border-green-500 transition-colors"
+                        oninput="requestRender()">
+                </div>
+
+                <div class="mb-3">
+                    <label class="block text-[10px] uppercase font-semibold text-slate-500 mb-1">Descenso (desde posición)</label>
+                    <input type="number" id="descensoCut" value="14" min="1" 
+                        class="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-white text-sm focus:outline-none focus:border-red-500 transition-colors"
+                        oninput="requestRender()">
+                </div>
+            </div>
+
+            <!-- Entrada de Datos Crudos de Jugadores -->
+            <div class="mb-5">
+                <label class="block text-xs uppercase font-semibold text-slate-400 mb-2 tracking-wider flex justify-between items-center">
+                    <span>Jugadores (Datos de Tabla)</span>
+                    <span class="text-[10px] text-slate-500 lowercase">pos nombre pts wins kills</span>
+                </label>
+                <textarea id="dataInput" rows="10" 
+                    class="w-full bg-slate-800 border border-slate-700 rounded p-3 text-xs font-mono text-slate-300 focus:outline-none focus:border-[#004bff] transition-colors resize-y leading-relaxed"
+                    oninput="requestRender()">1 COPITO 160 1 5
+2 DAVID PAREDES 159 1 15
+3 DIEGO VARA 154 1 11
+4 GATO 133 0 4
+5 LUCAS 129 0 6
+6 SERGIO11 116 2 5
+7 GONZALO 116 1 11
+8 SACHA 83 0 5
+9 ADRIEN 82 0 5
+10 DANI PEREZ 81 0 5
+11 HECTOR 77 0 3
+12 PATRICK 68 0 2
+13 KIZZD 39 0 4
+14 JOSE MANUEL 28 0 0
+15 IVAN ELI 25 0 0
+16 JUANCAR 22 0 1</textarea>
+                <p class="text-[11px] text-slate-500 mt-2 italic">Un competidor por línea. Separa con espacios.</p>
+            </div>
+
+            <!-- Controles de limpieza y reseteo -->
+            <div class="flex gap-2">
+                <button onclick="addPlaceholderPlayer()" class="flex-1 bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold py-2 rounded border border-slate-700 transition-colors">
+                    + Añadir Fila
+                </button>
+                <button onclick="clearData()" class="bg-red-950/40 hover:bg-red-900/40 text-red-400 text-[11px] font-semibold py-2 px-3 rounded border border-red-900/60 transition-colors">
+                    Limpiar
+                </button>
+            </div>
+        </div>
+
+        <!-- Botón de Descarga -->
+        <div class="mt-8 pt-6 border-t border-slate-800">
+            <button onclick="downloadCanvasImage()" class="w-full bg-[#004bff] hover:bg-[#003cd9] text-white py-3 px-4 rounded font-bold transition-all transform active:scale-95 shadow-lg shadow-[#004bff]/25 flex items-center justify-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                Descargar Imagen (PNG)
+            </button>
+            <p class="text-[10px] text-center text-slate-500 mt-3">Exportación directa desde el motor gráfico de Canvas.</p>
+        </div>
+    </div>
+
+    <!-- ÁREA DE PREVISUALIZACIÓN (DERECHA) -->
+    <div class="flex-1 p-4 lg:p-8 flex items-center justify-center overflow-auto">
+        <div class="w-full max-w-[1000px] shrink-0 bg-[#0d1117] p-4 rounded-xl border border-slate-800 shadow-2xl">
+            <div class="text-xs text-slate-400 mb-3 flex justify-between items-center px-1">
+                <span class="flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full inline-block animate-pulse"></span>
+                    VISTA PREVIA EN TIEMPO REAL (LONA ACTIVA)
+                </span>
+                <span>Resolución Nativa: 1000px x Variable</span>
+            </div>
+            
+            <!-- CONTENEDOR RESPONSIVO DEL CANVAS -->
+            <div class="overflow-hidden rounded-lg border border-slate-700 bg-white shadow-lg flex justify-center">
+                <canvas id="leaderboardCanvas" class="max-w-full h-auto block" style="width: 1000px;"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast de Notificaciones -->
+    <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white px-6 py-3 rounded-lg shadow-xl translate-y-20 opacity-0 transition-all duration-300 flex items-center gap-3 border border-slate-700 z-50">
+        <span class="w-3 h-3 bg-emerald-500 rounded-full animate-ping"></span>
+        <span id="toastMessage" class="text-sm font-semibold">Generando imagen...</span>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('leaderboardCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Logo FNCS por defecto (dibujado con vectores directamente)
+        let customLogoImage = null;
+
+        // Cargar un logo por defecto o personalizado
+        function handleLogoUpload(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = new Image();
+                    img.onload = function() {
+                        customLogoImage = img;
+                        renderLeaderboard();
+                        showToast("Logo personalizado acoplado correctamente");
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+
+        // Función auxiliar para dibujar rectángulos redondeados con compatibilidad total
+        function drawRoundRect(ctx, x, y, width, height, radius, fill, stroke) {
+            if (typeof radius === 'number') {
+                radius = {tl: radius, tr: radius, bl: radius, br: radius};
+            }
+            ctx.beginPath();
+            ctx.moveTo(x + radius.tl, y);
+            ctx.lineTo(x + width - radius.tr, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
+            ctx.lineTo(x + width, y + height - radius.br);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
+            ctx.lineTo(x + radius.bl, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
+            ctx.lineTo(x, y + radius.tl);
+            ctx.quadraticCurveTo(x, y, x + radius.tl, y);
+            ctx.closePath();
+            if (fill) {
+                ctx.fillStyle = fill;
+                ctx.fill();
+            }
+            if (stroke) {
+                ctx.strokeStyle = stroke;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        // Dibujar el escudo de la FNCS por defecto directamente en Canvas
+        function drawDefaultFNCSLogo(ctx, x, y, size) {
+            ctx.save();
+            // Escudo azul exterior
+            ctx.beginPath();
+            ctx.moveTo(x + size/2, y + 2);
+            ctx.lineTo(x + 12, y + 20);
+            ctx.lineTo(x + 12, y + 55);
+            ctx.quadraticCurveTo(x + 12, y + 76, x + size/2, y + size - 2);
+            ctx.quadraticCurveTo(x + size - 12, y + 76, x + size - 12, y + 55);
+            ctx.lineTo(x + size - 12, y + 20);
+            ctx.closePath();
+            ctx.fillStyle = '#004bff';
+            ctx.fill();
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+
+            // Sombra
+            ctx.shadowColor = 'rgba(0,0,0,0.3)';
+            ctx.shadowBlur = 4;
+            ctx.shadowOffsetY = 2;
+
+            // Texto "FNCS" estilizado
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 italic 26px Montserrat';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('FN', x + size/2, y + 34);
+            ctx.fillText('CS', x + size/2, y + 58);
+            ctx.restore();
+        }
+
+        // Renderizado Principal de la Tabla en Canvas
+        function renderLeaderboard() {
+            const titleInput = document.getElementById('tournamentNameInput').value.toUpperCase();
+            const rawData = document.getElementById('dataInput').value;
+            const ascenso1Cut = parseInt(document.getElementById('ascenso1Cut').value) || 3;
+            const ascenso2Cut = parseInt(document.getElementById('ascenso2Cut').value) || 6;
+            const descensoCut = parseInt(document.getElementById('descensoCut').value) || 14;
+
+            const lines = rawData.split('\n').map(line => line.trim()).filter(Boolean);
+            const totalPlayers = lines.length;
+
+            // Constantes de Dimensiones
+            const canvasWidth = 1000;
+            const headerHeight = 112; // h-28 = 112px
+            const subHeaderHeight = 64; // h-16 = 64px
+            const rowHeight = 64; // h-16 = 64px
+            const canvasHeight = headerHeight + subHeaderHeight + (totalPlayers * rowHeight);
+
+            // Ajustar el tamaño lógico del canvas
+            canvas.width = canvasWidth;
+            canvas.height = canvasHeight;
+
+            // --- 1. DIBUJAR ENCABEZADO DE FNCS ---
+            // Gradiente azul del banner principal
+            const headerGrad = ctx.createLinearGradient(0, 0, canvasWidth, headerHeight);
+            headerGrad.addColorStop(0, '#004bff');
+            headerGrad.addColorStop(1, '#0026b3');
+            ctx.fillStyle = headerGrad;
+            ctx.fillRect(0, 0, canvasWidth, headerHeight);
+
+            // Franjas de diseño del banner (Decoración diagonal)
+            ctx.save();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+            ctx.beginPath();
+            ctx.moveTo(canvasWidth - 450, 0);
+            ctx.lineTo(canvasWidth, 0);
+            ctx.lineTo(canvasWidth, headerHeight);
+            ctx.lineTo(canvasWidth - 250, headerHeight);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.beginPath();
+            ctx.moveTo(canvasWidth - 300, 0);
+            ctx.lineTo(canvasWidth - 200, 0);
+            ctx.lineTo(canvasWidth - 50, headerHeight);
+            ctx.lineTo(canvasWidth - 150, headerHeight);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            // Línea divisoria azul inferior del banner
+            ctx.fillStyle = '#004bff';
+            ctx.fillRect(0, headerHeight - 6, canvasWidth, 6);
+
+            // Logo de FNCS (Personalizado o por defecto)
+            const logoSize = 80;
+            const logoX = 32;
+            const logoY = (headerHeight / 2) - (logoSize / 2);
+
+            if (customLogoImage) {
+                ctx.drawImage(customLogoImage, logoX, logoY, logoSize, logoSize);
+            } else {
+                drawDefaultFNCSLogo(ctx, logoX, logoY, logoSize);
+            }
+
+            // Título del Torneo
+            ctx.save();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 italic 52px Montserrat'; // Montserrat Ultra-Bold Cursiva
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            // Pequeña sombra para realzar el título
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+            ctx.shadowBlur = 6;
+            ctx.shadowOffsetX = 2;
+            ctx.shadowOffsetY = 2;
+            ctx.fillText(titleInput, 136, headerHeight / 2);
+            ctx.restore();
+
+            // --- 2. CABECERA DE COLUMNAS (SUB-HEADER) ---
+            const subY = headerHeight;
+            ctx.fillStyle = '#004bff';
+            ctx.fillRect(0, subY, canvasWidth, subHeaderHeight);
+
+            // Columnas fijas
+            const cols = [
+                { title: 'POS', width: 166.6, x: 83.3 },
+                { title: 'NOMBRE', width: 333.3, x: 333.3 },
+                { title: 'PTS', width: 166.6, x: 583.3 },
+                { title: 'WINS', width: 166.6, x: 750 },
+                { title: 'KILLS', width: 166.6, x: 916.6 }
+            ];
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 italic 28px Montserrat';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            cols.forEach(col => {
+                // Dibujar texto de la columna centrado
+                ctx.fillText(col.title, col.x, subY + (subHeaderHeight / 2) + 2); // Pequeña corrección de centrado visual (+2)
+            });
+
+            // Divisores inclinados (Skewed dividers)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 3;
+            const dividerPositions = [166.6, 500, 666.6, 833.3];
+            dividerPositions.forEach(posX => {
+                ctx.beginPath();
+                ctx.moveTo(posX + 4, subY + 18);
+                ctx.lineTo(posX - 4, subY + subHeaderHeight - 18);
+                ctx.stroke();
+            });
+
+            // --- 3. CUERPO DE LA TABLA (FILAS DE JUGADORES) ---
+            let currentY = subY + subHeaderHeight;
+
+            lines.forEach((line, index) => {
+                const parts = line.split(/\s+/);
+                const kills = parts.pop() || '0';
+                const wins = parts.pop() || '0';
+                const points = parts.pop() || '0';
+                const pos = parseInt(parts.shift()) || (index + 1);
+                const name = parts.join(' ').replace(/_/g, ' ') || 'JUGADOR';
+
+                // Fondo alternado para filas impares
+                ctx.fillStyle = (index % 2 === 0) ? '#f4f4f9' : '#ffffff';
+                ctx.fillRect(0, currentY, canvasWidth, rowHeight);
+
+                // Dibujar línea de fondo fina entre filas
+                ctx.fillStyle = '#e2e2eb';
+                ctx.fillRect(0, currentY + rowHeight - 1, canvasWidth, 1);
+
+                // Dibujar el corte de clasificación en el lateral izquierdo
+                let cutColor = '';
+                if (pos <= ascenso1Cut) cutColor = '#3b82f6'; // Azul
+                else if (pos <= ascenso2Cut) cutColor = '#22c55e'; // Verde
+                else if (pos >= descensoCut) cutColor = '#ef4444'; // Rojo
+
+                if (cutColor) {
+                    ctx.fillStyle = cutColor;
+                    ctx.fillRect(0, currentY, 8, rowHeight);
+                }
+
+                // 3a. Renderizar POSICIÓN (Badge o número simple)
+                ctx.save();
+                const badgeSize = 40;
+                const badgeX = 83.3 - (badgeSize / 2);
+                const badgeY = currentY + (rowHeight / 2) - (badgeSize / 2);
+
+                if (pos === 1) {
+                    // Badge destacado azul del primer puesto
+                    drawRoundRect(ctx, badgeX, badgeY, badgeSize, badgeSize, 6, '#004bff', null);
+                    ctx.fillStyle = '#ffffff';
+                } else {
+                    // Badge estándar gris para el resto
+                    drawRoundRect(ctx, badgeX, badgeY, badgeSize, badgeSize, 6, '#e2e2eb', null);
+                    ctx.fillStyle = '#1e293b';
+                }
+
+                ctx.font = '900 italic 20px Montserrat';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                // Añadimos +2 en Y para alineación perfecta de la cursiva
+                ctx.fillText(pos, 83.3, currentY + (rowHeight / 2) + 1);
+                ctx.restore();
+
+                // 3b. Renderizar NOMBRE JUGADOR
+                ctx.save();
+                ctx.fillStyle = '#0f172a';
+                ctx.font = '900 italic 26px Montserrat';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                // El nombre empieza al borde de la col 2 (pl-4 -> 166.6 + 16px)
+                ctx.fillText(name.toUpperCase(), 166.6 + 16, currentY + (rowHeight / 2) + 2);
+                ctx.restore();
+
+                // 3c. Renderizar PUNTOS (Azul FNCS vibrante)
+                ctx.save();
+                ctx.fillStyle = '#004bff';
+                ctx.font = '900 italic 32px Montserrat';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(points, 583.3, currentY + (rowHeight / 2) + 2);
+                ctx.restore();
+
+                // 3d. Renderizar VICTORIAS
+                ctx.save();
+                ctx.fillStyle = '#0f172a';
+                ctx.font = '900 italic 26px Montserrat';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(wins, 750, currentY + (rowHeight / 2) + 2);
+                ctx.restore();
+
+                // 3e. Renderizar ASISTENCIAS / ELIMINACIONES
+                ctx.save();
+                ctx.fillStyle = '#0f172a';
+                ctx.font = '900 italic 26px Montserrat';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(kills, 916.6, currentY + (rowHeight / 2) + 2);
+                ctx.restore();
+
+                currentY += rowHeight;
+            });
+        }
+
+        // Solicita renderizado asegurándose de que la tipografía esté totalmente cargada
+        function requestRender() {
+            document.fonts.ready.then(() => {
+                renderLeaderboard();
+            });
+        }
+
+        // Añade un jugador de ejemplo rápido
+        function addPlaceholderPlayer() {
+            const dataInput = document.getElementById('dataInput');
+            const currentVal = dataInput.value.trim();
+            const nextIndex = currentVal.split('\n').filter(Boolean).length + 1;
+            const names = ['LUCAS', 'GONZALO', 'SACHA', 'ADRIEN', 'KIZZD', 'TAYSON', 'MONGRAAL'];
+            const randomName = names[Math.floor(Math.random() * names.length)];
+            const randomPts = Math.floor(Math.random() * 40) + 60;
+            const randomWins = Math.floor(Math.random() * 2);
+            const randomKills = Math.floor(Math.random() * 10);
+
+            dataInput.value = currentVal + `\n${nextIndex} ${randomName} ${randomPts} ${randomWins} ${randomKills}`;
+            requestRender();
+            showToast("Jugador de prueba añadido");
+        }
+
+        // Limpia toda la tabla
+        function clearData() {
+            document.getElementById('dataInput').value = '';
+            requestRender();
+            showToast("Datos borrados");
+        }
+
+        // Mensaje de notificación emergente
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toastMessage').innerText = message;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        // Descarga de la imagen directamente desde la lona
+        function downloadCanvasImage() {
+            showToast("Exportando archivo PNG directo...");
+            
+            // Esperar un milisegundo para dar espacio al hilo
+            setTimeout(() => {
+                try {
+                    const image = canvas.toDataURL("image/png");
+                    const link = document.createElement('a');
+                    const tournamentName = document.getElementById('tournamentNameInput').value || 'FNCS';
+                    const fileName = `${tournamentName.replace(/\s+/g, '_').toLowerCase()}_leaderboard.png`;
+                    
+                    link.download = fileName;
+                    link.href = image;
+                    link.click();
+                    
+                    showToast("¡Descarga completada con éxito!");
+                } catch (e) {
+                    console.error("Error al exportar desde el Canvas:", e);
+                    showToast("Error crítico al renderizar la descarga");
+                }
+            }, 50);
+        }
+
+        // Renderizado automático en el inicio del navegador
+        window.onload = function() {
+            // Un pequeño retardo para asegurar que Montserrat esté mapeada en memoria gráfica
+            setTimeout(() => {
+                requestRender();
+            }, 150);
+        };
+    </script>
+</body>
+</html>

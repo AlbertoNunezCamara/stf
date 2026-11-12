@@ -1,0 +1,19 @@
+MEJORAS
+-------
+Mejora la dinamica del corte añadiendo otros dos cortes, configurables en los ajustes antes de entrar y los ajustes en vivo, y que sean visibles tanto en la seccion de corte, como en la clasificacion general extendida (el top x tiene una raya de un color, a la izquierda del top, si esta en el rango del corte).
+Cortes:
+Ascenso 1: (Del top 1 al x) Verde
+Ascenso 2: (Del top x al y) Verde mas suave
+Descenso: (Del top z al ultimo) Rojo
+-------
+
+
+CAMBIOS
+-------
+- Botón para parar el tiempo.
+- Si un jugador llega a 1000 puntos se le saca del torneo.
+- Cuenta atras / Cronometro del torneo.
+- Posibilidad de poder cambiar el spot de los jugadores dentro del torneo.
+- Posibilidad de poder cambiar la puntuación dentro del torneo.
+- Reboot mode.
+- Mapa del torneo.

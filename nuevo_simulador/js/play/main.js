@@ -1,0 +1,115 @@
+// Modo Jugar: una partida en solitario contra 15 bots del simulador, en el mismo mapa 3D.
+import { Player } from '../Player.js';
+import { Match } from '../Match.js';
+import { initWorld, World } from '../World.js';
+import { jugadoresDb } from '../localdb.js';
+import { JUGADORES } from '../constants_utils.js';
+import { getPresetConfig } from '../tournament-presets.js';
+import { PlayView } from './PlayView.js';
+import * as Human from './Human.js';
+import { fillSpotSelect, chosenSpot } from './spot.js';
+import * as Controls from './controls.js';
+
+const HUMAN_ID = 999999;
+const BOTS = 15;
+const $ = (id) => document.getElementById(id);
+
+let match = null, human = null, view = null, loop = null, ended = false;
+
+// La partida usa el objeto global del torneo para registrar bajas: aquí basta con un sustituto
+window.sim = {
+    logGlobal(msg) {
+        const text = String(msg).replace(/\s*\(Partida #\d+\)\s*$/, '');
+        if (view && /eliminó|derribó|noqueó|mató|eliminad/i.test(text)) view.pushFeed(text);
+    },
+    maxGames: 1, maxTime: 0, startTime: Date.now(), isPaused: false,
+    lobbyType: 'open', deathHeatmap: [], killLog: [], allPlayers: []
+};
+
+function pickBots() {
+    let roster = [];
+    try { roster = jugadoresDb.getJugadores() || []; } catch (e) { roster = []; }
+    if (!roster.length) roster = JUGADORES;
+    const pool = [...roster].sort(() => Math.random() - 0.5).slice(0, BOTS);
+    return pool.map(j => new Player(j));
+}
+
+function setStatus(t) { $('status').textContent = t; }
+
+async function boot() {
+    setStatus('Generando el mapa…');
+    view = new PlayView($('game'), () => match, () => human);
+    view.start();
+    if (!World.ready) initWorld();
+    while (!World.ready || !view.ready) await new Promise(r => setTimeout(r, 150));
+    setStatus('');
+    $('play').disabled = false;
+}
+
+function startMatch() {
+    const name = ($('name').value || '').trim().slice(0, 18) || 'Tú';
+    try { localStorage.setItem('stf_play_name', name); } catch (e) { /* sin almacenamiento */ }
+    // Con spot elegido salta y cae solo, como los bots; si no, salta con Espacio
+    const me = new Player({ id: HUMAN_ID, nombre: name, microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() });
+    const players = [...pickBots(), me];
+    window.sim.allPlayers = players;
+    window.sim.startTime = Date.now();
+    const scoring = getPresetConfig('CASH_CUP_OPEN').scoring;
+    match = new Match(1, players, players, scoring, () => { }, false, null);
+    human = match.participants.find(p => p.id === HUMAN_ID);
+    Human.makeHuman(human);
+    // La cámara empieza mirando en la dirección del dirigible
+    const b = match.bus;
+    view.look.yaw = Math.atan2(-(b.endX - b.startX), -(b.endY - b.startY));
+    view.look.pitch = -0.35;
+    ended = false;
+    $('menu').style.display = 'none';
+    $('end').style.display = 'none';
+    view.lockPointer();
+    clearInterval(loop);
+    loop = setInterval(tick, 50);
+}
+
+function tick() {
+    if (!match) return;
+    try { match.update(); } catch (e) { console.error(e); }
+    if (ended) return;
+    if (!human.alive) {
+        ended = true;
+        const place = match.alivePlayers.length + 1;
+        const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
+        showEnd(`#${place}`, killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', true);
+    } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1) {
+        ended = true;
+        showEnd('#1', '¡Último en pie!', false);
+    }
+}
+
+function showEnd(place, title, canSpectate) {
+    document.exitPointerLock?.();
+    $('end-place').textContent = place;
+    $('end-title').textContent = title;
+    $('end-stats').textContent = `${human.kills} bajas · ${Math.round(human.matchDamageDealt || 0)} de daño`;
+    $('spectate').style.display = canSpectate ? '' : 'none';
+    $('end').style.display = 'flex';
+}
+
+$('play').addEventListener('click', startMatch);
+$('again').addEventListener('click', () => { clearInterval(loop); location.reload(); });
+$('spectate').addEventListener('click', () => { $('end').style.display = 'none'; view.spectate(); });
+try { $('name').value = localStorage.getItem('stf_play_name') || ''; } catch (e) { /* nada */ }
+fillSpotSelect($('spot'));
+
+// Resumen de los controles (configurables y guardados en el navegador: js/play/controls.js)
+function renderKeys() {
+    const groups = {};
+    for (const a of Controls.ACTIONS) (groups[a.group] = groups[a.group] || []).push(`<b>${Controls.keyOf(a.id)}</b> ${a.label.toLowerCase()}`);
+    $('keys').innerHTML = Object.entries(groups).map(([g, l]) => `<b>${g}</b><span>${l.join(' · ')}</span>`).join('')
+        + '<b>Ratón</b><span>Mirar · rueda para cambiar de objeto o pieza</span><b>Esc</b><span>Soltar el ratón · ahí puedes ajustar la sensibilidad y los controles</span>';
+}
+renderKeys();
+Controls.onChange(renderKeys);
+$('controls').addEventListener('click', () => Controls.openControls());
+// Acceso desde la consola (depuración)
+window.__play = { get match() { return match; }, get human() { return human; }, get view() { return view; } };
+boot();

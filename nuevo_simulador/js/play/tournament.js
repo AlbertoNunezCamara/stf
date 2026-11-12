@@ -1,0 +1,209 @@
+// Modo Jugar dentro de un torneo del simulador (solo individual):
+//  · Casilla "Participar yo" en el menú de Torneo: añade al jugador humano a la lista.
+//  · Cuenta como un jugador más del lobby y empieza ya en la cola. Durante el torneo, un recuadro
+//    con su estado y el botón "Listo" para volver a la cola tras cada partida.
+//  · Cuando sale su partida se abre la vista jugable (PlayView) a pantalla completa. Al morir
+//    puede espectar, volver al torneo o pulsar "Listo" para la siguiente cuando quiera.
+import { PlayView } from './PlayView.js';
+import { HUMAN_ID } from './Human.js';
+import { fillSpotSelect, chosenSpot } from './spot.js';
+
+const KEY_JOIN = 'stf_play_join', KEY_NAME = 'stf_play_name';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } },
+};
+
+let view = null, current = null, me = null, endShown = false, overlayOpen = false;
+
+const sim = () => window.sim || null;
+const playerName = () => ((store.get(KEY_NAME) || '').trim().slice(0, 18) || 'Tú');
+
+// Datos del jugador humano para launchTournament (o null si no participa)
+export function joinData() {
+    if (store.get(KEY_JOIN) !== '1') return null;
+    // Con spot elegido salta y cae solo en todas sus partidas, como los bots (null = a mano)
+    return { id: HUMAN_ID, nombre: playerName(), microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() };
+}
+
+export function init() {
+    // Casilla del menú
+    const box = $('play-join'), name = $('play-join-name');
+    if (box) {
+        box.checked = store.get(KEY_JOIN) === '1';
+        box.addEventListener('change', () => store.set(KEY_JOIN, box.checked ? '1' : '0'));
+    }
+    if (name) {
+        name.value = store.get(KEY_NAME) || '';
+        name.addEventListener('input', () => store.set(KEY_NAME, name.value.trim().slice(0, 18)));
+    }
+    fillSpotSelect($('play-join-spot'));
+    buildDom();
+    globalThis.onHumanMatch = (match, mp) => {
+        current = match; me = mp; endShown = false;
+        hookFeed();
+        openOverlay();
+        view.playMatch();
+        $('tp-end').style.display = 'none';
+    };
+    setInterval(watch, 250);
+}
+
+function buildDom() {
+    const w = document.createElement('div');
+    w.id = 'tp-widget';
+    w.className = 'tp-widget';
+    w.style.display = 'none';
+    document.body.appendChild(w);
+    w.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-act]');
+        if (a) act(a.dataset.act);
+    });
+
+    const o = document.createElement('div');
+    o.id = 'tp-overlay';
+    o.className = 'tp-overlay';
+    o.innerHTML = `
+        <div id="tp-game" class="tp-game"></div>
+        <button class="tp-back" data-act="close" title="Tu partida sigue en marcha">← Torneo</button>
+        <div id="tp-spec" class="tp-spec" style="display:none"></div>
+        <div id="tp-end" class="tp-end" style="display:none">
+            <div class="tp-panel">
+                <div id="tp-end-place" class="tp-place"></div>
+                <h2 id="tp-end-title"></h2>
+                <p id="tp-end-stats"></p>
+                <p id="tp-end-standing" class="tp-standing"></p>
+                <div id="tp-end-btns" class="tp-btns"></div>
+            </div>
+        </div>`;
+    document.body.appendChild(o);
+    o.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-act]');
+        if (a) { e.stopPropagation(); act(a.dataset.act); }
+    });
+}
+
+function ensureView() {
+    if (view) return;
+    view = new PlayView($('tp-game'), () => current, () => me);
+}
+
+function openOverlay() {
+    ensureView();
+    $('tp-overlay').style.display = 'block';
+    overlayOpen = true;
+    window.__playOpen = true;
+    view.start();
+}
+
+function closeOverlay() {
+    $('tp-overlay').style.display = 'none';
+    overlayOpen = false;
+    window.__playOpen = false;
+    document.exitPointerLock?.();
+    if (view) { view.firing = false; view.keys.clear(); view.stop(); }
+}
+
+function act(what) {
+    const s = sim();
+    if (what === 'ready' && s) s.humanReady();
+    if (what === 'unready' && s) s.humanUnready();
+    if (what === 'close') closeOverlay();
+    if (what === 'open' && current) openOverlay();
+    if (what === 'spectate' && view) {
+        $('tp-end').style.display = 'none';
+        view.spectate();
+    }
+    watch();
+}
+
+// Las bajas de su partida, en el HUD (el torneo las registra con sim.logGlobal)
+function hookFeed() {
+    const s = sim();
+    if (!s || s._playFeedHooked) return;
+    s._playFeedHooked = true;
+    const orig = s.logGlobal.bind(s);
+    s.logGlobal = (msg) => {
+        orig(msg);
+        if (!view || !current) return;
+        const m = String(msg).match(/^(.*)\s*\(Partida #(\d+)\)\s*$/);
+        if (m && Number(m[2]) === current.id && /eliminó|derribó|noqueó|mató|eliminad/i.test(m[1])) view.pushFeed(m[1].trim());
+    };
+}
+
+// Botón Listo / Cancelar según el estado
+function readyButtons(s) {
+    if (!s || !s.human) return '';
+    if (s.humanState === 'idle') return s.timeUp() || s._completed ? '' : `<button class="tp-btn ok" data-act="ready">✅ Listo</button>`;
+    if (s.humanState === 'queued') return `<button class="tp-btn" data-act="unready">✖ Salir de la cola</button>`;
+    return '';
+}
+
+function statusText(s) {
+    const h = s.human;
+    const games = `${h.gamesPlayed || 0}/${s.maxGames} partidas`;
+    if (s._completed) return `🏁 Torneo terminado · ${games}`;
+    switch (s.humanState) {
+        case 'queued': {
+            const pos = s.queue.indexOf(h) + 1;
+            return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
+        }
+        case 'playing': return `🎮 En partida · ${games}`;
+        case 'done': return `🏁 Has jugado todas tus partidas`;
+        default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `💤 Pulsa Listo para entrar en la cola · ${games}`;
+    }
+}
+
+function setHtml(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
+
+function watch() {
+    const s = sim();
+    const w = $('tp-widget');
+    if (!w) return;
+    if (!s || !s.human || !s.isRunning && !s._completed) { w.style.display = 'none'; return; }
+
+    // Partida en curso tras "Continuar torneo" (sin pasar por onHumanMatch)
+    if (s.humanState === 'playing' && !current) {
+        const m = s.humanMatch();
+        if (m) { current = m; me = m.participants.find(p => p.id === HUMAN_ID); endShown = false; hookFeed(); }
+    }
+
+    const st = window.getTournamentStanding ? window.getTournamentStanding(HUMAN_ID) : null;
+    const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
+    w.style.display = overlayOpen ? 'none' : 'flex';
+    const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
+    setHtml(w, `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}${readyButtons(s)}`);
+
+    if (!overlayOpen || !view) return;
+
+    // Fin de su partida: muerto o ganador
+    if (me && current && !endShown) {
+        const won = me.alive && current.phaseIndex === -1;
+        if (!me.alive || won) {
+            endShown = true;
+            document.exitPointerLock?.();
+            view.firing = false;
+            const hist = (s.human.matchHistory || []).find(x => x.matchId === current.id);
+            const place = hist ? hist.rank : (won ? 1 : current.alivePlayers.length + 1);
+            const killer = me.lastAttacker && me.lastAttacker.nombre;
+            $('tp-end-place').textContent = `#${place}`;
+            $('tp-end-title').textContent = won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
+            $('tp-end-stats').textContent = `${me.kills} bajas · ${Math.round(me.matchDamageDealt || 0)} de daño` + (hist ? ` · +${hist.points} pts` : '');
+            $('tp-end').style.display = 'flex';
+        }
+    }
+    if (endShown) {
+        $('tp-end-standing').textContent = (st ? `Torneo: #${st.rank} de ${st.total} · ${st.points} pts · ` : '') + statusText(s);
+        const spec = view.spectating ? '' : `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>`;
+        setHtml($('tp-end-btns'), `${readyButtons(s)}${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
+    }
+
+    // Barra mientras espectas: estado, Listo y salir
+    const sb = $('tp-spec');
+    if (view.spectating) {
+        sb.style.display = 'flex';
+        setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span>${readyButtons(s)}<button class="tp-btn" data-act="close">← Salir</button>`);
+    } else sb.style.display = 'none';
+}

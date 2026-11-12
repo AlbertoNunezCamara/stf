@@ -1,0 +1,746 @@
+import { World } from './World.js';
+
+// --- DATA ---
+export let mapGrid = []; // 100x100 grid for terrain types: 'WATER', 'CITY', 'TERRAIN'
+export let heightGrid = []; // 100x100 grid for altitude (0-30)
+
+/**
+ * RELIEVE_MAPA: 100x100 bloques (Cada carácter representa 1m cuadrado en la rejilla 100x100).
+ * Soporta resoluciones dinámicas (ahora expandido a 100x100).
+ */
+export const RELIEVE_MAPA = [
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000002222222220000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000022222222222222222200000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000222222223222222222222200000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000002222222222222222222222220000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000002222222222222222222222222200000000000000000000000000000000000000000000000000000000000000",
+    "0000000000222222332222223222222222222220000000000000000000000000000000000000022220000000000000000000",
+    "0000000000222222232222222222222222222222200000000000020000000000000002220002222222222000000000000000",
+    "0000000000222222222222222222222222222222220000000002222200002000000022222222222222222200000000000000",
+    "0000000000222222222222222222222222222222222220000222222222222212222222222222222222222220000000000000",
+    "0000000000022222222222222222255522222222222222222222222222222212222222222222222222222220000000000000",
+    "0000000000222222222222222222255222222222222222222222222222222211222222222222222222222220000000000000",
+    "0000000002222222255522222222525222222332222222222222222222222221422222222222222222222220000000000000",
+    "0000000002222222566652222222222222222222222222222222222222222212422222222322222222222222000000000000",
+    "0000000022232222666665222222222552222222222222222222222222222214222222222222222222262222220000000000",
+    "0000000222223226676665222222555555222222222222222223232222224224222222222223222222662222222000000000",
+    "0000000222222225776655222222555566552222222222222222222222224124222222222222222442266622222200000000",
+    "0000000222332225776622222225666666552222222222222222222222224122222222222222224442222622242200000000",
+    "0000000222222226666225222225566665522222222255222222222222242122222222222222244222222222444200000000",
+    "0000000222222222222222222222266655222222222225522222222222244222222222222244222222222222244220000000",
+    "0000000022222222222222222222266222222222222222222222222222244142222222222224422222222222222200000000",
+    "0000000222223222222222222222222222222222222222222222222222444122222222244224222222222222222200000000",
+    "0000000222222225555222223233222222222222222222222222222222444142222222224422222222222222222220000000",
+    "0000002222223255655552222222222222262222222222222222222224442122222222222222222222222222222220000000",
+    "0000000222222225777652232223222225662222222222222222222222421222222222222222222222222222222222000000",
+    "0000000222255225676552222222222225552222222222222222222222212222222222222222222222322222244222000000",
+    "0000002222255225665522232223222555222222222222222222222221122222222222222222222222222222242222000000",
+    "0000002222222225555222232223222565522222232222222222222112222222223222222222222222222222222222000000",
+    "0000002222222222222222222222225566552222222222222222222122442222223222222222222222222244222222000000",
+    "0000005522222222322222222222225666622232222222222222222222222222222222222222222222222224422242000000",
+    "0000055522222222222222222222225566222232222222222242221222222222222222222222222222222224242244000000",
+    "0000052222222222222222266222222552222222222222222244221222222442222222222222222222222222244244000000",
+    "0000022222222222522222263222222222222223222222222224221222224442222222222222222222222222222222000000",
+    "0000022222222222522222223322222222222222222222222222222222222442222444422224222222422222222222000000",
+    "0000022222222255522222222222222555223232222332311112212222222442222444422224222222422222222222000000",
+    "0000022222255555252222222222225566223222222322222211122222222222222454222224422224442222222222000000",
+    "0000222222557755522222772222225566622222222222222222222222222222222442222322422224444222322222000000",
+    "0000223322577755522227772222225562222222222222222222222222222222224422223222222222222222222222200000",
+    "0002222222557555552222772222222222222222223222222222222222222222224222222222222224442223222222200000",
+    "0002223222255555522222222222222222222222233222222222222222222222222222222224222224442222222222220000",
+    "0022222222222252222222222222222225222222222222222222222222222222222222222444222222542222322322220000",
+    "0022232222222255222222222222222555222222221222222222222222222222222222222222222222242222222222222000",
+    "0022222225522225222222222222225552222222221222222222222442224422222222222222222222222222222222222000",
+    "0022322255555522222222322222225652222222221222222222222422222444222222222222222222222222224422222000",
+    "0022222556655522232322222222225222223322212222225555224422222224222222222222222222222224222222222000",
+    "0023222566666662232223322222222622222222212222256556224222222222422222222222222222222224222222222000",
+    "0022225567776666222223322222222622222232212222255555224222222222422222222222222222222224222222222000",
+    "00222255677787666222222222555522222A3322122222225252224222222222422222222222222222222224222222222000",
+    "0022225568888776522552222555522222222221222255522222224222222222422222232223322222222244222222222000",
+    "0002225578888776522552225665522322322221222256522222224222222222422222222322223222222222222222222000",
+    "0002255678888766522222225555222332255222222222222222224422222222422222222222223222222222222222222000",
+    "0022255678867666522222225525222222555522222222222222222444222222422222232233323222442222222222222000",
+    "0022555677666655222255552222222255566522222222222222222224444422422222222222222224422222222222220000",
+    "0022555555556552222255522222222255555521222222222222222222222422422222222222222244422222222222200000",
+    "0002252222555522222222222222555225555222122222222222222222222242222222222222222244422223222222200000",
+    "0002222222222222222222222222555222552222212222222222222222222222222222222222222244422223222222000000",
+    "0002222222222222222222222222555222222255211222222222222222222222222222222222222224222222222222000000",
+    "0000222222222222222222222222522222225555222122222222222232222222222222222222222222222224222232200000",
+    "0000222222222222222222222222222222255555552222222222232222222222222222222222222222222244222222200000",
+    "0000222222222222222222222244422222555525552222222222222232322222222222222222222222232244222222200000",
+    "0000022222222222222222222244422222555555522122222222232222222222222222222222222222222244222222000000",
+    "0000022222222222222222222244422222222222221222222442222222222222222222222222266222222244222220000000",
+    "0000002222222222222222222244442222222222212222222442222222222222222222222222222222222222222220000000",
+    "0000002222222222222222222244442222222222122222222242222222222222222222222222222226662222224400000000",
+    "0000000222222222222552222224442222222222122222222222222222222222222222222222222226662222224000000000",
+    "0000000222222222555552999222222222222222222222222222222222222222222222222222224226662224220000000000",
+    "0000000222222222555559999722222222552221122222225552222222222222222222222262244222622224200000000000",
+    "0000002222222225555569999922222226652222122225556555222222222222222222222262422222222222200000000000",
+    "0000002222222225556669999872222222552222222225566665222222222222222222222664422222222222200000000000",
+    "0000002222222255556699998877522222222222222222556665522222222222222222222662222222222224222000000000",
+    "0000002222225555566668888875522222222222122222225665222222222222222222222662222222323224422200000000",
+    "0000222222225555555567888777522232222222122222225555222222332222222222222222222222323224422220000000",
+    "0000022323325555555556777766522232322222212222222222222222222222222222222222622222222224422200000000",
+    "0000002222255555555555777765522222222222221222222222222222222222222222222222222222232224222200000000",
+    "0000002222555555555555556665522222222222222122222222222222222222222224222222222323222222222200000000",
+    "0000002222555555555555555555522222622222222212222222222222223222222224542222222222222266222200000000",
+    "0000000222555555555555555555522255665522222211222442222222222222222224444226222222222666222200000000",
+    "0000000222225555555555555555222255666522222221122664222222222222222222244222262222222666222200000000",
+    "0000000022222255555555555552222255666622322222112664222223322222222422224222262262222262222200000000",
+    "0000000022222555555555552222222255566622222222212264222222222222224422222242222266222322222000000000",
+    "0000000022222555555555522222222222566522223222211224422222222222224222224464222662223322220000000000",
+    "0000000022222222255555522444222222225522223222221222422222222222222222224426222222222222200000000000",
+    "0000000022222222222555522444223222222222223222221124442222222242222222222222222222222222000000000000",
+    "0000000022222222222555222444222232222222222222222124542222222242222332222222222222266620000000000000",
+    "0000000222222222222555224442323222222222222222222224442222222222622222222662222442267720000000000000",
+    "0000000222000002222222224422222222222222222222222222225222223222662222222662222442267600000000000000",
+    "0000000000000002222222224422232232222242222222222222245555222222222222422222222222266000000000000000",
+    "0000000000000002222222244442222222222444222444442222554525222222222222444222222222200000000000000000",
+    "0000000000000002200000044442222222222222224455552222552222222222200000022444242222200000000000000000",
+    "0000000000000000000000000002222222200000000555522222522323222222000000000022444200000000000000000000",
+    "0000000000000000000000000000000000000000000052222222222222222222000000000000444000000000000000000000",
+    "0000000000000000000000000000000000000000000000222225222332222222000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000022125222225655220000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000105222266662200000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+]
+
+// Mientras esté vacío, generamos 100 filas de terreno plano ('2') para evitar errores
+if (RELIEVE_MAPA.length === 0) {
+    for (let i = 0; i < 100; i++) RELIEVE_MAPA.push("2".repeat(100));
+}
+
+export function charToHeight(char) {
+    if (char === '0' || char === '1' || char === '2') return 0;
+    if (char === '3') return 8; // Casa/Edificio (Standard height)
+    const code = char.charCodeAt(0);
+    if (code >= 52 && code <= 57) return (code - 51) * 5; // 4-9 -> 5m to 30m
+    if (code >= 65 && code <= 90) return (code - 65 + 7) * 5; // A-Z -> 35m+
+    return 0;
+}
+
+export function charToType(char) {
+    if (char === '0' || char === '1') return 'WATER';
+    if (char === '3') return 'BUILDING';
+    return 'TERRAIN';
+}
+
+export function getMapChar(x, y) {
+    const size = RELIEVE_MAPA.length;
+    const factor = 100 / size;
+    const gx = Math.floor(Math.max(0, Math.min(size - 1, x / factor)));
+    const gy = Math.floor(Math.max(0, Math.min(size - 1, y / factor)));
+    return RELIEVE_MAPA[gy] ? RELIEVE_MAPA[gy][gx] : '0';
+}
+
+// Define exact city areas here. Format:
+// "City Name": { radius: R } -> Circle around SPOT_COORDS
+// "City Name": { x1, y1, x2, y2 } -> Rectangle in 0-100 coordinates
+export const CITY_AREAS = {
+    "Pisos Picados": { radius: 5, chests: 44 },
+    "Ciudad Comercio": { w: 8, h: 6, chests: 34 },
+    "Oasis Ostentoso": { w: 6, h: 6, chests: 30 },
+    "Parque Placentero": { w: 5, h: 8, chests: 30 },
+    "Señorío de la Sal": { w: 5, h: 3, chests: 20 },
+    "Aldehuela Alegre": { w: 5, h: 5, chests: 24 },
+    "Chiringuito Chatarra": { w: 4, h: 3, chests: 16 },
+    "Túneles Tortuosos": { w: 4, h: 2, chests: 14 },
+    "Ribera Repipi": { w: 4, h: 7, chests: 12 },
+    "Soto Solitario": { w: 5, h: 4, chests: 12 },
+    "Aterrizaje Afortunado": { w: 2, h: 2, chests: 16 },
+    "Latifundio Letal": { w: 4, h: 8, chests: 16 },
+    "Alameda Aullante": { w: 2, h: 2, chests: 8 },
+    "Lomas Lúgubres": { w: 5, h: 8, chests: 10 },
+    "Sociedad Sibarita": { w: 5, h: 4, chests: 16 },
+    "Carretes Comprometidos": { w: 3, h: 3, chests: 20 },
+    "Balsa Botín": { w: 9, h: 5, chests: 12 },
+    "Pueblo Tomate": { w: 4, h: 2, chests: 8 },
+    "Socavón Soterrado": { w: 3, h: 3, chests: 12 },
+    "Aeródromo Ártico": { w: 6, h: 5, chests: 16 },
+    "Circuito": { w: 6, h: 8, chests: 12 },
+    "Gasolinera Desierto": { w: 2, h: 2, chests: 6 },
+    "Containers": { w: 4, h: 4, chests: 12 },
+    "Casa Batman": { w: 3, h: 2, chests: 10 },
+    "Carabanas": { w: 2, h: 5, chests: 6 },
+    "Motel": { w: 2, h: 3, chests: 10 },
+    "Campo de Fútbol": { w: 3, h: 3, chests: 8 },
+    "Pueblo Vikingo": { w: 3, h: 3, chests: 8 },
+    "Discoteca": { w: 3, h: 4, chests: 10 },
+    "Silla Madera": { w: 2, h: 3, chests: 4 },
+    "Pico Polar": { w: 2, h: 2, chests: 5 }
+};
+
+// --- LOOT DATA ---
+export const RARITIES = {
+    COMUN: { name: "Común", color: "#d1d1d1", chance: 0.46 },
+    ESPECIAL: { name: "Especial", color: "#4ade80", chance: 0.32 },
+    SUPERESPECIAL: { name: "Superespecial", color: "#3b82f6", chance: 0.16 },
+    EPICO: { name: "Épico", color: "#a855f7", chance: 0.05 },
+    LEGENDARIO: { name: "Legendario", color: "#eab308", chance: 0.01 }
+};
+
+export const WEAPONS = {
+    RIFLE: {
+        name: "Fusil de Asalto",
+        type: "RIFLE",
+        range: 7,
+        fireRate: 3,
+        stats: {
+            COMUN: { dmg: 18, dps: 120, hs: 1.5 },
+            ESPECIAL: { dmg: 22, dps: 145, hs: 1.5 },
+            SUPERESPECIAL: { dmg: 26, dps: 175, hs: 1.5 },
+            EPICO: { dmg: 30, dps: 205, hs: 1.5 },
+            LEGENDARIO: { dmg: 34, dps: 240, hs: 1.5 }
+        }
+    },
+    SHOTGUN: {
+        name: "Escopeta",
+        type: "SHOTGUN",
+        range: 2,
+        fireRate: 0.8,
+        stats: {
+            COMUN: { dmg: 65, dps: 80, hs: 1.75 },
+            ESPECIAL: { dmg: 75, dps: 95, hs: 1.75 },
+            SUPERESPECIAL: { dmg: 90, dps: 115, hs: 1.75 },
+            EPICO: { dmg: 105, dps: 135, hs: 1.75 },
+            LEGENDARIO: { dmg: 125, dps: 160, hs: 2.0 }
+        }
+    }
+};
+
+export const ITEMS = {
+    MINI_SHIELD: {
+        key: "MINI_SHIELD",
+        name: "Mini Escudo",
+        type: "HEAL_SHIELD",
+        healAmount: 25,
+        maxCap: 50,
+        maxStack: 6,
+        timeToUse: 1000
+    },
+    BIG_SHIELD: {
+        key: "BIG_SHIELD",
+        name: "Escudo Grande",
+        type: "HEAL_SHIELD",
+        healAmount: 50,
+        maxCap: 100,
+        maxStack: 3,
+        timeToUse: 2000
+    },
+    MEDKIT: {
+        key: "MEDKIT",
+        name: "Botiquín",
+        type: "HEAL_HP",
+        healAmount: 100,
+        maxCap: 100,
+        maxStack: 3,
+        timeToUse: 4000
+    },
+    BANDAGE: {
+        key: "BANDAGE",
+        name: "Vendaje",
+        type: "HEAL_HP",
+        healAmount: 15,
+        maxCap: 75,
+        maxStack: 15,
+        timeToUse: 500
+    },
+    CHUG_SPLASH: {
+        key: "CHUG_SPLASH",
+        name: "Salpicón Saludable",
+        type: "HEAL_BOTH",
+        healAmount: 20,
+        maxCap: 100,
+        maxStack: 6,
+        timeToUse: 200
+    },
+    SHOCKWAVE: {
+        key: "SHOCKWAVE",
+        name: "Granada de Choque",
+        type: "UTILITY",
+        maxStack: 6,
+        timeToUse: 200
+    }
+};
+
+export const CHEST_CHANCES = [
+    { type: "WEAPON", chance: 0.60 },
+    { type: "ITEM", chance: 0.40 }
+];
+
+export const ITEM_POOL = [
+    { name: "MINI_SHIELD", chance: 0.35 },
+    { name: "BIG_SHIELD", chance: 0.20 },
+    { name: "CHUG_SPLASH", chance: 0.15 },
+    { name: "SHOCKWAVE", chance: 0.10 },
+    { name: "MEDKIT", chance: 0.10 },
+    { name: "BANDAGE", chance: 0.10 }
+];
+
+// Duos: nombres de los spots que tienen una Reboot Van en su centro (para reanimar a un
+// compañero completamente eliminado — ver Match.js).
+export const REBOOT_VAN_SPOTS = [
+    "Pisos Picados", "Ciudad Comercio", "Parque Placentero", "Señorío de la Sal",
+    "Oasis Ostentoso", "Sociedad Sibarita", "Soto Solitario", "Ribera Repipi",
+    "Chiringuito Chatarra", "Aterrizaje Afortunado", "Aldehuela Alegre", "Aeródromo Ártico",
+    "Túneles Tortuosos", "Latifundio Letal", "Carretes Comprometidos"
+];
+
+export const SPOT_COORDS = {
+    "Pisos Picados": { x: 34, y: 49 },
+    "Ciudad Comercio": { x: 74, y: 53 },
+    "Oasis Ostentoso": { x: 81, y: 75 },
+    "Parque Placentero": { x: 26, y: 28 },
+    "Señorío de la Sal": { x: 56, y: 61 },
+    "Aldehuela Alegre": { x: 31, y: 88 },
+    "Chiringuito Chatarra": { x: 16, y: 10 },
+    "Túneles Tortuosos": { x: 35, y: 64 },
+    "Ribera Repipi": { x: 5, y: 45 },
+    "Soto Solitario": { x: 90, y: 40 },
+    "Aterrizaje Afortunado": { x: 56, y: 93 },
+    "Latifundio Letal": { x: 59, y: 78 },
+    "Alameda Aullante": { x: 82, y: 28 },
+    "Lomas Lúgubres": { x: 12, y: 21 },
+    "Sociedad Sibarita": { x: 52, y: 19 },
+    "Carretes Comprometidos": { x: 74, y: 19 },
+    "Balsa Botín": { x: 40, y: 37 },
+    "Pueblo Tomate": { x: 64, y: 30 },
+    "Socavón Soterrado": { x: 59, y: 50 },
+    "Aeródromo Ártico": { x: 9, y: 75 },
+    "Circuito": { x: 90, y: 60 },
+    "Gasolinera Desierto": { x: 67, y: 86 },
+    "Containers": { x: 72, y: 39 },
+    "Casa Batman": { x: 95, y: 50 },
+    "Carabanas": { x: 84, y: 50 },
+    "Motel": { x: 37, y: 16 },
+    "Campo de Fútbol": { x: 21, y: 48 },
+    "Pueblo Vikingo": { x: 11, y: 52 },
+    "Discoteca": { x: 42, y: 83 },
+    "Silla Madera": { x: 33, y: 75 },
+    "Pico Polar": { x: 19, y: 72 }
+};
+
+// Helper function to check if a position is within a spot's area
+export function isWithinSpotArea(x, y, spotName) {
+    const coords = SPOT_COORDS[spotName];
+    const area = CITY_AREAS[spotName];
+    if (!coords || !area) return false;
+
+    if (area.radius) {
+        const dist = Math.sqrt((x - coords.x) ** 2 + (y - coords.y) ** 2);
+        return dist <= area.radius;
+    } else if (area.w && area.h) {
+        const halfW = area.w / 2;
+        const halfH = area.h / 2;
+        return x >= coords.x - halfW && x <= coords.x + halfW &&
+            y >= coords.y - halfH && y <= coords.y + halfH;
+    }
+    return false;
+}
+
+export function getMapType(x, y) {
+    const gx = Math.floor(Math.max(0, Math.min(99, x)));
+    const gy = Math.floor(Math.max(0, Math.min(99, y)));
+    return (mapGrid[gy] && mapGrid[gy][gx]) ? mapGrid[gy][gx] : 'WATER';
+}
+
+export function getHeight(x, y) {
+    // Con el mundo 3D listo, altura real del terreno (metros)
+    if (World.ready) return World.heightAt(x, y);
+    const gx = Math.floor(Math.max(0, Math.min(99, x)));
+    const gy = Math.floor(Math.max(0, Math.min(99, y)));
+    return (heightGrid[gy] && heightGrid[gy][gx]) ? heightGrid[gy][gx] : 0;
+}
+
+export function isObstructed(x1, y1, x2, y2) {
+    // Con el mundo 3D listo: terreno, edificios, rocas y árboles reales
+    if (World.ready) return !World.hasLineOfSight(x1, y1, x2, y2);
+    const h1 = getHeight(x1, y1) + 1.5; // eye level
+    const h2 = getHeight(x2, y2) + 1.0;
+
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist < 0.3) return false;
+
+    // PHYSICAL building check (not just city zone)
+    const inBuildingStart = getMapType(x1, y1) === 'BUILDING';
+
+    const stepSize = 0.3;
+    const numSteps = Math.floor(dist / stepSize);
+
+    for (let i = 1; i <= numSteps; i++) {
+        const t = (i * stepSize) / dist;
+        if (t > 0.95) break;
+
+        const curX = x1 + dx * t;
+        const curY = y1 + dy * t;
+
+        const terrainH = getHeight(curX, curY);
+        const lineH = h1 + (h2 - h1) * t;
+        const curType = getMapType(curX, curY);
+
+        // Rule: Buildings block vision from outside.
+        if (curType === 'BUILDING' && !inBuildingStart) return true;
+        // Rule: If inside building, cannot see outside the building.
+        if (curType !== 'BUILDING' && inBuildingStart) return true;
+
+        if (terrainH > lineH) return true;
+    }
+
+    return false;
+}
+
+export function analyzeMap() {
+    // 1. Initial Empty Grids
+    mapGrid = Array.from({ length: 100 }, () => Array(100).fill('TERRAIN'));
+    heightGrid = Array.from({ length: 100 }, () => Array(100).fill(0));
+
+    // 2. Populate Grids from RELIEVE_MAPA (Flexible: 50x50 or 100x100)
+    const size = RELIEVE_MAPA.length;
+    const factor = 100 / size;
+
+    for (let gy = 0; gy < size; gy++) {
+        const row = RELIEVE_MAPA[gy] || "0".repeat(size);
+        for (let gx = 0; gx < size; gx++) {
+            const char = row[gx] || "0";
+            const h = charToHeight(char);
+            const type = charToType(char);
+
+            // Scale to 100x100 grid
+            for (let dy = 0; dy < factor; dy++) {
+                for (let dx = 0; dx < factor; dx++) {
+                    const nx = Math.floor(gx * factor + dx);
+                    const ny = Math.floor(gy * factor + dy);
+                    if (nx < 100 && ny < 100) {
+                        heightGrid[ny][nx] = h;
+                        mapGrid[ny][nx] = type;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Mark Cities based on CITY_AREAS (on top of mapGrid)
+    for (let cityName in SPOT_COORDS) {
+        const coords = SPOT_COORDS[cityName];
+        const area = CITY_AREAS[cityName];
+
+        if (area && area.w !== undefined && area.h !== undefined) {
+            const halfW = area.w / 2;
+            const halfH = area.h / 2;
+            const startX = Math.floor(coords.x - halfW);
+            const endX = Math.floor(coords.x + halfW);
+            const startY = Math.floor(coords.y - halfH);
+            const endY = Math.floor(coords.y + halfH);
+
+            for (let y = startY; y <= endY; y++) {
+                for (let x = startX; x <= endX; x++) {
+                    if (x >= 0 && x < 100 && y >= 0 && y < 100) {
+                        // DON'T overwrite physical buildings with the generic CITY label
+                        if (mapGrid[y][x] !== 'BUILDING') mapGrid[y][x] = 'CITY';
+                    }
+                }
+            }
+        } else if (area && area.x1 !== undefined) {
+            for (let y = Math.floor(area.y1); y <= Math.floor(area.y2); y++) {
+                for (let x = Math.floor(area.x1); x <= Math.floor(area.x2); x++) {
+                    if (x >= 0 && x < 100 && y >= 0 && y < 100) {
+                        if (mapGrid[y][x] !== 'BUILDING') mapGrid[y][x] = 'CITY';
+                    }
+                }
+            }
+        } else {
+            const radius = (area && area.radius) ? area.radius : 3;
+            const rx = Math.floor(coords.x);
+            const ry = Math.floor(coords.y);
+            for (let dy = -radius; dy <= radius; dy++) {
+                for (let dx = -radius; dx <= radius; dx++) {
+                    const nx = rx + dx;
+                    const ny = ry + dy;
+                    if (nx >= 0 && nx < 100 && ny >= 0 && ny < 100) {
+                        if (Math.sqrt(dx * dx + dy * dy) <= radius) {
+                            if (mapGrid[ny][nx] !== 'BUILDING') mapGrid[ny][nx] = 'CITY';
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Important: Manual Relief overwrites City height if specified higher
+    // (Already handled in Step 2 above)
+}
+
+export const SPOTS = {
+    "Pisos Picados": { types: [{ type: "Legendario", pct: 65 }, { type: "Epico", pct: 30 }, { type: "Especial", pct: 5 }] },
+    "Ciudad Comercio": { types: [{ type: "Legendario", pct: 55 }, { type: "Epico", pct: 30 }, { type: "Especial", pct: 15 }] },
+    "Oasis Ostentoso": { types: [{ type: "Legendario", pct: 55 }, { type: "Epico", pct: 33 }, { type: "Especial", pct: 12 }] },
+    "Parque Placentero": { types: [{ type: "Legendario", pct: 50 }, { type: "Epico", pct: 35 }, { type: "Especial", pct: 15 }] },
+    "Señorío de la Sal": { types: [{ type: "Legendario", pct: 40 }, { type: "Epico", pct: 35 }, { type: "Especial", pct: 25 }] },
+    "Aldehuela Alegre": { types: [{ type: "Legendario", pct: 15 }, { type: "Epico", pct: 55 }, { type: "Especial", pct: 30 }] },
+    "Chiringuito Chatarra": { types: [{ type: "Epico", pct: 65 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 5 }] },
+    "Túneles Tortuosos": { types: [{ type: "Epico", pct: 55 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 15 }] },
+    "Ribera Repipi": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 15 }] },
+    "Soto Solitario": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 20 }] },
+    "Aterrizaje Afortunado": { types: [{ type: "Epico", pct: 45 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 15 }] },
+    "Latifundio Letal": { types: [{ type: "Epico", pct: 40 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 20 }] },
+    "Alameda Aullante": { types: [{ type: "Epico", pct: 40 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 25 }] },
+    "Lomas Lúgubres": { types: [{ type: "Epico", pct: 30 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 35 }] },
+    "Sociedad Sibarita": { types: [{ type: "Legendario", pct: 40 }, { type: "Epico", pct: 40 }, { type: "Especial", pct: 20 }] },
+    "Carretes Comprometidos": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 20 }] },
+    "Balsa Botín": { types: [{ type: "Legendario", pct: 45 }, { type: "Epico", pct: 35 }, { type: "Especial", pct: 20 }] },
+    "Pueblo Tomate": { types: [{ type: "Epico", pct: 40 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 30 }] },
+    "Socavón Soterrado": { types: [{ type: "Epico", pct: 60 }, { type: "Especial", pct: 30 }, { type: "Legendario", pct: 10 }] },
+    "Aeródromo Ártico": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 10 }] }
+};
+
+
+export const JUGADORES = [
+    { id: 1, nombre: "Dani Perez", microGame: 100, macroGame: 98, gameSens: 100, spot: "Pisos Picados" },
+    { id: 2, nombre: "Copito", microGame: 93, macroGame: 95, gameSens: 95, spot: "Ciudad Comercio" },
+    { id: 3, nombre: "AdriFn", microGame: 95, macroGame: 90, gameSens: 90, spot: "Oasis Ostentoso" },
+    { id: 4, nombre: "Jose Manuel", microGame: 95, macroGame: 90, gameSens: 85, spot: "Parque Placentero" },
+    { id: 5, nombre: "Alberto", microGame: 80, macroGame: 100, gameSens: 90, spot: "Señorío de la Sal" },
+    { id: 6, nombre: "Kizzr", microGame: 98, macroGame: 85, gameSens: 80, spot: "Aldehuela Alegre" },
+    { id: 7, nombre: "Juancar", microGame: 98, macroGame: 83, gameSens: 80, spot: "Pisos Picados" },
+    { id: 8, nombre: "Gato", microGame: 90, macroGame: 88, gameSens: 85, spot: "Túneles Tortuosos" },
+    { id: 9, nombre: "Lucas", microGame: 93, macroGame: 88, gameSens: 75, spot: "Ribera Repipi" },
+    { id: 10, nombre: "Diego Vara", microGame: 90, macroGame: 80, gameSens: 90, spot: "Soto Solitario" },
+    { id: 11, nombre: "Pablo", microGame: 88, macroGame: 88, gameSens: 80, spot: "Señorío de la Sal" },
+    { id: 12, nombre: "R1ek", microGame: 80, macroGame: 90, gameSens: 90, spot: "Sociedad Sibarita" },
+    { id: 13, nombre: "Belmo", microGame: 83, macroGame: 80, gameSens: 90, spot: "Latifundio Letal" },
+    { id: 14, nombre: "Hector", microGame: 90, macroGame: 75, gameSens: 70, spot: "Ciudad Comercio" },
+    { id: 15, nombre: "Patrick", microGame: 80, macroGame: 80, gameSens: 75, spot: "Parque Placentero" },
+    { id: 16, nombre: "Sergio11", microGame: 78, macroGame: 83, gameSens: 70, spot: "Sociedad Sibarita" },
+    { id: 17, nombre: "Daniel 2º", microGame: 85, macroGame: 78, gameSens: 60, spot: "Carretes Comprometidos" },
+    { id: 18, nombre: "Sacha", microGame: 85, macroGame: 75, gameSens: 60, spot: "Balsa Botín" },
+    { id: 19, nombre: "Gonzalo", microGame: 80, macroGame: 73, gameSens: 70, spot: "Pueblo Tomate" },
+    { id: 20, nombre: "David Paredes", microGame: 78, macroGame: 75, gameSens: 65, spot: "Socavón Soterrado" },
+    { id: 21, nombre: "Bene", microGame: 75, macroGame: 70, gameSens: 60, spot: "Aeródromo Ártico" },
+    { id: 22, nombre: "Sebas", microGame: 73, macroGame: 72, gameSens: 55, spot: "Ciudad Comercio" },
+    { id: 23, nombre: "Aaron Nanton", microGame: 60, macroGame: 73, gameSens: 70, spot: "Oasis Ostentoso" },
+    { id: 24, nombre: "Rodrigo de Andres", microGame: 80, macroGame: 73, gameSens: 64, spot: "Parque Placentero" },
+    { id: 25, nombre: "Pablo I", microGame: 70, macroGame: 68, gameSens: 50, spot: "Socavón Soterrado" },
+    { id: 26, nombre: "Ivan Fu", microGame: 65, macroGame: 68, gameSens: 50, spot: "Aldehuela Alegre" },
+    { id: 27, nombre: "Alex Hu", microGame: 63, macroGame: 70, gameSens: 55, spot: "Chiringuito Chatarra" },
+    { id: 28, nombre: "Alex", microGame: 62, macroGame: 63, gameSens: 50, spot: "Túneles Tortuosos" },
+    { id: 29, nombre: "Iker Herrero", microGame: 63, macroGame: 58, gameSens: 40, spot: "Pisos Picados" },
+    { id: 30, nombre: "Ruben", microGame: 58, macroGame: 53, gameSens: 40, spot: "Alameda Aullante" },
+    { id: 31, nombre: "Hugo Mariscal", microGame: 58, macroGame: 50, gameSens: 35, spot: "Parque Placentero" },
+    { id: 32, nombre: "Isra", microGame: 58, macroGame: 48, gameSens: 35, spot: "Aeródromo Ártico" },
+    { id: 33, nombre: "Yoel", microGame: 58, macroGame: 48, gameSens: 35, spot: "Latifundio Letal" },
+    { id: 34, nombre: "Diego Coca", microGame: 55, macroGame: 50, gameSens: 35, spot: "Oasis Ostentoso" },
+    { id: 35, nombre: "Gonza Diaz", microGame: 58, macroGame: 45, gameSens: 30, spot: "Pisos Picados" },
+    { id: 36, nombre: "Marcos Ortega", microGame: 55, macroGame: 43, gameSens: 30, spot: "Sociedad Sibarita" },
+    { id: 37, nombre: "Dani Cano", microGame: 55, macroGame: 43, gameSens: 30, spot: "Ciudad Comercio" },
+    { id: 38, nombre: "Mario L", microGame: 50, macroGame: 43, gameSens: 40, spot: "Balsa Botín" },
+    { id: 39, nombre: "Diegopic", microGame: 53, macroGame: 40, gameSens: 25, spot: "Pueblo Tomate" },
+    { id: 40, nombre: "Diego", microGame: 59, macroGame: 40, gameSens: 25, spot: "Socavón Soterrado" },
+    { id: 41, nombre: "Primo Diego", microGame: 56, macroGame: 44, gameSens: 35, spot: "Pisos Picados" },
+    { id: 42, nombre: "Martin", microGame: 53, macroGame: 40, gameSens: 25, spot: "Ciudad Comercio" },
+    { id: 43, nombre: "Hugo Martin", microGame: 50, macroGame: 38, gameSens: 25, spot: "Oasis Ostentoso" },
+    { id: 44, nombre: "Daviceitor", microGame: 50, macroGame: 38, gameSens: 25, spot: "Parque Placentero" },
+    { id: 45, nombre: "Mario M", microGame: 50, macroGame: 38, gameSens: 25, spot: "Señorío de la Sal" },
+    { id: 46, nombre: "Samuel Fernandez", microGame: 45, macroGame: 40, gameSens: 25, spot: "Aldehuela Alegre" },
+    { id: 47, nombre: "Ivan Fdz", microGame: 38, macroGame: 38, gameSens: 45, spot: "Containers" },
+    { id: 48, nombre: "Julio", microGame: 48, macroGame: 35, gameSens: 20, spot: "Túneles Tortuosos" },
+    { id: 49, nombre: "Raul Trujillo", microGame: 48, macroGame: 35, gameSens: 20, spot: "Ribera Repipi" },
+    { id: 50, nombre: "Marcos Cano", microGame: 45, macroGame: 33, gameSens: 20, spot: "Soto Solitario" },
+    { id: 51, nombre: "Pablo G", microGame: 45, macroGame: 33, gameSens: 20, spot: "Aterrizaje Afortunado" },
+    { id: 52, nombre: "Alejandro Panduro", microGame: 40, macroGame: 28, gameSens: 40, spot: "Motel" },
+    { id: 53, nombre: "Nico 4º", microGame: 45, macroGame: 33, gameSens: 15, spot: "Latifundio Letal" },
+    { id: 54, nombre: "Angelobby", microGame: 45, macroGame: 33, gameSens: 15, spot: "Campo de Fútbol" },
+    { id: 55, nombre: "Ikerivi", microGame: 45, macroGame: 33, gameSens: 15, spot: "Discoteca" },
+    { id: 56, nombre: "Hugo Pueblo", microGame: 45, macroGame: 33, gameSens: 15, spot: "Sociedad Sibarita" },
+    { id: 57, nombre: "David Quesada", microGame: 45, macroGame: 33, gameSens: 15, spot: "Carretes Comprometidos" },
+    { id: 58, nombre: "Guille Pueblo", microGame: 43, macroGame: 30, gameSens: 15, spot: "Balsa Botín" },
+    { id: 59, nombre: "Samuel 2º", microGame: 43, macroGame: 30, gameSens: 15, spot: "Pueblo Tomate" },
+    { id: 60, nombre: "Mario Pueblo", microGame: 38, macroGame: 25, gameSens: 10, spot: "Socavón Soterrado" },
+    { id: 61, nombre: "Angel Salas", microGame: 38, macroGame: 25, gameSens: 10, spot: "Pisos Picados" },
+    { id: 62, nombre: "Dani (her Ivan)", microGame: 38, macroGame: 25, gameSens: 10, spot: "Ciudad Comercio" },
+    { id: 63, nombre: "Leo 4º (ATM)", microGame: 33, macroGame: 20, gameSens: 5, spot: "Oasis Ostentoso" },
+    { id: 64, nombre: "Dani Alameda", microGame: 33, macroGame: 20, gameSens: 5, spot: "Parque Placentero" },
+    { id: 65, nombre: "Izan", microGame: 33, macroGame: 20, gameSens: 5, spot: "Señorío de la Sal" },
+    { id: 66, nombre: "Martin Pro0", microGame: 33, macroGame: 20, gameSens: 5, spot: "Aldehuela Alegre" },
+    { id: 67, nombre: "Miguel Arribas", microGame: 30, macroGame: 18, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 68, nombre: "Alvaro M", microGame: 30, macroGame: 18, gameSens: 5, spot: "Túneles Tortuosos" },
+    { id: 69, nombre: "Roberto", microGame: 30, macroGame: 18, gameSens: 5, spot: "Containers" },
+    { id: 70, nombre: "Pablo Recas", microGame: 30, macroGame: 18, gameSens: 5, spot: "Circuito" },
+    { id: 71, nombre: "Alejandro Garcia", microGame: 24, macroGame: 35, gameSens: 26, spot: "Lomas Lúgubres" },
+    { id: 72, nombre: "Marcos Castillo", microGame: 30, macroGame: 18, gameSens: 5, spot: "Aeródromo Ártico" },
+    { id: 73, nombre: "Alvaro 4ºB", microGame: 30, macroGame: 18, gameSens: 5, spot: "Campo de Fútbol" },
+    { id: 74, nombre: "Guille 2º", microGame: 30, macroGame: 18, gameSens: 5, spot: "Discoteca" },
+    { id: 75, nombre: "Favio Pueblo", microGame: 28, macroGame: 15, gameSens: 5, spot: "Carabanas" },
+    { id: 76, nombre: "Diego Reyes", microGame: 28, macroGame: 15, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 77, nombre: "Guille", microGame: 25, macroGame: 18, gameSens: 5, spot: "Pueblo Vikingo" },
+    { id: 78, nombre: "Mario Deza", microGame: 25, macroGame: 13, gameSens: 5, spot: "Motel" },
+    { id: 79, nombre: "Marcos Vara", microGame: 25, macroGame: 13, gameSens: 5, spot: "Circuito" },
+    { id: 80, nombre: "Carlos Cabezudo", microGame: 25, macroGame: 13, gameSens: 5, spot: "Casa Batman" },
+    { id: 81, nombre: "Nico Estrada", microGame: 23, macroGame: 10, gameSens: 5, spot: "Containers" },
+    { id: 82, nombre: "Hugo Muñoz", microGame: 3, macroGame: 10, gameSens: 5, spot: "Latifundio Letal" },
+    { id: 83, nombre: "Alvaro L", microGame: 20, macroGame: 8, gameSens: 5, spot: "Gasolinera Desierto" },
+    { id: 84, nombre: "Hugo Velasco", microGame: 20, macroGame: 8, gameSens: 5, spot: "Pico Polar" },
+    { id: 85, nombre: "Ismael", microGame: 20, macroGame: 8, gameSens: 5, spot: "Sociedad Sibarita" },
+    { id: 86, nombre: "Alvaro Trujillo", microGame: 20, macroGame: 8, gameSens: 5, spot: "Carretes Comprometidos" },
+    { id: 87, nombre: "Roro", microGame: 18, macroGame: 5, gameSens: 5, spot: "Carabanas" },
+    { id: 88, nombre: "Diego RG", microGame: 18, macroGame: 5, gameSens: 5, spot: "Pueblo Tomate" },
+    { id: 89, nombre: "Aaron", microGame: 18, macroGame: 5, gameSens: 5, spot: "Socavón Soterrado" },
+    { id: 90, nombre: "Alvaro Vizcaino", microGame: 18, macroGame: 5, gameSens: 5, spot: "Alameda Aullante" },
+    { id: 91, nombre: "Marcos 5ºC", microGame: 18, macroGame: 5, gameSens: 5, spot: "Ciudad Comercio" },
+    { id: 92, nombre: "Victitor", microGame: 18, macroGame: 5, gameSens: 5, spot: "Oasis Ostentoso" },
+    { id: 93, nombre: "Diego Marcos", microGame: 15, macroGame: 3, gameSens: 5, spot: "Parque Placentero" },
+    { id: 94, nombre: "Mateo Pueblo", microGame: 15, macroGame: 3, gameSens: 5, spot: "Señorío de la Sal" },
+    { id: 95, nombre: "Hugo Saiz", microGame: 13, macroGame: 3, gameSens: 5, spot: "Aldehuela Alegre" },
+    { id: 96, nombre: "Ivan 3º", microGame: 13, macroGame: 3, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 97, nombre: "Noah", microGame: 13, macroGame: 3, gameSens: 5, spot: "Pueblo Vikingo" },
+    { id: 98, nombre: "Hector Blazquez", microGame: 10, macroGame: 3, gameSens: 5, spot: "Silla Madera" },
+    { id: 99, nombre: "David 3º", microGame: 8, macroGame: 3, gameSens: 5, spot: "Lomas Lúgubres" },
+    { id: 100, nombre: "Dani Belinchon", microGame: 40, macroGame: 30, gameSens: 25, spot: "Aldehuela Alegre" },
+    { id: 101, nombre: "Santi", microGame: 60, macroGame: 53, gameSens: 49, spot: "Containers" },
+    { id: 102, nombre: "Alejandro NVL", microGame: 46, macroGame: 33, gameSens: 20, spot: "Circuito" },
+    { id: 103, nombre: "Álvaro NVL", microGame: 73, macroGame: 62, gameSens: 70, spot: "Señorío de la Sal" },
+    { id: 104, nombre: "Velázquez", microGame: 4, macroGame: 3, gameSens: 10, spot: "Pisos Picados" },
+    { id: 105, nombre: "Asier NVL", microGame: 72, macroGame: 70, gameSens: 70, spot: "Parque Placentero" },
+    { id: 106, nombre: "Sergio Muñoz", microGame: 40, macroGame: 28, gameSens: 15, spot: "Discoteca" },
+    { id: 107, nombre: "Adam", microGame: 56, macroGame: 60, gameSens: 40, spot: "Motel" },
+    { id: 108, nombre: "Diego Mesa", microGame: 43, macroGame: 28, gameSens: 15, spot: "Campo de Fútbol" },
+    { id: 109, nombre: "Izan Zurita", microGame: 40, macroGame: 32, gameSens: 18, spot: "Containers" },
+    { id: 110, nombre: "Eric", microGame: 43, macroGame: 22, gameSens: 20, spot: "Balsa Botín" },
+    { id: 111, nombre: "Juan", microGame: 80, macroGame: 63, gameSens: 76, spot: "Aterrizaje Afortunado" },
+    { id: 112, nombre: "Roberto Ferrari", microGame: 2, macroGame: 4, gameSens: 3, spot: "Pico Polar" },
+    { id: 113, nombre: "Apejandro", microGame: 20, macroGame: 8, gameSens: 5, spot: "Pueblo Vikingo" },
+    { id: 114, nombre: "Fernando", microGame: 28, macroGame: 30, gameSens: 18, spot: "Circuito" },
+    { id: 115, nombre: "Iker 4°", microGame: 20, macroGame: 8, gameSens: 5, spot: "Casa Batman" },
+    { id: 116, nombre: "Marta", microGame: 5, macroGame: 5, gameSens: 5, spot: "Silla Madera" },
+    { id: 117, nombre: "Meco", microGame: 13, macroGame: 16, gameSens: 12, spot: "Gasolinera Desierto" },
+    { id: 118, nombre: "Marco", microGame: 15, macroGame: 15, gameSens: 10, spot: "Lomas Lúgubres" },
+    { id: 119, nombre: "AdriLiquids", microGame: 77, macroGame: 80, gameSens: 73, spot: "Socavón Soterrado" },
+    { id: 120, nombre: "Subi", microGame: 8, macroGame: 3, gameSens: 5, spot: "Pico Polar" },
+    { id: 121, nombre: "Angelua", microGame: 43, macroGame: 36, gameSens: 31, spot: "Motel" },
+    { id: 122, nombre: "Ariel", microGame: 55, macroGame: 35, gameSens: 22, spot: "Balsa Botín" },
+    { id: 123, nombre: "Adrián Sánchez", microGame: 20, macroGame: 8, gameSens: 5, spot: "Carabanas" },
+    { id: 124, nombre: "Barroso", microGame: 8, macroGame: 3, gameSens: 5, spot: "Gasolinera Desierto" },
+];
+
+/** JUGADORES Y SPOTS T1
+export const JUGADORES = [
+    { id: 1, nombre: "Dani Perez", microGame: 100, macroGame: 98, gameSens: 100, spot: "Pisos Picados" },
+    { id: 2, nombre: "Copito", microGame: 93, macroGame: 95, gameSens: 95, spot: "Ciudad Comercio" },
+    { id: 3, nombre: "AdriFn", microGame: 95, macroGame: 90, gameSens: 90, spot: "Oasis Ostentoso" },
+    { id: 4, nombre: "Jose Manuel", microGame: 95, macroGame: 90, gameSens: 85, spot: "Parque Placentero" },
+    { id: 5, nombre: "Alberto", microGame: 80, macroGame: 100, gameSens: 90, spot: "Señorío de la Sal" },
+    { id: 6, nombre: "Kizzr", microGame: 98, macroGame: 85, gameSens: 80, spot: "Aldehuela Alegre" },
+    { id: 7, nombre: "Juancar", microGame: 98, macroGame: 83, gameSens: 80, spot: "Chiringuito Chatarra" },
+    { id: 8, nombre: "Gato", microGame: 90, macroGame: 88, gameSens: 85, spot: "Túneles Tortuosos" },
+    { id: 9, nombre: "Lucas", microGame: 93, macroGame: 88, gameSens: 75, spot: "Ribera Repipi" },
+    { id: 10, nombre: "Diego Vara", microGame: 90, macroGame: 80, gameSens: 90, spot: "Soto Solitario" },
+    { id: 11, nombre: "Pablo", microGame: 88, macroGame: 88, gameSens: 80, spot: "Aterrizaje Afortunado" },
+    { id: 12, nombre: "R1ek", microGame: 80, macroGame: 90, gameSens: 90, spot: "Pisos Picados" },
+    { id: 13, nombre: "Belmo", microGame: 83, macroGame: 80, gameSens: 90, spot: "Latifundio Letal" },
+    { id: 14, nombre: "Hector", microGame: 90, macroGame: 75, gameSens: 70, spot: "Alameda Aullante" },
+    { id: 15, nombre: "Patrick", microGame: 80, macroGame: 80, gameSens: 75, spot: "Lomas Lúgubres" },
+    { id: 16, nombre: "Sergio11", microGame: 78, macroGame: 83, gameSens: 70, spot: "Sociedad Sibarita" },
+    { id: 17, nombre: "Daniel 2º", microGame: 85, macroGame: 78, gameSens: 60, spot: "Carretes Comprometidos" },
+    { id: 18, nombre: "Sacha", microGame: 85, macroGame: 75, gameSens: 60, spot: "Balsa Botín" },
+    { id: 19, nombre: "Gonzalo", microGame: 80, macroGame: 73, gameSens: 70, spot: "Pueblo Tomate" },
+    { id: 20, nombre: "David Paredes", microGame: 78, macroGame: 75, gameSens: 65, spot: "Socavón Soterrado" },
+    { id: 21, nombre: "Bene", microGame: 75, macroGame: 70, gameSens: 60, spot: "Aeródromo Ártico" },
+    { id: 22, nombre: "Sebas", microGame: 70, macroGame: 70, gameSens: 55, spot: "Ciudad Comercio" },
+    { id: 23, nombre: "Aaron Nanton", microGame: 60, macroGame: 73, gameSens: 70, spot: "Oasis Ostentoso" },
+    { id: 24, nombre: "Rodrigo de Andres", microGame: 65, macroGame: 73, gameSens: 55, spot: "Parque Placentero" },
+    { id: 25, nombre: "Pablo I", microGame: 70, macroGame: 68, gameSens: 50, spot: "Señorío de la Sal" },
+    { id: 26, nombre: "Ivan Fu", microGame: 65, macroGame: 68, gameSens: 50, spot: "Aldehuela Alegre" },
+    { id: 27, nombre: "Alex Hu", microGame: 58, macroGame: 70, gameSens: 55, spot: "Chiringuito Chatarra" },
+    { id: 28, nombre: "Alex", microGame: 55, macroGame: 63, gameSens: 50, spot: "Túneles Tortuosos" },
+    { id: 29, nombre: "Iker Herrero", microGame: 63, macroGame: 58, gameSens: 40, spot: "Ribera Repipi" },
+    { id: 30, nombre: "Ruben", microGame: 58, macroGame: 53, gameSens: 40, spot: "Soto Solitario" },
+    { id: 31, nombre: "Hugo Mariscal", microGame: 58, macroGame: 50, gameSens: 35, spot: "Aterrizaje Afortunado" },
+    { id: 32, nombre: "Isra", microGame: 58, macroGame: 48, gameSens: 35, spot: "Aeródromo Ártico" },
+    { id: 33, nombre: "Yoel", microGame: 58, macroGame: 48, gameSens: 35, spot: "Latifundio Letal" },
+    { id: 34, nombre: "Diego Coca", microGame: 55, macroGame: 50, gameSens: 35, spot: "Alameda Aullante" },
+    { id: 35, nombre: "Gonza Diaz", microGame: 58, macroGame: 45, gameSens: 30, spot: "Lomas Lúgubres" },
+    { id: 36, nombre: "Marcos Ortega", microGame: 55, macroGame: 43, gameSens: 30, spot: "Sociedad Sibarita" },
+    { id: 37, nombre: "Dani Cano", microGame: 55, macroGame: 43, gameSens: 30, spot: "Carretes Comprometidos" },
+    { id: 38, nombre: "Mario L", microGame: 50, macroGame: 43, gameSens: 40, spot: "Balsa Botín" },
+    { id: 39, nombre: "Diegopic", microGame: 53, macroGame: 40, gameSens: 25, spot: "Pueblo Tomate" },
+    { id: 40, nombre: "Diego", microGame: 53, macroGame: 40, gameSens: 25, spot: "Socavón Soterrado" },
+    { id: 41, nombre: "Primo Diego", microGame: 50, macroGame: 38, gameSens: 35, spot: "Pisos Picados" },
+    { id: 42, nombre: "Martin", microGame: 50, macroGame: 38, gameSens: 25, spot: "Ciudad Comercio" },
+    { id: 43, nombre: "Hugo Martin", microGame: 50, macroGame: 38, gameSens: 25, spot: "Oasis Ostentoso" },
+    { id: 44, nombre: "Daviceitor", microGame: 50, macroGame: 38, gameSens: 25, spot: "Parque Placentero" },
+    { id: 45, nombre: "Mario M", microGame: 50, macroGame: 38, gameSens: 25, spot: "Señorío de la Sal" },
+    { id: 46, nombre: "Samuel Fernandez", microGame: 45, macroGame: 40, gameSens: 25, spot: "Aldehuela Alegre" },
+    { id: 47, nombre: "Ivan Fdz", microGame: 38, macroGame: 38, gameSens: 45, spot: "Chiringuito Chatarra" },
+    { id: 48, nombre: "Julio", microGame: 48, macroGame: 35, gameSens: 20, spot: "Túneles Tortuosos" },
+    { id: 49, nombre: "Raul Trujillo", microGame: 48, macroGame: 35, gameSens: 20, spot: "Ribera Repipi" },
+    { id: 50, nombre: "Marcos Cano", microGame: 45, macroGame: 33, gameSens: 20, spot: "Soto Solitario" },
+    { id: 51, nombre: "Pablo G", microGame: 45, macroGame: 33, gameSens: 20, spot: "Aterrizaje Afortunado" },
+    { id: 52, nombre: "Alejandro Panduro", microGame: 40, macroGame: 28, gameSens: 40, spot: "Aeródromo Ártico" },
+    { id: 53, nombre: "Nico 4º", microGame: 45, macroGame: 33, gameSens: 15, spot: "Latifundio Letal" },
+    { id: 54, nombre: "Angelobby", microGame: 45, macroGame: 33, gameSens: 15, spot: "Alameda Aullante" },
+    { id: 55, nombre: "Ikerivi", microGame: 45, macroGame: 33, gameSens: 15, spot: "Lomas Lúgubres" },
+    { id: 56, nombre: "Hugo Pueblo", microGame: 45, macroGame: 33, gameSens: 15, spot: "Sociedad Sibarita" },
+    { id: 57, nombre: "David Quesada", microGame: 45, macroGame: 33, gameSens: 15, spot: "Carretes Comprometidos" },
+    { id: 58, nombre: "Guille Pueblo", microGame: 43, macroGame: 30, gameSens: 15, spot: "Balsa Botín" },
+    { id: 59, nombre: "Samuel 2º", microGame: 43, macroGame: 30, gameSens: 15, spot: "Pueblo Tomate" },
+    { id: 60, nombre: "Mario Pueblo", microGame: 38, macroGame: 25, gameSens: 10, spot: "Socavón Soterrado" },
+    { id: 61, nombre: "Angel Salas", microGame: 38, macroGame: 25, gameSens: 10, spot: "Pisos Picados" },
+    { id: 62, nombre: "Dani (her Ivan)", microGame: 38, macroGame: 25, gameSens: 10, spot: "Ciudad Comercio" },
+    { id: 63, nombre: "Leo 4º (ATM)", microGame: 33, macroGame: 20, gameSens: 5, spot: "Oasis Ostentoso" },
+    { id: 64, nombre: "Dani Alameda", microGame: 33, macroGame: 20, gameSens: 5, spot: "Parque Placentero" },
+    { id: 65, nombre: "Izan", microGame: 33, macroGame: 20, gameSens: 5, spot: "Señorío de la Sal" },
+    { id: 66, nombre: "Martin Pro0", microGame: 33, macroGame: 20, gameSens: 5, spot: "Aldehuela Alegre" },
+    { id: 67, nombre: "Miguel Arribas", microGame: 30, macroGame: 18, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 68, nombre: "Alvaro M", microGame: 30, macroGame: 18, gameSens: 5, spot: "Túneles Tortuosos" },
+    { id: 69, nombre: "Roberto", microGame: 30, macroGame: 18, gameSens: 5, spot: "Ribera Repipi" },
+    { id: 70, nombre: "Pablo Recas", microGame: 30, macroGame: 18, gameSens: 5, spot: "Soto Solitario" },
+    { id: 71, nombre: "Angelo", microGame: 30, macroGame: 18, gameSens: 5, spot: "Aterrizaje Afortunado" },
+    { id: 72, nombre: "Marcos Castillo", microGame: 30, macroGame: 18, gameSens: 5, spot: "Aeródromo Ártico" },
+    { id: 73, nombre: "Alvaro 4ºB", microGame: 30, macroGame: 18, gameSens: 5, spot: "Parque Placentero" },
+    { id: 74, nombre: "Guille 2º", microGame: 30, macroGame: 18, gameSens: 5, spot: "Señorío de la Sal" },
+    { id: 75, nombre: "Favio Pueblo", microGame: 28, macroGame: 15, gameSens: 5, spot: "Aldehuela Alegre" },
+    { id: 76, nombre: "Diego Reyes", microGame: 28, macroGame: 15, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 77, nombre: "Guille", microGame: 25, macroGame: 18, gameSens: 5, spot: "Túneles Tortuosos" },
+    { id: 78, nombre: "Mario Deza", microGame: 25, macroGame: 13, gameSens: 5, spot: "Ribera Repipi" },
+    { id: 79, nombre: "Marcos Vara", microGame: 25, macroGame: 13, gameSens: 5, spot: "Soto Solitario" },
+    { id: 80, nombre: "Carlos Cabezudo", microGame: 25, macroGame: 13, gameSens: 5, spot: "Aterrizaje Afortunado" },
+    { id: 81, nombre: "Nico Estrada", microGame: 23, macroGame: 10, gameSens: 5, spot: "Aeródromo Ártico" },
+    { id: 82, nombre: "Hugo Muñoz", microGame: 23, macroGame: 10, gameSens: 5, spot: "Latifundio Letal" },
+    { id: 83, nombre: "Alvaro L", microGame: 20, macroGame: 8, gameSens: 5, spot: "Alameda Aullante" },
+    { id: 84, nombre: "Hugo Velasco", microGame: 20, macroGame: 8, gameSens: 5, spot: "Lomas Lúgubres" },
+    { id: 85, nombre: "Ismael", microGame: 20, macroGame: 8, gameSens: 5, spot: "Sociedad Sibarita" },
+    { id: 86, nombre: "Alvaro Trujillo", microGame: 20, macroGame: 8, gameSens: 5, spot: "Carretes Comprometidos" },
+    { id: 87, nombre: "Roro", microGame: 18, macroGame: 5, gameSens: 5, spot: "Balsa Botín" },
+    { id: 88, nombre: "Diego RG", microGame: 18, macroGame: 5, gameSens: 5, spot: "Pueblo Tomate" },
+    { id: 89, nombre: "Aaron", microGame: 18, macroGame: 5, gameSens: 5, spot: "Socavón Soterrado" },
+    { id: 90, nombre: "Alvaro Vizcaino", microGame: 18, macroGame: 5, gameSens: 5, spot: "Pisos Picados" },
+    { id: 91, nombre: "Marcos 5ºC", microGame: 18, macroGame: 5, gameSens: 5, spot: "Ciudad Comercio" },
+    { id: 92, nombre: "Victitor", microGame: 18, macroGame: 5, gameSens: 5, spot: "Oasis Ostentoso" },
+    { id: 93, nombre: "Diego Marcos", microGame: 15, macroGame: 3, gameSens: 5, spot: "Parque Placentero" },
+    { id: 94, nombre: "Mateo Pueblo", microGame: 15, macroGame: 3, gameSens: 5, spot: "Señorío de la Sal" },
+    { id: 95, nombre: "Hugo Saiz", microGame: 13, macroGame: 3, gameSens: 5, spot: "Aldehuela Alegre" },
+    { id: 96, nombre: "Ivan 3º", microGame: 13, macroGame: 3, gameSens: 5, spot: "Chiringuito Chatarra" },
+    { id: 97, nombre: "Noah", microGame: 13, macroGame: 3, gameSens: 5, spot: "Túneles Tortuosos" },
+    { id: 98, nombre: "Hector Blazquez", microGame: 10, macroGame: 3, gameSens: 5, spot: "Ribera Repipi" },
+    { id: 99, nombre: "David 3º", microGame: 8, macroGame: 3, gameSens: 5, spot: "Soto Solitario" },
+    { id: 100, nombre: "Dani Belinchon", microGame: 40, macroGame: 30, gameSens: 25, spot: "Aldehuela Alegre" },
+];
+*/
+
+/**
+ * Global Player entity.
+ * Holds persistent stats (id, name, totalStats).
+ * Does NOT hold transient match state (alive, kills in match, etc).
+ */
+
+
+
+

@@ -1,0 +1,207 @@
+// Controles configurables del modo Jugar: cada acción va a una tecla o botón del ratón y se guarda
+// en el navegador (localStorage). Los códigos son los de KeyboardEvent.code ('KeyW', 'Space'…) o
+// 'Mouse0'…'Mouse4' para los botones del ratón y 'WheelUp' / 'WheelDown' para la rueda. Una tecla solo puede tener una acción: al asignarla
+// a otra, las dos se intercambian.
+const KEY = 'stf_play_keys';
+
+export const ACTIONS = [
+    { id: 'forward', label: 'Avanzar', group: 'Movimiento', def: 'KeyW' },
+    { id: 'back', label: 'Retroceder', group: 'Movimiento', def: 'KeyS' },
+    { id: 'left', label: 'Izquierda', group: 'Movimiento', def: 'KeyA' },
+    { id: 'right', label: 'Derecha', group: 'Movimiento', def: 'KeyD' },
+    { id: 'sprint', label: 'Correr (mantener)', group: 'Movimiento', def: 'ShiftLeft' },
+    { id: 'jump', label: 'Saltar / saltar del dirigible', group: 'Movimiento', def: 'Space' },
+    { id: 'fire', label: 'Disparar / usar / colocar', group: 'Combate', def: 'Mouse0' },
+    { id: 'aim', label: 'Apuntar (en construcción: material)', group: 'Combate', def: 'Mouse2' },
+    { id: 'reload', label: 'Recargar (en construcción: girar rampa)', group: 'Combate', def: 'KeyR' },
+    { id: 'pickaxe', label: 'Piqueta', group: 'Inventario', def: 'KeyF' },
+    { id: 'rifle', label: 'Carabina', group: 'Inventario', def: 'Digit1' },
+    { id: 'shotgun', label: 'Escopeta', group: 'Inventario', def: 'Digit2' },
+    { id: 'slot3', label: 'Objeto 3', group: 'Inventario', def: 'Digit3' },
+    { id: 'slot4', label: 'Objeto 4', group: 'Inventario', def: 'Digit4' },
+    { id: 'slot5', label: 'Objeto 5', group: 'Inventario', def: 'Digit5' },
+    { id: 'interact', label: 'Abrir cofre', group: 'Inventario', def: 'KeyE' },
+    { id: 'cancel', label: 'Cancelar curación', group: 'Inventario', def: 'KeyH' },
+    { id: 'build', label: 'Modo construcción (entrar / salir)', group: 'Construcción', def: 'KeyQ' },
+    { id: 'wall', label: 'Muro', group: 'Construcción', def: 'KeyZ' },
+    { id: 'floor', label: 'Suelo', group: 'Construcción', def: 'KeyX' },
+    { id: 'ramp', label: 'Rampa', group: 'Construcción', def: 'KeyC' },
+    { id: 'cone', label: 'Tejado', group: 'Construcción', def: 'KeyV' },
+    { id: 'material', label: 'Cambiar material', group: 'Construcción', def: 'KeyG' },
+    { id: 'edit', label: 'Abrir / cerrar pieza (puerta)', group: 'Construcción', def: 'KeyT' },
+    { id: 'mute', label: 'Silenciar sonido', group: 'Otros', def: 'KeyM' },
+];
+const BY_ID = Object.fromEntries(ACTIONS.map(a => [a.id, a]));
+// Escape suelta el ratón (lo hace el navegador) y no se puede asignar
+const RESERVED = new Set(['Escape']);
+
+let binds = load();
+const listeners = new Set();
+
+function load() {
+    const b = Object.fromEntries(ACTIONS.map(a => [a.id, a.def]));
+    try {
+        const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+        for (const [id, code] of Object.entries(saved)) if (BY_ID[id] && typeof code === 'string' && !RESERVED.has(code)) b[id] = code;
+    } catch (e) { /* sin almacenamiento o dato roto: por defecto */ }
+    return b;
+}
+function save() {
+    const diff = {};
+    for (const a of ACTIONS) if (binds[a.id] !== a.def) diff[a.id] = binds[a.id];
+    try { localStorage.setItem(KEY, JSON.stringify(diff)); } catch (e) { /* sin almacenamiento */ }
+    listeners.forEach(f => f());
+}
+
+export const bindOf = (id) => binds[id];
+// Acción de un código (o null). Shift derecho cuenta como el izquierdo si correr va en Shift.
+export function actionOf(code) {
+    for (const a of ACTIONS) if (binds[a.id] === code) return a.id;
+    if (code === 'ShiftRight' && binds.sprint === 'ShiftLeft') return 'sprint';
+    return null;
+}
+export function isBound(code) { return actionOf(code) != null; }
+export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
+
+export function setBind(id, code) {
+    if (!BY_ID[id] || RESERVED.has(code)) return;
+    const other = ACTIONS.find(a => a.id !== id && binds[a.id] === code);
+    if (other) binds[other.id] = binds[id];        // intercambio
+    binds[id] = code;
+    save();
+}
+export function resetBinds() { binds = Object.fromEntries(ACTIONS.map(a => [a.id, a.def])); save(); }
+
+// Nombre corto de una tecla para la interfaz
+const NAMES = {
+    Space: 'Espacio', ShiftLeft: 'Shift', ShiftRight: 'Shift dcho', ControlLeft: 'Ctrl', ControlRight: 'Ctrl dcho',
+    AltLeft: 'Alt', AltRight: 'Alt Gr', Tab: 'Tab', CapsLock: 'Bloq Mayús', Enter: 'Intro', Backspace: 'Retroceso',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Backquote: 'º', Minus: "'", Equal: '¡',
+    BracketLeft: '`', BracketRight: '+', Semicolon: 'Ñ', Quote: '´', Backslash: 'Ç', Comma: ',', Period: '.', Slash: '-',
+    IntlBackslash: '<', Mouse0: 'Clic izq.', Mouse1: 'Clic rueda', Mouse2: 'Clic dcho', Mouse3: 'Ratón 4', Mouse4: 'Ratón 5',
+    WheelUp: 'Rueda ↑', WheelDown: 'Rueda ↓',
+};
+export function keyName(code) {
+    if (!code) return '—';
+    if (NAMES[code]) return NAMES[code];
+    if (code.startsWith('Key')) return code.slice(3);
+    if (code.startsWith('Digit')) return code.slice(5);
+    if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+    return code;
+}
+export const keyOf = (id) => keyName(binds[id]);
+
+// ---------- Ventana para cambiar los controles ----------
+let modal = null, capturing = null;
+export const isOpen = () => !!modal && modal.style.display !== 'none';
+
+function css() {
+    if (document.getElementById('ctl-css')) return;
+    const s = document.createElement('style');
+    s.id = 'ctl-css';
+    s.textContent = `
+.ctl-modal { position: fixed; inset: 0; z-index: 100000; background: rgba(2,6,23,0.78); display: flex; align-items: center; justify-content: center; font-family: inherit; color: #e2e8f0; }
+.ctl-box { background: #0f172a; border: 1px solid #334155; border-radius: 14px; width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+.ctl-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #1e293b; }
+.ctl-head h2 { margin: 0; font-size: 1.1rem; }
+.ctl-body { overflow-y: auto; padding: 6px 18px 12px; }
+.ctl-group { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #f97316; margin: 14px 0 6px; font-weight: 800; }
+.ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 0.9rem; }
+.ctl-key { min-width: 104px; padding: 6px 10px; border-radius: 7px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; font-family: inherit; cursor: pointer; }
+.ctl-key:hover { border-color: #f97316; }
+.ctl-key.wait { background: #f97316; border-color: #f97316; animation: ctl-pulse 0.9s infinite alternate; }
+@keyframes ctl-pulse { to { opacity: 0.6; } }
+.ctl-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; border-top: 1px solid #1e293b; font-size: 0.78rem; color: #94a3b8; }
+.ctl-btn { padding: 8px 14px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
+.ctl-btn.ok { background: #f97316; border-color: #f97316; }`;
+    document.head.appendChild(s);
+}
+
+function render() {
+    let html = '', group = '';
+    for (const a of ACTIONS) {
+        if (a.group !== group) { group = a.group; html += `<div class="ctl-group">${group}</div>`; }
+        const wait = capturing === a.id;
+        html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? 'Tecla, botón o rueda…' : keyOf(a.id)}</button></div>`;
+    }
+    modal.querySelector('.ctl-body').innerHTML = html;
+}
+
+// Captura de la tecla/botón (en fase de captura, para que el juego no la reciba)
+function grab(code, e) {
+    if (!capturing) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (code !== 'Escape') setBind(capturing, code);
+    capturing = null;
+    render();
+}
+const onKey = (e) => {
+    if (!isOpen()) return;
+    if (capturing) return grab(e.code, e);
+    if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeControls(); return; }
+    e.stopImmediatePropagation();     // con la ventana abierta el juego no recibe teclas
+};
+let lastGrab = 0;
+const onMouse = (e) => {
+    if (!isOpen()) return;
+    if (e.button === 3 || e.button === 4 || e.button === 1) e.preventDefault();
+    if (!capturing || e.button < 0) return;
+    if (Date.now() - lastGrab < 60) return;            // pointerdown + mousedown del mismo botón
+    lastGrab = Date.now();
+    grab('Mouse' + e.button, e);
+    // El clic izquierdo que sigue a este mousedown no debe volver a abrir la captura (los demás
+    // botones no generan 'click')
+    if (e.button === 0) { modal._skipClick = true; setTimeout(() => { modal._skipClick = false; }, 400); }
+};
+
+export function openControls() {
+    css();
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.className = 'ctl-modal';
+        modal.innerHTML = `<div class="ctl-box">
+            <div class="ctl-head"><h2>⌨️ Controles</h2><button class="ctl-btn" data-act="close">✕</button></div>
+            <div class="ctl-body"></div>
+            <div class="ctl-foot"><span>Pulsa una casilla y luego la tecla, el botón del ratón o la rueda. Esc cancela.<br>Se guarda en este navegador.</span>
+            <span style="display:flex;gap:8px"><button class="ctl-btn" data-act="reset">Restablecer</button><button class="ctl-btn ok" data-act="close">Listo</button></span></div>
+        </div>`;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (modal._skipClick) { modal._skipClick = false; return; }
+            const k = e.target.closest('.ctl-key');
+            if (k) {
+                e.stopPropagation();
+                capturing = k.dataset.id;
+                render();
+                return;
+            }
+            const act = e.target.closest('[data-act]')?.dataset.act;
+            if (act === 'close' && !capturing) closeControls();
+            if (act === 'reset' && !capturing) { resetBinds(); render(); }
+            if (e.target === modal && !capturing) closeControls();
+        });
+        modal.addEventListener('contextmenu', (e) => e.preventDefault());
+        window.addEventListener('keydown', onKey, true);
+        window.addEventListener('pointerdown', onMouse, true);
+        window.addEventListener('mousedown', onMouse, true);
+        // Botones laterales (atrás / adelante) y clic de rueda: sin su acción del navegador
+        for (const t of ['mouseup', 'pointerup', 'auxclick']) window.addEventListener(t, (e) => {
+            if (isOpen() && (e.button === 1 || e.button === 3 || e.button === 4)) { e.preventDefault(); e.stopImmediatePropagation(); }
+        }, true);
+        window.addEventListener('wheel', (e) => {
+            if (!isOpen() || !capturing || !e.deltaY) return;
+            e.preventDefault();
+            grab(e.deltaY < 0 ? 'WheelUp' : 'WheelDown', e);
+        }, { capture: true, passive: false });
+    }
+    capturing = null; modal._skipClick = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    modal.style.display = 'flex';
+    render();
+}
+
+export function closeControls() {
+    if (!modal) return;
+    capturing = null;
+    modal.style.display = 'none';
+}

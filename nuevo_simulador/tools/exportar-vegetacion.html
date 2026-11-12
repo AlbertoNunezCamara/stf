@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<!-- Genera data/vegetacion.json con la vegetación actual del mapa (la del JSON si ya existe, si no la
+     procedural). Ábrelo desde el servidor local (http://localhost:8080/tools/exportar-vegetacion.html),
+     descarga el archivo y guárdalo en nuevo_simulador/data/vegetacion.json. Para partir de la procedural,
+     borra antes el JSON existente. -->
+<head>
+    <meta charset="UTF-8">
+    <title>Exportar vegetación</title>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <base href="../">
+    <style>body { font: 15px system-ui, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; } a { color: #a3e635; }</style>
+</head>
+<body>
+    <p id="status">Generando el mundo…</p>
+    <script type="module">
+        import { analyzeMap } from './js/constants_utils.js';
+        import { exportVegetationJSON } from './js/Terrain3D.js';
+        analyzeMap();
+        const json = await exportVegetationJSON();
+        const n = JSON.parse(json).instances.length;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        a.download = 'vegetacion.json';
+        a.textContent = `Descargar vegetacion.json (${n} ejemplares, ${(json.length / 1024).toFixed(0)} KB)`;
+        document.getElementById('status').replaceChildren(a);
+        // Copia legible por herramientas (p. ej. chrome --headless --dump-dom)
+        const out = document.createElement('script');
+        out.type = 'application/json';
+        out.id = 'vegetacion';
+        out.textContent = json;
+        document.body.appendChild(out);
+    </script>
+</body>
+</html>

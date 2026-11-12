@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STF · Jugar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/play.css">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <style>
+        html, body { margin: 0; height: 100%; background: #0b1020; color: #fff; font-family: Inter, sans-serif; overflow: hidden; }
+        #game { position: absolute; inset: 0; }
+        .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(5, 8, 20, 0.72); z-index: 10; }
+        .panel { background: rgba(15, 23, 42, 0.95); border: 1px solid #f97316; border-radius: 14px; padding: 28px 32px; width: min(560px, 92vw); max-height: 92vh; overflow-y: auto; box-sizing: border-box; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+        .panel h1 { font-family: Outfit, sans-serif; font-weight: 800; margin: 0 0 4px; font-size: 2rem; letter-spacing: 0.02em; }
+        .panel h1 span { color: #f97316; }
+        .panel p.sub { margin: 0 0 18px; color: #94a3b8; }
+        .panel input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 1rem; margin-bottom: 14px; }
+        .spot-pick { display: block; font-size: 0.85rem; color: #94a3b8; margin: -4px 0 14px; }
+        .spot-pick select { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 1rem; }
+        .panel button { padding: 11px 20px; border-radius: 8px; border: 0; background: #f97316; color: #111; font-weight: 900; font-size: 1rem; cursor: pointer; }
+        .panel button:disabled { opacity: 0.4; cursor: wait; }
+        .panel button.ghost { background: transparent; color: #fff; border: 1px solid #475569; }
+        .keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 0.88rem; color: #cbd5e1; margin: 16px 0; }
+        .ctl-open { display: block; margin: -6px 0 16px; padding: 7px 12px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
+        .ctl-open:hover { border-color: #f97316; }
+        .keys b { color: #fff; background: #1e293b; border-radius: 4px; padding: 1px 6px; font-family: monospace; justify-self: start; }
+        #status { color: #fbbf24; font-size: 0.9rem; margin-left: 10px; }
+        .back { position: absolute; top: 14px; left: 14px; color: #94a3b8; text-decoration: none; font-size: 0.85rem; z-index: 11; }
+        #end .panel { text-align: center; }
+        #end-place { font-family: Outfit, sans-serif; font-size: 4rem; font-weight: 800; color: #f97316; line-height: 1; }
+
+    </style>
+</head>
+
+<body>
+    <div id="game"></div>
+    <a class="back" href="index.html">← Volver al simulador</a>
+
+    <div id="menu" class="overlay">
+        <div class="panel">
+            <h1>Modo <span>Jugar</span></h1>
+            <p class="sub">Tú contra 15 jugadores del simulador en el mismo mapa. Último en pie gana.</p>
+            <input id="name" maxlength="18" placeholder="Tu nombre">
+            <label class="spot-pick">Spot de caída
+                <select id="spot" title="Con un spot elegido saltas y caes solo, como los bots"></select>
+            </label>
+            <div class="keys" id="keys"></div>
+            <button id="controls" type="button" class="ctl-open">⌨️ Cambiar controles</button>
+            <button id="play" disabled>▶ Empezar partida</button><span id="status"></span>
+        </div>
+    </div>
+
+    <div id="end" class="overlay" style="display:none">
+        <div class="panel">
+            <div id="end-place"></div>
+            <h2 id="end-title"></h2>
+            <p id="end-stats" style="color:#cbd5e1"></p>
+            <div style="display:flex;gap:10px;justify-content:center;margin-top:16px">
+                <button id="again">↻ Otra partida</button>
+                <button id="spectate" class="ghost">👁️ Espectar</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="js/play/main.js"></script>
+</body>
+
+</html>
