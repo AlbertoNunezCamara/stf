@@ -160,3 +160,14 @@
 .ph-inv-ammo small { color: #94a3b8; }
 .ph-ammo small { font-size: 0.7rem; color: #cbd5e1; }
 .ph-ammo small.low { color: #f87171; }
+
+/* Mapa grande (M) y marcador */
+.ph-bigmap { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: rgba(5,8,20,0.55); pointer-events: auto; z-index: 20; }
+.bm-box { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ph-bigmap canvas { width: min(84vh, 92vw); height: min(84vh, 92vw); border-radius: 10px; border: 2px solid rgba(255,255,255,0.6); box-shadow: 0 20px 60px rgba(0,0,0,0.6); cursor: crosshair; }
+.bm-hint { font-size: 0.85rem; font-weight: 700; background: rgba(0,0,0,0.55); padding: 4px 12px; border-radius: 6px; }
+.bm-hint b { color: #fbbf24; }
+.ph-pin { position: absolute; left: 0; top: 0; }
+.ph-pin div { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; margin: -32px 0 0 -30px; width: 60px; }
+.ph-pin i { width: 18px; height: 18px; background: #facc15; border: 2px solid #000; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 0 6px rgba(250,204,21,0.8); }
+.ph-pin span { margin-top: 4px; font-size: 0.75rem; font-weight: 900; background: rgba(0,0,0,0.55); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
