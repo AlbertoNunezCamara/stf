@@ -2,6 +2,7 @@ import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
 import { chosenSpot } from './play/spot.js';
+import { consolidateCareerSpots, spotSharedWith } from './spotMoves.js';
 
 // --- CONSTANTS ---
 
@@ -711,6 +712,17 @@ class Career {
             presetId: event.presetId,
             results
         });
+
+        // Spots: en cada spot compartido, el más flojo puede irse a otro menos disputado
+        // (los buenos van quedándose su spot en solitario, sobre todo en eventos importantes).
+        const participants = results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean);
+        const moves = consolidateCareerSpots(this, participants, results, multiplier);
+        moves.forEach(m => {
+            m.player.spotHistory = m.player.spotHistory || [];
+            m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name });
+        });
+        const lastEntry = this.eventHistory[this.eventHistory.length - 1];
+        lastEntry.spotMoves = moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to }));
     }
 
     // --- Day advance animation ---
@@ -2746,6 +2758,19 @@ function _openPlayerDetailModal(career, playerId) {
         `).join('');
     };
 
+    // Spot: con quién lo comparte (los más fuertes primero) y sus últimos cambios
+    const sharers = spotSharedWith(player, career.players).sort((a, b) => (b.ovr || 0) - (a.ovr || 0));
+    const moves = (player.spotHistory || []).slice(-3).reverse();
+    const spotHtml = `
+            <div class="player-detail-spot">
+                <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(player.spot || '—')}</b>
+                    ${sharers.length
+                        ? `<span class="player-detail-spot-shared">compartido con ${sharers.slice(0, 4).map(o => escapeHtmlCareer(o.nombre)).join(', ')}${sharers.length > 4 ? ` y ${sharers.length - 4} más` : ''}</span>`
+                        : '<span class="player-detail-spot-free">en solitario</span>'}
+                </div>
+                ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
+            </div>`;
+
     const render = () => {
         body.innerHTML = `
             <div class="player-detail-stats">
@@ -2786,6 +2811,7 @@ function _openPlayerDetailModal(career, playerId) {
                     <div class="player-detail-stat-label">3&ordm;</div>
                 </div>
             </div>
+            ${spotHtml}
 
             <div class="player-detail-controls">
                 <div class="player-detail-filters">

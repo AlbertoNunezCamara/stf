@@ -3551,3 +3551,17 @@ body[data-theme="light"] .torneo-item-name {
     vertical-align: middle;
 }
 .pr-row-human td { background: rgba(139, 92, 246, 0.12); }
+
+/* Ficha de Carrera: spot del jugador */
+.player-detail-spot {
+    margin: 0.75rem 0;
+    padding: 0.6rem 0.8rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.85rem;
+}
+.player-detail-spot i { color: #a78bfa; margin-right: 0.25rem; }
+.player-detail-spot-shared, .player-detail-spot-free { margin-left: 0.5rem; font-size: 0.78rem; color: var(--text-secondary); }
+.player-detail-spot-free { color: #6ee7b7; font-weight: 700; }
+.player-detail-spot-moves { margin-top: 0.3rem; font-size: 0.75rem; color: var(--text-secondary); }
