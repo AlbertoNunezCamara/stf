@@ -309,6 +309,7 @@ export class Simulation {
                 this.finishedPlayers.push(player);
                 this.logGlobal(`🏆 ${player.nombre} alcanzó 1000 pts - ¡fuera del torneo!`);
             }
+            if (player.id === HUMAN_ID) this.humanState = 'done';
             return;
         }
         if (player.id === HUMAN_ID) {

@@ -158,7 +158,7 @@ function statusText(s) {
             return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
         }
         case 'playing': return `🎮 En partida · ${games}`;
-        case 'done': return `🏁 Has jugado todas tus partidas`;
+        case 'done': return s.rebootMode && h.totalPoints >= 1000 ? `🏆 Has llegado a 1000 pts · ¡fuera del torneo!` : `🏁 Has jugado todas tus partidas`;
         default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `⏳ Esperando partida · ${games}`;
     }
 }
