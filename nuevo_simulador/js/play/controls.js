@@ -69,7 +69,8 @@ export function actionOf(code) {
 // Todas las acciones de un código (editar y reiniciar la edición pueden compartir tecla)
 export const actionsOf = (code) => code ? ACTIONS.filter(a => binds[a.id] === code).map(a => a.id) : [];
 
-// Edición: confirmar al soltar la tecla de editar (true) o pulsándola otra vez (false)
+// Edición: confirmar al soltar el clic con el que se marcan las casillas (true) o pulsando otra
+// vez la tecla de editar (false)
 const EDIT_RELEASE_KEY = 'stf_play_edit_release';
 let editRelease = (() => { try { return localStorage.getItem(EDIT_RELEASE_KEY) === '1'; } catch (e) { return false; } })();
 export const editOnRelease = () => editRelease;
@@ -145,7 +146,7 @@ function render() {
         const wait = capturing === a.id;
         html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? (a.optional ? 'Tecla… (Supr = ninguna)' : 'Tecla, botón o rueda…') : keyOf(a.id)}</button></div>`;
         if (a.id === 'editReset') {
-            html += `<div class="ctl-row"><span>Confirmar la edición</span><button class="ctl-key" data-act="editrelease">${editRelease ? 'Al soltar la tecla' : 'Pulsando otra vez'}</button></div>`;
+            html += `<div class="ctl-row"><span>Confirmar la edición</span><button class="ctl-key" data-act="editrelease">${editRelease ? 'Al soltar el clic' : 'Pulsando otra vez'}</button></div>`;
         }
     }
     modal.querySelector('.ctl-body').innerHTML = html;

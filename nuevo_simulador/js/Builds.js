@@ -592,6 +592,17 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     return head ? head.piece : null;
 }
 
+// ¿Hay una pared (construida o de un edificio del mapa) entre (x, y) y (tx, ty) a la altura de la
+// cintura (pies en z)? Para no construir a través de ella: la pieza va de este lado.
+export function wallBetween(match, x, y, z, tx, ty) {
+    const now = Date.now(), onlyWalls = (q) => q.kind !== 'wall';
+    for (const h of [z + 1.0, z + 1.6]) {
+        if (match && segmentHit(match, x, y, h, tx, ty, h, now, onlyWalls)) return true;
+        if (World.mapMatch && segmentHit(World.mapMatch, x, y, h, tx, ty, h, now, onlyWalls)) return true;
+    }
+    return false;
+}
+
 // Editar: abre un hueco (puerta) en una pieza propia durante un momento
 export function edit(q, now, ms = 1100, delay = 0) {
     if (q.openUntil && now < q.openUntil) return; // ya está editada

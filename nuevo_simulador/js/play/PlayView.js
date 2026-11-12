@@ -277,7 +277,7 @@ export class PlayView extends Viewer3D {
             if (act === 'cancel') Human.cancelUse(p);
             if (act === 'fire') {
                 this.firing = true;
-                if (p.editing) { /* marca casillas: Human.editAim, cada frame */ }
+                if (p.editing) { if (m) Human.editAim(m, p, this.ray(), true); }   // marca casillas (y cada frame, arrastrando)
                 else if (this.buildKind && m) Human.build(m, p, this.buildKind, this.look.yaw, this.look.pitch);
                 else if (m) Human.primary(m, p, this.ray());
             }
@@ -289,18 +289,21 @@ export class PlayView extends Viewer3D {
         this.release = (code) => {
             this.keys.delete(code);
             const act = Controls.actionOf(code);
-            if (act === 'fire') this.firing = false;
-            if (act === 'aim') this.aiming = false;
-            // Editar al soltar: soltar la tecla con la que se entró confirma la edición
-            if (this.editHeld === code) {
-                this.editHeld = null;
+            if (act === 'fire') {
+                // Editar al soltar: soltar el clic con el que se marcan las casillas confirma
                 const p = this.human();
-                if (p && p.editing && this.match) Human.editFront(this.match, p, this.ray());
+                if (this.firing && p && p.editing && this.match && Controls.editOnRelease()) {
+                    Human.editAim(this.match, p, this.ray(), true);
+                    Human.editFront(this.match, p, this.ray());
+                }
+                this.firing = false;
             }
+            if (act === 'aim') this.aiming = false;
         };
         // Teclas de edición (editar, segunda tecla de editar, reiniciar; pueden compartir tecla).
         // Editando, reiniciar tiene prioridad: deja la pieza entera sin confirmar. Si no, la tecla
-        // de editar entra en edición o la confirma (con "editar al soltar", la confirma al soltarla).
+        // de editar entra en edición o la confirma (también se confirma al soltar el clic si está
+        // elegido "editar al soltar").
         this.editPress = (code) => {
             const p = this.human(), m = this.match, now = Date.now();
             if (!p || !m) return;
@@ -309,10 +312,8 @@ export class PlayView extends Viewer3D {
                 this._wheelEditAt = now;
             }
             const acts = Controls.actionsOf(code);
-            if (p.editing && acts.includes('editReset')) { this.editHeld = null; Human.editReset(m, p); return; }
-            if (!acts.includes('edit') && !acts.includes('edit2')) return;
-            if (p.editing) { if (this.editHeld !== code) { this.editHeld = null; Human.editFront(m, p, this.ray()); } return; }
-            if (Human.editFront(m, p, this.ray()) && Controls.editOnRelease() && !code.startsWith('Wheel')) this.editHeld = code;
+            if (p.editing && acts.includes('editReset')) { Human.editReset(m, p); return; }
+            if (acts.includes('edit') || acts.includes('edit2')) Human.editFront(m, p, this.ray());
         };
         this.onKeyDown = (e) => {
             if (!this.running || Controls.isOpen()) return;
@@ -323,7 +324,7 @@ export class PlayView extends Viewer3D {
             this.press(e.code, e.repeat);
         };
         this.onKeyUp = (e) => this.release(e.code);
-        this.onBlur = () => { this.keys.clear(); this.firing = false; this.editHeld = null; };
+        this.onBlur = () => { this.keys.clear(); this.firing = false; };
         window.addEventListener('keydown', this.onKeyDown);
         window.addEventListener('keyup', this.onKeyUp);
         window.addEventListener('blur', this.onBlur);

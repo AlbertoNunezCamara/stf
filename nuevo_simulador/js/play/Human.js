@@ -581,6 +581,8 @@ export function nearestChest(match, p, maxD = 1.3) {
 //  · Rampa: delante, subiendo hacia donde mira (R la gira). Si ya está sobre una rampa que sube
 //    en esa dirección, la siguiente va un piso más arriba: así se encadenan al correr.
 //  · Tejado: delante; mirando arriba, encima de la cabeza.
+// Nunca a través de una pared: si hay una entre el jugador y la casilla de delante, lo que iba
+// en esa casilla se pone en la suya (delante de la pared).
 export function buildTargets(match, p, kind, yaw, pitch) {
     const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
     const dir = Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 1 : 3) : (fy > 0 ? 2 : 0);
@@ -593,24 +595,27 @@ export function buildTargets(match, p, kind, yaw, pitch) {
     const feet = Builds.feetLvl(z, base);
     const out = [];
     const add = (tx, ty, lvl, d) => out.push({ kind, gx: tx, gy: ty, lvl, dir: d, base });
+    // Casilla de delante (o la propia si hay una pared en medio)
+    const blocked = Builds.wallBetween(match, p.x, p.y, z, (gx + ddx + 0.5) * Builds.TILE, (gy + ddy + 0.5) * Builds.TILE);
+    const nx = blocked ? gx : gx + ddx, ny = blocked ? gy : gy + ddy;
     if (kind === 'wall') {
         const L = Builds.bodyLvl(z, base) + (up ? 1 : 0);
         add(gx, gy, L, dir);
-        if (down) add(gx + ddx, gy + ddy, L - 1, dir);
+        if (down && !blocked) add(nx, ny, L - 1, dir);
     } else if (kind === 'floor') {
         if (up) add(gx, gy, feet + 1, 0);
         else if (down) { add(gx, gy, feet, 0); add(gx, gy, feet + 1, 0); }
-        else { add(gx + ddx, gy + ddy, feet, 0); add(gx + ddx, gy + ddy, feet + 1, 0); }
+        else { add(nx, ny, feet, 0); add(nx, ny, feet + 1, 0); }
     } else if (kind === 'ramp') {
         const rd = (dir + (p.rampRot || 0)) % 4;
         const under = rampUnder(match, p, gx, gy, z);
-        if (under && under.dir === dir && !p.rampRot) out.push({ kind, gx: gx + ddx, gy: gy + ddy, lvl: under.lvl + 1, dir: rd, base: under.base });
-        add(gx + ddx, gy + ddy, feet, rd);
-        add(gx + ddx, gy + ddy, feet + 1, rd);
-        if (down) add(gx, gy, feet, rd);
+        if (under && under.dir === dir && !p.rampRot && !blocked) out.push({ kind, gx: nx, gy: ny, lvl: under.lvl + 1, dir: rd, base: under.base });
+        add(nx, ny, feet, rd);
+        add(nx, ny, feet + 1, rd);
+        if (down && !blocked) add(gx, gy, feet, rd);
     } else if (kind === 'cone') {
         if (up) add(gx, gy, feet + 1, 0);
-        else { add(gx + ddx, gy + ddy, feet, 0); add(gx + ddx, gy + ddy, feet + 1, 0); }
+        else { add(nx, ny, feet, 0); add(nx, ny, feet + 1, 0); }
     }
     return out;
 }
@@ -661,7 +666,19 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
         if (q) break;
     }
     if (q) { p._buildAt = now; p.buildAction = 'Construyendo'; p.buildActionAt = now; if (p.isHealing) cancelHeal(p); }
+    if (q && q.kind === 'floor') liftOnto(p, q);
     return !!q;
+}
+
+// Un suelo recién puesto que corta al jugador por debajo de los ojos (medio cuerpo metido) lo
+// sube encima, aunque esté saltando.
+const EYE_H = 1.7;
+function liftOnto(p, q) {
+    if (Builds.tileOf(p.x) !== q.gx || Builds.tileOf(p.y) !== q.gy) return;
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const top = Builds.bottomOf(q) + 0.2;
+    if (top <= z || top >= z + EYE_H) return;
+    p.z = top; p.vz = 0; p.airborne = false; p._fallFrom = null;
 }
 
 // ---------- Edición (T) ----------
