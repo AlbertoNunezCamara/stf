@@ -4,6 +4,7 @@ import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Human from './play/Human.js';
 import * as Brain from './ai/Brain.js';
+import * as Edits from './ai/Edits.js';
 import { styleOf } from './Stats.js';
 
 export class MatchPlayer {
@@ -419,6 +420,7 @@ export class MatchPlayer {
             Brain.perceive(match, this, now);
             Brain.think(match, this, now);
             goal = Brain.act(match, this, now);
+            Edits.tick(match, this, now);
             const g = this.brain.goal;
             if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
         }
@@ -611,10 +613,8 @@ export class MatchPlayer {
         const wall = Builds.moveBlocked(match, this, this.x, this.y, nx, ny);
         if (!wall) return false;
         if (Builds.isMine(wall, this)) {
-            Builds.edit(wall, nowMs, 1100, Builds.editDelay(this));
-            this.buildAction = 'Editando';
-            this.buildActionAt = nowMs;
-            return true; // al tick siguiente la puerta ya está abierta
+            // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe
+            if (Edits.door(match, this, wall, nx, ny, nowMs)) return true;
         }
         if (!this._threat) {
             // Rodearla: deslizarse a lo largo de la pared

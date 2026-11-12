@@ -129,7 +129,7 @@ export function perceive(match, p, now) {
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
         const s = match.sightBetween(p, e, now);
         if (!s.visible) continue;
-        if (s.piece && !Builds.isOpen(s.piece, now)) {
+        if (s.piece) {
             // Tras sus construcciones: se le "ve" construir/editar, pero no se le puede leer
             if (m0) remember(b, e, e.x, e.y, now, 'construcciones', 0.6, false);
             continue;

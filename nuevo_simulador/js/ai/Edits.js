@@ -1,0 +1,251 @@
+// ===================== EDICIÓN DE LOS BOTS =====================
+// Los bots editan como el humano: con Builds.applyEdit (casillas quitadas de verdad, que dejan
+// pasar balas y cuerpo) y Builds.resetEdit para volver a cerrar. Nada de huecos temporales.
+//
+//  · Asomarse a disparar: su pieza (pared, suelo, rampa) corta la línea con el rival → abre la
+//    casilla por la que pasa la línea (ventana, puerta, media pared, casilla de suelo, media
+//    rampa) y, al acabar, la cierra.
+//  · Puerta: su pared le corta el paso → puerta en la columna por la que cruza.
+//  · Bajar: está sobre su suelo, alto, y tiene que irse → quita la casilla de debajo y cae.
+//
+// Cómo lo hace depende de su skill (sub-stat build, algo de reflejos y el tilt):
+//  · Tiempo de seleccionar + confirmar: un pro ~0,1-0,15 s, un manco ~0,5-0,8 s (a veces confirma tarde).
+//  · Errores: se equivoca de casilla / forma y tiene que volver a editar.
+//  · Cerrar: los pros resetean nada más dejar de usarlo (y al recargar o si les dan); los malos
+//    tardan segundos o se dejan el hueco abierto.
+//  · Con poca vida y el rival apuntándole no se asoma (salvo los agresivos).
+//
+// Estado por jugador: p._edits = [{ q, mode, sel, strokes, readyAt, open, lastUse, closeDelay, closeAt, editAt }]
+
+import * as Builds from '../Builds.js';
+import { World } from '../World.js';
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const rnd = Math.random;
+const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+const MODE_TEXT = { peek: 'Editando para asomarse', door: 'Editando una puerta', drop: 'Editando el suelo para bajar' };
+
+// Habilidad de edición 0..1
+export function editSkill(p) {
+    const tilt = (p.brain && p.brain.tilt) || 0;
+    return clamp(Builds.stat(p, 'build') * 0.8 + Builds.stat(p, 'reflexes') * 0.2 - tilt * 0.15);
+}
+// Seleccionar las casillas y confirmar (ms)
+export function editTime(p, cells = 1) {
+    const s = editSkill(p);
+    const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
+    return 95 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 + late;
+}
+const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
+const bits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+
+// ---------- estado de la pieza (para probar ediciones sin que se note) ----------
+const snap = (q) => ({ edit: q.edit, rp: q.rp, dir: q.dir, editAt: q.editAt });
+function restore(q, s) {
+    if (s.edit != null) q.edit = s.edit; else delete q.edit;
+    if (s.rp) q.rp = s.rp; else delete q.rp;
+    q.dir = s.dir; q.editAt = s.editAt;
+}
+
+// ---------- ediciones candidatas (en orden de preferencia) ----------
+const WINDOW = [8, 16, 32], DOOR = [9, 18, 36];
+function wallCands(p, cell, purpose) {
+    const r = Math.floor(cell / 3), c = cell % 3;
+    const agr = Builds.stat(p, 'aggression'), s = editSkill(p);
+    const out = [];
+    if (purpose === 'door') {
+        out.push(DOOR[c], ...DOOR.filter((_, i) => i !== c));
+        if (c !== 1) out.push(c === 0 ? 457 : 484); else out.push(466); // media pared con puerta
+        return out;
+    }
+    if (r === 2) out.push(448, 504);                                  // por arriba: media pared
+    else if (r === 1) {
+        // Los buenos: ventana (asoman poco); los agresivos sin tanta técnica: pared baja
+        if (s > 0.45 || agr < 0.6) out.push(WINDOW[c], DOOR[c], 504); else out.push(504, WINDOW[c], DOOR[c]);
+    } else out.push(DOOR[c], c === 1 ? 466 : c === 0 ? 457 : 484);    // por abajo: puerta
+    out.push(...WINDOW, ...DOOR, 448, 504);
+    return [...new Set(out)];
+}
+function floorCands(cell) {
+    const out = [1 << cell];
+    const nb = [cell ^ 1, cell ^ 2];               // vecinas en la fila y en la columna
+    for (const n of nb) out.push((1 << cell) | (1 << n));
+    return out;
+}
+// Media rampa con las 2 casillas que no tocan la línea, subiendo hacia donde ya subía
+function rampCands(q, cell) {
+    const pairs = [[0, 1], [2, 3], [0, 2], [1, 3]].filter(pr => !pr.includes(cell));
+    const out = [];
+    for (const [a, b] of pairs) {
+        const horiz = b - a === 1;
+        const fwd = horiz ? q.dir === 1 : q.dir === 2;
+        const back = horiz ? q.dir === 3 : q.dir === 0;
+        out.push({ strokes: [back ? [b, a] : [a, b]], pref: fwd || back ? 0 : 1 });
+    }
+    return out.sort((x, y) => x.pref - y.pref);
+}
+function candidates(p, q, cell, purpose) {
+    if (cell < 0) return [];
+    if (q.kind === 'wall') return wallCands(p, cell, purpose).map(sel => ({ sel }));
+    if (q.kind === 'floor') return floorCands(cell).map(sel => ({ sel }));
+    if (q.kind === 'ramp') return rampCands(q, cell);
+    return []; // cono: editarlo no abre hueco
+}
+
+// Primera candidata con la que queda libre (test(q) → true si ya no corta); mistake: a veces la
+// que no es (y le tocará volver a editar). Deja la pieza como estaba.
+function plan(match, p, q, cell, purpose, test) {
+    const cands = candidates(p, q, cell, purpose);
+    if (!cands.length) return null;
+    const s0 = snap(q);
+    let good = null, bad = null;
+    for (const c of cands) {
+        if (Builds.applyEdit(match, q, c.sel, c.strokes)) { restore(q, s0); continue; }
+        const ok = test(q);
+        restore(q, s0);
+        if (ok && !good) good = c;
+        if (!ok && !bad) bad = c;
+        if (good && bad) break;
+    }
+    if (!good) return null;
+    return bad && rnd() < mistakeP(p) ? { ...bad, wrong: true } : good;
+}
+
+function entryOf(p, q) { return (p._edits || []).find(e => e.q === q); }
+function schedule(match, p, q, mode, c, now, retry = false) {
+    const list = p._edits || (p._edits = []);
+    let e = entryOf(p, q);
+    if (!e) { e = { q }; list.push(e); }
+    const cells = c.strokes ? c.strokes.flat().length : bits(c.sel || 0);
+    Object.assign(e, {
+        mode, sel: c.sel, strokes: c.strokes, open: false, closeAt: 0,
+        readyAt: now + editTime(p, cells) * (retry ? 0.8 : 1), lastUse: now
+    });
+    p.buildAction = MODE_TEXT[mode] || 'Editando';
+    p.buildActionAt = now;
+    return e;
+}
+function apply(match, p, e, now) {
+    if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
+    e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
+    // Cerrar: los pros al momento; los malos tardan, y a veces se lo dejan abierto
+    const s = editSkill(p);
+    e.closeDelay = rnd() < (1 - s) * 0.3 ? Infinity : 120 + Math.pow(1 - s, 1.5) * 3200 + rnd() * 250;
+    p.buildAction = 'Edita'; p.buildActionAt = now;
+    return true;
+}
+const drop = (p, e) => { if (p._edits) p._edits = p._edits.filter(x => x !== e); };
+const alive = (match, q) => q.hp > 0 && match.builds && match.builds.includes(q);
+
+// ¿Corta q la línea de visión de p a e? (mismos puntos que Match.sightBetween)
+function blocksSight(match, p, e, now) {
+    const pz = zOf(p), ez = zOf(e);
+    return (q) => !!Builds.segmentHit(match, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3, now, (o) => o !== q);
+}
+
+// ---------- asomarse a disparar ----------
+// Match: la línea de tiro de p a e la corta q (propia). Edita para asomarse. true = no dispara este tick.
+export function peek(match, p, q, e, now) {
+    if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
+    let en = entryOf(p, q);
+    if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
+    if (now < (p._edWait || 0)) return true;
+    const s = editSkill(p), agr = Builds.stat(p, 'aggression');
+    // Riesgo: poca vida y el rival encañonándole → no se asoma (los agresivos sí)
+    const hpT = p.hp + (p.shield || 0);
+    const aimed = e.shootTarget === p && now - (e.lastShotTime || 0) < 1200;
+    if (aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) { p._edWait = now + 500 + rnd() * 400; return true; }
+    const blocks = blocksSight(match, p, e, now);
+    const pz = zOf(p), ez = zOf(e);
+    const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
+    const c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq));
+    if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
+    schedule(match, p, q, 'peek', c, now, !!en);
+    if (s > 0.8 && rnd() < 0.3) { en = entryOf(p, q); if (now >= en.readyAt) apply(match, p, en, now); }
+    return true;
+}
+
+// ---------- puerta para pasar ----------
+// MatchPlayer: su pared le corta el paso hacia (nx, ny). true = este tick no avanza (editando);
+// false = no hay edición que valga (que la rodee o la rompa).
+export function door(match, p, q, nx, ny, now) {
+    if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
+    const en = entryOf(p, q);
+    if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
+    if (en && en.open && en.failAt && now < en.failAt) return false;
+    const z = zOf(p);
+    const len = Math.hypot(nx - p.x, ny - p.y) || 1e-6;
+    const ex = nx + (nx - p.x) / len * 0.08, ey = ny + (ny - p.y) / len * 0.08;
+    const cell = Builds.editCellOnRay(q, p.x, p.y, z + 1.0, ex, ey, z + 1.0);
+    const test = (qq) => ![0.5, 1.0, 1.7].some(h => Builds.segmentHit(match, p.x, p.y, z + h, ex, ey, z + h, now, (o) => o !== qq));
+    const c = plan(match, p, q, cell, 'door', test);
+    if (!c) { if (en) en.failAt = now + 2000; return false; }
+    schedule(match, p, q, 'door', c, now, !!en);
+    return true;
+}
+
+// ---------- bajar editando el suelo ----------
+const LEAVING = new Set(['STORM', 'ROTATE', 'DISENGAGE', 'CHASE', 'LOOT', 'FARM', 'REGROUP', 'REVIVE', 'REBOOT']);
+function maybeDrop(match, p, now) {
+    if (now < (p._dropCheck || 0)) return;
+    p._dropCheck = now + 600 + rnd() * 400;
+    const g = p.brain && p.brain.goal;
+    if (!g || !LEAVING.has(g.type) || typeof g.x !== 'number' || p.isBoxed || p.isHealing) return;
+    if (Math.hypot(g.x - p.x, g.y - p.y) < 1.5) return;
+    const s = editSkill(p);
+    if (s < 0.35 || rnd() > 0.35 + s * 0.6) return;    // los malos ni se lo plantean (bajan andando)
+    const z = zOf(p);
+    if (World.heightAt(g.x, g.y) > z - 2) return;       // a donde va no está más bajo
+    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
+    const q = (match.builds || []).find(o => o.kind === 'floor' && o.gx === gx && o.gy === gy && Builds.isMine(o, p) && Math.abs(Builds.bottomOf(o) + 0.2 - z) < 0.35);
+    if (!q || entryOf(p, q)) return;
+    const below = Math.max(World.heightAt(p.x, p.y), Builds.surfaceAt(match, p.x, p.y, z - 1.6));
+    const fall = z - below;
+    if (fall < 2 || fall > 9 + s * 3) return;           // sin daño de caída (los pros se arriesgan algo más)
+    const cell = Builds.cellAt(q, p.x, p.y, z);
+    const test = (qq) => Builds.surfaceAt(match, p.x, p.y, z) < z - 1;
+    const c = plan(match, p, q, cell, 'drop', test);
+    if (c) schedule(match, p, q, 'drop', c, now);
+}
+
+// ---------- cada tick: confirmar, usar y cerrar ----------
+export function tick(match, p, now) {
+    if (!match || !match.builds) return;
+    if (p.alive && !p.isKnocked && !p.isShockwaving) maybeDrop(match, p, now);
+    const list = p._edits;
+    if (!list || !list.length) return;
+    const s = editSkill(p);
+    const ammo = p._ammo || {};
+    const reloading = (ammo.RIFLE_r && now < ammo.RIFLE_r) || (ammo.SHOTGUN_r && now < ammo.SHOTGUN_r);
+    for (const e of list.slice()) {
+        const q = e.q;
+        if (!alive(match, q) || !p.alive) { drop(p, e); continue; }
+        if (!e.open) {
+            if (now >= e.readyAt) apply(match, p, e, now);
+            else if (now - e.readyAt > 4000) drop(p, e);
+            continue;
+        }
+        if (q.editAt !== e.editAt) { drop(p, e); continue; } // la ha vuelto a editar otro
+        // ¿Lo sigue usando?
+        if (e.mode === 'peek') {
+            if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
+            // Los buenos cierran al recargar o si les están dando con poca vida
+            const hurt = now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120;
+            if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
+        } else if (e.mode === 'door') {
+            const c = Builds.pieceCenter(q);
+            if (Math.hypot(c.x - p.x, c.y - p.y) < 0.5) e.lastUse = now;
+        } else if (e.mode === 'drop') {
+            if (zOf(p) > Builds.bottomOf(q) - 0.5) e.lastUse = now; // aún no ha caído
+        }
+        if (!e.closeAt && e.closeDelay !== Infinity && now - e.lastUse > e.closeDelay) e.closeAt = now + editTime(p, 1) * 0.5;
+        if (e.closeAt && now >= e.closeAt) {
+            Builds.resetEdit(q);
+            p.buildAction = 'Resetea la edición'; p.buildActionAt = now;
+            drop(p, e);
+        } else if (e.closeDelay === Infinity && now - e.lastUse > 20000) drop(p, e); // se lo deja abierto
+    }
+}
+
+// Para la interfaz / depuración
+export const describe = (p) => (p._edits || []).map(e => `${e.mode}:${e.q.kind}${e.open ? ' abierta' : ' editando'}`).join(', ');

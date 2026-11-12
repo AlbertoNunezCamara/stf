@@ -3,6 +3,7 @@ import { MatchPlayer } from './MatchPlayer.js';
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
+import * as Edits from './ai/Edits.js';
 import * as Human from './play/Human.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
@@ -668,9 +669,7 @@ export class Match {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
                 if (mine) {
-                    Builds.edit(piece, now, 1100, Builds.editDelay(p));
-                    p.buildAction = 'Editando';
-                    p.buildActionAt = now;
+                    if (!p.isHuman) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
                 } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3)) {
                     this.shootBuild(p, piece, now);
                 }
@@ -858,30 +857,6 @@ export class Match {
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + 1.3)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + 1.3, now);
         return { visible: true, piece: hit ? hit.piece : null };
-    }
-
-    // Pelea con una construcción en medio: si es del que dispara, la "edita" (abre un hueco un
-    // momento) y dispara; si es del rival, dispara a la pieza para romperla.
-    resolveBuildFight(p1, p2, piece, firstShooter, context, now) {
-        let shooter = firstShooter || (Math.random() < 0.5 ? p1 : p2);
-        const other = shooter === p1 ? p2 : p1;
-        const mine = (pl) => piece.owner === pl.id || (pl.team != null && piece.team === pl.team);
-        if (mine(shooter)) {
-            Builds.edit(piece, now, 1100, Builds.editDelay(shooter));
-            shooter.buildAction = 'Editando';
-            shooter.buildActionAt = now;
-            this.resolveFight(shooter, other, context, shooter);
-            return;
-        }
-        if (mine(other) && !firstShooter && Math.random() < 0.5) {
-            // El de dentro también puede asomarse editando su pared
-            Builds.edit(piece, now, 1100, Builds.editDelay(other));
-            other.buildAction = 'Editando';
-            other.buildActionAt = now;
-            this.resolveFight(other, shooter, context, other);
-            return;
-        }
-        this.shootBuild(shooter, piece, now);
     }
 
     shootBuild(attacker, piece, now) {
