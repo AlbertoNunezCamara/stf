@@ -182,6 +182,8 @@ export class VegetationSystem {
                     _q.setFromEuler(_e.set(rx, ry, rz));
                     _m4.compose(_p, _q, _s.set(sx, sy, sz));
                     chunk.box.union(_box.copy(modelBox).applyMatrix4(_m4));
+                    // Para romperlo (World.js): el LOD comparte instanceMatrix con estas mallas
+                    list[i].vis = meshes.map(m => [m, k]);
                     meshes.forEach((mesh, mi) => {
                         mesh.setMatrixAt(k, _m4);
                         const color = model.parts[mi][2];

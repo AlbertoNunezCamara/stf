@@ -72,6 +72,7 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
+                list.forEach((it, k) => { if (it.prop) it.vis = [[mesh, k]]; }); // objetos rompibles (World.js)
                 list.forEach(([x, y, z, sx, sy, sz, color, rx, ry, rz, tone], k) => {
                     e.set(rx, ry, rz);
                     q.setFromEuler(e);
@@ -2692,6 +2693,34 @@ const RECIPES = {
     },
 };
 
+// ---------- Objetos rompibles ----------
+// Cada llamada a uno de estos arquetipos (o a fence) es un objeto del mapa con vida: sus piezas se
+// marcan con it.prop = grupo { name, items } y World.js las quita de la rejilla y las oculta al romperse.
+// Si un objeto se dibuja dentro de otro (p. ej. un banco de una plaza), cuenta solo el de fuera.
+const BREAKABLE = [
+    'dumpster', 'pallets', 'planter', 'kiosk', 'bench', 'streetTree', 'busStop', 'newsBox', 'bikeRack', 'phoneBooth',
+    'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
+    'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
+    'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
+];
+let KIT = null, PROPS = null, propDepth = 0;
+function asProp(name, fn) {
+    return function (...args) {
+        if (!KIT || propDepth) return fn.apply(this, args);
+        const before = new Map();
+        for (const [k, l] of KIT.items) before.set(k, l.length);
+        propDepth++;
+        let r;
+        try { r = fn.apply(this, args); } finally { propDepth--; }
+        const g = { name, items: [] };
+        for (const [k, l] of KIT.items) for (let i = before.get(k) || 0; i < l.length; i++) { l[i].prop = g; g.items.push(l[i]); }
+        if (g.items.length) PROPS.push(g);
+        return r;
+    };
+}
+for (const n of BREAKABLE) if (A[n]) A[n] = asProp(n, A[n]);
+fence = asProp('fence', fence);
+
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
 // ---------- Construcción ----------
@@ -2702,6 +2731,7 @@ export function layoutTowns(env) {
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
+    KIT = kit; PROPS = [];
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -2769,7 +2799,9 @@ export function layoutTowns(env) {
         if (i >= 0 && j >= 0 && i < OCC && j < OCC && occ[j * OCC + i]) return true;
         return poiNames.some(n => inArea(n, mx, my, 0.4));
     };
-    return { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor };
+    const props = PROPS;
+    KIT = PROPS = null;
+    return { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props };
 }
 
 // Herramienta de una zona: coordenadas locales (metros) con origen en el centro del POI

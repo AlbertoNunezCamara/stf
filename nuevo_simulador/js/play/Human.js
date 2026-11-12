@@ -53,6 +53,7 @@ export function spreadOf(p, w, now = Date.now()) {
 
 export function makeHuman(p) {
     p.isHuman = true;
+    if (World.restoreObjects) World.restoreObjects(); // árboles, rocas y objetos rotos en la partida anterior
     // Con spot elegido salta y cae solo como los bots (Match ya le ha calculado el punto de salto);
     // sin spot no salta solo: salta cuando el jugador pulsa Espacio
     p.autoDrop = !!(p.spot && SPOT_COORDS[p.spot]);
@@ -394,6 +395,10 @@ function castRay(match, p, o, d, tMin, tMax, now) {
     // planta de arriba de una casa chocaban contra nada o atravesaban paredes)
     const tg = solidAlong(o, d, Math.max(tMin, 0.3), best.t);
     if (tg != null) best = { t: tg, kind: 'ground' };
+    // Objetos rompibles del mapa (árboles, rocas, coches...: World.objectAlong)
+    const tObj = tg != null ? tg + 0.5 : best.t;
+    const oh = World.objectAlong && World.objectAlong(o, d, Math.max(tMin, 0.3), tObj);
+    if (oh) best = { t: tg != null ? Math.min(tg, oh.t) : oh.t, kind: 'ground', obj: oh.obj };
     return best;
 }
 
@@ -446,7 +451,7 @@ function shoot(match, p, w, ray, now) {
         } else if (h.kind === 'build') {
             Builds.damage(match, h.piece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
             built = h.piece;
-        }
+        } else if (h.obj) World.damageObject(h.obj, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
     }
     p._ammo[t]--;
     if (p._ammo[t] <= 0) reload(p, now);
@@ -520,7 +525,10 @@ function swing(match, p, ray, now) {
     if (h.kind === 'build') { Builds.damage(match, h.piece, 50); return; }
     // Recurso delante (o pegado)
     const fx = (eye[0] + dir[0] * 1.8) / S, fy = (eye[2] + dir[2] * 1.8) / S;
-    const mat = (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
+    // Objeto rompible delante (árbol, roca, coche...): le quita vida y da su material
+    const ob = (h.obj && h.t < RANGE_M.PICKAXE - 0.01 && h.obj) || (!h.mapPiece && World.objectNear && World.objectNear(fx, fy, 0.2));
+    if (ob) World.damageObject(ob, 50);
+    const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
     const gain = { wood: 7, stone: 5, metal: 4 }[mat];
     p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
