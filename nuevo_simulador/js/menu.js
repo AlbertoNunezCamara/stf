@@ -5,6 +5,7 @@ import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
 import { joinData } from './play/tournament.js';
+import { readJson } from './storage.js';
 
 // "Participar yo" (modo Jugar): en torneos sueltos de Solo el humano cuenta como uno más del lobby
 // (launchTournament lo añade a la lista); en Carrera no participa.
@@ -958,13 +959,10 @@ function refreshContinueCards() {
     const torneoBadge = document.getElementById('menu-torneo-continue-badge');
     let torneoSavedAt = null;
     try {
-        const raw = localStorage.getItem('stf_last_tournament');
+        const parsed = readJson('stf_last_tournament');
         // Un torneo ligado a un evento de Carrera no se ofrece aquí: se continúa desde
         // la propia pantalla de Carrera ("Continuar Torneo" en la tarjeta del evento).
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (!parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
-        }
+        if (parsed && !parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
     } catch (e) { /* ignore */ }
 
     if (torneoCard) {

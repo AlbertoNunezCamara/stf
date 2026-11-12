@@ -9,6 +9,7 @@ import { initWorld, World } from './World.js';
 import { PlayerCard } from './PlayerCard.js';
 import * as TournamentPlay from './play/tournament.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
+import { writeJson, readJson } from './storage.js';
 
 // Duos: paleta de colores para distinguir cada equipo en el mapa de la partida en vivo
 // (ambos miembros de un dúo comparten color; dúos distintos, colores distintos).
@@ -121,6 +122,7 @@ const TOURNAMENT_STORAGE_KEY = 'stf_last_tournament';
 let isStandaloneTournament = false;
 let currentCareerEventId = null;
 let _lastCheckpointSave = 0;
+let _checkpointEvery = 2000;
 
 // Global hotkeys
 document.addEventListener('keydown', (e) => {
@@ -1664,7 +1666,10 @@ function saveTournamentCheckpoint() {
             isWaitingForMatch: sim.isWaitingForMatch,
             nextMatchTimer: sim.nextMatchTimer
         };
-        localStorage.setItem(TOURNAMENT_STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
+        // Sin comprimir y, si no cabe en localStorage, comprimido (storage.js). Comprimir cuesta más: se guarda menos a menudo.
+        const res = writeJson(TOURNAMENT_STORAGE_KEY, { savedAt: Date.now(), state });
+        _checkpointEvery = res.mode === 'lz' ? 6000 : 2000;
+        if (!res.ok) console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido');
     } catch (e) {
         console.warn('No se pudo guardar el torneo en localStorage:', e.message);
     }
@@ -1834,18 +1839,18 @@ window.comparePlayersByRank = comparePlayersByRank;
 // se ofrece desde la propia pantalla de Carrera con "Continuar Torneo").
 window.hasSavedTournament = function () {
     try {
-        const raw = localStorage.getItem(TOURNAMENT_STORAGE_KEY);
-        if (!raw) return false;
-        return !JSON.parse(raw).state?.careerEventId;
+        const saved = readJson(TOURNAMENT_STORAGE_KEY);
+        if (!saved) return false;
+        return !saved.state?.careerEventId;
     } catch (e) { return false; }
 };
 
 // Para la pantalla de Carrera: ¿hay un checkpoint guardado de ESTE evento en concreto?
 window.hasResumableCareerTournament = function (eventId) {
     try {
-        const raw = localStorage.getItem(TOURNAMENT_STORAGE_KEY);
-        if (!raw) return false;
-        return JSON.parse(raw).state?.careerEventId === eventId;
+        const saved = readJson(TOURNAMENT_STORAGE_KEY);
+        if (!saved) return false;
+        return saved.state?.careerEventId === eventId;
     } catch (e) { return false; }
 };
 
@@ -1861,11 +1866,10 @@ window.addEventListener('pagehide', saveTournamentNow);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveTournamentNow(); });
 
 window.restoreTournamentFromStorage = function () {
-    let raw;
-    try { raw = localStorage.getItem(TOURNAMENT_STORAGE_KEY); } catch (e) { raw = null; }
-    if (!raw) return false;
+    const saved = readJson(TOURNAMENT_STORAGE_KEY);
+    if (!saved) return false;
     try {
-        restoreTournament(JSON.parse(raw));
+        restoreTournament(saved);
         return true;
     } catch (e) {
         console.warn('No se pudo restaurar el torneo guardado:', e.message);
@@ -1900,7 +1904,7 @@ function updateUI() {
     if (!sim) return;
 
     // Checkpoint automático (throttled), torneo suelto o evento de Carrera por igual
-    if (Date.now() - _lastCheckpointSave > 2000) {
+    if (Date.now() - _lastCheckpointSave > _checkpointEvery) {
         _lastCheckpointSave = Date.now();
         saveTournamentCheckpoint();
     }
