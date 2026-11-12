@@ -22,6 +22,14 @@ const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
 const BUILD_ICONS = { wall: '▮', floor: '▬', ramp: '◢', cone: '▲' };
 const STRIP_MATS = new Map(); // material de la franja de rareza del arma (uno por color)
+// Iconos propios del HUD (SVG en línea, color con currentColor)
+const svg = (body) => `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+const HUD_SVG = {
+    clock: svg('<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
+    person: svg('<circle cx="12" cy="7.5" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5z" fill="currentColor"/>'),
+    target: svg('<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>'),
+    surge: svg('<path d="M12 2.2 22.6 20.6H1.4z" fill="currentColor"/><path d="M13.4 7.5 8.6 14h3.2l-1.2 5 4.8-6.6h-3.2z" fill="#0f172a"/>'),
+};
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 export class PlayView extends Viewer3D {
@@ -590,9 +598,10 @@ export class PlayView extends Viewer3D {
         const hud = this.hud = document.createElement('div');
         hud.className = 'play-hud';
         hud.innerHTML = `
-            <div class="ph-top">
-                <div data-el="info" class="ph-chip"></div>
-                <div data-el="storm" class="ph-chip"></div>
+            <div class="ph-mapbox">
+                <canvas class="ph-map" data-el="map" width="180" height="180"></canvas>
+                <div class="ph-mapinfo" data-el="info"></div>
+                <div class="ph-surge" data-el="surge"></div>
             </div>
             <div data-el="play">
                 <div class="ph-vig" data-el="vig"></div>
@@ -611,7 +620,6 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
                 <div class="ph-feed" data-el="feed"></div>
-                <canvas class="ph-map" data-el="map" width="180" height="180"></canvas>
                 <div class="ph-bars">
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
                     <div class="ph-bar hp"><div data-el="hp"></div><span data-el="hptxt"></span></div>
@@ -630,7 +638,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'storm', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         // Ajustes del ratón (en el panel que sale con el ratón suelto)
         if (this.sens == null) this.sens = loadNum('stf_play_sens', 1);   // (initHud va antes que el constructor)
@@ -683,6 +691,21 @@ export class PlayView extends Viewer3D {
             `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
     }
 
+    // Storm surge personal (debajo del minimapa): cuánto daño te sobra (POR ENCIMA, el número
+    // encima del cartel) o te falta (POR DEBAJO, el número debajo) respecto al umbral de daño.
+    // En aviso (la zona aún no se cierra) sale atenuado; activo, por debajo te quita 25 cada 5 s.
+    updateSurge(match, p) {
+        const ss = match.stormSurge;
+        if (!p || !p.alive || this.spectating || !ss || ss.status === 'INACTIVE' || !p.surgeStatus || !p.surgeDiff) {
+            this.setHtml('surge', ''); return;
+        }
+        const below = p.surgeStatus === 'BELOW';
+        const n = String(Math.abs(p.surgeDiff)).replace(/\B(?=(\d{3})+$)/g, '.');
+        const num = `<div class="sg-num">${n} ${below ? 'POR DEBAJO' : 'POR ENCIMA'}</div>`;
+        const tag = `<div class="sg-tag"><span class="sg-ic">${HUD_SVG.surge}</span><span>UMBRAL DE DAÑO</span></div>`;
+        this.setHtml('surge', `<div class="sg ${below ? 'below' : 'above'} ${ss.status === 'ACTIVE' ? 'active' : 'warn'}">${below ? tag + num : num + tag}</div>`);
+    }
+
     pushFeed(text) {
         this.feed.unshift({ text, at: Date.now() });
         this.feed.length = Math.min(this.feed.length, 5);
@@ -699,18 +722,20 @@ export class PlayView extends Viewer3D {
         const p = this.human();
         const alive = match.alivePlayers.length;
         this.updatePoints(match, p, now);
-        this.hudInfo.innerHTML = `👥 ${alive} vivos` + (p ? ` · 🎯 ${p.kills} bajas` : '');
-
-        // Tormenta
+        // Debajo del minimapa: tiempo de zona, vivos y bajas
         const cfg = match.STORM_CONFIG[match.phaseIndex];
+        let zone = '–:––', closing = false;
         if (cfg && match.phaseIndex >= 0) {
             const el = now - match.lastPhaseChange;
             const left = Math.max(0, Math.ceil(((match.phaseState === 'WAITING' ? cfg.wait : cfg.close) - el) / 1000));
-            const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
-            this.el.storm.textContent = match.phaseIndex === 0 && match.phaseState === 'WAITING'
-                ? `🌀 Primera tormenta en ${mm}:${ss}`
-                : (match.phaseState === 'WAITING' ? `🌀 La tormenta se cierra en ${mm}:${ss}` : `🌀 Cerrándose · ${mm}:${ss}`);
+            zone = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+            closing = match.phaseState !== 'WAITING';
         }
+        this.setHtml('info',
+            `<span class="mi-zone ${closing ? 'closing' : ''}" title="${closing ? 'La tormenta se está cerrando' : 'La tormenta se cierra en'}">${HUD_SVG.clock}${zone}</span>`
+            + `<span title="Jugadores vivos">${HUD_SVG.person}${alive}</span>`
+            + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
+        this.updateSurge(match, p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
@@ -790,7 +815,6 @@ export class PlayView extends Viewer3D {
         // Notas (sin materiales, cura inútil...) y recogidas
         let note = '';
         if (p._note && now - p._note.at < 1800) note = p._note.text;
-        else if (p._lastFarm && now - p._lastFarm.at < 700) note = `+${p._lastFarm.gain} ${MAT_ICONS[p._lastFarm.mat]}`;
         this.setHtml('note', esc(note));
     }
 
@@ -955,10 +979,14 @@ export class PlayView extends Viewer3D {
                 const k = key.slice(2);
                 add(`${ITEM_NAMES[k] || k} +${sig[key] - (old[key] || 0)}`, '#e2e8f0', itemIconHtml(k, 'pk-img'));
             }
-            // Materiales: solo lo que llega de golpe (cofres, bajas), no lo que se va picando
+            // Materiales: lo que llega (cofres, bajas o picando). Picando seguido del mismo
+            // material se suma al aviso que ya está en pantalla en vez de apilar otro.
             for (const m of ['wood', 'stone', 'metal']) {
                 const d = sig['m:' + m] - (old['m:' + m] || 0);
-                if (d >= 15 && !(p._lastFarm && now - p._lastFarm.at < 100)) add(`${MAT_ICONS[m]} ${MAT_NAMES[m]} +${d}`, '#c08a4e');
+                if (d <= 0) continue;
+                const last = this.picks[this.picks.length - 1];
+                if (last && last.mat === m && now - last.at < 2000) { last.n += d; last.at = now; last.text = `${MAT_NAMES[m]} +${last.n}`; }
+                else { add(`${MAT_NAMES[m]} +${d}`, '#c08a4e', MAT_ICONS[m]); Object.assign(this.picks[this.picks.length - 1], { mat: m, n: d }); }
             }
         }
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
