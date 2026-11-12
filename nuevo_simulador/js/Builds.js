@@ -803,8 +803,8 @@ export function think(match, p, now) {
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
                 if (!has(match, 'wall', gx, gy, lvl, dir, B)) {
-                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); }
-                    return;
+                    // Si no cabe (choca con algo), prueba la siguiente en vez de atascarse en esta
+                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
                 }
             }
             if (nWalls < 4) return;
