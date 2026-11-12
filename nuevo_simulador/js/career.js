@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { consolidateCareerSpots, adjustSpotsBeforeEvent, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
 // --- CONSTANTS ---
@@ -658,7 +658,7 @@ class Career {
         const stamp = { id: this._bulletinSeq, date: { ...this.currentDate }, dateString: dateToString(this.currentDate), season: this.absoluteSeason };
         const full = { ...stamp, ...entry };
         this.bulletin.unshift(full);
-        if (this.bulletin.length > 120) this.bulletin.length = 120;
+        if (this.bulletin.length > 400) this.bulletin.length = 400;
         return full;
     }
 
@@ -669,18 +669,6 @@ class Career {
         const participants = this.getEventParticipants(event);
         if (!participants.length) return;
         const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
-        if (!existing) {
-            // Primera vez que se anuncia el evento: los más flojos se adelantan y esquivan a los mejores
-            const preset = TOURNAMENT_PRESETS[event.presetId];
-            const moves = adjustSpotsBeforeEvent(this, participants, event.prMultiplier || preset?.prMultiplier || 1);
-            moves.forEach(m => {
-                m.player.spotHistory = m.player.spotHistory || [];
-                m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name + ' (previo)' });
-            });
-            if (moves.length) {
-                this.addBulletin({ type: 'spotMoves', kind: 'previo', eventName: event.name, moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
-            }
-        }
         const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
         if (existing) { existing.participants = snapshot; return; }
         this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot });
@@ -763,17 +751,32 @@ class Career {
             results
         });
 
-        // Spots: en cada spot compartido, el más flojo puede irse a otro menos disputado
-        // (los buenos van quedándose su spot en solitario, sobre todo en eventos importantes).
-        const participants = results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean);
-        const moves = consolidateCareerSpots(this, participants, results, multiplier);
+        // Datos reales por spot (rendimiento frente a lo esperable), prestigio del spot y descontento
+        recordEventSpotData(this, results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean), results, multiplier);
+    }
+
+    // --- Cambios de spot día a día ---
+    // Cualquier día un jugador puede revisar su spot (ver spotMoves.dailySpotMoves). Se anota en el
+    // tablón (un anuncio por día con cambios) y en el historial de spots de cada jugador.
+    _spotDay(nextEvent, daysToNext) {
+        const moves = dailySpotMoves(this, nextEvent, daysToNext);
+        if (!moves.length) return;
         moves.forEach(m => {
             m.player.spotHistory = m.player.spotHistory || [];
-            m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name });
+            m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
         });
-        const lastEntry = this.eventHistory[this.eventHistory.length - 1];
-        lastEntry.spotMoves = moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to }));
-        if (moves.length) this.addBulletin({ type: 'spotMoves', kind: 'carrera', eventName: event.name, moves: lastEntry.spotMoves });
+        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+    }
+
+    // Un día más en el calendario (currentDate/currentDay ya actualizados)
+    _dailySpotTick() {
+        const next = this.nextEvent;
+        let days = 99;
+        if (next) {
+            const d = dateToDayOfSeason(next.date, getSeasonStartDate(this.absoluteSeason)) - this.currentDay;
+            if (Number.isFinite(d)) days = d;
+        }
+        this._spotDay(next, days);
     }
 
     // --- Day advance animation ---
@@ -815,6 +818,8 @@ class Career {
         // Advance one day
         this.currentDate = addDays(this.currentDate, 1);
         this.currentDay++;
+        this._dailySpotTick();
+        saveCareerCheckpoint(this); // cada día: al salir/cerrar se vuelve exactamente a este día
 
         // Always animate the slide first
         this._updateDateDisplay();
@@ -899,8 +904,10 @@ class Career {
             return null;
         }
         const seasonStart = getSeasonStartDate(this.absoluteSeason);
+        const target = dateToDayOfSeason(next.date, seasonStart);
+        for (let d = this.currentDay + 1; d < target; d++) this._spotDay(next, target - d);
         this.currentDate = { ...next.date };
-        this.currentDay = dateToDayOfSeason(this.currentDate, seasonStart);
+        this.currentDay = target;
         this.state = 'EVENT_PENDING';
         this._currentEventId = next.id;
         this._notify();
@@ -1090,14 +1097,15 @@ class Career {
             if (r.length > 0) grandsIds.add(r[0].id);
         }
 
-        // Cumulative top 2 (excluding weekly winners)
+        // Cumulative top (excluding weekly winners) hasta completar las 5 plazas directas.
+        // Debe coincidir con la Fase 2 de _collectGrandsQualified: antes aquí se añadían siempre 2,
+        // y si un mismo jugador ganaba varias semanas (menos de 3 ganadores distintos) la 3ª plaza
+        // directa de la tabla acumulativa jugaba además Upper 1 y entraba dos veces en la cuenta
+        // de la Grand Finals (que se quedaba en 15 jugadores en vez de 16).
         const cumulative = this._getFncsCumulativeRanking(ids);
-        let added = 0;
         for (const id of cumulative) {
-            if (!grandsIds.has(id) && added < 2) {
-                grandsIds.add(id);
-                added++;
-            }
+            if (grandsIds.size >= 5) break;
+            if (!grandsIds.has(id)) grandsIds.add(id);
         }
 
         return grandsIds;
@@ -1525,6 +1533,7 @@ class Career {
             if (!career._checkNextTodayEvent()) {
                 career.state = 'IDLE';
             }
+            saveCareerCheckpoint(career); // el resultado ya cuenta aunque se cierre sin pulsar "Cerrar"
 
             const finalStandings = results.map(r => ({ id: r.id, nombre: r.nombre, points: r.points, kills: r.kills }));
             _updateFastSimOverlayLive(SIM_DURATION, SIM_DURATION, 0, 0, totalMatchesCreated, finalStandings, 100, true, cutoffInfo);
@@ -1557,7 +1566,9 @@ class Career {
         event.results = results;
         event.status = 'COMPLETED';
 
-        // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo)
+        // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo),
+        // y cómo les fue en cada spot probado: la carrera lo recuerda
+        rememberTournamentMoves(this, sim);
         if (sim.spotMoveLog && sim.spotMoveLog.length) {
             this.addBulletin({ type: 'spotMoves', kind: 'torneo', eventName: event.name, moves: sim.spotMoveLog.map(m => ({ ...m })) });
         }
@@ -1568,6 +1579,7 @@ class Career {
         if (!this._checkNextTodayEvent()) {
             this.state = 'IDLE';
         }
+        saveCareerCheckpoint(this); // sin esperar a que se pinte la pantalla
 
         setTimeout(() => {
             this.showCareerScreen();
@@ -1651,7 +1663,9 @@ class Career {
             calendar: this.calendar,
             eventHistory: this.eventHistory,
             seasonHistory: this.seasonHistory,
-            bulletin: this.bulletin
+            bulletin: this.bulletin,
+            spotDay: this.spotDay || 0,
+            spotMeta: this.spotMeta || {}
         };
     }
 
@@ -1668,6 +1682,8 @@ class Career {
         c.eventHistory = data.eventHistory || [];
         c.seasonHistory = data.seasonHistory || [];
         c.bulletin = data.bulletin || [];
+        c.spotDay = data.spotDay || 0;
+        c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
         // los checkpoints solo se guardan en puntos seguros (nunca a mitad de un evento en vivo),
         // así que esto reconstruye correctamente si hoy toca un evento pendiente o no.
@@ -1715,6 +1731,14 @@ function continueSavedCareer() {
     career.showCareerScreen();
     return career;
 }
+
+// Al cerrar/recargar la pestaña o ponerla en segundo plano se guarda la carrera tal cual está
+// (la carrera activa siempre está en un estado recuperable: el estado se recalcula al cargar).
+function _saveActiveCareerNow() {
+    try { if (activeCareer && activeCareer.calendar) saveCareerCheckpoint(activeCareer); } catch (e) { /* ignore */ }
+}
+window.addEventListener('pagehide', _saveActiveCareerNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _saveActiveCareerNow(); });
 
 function clearSavedCareer() {
     try { localStorage.removeItem(CAREER_STORAGE_KEY); } catch (e) {}
@@ -2474,6 +2498,7 @@ function renderCareerUI(career) {
         if (career.state === 'ADVANCING') {
             career.state = 'IDLE';
         }
+        saveCareerCheckpoint(career); // antes solo se guardaba al pintar: los días avanzados se perdían
         document.getElementById('career-ui').style.display = 'none';
         document.getElementById('menu-ui').style.display = '';
     });
@@ -2595,12 +2620,12 @@ function _openBulletinModal(career, filter = 'all') {
                 <button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>
             </div>`;
         }
-        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
+        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
         const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
-                <div class="career-bulletin-title">${e.kind === 'manual' ? 'Cambio de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName || '')}`}</div>
+                <div class="career-bulletin-title">${e.kind === 'manual' || !e.eventName ? 'Cambios de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName)}`}</div>
                 <div class="career-bulletin-sub">${when} · ${label}</div>
                 <div class="career-bulletin-moves">${moves}</div>
             </div>
@@ -3009,6 +3034,12 @@ function _openPlayerDetailModal(career, playerId) {
     const spotEditor = canEditSpot
         ? `<label class="player-detail-spot-edit">Cambiar spot <select id="career-player-spot">${spotOptions}</select></label>`
         : '';
+    // Datos reales del spot: prestigio y rendimiento frente a lo esperable por su nivel
+    const stHere = player.spotStats && player.spotStats[player.spot];
+    const prest = Math.round(((player.prestige && player.prestige[player.spot]) || 0) * 10) / 10;
+    const spotExp = (stHere && stHere.n) || prest
+        ? `<div class="player-detail-spot-moves">Prestigio ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
+        : '';
     const spotHtml = `
             <div class="player-detail-spot">
                 <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(spotLabel(player.spot))}</b>
@@ -3017,6 +3048,7 @@ function _openPlayerDetailModal(career, playerId) {
                         : '<span class="player-detail-spot-free">en solitario</span>'}
                 </div>
                 ${spotEditor}
+                ${spotExp}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
 
