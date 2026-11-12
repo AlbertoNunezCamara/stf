@@ -802,7 +802,8 @@ function confirmDuoTournament() {
 function confirmPresetTournament() {
     if (!selectedPreset) return;
 
-    const minPlayers = _careerMode ? 16 : selectedPreset.playersPerMatch;
+    const careerLobby = _careerMode ? readCareerLobby() : 16;
+    const minPlayers = _careerMode ? careerLobby : selectedPreset.playersPerMatch;
     // Carrera: ¿juegas tú? (jugador nuevo o uno del roster controlado por ti)
     const me = _careerMode ? readCareerMe() : null;
     if (me === false) return; // datos incompletos (ya se ha avisado)
@@ -839,7 +840,7 @@ function confirmPresetTournament() {
                 microGame: CAREER_NEW_PLAYER_BASE, macroGame: CAREER_NEW_PLAYER_BASE, gameSens: CAREER_NEW_PLAYER_BASE
             });
         }
-        startNewCareer(playerDataList);
+        startNewCareer(playerDataList, { lobbySize: careerLobby });
         return;
     }
 
@@ -858,6 +859,13 @@ function confirmPresetTournament() {
 
 const CAREER_NEW_PLAYER_BASE = 60; // medias iniciales de un jugador nuevo (OVR 60)
 const CAREER_ME_KEY = 'stf_career_me_mode';
+const CAREER_LOBBY_KEY = 'stf_career_lobby';
+
+// Jugadores por partida elegidos para la carrera nueva (16 o 20)
+function readCareerLobby() {
+    const r = document.querySelector('#career-me-block input[name="career-lobby"]:checked');
+    return r && r.value === '20' ? 20 : 16;
+}
 const escMenu = (str) => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function showCareerMeBlock(show) {
@@ -880,8 +888,17 @@ function showCareerMeBlock(show) {
     const spots = Object.keys(SPOT_COORDS).sort((a, b) => a.localeCompare(b, 'es'));
     const roster = [...menuJugadores].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 
+    let savedLobby = 16;
+    try { savedLobby = localStorage.getItem(CAREER_LOBBY_KEY) === '20' ? 20 : 16; } catch (e) {}
+
     block.innerHTML = `
-        <div class="career-me-title"><i class="fas fa-gamepad"></i> Tu jugador</div>
+        <div class="career-me-title"><i class="fas fa-users"></i> Jugadores por partida</div>
+        <div class="career-me-modes" id="career-lobby-modes">
+            <label><input type="radio" name="career-lobby" value="16"> 16 (formato clásico)</label>
+            <label><input type="radio" name="career-lobby" value="20"> 20 (lobbies más grandes)</label>
+        </div>
+        <div class="career-me-fields"><span class="career-me-hint" id="career-lobby-hint"></span></div>
+        <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-gamepad"></i> Tu jugador</div>
         <div class="career-me-modes">
             <label><input type="radio" name="career-me-mode" value="none"> Solo ver (no juego)</label>
             <label><input type="radio" name="career-me-mode" value="new"> Crear uno nuevo</label>
@@ -899,6 +916,24 @@ function showCareerMeBlock(show) {
         <div class="career-me-fields" data-for="play">
             <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos. Podrás cambiar tu spot (o saltar a mano) cuando quieras desde tu ficha, en la Carrera y en el torneo.</span>
         </div>`;
+    // Jugadores por partida: cambia lobby y formato de los eventos; el mínimo de jugadores de la carrera es uno lobby
+    const lobbyHint = (L) => L === 20
+        ? 'FNCS: R1 pasan 60 · R2 pasan 20 · Upper/Lower con 20 por ronda · Grand Finals de 20. Cash Cup y DreamHack también a 20.'
+        : 'Formato clásico: lobbies de 16 en todos los eventos.';
+    block.querySelectorAll('input[name="career-lobby"]').forEach(r => {
+        r.checked = Number(r.value) === savedLobby;
+        r.addEventListener('change', () => {
+            const L = readCareerLobby();
+            try { localStorage.setItem(CAREER_LOBBY_KEY, String(L)); } catch (e) {}
+            document.getElementById('career-lobby-hint').textContent = lobbyHint(L);
+            if (selectedPreset) selectedPreset.playersPerMatch = L;
+            renderPresetPlayersGrid();
+        });
+    });
+    document.getElementById('career-lobby-hint').textContent = lobbyHint(savedLobby);
+    if (selectedPreset) selectedPreset.playersPerMatch = savedLobby;
+    renderPresetPlayersGrid();
+
     const radios = block.querySelectorAll('input[name="career-me-mode"]');
     const sync = () => {
         const mode = block.querySelector('input[name="career-me-mode"]:checked')?.value || 'none';

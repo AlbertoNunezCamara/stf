@@ -4,6 +4,7 @@ import { HUMAN_ID } from './play/Human.js';
 import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
+import { getFormat, fncsCutoffTiers } from './careerFormat.js';
 
 // --- CONSTANTS ---
 
@@ -31,16 +32,8 @@ const CUTOFF_LABEL_OVERRIDES = {
 
 // Cortes de 2-3 tramos para las semifinales FNCS (Upper/Lower 1-3): el corte "top 1" a solas
 // no basta, porque en Upper 1 y Upper 2 hay una segunda barra real (quién se mantiene arriba
-// vs. quién desciende a Lower) que antes no se mostraba. Los tramos siguen el formato ya
-// documentado en la vista "Formato FNCS" (ver renderBracketTable más abajo).
-const FNCS_CUTOFF_TIERS = {
-    FNCS_UPPER1: { ascend2Top: 13, ascend2Label: 'Se mantienen en Upper 2', descendFrom: 14, descendLabel: 'Descienden a Lower 2' },
-    FNCS_UPPER2: { ascend2Top: 13, ascend2Label: 'Suben a Upper 3', descendFrom: 14, descendLabel: 'Descienden a Lower 3' },
-    FNCS_UPPER3_REBOOT: { descendFrom: 6, descendLabel: 'Descienden a Lower 3' },
-    FNCS_LOWER1: { descendFrom: 5, descendLabel: 'FNCS Lower 2' },
-    FNCS_LOWER2: { ascend2Top: 9, ascend2Label: 'FNCS Lower 3', descendFrom: 10, descendLabel: 'Eliminados' },
-    FNCS_LOWER3: { descendFrom: 3, descendLabel: 'Eliminados' }
-};
+// vs. quién desciende a Lower). Dependen de los jugadores por partida: ver fncsCutoffTiers
+// (careerFormat.js) y la vista "Formato FNCS" (renderBracketTable más abajo).
 
 // --- DATE HELPERS ---
 
@@ -334,7 +327,8 @@ function sortEvents(events) {
     });
 }
 
-function generateSeasonCalendar(absoluteSeason) {
+function generateSeasonCalendar(absoluteSeason, lobby = 16) {
+    const F = getFormat(lobby);
     const seasonStart = getSeasonStartDate(absoluteSeason);
     
     // Find the first Monday of the season's month to use as a reliable base
@@ -366,7 +360,7 @@ function generateSeasonCalendar(absoluteSeason) {
         const finalDate = addDays(baseMonday, weekOffset + 2); // Miércoles
         const ccFinal = new CalendarEvent(finalDate, 'CASH_CUP_FINAL', `Cash Cup Final #${ccCount}`, 1.5, {
             qualifiesFrom: ccOpen.id,
-            qualifyTop: 16
+            qualifyTop: F.ccFinal
         });
         events.push(ccFinal);
         
@@ -395,7 +389,7 @@ function generateSeasonCalendar(absoluteSeason) {
         const r2Date = addDays(baseMonday, weekOffset + 5);
         const r2 = new CalendarEvent(r2Date, 'FNCS_R2', `FNCS R2 Semana ${i + 1}`, 2, {
             qualifiesFrom: r1.id,
-            qualifyTop: 48
+            qualifyTop: F.r1Top
         });
         r2.fncsPhase = 'QUALIFIER';
         r2.fncsWeek = i + 1;
@@ -406,7 +400,7 @@ function generateSeasonCalendar(absoluteSeason) {
         const r3Date = addDays(baseMonday, weekOffset + 6);
         const r3 = new CalendarEvent(r3Date, 'FNCS_R3', `FNCS R3 Semana ${i + 1}`, 3, {
             qualifiesFrom: r2.id,
-            qualifyTop: 16
+            qualifyTop: F.r2Top
         });
         r3.fncsPhase = 'QUALIFIER';
         r3.fncsWeek = i + 1;
@@ -465,7 +459,7 @@ function generateSeasonCalendar(absoluteSeason) {
     const lcqFinalDate = addDays(baseMonday, lcqWeekOffset + 6); // Domingo
     const lcqFinal = new CalendarEvent(lcqFinalDate, 'FNCS_LCQ_FINAL', 'FNCS LCQ Final', 2, {
         qualifiesFrom: lcqOpen.id,
-        qualifyTop: 16
+        qualifyTop: F.lcqTop
     });
     lcqFinal.fncsPhase = 'LCQ';
     events.push(lcqFinal);
@@ -510,13 +504,13 @@ function generateSeasonCalendar(absoluteSeason) {
     const dhHeatsDate = addDays(baseMonday, dhWeekOffset + 5);
     const dhHeat1 = new CalendarEvent(dhHeatsDate, 'DREAMHACK_HEAT1', 'DreamHack Heat 1', 2);
     dhHeat1.qualifiesFrom = dhOpen.id;
-    dhHeat1.qualifyTop = 32;
+    dhHeat1.qualifyTop = F.dhOpenTop;
     dhHeat1.dhHeatNumber = 1;
     events.push(dhHeat1);
 
     const dhHeat2 = new CalendarEvent(dhHeatsDate, 'DREAMHACK_HEAT2', 'DreamHack Heat 2', 2);
     dhHeat2.qualifiesFrom = dhOpen.id;
-    dhHeat2.qualifyTop = 32;
+    dhHeat2.qualifyTop = F.dhOpenTop;
     dhHeat2.dhHeatNumber = 2;
     events.push(dhHeat2);
 
@@ -585,12 +579,14 @@ function fastSimMatch(players, scoring, playersPerMatch) {
 // --- CAREER CLASS ---
 
 class Career {
-    constructor(players) {
+    // opts.lobbySize: jugadores por partida (16 o 20): cambia el formato de todos los eventos (careerFormat.js)
+    constructor(players, opts = {}) {
+        this.lobbySize = opts.lobbySize === 20 ? 20 : 16;
         this.absoluteSeason = 1;
         this.currentDate = getSeasonStartDate(1);
         this.currentDay = 1; // day within the season (1-based)
         this.players = players.map(p => new CareerPlayer(p));
-        this.calendar = generateSeasonCalendar(1);
+        this.calendar = generateSeasonCalendar(1, this.lobbySize);
         this.eventHistory = [];
         this.seasonHistory = [];
         this.state = 'IDLE'; // IDLE | ADVANCING | EVENT_PENDING | EVENT_RUNNING | FAST_SIM
@@ -602,6 +598,16 @@ class Career {
 
         // Check if there's an event on the start day
         this._checkNextTodayEvent();
+    }
+
+    // Formato de eventos según los jugadores por partida (cortes, plazas...)
+    get format() {
+        return getFormat(this.lobbySize);
+    }
+
+    // Config del preset con el lobby de esta carrera
+    presetConfig(presetId) {
+        return getPresetConfig(presetId, this.lobbySize);
     }
 
     get info() {
@@ -929,13 +935,14 @@ class Career {
             }
         }
 
-        // DreamHack final: top 8 from each heat
+        // DreamHack final: top 8 (10 con lobbies de 20) de cada heat
         if (event.dhHeat1Id && event.dhHeat2Id) {
             const h1 = this.calendar.find(e => e.id === event.dhHeat1Id);
             const h2 = this.calendar.find(e => e.id === event.dhHeat2Id);
             const ids = [];
-            if (h1?.results) ids.push(...h1.results.slice(0, 8).map(r => r.id));
-            if (h2?.results) ids.push(...h2.results.slice(0, 8).map(r => r.id));
+            const heatTop = this.format.dhHeatTop;
+            if (h1?.results) ids.push(...h1.results.slice(0, heatTop).map(r => r.id));
+            if (h2?.results) ids.push(...h2.results.slice(0, heatTop).map(r => r.id));
             return this.players.filter(p => ids.includes(p.id));
         }
 
@@ -962,41 +969,42 @@ class Career {
         if (!ids) return [...this.players];
         const getResults = (evtId) => this.calendar.find(e => e.id === evtId)?.results || [];
         const grandsQualified = this._fncsGrandsQualified || [];
+        const F = this.format;
 
         if (event.fncsBracket === 'UPPER1') {
-            // Top players from R3 cumulative: fill 16 for upper bracket
+            // Top players from R3 cumulative: fill 16 (20) for upper bracket
             const cumulativeIds = this._getFncsCumulativeUpper(ids);
-            return this.players.filter(p => cumulativeIds.includes(p.id)).slice(0, 16);
+            return this.players.filter(p => cumulativeIds.includes(p.id)).slice(0, F.u1Size);
         }
         if (event.fncsBracket === 'LOWER1') {
             const grandsIds = this._getPreBracketGrandsIds(ids);
             const upperIds = new Set(this._getFncsCumulativeUpper(ids));
             const cumulative = this._getFncsCumulativeRanking(ids);
-            const lowerIds = cumulative.filter(id => !grandsIds.has(id) && !upperIds.has(id)).slice(0, 32);
+            const lowerIds = cumulative.filter(id => !grandsIds.has(id) && !upperIds.has(id)).slice(0, F.l1Size);
             return this.players.filter(p => lowerIds.includes(p.id));
         }
         if (event.fncsBracket === 'UPPER2') {
             const u1 = getResults(ids.upper1);
             const l1 = getResults(ids.lower1);
-            const fromU1 = u1.slice(1, 13).map(r => r.id); // #2-13
-            const fromL1 = l1.slice(0, 4).map(r => r.id); // #1-4
-            const combined = [...fromU1, ...fromL1].slice(0, 16);
+            const fromU1 = u1.slice(F.u1Gf, F.u1Gf + F.u1ToU2).map(r => r.id); // #2-13 (#3-17 con 20)
+            const fromL1 = l1.slice(0, F.l1ToU2).map(r => r.id); // #1-4 (#1-5)
+            const combined = [...fromU1, ...fromL1].slice(0, F.L);
             return this.players.filter(p => combined.includes(p.id));
         }
         if (event.fncsBracket === 'LOWER2') {
             const u1 = getResults(ids.upper1);
             const l1 = getResults(ids.lower1);
-            const fromU1 = u1.slice(13, 16).map(r => r.id); // #14-16
-            const fromL1 = l1.slice(4, 32).map(r => r.id); // #5-32
+            const fromU1 = u1.slice(F.u1Gf + F.u1ToU2, F.u1Size).map(r => r.id); // #14-16 (#18-20)
+            const fromL1 = l1.slice(F.l1ToU2, F.l1Size).map(r => r.id); // #5-32 (#6-40)
             const combined = [...fromU1, ...fromL1];
             return this.players.filter(p => combined.includes(p.id));
         }
         if (event.fncsBracket === 'UPPER3') {
             const u2 = getResults(ids.upper2);
             const l2 = getResults(ids.lower2);
-            const fromU2 = u2.slice(1, 13).map(r => r.id); // #2-13
-            const fromL2 = l2.slice(0, 4).map(r => r.id); // #1-4
-            const combined = [...fromU2, ...fromL2].slice(0, 16);
+            const fromU2 = u2.slice(F.u2Gf, F.u2Gf + F.u2ToU3).map(r => r.id); // #2-13 (#3-17)
+            const fromL2 = l2.slice(0, F.l2ToU3).map(r => r.id); // #1-4 (#1-5)
+            const combined = [...fromU2, ...fromL2].slice(0, F.L);
             return this.players.filter(p => combined.includes(p.id));
         }
         if (event.fncsBracket === 'LOWER3') {
@@ -1006,9 +1014,9 @@ class Career {
             const u2 = getResults(ids.upper2);
             const u3 = getResults(ids.upper3);
             const l2 = getResults(ids.lower2);
-            const fromU2 = u2.slice(13, 16).map(r => r.id); // #14-16 de Upper 2 (bajan directos, se saltan Lower 2)
-            const fromL2 = l2.slice(4, 9).map(r => r.id); // #5-9 de Lower 2
-            const fromU3 = u3.slice(5, 13).map(r => r.id); // #6-13 de Upper 3 (no clasifican directos, pero tampoco quedan eliminados)
+            const fromU2 = u2.slice(F.u2Gf + F.u2ToU3, F.L).map(r => r.id); // #14-16 (#18-20) de Upper 2 (bajan directos, se saltan Lower 2)
+            const fromL2 = l2.slice(F.l2ToU3, F.l2ToU3 + F.l2ToL3).map(r => r.id); // #5-9 (#6-11) de Lower 2
+            const fromU3 = u3.slice(F.u3Gf, F.u3Gf + F.u3ToL3).map(r => r.id); // #6-13 (#7-17) de Upper 3 (no clasifican directos, pero tampoco quedan eliminados)
             const combined = [...fromU2, ...fromL2, ...fromU3];
             return this.players.filter(p => combined.includes(p.id));
         }
@@ -1026,7 +1034,7 @@ class Career {
             // Open a la Final en vez de solo el Top 16.
             const grandsIds = new Set(this._collectGrandsQualified(ids));
             const openResults = getResults(ids.lcqOpen).filter(r => !grandsIds.has(r.id));
-            const topIds = openResults.slice(0, event.qualifyTop || 16).map(r => r.id);
+            const topIds = openResults.slice(0, event.qualifyTop || F.lcqTop).map(r => r.id);
             return this.players.filter(p => topIds.includes(p.id));
         }
         if (event.fncsPhase === 'GRAND_FINALS') {
@@ -1037,7 +1045,7 @@ class Career {
             if (lcqResults.length >= 2) {
                 qualified.push(lcqResults[0].id, lcqResults[1].id);
             }
-            const unique = [...new Set(qualified)].slice(0, 16);
+            const unique = [...new Set(qualified)].slice(0, F.L);
             return this.players.filter(p => unique.includes(p.id));
         }
 
@@ -1061,26 +1069,27 @@ class Career {
         // Phase 2: Cumulative top 2 (excluding weekly winners) → Grands
         const cumulative = this._getFncsCumulativeRanking(ids);
         for (const id of cumulative) {
-            if (!alreadyIn.has(id) && qualified.length < 5) {
+            if (!alreadyIn.has(id) && qualified.length < this.format.direct) {
                 qualified.push(id);
                 alreadyIn.add(id);
             }
         }
 
         // Phase 3: Bracket winners (from semi-finals)
+        const F = this.format;
         const u1 = getResults(ids.upper1);
-        if (u1.length > 0 && !alreadyIn.has(u1[0].id)) { qualified.push(u1[0].id); alreadyIn.add(u1[0].id); }
+        for (const r of u1.slice(0, F.u1Gf)) { if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); } }
 
         const u2 = getResults(ids.upper2);
-        if (u2.length > 0 && !alreadyIn.has(u2[0].id)) { qualified.push(u2[0].id); alreadyIn.add(u2[0].id); }
+        for (const r of u2.slice(0, F.u2Gf)) { if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); } }
 
         const u3 = getResults(ids.upper3);
-        for (const r of u3.slice(0, 5)) {
+        for (const r of u3.slice(0, F.u3Gf)) {
             if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); }
         }
 
         const l3 = getResults(ids.lower3);
-        for (const r of l3.slice(0, 2)) {
+        for (const r of l3.slice(0, F.l3Gf)) {
             if (!alreadyIn.has(r.id)) { qualified.push(r.id); alreadyIn.add(r.id); }
         }
 
@@ -1105,7 +1114,7 @@ class Career {
         // de la Grand Finals (que se quedaba en 15 jugadores en vez de 16).
         const cumulative = this._getFncsCumulativeRanking(ids);
         for (const id of cumulative) {
-            if (grandsIds.size >= 5) break;
+            if (grandsIds.size >= this.format.direct) break;
             if (!grandsIds.has(id)) grandsIds.add(id);
         }
 
@@ -1116,7 +1125,7 @@ class Career {
     _getFncsCumulativeUpper(ids) {
         const grandsIds = this._getPreBracketGrandsIds(ids);
         const cumulative = this._getFncsCumulativeRanking(ids);
-        return cumulative.filter(id => !grandsIds.has(id)).slice(0, 16);
+        return cumulative.filter(id => !grandsIds.has(id)).slice(0, this.format.u1Size);
     }
 
     // Tabla acumulativa "de verdad": para cada una de las 3 semanas de clasificatorios,
@@ -1141,7 +1150,7 @@ class Career {
             ];
             for (const { phase, results } of phases) {
                 for (const r of results) {
-                    const pts = calculateSeriesPoints(phase, r.rank);
+                    const pts = calculateSeriesPoints(phase, r.rank, this.lobbySize);
                     if (weekBest[r.id] === undefined || pts > weekBest[r.id]) weekBest[r.id] = pts;
                 }
             }
@@ -1188,7 +1197,7 @@ class Career {
             // Flechitas de dirección SOLO en los brackets de semifinales (Upper/Lower 1-3):
             // ↑ = sigue vivo/sube de bracket, ↓ = desciende de bracket o queda eliminado.
             const isBracket = !!event.fncsBracket;
-            const extraTiers = FNCS_CUTOFF_TIERS[event.presetId];
+            const extraTiers = fncsCutoffTiers(this.format)[event.presetId];
             const tiers = extraTiers ? { ...extraTiers } : {};
             if (isBracket) {
                 if (tiers.ascend2Label) tiers.ascend2Label = `↑ ${tiers.ascend2Label}`;
@@ -1225,7 +1234,7 @@ class Career {
             spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot
         }));
 
-        const config = getPresetConfig(event.presetId);
+        const config = this.presetConfig(event.presetId);
         if (!config) return null;
 
         const menuUI = document.getElementById('menu-ui');
@@ -1274,7 +1283,7 @@ class Career {
         this.postSpotMap(event);
         const participants = this.getEventParticipants(event);
         const preset = TOURNAMENT_PRESETS[event.presetId];
-        const config = getPresetConfig(event.presetId);
+        const config = this.presetConfig(event.presetId);
         if (!config || !preset) return;
 
         const playerDataList = participants.map(p => ({
@@ -1623,7 +1632,7 @@ class Career {
             p.totalCareerKills = 0;
             p.totalCareerPoints = 0;
         });
-        this.calendar = generateSeasonCalendar(this.absoluteSeason);
+        this.calendar = generateSeasonCalendar(this.absoluteSeason, this.lobbySize);
         this.eventHistory = [];
         this.state = 'IDLE';
         this._currentEventId = null;
@@ -1690,7 +1699,8 @@ class Career {
             })),
             bulletin,
             spotDay: this.spotDay || 0,
-            spotMeta: this.spotMeta || {}
+            spotMeta: this.spotMeta || {},
+            lobbySize: this.lobbySize
         };
     }
 
@@ -1725,6 +1735,7 @@ class Career {
             events: Array.isArray(s.events) ? s.events.map(ev => ({ ...ev, results: unpackResults(ev.results, nameOf) })) : s.events
         }));
         c.bulletin = data.bulletin || [];
+        c.lobbySize = data.lobbySize === 20 ? 20 : 16;
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
@@ -2040,7 +2051,50 @@ function _formatRoundCard({ day, name, count, source, pills }) {
     </div>`;
 }
 
-function _getFormatDescriptions() {
+const _ord = (a, b) => (a === b ? `${a}º` : `${a}º-${b}º`);
+
+// Tarjetas del cuadro Upper/Lower de la FNCS según los jugadores por partida (F = careerFormat.getFormat)
+function _fncsBracketHtml(F) {
+    const L = F.L;
+    const u2in = F.u1Gf + F.u1ToU2, u3in = F.u2Gf + F.u2ToU3;
+    return `
+                        <div class="format-bracket-col">
+                            <div class="format-bracket-label"><i class="fas fa-arrow-up"></i> Upper Bracket</div>
+                            ${_formatRoundCard({ day: 1, name: 'Upper 1', count: F.u1Size, source: `Top ${F.u1Size} del acumulado`, pills: [
+                                { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.u1Gf)} → Grand Finals` },
+                                { dir: 'up', color: '#10b981', text: `${_ord(F.u1Gf + 1, u2in)} se mantienen en Upper 2` },
+                                { dir: 'down', color: '#ef4444', text: `${_ord(u2in + 1, F.u1Size)} descienden a Lower 2` }
+                            ] })}
+                            ${_formatRoundCard({ day: 2, name: 'Upper 2', count: L, source: `#${F.u1Gf + 1}-${u2in} de Upper 1 + Top ${F.l1ToU2} de Lower 1`, pills: [
+                                { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.u2Gf)} → Grand Finals` },
+                                { dir: 'up', color: '#10b981', text: `${_ord(F.u2Gf + 1, u3in)} suben a Upper 3` },
+                                { dir: 'down', color: '#ef4444', text: `${_ord(u3in + 1, L)} descienden a Lower 3` }
+                            ] })}
+                            ${_formatRoundCard({ day: 3, name: 'Upper 3 (Reboot)', count: L, source: `#${F.u2Gf + 1}-${u3in} de Upper 2 + Top ${F.l2ToU3} de Lower 2`, pills: [
+                                { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.u3Gf)} → Grand Finals` },
+                                { dir: 'down', color: '#ef4444', text: `${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} pasan a Lower 3` },
+                                { dir: 'down', color: '#ef4444', text: `${_ord(F.u3Gf + F.u3ToL3 + 1, L)} eliminados` }
+                            ] })}
+                        </div>
+                        <div class="format-bracket-col">
+                            <div class="format-bracket-label"><i class="fas fa-arrow-down"></i> Lower Bracket</div>
+                            ${_formatRoundCard({ day: 1, name: 'Lower 1', count: F.l1Size, source: `Siguientes ${F.l1Size} del acumulado`, pills: [
+                                { dir: 'up', color: '#10b981', text: `${_ord(1, F.l1ToU2)} ascienden a Upper 2` },
+                                { dir: 'down', color: '#f59e0b', text: `${_ord(F.l1ToU2 + 1, F.l1Size)} continúan en Lower 2` }
+                            ] })}
+                            ${_formatRoundCard({ day: 2, name: 'Lower 2', count: F.l2Size, source: `#${u2in + 1}-${F.u1Size} de Upper 1 + #${F.l1ToU2 + 1}-${F.l1Size} de Lower 1`, pills: [
+                                { dir: 'up', color: '#10b981', text: `${_ord(1, F.l2ToU3)} ascienden a Upper 3` },
+                                { dir: 'down', color: '#f59e0b', text: `${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} continúan en Lower 3` },
+                                { dir: 'down', color: '#ef4444', text: `${F.l2ToU3 + F.l2ToL3 + 1}º en adelante eliminados` }
+                            ] })}
+                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: L, source: `#${u3in + 1}-${L} de Upper 2 + #${F.l2ToU3 + 1}-${F.l2ToU3 + F.l2ToL3} de Lower 2 + ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} de Upper 3`, pills: [
+                                { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.l3Gf)} → Grand Finals` },
+                                { dir: 'down', color: '#ef4444', text: `${F.l3Gf + 1}º en adelante eliminados` }
+                            ] })}
+                        </div>`;
+}
+
+function _getFormatDescriptions(F) {
     return {
         cashcup: {
             title: 'Cash Cup',
@@ -2052,15 +2106,15 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(16,185,129,0.15); color: #10b981;"><i class="fas fa-door-open"></i></div>
                         <div>
                             <div class="format-phase-title">Open (Abierto)</div>
-                            <div class="format-phase-text">Torneo abierto a todos los jugadores. 10 partidas en lobbies de 16. Los <strong>16 mejores</strong> clasifican a la Final.</div>
+                            <div class="format-phase-text">Torneo abierto a todos los jugadores. 10 partidas en lobbies de ${F.L}. Los <strong>${F.ccFinal} mejores</strong> clasifican a la Final.</div>
                         </div>
                     </div>
-                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 16 clasifican</div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top ${F.ccFinal} clasifican</div>
                     <div class="format-phase">
                         <div class="format-phase-icon" style="background: rgba(245,158,11,0.15); color: #f59e0b;"><i class="fas fa-medal"></i></div>
                         <div>
                             <div class="format-phase-title">Final</div>
-                            <div class="format-phase-text">Los 16 clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
+                            <div class="format-phase-text">Los ${F.ccFinal} clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
                         </div>
                     </div>
                     <div class="format-note"><i class="fas fa-info-circle"></i> Se juega 1 Cash Cup por semana (12 en total por temporada).</div>
@@ -2078,7 +2132,7 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i class="fas fa-door-open"></i></div>
                         <div>
                             <div class="format-phase-title">R1 (Abierto)</div>
-                            <div class="format-phase-text">Abierto a todos. Top 48 clasifican a R2.</div>
+                            <div class="format-phase-text">Abierto a todos. Top ${F.r1Top} clasifican a R2.</div>
                         </div>
                     </div>
                     <div class="format-arrow"><i class="fas fa-arrow-down"></i></div>
@@ -2086,7 +2140,7 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(167,139,250,0.15); color: #a78bfa;"><i class="fas fa-filter"></i></div>
                         <div>
                             <div class="format-phase-title">R2</div>
-                            <div class="format-phase-text">48 jugadores. Top 16 clasifican a R3.</div>
+                            <div class="format-phase-text">${F.r1Top} jugadores. Top ${F.r2Top} clasifican a R3.</div>
                         </div>
                     </div>
                     <div class="format-arrow"><i class="fas fa-arrow-down"></i></div>
@@ -2094,7 +2148,7 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(192,132,252,0.15); color: #c084fc;"><i class="fas fa-star"></i></div>
                         <div>
                             <div class="format-phase-title">R3</div>
-                            <div class="format-phase-text">16 jugadores, 6 partidas. El ganador clasifica directo a Grand Finals.</div>
+                            <div class="format-phase-text">${F.L} jugadores, 6 partidas. El ganador clasifica directo a Grand Finals.</div>
                         </div>
                     </div>
 
@@ -2102,40 +2156,7 @@ function _getFormatDescriptions() {
                     <div class="format-subtitle">Semi-Finals (3 dias)</div>
 
                     <div class="format-bracket">
-                        <div class="format-bracket-col">
-                            <div class="format-bracket-label"><i class="fas fa-arrow-up"></i> Upper Bracket</div>
-                            ${_formatRoundCard({ day: 1, name: 'Upper 1', count: 16, source: 'Top 16 del acumulado', pills: [
-                                { dir: 'up', color: '#fbbf24', text: '1º → Grand Finals' },
-                                { dir: 'up', color: '#10b981', text: '2º-13º se mantienen en Upper 2' },
-                                { dir: 'down', color: '#ef4444', text: '14º-16º descienden a Lower 2' }
-                            ] })}
-                            ${_formatRoundCard({ day: 2, name: 'Upper 2', count: 16, source: '#2-13 de Upper 1 + Top 4 de Lower 1', pills: [
-                                { dir: 'up', color: '#fbbf24', text: '1º → Grand Finals' },
-                                { dir: 'up', color: '#10b981', text: '2º-13º suben a Upper 3' },
-                                { dir: 'down', color: '#ef4444', text: '14º-16º descienden a Lower 3' }
-                            ] })}
-                            ${_formatRoundCard({ day: 3, name: 'Upper 3 (Reboot)', count: 16, source: '#2-13 de Upper 2 + Top 4 de Lower 2', pills: [
-                                { dir: 'up', color: '#fbbf24', text: '1º-5º → Grand Finals' },
-                                { dir: 'down', color: '#ef4444', text: '6º-13º pasan a Lower 3' },
-                                { dir: 'down', color: '#ef4444', text: '14º-16º eliminados' }
-                            ] })}
-                        </div>
-                        <div class="format-bracket-col">
-                            <div class="format-bracket-label"><i class="fas fa-arrow-down"></i> Lower Bracket</div>
-                            ${_formatRoundCard({ day: 1, name: 'Lower 1', count: 32, source: 'Siguientes 32 del acumulado', pills: [
-                                { dir: 'up', color: '#10b981', text: '1º-4º ascienden a Upper 2' },
-                                { dir: 'down', color: '#f59e0b', text: '5º-32º continúan en Lower 2' }
-                            ] })}
-                            ${_formatRoundCard({ day: 2, name: 'Lower 2', count: 31, source: '#14-16 de Upper 1 + #5-32 de Lower 1', pills: [
-                                { dir: 'up', color: '#10b981', text: '1º-4º ascienden a Upper 3' },
-                                { dir: 'down', color: '#f59e0b', text: '5º-9º continúan en Lower 3' },
-                                { dir: 'down', color: '#ef4444', text: '10º-16º eliminados' }
-                            ] })}
-                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: 16, source: '#14-16 de Upper 2 + #5-9 de Lower 2 + 6º-13º de Upper 3', pills: [
-                                { dir: 'up', color: '#fbbf24', text: '1º-2º → Grand Finals' },
-                                { dir: 'down', color: '#ef4444', text: '3º-16º eliminados' }
-                            ] })}
-                        </div>
+${_fncsBracketHtml(F)}
                     </div>
 
                     <div class="format-divider"></div>
@@ -2144,7 +2165,7 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i class="fas fa-redo"></i></div>
                         <div>
                             <div class="format-phase-title">Ultima oportunidad</div>
-                            <div class="format-phase-text">Abierto solo a quien todavía no tiene plaza en Grand Finals. Open + Final (top 16 del Open). Los 2 mejores de la Final clasifican a Grand Finals.</div>
+                            <div class="format-phase-text">Abierto solo a quien todavía no tiene plaza en Grand Finals. Open + Final (top ${F.lcqTop} del Open). Los ${F.lcqGf} mejores de la Final clasifican a Grand Finals.</div>
                         </div>
                     </div>
 
@@ -2154,7 +2175,7 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(251,191,36,0.15); color: #fbbf24;"><i class="fas fa-trophy"></i></div>
                         <div>
                             <div class="format-phase-title">La Gran Final</div>
-                            <div class="format-phase-text">16 jugadores, 12 partidas en 2 dias. PR multiplicado x10. El torneo mas importante de la temporada.</div>
+                            <div class="format-phase-text">${F.L} jugadores, 12 partidas en 2 dias. PR multiplicado x10. El torneo mas importante de la temporada.</div>
                         </div>
                     </div>
                 </div>
@@ -2170,23 +2191,23 @@ function _getFormatDescriptions() {
                         <div class="format-phase-icon" style="background: rgba(236,72,153,0.15); color: #ec4899;"><i class="fas fa-door-open"></i></div>
                         <div>
                             <div class="format-phase-title">Open (Abierto)</div>
-                            <div class="format-phase-text">Torneo abierto. 10 partidas, lobbies de 16. Los <strong>32 mejores</strong> clasifican a los Heats.</div>
+                            <div class="format-phase-text">Torneo abierto. 10 partidas, lobbies de ${F.L}. Los <strong>${F.dhOpenTop} mejores</strong> clasifican a los Heats.</div>
                         </div>
                     </div>
-                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 32 clasifican</div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top ${F.dhOpenTop} clasifican</div>
                     <div class="format-phase">
                         <div class="format-phase-icon" style="background: rgba(244,63,94,0.15); color: #f43f5e;"><i class="fas fa-fire"></i></div>
                         <div>
                             <div class="format-phase-title">Heats (2 heats simultaneos)</div>
-                            <div class="format-phase-text">Los 32 clasificados se reparten equitativamente en 2 Heats de 16 jugadores cada uno (alternando posiciones: 1o, 3o, 5o... al Heat 1; 2o, 4o, 6o... al Heat 2). 6 partidas. Top 8 de cada Heat a la Final.</div>
+                            <div class="format-phase-text">Los ${F.dhOpenTop} clasificados se reparten equitativamente en 2 Heats de ${F.L} jugadores cada uno (alternando posiciones: 1o, 3o, 5o... al Heat 1; 2o, 4o, 6o... al Heat 2). 6 partidas. Top ${F.dhHeatTop} de cada Heat a la Final.</div>
                         </div>
                     </div>
-                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top 8 de cada Heat</div>
+                    <div class="format-arrow"><i class="fas fa-arrow-down"></i> Top ${F.dhHeatTop} de cada Heat</div>
                     <div class="format-phase">
                         <div class="format-phase-icon" style="background: rgba(225,29,72,0.15); color: #e11d48;"><i class="fas fa-star"></i></div>
                         <div>
                             <div class="format-phase-title">Final</div>
-                            <div class="format-phase-text">16 jugadores (8 de cada Heat), 8 partidas. Las kills valen mas en esta fase. PR multiplicado x3.</div>
+                            <div class="format-phase-text">${F.L} jugadores (${F.dhHeatTop} de cada Heat), 8 partidas. Las kills valen mas en esta fase. PR multiplicado x3.</div>
                         </div>
                     </div>
                     <div class="format-note"><i class="fas fa-info-circle"></i> Se juega 1 DreamHack por temporada, alrededor de la semana 6.</div>
@@ -2308,7 +2329,7 @@ function renderCareerUI(career) {
                         <div class="career-event-name-big">${nextUpcoming.name}</div>
                         <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
                         <div class="career-event-stats">
-                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.playersPerMatch || 16} jug/lobby</span>
+                            <span>${career.presetConfig(nextUpcoming.presetId)?.playersPerMatch || 16} jug/lobby</span>
                             <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas</span>
                         </div>
                         ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
@@ -2616,7 +2637,7 @@ function renderCareerUI(career) {
 
     // --- Formats panel ---
     document.getElementById('career-panel-formats')?.addEventListener('click', () => {
-        _openFormatsModal();
+        _openFormatsModal(career);
     });
 
     // --- FNCS panel ---
@@ -3247,12 +3268,12 @@ function _openPlayerDetailModal(career, playerId) {
 
 // --- FORMATOS MODAL ---
 
-function _openFormatsModal() {
+function _openFormatsModal(career) {
     const modal = document.getElementById('career-formats-modal');
     const body = document.getElementById('career-formats-body');
     if (!modal || !body) return;
 
-    const formats = _getFormatDescriptions();
+    const formats = _getFormatDescriptions(career.format);
 
     const showTab = (tabKey) => {
         body.innerHTML = formats[tabKey].html;
@@ -3345,7 +3366,7 @@ function _openFNCSModal(career) {
                 e.results.forEach(r => {
                     const stat = playerStats[r.id];
                     if (!stat) return;
-                    const pts = calculateSeriesPoints(phase, r.rank);
+                    const pts = calculateSeriesPoints(phase, r.rank, career.lobbySize);
                     if (week === 1 && pts >= stat.PTS_S1) { stat.S1_pos = r.rank; stat.PTS_S1 = pts; stat.S1_phase = phase; }
                     if (week === 2 && pts >= stat.PTS_S2) { stat.S2_pos = r.rank; stat.PTS_S2 = pts; stat.S2_phase = phase; }
                     if (week === 3 && pts >= stat.PTS_S3) { stat.S3_pos = r.rank; stat.PTS_S3 = pts; stat.S3_phase = phase; }
@@ -3385,8 +3406,9 @@ function _openFNCSModal(career) {
         const cumulativeGrandsIds = new Set();
         const sortedByPts = leaderboard.filter(p => !weeklyWinnerIds.has(p.id) && p.totalPoints > 0)
             .sort((a, b) => b.totalPoints - a.totalPoints || a.topMedio - b.topMedio || a.bestTop - b.bestTop || a.nombre.localeCompare(b.nombre));
-        if (sortedByPts.length >= 1) cumulativeGrandsIds.add(sortedByPts[0].id);
-        if (sortedByPts.length >= 2) cumulativeGrandsIds.add(sortedByPts[1].id);
+        // Plazas directas: ganadores semanales + los mejores de la tabla hasta completar F.direct (5)
+        const nCum = Math.max(0, career.format.direct - weeklyWinnerIds.size);
+        for (let i = 0; i < nCum && i < sortedByPts.length; i++) cumulativeGrandsIds.add(sortedByPts[i].id);
 
         const allGrandsIds = new Set([...weeklyWinnerIds, ...cumulativeGrandsIds]);
 
@@ -3394,11 +3416,11 @@ function _openFNCSModal(career) {
         const upperIds = new Set();
         const restSorted = leaderboard.filter(p => !allGrandsIds.has(p.id) && p.totalPoints > 0)
             .sort((a, b) => b.totalPoints - a.totalPoints || a.topMedio - b.topMedio || a.bestTop - b.bestTop || a.nombre.localeCompare(b.nombre));
-        for (const p of restSorted) { if (upperIds.size >= 16) break; upperIds.add(p.id); }
+        for (const p of restSorted) { if (upperIds.size >= career.format.u1Size) break; upperIds.add(p.id); }
 
         // Lower bracket: siguientes 32
         const lowerIds = new Set();
-        for (const p of restSorted) { if (!upperIds.has(p.id) && lowerIds.size < 32) lowerIds.add(p.id); }
+        for (const p of restSorted) { if (!upperIds.has(p.id) && lowerIds.size < career.format.l1Size) lowerIds.add(p.id); }
 
         return { weeklyWinnerIds, cumulativeGrandsIds, allGrandsIds, guaranteed, upperIds, lowerIds, winners };
     }
@@ -3572,23 +3594,16 @@ function _openFNCSModal(career) {
         const leaderboard = buildCumulativeData();
         const q = getQualificationSets(leaderboard);
 
+        const F = career.format;
+        const mk = (n, f) => Array.from({ length: n }, (_, i) => f(i));
         const slots = [
-            { label: 'Ganador S1', source: 'Qualifiers', id: null },
-            { label: 'Ganador S2', source: 'Qualifiers', id: null },
-            { label: 'Ganador S3', source: 'Qualifiers', id: null },
-            { label: 'Acumulativo #1', source: 'Qualifiers', id: null },
-            { label: 'Acumulativo #2', source: 'Qualifiers', id: null },
-            { label: 'Upper 1 Winner', source: 'Upper', id: null },
-            { label: 'Upper 2 Winner', source: 'Upper', id: null },
-            { label: 'Upper 3 VR #1', source: 'Upper', id: null },
-            { label: 'Upper 3 VR #2', source: 'Upper', id: null },
-            { label: 'Upper 3 VR #3', source: 'Upper', id: null },
-            { label: 'Upper 3 VR #4', source: 'Upper', id: null },
-            { label: 'Upper 3 Winner', source: 'Upper', id: null },
-            { label: 'Lower 3 #1', source: 'Lower', id: null },
-            { label: 'Lower 3 #2', source: 'Lower', id: null },
-            { label: 'LCQ #1', source: 'LCQ', id: null },
-            { label: 'LCQ #2', source: 'LCQ', id: null },
+            ...mk(3, i => ({ label: `Ganador S${i + 1}`, source: 'Qualifiers', id: null })),
+            ...mk(F.direct - 3, i => ({ label: `Acumulativo #${i + 1}`, source: 'Qualifiers', id: null })),
+            ...mk(F.u1Gf, i => ({ label: F.u1Gf === 1 ? 'Upper 1 Winner' : `Upper 1 #${i + 1}`, source: 'Upper', id: null })),
+            ...mk(F.u2Gf, i => ({ label: F.u2Gf === 1 ? 'Upper 2 Winner' : `Upper 2 #${i + 1}`, source: 'Upper', id: null })),
+            ...mk(F.u3Gf, i => ({ label: `Upper 3 #${i + 1}`, source: 'Upper', id: null })),
+            ...mk(F.l3Gf, i => ({ label: `Lower 3 #${i + 1}`, source: 'Lower', id: null })),
+            ...mk(F.lcqGf, i => ({ label: `LCQ #${i + 1}`, source: 'LCQ', id: null })),
         ];
 
         // Fill weekly winners
@@ -3600,23 +3615,19 @@ function _openFNCSModal(career) {
         // Fill cumulative
         const cumSorted = leaderboard.filter(p => !q.weeklyWinnerIds.has(p.id) && p.totalPoints > 0)
             .sort((a, b) => b.totalPoints - a.totalPoints);
-        if (cumSorted.length >= 1) slots[3].id = cumSorted[0].id;
-        if (cumSorted.length >= 2) slots[4].id = cumSorted[1].id;
+        for (let i = 0; i < F.direct - 3 && i < cumSorted.length; i++) slots[3 + i].id = cumSorted[i].id;
 
         // Fill bracket winners from completed events
         const fncsIds = career.calendar.find(e => e.fncsIds)?.fncsIds;
         if (fncsIds) {
             const getRes = (evtId) => career.calendar.find(e => e.id === evtId)?.results || [];
-            const u1 = getRes(fncsIds.upper1); if (u1[0]) slots[5].id = u1[0].id;
-            const u2 = getRes(fncsIds.upper2); if (u2[0]) slots[6].id = u2[0].id;
-            const u3 = getRes(fncsIds.upper3);
-            for (let i = 0; i < 5 && i < u3.length; i++) slots[7 + i].id = u3[i].id;
-            const l3 = getRes(fncsIds.lower3);
-            if (l3[0]) slots[12].id = l3[0].id;
-            if (l3[1]) slots[13].id = l3[1].id;
-            const lcq = getRes(fncsIds.lcqFinal);
-            if (lcq[0]) slots[14].id = lcq[0].id;
-            if (lcq[1]) slots[15].id = lcq[1].id;
+            let pos = F.direct;
+            const fill = (res, n) => { for (let i = 0; i < n && i < res.length; i++) slots[pos + i].id = res[i].id; pos += n; };
+            fill(getRes(fncsIds.upper1), F.u1Gf);
+            fill(getRes(fncsIds.upper2), F.u2Gf);
+            fill(getRes(fncsIds.upper3), F.u3Gf);
+            fill(getRes(fncsIds.lower3), F.l3Gf);
+            fill(getRes(fncsIds.lcqFinal), F.lcqGf);
         }
 
         const sourceColors = { Qualifiers: '#8b5cf6', Upper: '#10b981', Lower: '#f59e0b', LCQ: '#f43f5e' };
@@ -3645,34 +3656,37 @@ function _openFNCSModal(career) {
         // bracket o queda eliminado (naranja si sigue vivo en el Lower, rojo si es un descenso
         // real desde el Upper o una eliminación definitiva) — ver petición de "flechitas" y
         // "descensos y eliminaciones en rojo".
+        const F = career.format, L = F.L;
+        const u2in = F.u1Gf + F.u1ToU2, u3in = F.u2Gf + F.u2ToU3;
+        const topTxt = (n, tail) => (n === 1 ? `↑ 1º ${tail}` : `↑ Top ${n} ${tail}`);
         const brackets = [
             { id: fncsIds.upper1, label: 'Upper 1', lines: [
-                { pos: 1, text: '↑ 1º a Grand Finals', color: '#fbbf24' },
-                { pos: 13, text: '↑ Top 13 se mantienen en Upper 2', color: '#10b981' },
-                { pos: 16, text: '↓ Descienden a Lower 2', color: '#ef4444' }
+                { pos: F.u1Gf, text: topTxt(F.u1Gf, 'a Grand Finals'), color: '#fbbf24' },
+                { pos: u2in, text: `↑ Top ${u2in} se mantienen en Upper 2`, color: '#10b981' },
+                { pos: F.u1Size, text: '↓ Descienden a Lower 2', color: '#ef4444' }
             ] },
             { id: fncsIds.upper2, label: 'Upper 2', lines: [
-                { pos: 1, text: '↑ 1º a Grand Finals', color: '#fbbf24' },
-                { pos: 13, text: '↑ Top 13 a Upper 3', color: '#10b981' },
-                { pos: 16, text: '↓ Descienden a Lower 3', color: '#ef4444' }
+                { pos: F.u2Gf, text: topTxt(F.u2Gf, 'a Grand Finals'), color: '#fbbf24' },
+                { pos: u3in, text: `↑ Top ${u3in} a Upper 3`, color: '#10b981' },
+                { pos: L, text: '↓ Descienden a Lower 3', color: '#ef4444' }
             ] },
             { id: fncsIds.upper3, label: 'Upper 3 (Reboot)', lines: [
-                { pos: 5, text: '↑ Top 5 a Grand Finals', color: '#fbbf24' },
-                { pos: 13, text: '↓ 6º-13º a Lower 3', color: '#ef4444' },
-                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+                { pos: F.u3Gf, text: `↑ Top ${F.u3Gf} a Grand Finals`, color: '#fbbf24' },
+                { pos: F.u3Gf + F.u3ToL3, text: `↓ ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} a Lower 3`, color: '#ef4444' },
+                { pos: L, text: '↓ Eliminados', color: '#ef4444' }
             ] },
             { id: fncsIds.lower1, label: 'Lower 1', lines: [
-                { pos: 4, text: '↑ Top 4 ascienden a Upper 2', color: '#10b981' },
-                { pos: 32, text: '↓ Resto a Lower 2', color: '#f59e0b' }
+                { pos: F.l1ToU2, text: `↑ Top ${F.l1ToU2} ascienden a Upper 2`, color: '#10b981' },
+                { pos: F.l1Size, text: '↓ Resto a Lower 2', color: '#f59e0b' }
             ] },
             { id: fncsIds.lower2, label: 'Lower 2', lines: [
-                { pos: 4, text: '↑ Top 4 ascienden a Upper 3', color: '#10b981' },
-                { pos: 9, text: '↓ 5º-9º a Lower 3', color: '#f59e0b' },
-                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+                { pos: F.l2ToU3, text: `↑ Top ${F.l2ToU3} ascienden a Upper 3`, color: '#10b981' },
+                { pos: F.l2ToU3 + F.l2ToL3, text: `↓ ${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} a Lower 3`, color: '#f59e0b' },
+                { pos: F.l2Size, text: '↓ Eliminados', color: '#ef4444' }
             ] },
             { id: fncsIds.lower3, label: 'Lower 3', lines: [
-                { pos: 2, text: '↑ Top 2 a Grand Finals', color: '#fbbf24' },
-                { pos: 16, text: '↓ Eliminados', color: '#ef4444' }
+                { pos: F.l3Gf, text: `↑ Top ${F.l3Gf} a Grand Finals`, color: '#fbbf24' },
+                { pos: L, text: '↓ Eliminados', color: '#ef4444' }
             ] },
         ];
 
@@ -3733,8 +3747,8 @@ function _openFNCSModal(career) {
 
 let activeCareer = null;
 
-function startNewCareer(playerDataList) {
-    activeCareer = new Career(playerDataList);
+function startNewCareer(playerDataList, opts = {}) {
+    activeCareer = new Career(playerDataList, opts);
     activeCareer.showCareerScreen();
     return activeCareer;
 }
