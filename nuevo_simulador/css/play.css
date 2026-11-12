@@ -1,7 +1,5 @@
 /* HUD del modo Jugar (jugar.html y torneos con "Participar yo") */
 .play-hud { position: absolute; inset: 0; pointer-events: none; font-family: Inter, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; user-select: none; }
-.ph-top { position: absolute; top: 12px; right: 200px; display: flex; gap: 6px; }
-.ph-chip { background: rgba(0,0,0,0.55); padding: 5px 12px; border-radius: 6px; font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
 .ph-cross { --gap: 4px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
 .ph-cross i { position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
 .ph-cross i:nth-child(1) { width: 2px; height: 8px; left: -1px; bottom: var(--gap); }
@@ -18,9 +16,30 @@
 .ph-heal div { height: 100%; background: #22c55e; }
 .ph-heal span { position: absolute; inset: 0; text-align: center; font-size: 0.75rem; font-weight: 700; line-height: 18px; }
 .ph-note { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); font-weight: 700; color: #fde68a; }
-.ph-feed { position: absolute; top: 50px; right: 200px; text-align: right; font-size: 0.85rem; display: flex; flex-direction: column; gap: 3px; }
+.ph-feed { position: absolute; top: 12px; right: 210px; text-align: right; font-size: 0.85rem; display: flex; flex-direction: column; gap: 3px; }
 .ph-feed div { background: rgba(0,0,0,0.45); padding: 2px 8px; border-radius: 4px; }
-.ph-map { position: absolute; top: 12px; right: 12px; width: 180px; height: 180px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.5); background: #1e293b; }
+.ph-mapbox { position: absolute; top: 12px; right: 12px; width: 184px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.ph-map { display: block; width: 180px; height: 180px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.5); background: #1e293b; }
+/* Debajo del minimapa: tiempo de zona · vivos · bajas */
+.ph-mapinfo { display: flex; justify-content: flex-end; gap: 12px; font-weight: 800; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.ph-mapinfo span { display: inline-flex; align-items: center; gap: 4px; }
+.ph-mapinfo svg { width: 16px; height: 16px; color: #e2e8f0; filter: drop-shadow(0 1px 1px #000); }
+.ph-mapinfo .mi-zone svg { color: #c4b5fd; }
+.ph-mapinfo .mi-zone.closing { color: #e9d5ff; }
+.ph-mapinfo .mi-zone.closing svg { color: #a855f7; animation: ph-blink 1s ease-in-out infinite; }
+@keyframes ph-blink { 50% { opacity: 0.35; } }
+/* Storm surge personal */
+.ph-surge:empty { display: none; }
+.ph-surge .sg { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.sg-num { font-size: 1.25rem; font-weight: 900; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sg-tag { display: flex; align-items: center; height: 24px; padding: 0 10px 0 0; background: linear-gradient(90deg, rgba(56,104,190,0.95), rgba(30,58,138,0.9)); font-weight: 900; font-size: 0.78rem; letter-spacing: 0.04em; white-space: nowrap; border-radius: 3px; }
+.sg-ic { width: 34px; height: 34px; margin: -6px 6px -6px -14px; display: grid; place-items: center; background: #3b6fd1; border: 2px solid #c7d7fb; border-radius: 50%; color: #e0e7ff; box-shadow: 0 1px 4px rgba(0,0,0,0.6); }
+.sg-ic svg { width: 20px; height: 20px; }
+.sg.below .sg-num { color: #f87171; }
+.sg.below .sg-tag { background: linear-gradient(90deg, rgba(185,28,28,0.95), rgba(127,29,29,0.9)); }
+.sg.below .sg-ic { background: #dc2626; border-color: #fecaca; }
+.sg.below.active .sg-ic { animation: ph-blink 0.8s ease-in-out infinite; }
+.sg.warn { opacity: 0.8; }
 .ph-bars { position: absolute; left: 18px; bottom: 44px; width: 280px; display: flex; flex-direction: column; gap: 5px; }
 .ph-bar { position: relative; height: 20px; background: rgba(0,0,0,0.55); border-radius: 4px; overflow: hidden; }
 .ph-bar div { height: 100%; transition: width 0.15s; }
