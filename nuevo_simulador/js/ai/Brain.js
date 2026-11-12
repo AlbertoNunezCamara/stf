@@ -131,6 +131,14 @@ export function perceive(match, p, now) {
         const s = match.sightBetween(p, e, now);
         if (!s.visible) continue;
         if (s.piece) {
+            // Desde su propia caja: va asomándose y vigilando, así que ve venir a la gente (algo peor)
+            const pc = Builds.pieceCenter(s.piece);
+            const own = (s.piece.owner === p.id || (p.team != null && s.piece.team === p.team)) && hyp(pc.x, pc.y, p.x, p.y) < 0.6;
+            if (own && p.isBoxed) {
+                const pr = (1 - d / range) * (0.35 + per * 0.5) + (now - (e.lastShotTime || 0) < 1200 ? 0.4 : 0);
+                if ((m0 && m0.seenT && now - m0.seenT < 2000) || rnd() < pr) remember(b, e, e.x, e.y, now, 'vista', 0, true);
+                continue;
+            }
             // Tras sus construcciones: se le "ve" construir/editar, pero no se le puede leer
             if (m0) remember(b, e, e.x, e.y, now, 'construcciones', 0.6, false);
             continue;
@@ -452,7 +460,9 @@ export function think(match, p, now) {
         const why = rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
-        if (there && phase >= (b.mind.type === 'closed' ? 2 : 3)) add('HOLD', 0.32 + pos * 0.15 + (b.mind.type === 'closed' ? 0.1 : 0), { x: rot.x, y: rot.y, why: 'Ya está en su posición: aguanta y construye' });
+        // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
+        const closed = b.mind.type === 'closed';
+        if (there && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0), { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
@@ -663,6 +673,7 @@ export function act(match, p, now) {
     const g = b.goal;
     p.shootTarget = null;
     p.shootMode = null;
+    p._holdBox = false;
     if (!g) return null;
     const s = match.storm;
     const safeR = Math.max(0.5, s.radius - 0.8);
@@ -736,17 +747,7 @@ export function act(match, p, now) {
             p._rebootVanTarget = van;
             return null;
         }
-        case 'HOLD': {
-            selfDefense();
-            // Dispara o no a quien ve: lo decide una vez por rival (no cada tick)
-            if (!p.shootTarget && threat && td < 7 && p.inventory.rifle) {
-                if (!b.holdShot || b.holdShot.id !== threat.id || now > b.holdShot.until) b.holdShot = { id: threat.id, yes: rnd() < 0.5 + st(p, 'aggression') * 0.5, until: now + 4000 };
-                if (b.holdShot.yes) { p.shootTarget = threat; p.shootMode = 'commit'; }
-            }
-            p.isBoxed = match.phaseIndex >= 4 && p.totalMaterials > 60;
-            if (p.isBoxed) p.boxTimer = 1500;
-            return null;
-        }
+        case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
         case 'SURGE_POS': {
             if (hyp(p.x, p.y, g.x, g.y) > 0.6 && !p._surgePerch) { selfDefense(); return { x: g.x, y: g.y }; }
@@ -777,6 +778,43 @@ export function act(match, p, now) {
         case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe);
     }
     return null;
+}
+
+// Aguantar posición: nada de quedarse plantado. Encerrado en su cubo (4 paredes y techo, lo
+// levanta Builds), vigilando quién se acerca (desde la caja se asoma: ver percepción) y dando
+// alguna bala en ráfagas cortas antes de volver a taparse (las ediciones las hace ai/Edits.js).
+function holdMove(match, p, b, threat, td, now, selfDefense) {
+    selfDefense();
+    const closed = b.mind && b.mind.type === 'closed';
+    let near = Infinity;
+    for (const m of b.mem.values()) if (m.by !== 'intuición' && !m.ref.isKnocked) near = Math.min(near, hyp(p.x, p.y, m.x, m.y));
+    // En una final, siempre que tenga materiales; si no, desde la fase 3 o con rivales cerca
+    const box = p.totalMaterials > 60 && (closed || match.phaseIndex >= 3 || near < 10);
+    p._holdBox = box;
+    if (box) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); }
+    else if (!p.isHealing) { p.isBoxed = false; p.boxTimer = 0; }
+    // Para encerrarse se pone en el centro de su casilla (en la raya entre dos no le caben las paredes)
+    let move = null;
+    if (box && Builds.enclosure(match, p).walls < 4) {
+        const cx = (Builds.tileOf(p.x) + 0.5) * Builds.TILE, cy = (Builds.tileOf(p.y) + 0.5) * Builds.TILE;
+        if (hyp(p.x, p.y, cx, cy) > 0.07) move = { x: cx, y: cy };
+    }
+    if (p.shootTarget) return move;
+    // Alguien se le echa encima: le recibe a tiros
+    if (threat && td < 3.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; return move; }
+    // A tiro: ráfaga corta (más larga si es agresivo o el rival va tocado) y vuelta a la caja
+    if (threat && td < WEAPONS.RIFLE.range && p.inventory.rifle) {
+        let h = b.holdShot;
+        if (!h || h.id !== threat.id || now > h.next) {
+            const agr = st(p, 'aggression');
+            const easy = threat.hp + threat.shield < 100;
+            const yes = rnd() < (closed ? 0.4 : 0.5) + agr * 0.4 + (easy ? 0.25 : 0);
+            const burst = yes ? 1200 + rnd() * 1500 + agr * 1500 : 0;
+            h = b.holdShot = { id: threat.id, until: now + burst, next: now + burst + (2000 + rnd() * 3000) * (1.3 - agr) };
+        }
+        if (now < h.until) { p.shootTarget = threat; p.shootMode = 'tag'; }
+    }
+    return move;
 }
 
 function farmMove(p, b, g, now, inZone) {
