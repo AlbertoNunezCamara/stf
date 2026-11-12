@@ -10,13 +10,16 @@ import * as Human from './Human.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, MAT_ICONS, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
+import * as Loot from '../Loot.js';
 
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
 const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
 const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
-// Acciones (js/play/controls.js) -> ranura del inventario / pieza de construcción
-const SLOT_ACTS = { rifle: 'rifle', shotgun: 'shotgun', slot3: 'slot3', slot4: 'slot4', slot5: 'slot5', pickaxe: 'PICKAXE' };
+// Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
+const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
+const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
+const AMMO_NAMES = { RIFLE: 'Munición de carabina', SHOTGUN: 'Munición de escopeta' };
 const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
 const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
@@ -258,7 +261,12 @@ export class PlayView extends Viewer3D {
                 else p.input.jumpAt = Date.now();      // salto con margen: vale pulsarlo justo antes de aterrizar
             }
             if (repeat && !BUILD_ACTS[act]) return;
-            if (SLOT_ACTS[act]) { if (this.buildKind) this.setBuild(null); Human.selectSlot(p, SLOT_ACTS[act]); }
+            if (act in SLOT_ACTS) {
+                if (this.buildKind) this.setBuild(null);
+                const v = SLOT_ACTS[act];
+                Human.selectSlot(p, typeof v === 'number' ? Human.slotAt(p, v) : v);
+            }
+            if (act === 'inventory') this.toggleInventory();
             if (BUILD_ACTS[act]) {
                 // Muro/suelo/rampa/tejado: elige la pieza (y entra en construcción). Si ya estaba elegida, la coloca.
                 const k = BUILD_ACTS[act];
@@ -343,6 +351,7 @@ export class PlayView extends Viewer3D {
         });
         el.addEventListener('auxclick', (e) => e.preventDefault());
         document.addEventListener('pointerlockchange', () => {
+            if (document.pointerLockElement === el && this.invOpen) this.toggleInventory(false);
             if (document.pointerLockElement !== el) { this.firing = false; this.aiming = false; }
         });
         el.addEventListener('wheel', (e) => {
@@ -389,6 +398,7 @@ export class PlayView extends Viewer3D {
         this._inv = null;
         this.picks = [];
         this.dmgMarks = [];
+        this.toggleInventory(false);
         const m = this.getMatch();
         if (m && m.bus) this.look.yaw = Math.atan2(-(m.bus.endX - m.bus.startX), -(m.bus.endY - m.bus.startY));
         this.look.pitch = -0.35;
@@ -694,6 +704,119 @@ export class PlayView extends Viewer3D {
         this.el[name].innerHTML = html;
     }
 
+    // Texto del aviso de E según lo que tengas más cerca
+    interactPrompt(p, t, key) {
+        const k = `<b>${esc(key)}</b>`;
+        if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
+        const l = t.ref.loot;
+        if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
+        if (l.type === 'ITEM') {
+            const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
+            const held = p.inventory[p.held];
+            const swap = full && held && held.key ? ` (cambiar por ${esc(ITEM_NAMES[held.key] || held.key)})` : (full ? ' · inventario lleno' : '');
+            return `Pulsa ${k} para coger ${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}${swap}`;
+        }
+        const r = RARITY[l.rarity] || RARITY.COMUN;
+        const cur = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
+        const name = `<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`;
+        return `Pulsa ${k} para coger ${name}` + (cur ? ` (sueltas la ${esc((RARITY[cur.rarity] || RARITY.COMUN).name.toLowerCase())})` : '');
+    }
+
+    // ---------- Inventario: arrastrar para reordenar la barra, clic derecho o botón para tirar ----------
+    toggleInventory(open) {
+        const p = this.human();
+        const on = open ?? !this.invOpen;
+        if (on && (!p || !p.alive || this.spectating || p.inBus)) return;
+        this.invOpen = on;
+        if (!this.invEl) {
+            const el = this.invEl = document.createElement('div');
+            el.className = 'ph-inv';
+            this.hudPlay.appendChild(el);
+            el.addEventListener('dragstart', (e) => {
+                const c = e.target.closest('[data-pos]');
+                if (!c) return;
+                this._dragPos = +c.dataset.pos;
+                e.dataTransfer.effectAllowed = 'move';
+                try { e.dataTransfer.setData('text/plain', c.dataset.pos); } catch (er) { /* nada */ }
+            });
+            el.addEventListener('dragover', (e) => { if (e.target.closest('[data-pos]')) e.preventDefault(); });
+            el.addEventListener('drop', (e) => {
+                const c = e.target.closest('[data-pos]');
+                const hp = this.human();
+                if (!c || !hp || this._dragPos == null) return;
+                e.preventDefault();
+                Human.moveSlot(hp, this._dragPos, +c.dataset.pos);
+                this._dragPos = null;
+                this.renderInventory();
+            });
+            // Sin arrastrar: clic en una ranura y luego en otra las intercambia
+            el.addEventListener('click', (e) => {
+                const hp = this.human();
+                if (!hp) return;
+                const act = e.target.closest('[data-act]');
+                if (act) {
+                    const a = act.dataset.act;
+                    if (a === 'close') this.toggleInventory(false);
+                    else if (a === 'drop') Human.dropSlot(this.match, hp, act.dataset.slot);
+                    else if (a === 'ammo') Human.dropAmmo(this.match, hp, act.dataset.t);
+                    this.renderInventory();
+                    return;
+                }
+                const c = e.target.closest('[data-pos]');
+                if (!c) return;
+                const i = +c.dataset.pos;
+                if (this._pickPos == null) this._pickPos = i;
+                else { Human.moveSlot(hp, this._pickPos, i); this._pickPos = null; }
+                this.renderInventory();
+            });
+            el.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                const c = e.target.closest('[data-pos]');
+                const hp = this.human();
+                if (!c || !hp) return;
+                Human.dropSlot(this.match, hp, Human.slotAt(hp, +c.dataset.pos));
+                this.renderInventory();
+            });
+        }
+        this._pickPos = null;
+        this.invEl.style.display = on ? 'flex' : 'none';
+        if (on) {
+            this.firing = this.aiming = false;
+            document.exitPointerLock?.();
+            this.renderInventory();
+        }
+    }
+
+    renderInventory() {
+        const p = this.human();
+        if (!this.invEl || !this.invOpen || !p) return;
+        const K = Controls.keyOf;
+        const res = Loot.ammoOf(p);
+        const cells = POS_ACTS.map((a, i) => {
+            const s = Human.slotAt(p, i), it = p.inventory[s];
+            let body = '<span class="nm">Vacía</span>', col = '#475569', drop = '';
+            if (it && (it.type || it.key)) {
+                const k = it.type || it.key;
+                const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
+                if (r) col = r.color;
+                body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
+                    + `<span class="sb">${r ? esc(r.name) + ` · ${p._ammo[k]}` : '×' + it.count}</span>`;
+                drop = `<button data-act="drop" data-slot="${s}" title="Tirar al suelo">Tirar</button>`;
+            }
+            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="true" data-pos="${i}" style="border-color:${col}">
+                <b>${esc(K(a))}</b>${body}${drop}</div>`;
+        }).join('');
+        const ammo = ['RIFLE', 'SHOTGUN'].map(t => `<div class="ph-inv-ammo"><span>🧰 ${AMMO_NAMES[t]}</span><b>${res[t] || 0}</b><small>/ ${Loot.AMMO_CAP[t]}</small>`
+            + `<button data-act="ammo" data-t="${t}" ${res[t] ? '' : 'disabled'}>Tirar</button></div>`).join('');
+        const html = `<div class="ph-inv-box">
+            <div class="ph-inv-head"><span>🎒 Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-row">${cells}</div>
+            <div class="ph-inv-hint">Arrastra una ranura (o haz clic en dos) para cambiarlas de sitio · clic derecho: tirar · ${esc(K('inventory'))} cerrar</div>
+            ${ammo}
+        </div>`;
+        if (html !== this._invHtml) { this._invHtml = html; this.invEl.innerHTML = html; }   // (redibujar a medio arrastre lo cortaría)
+    }
+
     updateHud(match) {
         const now = Date.now();
         const p = this.human();
@@ -719,7 +842,9 @@ export class PlayView extends Viewer3D {
         if (!p || this.spectating) return;
         this.updateEvents(match, p, now);
 
-        this.el.lock.style.display = document.pointerLockElement === this.renderer.domElement || this.noLock ? 'none' : 'block';
+        if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
+        else if (this.invOpen && now - (this._invDrawAt || 0) > 250) { this._invDrawAt = now; this.renderInventory(); }
+        this.el.lock.style.display = document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen ? 'none' : 'block';
 
         // Vida y escudo
         this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;
@@ -734,7 +859,7 @@ export class PlayView extends Viewer3D {
 
         // Barra de objetos (en modo construcción, las cuatro piezas)
         const K = Controls.keyOf;
-        const slots = [['PICKAXE', K('pickaxe')], ['rifle', K('rifle')], ['shotgun', K('shotgun')], ['slot3', K('slot3')], ['slot4', K('slot4')], ['slot5', K('slot5')]];
+        const slots = [['PICKAXE', K('pickaxe')], ...POS_ACTS.map((a, i) => [Human.slotAt(p, i), K(a)])];
         const mat = Human.buildMat(p) || p.buildMat;
         if (this.buildKind) this.setHtml('hotbar', BUILD_ORDER.map(k => {
             const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${MAT_ICONS[mat]}`;
@@ -751,7 +876,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo[k]}/${Human.MAGS[k].size}`;
+                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo[k]} · ${Loot.ammoOf(p)[k] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -768,7 +893,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying && p._drop && !p._manualFly) prompt = `Cayendo a <b>${esc(p.spot)}</b> · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir tú`;
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
-        else if (this.match && Human.nearestChest(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para abrir el cofre`;
+        else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
         this.setHtml('prompt', prompt);
 
@@ -822,7 +947,8 @@ export class PlayView extends Viewer3D {
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
             } else {
                 const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
-                ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span>`;
+                const res = Loot.ammoOf(p)[t] || 0;
+                ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
             }
         }
         this.el.reload.style.display = ring ? 'block' : 'none';
@@ -942,6 +1068,8 @@ export class PlayView extends Viewer3D {
         for (const s of ['rifle', 'shotgun']) sig[s] = inv[s] ? inv[s].type + '|' + inv[s].rarity : '';
         for (const s of ['slot3', 'slot4', 'slot5']) if (inv[s]) sig['i:' + inv[s].key] = (sig['i:' + inv[s].key] || 0) + inv[s].count;
         for (const m of ['wood', 'stone', 'metal']) sig['m:' + m] = Math.floor((p.materials || {})[m] || 0);
+        const res = Loot.ammoOf(p);
+        for (const t of ['RIFLE', 'SHOTGUN']) sig['a:' + t] = res[t] || 0;
         const old = this._inv;
         this._inv = sig;
         this.picks = (this.picks || []).filter(x => now - x.at < 2600);
@@ -949,11 +1077,16 @@ export class PlayView extends Viewer3D {
             const add = (text, col, icon = '') => { this.picks.push({ text, col, icon, at: now }); if (this.picks.length > 4) this.picks.shift(); };
             for (const s of ['rifle', 'shotgun']) if (sig[s] && sig[s] !== old[s]) {
                 const it = inv[s], r = RARITY[it.rarity] || RARITY.COMUN;
-                add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${s === 'rifle' ? '1' : '2'}`, r.color, itemIconHtml(it.type, 'pk-img'));
+                const pos = (p.slotOrder || []).indexOf(s);
+                add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(it.type, 'pk-img'));
             }
             for (const key of Object.keys(sig)) if (key.startsWith('i:') && sig[key] > (old[key] || 0)) {
                 const k = key.slice(2);
                 add(`${ITEM_NAMES[k] || k} +${sig[key] - (old[key] || 0)}`, '#e2e8f0', itemIconHtml(k, 'pk-img'));
+            }
+            for (const t of ['RIFLE', 'SHOTGUN']) {
+                const d = sig['a:' + t] - (old['a:' + t] || 0);
+                if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', '🧰');
             }
             // Materiales: solo lo que llega de golpe (cofres, bajas), no lo que se va picando
             for (const m of ['wood', 'stone', 'metal']) {
