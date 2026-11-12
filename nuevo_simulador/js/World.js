@@ -265,6 +265,91 @@ export const World = {
         return null;
     },
 
+    // --- Objetos rompibles (árboles, rocas, coches, vallas, cajas...) ---
+    // Cada objeto: { id, kind: 'tree'|'rock'|'prop', name, mat, hp, maxHp, alive, x, y (mapa),
+    // g (suelo), top, r (m, tronco de los árboles), items (piezas visuales), cells }.
+    // Primer objeto que toca un rayo en metros del mundo (o, d como en Human.castRay), entre t0 y t1
+    objectAlong(o, d, t0, t1) {
+        if (!this.cellObjs) return null;
+        for (let t = t0; t < t1; t += 0.25) {
+            const mx = (o[0] + d[0] * t) / S, my = (o[2] + d[2] * t) / S, y = o[1] + d[1] * t;
+            if (mx < 0 || my < 0 || mx >= 100 || my >= 100) continue;
+            const k = idxOf(mx, my), list = this.cellObjs.get(k);
+            if (!list) continue;
+            for (const c of list) {
+                const ob = this.objects[c.obj];
+                if (!ob.alive) continue;
+                if (ob.kind === 'tree') {
+                    if (y > ob.g - 0.5 && y < ob.top && Math.hypot((mx - ob.x) * S, (my - ob.y) * S) < ob.r) return { t, obj: ob };
+                } else if (c.hi != null && y > c.lo && y < c.hi) return { t, obj: ob };
+            }
+        }
+        return null;
+    },
+
+    // Objeto vivo más cercano a (mx, my) dentro de r unidades de mapa (para el pico)
+    objectNear(mx, my, r = 0.3) {
+        if (!this.cellObjs) return null;
+        const ci = cellX(mx), cj = cellX(my), R = Math.ceil(r / CELL);
+        let best = null, bestD = Infinity;
+        for (let j = cj - R; j <= cj + R; j++) for (let i = ci - R; i <= ci + R; i++) {
+            if (i < 0 || j < 0 || i >= N || j >= N) continue;
+            const list = this.cellObjs.get(j * N + i);
+            if (!list) continue;
+            const d = Math.hypot(centerOf(i) - mx, centerOf(j) - my);
+            if (d > r + CELL || d >= bestD) continue;
+            for (const c of list) {
+                const ob = this.objects[c.obj];
+                // solo lo que está a la altura del cuerpo (las copas no cuentan, el tronco sí)
+                if (ob.alive && (ob.kind === 'tree' ? c.trunk : c.hi != null)) { best = ob; bestD = d; break; }
+            }
+        }
+        return best;
+    },
+
+    // Quita vida a un objeto; al llegar a 0 se rompe (sale de la rejilla y se oculta). Devuelve true si se rompe.
+    damageObject(ob, dmg) {
+        if (!ob || !ob.alive || !(dmg > 0)) return false;
+        ob.hp -= dmg;
+        ob.hitAt = performance.now();
+        if (ob.hp > 0) { shakeObject(ob); return false; }
+        ob.hp = 0;
+        ob.alive = false;
+        this.brokenObjects.add(ob);
+        this.refreshCells(ob.cells);
+        setObjectVisible(ob, false, true);
+        this.breaks.push({ x: ob.x, y: ob.y, z: ob.g + Math.min(3, (ob.top - ob.g) / 2), mat: ob.mat, kind: ob.kind, at: ob.hitAt });
+        if (this.breaks.length > 30) this.breaks.shift();
+        return true;
+    },
+
+    // Todo como al principio (al empezar otra partida)
+    restoreObjects() {
+        if (!this.brokenObjects || !this.brokenObjects.size) return;
+        const cells = [];
+        for (const ob of this.brokenObjects) {
+            ob.alive = true; ob.hp = ob.maxHp;
+            setObjectVisible(ob, true, false);
+            for (const k of ob.cells) cells.push(k);
+        }
+        this.brokenObjects.clear();
+        this.breaks.length = 0;
+        this.refreshCells(cells);
+    },
+
+    // Recalcula las celdas tocadas: valores fijos (terreno, edificios) + objetos que siguen vivos
+    refreshCells(cells) {
+        const B = this._base, cover = new Set();
+        for (const k of cells) {
+            this.blocked[k] = B.blocked[k]; this.solidLo[k] = B.solidLo[k]; this.solidHi[k] = B.solidHi[k];
+            this.res[k] = B.res[k]; this.canopy[k] = B.canopy[k]; this.canopyLo[k] = B.canopyLo[k]; this.canopyHi[k] = B.canopyHi[k];
+            this._solidCell[k] = B.solidCell[k]; this._treeCell[k] = B.treeCell[k];
+            for (const c of this.cellObjs.get(k) || []) if (this.objects[c.obj].alive) applyContrib(this, c);
+            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) cover.add(k + dj * N + di);
+        }
+        for (const k of cover) updateCover(this, k);
+    },
+
     // --- Navegación ---
     // Punto hacia el que debe caminar el agente ahora para llegar a (tx, ty) rodeando obstáculos.
     steer(agent, tx, ty, now) {
@@ -405,7 +490,8 @@ function rasterizeParts(parts, put) {
     for (const [key, list] of parts) {
         const [type, mat] = key.split('|');
         if (SKIP_MATS.has(mat)) continue;
-        for (const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr] of list) {
+        for (const it of list) {
+            const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr] = it;
             if (nr) continue;   // piezas de los interiores: su física son las piezas de towns.mapPieces
             if (sy < 0.5 || Math.abs(rx) > 0.2 || Math.abs(rz) > 0.2) continue;
             if (Math.min(sx, sz) < 0.25) continue;
@@ -428,11 +514,90 @@ function rasterizeParts(parts, put) {
                         const lx = dx * c - dz * s, lz = dx * s + dz * c;
                         if (Math.abs(lx) > sx / 2 + margin || Math.abs(lz) > sz / 2 + margin) continue;
                     }
-                    put(j * N + i, lo, hi, Math.min(sx, sz), res);
+                    put(j * N + i, lo, hi, Math.min(sx, sz), res, it.prop);
                 }
             }
         }
     }
+}
+
+// ---------- Objetos rompibles ----------
+// Vida según material (como las construcciones: madera 150, piedra 300, metal 500, algo menos aquí)
+const OBJ_HP = { wood: 150, stone: 300, metal: 400 };
+// Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
+const PROP_MAT = {
+    streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
+    pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
+    campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
+};
+
+// Escribe en la rejilla lo que aporta un objeto a una celda (mismas reglas que la generación)
+function applyContrib(W, c) {
+    const k = c.k;
+    if (c.hi != null) {
+        if (c.lo < W.solidLo[k]) W.solidLo[k] = c.lo;
+        if (c.hi > W.solidHi[k]) W.solidHi[k] = c.hi;
+    }
+    if (c.res && (c.resForce || !W.res[k] || c.res === 3)) W.res[k] = c.res;
+    if (c.blk) W.blocked[k] = 1;
+    if (c.sol) W._solidCell[k] = 1;
+    if (c.can) {
+        W.canopy[k] = Math.min(1, W.canopy[k] + c.can);
+        if (c.cLo < W.canopyLo[k]) W.canopyLo[k] = c.cLo;
+        if (c.cHi > W.canopyHi[k]) W.canopyHi[k] = c.cHi;
+    }
+    if (c.tree) W._treeCell[k] = 1;
+}
+
+// Celda de cobertura: transitable y pegada a algo que tape el cuerpo (1 dura, 2 blanda)
+function updateCover(W, k) {
+    const i = k % N, j = (k / N) | 0;
+    if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) return;
+    if (W.blocked[k] || W.water[k] === 2) { W.cover[k] = 0; return; }
+    let hard = false, soft = false;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const n = k + dj * N + di;
+        if (W._solidCell[n]) hard = true;
+        else if (W._treeCell[n]) soft = true;
+    }
+    W.cover[k] = hard ? 1 : soft ? 2 : 0;
+}
+
+// Instancias de un objeto en las InstancedMesh de la vista (it.vis = [[malla, índice], ...], lo
+// ponen Towns3D (Kit.build) y Vegetation3D). Se ocultan con una matriz de escala 0.
+function eachInstance(ob, fn) {
+    for (const it of ob.items) for (const v of it.vis || []) {
+        const [mesh, i] = v, arr = mesh.instanceMatrix.array, o = i * 16;
+        if (!v.orig) v.orig = arr.slice(o, o + 16);
+        fn(arr, o, v.orig, mesh);
+    }
+}
+function scaleInstances(ob, f) {
+    eachInstance(ob, (arr, o, orig, mesh) => {
+        for (let n = 0; n < 16; n++) arr[o + n] = n < 12 && n % 4 !== 3 ? orig[n] * f : orig[n];
+        if (f === 0) arr.fill(0, o, o + 16);
+        mesh.instanceMatrix.needsUpdate = true;
+    });
+}
+const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(() => f(performance.now()), 16);
+function setObjectVisible(ob, on, animate) {
+    ob._anim = (ob._anim || 0) + 1;
+    if (on || !animate) { scaleInstances(ob, on ? 1 : 0); return; }
+    // Se encoge hasta desaparecer en ~0,25 s
+    const id = ob._anim, t0 = performance.now();
+    const step = (now) => {
+        if (ob._anim !== id) return;
+        const f = 1 - Math.min(1, (now - t0) / 250);
+        scaleInstances(ob, f * f);
+        if (f > 0) raf(step);
+    };
+    raf(step);
+}
+// Pequeño temblor al recibir un golpe (se encoge un poco y vuelve)
+function shakeObject(ob) {
+    const id = ob._anim = (ob._anim || 0) + 1;
+    scaleInstances(ob, 0.92);
+    setTimeout(() => { if (ob._anim === id && ob.alive) scaleInstances(ob, 1); }, 90);
 }
 
 let initPromise = null;
@@ -508,9 +673,35 @@ export function initWorld() {
 
         // Edificios y objetos de los pueblos
         const solidCell = new Uint8Array(NN);
-        rasterizeParts(data.towns.parts, (k, lo, hi, thick, res) => {
+        const treeCell = new Uint8Array(NN);
+        W._solidCell = solidCell;
+        W._treeCell = treeCell;
+        // Objetos rompibles: lo que aportan a la rejilla se guarda aparte (contribuciones por celda)
+        // y se aplica después de lo fijo, para poder quitarlo al romperse
+        W.objects = [];
+        W.cellObjs = new Map();       // celda -> [contribuciones]
+        W.brokenObjects = new Set();
+        W.breaks = [];                // últimas roturas { x, y, z, mat, kind, at } (efectos de la vista)
+        const contribs = [];
+        const newObject = (o) => { const ob = { id: W.objects.length, alive: true, cells: [], items: [], ...o }; W.objects.push(ob); return ob; };
+        const addContrib = (ob, c) => { c.obj = ob.id; contribs.push(c); };
+        const propObj = new Map();    // grupo de Towns3D -> objeto
+        rasterizeParts(data.towns.parts, (k, lo, hi, thick, res, prop) => {
             const g = W.ground[k];
             if (hi < g + 0.4) return;
+            if (prop) {
+                let ob = propObj.get(prop);
+                if (!ob) { ob = newObject({ kind: 'prop', name: prop.name, items: prop.items, vol: [0, 0, 0, 0] }); propObj.set(prop, ob); }
+                ob.vol[res] += (hi - lo) * Math.max(thick, 0.3);
+                ob.g = Math.min(ob.g ?? g, g); ob.top = Math.max(ob.top ?? hi, hi);
+                addContrib(ob, {
+                    k, lo, hi,
+                    res: lo < g + 1.5 && hi > g + 0.5 ? res : 0,
+                    blk: lo < g + 1.2 && hi > g + 1.4 && thick >= 0.4,
+                    sol: hi > g + 0.9 && lo < g + 1.0,
+                });
+                return;
+            }
             if (lo < g + 1.5 && hi > g + 0.5 && (!W.res[k] || res === 3)) W.res[k] = res;
             if (lo < W.solidLo[k]) W.solidLo[k] = lo;
             if (hi > W.solidHi[k]) W.solidHi[k] = hi;
@@ -538,49 +729,70 @@ export function initWorld() {
             }
         });
 
-        // Vegetación: rocas sólidas, copas de árbol que tapan la vista
+        // Vida y material de los objetos de los pueblos (por nombre o por el volumen de sus piezas)
+        for (const ob of propObj.values()) {
+            const v = ob.vol;
+            ob.mat = PROP_MAT[ob.name] || RESOURCE_MAT[v[3] >= v[1] && v[3] >= v[2] ? 3 : v[1] >= v[2] ? 1 : 2];
+            delete ob.vol;
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (const it of ob.items) { minX = Math.min(minX, it[0]); maxX = Math.max(maxX, it[0]); minZ = Math.min(minZ, it[2]); maxZ = Math.max(maxZ, it[2]); }
+            ob.x = ((minX + maxX) / 2 + HALF) / S; ob.y = ((minZ + maxZ) / 2 + HALF) / S;
+            const size = Math.max(maxX - minX, maxZ - minZ, ob.top - ob.g);
+            ob.maxHp = ob.hp = Math.round(OBJ_HP[ob.mat] * (size < 1.5 ? 0.5 : size > 6 ? 1.5 : 1));
+        }
+
+        // Vegetación: rocas sólidas, copas de árbol que tapan la vista (cada ejemplar es un objeto rompible)
         const veg = data.vegetation;
-        const addCanopy = (x, y, dens, lo, hi) => {
+        const addCanopy = (ob, x, y, dens, lo, hi) => {
             const ci = cellX(x), cj = cellX(y);
             for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
                 const i = ci + di, j = cj + dj;
                 if (i < 0 || j < 0 || i >= N || j >= N) continue;
-                const k = j * N + i, w = di === 0 && dj === 0 ? 1 : (di && dj ? 0.3 : 0.55);
-                W.canopy[k] = Math.min(1, W.canopy[k] + dens * w);
-                if (lo < W.canopyLo[k]) W.canopyLo[k] = lo;
-                if (hi > W.canopyHi[k]) W.canopyHi[k] = hi;
+                const w = di === 0 && dj === 0 ? 1 : (di && dj ? 0.3 : 0.55);
+                addContrib(ob, { k: j * N + i, can: dens * w, cLo: lo, cHi: hi });
             }
         };
-        const treeCell = new Uint8Array(NN);
-        for (const [x, y, g, s, sy] of veg.pine.concat(veg.snowPine)) { addCanopy(x, y, 0.55, g + 1.1, g + 9 * sy); treeCell[idxOf(x, y)] = 1; W.res[idxOf(x, y)] = 1; }
-        for (const [x, y, g, s, sy] of veg.round) { addCanopy(x, y, 0.45, g + 2.3 * sy, g + 7 * sy); treeCell[idxOf(x, y)] = 1; W.res[idxOf(x, y)] = 1; }
-        for (const [x, y, g, s, sy] of veg.cactus) addCanopy(x, y, 0.15, g, g + 3.4 * sy);
-        for (const [x, y, g, s, sy] of veg.rock) {
+        const tree = (it, dens, lo, top, hp, trunk) => {
+            const [x, y, g, s] = it;
+            const ob = newObject({ kind: 'tree', mat: 'wood', items: [it], x, y, g, top, r: 0.75 * s, hp: Math.round(hp * s) });
+            ob.maxHp = ob.hp;
+            addCanopy(ob, x, y, dens, lo, top);
+            if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });
+        };
+        for (const it of veg.pine.concat(veg.snowPine)) tree(it, 0.55, it[2] + 1.1, it[2] + 9 * it[4], 150, true);
+        for (const it of veg.round) tree(it, 0.45, it[2] + 2.3 * it[4], it[2] + 7 * it[4], 150, true);
+        for (const it of veg.cactus) tree(it, 0.15, it[2], it[2] + 3.4 * it[4], 70, false);
+        for (const it of veg.rock) {
+            const [x, y, g, s, sy] = it;
             const rad = 1.6 * s, top = g - 0.2 + 1.1 * sy;
+            const ob = newObject({ kind: 'rock', mat: 'stone', items: [it], x, y, g, top, hp: Math.round(Math.min(600, Math.max(150, 220 * s))) });
+            ob.maxHp = ob.hp;
             const r = rad / S;
             for (let j = cellX(y - r); j <= cellX(y + r); j++) for (let i = cellX(x - r); i <= cellX(x + r); i++) {
                 if (((centerOf(i) - x) * S) ** 2 + ((centerOf(j) - y) * S) ** 2 > rad * rad) continue;
                 const k = j * N + i;
-                W.solidLo[k] = Math.min(W.solidLo[k], g - 1);
-                W.solidHi[k] = Math.max(W.solidHi[k], top);
-                W.res[k] = 2;
-                if (top > W.ground[k] + 1.4) W.blocked[k] = 1;
-                if (top > W.ground[k] + 0.9) solidCell[k] = 1;
+                addContrib(ob, { k, lo: g - 1, hi: top, res: 2, resForce: true, blk: top > W.ground[k] + 1.4, sol: top > W.ground[k] + 0.9 });
             }
         }
 
-        // Celdas de cobertura: transitables y pegadas a algo que tape el cuerpo
-        for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
-            const k = j * N + i;
-            if (W.blocked[k] || W.water[k] === 2) continue;
-            let hard = false, soft = false;
-            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-                const n = k + dj * N + di;
-                if (solidCell[n]) hard = true;
-                else if (treeCell[n]) soft = true;
-            }
-            W.cover[k] = hard ? 1 : soft ? 2 : 0;
+        // Valores fijos (sin objetos) para recalcular las celdas al romper o restaurar, y después los objetos
+        W._base = {
+            blocked: W.blocked.slice(), solidLo: W.solidLo.slice(), solidHi: W.solidHi.slice(), res: W.res.slice(),
+            canopy: W.canopy.slice(), canopyLo: W.canopyLo.slice(), canopyHi: W.canopyHi.slice(),
+            solidCell: solidCell.slice(), treeCell: treeCell.slice(),
+        };
+        for (const c of contribs) {
+            applyContrib(W, c);
+            let list = W.cellObjs.get(c.k);
+            if (!list) W.cellObjs.set(c.k, list = []);
+            list.push(c);
+            const ob = W.objects[c.obj];
+            if (ob.cells[ob.cells.length - 1] !== c.k) ob.cells.push(c.k);
         }
+        for (const ob of W.objects) ob.cells = [...new Set(ob.cells)];
+
+        // Celdas de cobertura: transitables y pegadas a algo que tape el cuerpo
+        for (let k = 0; k < NN; k++) updateCover(W, k);
 
         W._g = new Float32Array(NN);
         W._came = new Int32Array(NN);
