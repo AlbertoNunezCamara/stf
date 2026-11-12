@@ -1,7 +1,6 @@
 import { jugadoresDb, duosDb } from './localdb.js';
 import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, generateSubStats } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { fillSpotSelect } from './play/spot.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
@@ -904,11 +903,8 @@ function showCareerMeBlock(show) {
             <span class="career-me-hint">Juegas con su nombre, spot y stats.</span>
         </div>
         <div class="career-me-fields" data-for="play">
-            <label>Caída en tus partidas <select id="career-me-drop"></select></label>
-            <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos.</span>
+            <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos. Podrás cambiar tu spot (o saltar a mano) cuando quieras desde tu ficha, en la Carrera y en el torneo.</span>
         </div>`;
-
-    fillSpotSelect(document.getElementById('career-me-drop'));
     const radios = block.querySelectorAll('input[name="career-me-mode"]');
     const sync = () => {
         const mode = block.querySelector('input[name="career-me-mode"]:checked')?.value || 'none';
