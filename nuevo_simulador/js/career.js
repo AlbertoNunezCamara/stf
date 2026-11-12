@@ -3,6 +3,7 @@ import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } f
 import { HUMAN_ID } from './play/Human.js';
 import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
+import { writeJson, readJson, storageReport } from './storage.js';
 
 // --- CONSTANTS ---
 
@@ -1786,39 +1787,32 @@ function _toastCareer(msg) {
 // Guarda la carrera. Antes un fallo (almacenamiento lleno) se tragaba en silencio y la carrera volvía
 // a un punto antiguo; ahora se reintenta con una versión reducida y, si tampoco cabe, se avisa en pantalla.
 function saveCareerCheckpoint(career) {
-    const write = (data) => localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), data }));
-    try {
-        write(career.serialize());
+    // 1) Completa: sin comprimir y, si no cabe, comprimida (storage.js); 2) reducida (también con compresión)
+    let res = writeJson(CAREER_STORAGE_KEY, { savedAt: Date.now(), data: career.serialize() });
+    if (res.ok) {
         _careerSaveWarned = false;
         return true;
-    } catch (e) {
-        console.warn('No se pudo guardar la carrera en localStorage:', e.message);
     }
-    try {
-        write(career.serialize({ slim: true }));
+    res = writeJson(CAREER_STORAGE_KEY, { savedAt: Date.now(), data: career.serialize({ slim: true }) });
+    if (res.ok) {
         if (!_careerSaveWarned) {
             _careerSaveWarned = true;
             _toastCareer('Almacenamiento casi lleno: la carrera se guarda en versión reducida (tablón e historial recortados).');
         }
         return true;
-    } catch (e) {
-        if (!_careerSaveWarned) {
-            _careerSaveWarned = true;
-            _toastCareer('⚠ No se pudo guardar la carrera (almacenamiento lleno). Libera espacio borrando torneos/datos guardados.');
-        }
-        console.warn('No se pudo guardar la carrera ni en versión reducida:', e.message);
-        return false;
     }
+    if (!_careerSaveWarned) {
+        _careerSaveWarned = true;
+        const rep = storageReport();
+        const detail = Object.entries(rep).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, kb]) => `${k.replace('stf_', '')} ${kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}`).join(' · ');
+        _toastCareer(`⚠ No se pudo guardar la carrera (almacenamiento lleno). Ocupan: ${detail}. Borra datos guardados que no necesites.`);
+    }
+    console.warn('No se pudo guardar la carrera (ni comprimida ni reducida)', storageReport());
+    return false;
 }
 
 function getSavedCareerInfo() {
-    try {
-        const raw = localStorage.getItem(CAREER_STORAGE_KEY);
-        if (!raw) return null;
-        return JSON.parse(raw);
-    } catch (e) {
-        return null;
-    }
+    return readJson(CAREER_STORAGE_KEY);
 }
 
 function hasSavedCareer() {

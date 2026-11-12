@@ -4,6 +4,7 @@ import { HUMAN_ID } from './play/Human.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
+import { readJson } from './storage.js';
 
 // --- OVR (media de Micro/Macro/Sens) ---
 const OVR_TIER_COLORS = { S: '#fbbf24', A: '#a78bfa', B: '#60a5fa', C: '#34d399', D: '#94a3b8' };
@@ -951,13 +952,10 @@ function refreshContinueCards() {
     const torneoBadge = document.getElementById('menu-torneo-continue-badge');
     let torneoSavedAt = null;
     try {
-        const raw = localStorage.getItem('stf_last_tournament');
+        const parsed = readJson('stf_last_tournament');
         // Un torneo ligado a un evento de Carrera no se ofrece aquí: se continúa desde
         // la propia pantalla de Carrera ("Continuar Torneo" en la tarjeta del evento).
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (!parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
-        }
+        if (parsed && !parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
     } catch (e) { /* ignore */ }
 
     if (torneoCard) {
