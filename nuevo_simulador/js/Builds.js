@@ -265,17 +265,19 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
 // ---------- Edición: plantilla de casillas ----------
 // Casillas: pared 3×3 (columna a lo largo de la pared, en el sentido de +x o +y; fila desde
 // abajo); suelo, rampa y cono 2×2 (columna = x, fila = y). Bit de la casilla = fila·n + columna.
-//  · Pared y suelo: q.edit = casillas quitadas. Algunas combinaciones dan formas propias:
-//    pared → triángulo (quitar una esquina en escalera), arco (centro + fila de abajo) y medio
-//    arco; suelo → puente (quedan dos casillas en diagonal) y esquina redondeada (queda una).
-//    En la pared no puede quedar ningún trozo en el aire.
-//  · Cono: q.edit = esquinas levantadas (1 → cuarto de pirámide, 2 de un lado → rampa,
-//    2 en diagonal → media pirámide invertida, 3 → cuarto de pirámide invertida).
+//  · Pared: q.edit = casillas quitadas, pero solo valen las ediciones de WALL_EDITS (ventana,
+//    puerta, media pared, arco, triángulo…); triángulo, arco y medio arco tienen forma propia.
+//  · Suelo: q.edit = casillas quitadas (cualquiera menos todas); dos en diagonal → puente, una
+//    sola → esquina redondeada.
+//  · Cono: q.edit = esquinas marcadas, que suben hasta CONE_UP (1 → cuarto de pirámide,
+//    2 de un lado → pirámide en rampa, 2 en diagonal → media pirámide invertida, 3 → cuarto de
+//    pirámide invertida).
 //  · Rampa: se edita arrastrando por las casillas en el sentido en que sube. q.rp = por casilla
 //    null (quitada) o [dir, h0, h1] (dir = hacia dónde sube, -1 plano; alturas en pisos).
 //    2 casillas seguidas → media rampa; 3 → rampa en L; 4 en recorrido → rampa en U; las 4 de
 //    otra forma (en dos trazos o con un salto en diagonal) → rampa entera hacia donde se arrastra.
-export const CONE_H = 1.6;
+export const CONE_H = 1.6;      // altura del pico del cono
+export const CONE_UP = 3.2;     // altura de las esquinas levantadas al editarlo
 export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : 2;
 export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
 const clampI = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
@@ -290,6 +292,23 @@ export function cellAt(q, x, y, z) {
         return clampI((z - bottomOf(q)) / LEVEL_H * 3, 3) * 3 + clampI(along / TILE * 3, 3);
     }
     return clampI((y / TILE - q.gy) * 2, 2) * 2 + clampI((x / TILE - q.gx) * 2, 2);
+}
+
+// Casilla de la rejilla de edición que corta el segmento A→B (o -1). La de la pared está en la
+// pared; la de suelos, conos y rampas, plana en la base de la pieza.
+export const GRID_LIFT = 0.15;
+export function editCellOnRay(q, ax, ay, az, bx, by, bz) {
+    if (q.kind === 'wall') {
+        const t = hitShape(q, ax, ay, az, bx, by, bz, true);
+        return t === null ? -1 : cellAt(q, ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t);
+    }
+    const Z = bottomOf(q) + GRID_LIFT;
+    if (Math.abs(bz - az) < 1e-9) return -1;
+    const t = (Z - az) / (bz - az);
+    if (t < 0 || t > 1) return -1;
+    const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    if (tileOf(x) !== q.gx || tileOf(y) !== q.gy) return -1;
+    return cellAt(q, x, y, Z);
 }
 
 // Formas especiales: polígonos en (u, v) de 0 a 1 (pared: u a lo largo, v altura; suelo: u = x, v = y)
@@ -335,24 +354,23 @@ function solidAt(q, u, v) {
     if (poly) return inPoly(poly, u, v);
     return !isCut(q, clampI(v * n, n) * n + clampI(u * n, n));
 }
-// Pared: todo lo que queda tiene que estar unido a la fila de abajo (salvo las formas especiales)
-function wallValid(mask) {
-    if (WALL_SHAPES[mask]) return true;
-    const kept = ~mask & 511;
-    if (!kept) return false;
-    const seen = new Set(), st = [];
-    for (let c = 0; c < 3; c++) if ((kept >> c) & 1) { seen.add(c); st.push(c); }
-    while (st.length) {
-        const i = st.pop(), r = Math.floor(i / 3), c = i % 3;
-        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-            const rr = r + dr, cc = c + dc, j = rr * 3 + cc;
-            if (rr < 0 || rr > 2 || cc < 0 || cc > 2 || !((kept >> j) & 1) || seen.has(j)) continue;
-            seen.add(j); st.push(j);
-        }
-    }
-    for (let i = 0; i < 9; i++) if (((kept >> i) & 1) && !seen.has(i)) return false;
-    return true;
-}
+// Pared: las únicas ediciones que valen (máscara de casillas quitadas; bit fila·3 + columna,
+// fila 0 = abajo, columna 0 = izquierda)
+const WALL_EDITS = new Set([
+    16, 8, 32,              // ventana (centro, desplazada a izquierda o derecha)
+    18, 9, 36,              // puerta (centro, izquierda, derecha)
+    448,                    // media pared
+    40,                     // doble ventana
+    466, 457, 484,          // media pared con puerta (centro, izquierda, derecha)
+    504,                    // pared baja
+    508, 505,               // pared baja pequeña (izquierda, derecha)
+    44, 41,                 // puerta + ventana (y al revés)
+    438, 219,               // pared lateral (izquierda, derecha)
+    502, 475,               // pared lateral pequeña (izquierda, derecha)
+    416, 200, 38, 11,       // triángulo (en sus 4 giros)
+    23,                     // arco
+    54, 27,                 // medio arco (pata a la izquierda, a la derecha)
+]);
 
 // Altura (m sobre su base) de la superficie de una rampa o cono en (u, v) de su casilla; null si ahí no hay
 export function surfaceHeight(q, u, v) {
@@ -360,17 +378,29 @@ export function surfaceHeight(q, u, v) {
     if (q.kind === 'cone') {
         const m = q.edit || 0;
         if (!m) return CONE_H * Math.max(0, 1 - 2 * Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)));
-        const h = (i) => ((m >> i) & 1) ? CONE_H : 0;
+        const h = (i) => ((m >> i) & 1) ? CONE_UP : 0;
         const A = h(0), B = h(1), C = h(2), D = h(3);
-        // Dos triángulos; se parte por la diagonal cuyas esquinas están a la misma altura
-        if (B === C) return u + v <= 1 ? A + (B - A) * u + (C - A) * v : D + (C - D) * (1 - u) + (B - D) * (1 - v);
-        return u >= v ? A + (B - A) * u + (D - B) * v : A + (D - C) * u + (C - A) * v;
+        return coneSplitBC(m)
+            ? (u + v <= 1 ? A + (B - A) * u + (C - A) * v : D + (C - D) * (1 - u) + (B - D) * (1 - v))
+            : (u >= v ? A + (B - A) * u + (D - B) * v : A + (D - C) * u + (C - A) * v);
     }
     if (!q.rp) return (q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u) * LEVEL_H;
     const c = Math.min(1, Math.floor(u * 2)), r = Math.min(1, Math.floor(v * 2));
     const e = q.rp[r * 2 + c];
     return e ? rampCellH(e, u * 2 - c, v * 2 - r) * LEVEL_H : null;
 }
+// El cono editado son dos triángulos. Esquinas A = 0 (casilla 0), B = 1, C = 2, D = 3; diagonales
+// AD y BC. Con 1 o 3 marcadas se parte por la diagonal de la esquina distinta (1 → arista que
+// baja desde la esquina levantada; 3 → valle hacia la esquina baja); con 2 en diagonal, por la
+// diagonal baja (valle). true = diagonal BC.
+export function coneSplitBC(m) {
+    const k = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1);
+    if (k === 1 || k === 3) { const odd = k === 1 ? m : ~m & 15; return odd === 2 || odd === 4; }
+    if (m === 9) return true;      // A y D levantadas: valle por BC
+    if (m === 6) return false;     // B y C levantadas: valle por AD
+    return true;                   // un lado entero: es un plano
+}
+
 // Altura (en pisos) de un trozo de rampa editada en (cu, cv) de su casilla
 export function rampCellH([d, h0, h1], cu, cv) {
     if (d < 0) return h0;
@@ -428,7 +458,7 @@ export function applyEdit(match, q, sel, strokes) {
     if (q.kind === 'ramp') return rampEdit(q, strokes || []);
     sel = sel || 0;
     if (sel === (1 << (n * n)) - 1) return q.kind === 'cone' ? 'No puedes levantar todas las esquinas' : 'No puedes quitar todas las casillas';
-    if (q.kind === 'wall' && !wallValid(sel)) return 'Así quedaría un trozo en el aire';
+    if (q.kind === 'wall' && sel && !WALL_EDITS.has(sel)) return 'Esa edición no existe';
     if (sel) q.edit = sel; else delete q.edit;
     q.editAt = Date.now();
     return '';
@@ -482,7 +512,7 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
     }
     if (raw) {
         // Para editar: la caja que ocupa la rampa o el cono
-        const top = b + (q.kind === 'ramp' ? LEVEL_H : CONE_H) + 0.2;
+        const top = b + (q.kind === 'ramp' ? LEVEL_H : q.edit ? CONE_UP : CONE_H) + 0.2;
         let lo = t0, hi = t1;
         if (Math.abs(bz - az) < 1e-9) { if (az < b - 0.2 || az > top) return null; }
         else {

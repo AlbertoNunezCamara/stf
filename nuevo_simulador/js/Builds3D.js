@@ -3,7 +3,7 @@
 // chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
 import * as THREE from 'three';
 import { TILE, LEVEL_H, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
-    wallShape, floorShape, surfaceHeight, rampCellH, CONE_H } from './Builds.js';
+    wallShape, floorShape, rampCellH, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
 const MAX = 500;
@@ -171,9 +171,9 @@ function surfaceGeometry(tris) {
 }
 const P = (u, v, h) => [(u - 0.5) * W, h, (v - 0.5) * W];
 function coneTris(mask) {
-    const h = (i) => ((mask >> i) & 1) ? CONE_H : 0;
+    const h = (i) => ((mask >> i) & 1) ? CONE_UP : 0;
     const A = P(0, 0, h(0)), B = P(1, 0, h(1)), C = P(0, 1, h(2)), D = P(1, 1, h(3));
-    return h(1) === h(2) ? [[A, B, C], [D, C, B]] : [[A, B, D], [A, D, C]];
+    return coneSplitBC(mask) ? [[A, B, C], [D, C, B]] : [[A, B, D], [A, D, C]];
 }
 function rampTris(rp) {
     const tris = [];
@@ -223,7 +223,6 @@ function patternGeometry(key) {
 }
 
 const PAT_MAX = 96;                 // instancias por forma editada y material
-const RAMP_TILT = -Math.atan2(LEVEL_H, W);
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
 export class BuildsView {
@@ -237,15 +236,15 @@ export class BuildsView {
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
         for (const kind of KINDS) { for (const mat of MATS) this.mesh(kind, mat); this.bpMesh(kind); }
 
-        // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada
+        // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada (se ve
+        // a través de la pieza). La de suelos, conos y rampas va siempre plana en su base.
         const cell = 0.9;
         this.cellGeo = {
             wall: new THREE.BoxGeometry(W / 3 * cell, LEVEL_H / 3 * cell, 0.46),
-            flat: new THREE.BoxGeometry(W / 2 * cell, 0.46, W / 2 * cell),
-            ramp: new THREE.BoxGeometry(W / 2 * cell, 0.46, Math.hypot(W, LEVEL_H) / 2 * cell),
+            flat: new THREE.BoxGeometry(W / 2 * cell, 0.12, W / 2 * cell),
         };
-        const kept = new THREE.MeshBasicMaterial({ color: '#1ea7ff', transparent: true, opacity: 0.45, depthWrite: false });
-        const marked = new THREE.MeshBasicMaterial({ color: '#9aa1a9', transparent: true, opacity: 0.7, depthWrite: false });
+        const kept = new THREE.MeshBasicMaterial({ color: '#1ea7ff', transparent: true, opacity: 0.45, depthWrite: false, depthTest: false });
+        const marked = new THREE.MeshBasicMaterial({ color: '#9aa1a9', transparent: true, opacity: 0.7, depthWrite: false, depthTest: false });
         this.editCells = {};
         for (const k of Object.keys(this.cellGeo)) {
             for (const [state, m] of [['kept', kept], ['marked', marked]]) {
@@ -257,9 +256,17 @@ export class BuildsView {
                 this.editCells[k + '|' + state] = im;
             }
         }
+        // Flechas de la rampa: el recorrido que se va arrastrando (hacia donde sube)
+        const arrow = new THREE.Shape([[-0.3, -0.75], [0.3, -0.75], [0.3, 0.1], [0.75, 0.1], [0, 0.85], [-0.75, 0.1], [-0.3, 0.1]].map(([x, y]) => new THREE.Vector2(x, y)));
+        const ag = new THREE.ShapeGeometry(arrow);
+        ag.rotateX(Math.PI / 2);   // tumbada en el suelo, apuntando a +Z
+        this.arrows = new THREE.InstancedMesh(ag, new THREE.MeshBasicMaterial({ color: '#fde047', side: THREE.DoubleSide, depthWrite: false, depthTest: false }), 8);
+        this.arrows.count = 0;
+        this.arrows.frustumCulled = false;
+        this.arrows.renderOrder = 6;
+        scene.add(this.arrows);
         this._m4 = new THREE.Matrix4();
         this._q = new THREE.Quaternion();
-        this._q2 = new THREE.Quaternion();
         this._e = new THREE.Euler();
         this._p = new THREE.Vector3();
         this._s = new THREE.Vector3();
@@ -360,7 +367,7 @@ export class BuildsView {
         for (const im of Object.values(this.editCells)) im.count = 0;
         const n = b && editGrid(b);
         if (n) {
-            const { _m4: m4, _q: q, _q2: q2, _e: e, _p: p, _s: s, _c: c } = this;
+            const { _m4: m4, _q: q, _e: e, _p: p, _s: s, _c: c } = this;
             const { sel = 0, hover = -1 } = b._edit;
             const base = bottomOf(b);
             s.set(1, 1, 1);
@@ -377,15 +384,8 @@ export class BuildsView {
                 } else {
                     const u = (col + 0.5) / 2, v = (r + 0.5) / 2;
                     mx = (b.gx + u) * TILE; my = (b.gy + v) * TILE;
-                    if (b.kind === 'ramp' && !b.rp) {
-                        y = base + surfaceHeight(b, u, v);
-                        e.set(0, RAMP_RY[b.dir], 0); q.setFromEuler(e);
-                        e.set(RAMP_TILT, 0, 0); q2.setFromEuler(e); q.multiply(q2);
-                        geo = 'ramp';
-                    } else {
-                        y = base + (b.kind === 'floor' ? 0.15 : (surfaceHeight(b, u, v) ?? 0) + 0.1);
-                        q.identity();
-                    }
+                    y = base + GRID_LIFT;
+                    q.identity();
                 }
                 p.set(toWorldX(mx), y, toWorldZ(my));
                 m4.compose(p, q, s);
@@ -400,5 +400,21 @@ export class BuildsView {
             im.instanceMatrix.needsUpdate = true;
             if (im.instanceColor) im.instanceColor.needsUpdate = true;
         }
+        // Flechas entre casillas seguidas de cada trazo (rampa)
+        const A = this.arrows;
+        A.count = 0;
+        if (n && b.kind === 'ramp' && b._edit.strokes) {
+            const { _m4: m4, _q: q, _e: e, _p: p, _s: s } = this;
+            const at = (cell) => [(b.gx + ((cell % 2) + 0.5) / 2) * TILE, (b.gy + ((cell >> 1) + 0.5) / 2) * TILE];
+            s.set(1, 1, 1);
+            for (const st of b._edit.strokes) for (let i = 1; i < st.length && A.count < 8; i++) {
+                const [x0, y0] = at(st[i - 1]), [x1, y1] = at(st[i]);
+                p.set(toWorldX((x0 + x1) / 2), bottomOf(b) + GRID_LIFT + 0.12, toWorldZ((y0 + y1) / 2));
+                e.set(0, Math.atan2(x1 - x0, y1 - y0), 0); q.setFromEuler(e);
+                m4.compose(p, q, s);
+                A.setMatrixAt(A.count++, m4);
+            }
+        }
+        A.instanceMatrix.needsUpdate = true;
     }
 }

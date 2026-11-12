@@ -680,8 +680,7 @@ function editRayHit(match, ray, now, only = null) {
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
     const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
     if (!h) return null;
-    const t = h.t;
-    return { piece: h.piece, cell: Builds.cellAt(h.piece, A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t) };
+    return { piece: h.piece, cell: Builds.editCellOnRay(h.piece, A[0], A[1], A[2], B[0], B[1], B[2]) };
 }
 
 export function editFront(match, p, ray, now = Date.now()) {
@@ -695,18 +694,18 @@ export function editFront(match, p, ray, now = Date.now()) {
     if (!Builds.editGrid(q)) { note(p, 'Esta pieza no se puede editar'); return false; }
     const c = Builds.pieceCenter(q);
     if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }
-    const view = { sel: q.kind === 'ramp' ? 0 : (q.edit || 0), hover: h.cell };
+    const view = { sel: q.kind === 'ramp' ? 0 : (q.edit || 0), hover: h.cell, strokes: [] };
     q._edit = view;
-    p.editing = { piece: q, view, paint: null, held: p.held, strokes: [] };
+    p.editing = { piece: q, view, paint: null, held: p.held };
     if (p.isHealing) cancelHeal(p);
     note(p, q.kind === 'ramp' ? 'Editando: arrastra por las casillas en el sentido en que sube'
-        : q.kind === 'cone' ? 'Editando: marca las esquinas que quieres levantar' : 'Editando: marca las casillas a quitar');
+        : q.kind === 'cone' ? 'Editando: marca las esquinas del tejado' : 'Editando: marca las casillas a quitar');
     return true;
 }
 
 function confirmEdit(match, p, now) {
     const E = p.editing;
-    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel, E.strokes) : '';
+    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel, E.view.strokes) : '';
     if (why) { note(p, why); return false; }   // sigue editando
     endEdit(p);
     p.buildAction = 'Editando'; p.buildActionAt = now;
@@ -744,10 +743,10 @@ export function editAim(match, p, ray, firing, now = Date.now()) {
         // Rampa: cada trazo es un recorrido; pulsar sobre una casilla ya marcada empieza de cero
         if (E.paint === null) {
             E.paint = true;
-            if (E.view.sel & bit) { E.strokes = []; E.view.sel = 0; }
-            E.strokes.push([]);
+            if (E.view.sel & bit) { E.view.strokes = []; E.view.sel = 0; }
+            E.view.strokes.push([]);
         }
-        if (!(E.view.sel & bit)) { E.strokes[E.strokes.length - 1].push(h.cell); E.view.sel |= bit; }
+        if (!(E.view.sel & bit)) { E.view.strokes[E.view.strokes.length - 1].push(h.cell); E.view.sel |= bit; }
         return;
     }
     if (E.paint === null) E.paint = !(E.view.sel & bit);
