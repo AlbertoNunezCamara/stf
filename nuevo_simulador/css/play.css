@@ -117,3 +117,5 @@
 .ph-num { position: absolute; left: 0; top: 0; font-weight: 900; font-size: 1.3rem; color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000; will-change: transform, opacity; }
 .ph-num.shield { color: #7dd3fc; }
 .ph-num.head { color: #facc15; font-size: 1.6rem; }
+.tp-spotlabel { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: #cbd5e1; }
+.tp-spot { max-width: 190px; background: rgba(30,41,59,0.95); color: #fff; border: 1px solid #475569; border-radius: 8px; padding: 6px 8px; font: inherit; font-weight: 700; }

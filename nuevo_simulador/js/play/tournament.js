@@ -6,7 +6,11 @@
 //    puede espectar, volver al torneo o pulsar "Listo" para la siguiente cuando quiera.
 import { PlayView } from './PlayView.js';
 import { HUMAN_ID } from './Human.js';
-import { fillSpotSelect, chosenSpot } from './spot.js';
+import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
+import { SPOT_COORDS } from '../constants_utils.js';
+
+// Mismos spots que usa la Carrera y los bots (spot.js solo lista los 20 del modo Jugar)
+const spotNames = () => Object.keys(SPOT_COORDS);
 
 const KEY_JOIN = 'stf_play_join', KEY_NAME = 'stf_play_name';
 const $ = (id) => document.getElementById(id);
@@ -16,7 +20,7 @@ const store = {
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } },
 };
 
-let view = null, current = null, me = null, endShown = false, overlayOpen = false;
+let view = null, current = null, me = null, endShown = false, overlayOpen = false, spotSim = null;
 
 const sim = () => window.sim || null;
 const playerName = () => ((store.get(KEY_NAME) || '').trim().slice(0, 18) || 'Tú');
@@ -56,10 +60,24 @@ function buildDom() {
     w.id = 'tp-widget';
     w.className = 'tp-widget';
     w.style.display = 'none';
+    // Parte dinámica (texto y botones) + selector de spot persistente (no se reconstruye con el texto)
+    const opts = [[MANUAL, '🪂 A mano (Espacio)'], [RANDOM, '🎲 Aleatorio']]
+        .concat(spotNames().sort((a, b) => a.localeCompare(b, 'es')).map(n => [n, '📍 ' + n]));
+    w.innerHTML = `<div id="tp-wmain" style="display:contents"></div>
+        <label class="tp-spotlabel" id="tp-spotlabel" title="Spot al que caerás en tu próxima partida">Spot <select id="tp-spot" class="tp-spot">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
     document.body.appendChild(w);
     w.addEventListener('click', (e) => {
         const a = e.target.closest('[data-act]');
         if (a) act(a.dataset.act);
+    });
+    // Cambiar de spot entre partidas (el cambio vale para las siguientes y, en Carrera, se guarda)
+    w.addEventListener('change', (e) => {
+        if (e.target.id !== 'tp-spot') return;
+        const s = sim(); if (!s || !s.human) return;
+        const raw = e.target.value;
+        const names = spotNames();
+        s.human.spot = raw === RANDOM ? names[Math.floor(Math.random() * names.length)] : (raw || null);
+        if (typeof window.__careerSetHumanSpot === 'function') window.__careerSetHumanSpot(raw);
     });
 
     const o = document.createElement('div');
@@ -174,7 +192,13 @@ function watch() {
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
     const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
-    setHtml(w, `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}${readyButtons(s)}`);
+    // El selector de spot solo entre partidas, y se sincroniza una vez por torneo
+    const sel = $('tp-spot'), lab = $('tp-spotlabel');
+    if (sel && lab) {
+        if (spotSim !== s) { spotSim = s; sel.value = s.human.spot || MANUAL; }
+        lab.style.display = s.humanState === 'playing' || s._completed ? 'none' : '';
+    }
+    setHtml($('tp-wmain'), `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}${readyButtons(s)}`);
 
     if (!overlayOpen || !view) return;
 

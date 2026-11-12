@@ -3565,3 +3565,5 @@ body[data-theme="light"] .torneo-item-name {
 .player-detail-spot-shared, .player-detail-spot-free { margin-left: 0.5rem; font-size: 0.78rem; color: var(--text-secondary); }
 .player-detail-spot-free { color: #6ee7b7; font-weight: 700; }
 .player-detail-spot-moves { margin-top: 0.3rem; font-size: 0.75rem; color: var(--text-secondary); }
+.player-detail-spot-edit { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.78rem; color: var(--text-secondary); }
+.player-detail-spot-edit select { background: rgba(15,23,42,0.6); color: var(--text-primary); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 0.3rem 0.5rem; font: inherit; max-width: 100%; }

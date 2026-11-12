@@ -1,8 +1,8 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { chosenSpot } from './play/spot.js';
 import { consolidateCareerSpots, spotSharedWith } from './spotMoves.js';
+import { CITY_AREAS } from './constants_utils.js';
 
 // --- CONSTANTS ---
 
@@ -223,6 +223,17 @@ function syncCareerStats(cp) {
     }
     cp.ovr = ovrOf(cp.stats);
 }
+
+// Spot de caída del jugador humano: '' = salta a mano (null), 'random' = uno al azar, o el nombre
+function resolveHumanSpot(spot) {
+    if (spot === 'random') {
+        const names = Object.keys(CITY_AREAS);
+        return names[Math.floor(Math.random() * names.length)];
+    }
+    return spot && CITY_AREAS[spot] ? spot : null;
+}
+
+const spotLabel = (spot) => spot === 'random' ? '🎲 Aleatorio' : (spot ? spot : '🪂 A mano');
 
 // --- OVR (35% Micro + 35% Macro + 30% GameSense, igual que en el resto de la app: Stats.ovrOf) ---
 
@@ -1161,7 +1172,7 @@ class Career {
             stats: p.stats ? { ...p.stats } : null,
             // En directo, el usuario (id HUMAN_ID → Simulation lo trata como humano) cae según su
             // preferencia del modo Jugar: null = salta a mano; si no, cae solo en ese spot.
-            spot: p.isHuman ? chosenSpot() : p.spot
+            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot
         }));
 
         const config = getPresetConfig(event.presetId);
@@ -2018,6 +2029,10 @@ function _getFormatDescriptions() {
 
 // --- CAREER UI ---
 
+function youLineHtml(career, human, rank) {
+    return `<i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${rank} PR (${human.prPoints}) · <i class="fas fa-map-pin"></i> ${escapeHtmlCareer(spotLabel(human.spot))}`;
+}
+
 function renderCareerUI(career) {
     const container = document.getElementById('career-ui');
     if (!container) return;
@@ -2100,7 +2115,7 @@ function renderCareerUI(career) {
         <div class="career-header-left">
             <div class="career-title"><i class="fas fa-road"></i> MODO CARRERA</div>
             <div class="career-season">${info.label} — ${info.yearLabel}</div>
-            ${human ? `<div class="career-you-line" id="career-you-line" data-player-id="${human.id}" title="Ver tu ficha"><i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${humanRank} PR (${human.prPoints})</div>` : ''}
+            ${human ? `<div class="career-you-line" id="career-you-line" data-player-id="${human.id}" title="Ver tu ficha">${youLineHtml(career, human, humanRank)}</div>` : ''}
         </div>
         <div class="career-header-center">
             <div class="cal-strip-container">
@@ -2761,15 +2776,42 @@ function _openPlayerDetailModal(career, playerId) {
     // Spot: con quién lo comparte (los más fuertes primero) y sus últimos cambios
     const sharers = spotSharedWith(player, career.players).sort((a, b) => (b.ovr || 0) - (a.ovr || 0));
     const moves = (player.spotHistory || []).slice(-3).reverse();
+    // Editable si es tu jugador, o si solo observas la carrera (sin jugador propio)
+    const canEditSpot = player.isHuman || !career.human;
+    const spotNamesSorted = Object.keys(CITY_AREAS).sort((a, b) => a.localeCompare(b, 'es'));
+    const spotOptions = (player.isHuman ? [['', '🪂 A mano (Espacio)'], ['random', '🎲 Aleatorio']] : [])
+        .concat(spotNamesSorted.map(n => [n, '📍 ' + n]))
+        .map(([v, t]) => `<option value="${escapeHtmlCareer(v)}"${(player.spot || '') === v ? ' selected' : ''}>${escapeHtmlCareer(t)}</option>`)
+        .join('');
+    const spotEditor = canEditSpot
+        ? `<label class="player-detail-spot-edit">Cambiar spot <select id="career-player-spot">${spotOptions}</select></label>`
+        : '';
     const spotHtml = `
             <div class="player-detail-spot">
-                <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(player.spot || '—')}</b>
+                <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(spotLabel(player.spot))}</b>
                     ${sharers.length
                         ? `<span class="player-detail-spot-shared">compartido con ${sharers.slice(0, 4).map(o => escapeHtmlCareer(o.nombre)).join(', ')}${sharers.length > 4 ? ` y ${sharers.length - 4} más` : ''}</span>`
                         : '<span class="player-detail-spot-free">en solitario</span>'}
                 </div>
+                ${spotEditor}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
+
+    // Cambio manual de spot (tu jugador, o cualquiera si solo observas)
+    body.onchange = (e) => {
+        if (e.target.id !== 'career-player-spot') return;
+        const to = e.target.value;
+        if (to === (player.spot || '')) return;
+        const from = player.spot || '';
+        player.spot = to;
+        player.spotHistory = player.spotHistory || [];
+        player.spotHistory.push({ date: career.currentDate, dateString: dateToString(career.currentDate), from: spotLabel(from), to: spotLabel(to), eventName: 'Manual' });
+        saveCareerCheckpoint(career);
+        _openPlayerDetailModal(career, playerId);
+        // La línea "tu jugador" de la cabecera se actualiza a mano (renderCareerUI cerraría el modal)
+        const you = document.getElementById('career-you-line');
+        if (you && career.human) you.innerHTML = youLineHtml(career, career.human, career.prLeaderboard.indexOf(career.human) + 1);
+    };
 
     const render = () => {
         body.innerHTML = `
@@ -3369,6 +3411,14 @@ window.__onCareerTournamentBack = function (eventId) {
         career.state = 'EVENT_PENDING';
     }
     career.showCareerScreen();
+};
+
+// El jugador humano cambió su spot desde el widget del torneo: se guarda también en la carrera
+window.__careerSetHumanSpot = function (spot) {
+    const h = activeCareer?.human;
+    if (!h) return;
+    h.spot = spot;
+    saveCareerCheckpoint(activeCareer);
 };
 
 window.__resolveCareerCheckpoint = function (eventId, simulation) {
