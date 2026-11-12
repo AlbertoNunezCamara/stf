@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { consolidateCareerSpots, adjustSpotsBeforeEvent, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, markRestless, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
 // --- CONSTANTS ---
@@ -658,7 +658,7 @@ class Career {
         const stamp = { id: this._bulletinSeq, date: { ...this.currentDate }, dateString: dateToString(this.currentDate), season: this.absoluteSeason };
         const full = { ...stamp, ...entry };
         this.bulletin.unshift(full);
-        if (this.bulletin.length > 120) this.bulletin.length = 120;
+        if (this.bulletin.length > 400) this.bulletin.length = 400;
         return full;
     }
 
@@ -669,18 +669,6 @@ class Career {
         const participants = this.getEventParticipants(event);
         if (!participants.length) return;
         const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
-        if (!existing) {
-            // Primera vez que se anuncia el evento: los más flojos se adelantan y esquivan a los mejores
-            const preset = TOURNAMENT_PRESETS[event.presetId];
-            const moves = adjustSpotsBeforeEvent(this, participants, event.prMultiplier || preset?.prMultiplier || 1);
-            moves.forEach(m => {
-                m.player.spotHistory = m.player.spotHistory || [];
-                m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name + ' (previo)' });
-            });
-            if (moves.length) {
-                this.addBulletin({ type: 'spotMoves', kind: 'previo', eventName: event.name, moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
-            }
-        }
         const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
         if (existing) { existing.participants = snapshot; return; }
         this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot });
@@ -763,17 +751,32 @@ class Career {
             results
         });
 
-        // Spots: en cada spot compartido, el más flojo puede irse a otro menos disputado
-        // (los buenos van quedándose su spot en solitario, sobre todo en eventos importantes).
-        const participants = results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean);
-        const moves = consolidateCareerSpots(this, participants, results, multiplier);
+        // Quien rinde muy por debajo de su nivel queda descontento: los próximos días se replantea el spot
+        markRestless(results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean), results);
+    }
+
+    // --- Cambios de spot día a día ---
+    // Cualquier día un jugador puede revisar su spot (ver spotMoves.dailySpotMoves). Se anota en el
+    // tablón (un anuncio por día con cambios) y en el historial de spots de cada jugador.
+    _spotDay(nextEvent, daysToNext) {
+        const moves = dailySpotMoves(this, nextEvent, daysToNext);
+        if (!moves.length) return;
         moves.forEach(m => {
             m.player.spotHistory = m.player.spotHistory || [];
-            m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name });
+            m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
         });
-        const lastEntry = this.eventHistory[this.eventHistory.length - 1];
-        lastEntry.spotMoves = moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to }));
-        if (moves.length) this.addBulletin({ type: 'spotMoves', kind: 'carrera', eventName: event.name, moves: lastEntry.spotMoves });
+        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+    }
+
+    // Un día más en el calendario (currentDate/currentDay ya actualizados)
+    _dailySpotTick() {
+        const next = this.nextEvent;
+        let days = 99;
+        if (next) {
+            const d = dateToDayOfSeason(next.date, getSeasonStartDate(this.absoluteSeason)) - this.currentDay;
+            if (Number.isFinite(d)) days = d;
+        }
+        this._spotDay(next, days);
     }
 
     // --- Day advance animation ---
@@ -815,6 +818,7 @@ class Career {
         // Advance one day
         this.currentDate = addDays(this.currentDate, 1);
         this.currentDay++;
+        this._dailySpotTick();
 
         // Always animate the slide first
         this._updateDateDisplay();
@@ -899,8 +903,10 @@ class Career {
             return null;
         }
         const seasonStart = getSeasonStartDate(this.absoluteSeason);
+        const target = dateToDayOfSeason(next.date, seasonStart);
+        for (let d = this.currentDay + 1; d < target; d++) this._spotDay(next, target - d);
         this.currentDate = { ...next.date };
-        this.currentDay = dateToDayOfSeason(this.currentDate, seasonStart);
+        this.currentDay = target;
         this.state = 'EVENT_PENDING';
         this._currentEventId = next.id;
         this._notify();
@@ -2596,12 +2602,12 @@ function _openBulletinModal(career, filter = 'all') {
                 <button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>
             </div>`;
         }
-        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
+        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
         const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
-                <div class="career-bulletin-title">${e.kind === 'manual' ? 'Cambio de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName || '')}`}</div>
+                <div class="career-bulletin-title">${e.kind === 'manual' || !e.eventName ? 'Cambios de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName)}`}</div>
                 <div class="career-bulletin-sub">${when} · ${label}</div>
                 <div class="career-bulletin-moves">${moves}</div>
             </div>
