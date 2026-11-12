@@ -63,6 +63,7 @@ export function makeHuman(p) {
     p._ammo = { RIFLE: MAGS.RIFLE.size, SHOTGUN: MAGS.SHOTGUN.size };
     p.shootTarget = null;
     p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
+    Builds.restoreMap();   // partida nueva: los edificios del mapa vuelven a estar enteros
     return p;
 }
 
@@ -441,7 +442,7 @@ function shoot(match, p, w, ray, now) {
         const h = castRay(match, p, eye, d, 0.3, RANGE_M[t], now);
         const end = [eye[0] + d[0] * h.t, eye[1] + d[1] * h.t, eye[2] + d[2] * h.t];
         if (!hitPos || h.kind === 'player') hitPos = end;
-        impacts.push({ p: end, kind: h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: h.piece && h.piece.mat });
+        impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || {}).mat });
         if (h.kind === 'player') {
             let dmg;
             if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);
@@ -453,6 +454,8 @@ function shoot(match, p, w, ray, now) {
         } else if (h.kind === 'build') {
             Builds.damage(match, h.piece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
             built = h.piece;
+        } else if (h.mapPiece) {
+            Builds.damageMap(h.mapPiece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);   // pared de un edificio
         }
     }
     p._ammo[t]--;
@@ -525,6 +528,8 @@ function swing(match, p, ray, now) {
         return;
     }
     if (h.kind === 'build') { Builds.damage(match, h.piece, 50); return; }
+    // Pieza de un edificio del mapa a tiro de pico: se daña (y da material, abajo)
+    if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50);
     // Recurso delante (o pegado)
     const fx = (eye[0] + dir[0] * 1.8) / S, fy = (eye[2] + dir[2] * 1.8) / S;
     const mat = (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);

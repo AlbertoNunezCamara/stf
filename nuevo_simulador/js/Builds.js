@@ -36,10 +36,12 @@ const parity = (b) => ((Math.round(b / HALF_H) % 2) + 2) % 2 ? HALF_H : 0;
 // Base (0 o 2 m) para construir junto a (x, y) con los pies a z: la de una pieza vecina a esa
 // altura si la hay (para seguir la misma estructura); si no, la media pared más cercana al suelo.
 export function gridBase(match, x, y, z) {
-    if (match && match.builds && match.builds.length) {
-        const I = ix(match);
+    // Piezas cercanas de la partida y de los edificios del mapa (que están en la misma rejilla)
+    let best = null, bd = Infinity;
+    for (const m of [match, World.mapMatch]) {
+        if (!m || !m.builds || !m.builds.length) continue;
+        const I = ix(m);
         const gx = tileOf(x), gy = tileOf(y);
-        let best = null, bd = Infinity;
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
             for (const q of piecesIn(I, gx + dx, gy + dy)) {
                 const b = bottomOf(q);
@@ -48,8 +50,8 @@ export function gridBase(match, x, y, z) {
                 if (d < bd) { bd = d; best = q; }
             }
         }
-        if (best) return parity(bottomOf(best));
     }
+    if (best) return parity(bottomOf(best));
     return parity(Math.floor((z + 0.5) / HALF_H) * HALF_H);
 }
 
@@ -178,8 +180,11 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     return q;
 }
 
+// Daña una pieza; true si se rompe. Vale también para las de los edificios del mapa (static, en
+// World.mapMatch): se quitan de la física, se ocultan en 3D (q._setVis, ver Towns3D) y vuelven a
+// estar enteras en la siguiente partida (restoreMap).
 export function damage(match, q, amount) {
-    if (!q || q.static || q.hp <= 0) return false;   // las paredes de los edificios del mapa no se rompen
+    if (!q || q.hp <= 0) return false;
     q.hp -= amount;
     q.hitAt = Date.now();
     if (q.hp > 0) return false;
@@ -187,16 +192,36 @@ export function damage(match, q, amount) {
     const i = match.builds.indexOf(q);
     if (i >= 0) match.builds.splice(i, 1);
     unregister(I, q);
-    settle(match);
+    const gone = [q, ...settle(match)];
+    if (q.static) for (const g of gone) {
+        g.hp = 0;
+        (match.broken || (match.broken = [])).push(g);
+        if (g._setVis) g._setVis(g, false);
+    }
     return true;
 }
 
-// Lo que no está apoyado (directa o indirectamente) en el suelo se derrumba
+// Los edificios del mapa vuelven a estar enteros (al empezar otra partida)
+export function restoreMap() {
+    const M = World.mapMatch;
+    if (!M || !M.broken || !M.broken.length) return;
+    const I = ix(M);
+    for (const q of M.broken) {
+        q.hp = q.max;
+        if (!M.builds.includes(q)) { M.builds.push(q); register(I, q); }
+        if (q._setVis) q._setVis(q, true);
+    }
+    M.broken = [];
+}
+export function damageMap(q, amount) { return World.mapMatch ? damage(World.mapMatch, q, amount) : false; }
+
+// Lo que no está apoyado (directa o indirectamente) en el suelo se derrumba. Devuelve lo caído.
 function settle(match) {
     const I = ix(match);
     const list = match.builds;
-    // Apoyadas en el terreno: su base está a ras de suelo (o por debajo)
-    const grounded = (q) => { const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4; };
+    // Apoyadas en el terreno: su base está a ras de suelo (o por debajo); las de los edificios del
+    // mapa, la planta baja (está sobre los cimientos)
+    const grounded = (q) => { if (q.static) return q.lvl <= 0; const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4; };
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
     while (stack.length) {
@@ -209,12 +234,15 @@ function settle(match) {
             }
         }
     }
-    if (ok.size === list.length) return;
+    const fallen = [];
+    if (ok.size === list.length) return fallen;
     for (let i = list.length - 1; i >= 0; i--) {
         if (ok.has(list[i])) continue;
         unregister(I, list[i]);
+        fallen.push(list[i]);
         list.splice(i, 1);
     }
+    return fallen;
 }
 
 // Las piezas se "terminan de construir" poco a poco (su vida sube hasta el máximo)

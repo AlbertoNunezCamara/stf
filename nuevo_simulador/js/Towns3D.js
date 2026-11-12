@@ -46,10 +46,11 @@ class Kit {
     // tone (-1..1): matiz propio de cada edificio, para que dos casas con el mismo color de paleta
     // no salgan idénticas (solo se aplica a los materiales opacos, ver build)
     // nr: la pieza no cuenta para la rejilla física de World (interiores: su física son las piezas de MAP)
-    add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false) {
+    // piece: pieza física (de MAP) a la que pertenece; si se rompe, se oculta (ver setPieceVisible)
+    add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
         const key = type + '|' + mat;
         if (!this.items.has(key)) this.items.set(key, []);
-        this.items.get(key).push([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr]);
+        this.items.get(key).push([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece]);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
     // Una InstancedMesh por tipo|material y trozo de mapa de CHUNK m, para que funcione el recorte por
@@ -72,11 +73,12 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
-                list.forEach(([x, y, z, sx, sy, sz, color, rx, ry, rz, tone], k) => {
+                list.forEach(([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece], k) => {
                     e.set(rx, ry, rz);
                     q.setFromEuler(e);
                     m4.compose(p.set(x, y, z), q, s.set(sx, sy, sz));
                     mesh.setMatrixAt(k, m4);
+                    if (piece) { (piece._vis || (piece._vis = [])).push([mesh, k, null]); piece._setVis = setPieceVisible; }
                     c.set(color);
                     if (toned && tone) c.offsetHSL(tone * 0.012, tone * 0.05, tone * 0.045);
                     mesh.setColorAt(k, c);
@@ -88,6 +90,19 @@ class Kit {
                 scene.add(mesh);
             }
         }
+    }
+}
+
+// Muestra u oculta lo que se dibuja de una pieza de los edificios (pared rota, vuelta a montar)
+const ZERO_M4 = new THREE.Matrix4().makeScale(0, 0, 0);
+function setPieceVisible(q, on) {
+    for (const v of q._vis || []) {
+        const [mesh, k] = v;
+        if (!on) {
+            if (!v[2]) { v[2] = new THREE.Matrix4(); mesh.getMatrixAt(k, v[2]); }
+            mesh.setMatrixAt(k, ZERO_M4);
+        } else if (v[2]) mesh.setMatrixAt(k, v[2]);
+        mesh.instanceMatrix.needsUpdate = true;
     }
 }
 
@@ -104,7 +119,9 @@ let MAP = null; // interiores de la generación en curso: { pieces, indoor } (ve
 
 // Cuadrícula de las construcciones de los jugadores (Builds.js: TILE = 0,5 u. de mapa = 4 m, LEVEL_H = 4 m).
 // Las paredes de los edificios caen sobre sus líneas y cada planta mide lo que una pared.
-const CELL = 4, WALL_H = 4;
+const CELL = 4, WALL_H = 4, HALF_WALL = 2;
+// Vida de las piezas de los edificios (como las de los jugadores: Builds.BUILD_MATS)
+const PIECE_HP = { wood: 150, stone: 300, metal: 500 };
 const gridLen = (v) => Math.max(CELL, Math.round(v / CELL) * CELL);
 
 // Devuelve una función "b(tipo, dx, dy, dz, sx, sy, sz, color, opts)" en el sistema local de un
@@ -116,7 +133,7 @@ function anchor(kit, mx, my, gy, rot) {
     let wx = ENV.toWorldX(mx), wz = ENV.toWorldZ(my);
     const tone = Math.sin(mx * 127.1 + my * 311.7) * 43758.5453 % 1;
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
-        kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr);
+        kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
         groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
@@ -366,8 +383,10 @@ function shell(b, rng, w, d, floors, o = {}) {
         const [mx, my] = b.toMap(u, v);
         maxT = Math.max(maxT, ENV.groundAt(mx, my));
     }
-    const F = Math.max(gy, maxT - 0.15), L = F - gy;
-    if (L > 3) return null;
+    // En la rejilla de alturas de las construcciones (Builds: múltiplos de media pared, 2 m), para
+    // que una pared puesta junto a un edificio quede a la misma altura que las suyas
+    const F = Math.ceil((Math.max(gy, maxT - 0.15) - 0.05) / HALF_WALL) * HALF_WALL, L = F - gy;
+    if (L > WALL_H) return null;
     const wall = o.wall || '#d6d3d1', inner = o.inner || pick(rng, INNER), floorC = o.floor || pick(rng, FLOOR_C);
     const frame = o.frame || '#f8f5ee', mat = o.mat || 'stone';
     const NR = { nr: true };
@@ -381,9 +400,10 @@ function shell(b, rng, w, d, floors, o = {}) {
         const ex = x1 - x0 > 1e-6 ? 1 : x1 - x0 < -1e-6 ? -1 : 0, ey = y1 - y0 > 1e-6 ? 1 : y1 - y0 < -1e-6 ? -1 : 0;
         return ey < 0 ? 0 : ex > 0 ? 1 : ey > 0 ? 2 : 3;
     };
-    const P = (q) => pieces.push(Object.assign(q, { base: F, static: true, mat, hp: 1, max: 1 }));
-    const floorP = (i, j, lvl) => { const [gx, gyy] = tileOfL(...tileC(i, j)); P({ kind: 'floor', gx, gy: gyy, lvl, dir: 0 }); };
-    const rampP = (i, j, lvl, dx, dz) => { const [gx, gyy] = tileOfL(...tileC(i, j)); P({ kind: 'ramp', gx, gy: gyy, lvl, dir: dirOfL(dx, dz) }); };
+    const hp = PIECE_HP[mat] || PIECE_HP.stone;
+    const P = (q) => { pieces.push(Object.assign(q, { base: F, static: true, mat, hp, max: hp })); return q; };
+    const floorP = (i, j, lvl) => { const [gx, gyy] = tileOfL(...tileC(i, j)); return P({ kind: 'floor', gx, gy: gyy, lvl, dir: 0 }); };
+    const rampP = (i, j, lvl, dx, dz) => { const [gx, gyy] = tileOfL(...tileC(i, j)); return P({ kind: 'ramp', gx, gy: gyy, lvl, dir: dirOfL(dx, dz) }); };
     // Pared de una casilla entre los puntos locales (x0,z0)-(x1,z1) (4 m, alineada con un eje)
     const wallP = (x0, z0, x1, z1, lvl, hole) => {
         const [p0x, p0y] = b.toMap(x0, z0), [p1x, p1y] = b.toMap(x1, z1);
@@ -395,7 +415,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             q.ax = 'v'; q.ex = Math.round(p0x / MAP_TILE); q.ey = Math.round(Math.min(p0y, p1y) / MAP_TILE);
             q.gx = q.ex; q.gy = q.ey; q.dir = 3;
         }
-        P(q);
+        return P(q);
     };
 
     // --- Escalera: rampas apiladas en la casilla central de una fila de 3 (o una sola rampa en 2×2) ---
@@ -451,95 +471,93 @@ function shell(b, rng, w, d, floors, o = {}) {
         const n = faceN[face], along = face < 2 ? w : d;
         for (let f = 0; f < floors; f++) {
             const yb = L + f * WALL_H, yt = yb + WALL_H;
-            const ops = [];
+            const tiles = [];
             for (let k = 0; k < n; k++) {
                 const a = -along / 2 + (k + 0.5) * CELL;
                 const hl = holeAt(face, k, f);
-                if (hl) ops.push({ a, hl });
                 if (hl && hl !== WIN_HOLE) doors.push({ face, a, w: hl.w, top: hl.z1 });
                 const a0 = a - CELL / 2, a1 = a + CELL / 2;
-                if (face < 2) wallP(a0, sgn[face] * d / 2, a1, sgn[face] * d / 2, f, hl);
-                else wallP(sgn[face] * w / 2, a0, sgn[face] * w / 2, a1, f, hl);
+                const q = face < 2 ? wallP(a0, sgn[face] * d / 2, a1, sgn[face] * d / 2, f, hl)
+                    : wallP(sgn[face] * w / 2, a0, sgn[face] * w / 2, a1, f, hl);
+                tiles.push({ k, a, hl, T: { nr: true, piece: q } });
             }
             // Dos capas: exterior (color de fachada) e interior (yeso). Las fachadas delantera y
-            // trasera cubren las esquinas por fuera.
+            // trasera cubren las esquinas por fuera. Cada casilla (pared de 4 m) lleva sus propias
+            // cajas: si se rompe, desaparece solo ella.
             for (const [off, color, ext] of [[0.075, (o.wallF && o.wallF[f]) || wall, 0.15], [-0.075, inner, -0.15]]) {
                 const e = face < 2 ? ext : 0;
-                const A0 = -along / 2 - e, A1 = along / 2 + e;
                 const y0 = off > 0 && f === 0 ? 0 : yb;      // por fuera la planta baja llega hasta gy (cimientos)
-                let cur = A0;
-                for (const { a, hl } of ops) {
+                for (const { k, a, hl, T } of tiles) {
+                    const A0 = a - CELL / 2 - (k === 0 ? e : 0), A1 = a + CELL / 2 + (k === n - 1 ? e : 0);
+                    if (!hl) { faceBox(face, A0, A1, y0, yt, off, 0.15, color, T); continue; }
                     const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
                     const z0 = Math.max(0.2, hl.z0), z1 = hl.z1;
-                    faceBox(face, cur, h0, y0, yt, off, 0.15, color);
-                    faceBox(face, h0, h1, y0, yb + z0, off, 0.15, color);
-                    faceBox(face, h0, h1, yb + z1, yt, off, 0.15, color);
-                    cur = h1;
+                    faceBox(face, A0, h0, y0, yt, off, 0.15, color, T);
+                    faceBox(face, h0, h1, y0, yb + z0, off, 0.15, color, T);
+                    faceBox(face, h0, h1, yb + z1, yt, off, 0.15, color, T);
+                    faceBox(face, h1, A1, y0, yt, off, 0.15, color, T);
                 }
-                faceBox(face, cur, A1, y0, yt, off, 0.15, color);
             }
             // Marcos, alféizares, cristales y puertas abiertas
-            for (const { a, hl } of ops) {
+            for (const { a, hl, T } of tiles) {
+                if (!hl) continue;
                 const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
                 const z0 = Math.max(0.2, hl.z0), z1 = hl.z1;
-                faceBox(face, h0 - 0.12, h1 + 0.12, yb + z1, yb + z1 + 0.14, 0.17, 0.08, frame);
-                faceBox(face, h0 - 0.12, h0, yb + z0, yb + z1, 0.17, 0.08, frame);
-                faceBox(face, h1, h1 + 0.12, yb + z0, yb + z1, 0.17, 0.08, frame);
+                faceBox(face, h0 - 0.12, h1 + 0.12, yb + z1, yb + z1 + 0.14, 0.17, 0.08, frame, T);
+                faceBox(face, h0 - 0.12, h0, yb + z0, yb + z1, 0.17, 0.08, frame, T);
+                faceBox(face, h1, h1 + 0.12, yb + z0, yb + z1, 0.17, 0.08, frame, T);
                 if (hl === WIN_HOLE) {
-                    faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame);
-                    faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { nr: true, mat: 'pane' });
-                    if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS));
+                    faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame, T);
+                    faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
+                    if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS), T);
                 } else {
                     // Hoja de la puerta abierta hacia dentro, pegada a la pared
                     const leaf = o.doorColor || '#5b3a1e', lw = hl.w;
                     const nn = sgn[face] * (half[face] - 0.15 - lw / 2);
-                    if (face < 2) b('box', h0 + 0.05, yb + 0.2, nn, 0.06, z1 - 0.25, lw, leaf, NR);
-                    else b('box', nn, yb + 0.2, h0 + 0.05, lw, z1 - 0.25, 0.06, leaf, NR);
+                    if (face < 2) b('box', h0 + 0.05, yb + 0.2, nn, 0.06, z1 - 0.25, lw, leaf, T);
+                    else b('box', nn, yb + 0.2, h0 + 0.05, lw, z1 - 0.25, 0.06, leaf, T);
                 }
             }
         }
     }
     // Escalón de entrada si el suelo queda alto
-    if (L > 0.5) {
+    if (L > 0.5 && L <= 1.1) {
         const [dx0] = tileC(doorI, nz - 1);
         b('box', dx0, 0, d / 2 + 0.75, 2.2, L + 0.1, 1.2, '#a8a29e', NR);
-        if (L > 1.1) {
-            const [gx, gyy] = tileOfL(dx0, d / 2 + 2);
-            pieces.push({ kind: 'floor', gx, gy: gyy, lvl: 0, dir: 0, base: gy + L / 2 - 0.1, static: true, mat, hp: 1, max: 1 });
+    } else if (L > 1.1) {
+        // Rampa en la casilla de delante de la puerta: sube del suelo (F - 4 m) a la planta baja
+        const [dx0] = tileC(doorI, nz - 1);
+        const [gx, gyy] = tileOfL(dx0, d / 2 + CELL / 2);
+        const q = P({ kind: 'ramp', gx, gy: gyy, lvl: -1, dir: dirOfL(0, -1) });
+        const T = { nr: true, piece: q };
+        for (let k = 0; k < 10; k++) {
+            const top = L - WALL_H + (k + 1) * 0.4;
+            if (top <= 0.05) continue;
+            b('box', dx0, 0, d / 2 + CELL - (k + 0.5) * 0.4, CELL - 0.3, top, 0.4, k % 2 ? '#a8a29e' : '#d6d3d1', T);
         }
     }
 
     // --- Forjados (suelo de cada planta y techo de la de debajo), por tramos de casillas ---
     for (let lv = 0; lv <= floors; lv++) {
         const y = L + lv * WALL_H;
-        for (let j = 0; j < nz; j++) {
-            let run = -1;
-            const flush = (i1) => {
-                if (run < 0) return;
-                const x0 = -w / 2 + run * CELL, x1 = -w / 2 + i1 * CELL, z = tileC(0, j)[1];
-                if (lv) b('box', (x0 + x1) / 2, y, z, x1 - x0, 0.18, CELL, inner, NR);
-                if (lv < floors) b('box', (x0 + x1) / 2, y + (lv ? 0.18 : 0), z, x1 - x0, lv ? 0.02 : 0.2, CELL, floorC, NR);
-                run = -1;
-            };
-            for (let i = 0; i <= nx; i++) {
-                if (i === nx || hole.has(key(i, j) + ',' + lv)) flush(i);
-                else {
-                    if (run < 0) run = i;
-                    floorP(i, j, lv);
-                }
-            }
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+            if (hole.has(key(i, j) + ',' + lv)) continue;
+            const T = { nr: true, piece: floorP(i, j, lv) };    // cada casilla, rompible por separado
+            const [x, z] = tileC(i, j);
+            if (lv) b('box', x, y, z, CELL, 0.18, CELL, inner, T);
+            if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
         }
     }
     // --- Escalera: peldaños macizos (10 de 0,4 m) sobre cada rampa ---
     const stairC = o.stair || '#78716c';
     for (const r of ramps) {
         const [tx, tz] = tileC(r.i, r.j);
-        rampP(r.i, r.j, r.lvl, r.dx, r.dz);
+        const T = { nr: true, piece: rampP(r.i, r.j, r.lvl, r.dx, r.dz) };
         const yb = L + r.lvl * WALL_H;
         for (let k = 0; k < 10; k++) {
             const t = -CELL / 2 + (k + 0.5) * 0.4, hgt = (k + 1) * 0.4;
-            if (r.dx) b('box', tx + r.dx * t, yb, tz, 0.4, hgt, CELL - 0.3, k % 2 ? stairC : floorC, NR);
-            else b('box', tx, yb, tz + r.dz * t, CELL - 0.3, hgt, 0.4, k % 2 ? stairC : floorC, NR);
+            if (r.dx) b('box', tx + r.dx * t, yb, tz, 0.4, hgt, CELL - 0.3, k % 2 ? stairC : floorC, T);
+            else b('box', tx, yb, tz + r.dz * t, CELL - 0.3, hgt, 0.4, k % 2 ? stairC : floorC, T);
         }
     }
 
@@ -550,13 +568,13 @@ function shell(b, rng, w, d, floors, o = {}) {
             const yb = L + f * WALL_H, jd = 1 + Math.floor(rng() * (nz - 1));
             for (let j = 1; j < nz; j++) {
                 const z0 = -d / 2 + j * CELL, z1 = z0 + CELL, hl = j === jd ? DOOR_HOLE : null;
-                wallP(x, z0, x, z1, f, hl);
+                const T = { nr: true, piece: wallP(x, z0, x, z1, f, hl) };
                 if (hl) {
                     const zc = (z0 + z1) / 2;
-                    b('box', x, yb, (z0 + zc - hl.w / 2) / 2, 0.2, WALL_H, zc - hl.w / 2 - z0, inner, NR);
-                    b('box', x, yb, (z1 + zc + hl.w / 2) / 2, 0.2, WALL_H, z1 - zc - hl.w / 2, inner, NR);
-                    b('box', x, yb + hl.z1, zc, 0.2, WALL_H - hl.z1, hl.w, inner, NR);
-                } else b('box', x, yb, (z0 + z1) / 2, 0.2, WALL_H, CELL, inner, NR);
+                    b('box', x, yb, (z0 + zc - hl.w / 2) / 2, 0.2, WALL_H, zc - hl.w / 2 - z0, inner, T);
+                    b('box', x, yb, (z1 + zc + hl.w / 2) / 2, 0.2, WALL_H, z1 - zc - hl.w / 2, inner, T);
+                    b('box', x, yb + hl.z1, zc, 0.2, WALL_H - hl.z1, hl.w, inner, T);
+                } else b('box', x, yb, (z0 + z1) / 2, 0.2, WALL_H, CELL, inner, T);
             }
         }
     }
