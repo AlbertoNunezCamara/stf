@@ -1,5 +1,7 @@
 import { jugadoresDb, duosDb } from './localdb.js';
-import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats } from './Stats.js';
+import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, generateSubStats } from './Stats.js';
+import { HUMAN_ID } from './play/Human.js';
+import { fillSpotSelect } from './play/spot.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
@@ -254,6 +256,7 @@ export function initMenu(onStartTournamentSetup) {
             presetSelectedPlayers.clear();
             menuJugadores.forEach(j => presetSelectedPlayers.add(j.id));
             document.getElementById('preset-players-subtitle').textContent = 'Selecciona los jugadores para la carrera';
+            showCareerMeBlock(true);
             document.getElementById('preset-player-search').value = '';
             renderPresetPlayersGrid();
             document.getElementById('preset-players-modal').classList.add('active');
@@ -643,6 +646,7 @@ function openPresetPlayerSelection() {
 
     document.getElementById('preset-players-subtitle').textContent =
         `${selectedPreset.name} — Mínimo ${selectedPreset.playersPerMatch} jugadores`;
+    showCareerMeBlock(false);
     document.getElementById('preset-player-search').value = '';
 
     renderPresetPlayersGrid();
@@ -805,12 +809,18 @@ function confirmPresetTournament() {
     if (!selectedPreset) return;
 
     const minPlayers = _careerMode ? 16 : selectedPreset.playersPerMatch;
-    if (presetSelectedPlayers.size + humanCount() < minPlayers) {
+    // Carrera: ¿juegas tú? (jugador nuevo o uno del roster controlado por ti)
+    const me = _careerMode ? readCareerMe() : null;
+    if (me === false) return; // datos incompletos (ya se ha avisado)
+    if (me?.mode === 'roster') presetSelectedPlayers.add(me.rosterId);
+    // humanCount(): "Participar yo" en torneos sueltos (en Carrera vale 0)
+    const total = presetSelectedPlayers.size + (me?.mode === 'new' ? 1 : 0) + humanCount();
+    if (total < minPlayers) {
         alert(`Necesitas al menos ${minPlayers} jugadores.`);
         return;
     }
 
-    const playerDataList = menuJugadores
+    let playerDataList = menuJugadores
         .filter(j => presetSelectedPlayers.has(j.id))
         .map(j => ({
             id: j.id,
@@ -826,6 +836,16 @@ function confirmPresetTournament() {
 
     if (_careerMode) {
         _careerMode = false;
+        if (me?.mode === 'roster') {
+            // Pasas a controlar a ese jugador: dentro de la carrera usa el id del humano
+            playerDataList = playerDataList.map(d => d.id === me.rosterId ? { ...d, id: HUMAN_ID, rosterId: d.id, isHuman: true } : d);
+        } else if (me?.mode === 'new') {
+            const stats = generateSubStats(CAREER_NEW_PLAYER_BASE, CAREER_NEW_PLAYER_BASE, CAREER_NEW_PLAYER_BASE, me.nombre);
+            playerDataList.push({
+                id: HUMAN_ID, nombre: me.nombre, isHuman: true, spot: me.spot, stats,
+                microGame: CAREER_NEW_PLAYER_BASE, macroGame: CAREER_NEW_PLAYER_BASE, gameSens: CAREER_NEW_PLAYER_BASE
+            });
+        }
         startNewCareer(playerDataList);
         return;
     }
@@ -836,6 +856,94 @@ function confirmPresetTournament() {
     if (typeof window.launchTournament === 'function') {
         window.launchTournament(playerDataList, config);
     }
+}
+
+// --- NUEVA CARRERA: TU JUGADOR ---
+// Bloque dentro del modal de selección de jugadores (solo en "Nueva Carrera"): no jugar, crear un
+// jugador nuevo o controlar uno del roster. En la carrera ese jugador lleva el id HUMAN_ID, así
+// que sus eventos en directo se juegan en 3D (modo Jugar) y en simulación rápida juega como un bot.
+
+const CAREER_NEW_PLAYER_BASE = 60; // medias iniciales de un jugador nuevo (OVR 60)
+const CAREER_ME_KEY = 'stf_career_me_mode';
+const escMenu = (str) => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function showCareerMeBlock(show) {
+    const confirmBtn = document.getElementById('preset-players-confirm');
+    if (confirmBtn) confirmBtn.textContent = show ? 'COMENZAR CARRERA' : 'COMENZAR TORNEO';
+    let block = document.getElementById('career-me-block');
+    if (!show) { if (block) block.style.display = 'none'; return; }
+
+    if (!block) {
+        block = document.createElement('div');
+        block.id = 'career-me-block';
+        block.className = 'career-me-block';
+        const grid = document.getElementById('preset-players-grid');
+        grid.parentNode.insertBefore(block, grid);
+    }
+    let saved = 'new';
+    try { saved = localStorage.getItem(CAREER_ME_KEY) || 'new'; } catch (e) {}
+    let savedName = '';
+    try { savedName = localStorage.getItem('stf_play_name') || ''; } catch (e) {}
+    const spots = Object.keys(SPOT_COORDS).sort((a, b) => a.localeCompare(b, 'es'));
+    const roster = [...menuJugadores].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+
+    block.innerHTML = `
+        <div class="career-me-title"><i class="fas fa-gamepad"></i> Tu jugador</div>
+        <div class="career-me-modes">
+            <label><input type="radio" name="career-me-mode" value="none"> Solo ver (no juego)</label>
+            <label><input type="radio" name="career-me-mode" value="new"> Crear uno nuevo</label>
+            <label><input type="radio" name="career-me-mode" value="roster"> Controlar uno del roster</label>
+        </div>
+        <div class="career-me-fields" data-for="new">
+            <label>Nombre <input type="text" id="career-me-name" maxlength="18" placeholder="Tu nombre" value="${escMenu(savedName)}"></label>
+            <label>Spot habitual <select id="career-me-spot">${spots.map(sp => `<option value="${escMenu(sp)}">${escMenu(sp)}</option>`).join('')}</select></label>
+            <span class="career-me-hint">Empieza con OVR ${CAREER_NEW_PLAYER_BASE} y mejora con tus resultados.</span>
+        </div>
+        <div class="career-me-fields" data-for="roster">
+            <label>Jugador <select id="career-me-roster">${roster.map(j => `<option value="${j.id}">${escMenu(j.nombre)} (OVR ${getOvrInfo(j).ovr})</option>`).join('')}</select></label>
+            <span class="career-me-hint">Juegas con su nombre, spot y stats.</span>
+        </div>
+        <div class="career-me-fields" data-for="play">
+            <label>Caída en tus partidas <select id="career-me-drop"></select></label>
+            <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos.</span>
+        </div>`;
+
+    fillSpotSelect(document.getElementById('career-me-drop'));
+    const radios = block.querySelectorAll('input[name="career-me-mode"]');
+    const sync = () => {
+        const mode = block.querySelector('input[name="career-me-mode"]:checked')?.value || 'none';
+        block.querySelectorAll('.career-me-fields').forEach(f => {
+            const fo = f.dataset.for;
+            f.style.display = (fo === mode || (fo === 'play' && mode !== 'none')) ? '' : 'none';
+        });
+        try { localStorage.setItem(CAREER_ME_KEY, mode); } catch (e) {}
+    };
+    radios.forEach(r => { r.checked = r.value === saved; r.addEventListener('change', sync); });
+    if (![...radios].some(r => r.checked)) radios[1].checked = true;
+    sync();
+    block.style.display = '';
+}
+
+// { mode: 'none' } · { mode: 'new', nombre, spot } · { mode: 'roster', rosterId } · false si falta algo
+function readCareerMe() {
+    const block = document.getElementById('career-me-block');
+    const mode = block?.querySelector('input[name="career-me-mode"]:checked')?.value || 'none';
+    if (mode === 'new') {
+        const nombre = (document.getElementById('career-me-name').value || '').trim().slice(0, 18);
+        if (!nombre) { alert('Escribe un nombre para tu jugador.'); return false; }
+        if (menuJugadores.some(j => j.nombre.toLowerCase() === nombre.toLowerCase())) {
+            alert('Ya hay un jugador del roster con ese nombre: elige otro o contrólalo con "Controlar uno del roster".');
+            return false;
+        }
+        try { localStorage.setItem('stf_play_name', nombre); } catch (e) {}
+        return { mode, nombre, spot: document.getElementById('career-me-spot').value };
+    }
+    if (mode === 'roster') {
+        const rosterId = parseInt(document.getElementById('career-me-roster').value);
+        if (!menuJugadores.some(j => j.id === rosterId)) { alert('Elige el jugador que vas a controlar.'); return false; }
+        return { mode, rosterId };
+    }
+    return { mode: 'none' };
 }
 
 // --- CONTINUAR TORNEO / CARRERA (localStorage) ---

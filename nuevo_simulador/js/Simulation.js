@@ -3,6 +3,7 @@ import { Player } from './Player.js';
 import { Match } from './Match.js';
 import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
+import { maybeMoveSpotAfterMatch } from './spotMoves.js';
 
 export class Simulation {
     // isDuos + teams: modo Duos "básico" (ver actualizacion.txt). En Duos la cola avanza por
@@ -324,6 +325,7 @@ export class Simulation {
             return;
         }
         if (player.gamesPlayed < this.maxGames) {
+            maybeMoveSpotAfterMatch(this, player); // si le va mal en su spot, puede cambiarlo (spotMoves.js)
             this.queue.push(player);
         } else {
             if (!this.finishedPlayers.includes(player)) {

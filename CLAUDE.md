@@ -51,7 +51,7 @@ si necesitas tocar un archivo de otro tema, que sea un cambio mínimo y dilo en 
 | Mapa y gráficos 3D | `js/World.js`, `js/Towns3D.js`, `js/Viewer3D.js`, `js/Terrain3D.js`, `js/Vegetation3D.js`, `js/Atmosphere3D.js` |
 | Simulador de torneos | `js/Simulation.js`, `js/Match.js`, parte de torneo de `js/main.js`, `js/tournament-presets.js`, `index.html` |
 | Torneo + jugador humano | `js/play/tournament.js` (y sus enganches en `Simulation.js` / `main.js`) |
-| Carrera, jugadores y menús | `js/career.js`, `js/menu.js`, `js/localdb.js`, `js/Player.js`, `js/PlayerCard.js`, `js/Stats.js` |
+| Carrera, jugadores y menús | `js/career.js`, `js/menu.js`, `js/localdb.js`, `js/Player.js`, `js/PlayerCard.js`, `js/Stats.js`, `js/spotMoves.js` (cambios de spot; enganche de 1 línea en `Simulation.returnToQueue`) |
 
 Archivos compartidos con cuidado: `js/play/PlayView.js` (entrada vs HUD), `js/main.js` (torneo vs
 menús), `js/Match.js` (IA vs torneo), `js/constants_utils.js` (datos comunes).

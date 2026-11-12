@@ -1,5 +1,8 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
+import { HUMAN_ID } from './play/Human.js';
+import { chosenSpot } from './play/spot.js';
+import { consolidateCareerSpots, spotSharedWith } from './spotMoves.js';
 
 // --- CONSTANTS ---
 
@@ -177,6 +180,9 @@ class CareerPlayer {
         this.macroGame = base.macroGame;
         this.gameSens = base.gameSens;
         this.spot = base.spot;
+        // Jugador controlado por el usuario (id HUMAN_ID). rosterId = id original si era del roster.
+        this.isHuman = !!base.isHuman || base.id === HUMAN_ID;
+        this.rosterId = base.rosterId ?? null;
         // 12 sub-stats (Stats.js). microGame/macroGame/gameSens guardan la media "exacta" con
         // decimales (la progresión sube de 0.05 en 0.05); las sub-stats siguen a su redondeo.
         this.stats = base.stats ? { ...base.stats } : null;
@@ -625,6 +631,17 @@ class Career {
         return false;
     }
 
+    // Jugador controlado por el usuario (o null si la carrera es solo para ver)
+    get human() {
+        return this.players.find(p => p.isHuman) || null;
+    }
+
+    // ¿El jugador del usuario está entre los participantes de este evento?
+    isHumanInEvent(event) {
+        if (!event || !this.human) return false;
+        return this.getEventParticipants(event).some(p => p.isHuman);
+    }
+
     get prLeaderboard() {
         return [...this.players].sort((a, b) => b.prPoints - a.prPoints || b.totalCareerKills - a.totalCareerKills);
     }
@@ -695,6 +712,17 @@ class Career {
             presetId: event.presetId,
             results
         });
+
+        // Spots: en cada spot compartido, el más flojo puede irse a otro menos disputado
+        // (los buenos van quedándose su spot en solitario, sobre todo en eventos importantes).
+        const participants = results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean);
+        const moves = consolidateCareerSpots(this, participants, results, multiplier);
+        moves.forEach(m => {
+            m.player.spotHistory = m.player.spotHistory || [];
+            m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name });
+        });
+        const lastEntry = this.eventHistory[this.eventHistory.length - 1];
+        lastEntry.spotMoves = moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to }));
     }
 
     // --- Day advance animation ---
@@ -1131,7 +1159,9 @@ class Career {
             macroGame: p.macroGame,
             gameSens: p.gameSens,
             stats: p.stats ? { ...p.stats } : null,
-            spot: p.spot
+            // En directo, el usuario (id HUMAN_ID → Simulation lo trata como humano) cae según su
+            // preferencia del modo Jugar: null = salta a mano; si no, cae solo en ese spot.
+            spot: p.isHuman ? chosenSpot() : p.spot
         }));
 
         const config = getPresetConfig(event.presetId);
@@ -2010,6 +2040,9 @@ function renderCareerUI(career) {
         ? pendingEvent.id
         : null;
     const lb = career.prLeaderboard;
+    const human = career.human;
+    const humanRank = human ? lb.indexOf(human) + 1 : 0;
+    const humanInNext = !!(human && nextUpcoming && career.isHumanInEvent(nextUpcoming));
     const completedEvents = career.calendar.filter(e => e.status === 'COMPLETED');
     const allDone = career.calendar.every(e => e.status === 'COMPLETED');
     const isAdvancing = career.state === 'ADVANCING';
@@ -2067,6 +2100,7 @@ function renderCareerUI(career) {
         <div class="career-header-left">
             <div class="career-title"><i class="fas fa-road"></i> MODO CARRERA</div>
             <div class="career-season">${info.label} — ${info.yearLabel}</div>
+            ${human ? `<div class="career-you-line" id="career-you-line" data-player-id="${human.id}" title="Ver tu ficha"><i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${humanRank} PR (${human.prPoints})</div>` : ''}
         </div>
         <div class="career-header-center">
             <div class="cal-strip-container">
@@ -2093,10 +2127,13 @@ function renderCareerUI(career) {
                             <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas</span>
                         </div>
                         ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
+                        ${human ? (humanInNext
+                            ? '<div class="career-you-chip career-you-in"><i class="fas fa-gamepad"></i> Participas</div>'
+                            : `<div class="career-you-chip career-you-out"><i class="fas fa-ban"></i> ${nextUpcoming.qualifiesFrom || nextUpcoming.fncsPhase ? 'No te has clasificado' : 'No participas'}</div>`) : ''}
                     </div>
                     <div class="career-event-buttons-big">
                         <button id="career-btn-play" class="career-btn-play"${career.state === 'EVENT_PENDING' ? '' : ' disabled'}>
-                            <i class="fas fa-play"></i> ${resumableEventId ? 'Continuar Torneo' : 'Jugar Evento'}
+                            <i class="fas fa-play"></i> ${resumableEventId ? 'Continuar Torneo' : (human && !humanInNext ? 'Ver Evento' : 'Jugar Evento')}
                         </button>
                         <button id="career-btn-fastsim" class="career-btn-fastsim"${(career.state === 'EVENT_PENDING' && !resumableEventId) ? '' : ' disabled'} title="${resumableEventId ? 'No disponible: hay un torneo en directo pendiente de continuar' : ''}">
                             <i class="fas fa-bolt"></i> Simulacion Rapida
@@ -2344,6 +2381,11 @@ function renderCareerUI(career) {
         _openPRModal(career);
     });
 
+    // Línea "tu jugador" de la cabecera → su ficha
+    document.getElementById('career-you-line')?.addEventListener('click', () => {
+        if (career.human) _openPlayerDetailModal(career, career.human.id);
+    });
+
     // --- Formats panel ---
     document.getElementById('career-panel-formats')?.addEventListener('click', () => {
         _openFormatsModal();
@@ -2503,9 +2545,9 @@ function _openPRModal(career) {
                     ${sorted.map((p, i) => {
                         const pc = podiumCounts[p.id] || { first: 0, second: 0, third: 0 };
                         return `
-                        <tr class="hover-row pr-player-row" data-player-id="${p.id}" data-nombre="${p.nombre.toLowerCase()}" style="cursor:pointer;">
+                        <tr class="hover-row pr-player-row${p.isHuman ? ' pr-row-human' : ''}" data-player-id="${p.id}" data-nombre="${p.nombre.toLowerCase()}" style="cursor:pointer;">
                             <td style="font-weight: 800; color: ${i < 3 ? '#fbbf24' : 'var(--text-secondary)'};">${i + 1}</td>
-                            <td style="font-weight: 700;">${p.nombre}</td>
+                            <td style="font-weight: 700;">${p.nombre}${p.isHuman ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
                             <td style="text-align: right; font-weight: 800; color: var(--accent-color);">${p.prPoints}</td>
                             <td style="text-align: right; color: var(--text-secondary);">${p.totalCareerKills}</td>
                             <td style="text-align: right; color: var(--text-secondary);">${p.eventsPlayed}</td>
@@ -2689,7 +2731,7 @@ function _openPlayerDetailModal(career, playerId) {
     const ovr = getOvr(player);
     const ovrColor = OVR_TIER_COLORS[getOvrTier(ovr)];
 
-    title.innerHTML = `<i class="fas fa-user"></i> ${player.nombre}`;
+    title.innerHTML = `<i class="fas fa-${player.isHuman ? 'gamepad' : 'user'}"></i> ${escapeHtmlCareer(player.nombre)}${player.isHuman ? ' <span class="career-you-tag">TÚ</span>' : ''}`;
 
     let currentSort = 'date';
     let currentFilter = 'all';
@@ -2715,6 +2757,19 @@ function _openPlayerDetailModal(career, playerId) {
             </tr>
         `).join('');
     };
+
+    // Spot: con quién lo comparte (los más fuertes primero) y sus últimos cambios
+    const sharers = spotSharedWith(player, career.players).sort((a, b) => (b.ovr || 0) - (a.ovr || 0));
+    const moves = (player.spotHistory || []).slice(-3).reverse();
+    const spotHtml = `
+            <div class="player-detail-spot">
+                <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(player.spot || '—')}</b>
+                    ${sharers.length
+                        ? `<span class="player-detail-spot-shared">compartido con ${sharers.slice(0, 4).map(o => escapeHtmlCareer(o.nombre)).join(', ')}${sharers.length > 4 ? ` y ${sharers.length - 4} más` : ''}</span>`
+                        : '<span class="player-detail-spot-free">en solitario</span>'}
+                </div>
+                ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
+            </div>`;
 
     const render = () => {
         body.innerHTML = `
@@ -2756,6 +2811,7 @@ function _openPlayerDetailModal(career, playerId) {
                     <div class="player-detail-stat-label">3&ordm;</div>
                 </div>
             </div>
+            ${spotHtml}
 
             <div class="player-detail-controls">
                 <div class="player-detail-filters">
