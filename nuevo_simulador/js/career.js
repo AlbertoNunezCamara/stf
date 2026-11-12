@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { consolidateCareerSpots, spotSharedWith } from './spotMoves.js';
+import { consolidateCareerSpots, adjustSpotsBeforeEvent, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
 // --- CONSTANTS ---
@@ -668,8 +668,20 @@ class Career {
         if (!event) return;
         const participants = this.getEventParticipants(event);
         if (!participants.length) return;
-        const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
         const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
+        if (!existing) {
+            // Primera vez que se anuncia el evento: los más flojos se adelantan y esquivan a los mejores
+            const preset = TOURNAMENT_PRESETS[event.presetId];
+            const moves = adjustSpotsBeforeEvent(this, participants, event.prMultiplier || preset?.prMultiplier || 1);
+            moves.forEach(m => {
+                m.player.spotHistory = m.player.spotHistory || [];
+                m.player.spotHistory.push({ date: event.date, dateString: dateToString(event.date), from: m.from, to: m.to, eventName: event.name + ' (previo)' });
+            });
+            if (moves.length) {
+                this.addBulletin({ type: 'spotMoves', kind: 'previo', eventName: event.name, moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+            }
+        }
+        const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
         if (existing) { existing.participants = snapshot; return; }
         this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot });
     }
@@ -2583,7 +2595,7 @@ function _openBulletinModal(career, filter = 'all') {
                 <button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>
             </div>`;
         }
-        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : 'Tras el evento';
+        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
         const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>

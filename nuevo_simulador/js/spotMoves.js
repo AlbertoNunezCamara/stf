@@ -182,3 +182,40 @@ export function consolidateCareerSpots(career, participants, results, multiplier
 export function spotSharedWith(p, players) {
     return players.filter(o => o !== p && o.spot && o.spot === p.spot);
 }
+
+// ---------------------------------------------------------------- 3) Justo antes de un evento
+
+// Los participantes de un evento (ya conocidos: los clasificados) ven con quién comparten spot y
+// los más flojos se adelantan: si un rival claramente mejor cae en su mismo spot, buscan otro
+// menos disputado. En una final (pocos participantes) buscan un spot libre entre los que juegan.
+// participants: CareerPlayer[] · devuelve [{ player, from, to }]
+export function adjustSpotsBeforeEvent(career, participants, multiplier = 1) {
+    if (!participants || participants.length < 2) return [];
+    const importance = Math.min(1, 0.4 + 0.1 * multiplier);
+    const isFinal = participants.length <= 20;
+    const strength = new Map(participants.map(p => [p, ovrOfPlayer(p) + Math.random() * 4]));
+    const moves = [];
+
+    const bySpot = {};
+    participants.forEach(p => { if (p.spot) (bySpot[p.spot] = bySpot[p.spot] || []).push(p); });
+
+    for (const [spot, holders] of Object.entries(bySpot)) {
+        if (holders.length < 2) continue;
+        const sorted = [...holders].sort((a, b) => strength.get(b) - strength.get(a));
+        const best = sorted[0];
+        for (const p of sorted.slice(1)) {
+            if (isHumanPlayer(p)) continue;
+            const gap = strength.get(best) - strength.get(p);
+            // Un rival parecido no asusta; uno mucho mejor, sí
+            if (gap < 3 || Math.random() > importance * Math.min(0.85, 0.15 + gap / 25)) continue;
+            const pool = isFinal ? participants : career.players;
+            const frac = isFinal ? 1 : Math.min(1, 16 / Math.max(1, career.players.length));
+            const pressure = spotPressure(pool, p, frac);
+            const to = pickNewSpot(spot, pressure, { preferFree: isFinal, maxPressure: (pressure[spot] || 0) * 0.85 + 0.001 });
+            if (!to) continue;
+            p.spot = to;
+            moves.push({ player: p, from: spot, to });
+        }
+    }
+    return moves;
+}
