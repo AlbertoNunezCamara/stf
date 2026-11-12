@@ -184,6 +184,7 @@ export function frame(p, match, dt, now = Date.now()) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
+const HEAD_H = 1.9;   // de los pies a lo alto de la cabeza (techos)
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
     let z = typeof p.z === 'number' ? p.z : g;
@@ -202,7 +203,13 @@ function vertical(p, match, inp, dt, now) {
     inp.jump = false;
     if (p.airborne) {
         p.vz -= GRAVITY * dt;
+        const z0 = z;
         z += p.vz * dt;
+        // Techo (construcción o planta de un edificio): la cabeza choca y empieza a caer
+        if (p.vz > 0) {
+            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0));
+            if (z + HEAD_H > ceil) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
+        }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
         const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0)); // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {

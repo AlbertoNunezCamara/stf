@@ -523,7 +523,7 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
         return lo <= hi ? lo : null;
     }
     // Rampa y cono: superficie por tramos planos; se busca dónde la cruza el segmento
-    const N = 8;
+    const N = 24;
     let prev = null, tp = t0;
     for (let i = 0; i <= N; i++) {
         const t = t0 + (t1 - t0) * i / N;
@@ -541,12 +541,18 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
     const I = ix(match);
     const seen = new Set();
     let best = null, bestT = Infinity;
-    const len = Math.hypot(bx - ax, by - ay);
-    const steps = Math.max(1, Math.ceil(len / (TILE / 3)));
-    for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        const k = tKey(tileOf(ax + (bx - ax) * t), tileOf(ay + (by - ay) * t));
-        const arr = I.tiles.get(k);
+    // Todas las casillas por las que pasa (antes se muestreaba y se ignoraba lo que quedaba en el
+    // primer y el último 2 % del tramo: una pared pegada al rival o a ti no paraba la bala)
+    const dx = bx - ax, dy = by - ay;
+    let gx = tileOf(ax), gy = tileOf(ay);
+    const n = Math.abs(tileOf(bx) - gx) + Math.abs(tileOf(by) - gy);
+    const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    const tdx = dx ? TILE / Math.abs(dx) : Infinity, tdy = dy ? TILE / Math.abs(dy) : Infinity;
+    let tmx = dx ? (dx > 0 ? (gx + 1) * TILE - ax : ax - gx * TILE) / Math.abs(dx) : Infinity;
+    let tmy = dy ? (dy > 0 ? (gy + 1) * TILE - ay : ay - gy * TILE) / Math.abs(dy) : Infinity;
+    for (let i = 0; i <= n; i++) {
+        if (i) { if (tmx < tmy) { gx += sx; tmx += tdx; } else { gy += sy; tmy += tdy; } }
+        const arr = I.tiles.get(tKey(gx, gy));
         if (!arr) continue;
         for (const q of arr) {
             if (seen.has(q)) continue;
@@ -554,7 +560,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
             if (isOpen(q, now)) continue;
             if (skip && skip(q)) continue;
             const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
-            if (th !== null && th > 0.02 && th < 0.98 && th < bestT) { bestT = th; best = q; }
+            if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { bestT = th; best = q; }
         }
     }
     return best ? { piece: best, t: bestT } : null;
@@ -584,13 +590,35 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     // Un poco más allá del paso, para no quedarse con medio cuerpo metido en la pared
     const len = Math.hypot(x1 - x0, y1 - y0) || 1e-6;
     const ex = x1 + (x1 - x0) / len * 0.04, ey = y1 + (y1 - y0) / len * 0.04;
-    const now = Date.now();
-    const hit = segmentHit(match, x0, y0, z + 1.0, ex, ey, z + 1.0, now, q => q.kind !== 'wall');
-    if (hit) return hit.piece;
-    // Paredes editadas: el hueco tiene que dejar pasar también la cabeza (no basta con media altura)
-    const head = segmentHit(match, x0, y0, z + 1.7, ex, ey, z + 1.7, now, q => q.kind !== 'wall' || !q.edit);
-    return head ? head.piece : null;
+    const now = Date.now(), notWall = (q) => q.kind !== 'wall';
+    // Rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en cuesta,
+    // subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo entero
+    for (const h of [0.5, 1.0, 1.7]) {
+        const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
+        if (hit) return hit.piece;
+    }
+    return null;
 }
+
+// Techo: la superficie más baja (suelo, rampa o cono) por encima de la cabeza en (x, y) para
+// alguien con los pies en z (+Infinity si no hay). Saltando no se atraviesa desde abajo.
+export function ceilingAt(match, x, y, z) {
+    if (!match || !match.builds || !match.builds.length) return Infinity;
+    const I = ix(match), now = Date.now();
+    const gx = tileOf(x), gy = tileOf(y);
+    const u = x / TILE - gx, v = y / TILE - gy;
+    let best = Infinity;
+    for (const q of piecesIn(I, gx, gy)) {
+        if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
+        const b = bottomOf(q);
+        let zs;
+        if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; zs = b; }
+        else { const h = surfaceHeight(q, u, v); if (h === null) continue; zs = b + h - 0.2; }
+        if (zs >= z + 1.8 && zs < best) best = zs;   // por encima de la cabeza (no lo que ya corta el cuerpo)
+    }
+    return best;
+}
+export const mapCeilingAt = (x, y, z) => World.mapMatch ? ceilingAt(World.mapMatch, x, y, z) : Infinity;
 
 // ¿Hay una pared (construida o de un edificio del mapa) entre (x, y) y (tx, ty) a la altura de la
 // cintura (pies en z)? Para no construir a través de ella: la pieza va de este lado.
