@@ -144,8 +144,8 @@ export function tick(p, match, dt, now, storm, bus) {
         }
     }
 
-    // Munición del suelo: se coge sola al pasar por encima (si cabe)
-    autoAmmo(match, p);
+    // Munición y consumibles que ya llevas: se cogen solos al pasar por encima (si caben)
+    autoPickup(match, p);
 
     if (!viewDriven) groundStep(p, match, inp, dt, now);
 }
@@ -671,23 +671,45 @@ export function pickup(match, p, it) {
         const old = inv[p.held];
         inv[p.held] = { key: l.name, count: Math.min(left, info.maxStack) };
         left -= inv[p.held].count;
-        Loot.drop(match, p.x, p.y, footZ(p), { type: 'ITEM', name: old.key, count: old.count }, 0.15);
+        const d = Loot.drop(match, p.x, p.y, footZ(p), { type: 'ITEM', name: old.key, count: old.count }, 0.15);
+        if (d) d.noAuto = p.id;
     }
     if (left > 0) l.count = left; else Loot.removeFloor(match, it);
     p._pickAt = Date.now();
 }
 
-// Munición del suelo bajo los pies: se coge sola
-function autoAmmo(match, p) {
+// Bajo los pies: la munición y los consumibles que ya llevas (hasta llenar la pila) se cogen
+// solos. Lo que acabas de tirar tú no, hasta que te alejes.
+const AUTO_R = 0.3;
+function autoPickup(match, p) {
     const fl = match.floorLoot;
     if (!fl || !fl.length) return;
     const z = footZ(p);
     for (let i = fl.length - 1; i >= 0; i--) {
-        const it = fl[i];
-        if (it.loot.type !== 'AMMO' || hyp(it.x, it.y, p.x, p.y) > 0.3 || Math.abs((it.z ?? z) - z) > 2.5) continue;
-        const left = Loot.addAmmo(p, it.loot.ammo, it.loot.count);
-        if (left === it.loot.count) continue;
-        if (left > 0) it.loot.count = left; else fl.splice(i, 1);
+        const it = fl[i], l = it.loot;
+        if (l.type !== 'AMMO' && l.type !== 'ITEM') continue;
+        const d = hyp(it.x, it.y, p.x, p.y);
+        if (it.noAuto === p.id) { if (d > AUTO_R * 2) it.noAuto = null; continue; }
+        if (d > AUTO_R || Math.abs((it.z ?? z) - z) > 2.5) continue;
+        if (l.type === 'AMMO') {
+            const left = Loot.addAmmo(p, l.ammo, l.count);
+            if (left === l.count) continue;
+            if (left > 0) l.count = left; else fl.splice(i, 1);
+            continue;
+        }
+        // Consumible: solo si ya lo llevas y cabe en esa pila (no ocupa ranuras libres)
+        const info = ITEMS[l.name];
+        if (!info) continue;
+        let left = l.count || 1;
+        for (const s of order(p)) {
+            const cur = p.inventory[s];
+            if (!isItemSlot(s) || !cur || cur.key !== l.name || cur.count >= info.maxStack) continue;
+            const k = Math.min(left, info.maxStack - cur.count);
+            cur.count += k; left -= k;
+            if (!left) break;
+        }
+        if (left === (l.count || 1)) continue;
+        if (left > 0) l.count = left; else fl.splice(i, 1);
     }
 }
 
@@ -702,7 +724,8 @@ export function dropSlot(match, p, s) {
         p._ammo[it.type] = 0;
     } else {
         if (p.isHealing && p.activeHealItem && p.activeHealItem.slot === s) cancelHeal(p);
-        Loot.drop(match, p.x, p.y, z, { type: 'ITEM', name: it.key, count: it.count }, 0.25);
+        const d = Loot.drop(match, p.x, p.y, z, { type: 'ITEM', name: it.key, count: it.count }, 0.25);
+        if (d) d.noAuto = p.id;
     }
     p.inventory[s] = null;
     if (p.held === s) { p.held = 'PICKAXE'; p._switchAt = Date.now(); }
@@ -714,7 +737,8 @@ export function dropAmmo(match, p, t) {
     const n = res[t] > 20 ? Math.ceil(res[t] / 2) : res[t];
     if (!n || !p.alive || p.inBus || p.isFlying) return;
     res[t] -= n;
-    Loot.drop(match, p.x, p.y, footZ(p), { type: 'AMMO', ammo: t, count: n }, 0.25);
+    const d = Loot.drop(match, p.x, p.y, footZ(p), { type: 'AMMO', ammo: t, count: n }, 0.25);
+    if (d) d.noAuto = p.id;
 }
 
 // Reordenar la barra: lleva la posición i a la j (intercambia)
