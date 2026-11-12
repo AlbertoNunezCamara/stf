@@ -14,6 +14,20 @@
         "8082"
       ],
       "port": 8082
+    },
+    {
+      "name": "stf-v4-main",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        ".claude/static-server.ps1",
+        "-Port",
+        "8090"
+      ],
+      "port": 8090
     }
   ]
 }
