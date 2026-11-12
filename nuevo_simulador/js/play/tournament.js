@@ -1,9 +1,9 @@
 // Modo Jugar dentro de un torneo del simulador (solo individual):
 //  · Casilla "Participar yo" en el menú de Torneo: añade al jugador humano a la lista.
 //  · Cuenta como un jugador más del lobby y empieza ya en la cola. Durante el torneo, un recuadro
-//    con su estado y el botón "Listo" para volver a la cola tras cada partida.
+//    con su estado. Al caer en una partida vuelve solo a la cola (Simulation.returnToQueue).
 //  · Cuando sale su partida se abre la vista jugable (PlayView) a pantalla completa. Al morir
-//    puede espectar, volver al torneo o pulsar "Listo" para la siguiente cuando quiera.
+//    puede espectar o volver al torneo; la siguiente partida se abre sola cuando le toque.
 import { PlayView } from './PlayView.js';
 import { HUMAN_ID } from './Human.js';
 import { fillSpotSelect, chosenSpot } from './spot.js';
@@ -107,9 +107,6 @@ function closeOverlay() {
 }
 
 function act(what) {
-    const s = sim();
-    if (what === 'ready' && s) s.humanReady();
-    if (what === 'unready' && s) s.humanUnready();
     if (what === 'close') closeOverlay();
     if (what === 'open' && current) openOverlay();
     if (what === 'spectate' && view) {
@@ -133,14 +130,6 @@ function hookFeed() {
     };
 }
 
-// Botón Listo / Cancelar según el estado
-function readyButtons(s) {
-    if (!s || !s.human) return '';
-    if (s.humanState === 'idle') return s.timeUp() || s._completed ? '' : `<button class="tp-btn ok" data-act="ready">✅ Listo</button>`;
-    if (s.humanState === 'queued') return `<button class="tp-btn" data-act="unready">✖ Salir de la cola</button>`;
-    return '';
-}
-
 function statusText(s) {
     const h = s.human;
     const games = `${h.gamesPlayed || 0}/${s.maxGames} partidas`;
@@ -152,7 +141,7 @@ function statusText(s) {
         }
         case 'playing': return `🎮 En partida · ${games}`;
         case 'done': return `🏁 Has jugado todas tus partidas`;
-        default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `💤 Pulsa Listo para entrar en la cola · ${games}`;
+        default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `⏳ Esperando partida · ${games}`;
     }
 }
 
@@ -174,7 +163,7 @@ function watch() {
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
     const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
-    setHtml(w, `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}${readyButtons(s)}`);
+    setHtml(w, `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}`);
 
     if (!overlayOpen || !view) return;
 
@@ -197,13 +186,13 @@ function watch() {
     if (endShown) {
         $('tp-end-standing').textContent = (st ? `Torneo: #${st.rank} de ${st.total} · ${st.points} pts · ` : '') + statusText(s);
         const spec = view.spectating ? '' : `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>`;
-        setHtml($('tp-end-btns'), `${readyButtons(s)}${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
+        setHtml($('tp-end-btns'), `${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
     }
 
-    // Barra mientras espectas: estado, Listo y salir
+    // Barra mientras espectas: estado y salir
     const sb = $('tp-spec');
     if (view.spectating) {
         sb.style.display = 'flex';
-        setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span>${readyButtons(s)}<button class="tp-btn" data-act="close">← Salir</button>`);
+        setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span><button class="tp-btn" data-act="close">← Salir</button>`);
     } else sb.style.display = 'none';
 }
