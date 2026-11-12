@@ -125,6 +125,8 @@ export function maybeMoveSpotAfterMatch(sim, player) {
     const old = player.spot;
     player.spot = newSpot;
     player.spotMoves = (player.spotMoves || 0) + 1;
+    // Registro del torneo (la Carrera lo copia a su tablón de anuncios al terminar el evento)
+    (sim.spotMoveLog = sim.spotMoveLog || []).push({ id: player.id, nombre: player.nombre, from: old, to: newSpot });
     if (typeof sim.logGlobal === 'function') {
         sim.logGlobal(`🔀 ${player.nombre} cambia de spot: ${old} → ${newSpot}${closed ? ' (libre)' : ''}`);
     }

@@ -2,7 +2,7 @@ import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
 import { consolidateCareerSpots, spotSharedWith } from './spotMoves.js';
-import { CITY_AREAS } from './constants_utils.js';
+import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
 // --- CONSTANTS ---
 
@@ -596,6 +596,8 @@ class Career {
         this._currentEventId = null;
         this._onUIUpdate = null;
         this._advanceInterval = null;
+        // Tablón de anuncios (más reciente primero): cambios de spot y mapas de spots previos a cada evento
+        this.bulletin = [];
 
         // Check if there's an event on the start day
         this._checkNextTodayEvent();
@@ -645,6 +647,31 @@ class Career {
     // Jugador controlado por el usuario (o null si la carrera es solo para ver)
     get human() {
         return this.players.find(p => p.isHuman) || null;
+    }
+
+    // --- Tablón de anuncios ---
+    // Tipos: 'spotMoves' { kind: 'carrera'|'torneo'|'manual', moves: [{id, nombre, from, to}] }
+    //        'spotMap' { eventId, participants: [[id, nombre, ovr, spot], ...] }
+    addBulletin(entry) {
+        this.bulletin = this.bulletin || [];
+        this._bulletinSeq = (this._bulletinSeq || this.bulletin.reduce((m, e) => Math.max(m, e.id || 0), 0)) + 1;
+        const stamp = { id: this._bulletinSeq, date: { ...this.currentDate }, dateString: dateToString(this.currentDate), season: this.absoluteSeason };
+        const full = { ...stamp, ...entry };
+        this.bulletin.unshift(full);
+        if (this.bulletin.length > 120) this.bulletin.length = 120;
+        return full;
+    }
+
+    // Mapa de spots de los participantes de un evento (se refresca si ya existía: los spots
+    // pueden haber cambiado a mano antes de empezar).
+    postSpotMap(event) {
+        if (!event) return;
+        const participants = this.getEventParticipants(event);
+        if (!participants.length) return;
+        const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
+        const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
+        if (existing) { existing.participants = snapshot; return; }
+        this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot });
     }
 
     // ¿El jugador del usuario está entre los participantes de este evento?
@@ -734,6 +761,7 @@ class Career {
         });
         const lastEntry = this.eventHistory[this.eventHistory.length - 1];
         lastEntry.spotMoves = moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to }));
+        if (moves.length) this.addBulletin({ type: 'spotMoves', kind: 'carrera', eventName: event.name, moves: lastEntry.spotMoves });
     }
 
     // --- Day advance animation ---
@@ -1161,6 +1189,7 @@ class Career {
         if (!event) return null;
 
         this.state = 'EVENT_RUNNING';
+        this.postSpotMap(event); // foto de los spots justo antes de empezar
         const participants = this.getEventParticipants(event);
 
         const playerDataList = participants.map(p => ({
@@ -1221,6 +1250,7 @@ class Career {
         this.state = 'FAST_SIM';
         this._notify();
 
+        this.postSpotMap(event);
         const participants = this.getEventParticipants(event);
         const preset = TOURNAMENT_PRESETS[event.presetId];
         const config = getPresetConfig(event.presetId);
@@ -1515,6 +1545,11 @@ class Career {
         event.results = results;
         event.status = 'COMPLETED';
 
+        // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo)
+        if (sim.spotMoveLog && sim.spotMoveLog.length) {
+            this.addBulletin({ type: 'spotMoves', kind: 'torneo', eventName: event.name, moves: sim.spotMoveLog.map(m => ({ ...m })) });
+        }
+
         this.applyEventResults(event, results);
 
         this._currentEventId = null;
@@ -1603,7 +1638,8 @@ class Career {
             players: this.players,
             calendar: this.calendar,
             eventHistory: this.eventHistory,
-            seasonHistory: this.seasonHistory
+            seasonHistory: this.seasonHistory,
+            bulletin: this.bulletin
         };
     }
 
@@ -1619,6 +1655,7 @@ class Career {
         });
         c.eventHistory = data.eventHistory || [];
         c.seasonHistory = data.seasonHistory || [];
+        c.bulletin = data.bulletin || [];
         // El estado y el evento actual se recalculan siempre a partir del calendario:
         // los checkpoints solo se guardan en puntos seguros (nunca a mitad de un evento en vivo),
         // así que esto reconstruye correctamente si hoy toca un evento pendiente o no.
@@ -2049,6 +2086,7 @@ function renderCareerUI(career) {
     const info = career.info;
     const pendingEvent = career.state === 'EVENT_PENDING' ? career.currentEvent : null;
     const nextUpcoming = pendingEvent || career.todayEvent || career.nextEvent;
+    if (pendingEvent) career.postSpotMap(pendingEvent); // "mapa de spots" del evento, antes de jugarlo
     // ¿Este evento se abandonó a mitad de partida con "Volver"? Si es así, se ofrece
     // "Continuar Torneo" en vez de "Jugar Evento" (ver btn-back-tournament en main.js).
     const resumableEventId = (pendingEvent && typeof window.hasResumableCareerTournament === 'function' && window.hasResumableCareerTournament(pendingEvent.id))
@@ -2236,6 +2274,20 @@ function renderCareerUI(career) {
                     <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
                 </div>
             </div>
+
+            <!-- TABLÓN DE ANUNCIOS -->
+            <div class="career-card interactive-card panel right-card" id="career-panel-bulletin">
+                <div class="right-card__row">
+                    <div class="right-card__left">
+                        <div class="right-card__icon" style="background: rgba(244,114,182,0.12); border-color: rgba(244,114,182,0.3); color: #f472b6;"><i class="fas fa-bullhorn"></i></div>
+                        <div class="right-card__text">
+                            <div class="right-card__title">TABLÓN DE ANUNCIOS</div>
+                            <div class="right-card__desc">${(career.bulletin || []).length ? `${career.bulletin.length} anuncio${career.bulletin.length === 1 ? '' : 's'}: ${escapeHtmlCareer(_bulletinHeadline(career.bulletin[0]))}` : 'Cambios de spot y mapas de cada torneo'}</div>
+                        </div>
+                    </div>
+                    <div class="right-card__arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -2247,6 +2299,34 @@ function renderCareerUI(career) {
                 <button id="career-history-close" class="menu-modal-close">&times;</button>
             </div>
             <div id="career-history-body" class="scroll-area" style="padding: 1rem; max-height: 65vh;">
+            </div>
+        </div>
+    </div>
+
+    <!-- BULLETIN MODAL -->
+    <div id="career-bulletin-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card career-modal-wide">
+            <div class="menu-modal-header">
+                <h3><i class="fas fa-bullhorn"></i> Tablón de Anuncios</h3>
+                <button id="career-bulletin-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div class="career-bulletin-filters" id="career-bulletin-filters">
+                <button class="career-bulletin-chip active" data-filter="all">Todo</button>
+                <button class="career-bulletin-chip" data-filter="spotMoves">Cambios de spot</button>
+                <button class="career-bulletin-chip" data-filter="spotMap">Mapas de spots</button>
+            </div>
+            <div id="career-bulletin-body" class="scroll-area" style="padding: 1rem; max-height: 62vh;"></div>
+        </div>
+    </div>
+    <div id="career-spotmap-modal" class="menu-modal-overlay">
+        <div class="menu-modal-card" style="max-width: 820px;">
+            <div class="menu-modal-header">
+                <h3 id="career-spotmap-title"><i class="fas fa-map"></i> Mapa de spots</h3>
+                <button id="career-spotmap-close" class="menu-modal-close">&times;</button>
+            </div>
+            <div style="padding: 1rem;">
+                <canvas id="career-spotmap-canvas" style="width: 100%; aspect-ratio: 1 / 1; max-height: 70vh; border-radius: 10px; display: block; margin: 0 auto;"></canvas>
+                <div class="career-spotmap-legend"><span><i style="background:rgba(255,255,255,0.4)"></i> Libre</span><span><i style="background:rgba(250,204,21,0.8)"></i> 1 jugador</span><span><i style="background:rgba(239,68,68,0.8)"></i> Compartido</span></div>
             </div>
         </div>
     </div>
@@ -2411,6 +2491,9 @@ function renderCareerUI(career) {
         _openFNCSModal(career);
     });
 
+    // --- Tablón de anuncios ---
+    document.getElementById('career-panel-bulletin')?.addEventListener('click', () => _openBulletinModal(career));
+
     // --- Historial de temporadas panel ---
     document.getElementById('career-panel-history')?.addEventListener('click', () => {
         _openHistoryModal(career);
@@ -2442,10 +2525,138 @@ function renderCareerUI(career) {
     document.getElementById('career-history-close')?.addEventListener('click', () => {
         document.getElementById('career-history-modal').classList.remove('active');
     });
+    document.getElementById('career-bulletin-close')?.addEventListener('click', () => {
+        document.getElementById('career-bulletin-modal').classList.remove('active');
+    });
+    document.getElementById('career-spotmap-close')?.addEventListener('click', () => {
+        document.getElementById('career-spotmap-modal').classList.remove('active');
+    });
 
-    ['career-calendar-modal', 'career-pr-modal', 'career-formats-modal', 'career-results-modal', 'career-fncs-modal', 'career-player-modal', 'career-history-modal'].forEach(id => {
+    ['career-calendar-modal', 'career-pr-modal', 'career-formats-modal', 'career-results-modal', 'career-fncs-modal', 'career-player-modal', 'career-history-modal', 'career-bulletin-modal', 'career-spotmap-modal'].forEach(id => {
         document.getElementById(id)?.addEventListener('click', (e) => {
             if (e.target.id === id) e.target.classList.remove('active');
+        });
+    });
+}
+
+// --- TABLÓN DE ANUNCIOS ---
+
+function _bulletinHeadline(e) {
+    if (!e) return '';
+    if (e.type === 'spotMap') return `Mapa de spots: ${e.eventName}`;
+    if (e.type === 'spotMoves') {
+        const n = (e.moves || []).length;
+        if (e.kind === 'manual') return `${e.moves[0]?.nombre} cambia de spot`;
+        return `${n} cambio${n === 1 ? '' : 's'} de spot${e.eventName ? ' · ' + e.eventName : ''}`;
+    }
+    return '';
+}
+
+function _openBulletinModal(career, filter = 'all') {
+    const modal = document.getElementById('career-bulletin-modal');
+    const body = document.getElementById('career-bulletin-body');
+    if (!modal || !body) return;
+
+    const entries = (career.bulletin || []).filter(e => filter === 'all' || e.type === filter);
+    document.querySelectorAll('#career-bulletin-filters .career-bulletin-chip').forEach(b => {
+        b.classList.toggle('active', b.dataset.filter === filter);
+        b.onclick = () => _openBulletinModal(career, b.dataset.filter);
+    });
+
+    const mine = career.human?.id;
+    const nameHtml = (m) => `${escapeHtmlCareer(m.nombre)}${m.id === mine ? ' <span class="career-you-tag">TÚ</span>' : ''}`;
+    const sp = (s) => escapeHtmlCareer(s || '—');
+
+    body.innerHTML = entries.length ? entries.map(e => {
+        const when = `${escapeHtmlCareer(e.dateString || '')} · Temporada ${e.season ?? '-'}`;
+        if (e.type === 'spotMap') {
+            const n = (e.participants || []).length;
+            const counts = {};
+            (e.participants || []).forEach(p => { if (p[3]) counts[p[3]] = (counts[p[3]] || 0) + 1; });
+            const shared = Object.values(counts).filter(c => c > 1).length;
+            return `<div class="career-bulletin-item">
+                <div class="career-bulletin-icon" style="color:#60a5fa;"><i class="fas fa-map"></i></div>
+                <div class="career-bulletin-main">
+                    <div class="career-bulletin-title">Mapa de spots · ${escapeHtmlCareer(e.eventName || '')}</div>
+                    <div class="career-bulletin-sub">${when} · ${n} participantes · ${shared} spot${shared === 1 ? '' : 's'} compartido${shared === 1 ? '' : 's'}</div>
+                </div>
+                <button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>
+            </div>`;
+        }
+        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : 'Tras el evento';
+        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
+        return `<div class="career-bulletin-item">
+            <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
+            <div class="career-bulletin-main">
+                <div class="career-bulletin-title">${e.kind === 'manual' ? 'Cambio de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName || '')}`}</div>
+                <div class="career-bulletin-sub">${when} · ${label}</div>
+                <div class="career-bulletin-moves">${moves}</div>
+            </div>
+        </div>`;
+    }).join('') : `<div style="text-align:center; color:var(--text-secondary); padding:2.5rem 1rem;">Todavía no hay anuncios. Antes de cada evento aparecerá el mapa de spots de sus participantes, y aquí se irán anotando los cambios de spot.</div>`;
+
+    body.onclick = (ev) => {
+        const btn = ev.target.closest('[data-map]');
+        if (!btn) return;
+        const entry = (career.bulletin || []).find(x => x.id === Number(btn.dataset.map));
+        if (entry) _openSpotMapModal(career, entry);
+    };
+    modal.classList.add('active');
+}
+
+let _spotMapImg = null;
+
+function _openSpotMapModal(career, entry) {
+    const modal = document.getElementById('career-spotmap-modal');
+    const canvas = document.getElementById('career-spotmap-canvas');
+    if (!modal || !canvas) return;
+    document.getElementById('career-spotmap-title').innerHTML = `<i class="fas fa-map"></i> Mapa de spots · ${escapeHtmlCareer(entry.eventName || '')}`;
+    modal.classList.add('active');
+    if (!_spotMapImg) { _spotMapImg = new Image(); _spotMapImg.src = 'img/mapa.png'; }
+    const draw = () => requestAnimationFrame(() => _drawSpotMap(canvas, entry.participants || [], career.human?.id));
+    if (_spotMapImg.complete) draw(); else _spotMapImg.onload = draw;
+}
+
+// Mismo aspecto que el "Mapa de spots" del torneo: zonas libres / 1 jugador / compartidas
+function _drawSpotMap(canvas, participants, humanId) {
+    const size = Math.max(300, Math.round(canvas.offsetWidth || 700));
+    const w = canvas.width = size, h = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (_spotMapImg && _spotMapImg.complete && _spotMapImg.naturalWidth > 0) ctx.drawImage(_spotMapImg, 0, 0, w, h);
+    else { ctx.fillStyle = '#0c1220'; ctx.fillRect(0, 0, w, h); }
+    ctx.fillStyle = 'rgba(0,0,0,0.30)';
+    ctx.fillRect(0, 0, w, h);
+
+    const bySpot = {};
+    participants.forEach(([id, nombre, ovr, spot]) => { if (spot) (bySpot[spot] = bySpot[spot] || []).push({ id, nombre, ovr }); });
+    const pw = w / 100;
+
+    Object.entries(SPOT_COORDS).forEach(([name, c]) => {
+        const area = CITY_AREAS[name];
+        if (!area) return;
+        const list = (bySpot[name] || []).sort((a, b) => b.ovr - a.ovr);
+        const n = list.length;
+        const fill = n === 0 ? 'rgba(255,255,255,0.22)' : n === 1 ? 'rgba(250,204,21,0.50)' : 'rgba(239,68,68,0.52)';
+        const stroke = n === 0 ? 'rgba(255,255,255,0.45)' : n === 1 ? 'rgba(250,204,21,0.9)' : 'rgba(239,68,68,0.9)';
+        const cx = c.x * pw, cy = c.y * pw;
+        ctx.beginPath();
+        if (area.radius) ctx.arc(cx, cy, area.radius * pw, 0, Math.PI * 2);
+        else ctx.roundRect(cx - (area.w / 2) * pw, cy - (area.h / 2) * pw, area.w * pw, area.h * pw, 3);
+        ctx.fillStyle = fill; ctx.fill();
+        ctx.strokeStyle = stroke; ctx.lineWidth = n ? 2 : 1; ctx.stroke();
+        if (!n) return;
+
+        const fontSize = Math.max(8, Math.min(12, pw * 1.05));
+        ctx.font = `bold ${fontSize}px 'Outfit', 'Inter', sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const lineH = fontSize + 2;
+        const startY = cy - (lineH * n) / 2 + lineH / 2;
+        list.forEach((p, i) => {
+            const y = startY + i * lineH;
+            ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+            ctx.strokeText(p.nombre, cx, y);
+            ctx.fillStyle = p.id === humanId ? '#c4b5fd' : n === 1 ? '#fef08a' : '#fca5a5';
+            ctx.fillText(p.nombre, cx, y);
         });
     });
 }
@@ -2806,6 +3017,7 @@ function _openPlayerDetailModal(career, playerId) {
         player.spot = to;
         player.spotHistory = player.spotHistory || [];
         player.spotHistory.push({ date: career.currentDate, dateString: dateToString(career.currentDate), from: spotLabel(from), to: spotLabel(to), eventName: 'Manual' });
+        career.addBulletin({ type: 'spotMoves', kind: 'manual', moves: [{ id: player.id, nombre: player.nombre, from: spotLabel(from), to: spotLabel(to) }] });
         saveCareerCheckpoint(career);
         _openPlayerDetailModal(career, playerId);
         // La línea "tu jugador" de la cabecera se actualiza a mano (renderCareerUI cerraría el modal)
@@ -3417,7 +3629,9 @@ window.__onCareerTournamentBack = function (eventId) {
 window.__careerSetHumanSpot = function (spot) {
     const h = activeCareer?.human;
     if (!h) return;
+    const from = h.spot || '';
     h.spot = spot;
+    if (from !== spot) activeCareer.addBulletin({ type: 'spotMoves', kind: 'manual', moves: [{ id: h.id, nombre: h.nombre, from: spotLabel(from), to: spotLabel(spot) }] });
     saveCareerCheckpoint(activeCareer);
 };
 
