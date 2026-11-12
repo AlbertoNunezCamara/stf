@@ -3489,3 +3489,65 @@ body[data-theme="light"] .torneo-item:hover {
 body[data-theme="light"] .torneo-item-name {
     color: var(--text-primary);
 }
+
+/* ===== Carrera: tu jugador ===== */
+.career-me-block {
+    margin: 0.75rem 1.5rem 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    border-radius: 10px;
+    background: rgba(139, 92, 246, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+.career-me-title { font-weight: 800; font-size: 0.85rem; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-primary); }
+.career-me-title i { color: #a78bfa; margin-right: 0.3rem; }
+.career-me-modes { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.85rem; }
+.career-me-modes label { display: flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.career-me-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; font-size: 0.8rem; color: var(--text-secondary); }
+.career-me-fields label { display: flex; align-items: center; gap: 0.4rem; }
+.career-me-fields input[type="text"], .career-me-fields select {
+    background: rgba(15, 23, 42, 0.6);
+    color: var(--text-primary);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 0.35rem 0.5rem;
+    font: inherit;
+    max-width: 100%;
+}
+.career-me-hint { font-size: 0.75rem; opacity: 0.8; }
+
+.career-you-line {
+    margin-top: 0.3rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #c4b5fd;
+    cursor: pointer;
+}
+.career-you-line:hover { text-decoration: underline; }
+.career-you-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: fit-content;
+    margin-top: 0.4rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+.career-you-in { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.45); }
+.career-you-out { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+.career-you-tag {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0 0.35rem;
+    border-radius: 4px;
+    font-size: 0.65rem;
+    font-weight: 800;
+    background: #8b5cf6;
+    color: #fff;
+    vertical-align: middle;
+}
+.pr-row-human td { background: rgba(139, 92, 246, 0.12); }
