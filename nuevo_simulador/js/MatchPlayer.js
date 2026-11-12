@@ -5,6 +5,7 @@ import * as Builds from './Builds.js';
 import * as Human from './play/Human.js';
 import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
+import * as Breaks from './ai/Breaks.js';
 import { styleOf } from './Stats.js';
 
 export class MatchPlayer {
@@ -1202,7 +1203,8 @@ export class MatchPlayer {
             // Madera ~12/s, ladrillo ~8/s, metal ~6/s; muy poquito pasivo (munición, suelo...).
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
-                const rate = { wood: 0.6, stone: 0.4, metal: 0.3 }[mat];
+                // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 0.6, stone: 0.4, metal: 0.3 }[mat]);
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             } else {
                 this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);

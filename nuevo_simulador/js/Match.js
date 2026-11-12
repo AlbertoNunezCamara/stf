@@ -4,6 +4,7 @@ import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
+import * as Breaks from './ai/Breaks.js';
 import * as Human from './play/Human.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
@@ -663,7 +664,11 @@ export class Match {
             const dist = Math.hypot(p.x - e.x, p.y - e.y);
             if (dist > WEAPONS.RIFLE.range) continue;
             const sight = this.sightBetween(p, e, now);
-            if (!sight.visible) continue;
+            if (!sight.visible) {
+                // Tapado por un árbol, una roca o una pared de casa: si ha decidido romperlo, le dispara (ai/Breaks.js)
+                if (!p.isHuman && now >= (p._reactAt || 0)) Breaks.fireAtCover(this, p, e, now);
+                continue;
+            }
             const piece = sight.piece;
             if (piece) {
                 if (now < (p._reactAt || 0)) continue;

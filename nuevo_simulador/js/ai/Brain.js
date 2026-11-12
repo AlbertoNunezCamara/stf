@@ -17,6 +17,7 @@
 
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as Breaks from './Breaks.js';
 import { WEAPONS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 
@@ -789,7 +790,9 @@ function farmMove(p, b, g, now, inZone) {
         if (!r || !inZone(r.x, r.y)) { g.done = true; return null; }
         // Los que gestionan bien los recursos pican más y mejor (cogen lo que necesitan)
         const res = st(p, 'resources');
-        f = b.farm = { x: r.x, y: r.y, mat: r.mat, until: now + 2500 + res * 3500, goal: (m[r.mat] || 0) + 40 + res * 60 };
+        // Pica algo concreto (árbol, roca, coche, pared de casa...) hasta romperlo (ai/Breaks.js)
+        const tgt = Breaks.farmTarget(p, r), mat = (tgt && tgt.mat) || r.mat;
+        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 2500 + res * 3500, goal: (m[mat] || 0) + 40 + res * 60 };
     }
     p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
     p._farm = f;
@@ -898,6 +901,8 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
         // asomarse o rompe la del rival (lo resuelve Match con la pieza que haya en medio). Antes
         // se quedaba pegado a su propia pared sin hacer nada.
         p.shootTarget = e; p.shootMode = 'commit';
+    } else if (Breaks.wantCoverShot(match, p, e, mm, now)) {
+        // Se esconde detrás de un árbol, una roca, un coche o una pared de casa: dispara a eso
     }
     // Distancia buscada: con escopeta y agresivo (o rival tocado), encima; con fusil, a media distancia
     const hpT = p.hp + p.shield;
