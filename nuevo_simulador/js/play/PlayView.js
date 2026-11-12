@@ -443,14 +443,37 @@ export class PlayView extends Viewer3D {
         const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
         let focus, dist;
         const a = this.actors.get(p.id);
+        // Estado suavizado de la cámara: distancia, hombro, altura del foco
+        const cs = this._cam || (this._cam = { dist: null, side: 1.15, up: 2.3, fy: null, bus: false });
+        const ease = (k) => 1 - Math.exp(-dt * k);
+        const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
             focus = this.bus.position.clone().add(new THREE.Vector3(0, 6, 0));
             dist = CAM_DIST_BUS;
+            cs.bus = true; cs.fy = null;
         } else if (a) {
-            focus = a.pos.clone().add(new THREE.Vector3(0, 2.3, 0)).addScaledVector(right, 1.15);
-            dist = p.isFlying ? CAM_DIST_AIR : (this.aiming ? 3.2 : CAM_DIST);
+            // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.85 : 1.15) - cs.side) * ease(12);
+            cs.up += ((aimCam ? 2.05 : 2.3) - cs.up) * ease(12);
+            // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
+            // pero sin quedarse atrás más de 1,2 m
+            const ty = a.pos.y + cs.up;
+            if (cs.fy == null || cs.bus) cs.fy = ty;
+            cs.fy += (ty - cs.fy) * ease(p.isFlying ? 30 : 14);
+            cs.fy = Math.max(ty - 1.2, Math.min(ty + 1.2, cs.fy));
+            focus = new THREE.Vector3(a.pos.x, cs.fy, a.pos.z).addScaledVector(right, cs.side);
+            dist = p.isFlying ? CAM_DIST_AIR : (aimCam ? 3.2 : CAM_DIST);
+            // Mirando hacia arriba la cámara se acerca un poco (no se mete en el suelo)
+            if (!p.isFlying && pitch > 0.2) dist *= 1 - Math.min(0.35, (pitch - 0.2) * 0.45);
+            if (cs.bus) { cs.dist = null; cs.bus = false; }
         } else return;
 
+        // Distancia deseada suavizada (apuntar / dejar de apuntar / saltar del dirigible)
+        if (!p.inBus) {
+            if (cs.base == null) cs.base = dist;
+            cs.base += (dist - cs.base) * ease(14);
+            dist = cs.base;
+        } else cs.base = null;
         // Acercar la cámara si el terreno se mete entre ella y el jugador
         let d = dist;
         for (let t = 0.15; t <= 1.001; t += 0.15) {
@@ -469,6 +492,13 @@ export class PlayView extends Viewer3D {
             const h = mapHit((focus.x + HALF) / S, (focus.z + HALF) / S, focus.y, (b.x + HALF) / S, (b.z + HALF) / S, b.y);
             if (h) d = Math.max(0.6, d * h.t - 0.35);
         }
+        // Suavizado de la distancia: si algo se mete en medio se acerca al momento (nunca atraviesa
+        // paredes); al alejarse (dejar de apuntar, salir de un hueco) vuelve poco a poco
+        if (!p.inBus) {
+            if (cs.dist == null || d < cs.dist) cs.dist = d;
+            else cs.dist += (d - cs.dist) * ease(5);
+            d = cs.dist;
+        }
         // Cámara pegada al personaje: se oculta para que no tape la pantalla
         if (a && d < 1.6) a.group.visible = false;
         const cam = focus.clone().addScaledVector(D, -d);
@@ -476,7 +506,8 @@ export class PlayView extends Viewer3D {
         if (cam.y < minY) cam.y = minY;
         this.camera.position.copy(cam);
         this.camera.rotation.set(Math.min(1.4, pitch + this.kick), yaw + this.kickYaw, 0, 'YXZ');
-        const fov = this.aiming && !p.isFlying ? 42 : 70;
+        // Campo de visión: cerrado al apuntar, algo más abierto en caída libre (sensación de velocidad)
+        const fov = aimCam ? 42 : (p.isFlying && !p.glider && !p.inBus ? 78 : 70);
         if (Math.abs(this.camera.fov - fov) > 0.2) {
             this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
             this.camera.updateProjectionMatrix();
