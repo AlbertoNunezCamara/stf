@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, markRestless, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
 // --- CONSTANTS ---
@@ -751,8 +751,8 @@ class Career {
             results
         });
 
-        // Quien rinde muy por debajo de su nivel queda descontento: los próximos días se replantea el spot
-        markRestless(results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean), results);
+        // Datos reales por spot (rendimiento frente a lo esperable), prestigio del spot y descontento
+        recordEventSpotData(this, results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean), results, multiplier);
     }
 
     // --- Cambios de spot día a día ---
@@ -819,6 +819,7 @@ class Career {
         this.currentDate = addDays(this.currentDate, 1);
         this.currentDay++;
         this._dailySpotTick();
+        saveCareerCheckpoint(this); // cada día: al salir/cerrar se vuelve exactamente a este día
 
         // Always animate the slide first
         this._updateDateDisplay();
@@ -1532,6 +1533,7 @@ class Career {
             if (!career._checkNextTodayEvent()) {
                 career.state = 'IDLE';
             }
+            saveCareerCheckpoint(career); // el resultado ya cuenta aunque se cierre sin pulsar "Cerrar"
 
             const finalStandings = results.map(r => ({ id: r.id, nombre: r.nombre, points: r.points, kills: r.kills }));
             _updateFastSimOverlayLive(SIM_DURATION, SIM_DURATION, 0, 0, totalMatchesCreated, finalStandings, 100, true, cutoffInfo);
@@ -1564,7 +1566,9 @@ class Career {
         event.results = results;
         event.status = 'COMPLETED';
 
-        // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo)
+        // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo),
+        // y cómo les fue en cada spot probado: la carrera lo recuerda
+        rememberTournamentMoves(this, sim);
         if (sim.spotMoveLog && sim.spotMoveLog.length) {
             this.addBulletin({ type: 'spotMoves', kind: 'torneo', eventName: event.name, moves: sim.spotMoveLog.map(m => ({ ...m })) });
         }
@@ -1575,6 +1579,7 @@ class Career {
         if (!this._checkNextTodayEvent()) {
             this.state = 'IDLE';
         }
+        saveCareerCheckpoint(this); // sin esperar a que se pinte la pantalla
 
         setTimeout(() => {
             this.showCareerScreen();
@@ -1658,7 +1663,9 @@ class Career {
             calendar: this.calendar,
             eventHistory: this.eventHistory,
             seasonHistory: this.seasonHistory,
-            bulletin: this.bulletin
+            bulletin: this.bulletin,
+            spotDay: this.spotDay || 0,
+            spotMeta: this.spotMeta || {}
         };
     }
 
@@ -1675,6 +1682,8 @@ class Career {
         c.eventHistory = data.eventHistory || [];
         c.seasonHistory = data.seasonHistory || [];
         c.bulletin = data.bulletin || [];
+        c.spotDay = data.spotDay || 0;
+        c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
         // los checkpoints solo se guardan en puntos seguros (nunca a mitad de un evento en vivo),
         // así que esto reconstruye correctamente si hoy toca un evento pendiente o no.
@@ -1722,6 +1731,14 @@ function continueSavedCareer() {
     career.showCareerScreen();
     return career;
 }
+
+// Al cerrar/recargar la pestaña o ponerla en segundo plano se guarda la carrera tal cual está
+// (la carrera activa siempre está en un estado recuperable: el estado se recalcula al cargar).
+function _saveActiveCareerNow() {
+    try { if (activeCareer && activeCareer.calendar) saveCareerCheckpoint(activeCareer); } catch (e) { /* ignore */ }
+}
+window.addEventListener('pagehide', _saveActiveCareerNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _saveActiveCareerNow(); });
 
 function clearSavedCareer() {
     try { localStorage.removeItem(CAREER_STORAGE_KEY); } catch (e) {}
@@ -2481,6 +2498,7 @@ function renderCareerUI(career) {
         if (career.state === 'ADVANCING') {
             career.state = 'IDLE';
         }
+        saveCareerCheckpoint(career); // antes solo se guardaba al pintar: los días avanzados se perdían
         document.getElementById('career-ui').style.display = 'none';
         document.getElementById('menu-ui').style.display = '';
     });
@@ -3016,6 +3034,12 @@ function _openPlayerDetailModal(career, playerId) {
     const spotEditor = canEditSpot
         ? `<label class="player-detail-spot-edit">Cambiar spot <select id="career-player-spot">${spotOptions}</select></label>`
         : '';
+    // Datos reales del spot: prestigio y rendimiento frente a lo esperable por su nivel
+    const stHere = player.spotStats && player.spotStats[player.spot];
+    const prest = Math.round(((player.prestige && player.prestige[player.spot]) || 0) * 10) / 10;
+    const spotExp = (stHere && stHere.n) || prest
+        ? `<div class="player-detail-spot-moves">Prestigio ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
+        : '';
     const spotHtml = `
             <div class="player-detail-spot">
                 <div><i class="fas fa-map-pin"></i> <b>${escapeHtmlCareer(spotLabel(player.spot))}</b>
@@ -3024,6 +3048,7 @@ function _openPlayerDetailModal(career, playerId) {
                         : '<span class="player-detail-spot-free">en solitario</span>'}
                 </div>
                 ${spotEditor}
+                ${spotExp}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
 

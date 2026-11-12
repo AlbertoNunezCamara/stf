@@ -1634,8 +1634,11 @@ function saveTournamentCheckpoint() {
                 totalDamageDealt: p.totalDamageDealt, totalDamageTaken: p.totalDamageTaken,
                 totalDistanceTraveled: p.totalDistanceTraveled, totalTimeInStorm: p.totalTimeInStorm,
                 totalHeadshots: p.totalHeadshots, totalChestsOpened: p.totalChestsOpened,
-                totalStormSurgeDamageTaken: p.totalStormSurgeDamageTaken, bestWinKills: p.bestWinKills
+                totalStormSurgeDamageTaken: p.totalStormSurgeDamageTaken, bestWinKills: p.bestWinKills,
+                // Cambios de spot durante el torneo (spotMoves.js): spot de siempre y "avisos" acumulados
+                homeSpot: p._homeSpot || null, spotStrikes: p._spotStrikes || 0, spotMoves: p.spotMoves || 0
             })),
+            spotMoveLog: sim.spotMoveLog || [],
             finishedPlayers: sim.finishedPlayers.map(p => p.id),
             maxGames: sim.maxGames,
             lobbyType: sim.lobbyType,
@@ -1733,6 +1736,9 @@ function restoreTournament(saved) {
         p.totalChestsOpened = d.totalChestsOpened || 0;
         p.totalStormSurgeDamageTaken = d.totalStormSurgeDamageTaken || 0;
         p.bestWinKills = d.bestWinKills || 0;
+        p._homeSpot = d.homeSpot || null;
+        p._spotStrikes = d.spotStrikes || 0;
+        p.spotMoves = d.spotMoves || 0;
         return p;
     });
 
@@ -1761,6 +1767,7 @@ function restoreTournament(saved) {
     sim.cutoffHistory = state.cutoffHistory || [];
     sim.killLog = state.killLog || [];
     sim.matchParticipants = state.matchParticipants || [];
+    sim.spotMoveLog = state.spotMoveLog || [];
     sim._lastCutoffSampleMatches = sim.matchesStartedCount; // evita una muestra duplicada nada más restaurar
 
     // Reanuda las partidas que estaban en curso tal cual estaban (en vez de perderlas y que
@@ -1841,6 +1848,17 @@ window.hasResumableCareerTournament = function (eventId) {
         return JSON.parse(raw).state?.careerEventId === eventId;
     } catch (e) { return false; }
 };
+
+// Al cerrar/recargar la pestaña (o ponerla en segundo plano) con un torneo en pantalla se guarda
+// el estado exacto de ese momento; antes solo se guardaba cada 2 s (y al pulsar "Volver").
+// Si el torneo ya se cerró (Volver/Finalizar) la pantalla de juego está oculta y no se guarda nada.
+function saveTournamentNow() {
+    try {
+        if (sim && !sim.isDuos && gameUI && gameUI.style.display !== 'none') saveTournamentCheckpoint();
+    } catch (e) { /* ignore */ }
+}
+window.addEventListener('pagehide', saveTournamentNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveTournamentNow(); });
 
 window.restoreTournamentFromStorage = function () {
     let raw;
