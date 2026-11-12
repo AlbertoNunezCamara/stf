@@ -1,4 +1,5 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
+import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 
 // --- CONSTANTS ---
 
@@ -176,6 +177,10 @@ class CareerPlayer {
         this.macroGame = base.macroGame;
         this.gameSens = base.gameSens;
         this.spot = base.spot;
+        // 12 sub-stats (Stats.js). microGame/macroGame/gameSens guardan la media "exacta" con
+        // decimales (la progresión sube de 0.05 en 0.05); las sub-stats siguen a su redondeo.
+        this.stats = base.stats ? { ...base.stats } : null;
+        syncCareerStats(this);
 
         // Stats "de temporada" (se resetean en endSeason)
         this.prPoints = 0; // se recalcula cada render vía Career.recomputeAllPR() — ver más abajo
@@ -195,10 +200,29 @@ class CareerPlayer {
     }
 }
 
-// --- OVR (media de las stats) ---
+// Deja las sub-stats de un CareerPlayer coherentes con sus medias (que pueden tener decimales):
+// si faltan (carreras guardadas antiguas) se generan; si el redondeo de una media ya no cuadra
+// con la de su grupo, se desplazan las sub-stats de ese grupo. No toca las medias con decimales.
+function syncCareerStats(cp) {
+    const tmp = {
+        id: cp.id, nombre: cp.nombre, stats: cp.stats,
+        microGame: Math.round(cp.microGame ?? 50), macroGame: Math.round(cp.macroGame ?? 50), gameSens: Math.round(cp.gameSens ?? 50)
+    };
+    normalizePlayerStats(tmp); // genera sub-stats si no hay y limpia valores fuera de rango
+    cp.stats = tmp.stats;
+    for (const g of STAT_GROUPS) {
+        if (typeof cp[g.field] !== 'number') cp[g.field] = groupAverage(cp.stats, g);
+        const target = Math.round(cp[g.field]);
+        if (groupAverage(cp.stats, g) !== target) rebaseGroup(cp.stats, g.id, target);
+    }
+    cp.ovr = ovrOf(cp.stats);
+}
 
-function getOvr(stats) {
-    return Math.round((stats.microGame + stats.macroGame + stats.gameSens) / 3);
+// --- OVR (35% Micro + 35% Macro + 30% GameSense, igual que en el resto de la app: Stats.ovrOf) ---
+
+function getOvr(p) {
+    if (p.stats) return ovrOf(p.stats);
+    return Math.round(p.microGame * 0.35 + p.macroGame * 0.35 + p.gameSens * 0.30);
 }
 
 function getOvrTier(ovr) {
@@ -247,6 +271,7 @@ function applyOvrProgression(cp, rank, totalPlayers) {
     cp.microGame = clampStat(cp.microGame + totalRawDelta * (weights[0] / sumW));
     cp.macroGame = clampStat(cp.macroGame + totalRawDelta * (weights[1] / sumW));
     cp.gameSens = clampStat(cp.gameSens + totalRawDelta * (weights[2] / sumW));
+    syncCareerStats(cp); // las sub-stats siguen a la nueva media (sin regenerarse al azar)
 }
 
 // --- Decaimiento de PR ---
@@ -1546,7 +1571,7 @@ class Career {
         c.absoluteSeason = data.absoluteSeason;
         c.currentDate = data.currentDate || getSeasonStartDate(data.absoluteSeason);
         c.currentDay = data.currentDay || 1;
-        c.players = data.players.map(p => Object.assign(new CareerPlayer(p), p));
+        c.players = data.players.map(p => { const cp = Object.assign(new CareerPlayer(p), p); syncCareerStats(cp); return cp; });
         c.calendar = data.calendar.map(e => {
             const evt = new CalendarEvent(e.date || { year: 2026, month: 1, day: e.day || 1 }, e.presetId, e.name, e.prMultiplier);
             return Object.assign(evt, e);
