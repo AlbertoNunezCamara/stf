@@ -193,7 +193,7 @@ export class PlayView extends Viewer3D {
     updateGhost() {
         const p = this.human();
         for (const k of BUILD_ORDER) this.ghost[k].visible = false;
-        if (!p || !this.buildKind || !this.match || !Human.canBuild(p) || this.spectating) return;
+        if (!p || !this.buildKind || !this.match || !Human.canBuild(p) || this.spectating || p.editing) return;
         const kind = this.buildKind;
         let q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
         let ok = !!q && !!Human.buildMat(p);
@@ -268,7 +268,8 @@ export class PlayView extends Viewer3D {
             if (act === 'build') this.setBuild(this.buildKind ? null : this.lastBuildKind);
             if (act === 'interact' && m) Human.interact(m, p);
             if (act === 'reload') {
-                if (this.buildKind) p.rampRot = ((p.rampRot || 0) + 1) % 4;   // girar la rampa
+                if (p.editing && m) Human.editReset(m, p);                     // edición: pieza entera
+                else if (this.buildKind) p.rampRot = ((p.rampRot || 0) + 1) % 4;   // girar la rampa
                 else Human.reload(p);
             }
             if (act === 'material') Human.cycleMat(p);
@@ -276,7 +277,8 @@ export class PlayView extends Viewer3D {
             if (act === 'cancel') Human.cancelUse(p);
             if (act === 'fire') {
                 this.firing = true;
-                if (this.buildKind && m) Human.build(m, p, this.buildKind, this.look.yaw, this.look.pitch);
+                if (p.editing) { /* marca casillas: Human.editAim, cada frame */ }
+                else if (this.buildKind && m) Human.build(m, p, this.buildKind, this.look.yaw, this.look.pitch);
                 else if (m) Human.primary(m, p, this.ray());
             }
             if (act === 'aim') {
@@ -426,7 +428,8 @@ export class PlayView extends Viewer3D {
         this.kick *= rec; this.kickYaw *= rec;
         p.ads = this.aiming && !this.buildKind;         // apuntando: más precisión
         if (!p.alive && this.buildKind) this.setBuild(null);
-        if (this.firing && this.match && p.alive) {
+        if (p.editing && this.match) Human.editAim(this.match, p, this.ray(), this.firing);
+        if (this.firing && this.match && p.alive && !p.editing) {
             if (this.buildKind) Human.build(this.match, p, this.buildKind, yaw, pitch); // construcción continua
             else Human.primary(this.match, p, this.ray());
         }

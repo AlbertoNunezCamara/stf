@@ -28,7 +28,7 @@ export const ACTIONS = [
     { id: 'ramp', label: 'Rampa', group: 'Construcción', def: 'KeyC' },
     { id: 'cone', label: 'Tejado', group: 'Construcción', def: 'KeyV' },
     { id: 'material', label: 'Cambiar material', group: 'Construcción', def: 'KeyG' },
-    { id: 'edit', label: 'Abrir / cerrar pieza (puerta)', group: 'Construcción', def: 'KeyT' },
+    { id: 'edit', label: 'Editar pieza (entrar / confirmar)', group: 'Construcción', def: 'KeyT' },
     { id: 'mute', label: 'Silenciar sonido', group: 'Otros', def: 'KeyM' },
 ];
 const BY_ID = Object.fromEntries(ACTIONS.map(a => [a.id, a]));

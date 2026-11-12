@@ -664,22 +664,80 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
     return !!q;
 }
 
-// T: abrir/cerrar una pieza propia que tenga delante (como una puerta)
+// ---------- Edición (T) ----------
+// T con una pieza propia delante: entra en edición y sale su rejilla (pared 3×3, suelo y rampa
+// 2×2). Con el botón de disparo se marcan o desmarcan casillas (arrastrando, varias de golpe);
+// T otra vez confirma (las marcadas se quitan; en la rampa, el lado marcado es hacia donde sube)
+// y recargar la deja entera. Cambiar de arma confirma; alejarse o que la rompan, cancela.
+// La vista llama a editAim cada frame mientras p.editing.
+const EDIT_REACH = 1.1;   // unidades de mapa (≈ 9 m) del jugador al centro de la pieza
+
+// Pieza (y casilla) que hay en el centro de la pantalla; only = solo esa pieza (ignora las demás)
+function editRayHit(match, ray, now, only = null) {
+    const L = 16;
+    const [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
+    const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
+    const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
+    if (!h) return null;
+    const t = h.t;
+    return { piece: h.piece, cell: Builds.cellAt(h.piece, A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t) };
+}
+
 export function editFront(match, p, ray, now = Date.now()) {
-    const { eye, dir } = aimFrom(match, p, ray, now);
-    const end = [eye[0] + dir[0] * 4.5, eye[1] + dir[1] * 4.5, eye[2] + dir[2] * 4.5];
-    const h = Builds.segmentHit(match, eye[0] / S, eye[2] / S, eye[1], end[0] / S, end[2] / S, end[1], now);
-    if (!h || !Builds.isMine(h.piece, p)) {
-        // ¿Ya abierta? ciérrala (la que tengas delante o, si no, la más cercana)
-        const open = match.builds.filter(q => Builds.isMine(q, p) && Builds.isOpen(q, now) && hyp(Builds.pieceCenter(q).x, Builds.pieceCenter(q).y, p.x, p.y) < 0.9)
-            .sort((a, b) => hyp(Builds.pieceCenter(a).x, Builds.pieceCenter(a).y, p.x, p.y) - hyp(Builds.pieceCenter(b).x, Builds.pieceCenter(b).y, p.x, p.y))[0];
-        if (open) { open.openUntil = now; open.editAt = now; return true; }
-        return false;
-    }
-    // La edición se queda hasta que la deshagas (otra T); los bots siguen abriendo y cerrando solos
-    Builds.edit(h.piece, now, 3600e3, 60);
+    if (paused()) return false;
+    if (p.editing) return confirmEdit(match, p, now);
+    if (!canBuild(p) || !match.builds || !match.builds.length) return false;
+    const h = editRayHit(match, ray, now);
+    if (!h) return false;
+    const q = h.piece;
+    if (!Builds.isMine(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
+    if (!Builds.editGrid(q)) { note(p, 'Esta pieza no se puede editar'); return false; }
+    const c = Builds.pieceCenter(q);
+    if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }
+    const view = { sel: q.kind === 'ramp' ? 0 : (q.edit || 0), hover: h.cell };
+    q._edit = view;
+    p.editing = { piece: q, view, paint: null, held: p.held };
+    if (p.isHealing) cancelHeal(p);
+    note(p, q.kind === 'ramp' ? 'Editando: marca el lado hacia el que sube y confirma' : 'Editando: marca las casillas a quitar y confirma');
+    return true;
+}
+
+function confirmEdit(match, p, now) {
+    const E = p.editing;
+    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel) : '';
+    if (why) { note(p, why); return false; }   // sigue editando
+    endEdit(p);
     p.buildAction = 'Editando'; p.buildActionAt = now;
     return true;
+}
+
+export function endEdit(p) {
+    if (!p.editing) return;
+    delete p.editing.piece._edit;
+    p.editing = null;
+}
+
+// Recargar en edición: la pieza vuelve a estar entera
+export function editReset(match, p, now = Date.now()) {
+    if (!p.editing) return false;
+    p.editing.view.sel = 0;
+    return confirmEdit(match, p, now);
+}
+
+// Cada frame en edición: casilla bajo la mira y, con el botón pulsado, marcar / desmarcar
+export function editAim(match, p, ray, firing, now = Date.now()) {
+    const E = p.editing;
+    if (!E) return;
+    const q = E.piece, c = Builds.pieceCenter(q);
+    if (!p.alive || p.isKnocked || !match.builds.includes(q) || hyp(c.x, c.y, p.x, p.y) > EDIT_REACH + 0.4) return endEdit(p);
+    if (p.held !== E.held) { if (!confirmEdit(match, p, now)) endEdit(p); return; }
+    const h = editRayHit(match, ray, now, q);
+    E.view.hover = h ? h.cell : -1;
+    if (!firing) { E.paint = null; return; }
+    if (!h || h.cell < 0) return;
+    const bit = 1 << h.cell;
+    if (E.paint === null) E.paint = !(E.view.sel & bit);
+    E.view.sel = E.paint ? E.view.sel | bit : E.view.sel & ~bit;
 }
 
 export function cycleMat(p) {

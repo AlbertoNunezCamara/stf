@@ -241,7 +241,7 @@ export function surfaceAt(match, x, y, zRef) {
         if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
         const b = bottomOf(q);
         let z;
-        if (q.kind === 'floor') z = b + 0.2;
+        if (q.kind === 'floor') { if (q.edit && isCut(q, cellAt(q, x, y, b))) continue; z = b + 0.2; }
         else if (q.kind === 'cone') z = b + 0.6;
         else {
             const s = q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u;
@@ -266,8 +266,55 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
     return [t0, t1];
 }
 
+// ---------- Edición: plantilla de casillas ----------
+// Pared: 3×3 casillas (columna a lo largo de la pared, en el sentido de +x o +y; fila desde
+// abajo). Suelo y rampa: 2×2 (columna = x, fila = y). q.edit = máscara de casillas quitadas
+// (bit fila·n + columna). En la rampa no se quita nada: marcar las 2 casillas de un lado la gira
+// para que suba hacia ese lado.
+export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : (q.kind === 'floor' || q.kind === 'ramp') ? 2 : 0;
+export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
+const clampI = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
+
+// Casilla de la pieza en el punto (x, y en unidades de mapa; z en metros)
+export function cellAt(q, x, y, z) {
+    const n = editGrid(q);
+    if (!n) return -1;
+    if (q.kind === 'wall') {
+        const horiz = q.ax === 'h';
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE;
+        return clampI((z - bottomOf(q)) / LEVEL_H * 3, 3) * 3 + clampI(along / TILE * 3, 3);
+    }
+    return clampI((y / TILE - q.gy) * 2, 2) * 2 + clampI((x / TILE - q.gx) * 2, 2);
+}
+
+// Rampa: lado marcado → dirección (norte = casillas 0 y 1, este = 1 y 3, sur = 2 y 3, oeste = 0 y 2)
+const RAMP_SIDES = { 3: 0, 10: 1, 12: 2, 5: 3 };
+
+// Aplica la edición sel (máscara) a la pieza. Devuelve '' si vale o el motivo si no.
+export function applyEdit(match, q, sel) {
+    const n = editGrid(q);
+    if (!n) return 'Esta pieza no se puede editar';
+    sel = sel || 0;
+    if (q.kind === 'ramp') {
+        if (!sel) return '';
+        if (RAMP_SIDES[sel] === undefined) return 'Marca las 2 casillas del lado hacia el que sube';
+        q.dir = RAMP_SIDES[sel];
+    } else {
+        if (sel === (1 << (n * n)) - 1) return 'No puedes quitar todas las casillas';
+        if (sel) q.edit = sel; else delete q.edit;
+    }
+    q.editAt = Date.now();
+    return '';
+}
+
 // ¿Dónde corta el segmento A→B (con alturas az, bz en metros) a la pieza q? (t en 0..1 o null)
-function hitPiece(q, ax, ay, az, bx, by, bz) {
+// Las casillas quitadas en la edición dejan pasar (salvo raw: la pieza entera, para editarla).
+function hitPiece(q, ax, ay, az, bx, by, bz, raw = false) {
+    const t = hitShape(q, ax, ay, az, bx, by, bz);
+    if (t === null || raw || !q.edit) return t;
+    return isCut(q, cellAt(q, ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)) ? null : t;
+}
+function hitShape(q, ax, ay, az, bx, by, bz) {
     const b = bottomOf(q);
     const zAt = (t) => az + (bz - az) * t;
     if (q.kind === 'wall') {
@@ -319,7 +366,7 @@ function hitPiece(q, ax, ay, az, bx, by, bz) {
 }
 
 // Primera pieza que corta el segmento (opcional: skip(q) para ignorar algunas)
-export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null) {
+export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false) {
     if (!match.builds || !match.builds.length) return null;
     const I = ix(match);
     const seen = new Set();
@@ -336,7 +383,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null) {
             seen.add(q);
             if (isOpen(q, now)) continue;
             if (skip && skip(q)) continue;
-            const th = hitPiece(q, ax, ay, az, bx, by, bz);
+            const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
             if (th !== null && th > 0.02 && th < 0.98 && th < bestT) { bestT = th; best = q; }
         }
     }
@@ -367,8 +414,12 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     // Un poco más allá del paso, para no quedarse con medio cuerpo metido en la pared
     const len = Math.hypot(x1 - x0, y1 - y0) || 1e-6;
     const ex = x1 + (x1 - x0) / len * 0.04, ey = y1 + (y1 - y0) / len * 0.04;
-    const hit = segmentHit(match, x0, y0, z + 1.0, ex, ey, z + 1.0, Date.now(), q => q.kind !== 'wall');
-    return hit ? hit.piece : null;
+    const now = Date.now();
+    const hit = segmentHit(match, x0, y0, z + 1.0, ex, ey, z + 1.0, now, q => q.kind !== 'wall');
+    if (hit) return hit.piece;
+    // Paredes editadas: el hueco tiene que dejar pasar también la cabeza (no basta con media altura)
+    const head = segmentHit(match, x0, y0, z + 1.7, ex, ey, z + 1.7, now, q => q.kind !== 'wall' || !q.edit);
+    return head ? head.piece : null;
 }
 
 // Editar: abre un hueco (puerta) en una pieza propia durante un momento
