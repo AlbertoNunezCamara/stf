@@ -48,15 +48,15 @@ export class Simulation {
         this.matchParticipants = []; // { matchId, playerIds } — Rival más frecuente (coincidencia en lobby)
 
         // Jugador humano (modo Jugar): al empezar el torneo ya está en la cola (el primero, para que
-        // juegue la primera partida); después de cada partida vuelve a entrar al pulsar "Listo".
+        // juegue la primera partida); al caer en cada partida vuelve solo a la cola, como los bots.
         // Al restaurar un torneo guardado, restoreTournament repone la cola y vuelve a llamar a attachHuman.
-        this.attachHuman();
-        if (this.human && this.humanState === 'idle') this.humanReady(true);
+        this.attachHuman(true);
     }
 
     // ---------- Jugador humano ----------
-    // humanState: 'idle' (esperando a que pulse Listo) · 'queued' · 'playing' · 'done'
-    attachHuman() {
+    // humanState: 'idle' (fuera de la cola, p. ej. se acabó el tiempo) · 'queued' · 'playing' · 'done'
+    // first: entra el primero de la cola (al crear el torneo, para que juegue la primera partida)
+    attachHuman(first = false) {
         this.human = this.isDuos ? null : (this.allPlayers.find(p => p.id === HUMAN_ID) || null);
         if (!this.human) return;
         this.human.isHuman = true;
@@ -67,6 +67,7 @@ export class Simulation {
             this.humanState = 'playing';
         } else if (this.queue.includes(this.human)) this.humanState = 'queued';
         else this.humanState = this.finishedPlayers.includes(this.human) ? 'done' : 'idle';
+        if (this.humanState === 'idle') this.humanReady(first);
     }
 
     // La partida en curso en la que sigue vivo el humano (o null)
@@ -310,8 +311,11 @@ export class Simulation {
             return;
         }
         if (player.id === HUMAN_ID) {
-            // El humano no vuelve solo a la cola: tiene que pulsar "Listo" otra vez
-            if (player.gamesPlayed < this.maxGames) this.humanState = 'idle';
+            // El humano vuelve solo a la cola al caer, igual que los bots
+            if (player.gamesPlayed < this.maxGames) {
+                this.humanState = 'idle';
+                this.humanReady();
+            }
             else {
                 this.humanState = 'done';
                 if (!this.finishedPlayers.includes(player)) this.finishedPlayers.push(player);
