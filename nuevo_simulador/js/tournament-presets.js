@@ -1,3 +1,5 @@
+import { getFormat, presetCutoffTop, adaptSeriesRank } from './careerFormat.js';
+
 export const TOURNAMENT_PRESETS = {
     EVALUATION_CUP: {
         id: 'EVALUATION_CUP',
@@ -516,10 +518,12 @@ export function lobbyTypeOf(preset) {
     return /OPEN|EVALUATION/.test(preset.id) || preset.id === 'DUOS_DREAMHACK' ? 'open' : 'closed';
 }
 
-export function getPresetConfig(presetId) {
+// lobby: jugadores por partida elegidos en la Carrera (16 por defecto; 20 cambia lobby y cortes, ver careerFormat.js).
+// Los presets de Duos (ya de 20) no cambian.
+export function getPresetConfig(presetId, lobby = 16) {
     const preset = TOURNAMENT_PRESETS[presetId];
     if (!preset) return null;
-    return {
+    const cfg = {
         presetId: preset.id,
         lobbyType: lobbyTypeOf(preset),
         playersPerMatch: preset.playersPerMatch,
@@ -529,6 +533,14 @@ export function getPresetConfig(presetId) {
         cutoff: { ...preset.cutoff },
         scoring: JSON.parse(JSON.stringify(preset.scoring))
     };
+    if (lobby !== 16 && preset.playersPerMatch === 16 && !String(presetId).startsWith('DUOS_')) {
+        const f = getFormat(lobby);
+        cfg.playersPerMatch = lobby;
+        const top = presetCutoffTop(presetId, f);
+        if (cfg.cutoff.enabled && top !== undefined) cfg.cutoff.top = top;
+        for (let r = 17; r <= lobby; r++) if (cfg.scoring.placements[r] === undefined) cfg.scoring.placements[r] = 0;
+    }
+    return cfg;
 }
 
 export const PR_BASE_POINTS = {
@@ -591,13 +603,18 @@ export const SERIES_POINTS = {
     }
 };
 
-export function calculateSeriesPoints(phase, rank) {
-    if (SERIES_POINTS[phase] && SERIES_POINTS[phase][rank] !== undefined) {
-        return SERIES_POINTS[phase][rank];
+// lobby: jugadores por partida de la Carrera. Con 20, R2 empieza en el puesto 21 y R1 en el 61: se reutiliza la
+// misma tabla desplazada, y R3 prolonga la suya (de 5 en 5) para los puestos 17-20.
+export function calculateSeriesPoints(phase, rank, lobby = 16) {
+    const f = getFormat(lobby);
+    if (phase === 'R3' && lobby !== 16 && rank > 16) return Math.max(10, 400 - (rank - 16) * 5);
+    const r = adaptSeriesRank(phase, rank, f); // rango equivalente en la tabla de 16
+    if (SERIES_POINTS[phase] && SERIES_POINTS[phase][r] !== undefined) {
+        return SERIES_POINTS[phase][r];
     }
     // Lógica dinámica por defecto si no está definido explícitamente en el diccionario:
-    if (phase === 'R3') return Math.max(10, 150 - (rank - 16) * 10);
-    if (phase === 'R2') return Math.max(5, 120 - (rank - 17) * 2);
-    if (phase === 'R1') return Math.max(1, 50 - Math.floor((rank - 49) / 10));
+    if (phase === 'R3') return Math.max(10, 150 - (r - 16) * 10);
+    if (phase === 'R2') return Math.max(5, 200 - (r - 48) * 5);
+    if (phase === 'R1') return Math.max(1, 50 - Math.floor((r - 49) / 10));
     return 0;
 }
