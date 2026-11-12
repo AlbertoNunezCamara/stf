@@ -4,7 +4,9 @@
 //     si a un jugador le va mal en su spot (le disputan el spot y cae pronto), acumula "avisos";
 //     al llegar al límite se va a otro spot. En un torneo CLOSED (un solo lobby: siempre los
 //     mismos rivales) busca un spot libre; en uno OPEN (muchos lobbies, rivales al azar) busca
-//     uno con menos jugadores y más flojos. Prefiere spots cercanos al suyo. Solo dura ese torneo.
+//     uno con menos jugadores y más flojos. Solo dura ese torneo.
+//     Entre las opciones elige el spot de más valor: lo que importa es el loot, los jugadores que
+//     caen y la centralidad; la distancia al spot actual no cuenta (se lanzan desde el bus).
 //
 //  2) DURANTE LA CARRERA (consolidateCareerSpots, tras cada evento): en cada spot compartido
 //     por varios participantes del evento, el más flojo (OVR + resultado en el evento) puede
@@ -20,11 +22,25 @@ const HUMAN_ID = 999999; // = play/Human.js (sin importarlo, para no arrastrar e
 
 export const spotList = () => Object.keys(CITY_AREAS).filter(k => SPOT_COORDS[k]);
 
-function spotDistance(a, b) {
-    const pa = SPOT_COORDS[a], pb = SPOT_COORDS[b];
-    if (!pa || !pb) return 50;
-    return Math.hypot(pa.x - pb.x, pa.y - pb.y);
+// Valor de un spot (0-1): loot (nº de cofres) y centralidad (cerca del centro del mapa: rotaciones
+// más cortas y menos riesgo con la tormenta). Los dos se normalizan entre todos los spots.
+let _quality = null;
+function spotQuality() {
+    if (_quality) return _quality;
+    const names = spotList();
+    const chests = names.map(n => CITY_AREAS[n].chests || 5);
+    const maxChests = Math.max(...chests), minChests = Math.min(...chests);
+    const dist = names.map(n => Math.hypot(SPOT_COORDS[n].x - 50, SPOT_COORDS[n].y - 50));
+    const maxDist = Math.max(...dist);
+    _quality = {};
+    names.forEach((n, i) => {
+        const loot = (chests[i] - minChests) / Math.max(1, maxChests - minChests);
+        const central = 1 - dist[i] / maxDist;
+        _quality[n] = loot * 0.6 + central * 0.4;
+    });
+    return _quality;
 }
+
 
 const ovrOfPlayer = (p) => p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
 const isHumanPlayer = (p) => p.id === HUMAN_ID || p.isHuman;
@@ -43,7 +59,7 @@ function spotPressure(players, exclude, lobbyFraction) {
     return pressure;
 }
 
-// Elige el spot nuevo: menos presión que el actual y cerca del actual, con algo de azar
+// Elige el spot nuevo: poca presión (rivales que caen ahí) y mucho valor (loot + centralidad), con algo de azar
 // (entre los 3 mejores candidatos). preferFree: en closed, si hay spots libres solo mira esos.
 function pickNewSpot(current, pressure, { preferFree = false, maxPressure = Infinity } = {}) {
     let candidates = spotList().filter(s => s !== current);
@@ -53,8 +69,9 @@ function pickNewSpot(current, pressure, { preferFree = false, maxPressure = Infi
     }
     candidates = candidates.filter(s => (pressure[s] || 0) < maxPressure);
     if (!candidates.length) return null;
+    const quality = spotQuality();
     const scored = candidates
-        .map(s => ({ s, score: (pressure[s] || 0) * 60 + spotDistance(current, s) * 0.6 + Math.random() * 8 }))
+        .map(s => ({ s, score: (pressure[s] || 0) * 60 - quality[s] * 50 + Math.random() * 8 }))
         .sort((a, b) => a.score - b.score);
     return scored[Math.floor(Math.random() * Math.min(3, scored.length))].s;
 }
@@ -108,6 +125,8 @@ export function maybeMoveSpotAfterMatch(sim, player) {
     const old = player.spot;
     player.spot = newSpot;
     player.spotMoves = (player.spotMoves || 0) + 1;
+    // Registro del torneo (la Carrera lo copia a su tablón de anuncios al terminar el evento)
+    (sim.spotMoveLog = sim.spotMoveLog || []).push({ id: player.id, nombre: player.nombre, from: old, to: newSpot });
     if (typeof sim.logGlobal === 'function') {
         sim.logGlobal(`🔀 ${player.nombre} cambia de spot: ${old} → ${newSpot}${closed ? ' (libre)' : ''}`);
     }
@@ -162,4 +181,41 @@ export function consolidateCareerSpots(career, participants, results, multiplier
 // Con cuántos jugadores (de la lista) comparte spot p
 export function spotSharedWith(p, players) {
     return players.filter(o => o !== p && o.spot && o.spot === p.spot);
+}
+
+// ---------------------------------------------------------------- 3) Justo antes de un evento
+
+// Los participantes de un evento (ya conocidos: los clasificados) ven con quién comparten spot y
+// los más flojos se adelantan: si un rival claramente mejor cae en su mismo spot, buscan otro
+// menos disputado. En una final (pocos participantes) buscan un spot libre entre los que juegan.
+// participants: CareerPlayer[] · devuelve [{ player, from, to }]
+export function adjustSpotsBeforeEvent(career, participants, multiplier = 1) {
+    if (!participants || participants.length < 2) return [];
+    const importance = Math.min(1, 0.4 + 0.1 * multiplier);
+    const isFinal = participants.length <= 20;
+    const strength = new Map(participants.map(p => [p, ovrOfPlayer(p) + Math.random() * 4]));
+    const moves = [];
+
+    const bySpot = {};
+    participants.forEach(p => { if (p.spot) (bySpot[p.spot] = bySpot[p.spot] || []).push(p); });
+
+    for (const [spot, holders] of Object.entries(bySpot)) {
+        if (holders.length < 2) continue;
+        const sorted = [...holders].sort((a, b) => strength.get(b) - strength.get(a));
+        const best = sorted[0];
+        for (const p of sorted.slice(1)) {
+            if (isHumanPlayer(p)) continue;
+            const gap = strength.get(best) - strength.get(p);
+            // Un rival parecido no asusta; uno mucho mejor, sí
+            if (gap < 3 || Math.random() > importance * Math.min(0.85, 0.15 + gap / 25)) continue;
+            const pool = isFinal ? participants : career.players;
+            const frac = isFinal ? 1 : Math.min(1, 16 / Math.max(1, career.players.length));
+            const pressure = spotPressure(pool, p, frac);
+            const to = pickNewSpot(spot, pressure, { preferFree: isFinal, maxPressure: (pressure[spot] || 0) * 0.85 + 0.001 });
+            if (!to) continue;
+            p.spot = to;
+            moves.push({ player: p, from: spot, to });
+        }
+    }
+    return moves;
 }

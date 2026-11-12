@@ -3567,3 +3567,19 @@ body[data-theme="light"] .torneo-item-name {
 .player-detail-spot-moves { margin-top: 0.3rem; font-size: 0.75rem; color: var(--text-secondary); }
 .player-detail-spot-edit { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.78rem; color: var(--text-secondary); }
 .player-detail-spot-edit select { background: rgba(15,23,42,0.6); color: var(--text-primary); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 0.3rem 0.5rem; font: inherit; max-width: 100%; }
+
+/* Carrera: tablón de anuncios */
+.career-bulletin-filters { display: flex; gap: 0.5rem; padding: 0.6rem 1rem 0; flex-wrap: wrap; }
+.career-bulletin-chip { padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid rgba(255,255,255,0.15); background: transparent; color: var(--text-secondary); font: inherit; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
+.career-bulletin-chip.active { background: rgba(244,114,182,0.18); border-color: rgba(244,114,182,0.5); color: #f9a8d4; }
+.career-bulletin-item { display: flex; gap: 0.8rem; align-items: flex-start; padding: 0.8rem 0.9rem; margin-bottom: 0.6rem; border-radius: 10px; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.06); }
+.career-bulletin-icon { font-size: 1.1rem; width: 1.6rem; text-align: center; padding-top: 0.1rem; }
+.career-bulletin-main { flex: 1; min-width: 0; }
+.career-bulletin-title { font-weight: 800; font-size: 0.92rem; }
+.career-bulletin-sub { font-size: 0.72rem; color: var(--text-secondary); margin-top: 0.1rem; }
+.career-bulletin-moves { margin-top: 0.45rem; display: grid; gap: 0.15rem; font-size: 0.8rem; }
+.career-bulletin-move span { color: var(--text-secondary); }
+.career-bulletin-move i { font-size: 0.65rem; opacity: 0.6; margin: 0 0.15rem; }
+.career-bulletin-btn { align-self: center; padding: 0.4rem 0.8rem; border-radius: 8px; border: 1px solid rgba(96,165,250,0.45); background: rgba(96,165,250,0.12); color: #93c5fd; font: inherit; font-size: 0.78rem; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.career-spotmap-legend { display: flex; gap: 1rem; justify-content: center; margin-top: 0.6rem; font-size: 0.75rem; color: var(--text-secondary); }
+.career-spotmap-legend i { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; margin-right: 0.3rem; vertical-align: middle; }
