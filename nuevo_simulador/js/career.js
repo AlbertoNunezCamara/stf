@@ -1090,14 +1090,15 @@ class Career {
             if (r.length > 0) grandsIds.add(r[0].id);
         }
 
-        // Cumulative top 2 (excluding weekly winners)
+        // Cumulative top (excluding weekly winners) hasta completar las 5 plazas directas.
+        // Debe coincidir con la Fase 2 de _collectGrandsQualified: antes aquí se añadían siempre 2,
+        // y si un mismo jugador ganaba varias semanas (menos de 3 ganadores distintos) la 3ª plaza
+        // directa de la tabla acumulativa jugaba además Upper 1 y entraba dos veces en la cuenta
+        // de la Grand Finals (que se quedaba en 15 jugadores en vez de 16).
         const cumulative = this._getFncsCumulativeRanking(ids);
-        let added = 0;
         for (const id of cumulative) {
-            if (!grandsIds.has(id) && added < 2) {
-                grandsIds.add(id);
-                added++;
-            }
+            if (grandsIds.size >= 5) break;
+            if (!grandsIds.has(id)) grandsIds.add(id);
         }
 
         return grandsIds;
