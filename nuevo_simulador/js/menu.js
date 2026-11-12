@@ -3,6 +3,11 @@ import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats } f
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
+import { joinData } from './play/tournament.js';
+
+// "Participar yo" (modo Jugar): en torneos sueltos de Solo el humano cuenta como uno más del lobby
+// (launchTournament lo añade a la lista); en Carrera no participa.
+const humanCount = () => (!_careerMode && joinData()) ? 1 : 0;
 
 // --- OVR (media de Micro/Macro/Sens) ---
 const OVR_TIER_COLORS = { S: '#fbbf24', A: '#a78bfa', B: '#60a5fa', C: '#34d399', D: '#94a3b8' };
@@ -650,7 +655,8 @@ function renderPresetPlayersGrid() {
     const filtered = filterAndSortJugadores(menuJugadores, { search, ...presetFilterState });
 
     const countEl = document.getElementById('preset-selected-count');
-    countEl.textContent = `${presetSelectedPlayers.size} / ${selectedPreset?.playersPerMatch || 16}`;
+    const me = humanCount();
+    countEl.textContent = `${presetSelectedPlayers.size + me} / ${selectedPreset?.playersPerMatch || 16}${me ? ' (contigo)' : ''}`;
 
     grid.innerHTML = filtered.map(j => {
         const sel = presetSelectedPlayers.has(j.id);
@@ -799,7 +805,7 @@ function confirmPresetTournament() {
     if (!selectedPreset) return;
 
     const minPlayers = _careerMode ? 16 : selectedPreset.playersPerMatch;
-    if (presetSelectedPlayers.size < minPlayers) {
+    if (presetSelectedPlayers.size + humanCount() < minPlayers) {
         alert(`Necesitas al menos ${minPlayers} jugadores.`);
         return;
     }
