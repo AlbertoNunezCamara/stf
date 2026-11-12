@@ -84,12 +84,12 @@ export class Match {
         const surgeLimits = this.scoring.surge || [16, 16, 14, 12, 10, 8, 4];
         this.STORM_CONFIG = [
             { wait: 35000, close: 0, radius: 44, dmg: 1, surge: surgeLimits[0] },     // Fase 0 (Bus/Loot)
-            { wait: 20000, close: 30000, radius: 32, dmg: 1, surge: surgeLimits[1] }, // Fase 1
-            { wait: 15000, close: 15000, radius: 20, dmg: 2, surge: surgeLimits[2] }, // Fase 2
-            { wait: 15000, close: 15000, radius: 12, dmg: 5, surge: surgeLimits[3] }, // Fase 3
-            { wait: 10000, close: 20000, radius: 6, dmg: 8, surge: surgeLimits[4] },  // Fase 4 (50/50 Zone)
-            { wait: 10000, close: 25000, radius: 2, moveDist: 8, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
-            { wait: 10000, close: 30000, radius: 0, moveDist: 6, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
+            { wait: 30000, close: 40000, radius: 32, dmg: 1, surge: surgeLimits[1] }, // Fase 1
+            { wait: 25000, close: 25000, radius: 20, dmg: 2, surge: surgeLimits[2] }, // Fase 2
+            { wait: 25000, close: 25000, radius: 12, dmg: 5, surge: surgeLimits[3] }, // Fase 3
+            { wait: 10000, close: 30000, radius: 6, dmg: 8, surge: surgeLimits[4] },  // Fase 4 (50/50 Zone)
+            { wait: 1, close: 35000, radius: 2, moveDist: 8, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
+            { wait: 1, close: 45000, radius: 0, moveDist: 6, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
         ];
 
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
