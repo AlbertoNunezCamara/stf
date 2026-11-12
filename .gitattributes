@@ -1,0 +1,17 @@
+# Saltos de línea: siempre LF (en el repositorio y en disco), da igual el editor o la herramienta.
+# Así un archivo guardado con CRLF no aparece como "todas las líneas cambiadas" al hacer commit
+# ni provoca choques falsos al juntar ramas.
+* text=auto eol=lf
+
+# Binarios: nunca tocar
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.webp   binary
+*.gif    binary
+*.ico    binary
+*.mp3    binary
+*.ogg    binary
+*.wav    binary
+*.glb    binary
+*.piskel binary
