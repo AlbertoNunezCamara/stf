@@ -2,6 +2,7 @@
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import * as THREE from 'three';
+import { ChestsView, FloorLootView } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
@@ -633,18 +634,14 @@ export class Viewer3D {
     }
 
     buildChests(match) {
-        if (this.chestMesh) { this.scene.remove(this.chestMesh); this.chestMesh.geometry.dispose(); this.chestMesh = null; }
+        if (this.chestMesh) { this.chestMesh.dispose(); this.chestMesh = null; }
+        if (!this.floorLoot) this.floorLoot = new FloorLootView(this.scene);
+        this.floorLoot.clear();
         this.vanMeshes.forEach(v => this.scene.remove(v));
         this.vanMeshes = [];
         if (!match) return;
         const chests = match.chests || [];
-        if (chests.length) {
-            const geo = new THREE.BoxGeometry(1.2, 0.8, 0.8);
-            geo.translate(0, 0.4, 0);
-            this.chestMesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#a16207', emissiveIntensity: 0.5 }), chests.length);
-            this.chestMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-            this.scene.add(this.chestMesh);
-        }
+        if (chests.length) this.chestMesh = new ChestsView(this.scene, chests);   // cofres con textura (Loot3D.js)
         (match.rebootVans || []).forEach(v => {
             const van = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 5), new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#0e7490', emissiveIntensity: 0.4 }));
             van.position.set(toWorldX(v.x), groundAt(v.x, v.y) + 1.3, toWorldZ(v.y));
@@ -726,14 +723,8 @@ export class Viewer3D {
     }
 
     updateChests(match) {
-        if (!this.chestMesh) return;
-        const m = new THREE.Matrix4();
-        match.chests.forEach((c, k) => {
-            if (c.opened) m.makeScale(0, 0, 0);
-            else m.makeTranslation(toWorldX(c.x), groundAt(c.x, c.y), toWorldZ(c.y));
-            this.chestMesh.setMatrixAt(k, m);
-        });
-        this.chestMesh.instanceMatrix.needsUpdate = true;
+        if (this.chestMesh) this.chestMesh.update(match.chests);
+        if (this.floorLoot) this.floorLoot.update(match, Date.now());   // armas, objetos y munición del suelo
     }
 
     updateActors(match, dt, now) {

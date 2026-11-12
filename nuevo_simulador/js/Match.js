@@ -6,6 +6,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Human from './play/Human.js';
+import * as Loot from './Loot.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
@@ -198,6 +199,8 @@ export class Match {
         // Chest Spawning
         this.chests = [];
         this.spawnChests();
+        // Loot en el suelo (Loot.js)
+        this.floorLoot = [];
 
         this.updateStormTargets();
         this.log("Partida Iniciada - Autobús despechando", "system");
@@ -558,6 +561,7 @@ export class Match {
                     mate.y = spawn.y;
                     // USER REQUEST: vuelve con un fusil común y nada más.
                     mate.inventory = { rifle: { type: 'RIFLE', rarity: 'COMUN' }, shotgun: null, slot3: null, slot4: null, slot5: null };
+                    mate.ammoReserve = { RIFLE: 60, SHOTGUN: 0 }; mate._lootDropped = false;
                     mate._teamDeathSnapshot = null;
                     mate._deathSnapshot = null; // por si muere otra vez, que se recalcule desde cero
                     mate.lastAttacker = null;
@@ -571,6 +575,7 @@ export class Match {
 
             // Chest interaction
             if (!p.inBus && !p.isFlying) {
+                if (!p.isOpeningChest) Loot.botTick(this, p, now);
                 if (p.isOpeningChest) {
                     p.chestTimer -= 50;
                     if (p.chestTimer <= 0) {
@@ -933,8 +938,11 @@ export class Match {
         const ammo = a._ammo || (a._ammo = {});
         for (const t of ['RIFLE', 'SHOTGUN']) {
             // Fin de recarga; y fuera de pelea recarga sola (como hace cualquiera entre peleas)
-            if (ammo[t + '_r'] && now >= ammo[t + '_r']) { ammo[t] = MAGS[t].size; ammo[t + '_r'] = 0; }
-            if (ammo[t] == null || (!ammo[t + '_r'] && now - (a.lastShotTime || 0) > MAGS[t].reload)) ammo[t] = MAGS[t].size;
+            // (la recarga sale de la reserva de munición: Loot.js)
+            const fill = () => { const res = Loot.ammoOf(a), k = Math.min(MAGS[t].size - (ammo[t] || 0), res[t] || 0); if (k > 0) { ammo[t] = (ammo[t] || 0) + k; res[t] -= k; } };
+            if (ammo[t + '_r'] && now >= ammo[t + '_r']) { fill(); ammo[t + '_r'] = 0; }
+            if (ammo[t] == null) { const w0 = t === 'RIFLE' ? inv.rifle : inv.shotgun; ammo[t] = w0 && w0.mag != null ? w0.mag : MAGS[t].size; }
+            else if (!ammo[t + '_r'] && ammo[t] < MAGS[t].size && now - (a.lastShotTime || 0) > MAGS[t].reload) fill();
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
         const preferShotgun = dist < WEAPONS.SHOTGUN.range * 1.1;
@@ -989,7 +997,7 @@ export class Match {
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
         }
         ammo[w.type]--;
-        if (ammo[w.type] <= 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
+        if (ammo[w.type] <= 0 && (Loot.ammoOf(a)[w.type] || 0) > 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
         this.bullets.push({
             x: a.x, y: a.y, targetX: b.x, targetY: b.y,
             za: a.z ?? undefined, zb: b.z ?? undefined,
@@ -1210,30 +1218,9 @@ export class Match {
         }
         if (p.globalPlayer) p.globalPlayer.totalChestsOpened = (p.globalPlayer.totalChestsOpened || 0) + 1;
 
-        // 1. ALWAYS GIVE A WEAPON
-        const wKeys = Object.keys(WEAPONS);
-        const wType = wKeys[Math.floor(Math.random() * wKeys.length)];
-        const weaponData = WEAPONS[wType];
-
-        // Roll for rarity
-        const rRand = Math.random();
-        let rProb = 0;
-        let rarity = "COMUN";
-        for (let rKey in RARITIES) {
-            rProb += RARITIES[rKey].chance;
-            if (rRand <= rProb) { rarity = rKey; break; }
-        }
-        p.addLoot({ type: wType, rarity: rarity });
-
-        // 2. ALWAYS GIVE A CONSUMABLE
-        const iRand = Math.random();
-        let iProb = 0;
-        let itemKey = "MINI_SHIELD";
-        for (let entry of ITEM_POOL) {
-            iProb += entry.chance;
-            if (iRand <= iProb) { itemKey = entry.name; break; }
-        }
-        p.addLoot({ type: "ITEM", name: itemKey });
+        // Arma + consumible + munición. El bot se queda con lo que le mejora; el resto (y todo,
+        // si es el jugador humano) se queda en el suelo junto al cofre (Loot.js)
+        Loot.openChest(this, p, p.targetChest);
     }
 
     // USER REQUEST: rematar a un derribado requiere disparar de verdad (arma, alcance,
@@ -1620,15 +1607,22 @@ export class Match {
         }
 
         const weaponTypes = ["rifle", "shotgun"];
-        weaponTypes.forEach(wt => {
+        const taken = [];
+        if (!winner.isHuman) weaponTypes.forEach(wt => {   // el jugador humano recoge él lo que quiera del suelo
             const winnerWeapon = winner.inventory[wt];
             const loserWeapon = loser.inventory[wt];
             if (loserWeapon) {
                 if (!winnerWeapon || winner.isBetterRarity(loserWeapon.rarity, winnerWeapon.rarity)) {
                     winner.inventory[wt] = JSON.parse(JSON.stringify(loserWeapon)); // STEAL better loot
+                    taken.push(wt);
                 }
             }
         });
+        if (!winner.isHuman) {
+            const res = Loot.ammoOf(loser);
+            for (const t of ['RIFLE', 'SHOTGUN']) res[t] = Loot.addAmmo(winner, t, res[t] || 0);
+        }
+        Loot.dropAll(this, loser, taken);   // lo que no se queda nadie, al suelo
 
         // SIPHON: +50 HP/Shield on elimination
         const siphonAmount = 50;
@@ -1677,6 +1671,7 @@ export class Match {
             this.processKill(victim.lastAttacker, victim, "Storm (Assist)");
             return;
         }
+        Loot.dropAll(this, victim);
 
         // Duos: si el compañero está derribado, el equipo queda eliminado ahora — se le da
         // por caído también a él (nadie queda para reanimarlo).

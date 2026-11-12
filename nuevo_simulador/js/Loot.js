@@ -1,0 +1,206 @@
+// Loot en el suelo, munición y cajas de munición (lo comparten bots y jugador humano).
+//
+// · Al abrir un cofre sale un arma, un consumible y munición. Un bot se queda con lo que le
+//   mejora (MatchPlayer.addLoot) y lo que no quiere o suelta al cambiar se queda en el suelo.
+//   El jugador humano no recibe nada solo: todo cae al suelo y lo recoge él (play/Human.js).
+// · Balas limitadas: munición de reserva por jugador con tope (AMMO_CAP: 500 de carabina y 100
+//   de escopeta). Solo sale de los cofres (y de lo que sueltan los eliminados); recargar gasta de ella.
+// · Al eliminar a alguien, lo que no se queda el ganador cae al suelo donde murió.
+//
+// Objetos del suelo: match.floorLoot = [{ id, x, y, z, loot, at }] con loot =
+//   { type: 'RIFLE'|'SHOTGUN', rarity, mag }  ·  { type: 'ITEM', name, count }  ·  { type: 'AMMO', ammo: 'RIFLE'|'SHOTGUN', count }
+import { World } from './World.js';
+import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
+
+export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
+export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
+const CHEST_AMMO = { RIFLE: 60, SHOTGUN: 10 };        // munición que sale de un cofre (por tipo)
+const MAX_FLOOR = 500;                                // tope de objetos en el suelo por partida
+const BOT_PICK_R = 0.5;                               // unidades de mapa (4 m)
+
+let seq = 1;
+
+export function ensure(match) {
+    if (!match.floorLoot) match.floorLoot = [];
+    return match;
+}
+
+export const ammoOf = (p) => p.ammoReserve || (p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 });
+
+// Mete munición en la reserva hasta el tope; devuelve lo que no cabe
+export function addAmmo(p, t, n) {
+    const a = ammoOf(p);
+    const take = Math.max(0, Math.min(n, AMMO_CAP[t] - (a[t] || 0)));
+    a[t] = (a[t] || 0) + take;
+    return n - take;
+}
+
+// Unidades con que sale cada consumible (igual que MatchPlayer.manageConsumableSlot)
+export function startCount(key) {
+    if (key === 'BANDAGE') return 5;
+    if (key === 'MINI_SHIELD') return 3;
+    if (key === 'CHUG_SPLASH' || key === 'SHOCKWAVE') return 2;
+    return 1;
+}
+
+export function rollRarity() {
+    const r = Math.random();
+    let acc = 0;
+    for (const k in RARITIES) { acc += RARITIES[k].chance; if (r <= acc) return k; }
+    return 'COMUN';
+}
+
+export function rollItem() {
+    const r = Math.random();
+    let acc = 0;
+    for (const e of ITEM_POOL) { acc += e.chance; if (r <= acc) return e.name; }
+    return 'MINI_SHIELD';
+}
+
+// Lo que sale de un cofre
+export function rollChest() {
+    const keys = Object.keys(WEAPONS);
+    const t = keys[Math.floor(Math.random() * keys.length)];
+    const item = rollItem();
+    return [
+        { type: t, rarity: rollRarity(), mag: MAG_SIZE[t] },
+        { type: 'ITEM', name: item, count: startCount(item) },
+        { type: 'AMMO', ammo: t, count: CHEST_AMMO[t] },
+        // A veces, también munición del otro tipo
+        ...(Math.random() < 0.5 ? [{ type: 'AMMO', ammo: t === 'RIFLE' ? 'SHOTGUN' : 'RIFLE', count: Math.round(CHEST_AMMO[t === 'RIFLE' ? 'SHOTGUN' : 'RIFLE'] / 2) }] : []),
+    ];
+}
+
+export const lootLabel = (l) => l.type === 'AMMO' ? `ammo:${l.ammo}` : l.type === 'ITEM' ? l.name : l.type;
+
+// Deja un objeto en el suelo cerca de (x, y). z = altura de los pies (m), si se sabe.
+export function drop(match, x, y, z, loot, spread = 0.3) {
+    ensure(match);
+    if (!loot || (loot.count != null && loot.count <= 0)) return null;
+    const a = Math.random() * Math.PI * 2, r = spread * (0.4 + Math.random() * 0.6);
+    let nx = Math.max(0.5, Math.min(99.5, x + Math.cos(a) * r));
+    let ny = Math.max(0.5, Math.min(99.5, y + Math.sin(a) * r));
+    if (World.ready && !World.isWalkable(nx, ny) && !World.isIndoor(nx, ny)) { nx = x; ny = y; }
+    const g = World.ready ? World.heightAt(nx, ny) : 0;
+    const it = { id: seq++, x: nx, y: ny, z: typeof z === 'number' ? Math.max(g, z) : g, loot: { ...loot }, at: Date.now() };
+    match.floorLoot.push(it);
+    if (match.floorLoot.length > MAX_FLOOR) match.floorLoot.shift();
+    return it;
+}
+
+export function removeFloor(match, it) {
+    const i = match.floorLoot.indexOf(it);
+    if (i >= 0) match.floorLoot.splice(i, 1);
+}
+
+// ---------- Bots ----------
+// ¿Le sirve a un bot este objeto del suelo? (sin cambios a peor: si no, se lo pasaría la vida
+// cogiendo y soltando lo mismo)
+function botWants(p, l) {
+    const inv = p.inventory || {};
+    if (l.type === 'AMMO') return (ammoOf(p)[l.ammo] || 0) < AMMO_CAP[l.ammo];
+    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
+        const cur = inv[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
+        return !cur || p.isBetterRarity(l.rarity, cur.rarity);
+    }
+    if (l.type === 'ITEM') {
+        const info = ITEMS[l.name];
+        if (!info) return false;
+        for (const s of ['slot3', 'slot4', 'slot5']) {
+            const it = inv[s];
+            if (!it || (it.key === l.name && it.count < info.maxStack)) return true;
+        }
+    }
+    return false;
+}
+
+// Un bot recibe un objeto: se queda con lo que le mejora; devuelve lo que sobra (o suelta)
+export function botTake(p, l) {
+    const inv = p.inventory;
+    if (!inv || !p.alive) return [l];
+    if (l.type === 'AMMO') {
+        const left = addAmmo(p, l.ammo, l.count);
+        return left > 0 ? [{ ...l, count: left }] : [];
+    }
+    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
+        const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
+        const old = inv[s];
+        p.addLoot({ type: l.type, rarity: l.rarity });
+        if (inv[s] === old) return [l];                       // no le mejora
+        if (inv[s]) inv[s].mag = l.mag;
+        return old ? [{ type: old.type, rarity: old.rarity, mag: MAG_SIZE[old.type] }] : [];
+    }
+    if (l.type === 'ITEM') {
+        const slots = ['slot3', 'slot4', 'slot5'];
+        const before = slots.map(s => inv[s] ? { key: inv[s].key, count: inv[s].count, ref: inv[s] } : null);
+        p.manageConsumableSlot(l.name);
+        const info = ITEMS[l.name];
+        const out = [];
+        let placed = false;
+        slots.forEach((s, i) => {
+            const b = before[i], now = inv[s];
+            if (now && (!b || now !== b.ref)) {
+                // Ranura nueva o sustituida: con las unidades del objeto recogido
+                now.count = Math.min(info.maxStack, l.count || startCount(l.name));
+                placed = true;
+                if (b) out.push({ type: 'ITEM', name: b.key, count: b.count });
+            } else if (now && b && now.key === l.name && now.count !== b.count) {
+                // Apilado: suma las unidades reales (lo que no cabe se queda en el suelo)
+                const total = b.count + (l.count || 1);
+                now.count = Math.min(info.maxStack, total);
+                placed = true;
+                if (total > info.maxStack) out.push({ type: 'ITEM', name: l.name, count: total - info.maxStack });
+            }
+        });
+        if (!placed) out.push(l);
+        return out;
+    }
+    return [l];
+}
+
+// Cada tick: los bots cogen lo que les sirve del suelo al pasar
+export function botTick(match, p, now) {
+    if (p.isHuman || !p.alive || p.inBus || p.isFlying || p.isKnocked) return;
+    if (now < (p._lootScanAt || 0)) return;
+    p._lootScanAt = now + 200 + Math.random() * 150;
+    ensure(match);
+    const pz = typeof p.z === 'number' ? p.z : null;
+    for (let i = match.floorLoot.length - 1; i >= 0; i--) {
+        const it = match.floorLoot[i];
+        if (Math.abs(it.x - p.x) > BOT_PICK_R || Math.abs(it.y - p.y) > BOT_PICK_R) continue;
+        if (pz != null && Math.abs(it.z - pz) > 3) continue;
+        if (!botWants(p, it.loot)) continue;
+        match.floorLoot.splice(i, 1);
+        for (const rest of botTake(p, it.loot)) drop(match, p.x, p.y, p.z, rest, 0.2);
+    }
+}
+
+// ---------- Cofres y bajas ----------
+export function openChest(match, p, chest) {
+    const loot = rollChest();
+    for (const l of loot) {
+        const rest = p.isHuman ? [l] : botTake(p, l);
+        for (const r of rest) drop(match, chest.x, chest.y, null, r, 0.35);
+    }
+}
+
+// Lo que llevaba un eliminado y no se queda nadie cae al suelo (skip: ranuras que ya se ha
+// llevado el ganador)
+export function dropAll(match, loser, skip = []) {
+    if (loser._lootDropped) return;
+    loser._lootDropped = true;
+    const inv = loser.inventory || {};
+    const x = loser.x, y = loser.y, z = loser.z;
+    for (const s of ['rifle', 'shotgun']) {
+        const w = inv[s];
+        if (!w || skip.includes(s)) continue;
+        drop(match, x, y, z, { type: w.type, rarity: w.rarity, mag: (loser._ammo && loser._ammo[w.type]) ?? MAG_SIZE[w.type] }, 0.4);
+    }
+    for (const s of ['slot3', 'slot4', 'slot5']) {
+        const it = inv[s];
+        if (it && it.count > 0) drop(match, x, y, z, { type: 'ITEM', name: it.key, count: it.count }, 0.4);
+    }
+    const a = ammoOf(loser);
+    for (const t of ['RIFLE', 'SHOTGUN']) if (a[t] > 0) drop(match, x, y, z, { type: 'AMMO', ammo: t, count: a[t] }, 0.4);
+    loser.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };
+}
