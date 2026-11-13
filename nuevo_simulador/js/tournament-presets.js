@@ -628,7 +628,8 @@ export function calculateSeriesPoints(phase, rank, lobby = 16) {
     }
     // Lógica dinámica por defecto si no está definido explícitamente en el diccionario:
     if (phase === 'R3') return Math.max(10, 150 - (r - 16) * 10);
-    if (phase === 'R2') return Math.max(5, 200 - (r - 48) * 5);
-    if (phase === 'R1') return Math.max(1, 50 - Math.floor((r - 49) / 10));
+    // Quien pasa de ronda (R2 1-16 / R1 1-48, o su equivalente con 20) no cobra por esa ronda: cobra en la siguiente
+    if (phase === 'R2') return r < 17 ? 0 : Math.max(5, 200 - (r - 48) * 5);
+    if (phase === 'R1') return r < 49 ? 0 : Math.max(1, 50 - Math.floor((r - 49) / 10));
     return 0;
 }
