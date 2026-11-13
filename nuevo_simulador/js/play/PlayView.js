@@ -773,7 +773,7 @@ export class PlayView extends Viewer3D {
             this._stormMatch = match; this._phaseState = match.phaseState; this._phaseIdx = match.phaseIndex;
             this._surgeSt = (match.stormSurge && match.stormSurge.status) || 'INACTIVE';
             this._surgeDmgAt = match.stormSurge && match.stormSurge.lastDmgTime;
-            this._warnUntil = 0; this._warnTxt = '';
+            this._warnTxt = '';
         }
         // Zona: empieza a cerrarse (WAITING -> CLOSING) y zona cerrada (cambio de fase)
         if (match.phaseState !== this._phaseState) {
@@ -784,14 +784,17 @@ export class PlayView extends Viewer3D {
             if (!this.spectating) Sound.zoneClosed();
             this._phaseIdx = match.phaseIndex;
         }
-        // Storm surge: aviso al activarse (WARNING) y al empezar a hacer daño (ACTIVE)
+        // Storm surge: aviso al activarse (WARNING) y al empezar a hacer daño (ACTIVE). El cartel se
+        // queda fijo en pantalla: solo se quita si el surge se desactiva, o cambia de texto al pasar
+        // de aviso a activo (nunca desaparece solo).
         const ss = match.stormSurge, st = ss ? ss.status : 'INACTIVE';
         if (st !== this._surgeSt) {
-            if (st === 'WARNING') { this._warnTxt = 'STORM SURGE WARNING'; this._warnUntil = now + 3200; if (!this.spectating) Sound.surgeWarning(); }
-            else if (st === 'ACTIVE') { this._warnTxt = 'STORM SURGE ACTIVE'; this._warnUntil = now + 3200; if (!this.spectating) Sound.surgeActive(); }
+            if (st === 'WARNING') { this._warnTxt = 'STORM SURGE WARNING'; if (!this.spectating) Sound.surgeWarning(); }
+            else if (st === 'ACTIVE') { this._warnTxt = 'STORM SURGE ACTIVE'; if (!this.spectating) Sound.surgeActive(); }
+            else this._warnTxt = '';
             this._surgeSt = st;
         }
-        this.setHtml('stormwarn', now < this._warnUntil ? `<div class="${st === 'ACTIVE' ? 'active' : 'warn'}">${esc(this._warnTxt)}</div>` : '');
+        this.setHtml('stormwarn', this._warnTxt ? `<div class="${st === 'ACTIVE' ? 'active' : 'warn'}">${esc(this._warnTxt)}</div>` : '');
         // Descarga de 25 de vida: un tictac global cada 5 s mientras el surge está activo; si a ti
         // te toca (estabas por debajo), suena el golpe
         if (ss && ss.lastDmgTime !== this._surgeDmgAt) {
