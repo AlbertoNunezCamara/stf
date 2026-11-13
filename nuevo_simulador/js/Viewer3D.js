@@ -354,7 +354,14 @@ export class Viewer3D {
         let down = null;
         const el = r.domElement;
         el.addEventListener('contextmenu', (e) => e.preventDefault());
-        el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; el.setPointerCapture(e.pointerId); });
+        el.addEventListener('pointerdown', (e) => {
+            down = { x: e.clientX, y: e.clientY, moved: false };
+            // En el modo Jugar el lienzo puede estar con el puntero capturado (pointer lock) a la
+            // vez que este control de cámara libre escucha: el navegador no deja pedir también
+            // setPointerCapture en ese caso y lanza InvalidStateError. No afecta al modo Jugar
+            // (usa pointer lock, no esto), así que de sobra con no romper el resto si pasa.
+            try { el.setPointerCapture(e.pointerId); } catch (err) { /* ya capturado por pointer lock */ }
+        });
         el.addEventListener('pointerup', (e) => {
             // Clic sin arrastrar: seleccionar al jugador más cercano al cursor (abre su ficha)
             if (down && !down.moved && e.button === 0 && this.onPick) this.onPick(this.pickAt(e.clientX, e.clientY));

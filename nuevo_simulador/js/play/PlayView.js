@@ -837,12 +837,6 @@ export class PlayView extends Viewer3D {
             this._surgeDmgAt = ss.lastDmgTime;
             if (p && p.alive && p.surgeStatus === 'BELOW' && !p.isKnocked && !this.spectating) Sound.surgeHit();
         }
-        // Entrar/salir de la tormenta: silbido al entrar, alivio al salir
-        if (p && p.alive && !this.spectating) {
-            if (p.inStorm && !this._wasInStorm) Sound.stormEnter();
-            else if (!p.inStorm && this._wasInStorm) Sound.stormExit();
-            this._wasInStorm = p.inStorm;
-        } else this._wasInStorm = false;
     }
 
     pushFeed(text) {
@@ -1383,8 +1377,10 @@ export class PlayView extends Viewer3D {
         ctx.fill('evenodd');
         ctx.strokeStyle = 'rgba(196,181,253,0.9)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2); ctx.stroke();
-        // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato)
-        const hasTarget = st.targetRadius != null;
+        // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato). En la
+        // Fase 0 (bus y loot) el objetivo guardado ya es el de la Fase 1, pero todavía no hay nada
+        // cerrándose de verdad: no se marca hasta la Fase 1, para no tapar casi todo el mapa sin venir a cuento.
+        const hasTarget = st.targetRadius != null && match.phaseIndex > 0;
         if (hasTarget) {
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
             ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2); ctx.stroke();

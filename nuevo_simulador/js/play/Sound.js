@@ -167,19 +167,6 @@ export function surgeHit() {
     noise(d, t, 0.18, 350, 1, 0.5);
 }
 
-// Entrar y salir de la tormenta (morada): silbido al entrar, alivio corto al salir
-export function stormEnter() {
-    if (!ready()) return;
-    const t = ctx.currentTime, d = out(0.4, 0);
-    tone(d, t, 0.4, 500, 900, 'sine', 0.3);
-    noise(d, t, 0.35, 700, 0.6, 0.25);
-}
-export function stormExit() {
-    if (!ready()) return;
-    const t = ctx.currentTime, d = out(0.35, 0);
-    tone(d, t, 0.18, 500, 760, 'sine', 0.3);
-}
-
 export function click() {
     if (!ready()) return;
     const t = ctx.currentTime, d = out(0.3, 0);
