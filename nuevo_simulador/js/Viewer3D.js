@@ -414,9 +414,39 @@ export class Viewer3D {
         }).catch(err => console.error('Error generando el mundo 3D', err));
 
         // Tormenta: pared cilíndrica + anillo de la siguiente zona
+        // El cielo sale muy brillante (HDR) antes del tone mapping: un morado oscuro al 35 % se perdía
+        // del todo contra él. La pared es más opaca, algo luminosa y con vetas que se mueven.
         const stormGeo = new THREE.CylinderGeometry(1, 1, 800, 128, 1, true);
-        this.stormWall = new THREE.Mesh(stormGeo, new THREE.MeshBasicMaterial({ color: '#8b5cf6', transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+        this.stormWall = new THREE.Mesh(stormGeo, new THREE.ShaderMaterial({
+            uniforms: { uTime: { value: 0 }, uRadius: { value: 1 }, uColor: { value: new THREE.Color('#a646ff') } },
+            vertexShader: /* glsl */`
+                varying vec2 vUv;
+                varying float vY;
+                void main() {
+                    vUv = uv;
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vY = wp.y;
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }`,
+            fragmentShader: /* glsl */`
+                uniform float uTime, uRadius;
+                uniform vec3 uColor;
+                varying vec2 vUv;
+                varying float vY;
+                void main() {
+                    float arc = vUv.x * 6.2832 * uRadius;          // metros a lo largo de la pared
+                    float s = sin(arc * 0.045 + vY * 0.03 - uTime * 1.3) * sin(arc * 0.017 - vY * 0.012 + uTime * 0.6);
+                    float streak = 0.5 + 0.5 * s;
+                    float fade = 1.0 - 0.45 * smoothstep(120.0, 520.0, vY); // más tenue hacia arriba
+                    float alpha = (0.7 + 0.16 * streak) * fade;
+                    gl_FragColor = vec4(uColor * (0.85 + 0.8 * streak), alpha);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
+                }`,
+            transparent: true, side: THREE.DoubleSide, depthWrite: false,
+        }));
         this.stormWall.position.y = 200;
+        this.stormWall.renderOrder = 2; // después del agua (renderOrder 1), que si no la tapa
         scene.add(this.stormWall);
 
         const ringPts = new Float32Array(129 * 3);
@@ -703,6 +733,9 @@ export class Viewer3D {
         this.stormWall.position.z = toWorldZ(st.y);
         this.stormWall.scale.set(r, 1, r);
         this.stormWall.visible = st.radius < 99;
+        const u = this.stormWall.material.uniforms;
+        u.uRadius.value = r;
+        u.uTime.value = performance.now() / 1000;
 
         const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length;
         this.nextRing.visible = showNext;
