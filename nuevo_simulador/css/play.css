@@ -171,3 +171,11 @@
 .ph-pin div { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; margin: -32px 0 0 -30px; width: 60px; }
 .ph-pin i { width: 18px; height: 18px; background: #facc15; border: 2px solid #000; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 0 6px rgba(250,204,21,0.8); }
 .ph-pin span { margin-top: 4px; font-size: 0.75rem; font-weight: 900; background: rgba(0,0,0,0.55); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+
+/* Aviso de Storm Surge (centro arriba) */
+.ph-stormwarn { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); text-align: center; pointer-events: none; }
+.ph-stormwarn > div { display: inline-block; padding: 7px 22px; border-radius: 6px; font-family: Outfit, sans-serif; font-weight: 800; font-size: 1.35rem; letter-spacing: 0.03em; animation: ph-sw-in 0.3s ease-out; }
+.ph-stormwarn .warn { color: #e9d5ff; background: rgba(88,28,135,0.85); border: 1px solid #a855f7; box-shadow: 0 0 20px rgba(168,85,247,0.5); }
+.ph-stormwarn .active { color: #fff; background: rgba(127,29,29,0.9); border: 1px solid #ef4444; box-shadow: 0 0 24px rgba(239,68,68,0.55); animation: ph-sw-in 0.3s ease-out, ph-sw-pulse 0.5s ease-in-out infinite alternate; }
+@keyframes ph-sw-in { from { transform: translateY(-14px); opacity: 0; } }
+@keyframes ph-sw-pulse { to { box-shadow: 0 0 36px rgba(239,68,68,0.85); } }
