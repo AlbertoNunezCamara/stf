@@ -528,11 +528,11 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
 
 function fastSimMatch(players, scoring, playersPerMatch) {
     // Split into lobbies
+    // Lobbies equilibrados (nunca uno casi vacío): n = ceil(jugadores / lobby), reparto por turnos
     const shuffled = [...players].sort(() => Math.random() - 0.5);
-    const lobbies = [];
-    for (let i = 0; i < shuffled.length; i += playersPerMatch) {
-        lobbies.push(shuffled.slice(i, i + playersPerMatch));
-    }
+    const lobbyCount = Math.max(1, Math.ceil(shuffled.length / playersPerMatch));
+    const lobbies = Array.from({ length: lobbyCount }, () => []);
+    shuffled.forEach((p, i) => lobbies[i % lobbyCount].push(p));
 
     // Results map: id → { points, kills }
     const matchResults = new Map();
@@ -784,6 +784,135 @@ class Career {
             if (Number.isFinite(d)) days = d;
         }
         this._spotDay(next, days);
+    }
+
+    // --- Simulación instantánea de un evento (para saltar días) ---
+    // Mismo modelo que la simulación rápida (fastSimMatch) pero sin esperas: una ronda por partida,
+    // todos los participantes juegan todas las partidas del evento.
+    simulateEventInstant(event) {
+        const participants = this.getEventParticipants(event);
+        const config = this.presetConfig(event.presetId);
+        if (!config || !participants.length) { event.status = 'COMPLETED'; event.results = []; return []; }
+        const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
+        for (let g = 0; g < config.maxGames; g++) {
+            fastSimMatch(participants, config.scoring, config.playersPerMatch).forEach((v, id) => {
+                const a = acc.get(id);
+                a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
+            });
+        }
+        const results = [...acc.values()]
+            .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
+            .map((r, i) => ({ ...r, rank: i + 1 }));
+        event.results = results;
+        event.status = 'COMPLETED';
+        this.applyEventResults(event, results);
+        return results;
+    }
+
+    // --- Saltar días: avanza día a día hasta targetDay (día de la temporada), simulando los eventos que se
+    // cruzan. El día destino NO se juega: si hoy hay evento queda pendiente. hooks: onStart/onEvent/onDay/onEnd.
+    get isSkipping() { return !!this._skipTimer; }
+
+    startSkipTo(targetDay, hooks = {}) {
+        if (this._skipTimer) return false;
+        if (this.state !== 'IDLE' && this.state !== 'EVENT_PENDING' && this.state !== 'ADVANCING') return false;
+        if (this._advanceInterval) { clearInterval(this._advanceInterval); this._advanceInterval = null; }
+        const target = Math.min(getSeasonDayCount(this.absoluteSeason), targetDay);
+        if (target <= this.currentDay) return false;
+        this._skipTarget = target;
+        this._skipFrom = this.currentDay;
+        this._skipFeed = [];
+        this._skipHooks = hooks;
+        this.state = 'SKIPPING';
+        this._skipTimer = setInterval(() => this._skipTick(), 140);
+        if (hooks.onStart) hooks.onStart();
+        return true;
+    }
+
+    cancelSkip() {
+        if (this._skipTimer) this._finishSkip(true);
+    }
+
+    _skipTick() {
+        const h = this._skipHooks || {};
+        // Eventos de hoy (el día de hoy ya no es el destino): se simulan
+        const todays = this.calendar.filter(e => e.status === 'SCHEDULED' && dateEquals(e.date, this.currentDate));
+        for (const ev of todays) {
+            this._currentEventId = ev.id;
+            this.postSpotMap(ev);
+            const results = this.simulateEventInstant(ev);
+            const human = this.human;
+            const mine = human ? results.find(r => r.id === human.id) : null;
+            const entry = {
+                eventId: ev.id, name: ev.name, presetId: ev.presetId, dateString: dateToString(ev.date),
+                total: results.length, winner: results[0]?.nombre || '—', winnerId: results[0]?.id ?? null,
+                human: !!human, myRank: mine ? mine.rank : null
+            };
+            this._skipFeed.push(entry);
+            if (h.onEvent) h.onEvent(entry, ev);
+        }
+        this._currentEventId = null;
+        // Un día más
+        this.currentDate = addDays(this.currentDate, 1);
+        this.currentDay++;
+        this._dailySpotTick();
+        saveCareerCheckpoint(this);
+        if (h.onDay) h.onDay(this.currentDay, this._skipTarget);
+        if (this.currentDay >= this._skipTarget) this._finishSkip(false);
+    }
+
+    _finishSkip(cancelled) {
+        clearInterval(this._skipTimer);
+        this._skipTimer = null;
+        this.state = 'IDLE';
+        this._checkNextTodayEvent(); // si hoy hay evento, queda pendiente de jugar
+        saveCareerCheckpoint(this);
+        const h = this._skipHooks || {};
+        this._skipHooks = null;
+        if (h.onEnd) h.onEnd({ cancelled });
+    }
+
+    // ¿Ya se conocen los participantes de este evento (los eventos de los que depende están terminados)?
+    _eventDependenciesDone(event) {
+        if (event.status === 'COMPLETED') return true;
+        const done = (id) => this.calendar.find(e => e.id === id)?.status === 'COMPLETED';
+        if (event.qualifiesFrom && !done(event.qualifiesFrom)) return false;
+        if (event.dhHeat1Id && !(done(event.dhHeat1Id) && done(event.dhHeat2Id))) return false;
+        const ids = event.fncsIds;
+        if (ids) {
+            const all = (arr) => arr.every(done);
+            const semis = [ids.upper1, ids.lower1, ids.upper2, ids.lower2, ids.upper3, ids.lower3];
+            switch (event.presetId) {
+                case 'FNCS_UPPER1': case 'FNCS_LOWER1': return all(ids.r3);
+                case 'FNCS_UPPER2': case 'FNCS_LOWER2': return done(ids.upper1) && done(ids.lower1);
+                case 'FNCS_UPPER3_REBOOT': return done(ids.upper2) && done(ids.lower2);
+                case 'FNCS_LOWER3': return done(ids.upper2) && done(ids.lower2) && done(ids.upper3);
+                case 'FNCS_LCQ_OPEN': return all(semis);
+                case 'FNCS_GRAND_FINALS': return all(semis) && done(ids.lcqFinal);
+            }
+        }
+        return true;
+    }
+
+    // Datos para el panel de información del calendario
+    eventPanelInfo(event) {
+        const cfg = this.presetConfig(event.presetId);
+        const preset = TOURNAMENT_PRESETS[event.presetId];
+        const completed = event.status === 'COMPLETED';
+        const known = this._eventDependenciesDone(event);
+        let participants = null, humanIn = null;
+        if (completed && event.results) {
+            participants = event.results.length;
+            humanIn = this.human ? event.results.some(r => r.id === this.human.id) : null;
+        } else if (known) {
+            const parts = this.getEventParticipants(event);
+            participants = parts.length;
+            humanIn = this.human ? parts.some(p => p.isHuman) : null;
+        }
+        let cut = null;
+        try { cut = cfg ? this.getEventCutoffInfo(event, cfg) : null; } catch (e) { cut = null; }
+        const src = event.qualifiesFrom ? this.calendar.find(e => e.id === event.qualifiesFrom) : null;
+        return { cfg, preset, completed, known, participants, humanIn, cut, src };
     }
 
     // --- Day advance animation ---
@@ -1998,7 +2127,9 @@ function _generateCalendarGrid(career, viewMonth, viewYear) {
                             viewYear === career.currentDate.year &&
                             dayNum === career.currentDate.day;
             const events = eventMap[dayNum] || [];
-            const cellClass = `cal-grid-cell${isToday ? ' cal-grid-today' : ''}${events.length > 0 ? ' cal-grid-has-events' : ''}`;
+            const sel = career._calSel;
+            const isSel = sel && sel.year === viewYear && sel.month === viewMonth && sel.day === dayNum;
+            const cellClass = `cal-grid-cell${isToday ? ' cal-grid-today' : ''}${events.length > 0 ? ' cal-grid-has-events' : ''}${isSel ? ' cal-grid-selected' : ''}`;
 
             html += `<div class="${cellClass}" data-day="${dayNum}">`;
             html += `<div class="cal-grid-num">${dayNum}</div>`;
@@ -2084,10 +2215,10 @@ function _fncsBracketHtml(F) {
                             ] })}
                             ${_formatRoundCard({ day: 2, name: 'Lower 2', count: F.l2Size, source: `#${u2in + 1}-${F.u1Size} de Upper 1 + #${F.l1ToU2 + 1}-${F.l1Size} de Lower 1`, pills: [
                                 { dir: 'up', color: '#10b981', text: `${_ord(1, F.l2ToU3)} ascienden a Upper 3` },
-                                { dir: 'down', color: '#f59e0b', text: `${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} continúan en Lower 3` },
+                                ...(F.l2ToL3 > 0 ? [{ dir: 'down', color: '#f59e0b', text: `${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} continúan en Lower 3` }] : []),
                                 { dir: 'down', color: '#ef4444', text: `${F.l2ToU3 + F.l2ToL3 + 1}º en adelante eliminados` }
                             ] })}
-                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: L, source: `#${u3in + 1}-${L} de Upper 2 + #${F.l2ToU3 + 1}-${F.l2ToU3 + F.l2ToL3} de Lower 2 + ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} de Upper 3`, pills: [
+                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: L, source: `#${u3in + 1}-${L} de Upper 2${F.l2ToL3 > 0 ? ` + #${F.l2ToU3 + 1}-${F.l2ToU3 + F.l2ToL3} de Lower 2` : ''} + ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} de Upper 3`, pills: [
                                 { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.l3Gf)} → Grand Finals` },
                                 { dir: 'down', color: '#ef4444', text: `${F.l3Gf + 1}º en adelante eliminados` }
                             ] })}
@@ -2266,7 +2397,7 @@ function renderCareerUI(career) {
     } else {
         advanceBtnContent = '<i class="fas fa-play"></i> Avanzar';
         advanceBtnClass = 'career-btn-advance';
-        advanceBtnDisabled = career.state === 'EVENT_PENDING' || career.state === 'EVENT_RUNNING' || career.state === 'FAST_SIM';
+        advanceBtnDisabled = career.state === 'EVENT_PENDING' || career.state === 'EVENT_RUNNING' || career.state === 'FAST_SIM' || career.state === 'SKIPPING';
     }
 
     // Build calendar strip (2 past + today + 2 future)
@@ -2496,7 +2627,10 @@ function renderCareerUI(career) {
                 </div>
                 <button id="career-calendar-close" class="menu-modal-close">&times;</button>
             </div>
-            <div id="career-calendar-body" class="career-calendar-body">
+            <div class="cal-layout">
+                <div id="career-calendar-body" class="career-calendar-body">
+                </div>
+                <aside id="career-calendar-side" class="cal-side"></aside>
             </div>
         </div>
     </div>
@@ -2824,6 +2958,10 @@ function _openCalendarModal(career) {
     // Initialize view to current date
     career._calViewMonth = career.currentDate.month;
     career._calViewYear = career.currentDate.year;
+    // Día seleccionado: hoy si hay evento; si no, el próximo evento
+    const focus = career.todayEvent ? career.currentDate : (career.nextEvent ? career.nextEvent.date : career.currentDate);
+    career._calSel = { year: focus.year, month: focus.month, day: focus.day };
+    if (focus !== career.currentDate) { career._calViewMonth = focus.month; career._calViewYear = focus.year; }
 
     _renderCalendarMonth(career);
     modal.classList.add('active');
@@ -2863,14 +3001,134 @@ function _renderCalendarMonth(career) {
     label.textContent = `${MONTH_NAMES[m - 1]} ${y}`;
     body.innerHTML = _generateCalendarGrid(career, m, y);
 
-    // Wire event clicks inside calendar
-    body.querySelectorAll('.cal-grid-event').forEach(el => {
-        el.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const eventId = el.dataset.eventId;
-            const event = career.calendar.find(ev => ev.id === eventId);
-            if (event?.results) {
-                showEventResults(event);
+    // Clic en un día (o en un evento) = seleccionarlo: el panel de la derecha muestra su información
+    body.querySelectorAll('.cal-grid-cell[data-day]').forEach(cell => {
+        cell.addEventListener('click', () => {
+            career._calSel = { year: y, month: m, day: parseInt(cell.dataset.day) };
+            _renderCalendarMonth(career);
+        });
+    });
+    _renderCalendarSide(career);
+}
+
+const _calStatusText = (career, ev) => ev.status === 'COMPLETED' ? 'Completado' : (dateEquals(ev.date, career.currentDate) ? 'Hoy' : 'Pendiente');
+
+function _calCutsHtml(cut) {
+    if (!cut || (!cut.top && !cut.descendFrom)) return '';
+    const arrow = (t) => (/^[↑↓]/.test(t || '') ? '' : '→ ');
+    const rows = [];
+    if (cut.top) rows.push(`<li><b>Top ${cut.top}</b> ${cut.label ? arrow(cut.label) + escapeHtmlCareer(cut.label) : ''}</li>`);
+    if (cut.ascend2Top) rows.push(`<li>Hasta el ${cut.ascend2Top}º ${arrow(cut.ascend2Label)}${escapeHtmlCareer(cut.ascend2Label || '')}</li>`);
+    if (cut.descendFrom) rows.push(`<li>Desde el ${cut.descendFrom}º ${arrow(cut.descendLabel)}${escapeHtmlCareer(cut.descendLabel || '')}</li>`);
+    return `<ul class="cal-side-cuts">${rows.join('')}</ul>`;
+}
+
+function _calEventCardHtml(career, ev) {
+    const info = career.eventPanelInfo(ev);
+    const human = career.human;
+    const color = info.preset?.color || '#8b5cf6';
+    const mult = ev.prMultiplier ?? info.preset?.prMultiplier ?? 1;
+    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.maxGames} partidas · PR ×${mult}` : '';
+    let who = '';
+    if (info.participants === null) who = '<div class="cal-side-line cal-side-muted">Participantes por determinar (depende de rondas anteriores)</div>';
+    else who = `<div class="cal-side-line">${info.participants} participantes${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
+    const src = info.src ? `<div class="cal-side-line cal-side-muted">Clasifican los ${ev.qualifyTop} mejores de ${escapeHtmlCareer(info.src.name)}</div>` : '';
+    let top5 = '';
+    if (info.completed && ev.results && ev.results.length) {
+        const cutTop = info.cut?.top || 0;
+        const rows = ev.results.slice(0, 5).map(r => `<tr class="${human && r.id === human.id ? 'cal-side-me' : ''}">
+            <td>${r.rank}</td><td>${escapeHtmlCareer(r.nombre)}${human && r.id === human.id ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
+            <td style="text-align:right">${r.points}</td><td style="text-align:right">${r.kills}</td></tr>`).join('');
+        const mine = human ? ev.results.find(r => r.id === human.id) : null;
+        const mineRow = mine && mine.rank > 5 ? `<div class="cal-side-line"><b class="cal-side-you">Tu puesto: #${mine.rank}</b> de ${ev.results.length} · ${mine.points} pts</div>` : '';
+        top5 = `<table class="cal-side-top"><thead><tr><th>#</th><th>Jugador</th><th style="text-align:right">Pts</th><th style="text-align:right">K</th></tr></thead><tbody>${rows}</tbody></table>
+            ${mineRow}
+            ${cutTop ? `<div class="cal-side-line cal-side-muted">Corte: top ${cutTop}${info.cut.label ? ' → ' + escapeHtmlCareer(info.cut.label.replace(/^[↑↓]\s*/, '')) : ''}</div>` : ''}
+            <button class="cal-side-btn" data-results="${ev.id}"><i class="fas fa-list-ol"></i> Clasificación completa</button>`;
+    }
+    return `<div class="cal-side-card" style="--evt-color:${color};">
+        <div class="cal-side-card-head"><span class="cal-side-card-name">${escapeHtmlCareer(ev.name)}</span><span class="cal-side-chip">${_calStatusText(career, ev)}</span></div>
+        <div class="cal-side-line cal-side-muted">${fmt}</div>
+        ${who}${src}
+        ${info.completed ? '' : _calCutsHtml(info.cut)}
+        ${top5}
+    </div>`;
+}
+
+function _calFeedHtml(career) {
+    const feed = career._skipFeed || [];
+    if (!feed.length) return '';
+    const human = career.human;
+    return `<div class="cal-side-section">Eventos saltados</div><div class="cal-feed">${[...feed].reverse().slice(0, 40).map(f => {
+        const main = human
+            ? (f.myRank ? `Tu puesto: <b class="cal-side-you">#${f.myRank}</b> de ${f.total}` : 'No participaste')
+            : `Ganador: <b>${escapeHtmlCareer(f.winner)}</b>`;
+        const sub = human ? `<span class="cal-side-muted"> · Ganó ${escapeHtmlCareer(f.winner)}</span>` : '';
+        return `<div class="cal-feed-item"><div class="cal-feed-name">${escapeHtmlCareer(f.name)} <span class="cal-side-muted">· ${escapeHtmlCareer(f.dateString)}</span></div><div>${main}${sub}</div></div>`;
+    }).join('')}</div>`;
+}
+
+// Panel de la derecha del calendario: información del día seleccionado, botón de saltar y resultados del salto
+function _renderCalendarSide(career) {
+    const side = document.getElementById('career-calendar-side');
+    if (!side) return;
+    const sel = career._calSel || career.currentDate;
+    const evs = career.calendar.filter(e => dateEquals(e.date, sel));
+    const seasonStart = getSeasonStartDate(career.absoluteSeason), seasonEnd = getSeasonEndDate(career.absoluteSeason);
+    const inSeason = dateBeforeOrEqual(seasonStart, sel) && dateBeforeOrEqual(sel, seasonEnd);
+    const selDay = inSeason ? dateToDayOfSeason(sel, seasonStart) : 0;
+    const resumable = career.currentEvent && typeof window.hasResumableCareerTournament === 'function' && window.hasResumableCareerTournament(career.currentEvent.id);
+    const canSkip = inSeason && selDay > career.currentDay && !career.isSkipping && (career.state === 'IDLE' || career.state === 'EVENT_PENDING') && !resumable;
+
+    let html = '';
+    if (career.isSkipping) {
+        const total = Math.max(1, career._skipTarget - career._skipFrom);
+        const done = Math.min(total, career.currentDay - career._skipFrom);
+        html += `<div class="cal-skip-box">
+            <div class="cal-skip-title"><i class="fas fa-forward"></i> Saltando días…</div>
+            <div class="cal-side-line">Día ${career.currentDay} de ${career._skipTarget} · ${escapeHtmlCareer(dateToLongString(career.currentDate))}</div>
+            <div class="cal-skip-bar"><div class="cal-skip-fill" style="width:${Math.round(done / total * 100)}%"></div></div>
+            <button class="cal-side-btn cal-side-btn-danger" id="cal-skip-cancel"><i class="fas fa-stop"></i> Parar aquí</button>
+        </div>`;
+    }
+    const isToday = dateEquals(sel, career.currentDate);
+    html += `<div class="cal-side-date">${escapeHtmlCareer(dateToLongString(sel))}${isToday ? ' · <span class="cal-side-you">Hoy</span>' : ''}</div>`;
+    if (!career.isSkipping) {
+        if (canSkip) {
+            const n = selDay - career.currentDay;
+            html += `<button class="cal-side-btn cal-side-btn-primary" id="cal-skip-go"><i class="fas fa-forward"></i> Saltar hasta aquí (${n} día${n === 1 ? '' : 's'})</button>
+                <div class="cal-side-line cal-side-muted">Va día a día simulando los eventos que se crucen${career.human ? ' (verás tu puesto en cada uno)' : ' (verás el ganador de cada uno)'}. ${evs.some(e => e.status === 'SCHEDULED') ? 'Los eventos de ese día quedan pendientes.' : ''}${career.state === 'EVENT_PENDING' ? ' El evento de hoy también se simulará.' : ''}</div>`;
+        } else if (resumable) {
+            html += '<div class="cal-side-line cal-side-muted">Hay un torneo a medias: termínalo antes de saltar días.</div>';
+        } else if (inSeason && selDay <= career.currentDay && !isToday) {
+            html += '<div class="cal-side-line cal-side-muted">Día pasado.</div>';
+        }
+    }
+    html += evs.length ? evs.map(ev => _calEventCardHtml(career, ev)).join('') : '<div class="cal-side-empty">Sin eventos este día.</div>';
+    html += _calFeedHtml(career);
+    side.innerHTML = html;
+
+    side.querySelectorAll('[data-results]').forEach(b => b.addEventListener('click', () => {
+        const ev = career.calendar.find(e => e.id === b.dataset.results);
+        if (ev && ev.results) showEventResults(ev);
+    }));
+    document.getElementById('cal-skip-cancel')?.addEventListener('click', () => career.cancelSkip());
+    document.getElementById('cal-skip-go')?.addEventListener('click', () => {
+        career.startSkipTo(selDay, {
+            onStart: () => _renderCalendarSide(career),
+            onEvent: () => _renderCalendarSide(career),
+            onDay: () => {
+                // El mes visible sigue a la fecha actual mientras se salta
+                career._calViewMonth = career.currentDate.month; career._calViewYear = career.currentDate.year;
+                _renderCalendarMonth(career);
+            },
+            onEnd: () => {
+                // renderCareerUI reconstruye la pantalla (y con ella los modales): se vuelve a abrir el calendario
+                const wasOpen = document.getElementById('career-calendar-modal')?.classList.contains('active');
+                const feed = career._skipFeed;
+                renderCareerUI(career);
+                career._skipFeed = feed;
+                if (wasOpen) _openCalendarModal(career);
             }
         });
     });
@@ -3681,7 +3939,7 @@ function _openFNCSModal(career) {
             ] },
             { id: fncsIds.lower2, label: 'Lower 2', lines: [
                 { pos: F.l2ToU3, text: `↑ Top ${F.l2ToU3} ascienden a Upper 3`, color: '#10b981' },
-                { pos: F.l2ToU3 + F.l2ToL3, text: `↓ ${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} a Lower 3`, color: '#f59e0b' },
+                ...(F.l2ToL3 > 0 ? [{ pos: F.l2ToU3 + F.l2ToL3, text: `↓ ${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} a Lower 3`, color: '#f59e0b' }] : []),
                 { pos: F.l2Size, text: '↓ Eliminados', color: '#ef4444' }
             ] },
             { id: fncsIds.lower3, label: 'Lower 3', lines: [
