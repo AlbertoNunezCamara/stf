@@ -520,6 +520,12 @@ export function lobbyTypeOf(preset) {
 
 // lobby: jugadores por partida elegidos en la Carrera (16 por defecto; 20 cambia lobby y cortes, ver careerFormat.js).
 // Los presets de Duos (ya de 20) no cambian.
+// Puntos por puesto en partidas de 20 jugadores en DreamHack
+export const DREAMHACK_PLACEMENTS_20 = { 1: 55, 2: 46, 3: 42, 4: 38, 5: 34, 6: 30, 7: 27, 8: 24, 9: 21, 10: 18, 11: 15, 12: 12, 13: 9, 14: 6, 15: 3, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 };
+
+// Puntos por puesto en partidas de 20 jugadores (Cash Cup y FNCS)
+export const PLACEMENTS_20 = { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 };
+
 export function getPresetConfig(presetId, lobby = 16) {
     const preset = TOURNAMENT_PRESETS[presetId];
     if (!preset) return null;
@@ -539,6 +545,14 @@ export function getPresetConfig(presetId, lobby = 16) {
         const top = presetCutoffTop(presetId, f);
         if (cfg.cutoff.enabled && top !== undefined) cfg.cutoff.top = top;
         for (let r = 17; r <= lobby; r++) if (cfg.scoring.placements[r] === undefined) cfg.scoring.placements[r] = 0;
+        // Puntuación propia de los lobbies de 20 (familia 40-32-28...: Cash Cup y FNCS; el 1.º se respeta, p. ej. 1000 en el Reboot).
+        // DreamHack (familia 55) tiene la suya (DREAMHACK_PLACEMENTS_20).
+        if (lobby === 20 && [40, 1000].includes(preset.scoring.placements[1])) {
+            const first = cfg.scoring.placements[1];
+            cfg.scoring.placements = { ...PLACEMENTS_20, 1: first };
+        } else if (lobby === 20 && preset.scoring.placements[1] === 55) {
+            cfg.scoring.placements = { ...DREAMHACK_PLACEMENTS_20 };
+        }
     }
     return cfg;
 }
