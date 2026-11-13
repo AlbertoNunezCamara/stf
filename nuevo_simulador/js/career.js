@@ -3665,7 +3665,10 @@ function _openFNCSModal(career) {
         const sortedByPts = leaderboard.filter(p => !weeklyWinnerIds.has(p.id) && p.totalPoints > 0)
             .sort((a, b) => b.totalPoints - a.totalPoints || a.topMedio - b.topMedio || a.bestTop - b.bestTop || a.nombre.localeCompare(b.nombre));
         // Plazas directas: ganadores semanales + los mejores de la tabla hasta completar F.direct (5)
-        const nCum = Math.max(0, career.format.direct - weeklyWinnerIds.size);
+        // Las semanas sin jugar aún aportarán su ganador: no se adelantan plazas acumulativas
+        const r3Done = career.calendar.filter(e => e.fncsPhase === 'QUALIFIER' && e.presetId === 'FNCS_R3' && e.status === 'COMPLETED').length;
+        const r3Total = career.calendar.filter(e => e.fncsPhase === 'QUALIFIER' && e.presetId === 'FNCS_R3').length;
+        const nCum = Math.max(0, career.format.direct - weeklyWinnerIds.size - (r3Total - r3Done));
         for (let i = 0; i < nCum && i < sortedByPts.length; i++) cumulativeGrandsIds.add(sortedByPts[i].id);
 
         const allGrandsIds = new Set([...weeklyWinnerIds, ...cumulativeGrandsIds]);
