@@ -28,11 +28,11 @@ const F20 = {
     L: 20,
     r1Top: 60, r2Top: 20, direct: 5,
     u1Size: 20, l1Size: 40,
-    u1Gf: 2, u1ToU2: 15, u1Drop: 3,
-    l1ToU2: 5,
-    u2Gf: 2, u2ToU3: 15, u2Drop: 3,
-    l2ToU3: 5, l2ToL3: 6,
-    u3Gf: 6, u3ToL3: 11, u3Elim: 3,
+    u1Gf: 2, u1ToU2: 11, u1Drop: 7,          // Upper 1: 1-2 final · 3-13 Upper 2 · 14-20 Lower 2
+    l1ToU2: 9,                               // Lower 1: 1-9 suben a Upper 2 · 10-40 siguen en Lower 2
+    u2Gf: 2, u2ToU3: 11, u2Drop: 7,          // Upper 2: 1-2 final · 3-13 Upper 3 · 14-20 Lower 3
+    l2ToU3: 9, l2ToL3: 0,                    // Lower 2: 1-9 suben a Upper 3 · el resto, eliminado
+    u3Gf: 6, u3ToL3: 13, u3Elim: 1,          // Upper 3: 1-6 final · 7-19 Lower 3 · 20 eliminado
     l3Gf: 3,
     lcqTop: 20, lcqGf: 2,
     ccFinal: 20,
@@ -88,7 +88,9 @@ export function fncsCutoffTiers(f) {
         FNCS_UPPER2: { ascend2Top: f.u2Gf + f.u2ToU3, ascend2Label: 'Suben a Upper 3', descendFrom: f.u2Gf + f.u2ToU3 + 1, descendLabel: 'Descienden a Lower 3' },
         FNCS_UPPER3_REBOOT: { descendFrom: f.u3Gf + 1, descendLabel: 'Descienden a Lower 3' },
         FNCS_LOWER1: { descendFrom: f.l1ToU2 + 1, descendLabel: 'FNCS Lower 2' },
-        FNCS_LOWER2: { ascend2Top: f.l2ToU3 + f.l2ToL3, ascend2Label: 'FNCS Lower 3', descendFrom: f.l2ToU3 + f.l2ToL3 + 1, descendLabel: 'Eliminados' },
+        FNCS_LOWER2: f.l2ToL3 > 0
+            ? { ascend2Top: f.l2ToU3 + f.l2ToL3, ascend2Label: 'FNCS Lower 3', descendFrom: f.l2ToU3 + f.l2ToL3 + 1, descendLabel: 'Eliminados' }
+            : { descendFrom: f.l2ToU3 + 1, descendLabel: 'Eliminados' },
         FNCS_LOWER3: { descendFrom: f.l3Gf + 1, descendLabel: 'Eliminados' }
     };
 }

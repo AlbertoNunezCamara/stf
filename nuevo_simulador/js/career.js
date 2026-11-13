@@ -2215,10 +2215,10 @@ function _fncsBracketHtml(F) {
                             ] })}
                             ${_formatRoundCard({ day: 2, name: 'Lower 2', count: F.l2Size, source: `#${u2in + 1}-${F.u1Size} de Upper 1 + #${F.l1ToU2 + 1}-${F.l1Size} de Lower 1`, pills: [
                                 { dir: 'up', color: '#10b981', text: `${_ord(1, F.l2ToU3)} ascienden a Upper 3` },
-                                { dir: 'down', color: '#f59e0b', text: `${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} continúan en Lower 3` },
+                                ...(F.l2ToL3 > 0 ? [{ dir: 'down', color: '#f59e0b', text: `${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} continúan en Lower 3` }] : []),
                                 { dir: 'down', color: '#ef4444', text: `${F.l2ToU3 + F.l2ToL3 + 1}º en adelante eliminados` }
                             ] })}
-                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: L, source: `#${u3in + 1}-${L} de Upper 2 + #${F.l2ToU3 + 1}-${F.l2ToU3 + F.l2ToL3} de Lower 2 + ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} de Upper 3`, pills: [
+                            ${_formatRoundCard({ day: 3, name: 'Lower 3', count: L, source: `#${u3in + 1}-${L} de Upper 2${F.l2ToL3 > 0 ? ` + #${F.l2ToU3 + 1}-${F.l2ToU3 + F.l2ToL3} de Lower 2` : ''} + ${_ord(F.u3Gf + 1, F.u3Gf + F.u3ToL3)} de Upper 3`, pills: [
                                 { dir: 'up', color: '#fbbf24', text: `${_ord(1, F.l3Gf)} → Grand Finals` },
                                 { dir: 'down', color: '#ef4444', text: `${F.l3Gf + 1}º en adelante eliminados` }
                             ] })}
@@ -3939,7 +3939,7 @@ function _openFNCSModal(career) {
             ] },
             { id: fncsIds.lower2, label: 'Lower 2', lines: [
                 { pos: F.l2ToU3, text: `↑ Top ${F.l2ToU3} ascienden a Upper 3`, color: '#10b981' },
-                { pos: F.l2ToU3 + F.l2ToL3, text: `↓ ${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} a Lower 3`, color: '#f59e0b' },
+                ...(F.l2ToL3 > 0 ? [{ pos: F.l2ToU3 + F.l2ToL3, text: `↓ ${_ord(F.l2ToU3 + 1, F.l2ToU3 + F.l2ToL3)} a Lower 3`, color: '#f59e0b' }] : []),
                 { pos: F.l2Size, text: '↓ Eliminados', color: '#ef4444' }
             ] },
             { id: fncsIds.lower3, label: 'Lower 3', lines: [
