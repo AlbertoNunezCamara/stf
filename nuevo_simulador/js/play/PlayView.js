@@ -643,6 +643,7 @@ export class PlayView extends Viewer3D {
             <div data-el="play">
                 <div class="ph-vig" data-el="vig"></div>
                 <div class="ph-dmg" data-el="dmg"></div>
+                <div class="ph-stormwarn" data-el="stormwarn"></div>
                 <div class="ph-nums" data-el="nums"></div>
                 <div class="ph-block" data-el="block">⊘</div>
                 <div class="ph-cross" data-el="cross"><i></i><i></i><i></i><i></i><b></b><s></s></div>
@@ -682,7 +683,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'stormwarn']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita
@@ -765,6 +766,46 @@ export class PlayView extends Viewer3D {
         this.setHtml('surge', `<div class="sg ${below ? 'below' : 'above'} ${ss.status === 'ACTIVE' ? 'active' : 'warn'}">${below ? tag + num : num + tag}</div>`);
     }
 
+    // Avisos y sonidos de la tormenta: zona que empieza/termina de cerrarse, aviso y activación
+    // del storm surge, y la descarga de 25 de vida cada 5 s mientras estás por debajo del umbral.
+    updateStorm(match, p, now) {
+        if (this._stormMatch !== match) {
+            this._stormMatch = match; this._phaseState = match.phaseState; this._phaseIdx = match.phaseIndex;
+            this._surgeSt = (match.stormSurge && match.stormSurge.status) || 'INACTIVE';
+            this._surgeDmgAt = match.stormSurge && match.stormSurge.lastDmgTime;
+            this._warnUntil = 0; this._warnTxt = '';
+        }
+        // Zona: empieza a cerrarse (WAITING -> CLOSING) y zona cerrada (cambio de fase)
+        if (match.phaseState !== this._phaseState) {
+            if (match.phaseState === 'CLOSING' && !this.spectating) Sound.zoneClosing();
+            this._phaseState = match.phaseState;
+        }
+        if (match.phaseIndex !== this._phaseIdx) {
+            if (!this.spectating) Sound.zoneClosed();
+            this._phaseIdx = match.phaseIndex;
+        }
+        // Storm surge: aviso al activarse (WARNING) y al empezar a hacer daño (ACTIVE)
+        const ss = match.stormSurge, st = ss ? ss.status : 'INACTIVE';
+        if (st !== this._surgeSt) {
+            if (st === 'WARNING') { this._warnTxt = 'STORM SURGE WARNING'; this._warnUntil = now + 3200; if (!this.spectating) Sound.surgeWarning(); }
+            else if (st === 'ACTIVE') { this._warnTxt = 'STORM SURGE ACTIVE'; this._warnUntil = now + 3200; if (!this.spectating) Sound.surgeActive(); }
+            this._surgeSt = st;
+        }
+        this.setHtml('stormwarn', now < this._warnUntil ? `<div class="${st === 'ACTIVE' ? 'active' : 'warn'}">${esc(this._warnTxt)}</div>` : '');
+        // Descarga de 25 de vida: un tictac global cada 5 s mientras el surge está activo; si a ti
+        // te toca (estabas por debajo), suena el golpe
+        if (ss && ss.lastDmgTime !== this._surgeDmgAt) {
+            this._surgeDmgAt = ss.lastDmgTime;
+            if (p && p.alive && p.surgeStatus === 'BELOW' && !p.isKnocked && !this.spectating) Sound.surgeHit();
+        }
+        // Entrar/salir de la tormenta: silbido al entrar, alivio al salir
+        if (p && p.alive && !this.spectating) {
+            if (p.inStorm && !this._wasInStorm) Sound.stormEnter();
+            else if (!p.inStorm && this._wasInStorm) Sound.stormExit();
+            this._wasInStorm = p.inStorm;
+        } else this._wasInStorm = false;
+    }
+
     pushFeed(text) {
         this.feed.unshift({ text, at: Date.now() });
         this.feed.length = Math.min(this.feed.length, 5);
@@ -795,6 +836,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Jugadores vivos">${HUD_SVG.person}${alive}</span>`
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
+        this.updateStorm(match, p, now);
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
@@ -1140,7 +1182,9 @@ export class PlayView extends Viewer3D {
         ctx.fill('evenodd');
         ctx.strokeStyle = 'rgba(196,181,253,0.9)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2); ctx.stroke();
-        if (match.phaseIndex > 0 && st.targetRadius != null) {      // próxima zona
+        // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato)
+        const hasTarget = st.targetRadius != null;
+        if (hasTarget) {
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
             ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2); ctx.stroke();
         }
@@ -1152,11 +1196,12 @@ export class PlayView extends Viewer3D {
             ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), big ? 7 : 5, 0, Math.PI * 2); ctx.fill();
         }
         const me = p && p.alive && !p.inBus;
-        // Fuera de la zona: línea desde ti hasta el borde seguro más cercano
-        if (me && st.radius > 0) {
-            const dx = p.x - st.x, dy = p.y - st.y, d = Math.hypot(dx, dy);
-            if (d > st.radius) {
-                const ex = st.x + dx / d * st.radius, ey = st.y + dy / d * st.radius;
+        // Fuera de la próxima zona marcada (la que se cierra o se va a cerrar): línea hasta su borde,
+        // aunque ya estés a salvo de la tormenta actual (p.ej. en la zona segura pero fuera de la que viene)
+        if (me && hasTarget && st.targetRadius > 0) {
+            const dx = p.x - st.targetX, dy = p.y - st.targetY, d = Math.hypot(dx, dy);
+            if (d > st.targetRadius) {
+                const ex = st.targetX + dx / d * st.targetRadius, ey = st.targetY + dy / d * st.targetRadius;
                 ctx.lineCap = 'round';
                 ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 5;
                 ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(ex), Y(ey)); ctx.stroke();

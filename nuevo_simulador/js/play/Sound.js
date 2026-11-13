@@ -129,6 +129,57 @@ export function step(vol = 0.3, pan = 0) {
     tone(d, t, 0.06, 90, 60, 'sine', 0.4);
 }
 
+// Tormenta: la zona empieza a cerrarse (aviso grave que sube) y cuando termina de cerrarse (golpe seco)
+export function zoneClosing() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    tone(d, t, 0.9, 90, 170, 'sawtooth', 0.22);
+    tone(d, t + 0.05, 0.8, 90.5, 170.5, 'sawtooth', 0.16);
+    noise(d, t, 0.5, 300, 0.8, 0.18);
+}
+export function zoneClosed() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.5, 0);
+    tone(d, t, 0.35, 160, 55, 'sine', 0.6);
+    noise(d, t, 0.2, 200, 1.4, 0.4);
+}
+
+// Storm surge: aviso (dos pitidos) y activación (más grave e insistente)
+export function surgeWarning() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    [0, 0.22].forEach(off => {
+        tone(d, t + off, 0.14, 880, 880, 'square', 0.4);
+        tone(d, t + off + 0.14, 0.12, 660, 660, 'square', 0.3);
+    });
+}
+export function surgeActive() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.6, 0);
+    [0, 0.2, 0.4].forEach(off => tone(d, t + off, 0.16, 520, 380, 'sawtooth', 0.4));
+    noise(d, t, 0.6, 220, 0.9, 0.25);
+}
+// Te toca la descarga de 25 de vida del surge (cada 5 s mientras estás por debajo del umbral)
+export function surgeHit() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.6, 0);
+    tone(d, t, 0.22, 700, 180, 'sawtooth', 0.5);
+    noise(d, t, 0.18, 350, 1, 0.5);
+}
+
+// Entrar y salir de la tormenta (morada): silbido al entrar, alivio corto al salir
+export function stormEnter() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.4, 0);
+    tone(d, t, 0.4, 500, 900, 'sine', 0.3);
+    noise(d, t, 0.35, 700, 0.6, 0.25);
+}
+export function stormExit() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.35, 0);
+    tone(d, t, 0.18, 500, 760, 'sine', 0.3);
+}
+
 export function click() {
     if (!ready()) return;
     const t = ctx.currentTime, d = out(0.3, 0);
