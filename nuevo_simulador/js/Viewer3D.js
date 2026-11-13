@@ -710,7 +710,7 @@ export class Viewer3D {
         }
         const now = Date.now();
 
-        this.updateStorm(match);
+        this.updateStormWall(match);
         this.updateBus(match);
         this.updateChests(match);
         this.updateActors(match, dt, now);
@@ -726,7 +726,9 @@ export class Viewer3D {
         this.atmosphere.render();
     }
 
-    updateStorm(match) {
+    // (No se llama updateStorm: PlayView ya usa ese nombre para los avisos del HUD y, al heredar,
+    // tapaba este método y la pared se quedaba con 1 m de radio en el centro del mapa)
+    updateStormWall(match) {
         const st = match.storm;
         const r = Math.max(0.5, st.radius * S);
         this.stormWall.position.x = toWorldX(st.x);
