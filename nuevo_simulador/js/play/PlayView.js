@@ -801,12 +801,6 @@ export class PlayView extends Viewer3D {
             this._surgeDmgAt = ss.lastDmgTime;
             if (p && p.alive && p.surgeStatus === 'BELOW' && !p.isKnocked && !this.spectating) Sound.surgeHit();
         }
-        // Entrar/salir de la tormenta: silbido al entrar, alivio al salir
-        if (p && p.alive && !this.spectating) {
-            if (p.inStorm && !this._wasInStorm) Sound.stormEnter();
-            else if (!p.inStorm && this._wasInStorm) Sound.stormExit();
-            this._wasInStorm = p.inStorm;
-        } else this._wasInStorm = false;
     }
 
     pushFeed(text) {
