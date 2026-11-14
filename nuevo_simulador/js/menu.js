@@ -3,7 +3,7 @@ import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, ge
 import { HUMAN_ID } from './play/Human.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
-import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer } from './career.js';
+import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData } from './career.js';
 import { joinData } from './play/tournament.js';
 import { readJson } from './storage.js';
 
@@ -178,6 +178,7 @@ export function initMenu(onStartTournamentSetup) {
         });
     }
 
+    setupCareerImportExport();
     refreshContinueCards();
 
     // Nuevo Torneo flow
@@ -1025,6 +1026,142 @@ function refreshContinueCards() {
         }
         if (carreraBadge) carreraBadge.style.display = savedCareer ? '' : 'none';
     }
+    const exportCard = document.getElementById('menu-btn-exportar-carrera');
+    if (exportCard) {
+        exportCard.classList.toggle('disabled', !savedCareer);
+        const info = savedCareer && describeCareerData(savedCareer.data);
+        const desc = document.getElementById('menu-carrera-export-desc');
+        if (desc) desc.textContent = info ? `${info.label} · ${info.date}` : 'No hay ninguna carrera que exportar';
+    }
+}
+
+// --- EXPORTAR / IMPORTAR CARRERA ---
+// Tarjetas del panel de Carrera (se crean aquí para no tocar index.html). El archivo .json
+// permite llevarse la carrera a otro navegador u ordenador (career.js: exportCareerToFile/parseCareerFile).
+function _careerOptionCard(id, icon, color, title, desc, descId) {
+    const card = document.createElement('div');
+    card.className = 'menu-option-card';
+    card.id = id;
+    card.innerHTML = `
+        <div class="menu-option-icon" style="background: ${color}26; color: ${color};"><i class="fas ${icon}"></i></div>
+        <div class="menu-option-info"><h3>${title}</h3><p${descId ? ` id="${descId}"` : ''}>${desc}</p></div>
+        <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>`;
+    return card;
+}
+
+function setupCareerImportExport() {
+    const grid = document.querySelector('#menu-panel-carrera .menu-panel-grid');
+    if (!grid || document.getElementById('menu-btn-exportar-carrera')) return;
+    const exportCard = _careerOptionCard('menu-btn-exportar-carrera', 'fa-file-export', '#f59e0b', 'Exportar Carrera', 'Descarga la carrera en un archivo .json', 'menu-carrera-export-desc');
+    const importCard = _careerOptionCard('menu-btn-importar-carrera', 'fa-file-import', '#a855f7', 'Importar Carrera', 'Carga una carrera desde un archivo .json exportado');
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.style.display = 'none';
+    input.id = 'menu-input-importar-carrera';
+    grid.append(exportCard, importCard, input);
+
+    exportCard.addEventListener('click', () => {
+        if (!exportCareerToFile()) alert('No hay ninguna carrera guardada que exportar.');
+        refreshContinueCards();
+    });
+    importCard.addEventListener('click', () => { input.value = ''; input.click(); });
+    input.addEventListener('change', async () => {
+        const f = input.files && input.files[0];
+        if (!f) return;
+        let text;
+        try { text = await f.text(); } catch (e) { _careerMsgDialog('No se pudo leer el archivo', 'El navegador no ha podido abrir el archivo seleccionado.'); return; }
+        let parsed;
+        try { parsed = parseCareerFile(text); } catch (e) {
+            _careerMsgDialog('Archivo no válido', `${e.message}<br><br>Tu carrera guardada no se ha tocado.`);
+            return;
+        }
+        _confirmCareerImport(parsed);
+    });
+}
+
+function _careerSummaryHtml(info) {
+    if (!info) return '';
+    return `<b>${escMenu(info.label)}</b> · ${escMenu(info.date)}<br>${info.players} jugadores · lobbies de ${info.lobbySize}${info.human ? ` · juegas con <b>${escMenu(info.human)}</b>` : ' · solo ver'}`;
+}
+
+function _confirmCareerImport(parsed) {
+    const saved = getSavedCareerInfo();
+    const cur = saved && describeCareerData(saved.data);
+    const incoming = `<div class="cie-box"><div class="cie-k">Archivo</div>${_careerSummaryHtml(parsed.summary)}</div>`;
+    const doImport = (asCopy, backupFirst) => {
+        if (backupFirst) exportCareerToFile();
+        const res = importCareerData(parsed, { asCopy });
+        refreshContinueCards();
+        if (!res.ok) { _careerMsgDialog('No se pudo importar', res.error); return; }
+        let extra = '';
+        if (res.tournamentRestored) extra = '<br><br>También se ha recuperado el torneo que estaba a medio jugar: continúalo desde la tarjeta del evento.';
+        else if (res.tournamentSkipped) extra = '<br><br>El archivo traía un torneo a medio jugar, pero no se ha recuperado para no borrar el torneo suelto que tienes guardado. El evento se puede volver a jugar o simular.';
+        _careerMsgDialog('Carrera importada', `${_careerSummaryHtml(parsed.summary)}${extra}`, [
+            { label: 'Continuar la carrera', primary: true, run: () => continueSavedCareer() },
+            { label: 'Cerrar' }
+        ]);
+    };
+    if (!cur) {
+        _careerMsgDialog('Importar carrera', `${incoming}¿Quieres importarla?`, [
+            { label: 'Importar', primary: true, run: () => doImport(false, false) },
+            { label: 'Cancelar' }
+        ]);
+        return;
+    }
+    // Solo hay una carrera guardada a la vez: importar siempre la sustituye. Si es la misma
+    // carrera (mismo id) se puede sustituir tal cual o importarla como copia con id nuevo.
+    const same = cur.careerId && cur.careerId === parsed.summary.careerId;
+    const current = `<div class="cie-box"><div class="cie-k">Guardada ahora</div>${_careerSummaryHtml(cur)}</div>`;
+    const text = same
+        ? `${incoming}${current}Ya tienes guardada <b>esta misma carrera</b>. Solo se puede tener una carrera guardada a la vez, así que la que tienes se sustituirá.`
+        : `${incoming}${current}Ya tienes otra carrera guardada. Solo se puede tener una a la vez, así que se sustituirá por la del archivo.`;
+    const buttons = same
+        ? [
+            { label: 'Sustituirla', primary: true, run: () => doImport(false, false) },
+            { label: 'Importar como copia', run: () => doImport(true, false) },
+            { label: 'Exportar la actual y sustituir', run: () => doImport(false, true) },
+            { label: 'Cancelar' }
+        ]
+        : [
+            { label: 'Exportar la actual y sustituir', primary: true, run: () => doImport(false, true) },
+            { label: 'Sustituir sin copia', run: () => doImport(false, false) },
+            { label: 'Cancelar' }
+        ];
+    _careerMsgDialog('Importar carrera', text, buttons);
+}
+
+// Diálogo sencillo (sin depender de estilos de otros temas)
+function _careerMsgDialog(title, html, buttons = [{ label: 'Aceptar', primary: true }]) {
+    document.getElementById('career-io-dialog')?.remove();
+    const ov = document.createElement('div');
+    ov.id = 'career-io-dialog';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `
+        <style>
+            #career-io-dialog .cie-card{background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:14px;max-width:480px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-size:0.92rem;line-height:1.45;}
+            #career-io-dialog h3{margin:0 0 10px;font-size:1.1rem;color:#fff;}
+            #career-io-dialog .cie-box{background:rgba(148,163,184,0.08);border-radius:10px;padding:8px 12px;margin:0 0 10px;}
+            #career-io-dialog .cie-k{font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;margin-bottom:2px;}
+            #career-io-dialog .cie-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px;}
+            #career-io-dialog button{border:1px solid rgba(148,163,184,0.35);background:transparent;color:#e2e8f0;border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer;}
+            #career-io-dialog button.primary{background:#3b82f6;border-color:#3b82f6;color:#fff;}
+        </style>
+        <div class="cie-card" role="dialog" aria-modal="true">
+            <h3>${escMenu(title)}</h3>
+            <div>${html}</div>
+            <div class="cie-btns"></div>
+        </div>`;
+    const box = ov.querySelector('.cie-btns');
+    buttons.forEach(b => {
+        const btn = document.createElement('button');
+        btn.textContent = b.label;
+        if (b.primary) btn.className = 'primary';
+        btn.addEventListener('click', () => { ov.remove(); if (b.run) b.run(); });
+        box.appendChild(btn);
+    });
+    ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
 }
 
 // Puente global: main.js llama a esto al volver al menú (botón "Volver" o fin de torneo)

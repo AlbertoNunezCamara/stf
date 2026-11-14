@@ -586,6 +586,8 @@ class Career {
     // opts.lobbySize: jugadores por partida (16 o 20): cambia el formato de todos los eventos (careerFormat.js)
     constructor(players, opts = {}) {
         this.lobbySize = opts.lobbySize === 20 ? 20 : 16;
+        // Identificador de la carrera (para reconocerla al importar un archivo exportado)
+        this.careerId = crypto.randomUUID();
         this.absoluteSeason = 1;
         this.currentDate = getSeasonStartDate(1);
         this.currentDay = 1; // day within the season (1-based)
@@ -1821,6 +1823,7 @@ class Career {
         });
         if (slim) bulletin = bulletin.slice(0, 40);
         return {
+            careerId: this.careerId,
             absoluteSeason: this.absoluteSeason,
             currentDate: this.currentDate,
             currentDay: this.currentDay,
@@ -1842,6 +1845,7 @@ class Career {
 
     static deserialize(data) {
         const c = new Career([]);
+        if (data.careerId) c.careerId = data.careerId; // los guardados antiguos se quedan con uno nuevo
         c.absoluteSeason = data.absoluteSeason;
         c.currentDate = data.currentDate || getSeasonStartDate(data.absoluteSeason);
         c.currentDay = data.currentDay || 1;
@@ -1985,6 +1989,130 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function clearSavedCareer() {
     try { localStorage.removeItem(CAREER_STORAGE_KEY); } catch (e) {}
+}
+
+// --- EXPORTAR / IMPORTAR CARRERA (archivo .json) ---
+// Los datos viven en el localStorage de cada navegador: para llevarse una carrera a otro
+// ordenador se exporta a un archivo y se importa allí. El archivo lleva la carrera completa
+// (mismo formato que el guardado) y, si había un evento de esa carrera a medio jugar, también
+// su torneo guardado para poder continuarlo.
+
+const CAREER_FILE_FORMAT = 'stf-career';
+const CAREER_FILE_VERSION = 1;
+const TOURNAMENT_STORAGE_KEY_CAREER = 'stf_last_tournament'; // el mismo que usa main.js
+
+// Datos de la carrera guardada, asegurando que tiene careerId (los guardados antiguos no lo traían)
+function _savedCareerDataWithId() {
+    if (activeCareer && activeCareer.calendar) saveCareerCheckpoint(activeCareer);
+    const saved = getSavedCareerInfo();
+    if (!saved || !saved.data) return null;
+    if (!saved.data.careerId) {
+        saved.data.careerId = crypto.randomUUID();
+        writeJson(CAREER_STORAGE_KEY, saved);
+        if (activeCareer) activeCareer.careerId = saved.data.careerId;
+    }
+    return saved;
+}
+
+// Resumen legible de unos datos de carrera (para el menú y los avisos al importar)
+function describeCareerData(data) {
+    if (!data) return null;
+    const s = getChapterAndSeason(data.absoluteSeason || 1);
+    const d = data.currentDate;
+    const human = (data.players || []).find(p => p.isHuman || p.id === HUMAN_ID);
+    return {
+        careerId: data.careerId || null,
+        label: `Capítulo ${s.chapter} — Temporada ${s.season}`,
+        date: d ? dateToLongString(d) : '',
+        players: (data.players || []).length,
+        lobbySize: data.lobbySize === 20 ? 20 : 16,
+        human: human ? human.nombre : null
+    };
+}
+
+function _careerFileName(data) {
+    const s = getChapterAndSeason(data.absoluteSeason || 1);
+    const d = data.currentDate || {};
+    const pad = (n) => String(n || 0).padStart(2, '0');
+    return `carrera-STF-C${s.chapter}T${s.season}-${d.year || ''}-${pad(d.month)}-${pad(d.day)}.json`;
+}
+
+// Descarga la carrera guardada como .json. Devuelve false si no hay carrera.
+function exportCareerToFile() {
+    const saved = _savedCareerDataWithId();
+    if (!saved) return false;
+    const file = {
+        format: CAREER_FILE_FORMAT,
+        version: CAREER_FILE_VERSION,
+        app: 'STF V4.1',
+        exportedAt: new Date().toISOString(),
+        savedAt: saved.savedAt || Date.now(),
+        summary: describeCareerData(saved.data),
+        career: saved.data
+    };
+    // Torneo a medio jugar de un evento de ESTA carrera
+    const tour = readJson(TOURNAMENT_STORAGE_KEY_CAREER);
+    const evId = tour && tour.state && tour.state.careerEventId;
+    if (evId && (saved.data.calendar || []).some(e => e && e.id === evId)) file.tournament = tour;
+
+    const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = _careerFileName(saved.data);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return true;
+}
+
+// Lee y valida el texto de un archivo exportado. Lanza un Error con un mensaje claro si no vale.
+// Devuelve { file, data, summary }.
+function parseCareerFile(text) {
+    let file;
+    try { file = JSON.parse(text); } catch (e) { throw new Error('El archivo no es un JSON válido (¿está incompleto o es otro tipo de archivo?).'); }
+    if (!file || typeof file !== 'object') throw new Error('El archivo está vacío o no tiene el formato esperado.');
+    if (file.format !== CAREER_FILE_FORMAT) throw new Error('Este archivo no es una carrera exportada desde el simulador.');
+    if (typeof file.version !== 'number' || file.version < 1) throw new Error('El archivo no indica una versión de carrera válida.');
+    if (file.version > CAREER_FILE_VERSION) throw new Error(`El archivo es de una versión más nueva (v${file.version}) que la que entiende este simulador (v${CAREER_FILE_VERSION}). Actualiza el simulador para importarlo.`);
+    const data = file.career;
+    if (!data || typeof data !== 'object') throw new Error('El archivo no contiene ninguna carrera.');
+    if (!Number.isFinite(data.absoluteSeason) || data.absoluteSeason < 1) throw new Error('La carrera del archivo no tiene una temporada válida.');
+    if (!Array.isArray(data.players) || data.players.length === 0) throw new Error('La carrera del archivo no tiene jugadores.');
+    if (!Array.isArray(data.calendar) || data.calendar.length === 0) throw new Error('La carrera del archivo no tiene calendario.');
+    if (data.players.some(p => !p || p.id == null || !p.nombre)) throw new Error('Hay jugadores sin id o sin nombre en la carrera del archivo.');
+    // Prueba de carga completa (sin tocar nada guardado): si falla, el archivo está dañado
+    try { Career.deserialize(JSON.parse(JSON.stringify(data))); } catch (e) {
+        console.warn('Carrera importada no válida', e);
+        throw new Error('La carrera del archivo está dañada y no se puede cargar.');
+    }
+    if (!data.careerId) data.careerId = crypto.randomUUID();
+    return { file, data, summary: describeCareerData(data) };
+}
+
+// Guarda en el navegador una carrera ya validada con parseCareerFile, sustituyendo la guardada.
+// asCopy: le da un id nuevo. Devuelve { ok, error?, tournamentRestored, tournamentSkipped }.
+// Si no cabe en el almacenamiento, la carrera que había se queda como estaba.
+function importCareerData(parsed, { asCopy = false } = {}) {
+    const data = JSON.parse(JSON.stringify(parsed.data));
+    if (asCopy) data.careerId = crypto.randomUUID();
+    let career;
+    try { career = Career.deserialize(data); } catch (e) { return { ok: false, error: 'La carrera del archivo está dañada y no se puede cargar.' }; }
+    if (!saveCareerCheckpoint(career)) return { ok: false, error: 'No hay sitio en el almacenamiento del navegador para guardar la carrera importada. La carrera que tenías no se ha tocado.' };
+    activeCareer = null;
+
+    // Torneo a medio jugar que venía en el archivo: solo si no pisa un torneo suelto guardado
+    let tournamentRestored = false, tournamentSkipped = false;
+    const tour = parsed.file.tournament;
+    if (tour && tour.state && tour.state.careerEventId) {
+        const current = readJson(TOURNAMENT_STORAGE_KEY_CAREER);
+        const standalone = current && current.state && !current.state.careerEventId;
+        if (standalone) tournamentSkipped = true;
+        else tournamentRestored = writeJson(TOURNAMENT_STORAGE_KEY_CAREER, tour).ok;
+        if (!standalone && !tournamentRestored) tournamentSkipped = true;
+    }
+    return { ok: true, tournamentRestored, tournamentSkipped };
 }
 
 // --- FAST SIM OVERLAY ---
@@ -4080,5 +4208,6 @@ window.__resolveCareerCheckpoint = function (eventId, simulation) {
 
 export {
     Career, startNewCareer, getActiveCareer, setActiveCareer, renderCareerUI,
-    hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer
+    hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer,
+    exportCareerToFile, parseCareerFile, importCareerData, describeCareerData
 };
