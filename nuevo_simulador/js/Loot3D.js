@@ -233,3 +233,15 @@ export class FloorLootView {
     }
     clear() { this.update(null, 0); }
 }
+
+// Un objeto de cada tipo y rareza, para precalentar la GPU (Viewer3D.warmUp): así el primer arma,
+// botiquín o munición que cae al suelo no tiene que compilar shaders ni subir texturas en plena
+// partida. También empieza a cargar los iconos, que llegan en asíncrono.
+export function lootWarmGroup() {
+    const g = new THREE.Group(), view = { scene: g };
+    const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' }];
+    for (const name of Object.keys(ITEM_IMG)) loots.push({ type: 'ITEM', name });
+    for (const type of ['RIFLE', 'SHOTGUN']) for (const rarity of Object.keys(RARITY_COL)) loots.push({ type, rarity });
+    loots.forEach((loot, k) => FloorLootView.prototype.make.call(view, { id: -1 - k, x: 50, y: 50, z: 0, loot }));
+    return g;
+}
