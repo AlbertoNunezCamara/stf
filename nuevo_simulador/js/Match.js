@@ -11,6 +11,26 @@ import * as Loot from './Loot.js';
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
 
+// Storm surge: los caps por fase de cada preset están pensados para un lobby concreto (su primer
+// valor = tamaño del lobby: 16, 20 o 100). Se adaptan a los jugadores REALES de la partida
+// (lobbies de 24-96 del slider, colas que se quedan cortas, modo Jugar…): por debajo del tamaño
+// nominal se escala en proporción; por encima, la curva se va acercando a la del lobby de 100
+// (que baja más despacio al principio y más fuerte al final).
+const SURGE_PROFILE_100 = [1, 0.9, 0.65, 0.45, 0.28, 0.16, 0.08];
+function scaleSurgeLimits(base, n, duos) {
+    const nominal = base[0] || n;
+    if (!n || n === nominal) return base.slice();
+    const t = n > nominal ? Math.min(1, (n - nominal) / Math.max(1, 100 - nominal)) : 0;
+    const minCap = duos ? 4 : 2;
+    let prev = n;
+    return base.map((v, i) => {
+        const frac = (v / nominal) * (1 - t) + (SURGE_PROFILE_100[i] ?? SURGE_PROFILE_100[6]) * t;
+        const cap = Math.max(minCap, Math.min(prev, Math.round(frac * n)));
+        prev = cap;
+        return cap;
+    });
+}
+
 export class Match {
     constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null) {
         this.id = id;
@@ -82,7 +102,8 @@ export class Match {
 
         // Storm Config (Adjusted for 4 minutes total match duration - 240s)
         // SURGE values are taken from current configuration
-        const surgeLimits = this.scoring.surge || [16, 16, 14, 12, 10, 8, 4];
+        const surgeLimits = scaleSurgeLimits(this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);
+        this.surgeLimits = surgeLimits;
         this.STORM_CONFIG = [
             { wait: 35000, close: 0, radius: 44, dmg: 1, surge: surgeLimits[0] },     // Fase 0 (Bus/Loot)
             { wait: 30000, close: 40000, radius: 32, dmg: 1, surge: surgeLimits[1] }, // Fase 1
