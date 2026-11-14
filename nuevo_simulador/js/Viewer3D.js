@@ -2,7 +2,7 @@
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import * as THREE from 'three';
-import { ChestsView, FloorLootView } from './Loot3D.js';
+import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
@@ -677,8 +677,23 @@ export class Viewer3D {
     // partida) y no la primera vez que cada cosa entra en pantalla. Sin esto, al llegar a un pueblo
     // nuevo el juego se congelaba hasta 1,5 s (14 shaders, 15 texturas y 100 geometrías de golpe).
     warmUp() {
-        const scene = this.scene, shown = [], unculled = [];
+        const scene = this.scene, shown = [], unculled = [], noSphere = [], empty = [];
+        // Las construcciones se tiñen por pieza (setColorAt, según el daño): con color por instancia el
+        // shader es otro, así que se crea ya para compilar esa variante y no la de sin color
+        if (this.buildsView) {
+            const white = new THREE.Color(1, 1, 1);
+            for (const m of Object.values(this.buildsView.meshes)) if (!m.instanceColor) m.setColorAt(0, white);
+        }
+        const loot = lootWarmGroup(); // botín del suelo de todos los tipos (aún no ha caído nada)
+        scene.add(loot);
         scene.traverse(o => {
+            // Las mallas instanciadas calculan su esfera envolvente una sola vez; si se calcula ahora,
+            // antes de colocar las instancias (p. ej. los cofres), queda en el origen y luego desaparecen
+            // según hacia dónde mire la cámara. Se vuelve a dejar sin calcular al terminar.
+            if (o.isInstancedMesh && !o.boundingSphere) noSphere.push(o);
+            // Con 0 instancias no se dibujan y su shader no se compila (p. ej. las construcciones
+            // antes de que nadie construya): una instancia durante este render
+            if (o.isInstancedMesh && o.count === 0) { empty.push(o); o.count = 1; }
             if (!o.visible) { shown.push(o); o.visible = true; }
             if (o.frustumCulled) { unculled.push(o); o.frustumCulled = false; }
         });
@@ -701,6 +716,9 @@ export class Viewer3D {
             scene.onBeforeRender = hook;
             shown.forEach(o => { o.visible = false; });
             unculled.forEach(o => { o.frustumCulled = true; });
+            noSphere.forEach(o => { o.boundingSphere = null; });
+            empty.forEach(o => { o.count = 0; });
+            scene.remove(loot);
             probes.forEach(e => { scene.remove(e.mesh, e.beam); e.mesh.geometry.dispose(); e.beam.geometry.dispose(); });
         }
     }
