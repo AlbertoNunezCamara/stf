@@ -198,7 +198,7 @@ export function frame(p, match, dt, now = Date.now()) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = 1.9;   // de los pies a lo alto de la cabeza (techos)
+const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 2,85 m)
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
     let z = typeof p.z === 'number' ? p.z : g;
