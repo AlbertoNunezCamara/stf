@@ -411,6 +411,7 @@ export class Viewer3D {
             this.buildsView = new BuildsView(scene);
             this.ready = true;
             if (this.match) this.buildChests(this.match); // re-asentar cofres/furgonetas sobre el terreno real
+            this.warmUp();
         }).catch(err => console.error('Error generando el mundo 3D', err));
 
         // Tormenta: pared cilíndrica + anillo de la siguiente zona
@@ -668,6 +669,40 @@ export class Viewer3D {
             this.scene.add(ch.group, ch.box, ch.healRing);
             this.actors.set(p.id, { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false });
         });
+        if (this.ready) this.warmUp(); // personajes, cofres y botín recién creados
+    }
+
+    // Precalentar la GPU: un render con TODO visible y sin recorte por frustum, para que los shaders se
+    // compilen y las geometrías y texturas se suban ahora (mientras se genera el mapa o empieza la
+    // partida) y no la primera vez que cada cosa entra en pantalla. Sin esto, al llegar a un pueblo
+    // nuevo el juego se congelaba hasta 1,5 s (14 shaders, 15 texturas y 100 geometrías de golpe).
+    warmUp() {
+        const scene = this.scene, shown = [], unculled = [];
+        scene.traverse(o => {
+            if (!o.visible) { shown.push(o); o.visible = true; }
+            if (o.frustumCulled) { unculled.push(o); o.frustumCulled = false; }
+        });
+        const hook = scene.onBeforeRender; // recorte por distancia (FpsMeter.js): que no oculte nada ahora
+        scene.onBeforeRender = () => { };
+        // Los efectos de muerte y de onda de choque usan materiales propios: compilarlos también
+        const probes = [];
+        if (!this._effectsWarm) {
+            this._effectsWarm = true;
+            const n = this.effects.length;
+            this.spawnDeathEffect(this.controls.target);
+            this.spawnBurst(this.controls.target, '#a855f7');
+            probes.push(...this.effects.splice(n));
+        }
+        try {
+            this.atmosphere.render();
+        } catch (err) {
+            console.error('Error precalentando el render', err);
+        } finally {
+            scene.onBeforeRender = hook;
+            shown.forEach(o => { o.visible = false; });
+            unculled.forEach(o => { o.frustumCulled = true; });
+            probes.forEach(e => { scene.remove(e.mesh, e.beam); e.mesh.geometry.dispose(); e.beam.geometry.dispose(); });
+        }
     }
 
     buildChests(match) {
