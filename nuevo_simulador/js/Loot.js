@@ -96,7 +96,7 @@ export function removeFloor(match, it) {
 // ---------- Bots ----------
 // ¿Le sirve a un bot este objeto del suelo? (sin cambios a peor: si no, se lo pasaría la vida
 // cogiendo y soltando lo mismo)
-function botWants(p, l) {
+export function botWants(p, l) {
     const inv = p.inventory || {};
     if (l.type === 'AMMO') return (ammoOf(p)[l.ammo] || 0) < AMMO_CAP[l.ammo];
     if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {

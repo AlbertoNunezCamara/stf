@@ -18,7 +18,8 @@
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Breaks from './Breaks.js';
-import { WEAPONS, isWithinSpotArea } from '../constants_utils.js';
+import * as Loot from '../Loot.js';
+import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 
 // ---------- utilidades ----------
@@ -34,9 +35,10 @@ const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1
 const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
-    HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando'
+    HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
+    PICKUP: 'Recogiendo botín'
 };
-const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', ROTATE: 'Rotating' };
+const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -80,8 +82,36 @@ function remember(b, e, x, y, now, by, err, seen) {
     // Un "visto" nuevo manda; una pista peor no pisa lo que se vio hace un momento
     if (!seen && m.seenT && now - m.seenT < 1500 && err > (m.err || 0)) return m;
     m.x = clamp(x, 0, 100); m.y = clamp(y, 0, 100); m.t = now; m.err = err; m.by = by;
-    if (seen) { m.seenT = now; m.hpEst = (e.hp + (e.shield || 0)); m.fighting = e.shootTarget && now - (e.lastShotTime || 0) < 1500 ? e.shootTarget : null; }
+    if (seen) {
+        m.seenT = now; m.hpEst = (e.hp + (e.shield || 0)); m.fighting = e.shootTarget && now - (e.lastShotTime || 0) < 1500 ? e.shootTarget : null;
+        // Hacia dónde iba (unidades/s, suavizado): para adivinar por dónde sale si se le pierde
+        // (vx/vy van por tick de 50 ms; tope por si el humano los lleva en otra escala)
+        let vx = (e.vx || 0) * 20, vy = (e.vy || 0) * 20;
+        const sp = Math.hypot(vx, vy);
+        if (sp > 1.6) { vx *= 1.6 / sp; vy *= 1.6 / sp; }
+        m.vx = m.vx != null && now - (m.vT || 0) < 1500 ? m.vx * 0.6 + vx * 0.4 : vx;
+        m.vy = m.vy != null && now - (m.vT || 0) < 1500 ? m.vy * 0.6 + vy * 0.4 : vy;
+        m.vT = now;
+        m.reloading = isReloading(e, now);
+    }
     return m;
+}
+// ¿Está recargando (o sin balas en el arma que usa)? Se ve y se oye de cerca
+function isReloading(e, now) {
+    const a = e._ammo;
+    if (!a) return false;
+    const w = e.lastWeaponUsed || (e.inventory && e.inventory.shotgun ? 'SHOTGUN' : 'RIFLE');
+    return (a[w + '_r'] || 0) > now || a[w] === 0;
+}
+// Dónde estará ahora quien se ha perdido de vista: los que leen bien las peleas extrapolan su
+// carrera (hasta ~2 s); los demás van a donde le vieron por última vez
+function predictPos(p, m, now) {
+    if (!m.vT || m.vx == null) return { x: m.x, y: m.y };
+    const read = (st(p, 'fightPick') + st(p, 'perception')) / 2;
+    const dt = Math.min(2, (now - m.vT) / 1000) * clamp(read * 1.3 - 0.15);
+    const x = clamp(m.x + m.vx * dt, 0, 100), y = clamp(m.y + m.vy * dt, 0, 100);
+    if (World.ready && !World.hasLineOfSight(m.x, m.y, x, y)) return { x: m.x, y: m.y };
+    return { x, y };
 }
 // Posición estimada y lo seguro que está (crece la duda con el tiempo)
 const memErr = (m, now) => (m.err || 0) + (now - m.t) / 1000 * 0.6;
@@ -379,8 +409,41 @@ function fightValue(match, p, b, m, c, now) {
     if (memVisible(m, now) && d < 9 && !e.isKnocked && unawareOf(e, p, now)) {
         v += (0.18 + pick * 0.22 + agr * 0.1) * (1 - d / 12) + (e.isFarming || e.isOpeningChest ? 0.08 : 0);
     }
-    if (!hasGun(p)) v -= 1.2;
-    return { v, adv, third: busyWith, d };
+    // Balas: sin munición no hay pelea; recargando, mejor no empezar una de cerca
+    const am = myAmmo(p, now);
+    if (!hasGun(p) || !am.ok) v -= 1.2;
+    else if (!am.ready && d < 8) v -= 0.2 + pick * 0.2;
+    // Castigar: el rival está recargando (lo ve o lo oye de cerca) → ventana para empujar
+    const punish = m.reloading && now - (m.seenT || 0) < 1500 && d < 10 && !e.isKnocked;
+    if (punish) v += 0.12 + pick * 0.28 + agr * 0.08;
+    // Cuántos tiene encima: otros rivales a la vista cerca de él (no el objetivo) → le pueden
+    // pillar en medio. Los que eligen bien las peleas lo leen mucho mejor
+    let nearMe = 0;
+    for (const o of b.mem.values()) if (o !== m && memVisible(o, now) && !o.ref.isKnocked && hyp(o.x, o.y, p.x, p.y) < 9) nearMe++;
+    v -= nearMe * (0.07 + pick * 0.16);
+    // Dúos: contar efectivos (2 contra 1 se empuja; 1 contra 2 se lo piensa)
+    let numbers = 0;
+    if (p.team != null) {
+        const up = (q) => q && q.alive && !q.isKnocked && !q.pendingDeath;
+        const mine = 1 + (up(p.teammate) && hyp(p.teammate.x, p.teammate.y, p.x, p.y) < 12 ? 1 : 0);
+        const hisN = 1 + (up(e.teammate) && hyp(e.teammate.x, e.teammate.y, e.x, e.y) < 12 ? 1 : 0);
+        numbers = mine - hisN;
+        v += numbers * (0.12 + pick * 0.16);
+    }
+    return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
+}
+
+// Munición propia: ok = tiene con qué disparar (cargador o reserva); ready = puede disparar ya
+function myAmmo(p, now) {
+    const a = p._ammo || {}, res = p.ammoReserve || {};
+    let ok = false, ready = false;
+    for (const [s, t] of [['rifle', 'RIFLE'], ['shotgun', 'SHOTGUN']]) {
+        if (!p.inventory[s]) continue;
+        const mag = a[t] == null ? 1 : a[t];
+        if (mag > 0 || (res[t] || 0) > 0) ok = true;
+        if (mag > 0 && !((a[t + '_r'] || 0) > now)) ready = true;
+    }
+    return { ok, ready };
 }
 
 // ---------- decisión ----------
@@ -500,7 +563,36 @@ export function think(match, p, now) {
         const missing = (maxHP - hpT) / 200;
         const exposed = nearest && nd < 10 && memVisible(nearest, now) ? 1 : 0;
         const sc = missing * 1.25 + (hpT < 100 ? 0.25 : 0) + (p.hp < 50 ? 0.3 : 0) - exposed * (0.15 + res * 0.3) * (mats > 40 ? 0.5 : 1);
-        add('HEAL', sc - (now < (b.healBlock || 0) ? 0.8 : 0), { why: `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        // Reset: nadie a la vista y pelea recién acabada → curarse ya, antes de que llegue otro
+        const calm = visibleN === 0 && nd > 8;
+        const justFought = now - (p.lastAttackerTime || p.lastThreatTime || 0) < 12000 || now - (p.lastShotTime || 0) < 8000;
+        const reset = calm && justFought ? 0.15 + res * 0.2 : 0;
+        add('HEAL', sc + reset - (now < (b.healBlock || 0) ? 0.8 : 0), { why: reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+    }
+
+    // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
+    // si está cerca y no hay nadie a la vista. Lo recoge al pasar (Loot.botTick)
+    if (!inStorm && visibleN === 0 && match.floorLoot && match.floorLoot.length && now >= (b.pickBlock || 0)) {
+        let bestIt = null, bv = 0;
+        const res2 = p.ammoReserve || {};
+        const pz = typeof p.z === 'number' ? p.z : null;
+        for (const it of match.floorLoot) {
+            const d = hyp(p.x, p.y, it.x, it.y);
+            if (d > 5 || (pz != null && it.z != null && Math.abs(it.z - pz) > 3)) continue;
+            if (!Loot.botWants(p, it.loot)) continue;
+            if (phase >= 1 && hyp(it.x, it.y, s.x, s.y) > s.radius - 0.5) continue;
+            const l = it.loot;
+            let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)
+                : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
+                : (hpT < maxHP - 30 || heals < 2 ? 0.5 : 0.3);
+            val -= d * 0.05;
+            if (val > bv) { bv = val; bestIt = it; }
+        }
+        if (bestIt) {
+            const l = bestIt.loot;
+            const what = l.type === 'AMMO' ? 'munición' : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : l.type === 'RIFLE' ? 'un fusil mejor' : 'una escopeta mejor';
+            add('PICKUP', bv + 0.1 - rotUrgency * 0.8 - (nearest && nd < 8 ? 0.3 : 0), { x: bestIt.x, y: bestIt.y, item: bestIt, why: `Recoge ${what} del suelo` });
+        }
     }
 
     // Peleas con lo que conoce
@@ -525,11 +617,17 @@ export function think(match, p, now) {
         const { m, v, f } = bestFight;
         const type = memVisible(m, now) || f.d < 4 ? (f.third ? 'THIRD' : 'FIGHT') : 'CHASE';
         const why = f.third ? `${m.ref.nombre} está peleando con otro: oportunidad de tercear`
+            : f.punish ? `${m.ref.nombre} está recargando: empuja`
+            : f.numbers > 0 ? `Van 2 contra 1 contra ${m.ref.nombre}: empujan`
             : bestFight.engaged ? `${m.ref.nombre} le está disparando` : f.adv > 0.08 ? `Cree que tiene ventaja sobre ${m.ref.nombre}` : (st(p, 'aggression') > 0.65 ? `Va a por ${m.ref.nombre} (estilo agresivo)` : `Pelea con ${m.ref.nombre}`);
         add(type, type === 'CHASE' ? v - (b.mind.highKill ? 0.08 : 0.2) : v, { target: m.ref, x: m.x, y: m.y, why: b.mind.highKill && !f.third && !bestFight.engaged ? `Busca la high kill win: va a por ${m.ref.nombre}` : why });
         // Retirarse si la pelea pinta mal y le están dando
-        const losing = -f.adv * (0.4 + st(p, 'fightPick') * 0.8) + (hpT < 80 ? 0.35 : 0) + (bestFight.engaged ? 0.1 : -0.4);
-        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0), { target: m.ref, why: `La pelea con ${m.ref.nombre} pinta mal (${Math.round(hpT)} de vida)` });
+        const pk = st(p, 'fightPick');
+        const losing = -f.adv * (0.4 + pk * 0.8) + (hpT < 80 ? 0.35 : 0) + (bestFight.engaged ? 0.1 : -0.4)
+            + f.nearMe * (0.1 + pk * 0.2) - f.numbers * (0.15 + pk * 0.15) + (f.reloading && f.d < 5 ? 0.1 + pk * 0.15 : 0);
+        const dWhy = f.nearMe >= 1 ? `Tiene ${f.nearMe + 1} rivales encima: sale de ahí`
+            : f.numbers < 0 ? `Están 1 contra 2: se retira` : `La pelea con ${m.ref.nombre} pinta mal (${Math.round(hpT)} de vida)`;
+        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0), { target: m.ref, why: dWhy });
         // Surge: dar alguna bala sin comprometerse
         if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
             add('TAG', c.surge * 0.95 + 0.1 - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
@@ -710,7 +808,16 @@ export function act(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (match.phaseIndex >= 5) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
-            return { x: r.x, y: r.y };
+            return rotWaypoint(match, p, b, r, now) || { x: r.x, y: r.y };
+        }
+        case 'PICKUP': {
+            selfDefense();
+            const it = g.item;
+            if (!it || !match.floorLoot.includes(it) || now - g.since > 6000) {
+                if (it && match.floorLoot.includes(it)) b.pickBlock = now + 5000; // no llega: deja de intentarlo
+                g.done = true; return null;
+            }
+            return { x: it.x, y: it.y };
         }
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'IDLE': selfDefense(); return null;
@@ -771,11 +878,55 @@ export function act(match, p, now) {
             const m = b.mem.get(g.target.id);
             if (!m) { g.done = true; return null; }
             if (memVisible(m, now)) { g.done = true; }
-            if (hyp(p.x, p.y, m.x, m.y) < 0.8) { b.mem.delete(g.target.id); g.done = true; return null; }
+            // Va a donde cree que estará (extrapola su carrera), no a donde le vio
+            const pp = predictPos(p, m, now);
+            if (hyp(p.x, p.y, pp.x, pp.y) < 0.8) { b.mem.delete(g.target.id); g.done = true; return null; }
             selfDefense();
-            return inZone(m.x, m.y) || match.phaseIndex < 1 ? { x: m.x, y: m.y } : null;
+            return inZone(pp.x, pp.y) || match.phaseIndex < 1 ? pp : (inZone(m.x, m.y) ? { x: m.x, y: m.y } : null);
         }
         case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe);
+    }
+    return null;
+}
+
+// Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
+// los que rotan bien lo rodean por un lado (un punto intermedio apartado). Con prisa, recto.
+function rotWaypoint(match, p, b, r, now) {
+    const smart = (st(p, 'rotation') + st(p, 'positioning')) / 2;
+    if (smart < 0.45 || (b.ctx && b.ctx.rotUrgency > 0.8)) { b.wp = null; return null; }
+    if (b.wp && !b.wp.passed && now < b.wp.until) {
+        if (hyp(p.x, p.y, b.wp.x, b.wp.y) > 0.8) return b.wp;
+        b.wp.passed = true; // ya lo ha rodeado: un rato sin volver a desviarse
+        return null;
+    }
+    if (b.wp && b.wp.passed && now < b.wp.until + 3000) return null;
+    const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy);
+    b.wp = null;
+    if (L < 4) return null;
+    const ux = dx / L, uy = dy / L;
+    let worst = null, wd = Infinity;
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || m.ref.isKnocked || now - m.t > 8000) continue;
+        const ex = m.x - p.x, ey = m.y - p.y;
+        const along = ex * ux + ey * uy;
+        if (along < 2 || along > L - 1) continue;              // detrás o ya en la zona
+        const side = Math.abs(ex * uy - ey * ux);
+        const lim = 3 + smart * 2;
+        if (side < lim && hyp(m.x, m.y, p.x, p.y) > 3 && side < wd) { wd = side; worst = { m, along, sgn: (ex * uy - ey * ux) > 0 ? 1 : -1 }; }
+    }
+    if (!worst) return null;
+    // Rodea por el lado contrario al rival, apartándose lo justo de su línea
+    const off = 4 + smart * 3 - wd;
+    const s = match.storm;
+    // n = (uy, -ux) es la perpendicular; el rival está del lado sgn·n → primero se prueba el otro
+    // (a wd + off ≈ 4-7 unidades de él) y, si allí no se puede andar, el suyo pero más lejos
+    for (const [sg, k] of [[-worst.sgn, off], [worst.sgn, off + 2 * wd]]) {
+        let x = p.x + ux * worst.along + uy * k * sg, y = p.y + uy * worst.along - ux * k * sg;
+        if (World.ready) { const w = World.nearestWalkable(x, y, 2); if (!w) continue; x = w.x; y = w.y; }
+        if (hyp(x, y, s.x, s.y) > s.radius - 0.8 && match.phaseIndex >= 1) continue;
+        b.wp = { x, y, until: now + 12000 };
+        if (!b.wpSaid || now - b.wpSaid > 8000) { b.wpSaid = now; b.history.unshift({ t: now, text: `Rodea a ${worst.m.ref.nombre} al rotar` }); if (b.history.length > 6) b.history.length = 6; }
+        return b.wp;
     }
     return null;
 }
@@ -948,6 +1099,16 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     let pref = hasAR ? 4.5 - agr * 1.5 : 1.2;
     if (hasSG && (agr > 0.6 || weak) && hpT >= 70) pref = 1.0;
     if (!hasSG) pref = Math.max(pref, 3.5);
+    // Recargas: si recarga él, se le echa encima (con escopeta); si recarga uno mismo, se separa y,
+    // si sabe construir y le tiene cerca, se tapa mientras tanto
+    const enemyReload = mm.reloading && now - (mm.seenT || 0) < 1500;
+    const am = myAmmo(p, now);
+    if (enemyReload && hasSG && hpT >= 60 && rnd() < 0.4 + st(p, 'fightPick') * 0.6) pref = 1.0;
+    if (!am.ready) {
+        pref = Math.max(pref, 5);
+        if (d < 5 && p.totalMaterials >= 30 && (b.reloadBox || 0) < now - 3000 && rnd() < st(p, 'build') * 0.9) b.reloadBox = now;
+        if (now - (b.reloadBox || 0) < 1800) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 600); return null; }
+    }
     // Altura: los que se posicionan bien buscan el terreno alto cercano
     if (pref > 2 && pos > 0.45 && (!b.hgAt || now > b.hgAt)) {
         b.hgAt = now + 2200;
@@ -955,8 +1116,9 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     }
     let ax, ay;
     if (!m) {
-        // No le ve: va a su última posición conocida (con cuidado si es listo)
-        ax = mm.x; ay = mm.y;
+        // No le ve: va a donde cree que está (extrapola su carrera si sabe leer la pelea)
+        const pp = predictPos(p, mm, now);
+        ax = pp.x; ay = pp.y;
     } else if (b.hg && pref > 2) {
         ax = b.hg.x; ay = b.hg.y;
     } else {
