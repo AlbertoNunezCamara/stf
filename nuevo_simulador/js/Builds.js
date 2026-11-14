@@ -610,20 +610,34 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 
+// Distancia mínima (unidades de mapa) entre el centro de un jugador y una pared: 0,88 m = medio
+// grosor de la pared (0,15 m) + lo que sobresale el cuerpo (brazos a 0,73 m; el cilindro de
+// impacto de los disparos mide 0,62 m). Con menos, medio cuerpo asomaba por el otro lado y se le
+// podía disparar a través de la pared.
+export const BODY_R = 0.11;
+
 // Pared (cerrada) que corta el paso al moverse de (x0,y0) a (x1,y1). Ninguna se atraviesa:
 // las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas.
 export function moveBlocked(match, p, x0, y0, x1, y1) {
     if (!match.builds || !match.builds.length) return null;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(x0, y0);
-    // Un poco más allá del paso, para no quedarse con medio cuerpo metido en la pared
-    const len = Math.hypot(x1 - x0, y1 - y0) || 1e-6;
-    const ex = x1 + (x1 - x0) / len * 0.04, ey = y1 + (y1 - y0) / len * 0.04;
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1e-6;
+    // Sondas desde donde está hasta BODY_R más allá del destino: en el sentido del paso y, como
+    // las paredes van en x o en y, también en cada eje por separado (yendo en diagonal contra una
+    // pared, la sonda del paso solo se acercaba a ella una fracción de su largo). Solo hacia donde
+    // se mueve, para que alejarse de una pared que ya está cerca no se bloquee nunca.
+    const probes = [[x1 + dx / len * BODY_R, y1 + dy / len * BODY_R]];
+    if (Math.abs(dx) > 1e-9) probes.push([x1 + Math.sign(dx) * BODY_R, y1]);
+    if (Math.abs(dy) > 1e-9) probes.push([x1, y1 + Math.sign(dy) * BODY_R]);
     const now = Date.now(), notWall = (q) => q.kind !== 'wall';
     // Rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en cuesta,
     // subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo entero
     for (const h of [0.5, 1.0, 1.7]) {
-        const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
-        if (hit) return hit.piece;
+        for (const [ex, ey] of probes) {
+            const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
+            if (hit) return hit.piece;
+        }
     }
     return null;
 }
