@@ -137,6 +137,11 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     const I = ix(match);
     match.builds.push(q);
     register(I, q);
+    // Quien estaba donde va la pared queda a su lado (ver wallPushes)
+    if (q._push) {
+        for (const [o, x, y] of q._push) { o.x = x; o.y = y; if (o._vel) o._vel[0] = o._vel[1] = 0; }
+        delete q._push;
+    }
     if (match.builds.length > MAX_PIECES) {
         const old = match.builds.shift();
         unregister(I, old);
@@ -162,14 +167,12 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
             if (m.kind === 'wall' && m.ax === q.ax && m.ex === q.ex && m.ey === q.ey && bottomOf(m) < b + LEVEL_H - 0.5 && bottomOf(m) + LEVEL_H > b + 0.5) return null;
         }
     }
-    // Una pared no se puede poner encima de nadie (se quedaría dentro)
+    // Una pared encima de alguien lo aparta a un lado (q._push); solo no cabe si no hay sitio en
+    // ninguno de los dos
     if (kind === 'wall' && match.alivePlayers) {
-        const L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
-        for (const o of match.alivePlayers) {
-            if (o.inBus || o.isFlying) continue;
-            const across = q.ax === 'h' ? o.y - L : o.x - L, along = (q.ax === 'h' ? o.x : o.y) - s0;
-            if (Math.abs(across) < 0.06 && along > -0.05 && along < TILE + 0.05) return null;
-        }
+        const push = wallPushes(match, q, p);
+        if (!push) return null;
+        if (push.length) Object.defineProperty(q, '_push', { value: push, configurable: true });
     }
     // En el suelo, no dentro de una casa ni en el mar
     const gz = World.heightAt((gx + 0.5) * TILE, (gy + 0.5) * TILE);
@@ -178,6 +181,45 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     // Enterrada del todo (un suelo puede quedar algo hundido en una cuesta, como en Fortnite)
     if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? 1.6 : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
     return q;
+}
+
+// Jugadores que una pared nueva (q, aún sin colocar) dejaría con el cuerpo dentro (a menos de
+// BODY_R de ella) y adónde apartarlos: [[jugador, x, y], ...]; null si alguno no cabe en ningún
+// lado. Quien construye se queda en su casilla (la pared va en su borde); los demás, en el lado
+// en el que ya tienen el centro; si ese lado está tapado (otra pared, agua...), en el otro.
+function wallPushes(match, q, builder) {
+    const out = [];
+    const L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
+    const b = bottomOf(q);
+    for (const o of match.alivePlayers) {
+        if (!o || o.inBus || o.isFlying) continue;
+        const across = q.ax === 'h' ? o.y - L : o.x - L, along = (q.ax === 'h' ? o.x : o.y) - s0;
+        if (Math.abs(across) >= BODY_R || along <= -BODY_R || along >= TILE + BODY_R) continue;
+        const z = typeof o.z === 'number' ? o.z : World.heightAt(o.x, o.y);
+        if (z + 2.4 <= b || z >= b + (q.h || LEVEL_H)) continue;   // por encima o por debajo
+        // Lado preferido: +1 = hacia +x/+y del plano de la pared
+        let side;
+        if (o === builder) side = (q.ax === 'h' ? (q.gy + 0.5) * TILE : (q.gx + 0.5) * TILE) > L ? 1 : -1;
+        else side = across !== 0 ? Math.sign(across) : (builder && (q.ax === 'h' ? builder.y : builder.x) > L ? 1 : -1);
+        let spot = null;
+        for (const s of [side, -side]) {
+            const v = L + s * (BODY_R + 0.005);
+            const x = q.ax === 'h' ? o.x : v, y = q.ax === 'h' ? v : o.y;
+            if (pushFits(match, o, z, x, y)) { spot = [o, x, y]; break; }
+        }
+        if (!spot) return null;
+        out.push(spot);
+    }
+    return out;
+}
+// ¿Cabe el jugador o (pies a z) en (x, y)? Sin otra pared en el camino ni pegada, y en tierra
+// firme (o encima de una construcción)
+function pushFits(match, o, z, x, y) {
+    if (x < 0.2 || y < 0.2 || x > 99.8 || y > 99.8) return false;
+    const fake = { z };
+    if (moveBlocked(match, fake, o.x, o.y, x, y) || (World.mapMatch && moveBlocked(World.mapMatch, fake, o.x, o.y, x, y))) return false;
+    if (z > World.heightAt(x, y) + 1) return true;
+    return World.isWalkable(x, y) || !!(World.isIndoor && World.isIndoor(x, y));
 }
 
 // Daña una pieza; true si se rompe. Vale también para las de los edificios del mapa (static, en
@@ -631,9 +673,10 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     if (Math.abs(dx) > 1e-9) probes.push([x1 + Math.sign(dx) * BODY_R, y1]);
     if (Math.abs(dy) > 1e-9) probes.push([x1, y1 + Math.sign(dy) * BODY_R]);
     const now = Date.now(), notWall = (q) => q.kind !== 'wall';
-    // Rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en cuesta,
-    // subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo entero
-    for (const h of [0.5, 1.0, 1.7]) {
+    // Pies, rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en
+    // cuesta, subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo
+    // entero. Los pies cuentan: sin ellos, en cuesta (pared medio enterrada) se saltaba por encima.
+    for (const h of [0.15, 0.5, 1.0, 1.7]) {
         for (const [ex, ey] of probes) {
             const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
             if (hit) return hit.piece;
