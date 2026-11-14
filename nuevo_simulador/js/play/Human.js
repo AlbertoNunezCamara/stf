@@ -202,9 +202,28 @@ const HEAD_H = 1.9;   // de los pies a lo alto de la cabeza (techos)
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
     let z = typeof p.z === 'number' ? p.z : g;
-    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z));
+    const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, z) : -Infinity;
+    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z), solidH);
     p.vz = p.vz || 0;
     const wantJump = !p.isOpeningChest && (inp.jump || now - (inp.jumpAt || 0) < JUMP_BUFFER);
+
+    // Ayuda al jugador a colocarse sobre una construcción (suelo/rampa) al saltar si la tiene por la zona media
+    if (wantJump && match && match.builds) {
+        for (const q of match.builds) {
+            if ((q.phased || q.kind === 'floor' || q.kind === 'ramp') && q.gx === Builds.tileOf(p.x) && q.gy === Builds.tileOf(p.y)) {
+                const bTop = Builds.bottomOf(q);
+                if (bTop >= z - 0.2 && bTop <= z + 1.4) {
+                    z = bTop + 0.05;
+                    p.vz = Math.max(p.vz, 2.4);
+                    p.airborne = false;
+                    inp.jump = false;
+                    inp.jumpAt = 0;
+                    break;
+                }
+            }
+        }
+    }
+
     if (!p.airborne) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
@@ -225,7 +244,8 @@ function vertical(p, match, inp, dt, now) {
             if (z + HEAD_H > ceil) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0)); // superficies hasta 0,3 m por encima de los pies
+        const solidLand = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, z - 1.0) : -Infinity;
+        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0), solidLand); // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -237,7 +257,8 @@ function vertical(p, match, inp, dt, now) {
         }
     }
     p.z = z;
-    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y)) {
+    const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
+    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y) && !onSolid) {
         const w = World.nearestWalkable(p.x, p.y, 4);
         if (w) { p.x = w.x; p.y = w.y; }
     }

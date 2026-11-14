@@ -29,7 +29,7 @@ export const CHUNK_SIZE = 128;          // metros por lado de cada chunk
 export const VEGETATION_TYPES = ['pine', 'snowPine', 'round', 'cactus', 'rock'];
 const BURY = 0.2;
 const SHADOW_MARGIN = 12;               // las sombras salen del chunk: se amplía la caja al recortar
-const LOD_DIST = 110;                  // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
+export const LOD_DIST = 75;                   // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
 
 // ---------- JSON <-> ejemplares ----------
 // env: { toWorldX, toWorldZ, toMapX, toMapZ, groundAt }
@@ -134,8 +134,8 @@ function buildModels() {
         pine: { parts: [[trunkGeo, trunkMat, null], [pineGeo, white, greens], [pineTop, white, greens]], lod: pineLod },
         snowPine: { parts: [[trunkGeo, trunkMat, null], [pineGeo, white, () => '#2b5a3a'], [pineTop, white, pick(['#e8eef3', '#f8fafc', '#dfe7ee'])]], lod: pineLod },
         round: { parts: [[trunkGeo, trunkMat, null], [crownGeo, soft, pick(['#4f9e3a', '#5cae45', '#3f8a35', '#7cb342'])]], lod: [[trunkLow, trunkMat, 0], [crownLow, soft, 1]] },
-        cactus: { parts: [[cactusGeo, white, cactusGreen], [armGeo, white, cactusGreen]], cullDist: 300 },
-        rock: { parts: [[rockGeo, white, pick(['#8d8a83', '#7c7a74', '#a19d94'])]], cullDist: 300 },
+        cactus: { parts: [[cactusGeo, white, cactusGreen], [armGeo, white, cactusGreen]], cullDist: 200 },
+        rock: { parts: [[rockGeo, white, pick(['#8d8a83', '#7c7a74', '#a19d94'])]], cullDist: 200 },
     };
 }
 

@@ -38,6 +38,20 @@ export const World = {
         return !this.blocked[k] && this.water[k] !== 2;
     },
 
+    // Altura de la superficie de un objeto sólido o roca en (mx, my) si zRef está cerca o encima
+    solidSurfaceAt(mx, my, zRef) {
+        if (!this.ready || mx < 0 || my < 0 || mx > 100 || my > 100) return -Infinity;
+        const k = idxOf(mx, my);
+        const hi = this.solidHi[k];
+        if (hi > -1e8 && (!this.indoor || !this.indoor[k])) {
+            const g = this._groundAt(mx, my);
+            if (hi > g + 0.3) {
+                if (typeof zRef !== 'number' || zRef >= hi - 1.3) return hi;
+            }
+        }
+        return -Infinity;
+    },
+
     beginTick() { this.budget = PATH_BUDGET; },
 
     // ¿Puede A ver a B? (ojos a eyeA/eyeB metros sobre el suelo). Terreno, edificios y rocas
@@ -764,7 +778,7 @@ export function initWorld() {
         for (const it of veg.cactus) tree(it, 0.15, it[2], it[2] + 3.4 * it[4], 70, false);
         for (const it of veg.rock) {
             const [x, y, g, s, sy] = it;
-            const rad = 1.6 * s, top = g - 0.2 + 1.1 * sy;
+            const rad = 1.05 * s, top = g - 0.2 + 1.1 * sy;
             const ob = newObject({ kind: 'rock', mat: 'stone', items: [it], x, y, g, top, hp: Math.round(Math.min(600, Math.max(150, 220 * s))) });
             ob.maxHp = ob.hp;
             const r = rad / S;

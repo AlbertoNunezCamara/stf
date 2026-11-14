@@ -337,6 +337,10 @@ export class BuildsView {
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
             if ((b.hitAt && now - b.hitAt < 120) || (b.editAt && now - b.editAt < 90)) c.setRGB(1.4, 1.3, 1.2);
+            if (b.phased) {
+                // Amarillo translúcido / dorado cuando un jugador la está atravesando (phasing de Fortnite)
+                c.setRGB(2.2, 1.85, 0.2);
+            }
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {

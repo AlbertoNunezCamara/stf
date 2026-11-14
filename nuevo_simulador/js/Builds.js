@@ -128,6 +128,17 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.hp = def.hp * START_HP;
     q.t0 = now;
     q.done = false;
+    q.phased = false;
+    // Si algún jugador está atravesando la pieza al construirla, entra en phasing (amarillo / no sólida)
+    if (match.alivePlayers) {
+        for (const pl of match.alivePlayers) {
+            if (pl.inBus || pl.isFlying || !pl.alive || pl.pendingDeath) continue;
+            if (playerIntersectsPiece(q, pl)) {
+                q.phased = true;
+                break;
+            }
+        }
+    }
     p.materials[mat] -= BUILD_COST;
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
@@ -287,15 +298,82 @@ function settle(match) {
     return fallen;
 }
 
-// Las piezas se "terminan de construir" poco a poco (su vida sube hasta el máximo)
+// Comprueba si un jugador intersecta el volumen físico de una construcción
+export function playerIntersectsPiece(q, p) {
+    if (!p || !p.alive || p.isKnocked || p.inBus || p.isFlying || p.pendingDeath) return false;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const pFeet = pz, pHead = pz + 1.85;
+    const rad = 0.045; // radio del jugador en unidades de mapa (~0.36m)
+    const b = bottomOf(q);
+
+    if (q.kind === 'wall') {
+        const bTop = b + (q.h || LEVEL_H);
+        if (pHead <= b + 0.05 || pFeet >= bTop - 0.05) return false;
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const s0 = (horiz ? q.ex : q.ey) * TILE;
+        const dist = Math.abs((horiz ? p.y : p.x) - L);
+        const along = (horiz ? p.x : p.y) - s0;
+        if (dist >= rad + 0.02 || along < -rad || along > TILE + rad) return false;
+        if (q.edit) {
+            const u = Math.max(0, Math.min(1, along / TILE));
+            const v = Math.max(0, Math.min(1, (pz + 0.9 - b) / LEVEL_H));
+            if (!solidAt(q, u, v)) return false; // pasa por el hueco abierto
+        }
+        return true;
+    }
+
+    const gx0 = q.gx * TILE, gx1 = (q.gx + 1) * TILE;
+    const gy0 = q.gy * TILE, gy1 = (q.gy + 1) * TILE;
+    if (p.x < gx0 - rad || p.x > gx1 + rad || p.y < gy0 - rad || p.y > gy1 + rad) return false;
+
+    const u = Math.max(0, Math.min(1, (p.x - gx0) / TILE));
+    const v = Math.max(0, Math.min(1, (p.y - gy0) / TILE));
+
+    if (q.kind === 'floor') {
+        if (q.edit && !solidAt(q, u, v)) return false;
+        const floorZ = b + 0.15;
+        return (pFeet < floorZ + 0.25 && pHead > floorZ - 0.25);
+    }
+
+    if (q.kind === 'ramp' || q.kind === 'cone') {
+        const sh = surfaceHeight(q, u, v);
+        if (sh === null) return false;
+        const surfZ = b + sh;
+        return (pFeet < surfZ + 0.3 && pHead > surfZ - 0.25);
+    }
+
+    return false;
+}
+
+// Las piezas se "terminan de construir" poco a poco y gestionan el phasing
 export function update(match, dtSec, now) {
     const list = match.builds;
     if (!list || !list.length) return;
+    const alive = match.alivePlayers;
     for (const q of list) {
-        if (q.done) continue;
-        const def = BUILD_MATS[q.mat];
-        q.hp = Math.min(q.max, q.hp + q.max * (1 - START_HP) * dtSec * 1000 / def.time);
-        if (now - q.t0 >= def.time) q.done = true;
+        // Vida y finalización
+        if (!q.done) {
+            const def = BUILD_MATS[q.mat];
+            if (def) {
+                q.hp = Math.min(q.max, q.hp + q.max * (1 - START_HP) * dtSec * 1000 / def.time);
+                if (now - q.t0 >= def.time) q.done = true;
+            }
+        }
+        // Phasing: si está atravesada, comprobar si los jugadores ya han salido de su volumen
+        if (q.phased) {
+            let stillPhased = false;
+            if (alive) {
+                for (const pl of alive) {
+                    if (pl.inBus || pl.isFlying || !pl.alive || pl.pendingDeath) continue;
+                    if (playerIntersectsPiece(q, pl)) {
+                        stillPhased = true;
+                        break;
+                    }
+                }
+            }
+            q.phased = stillPhased;
+        }
     }
 }
 
@@ -308,7 +386,7 @@ export function surfaceAt(match, x, y, zRef) {
     const u = x / TILE - gx, v = y / TILE - gy;
     let best = -Infinity;
     for (const q of piecesIn(I, gx, gy)) {
-        if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
+        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
         const b = bottomOf(q);
         let z;
         if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; z = b + 0.2; }
@@ -627,7 +705,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
         for (const q of arr) {
             if (seen.has(q)) continue;
             seen.add(q);
-            if (isOpen(q, now)) continue;
+            if (q.phased || isOpen(q, now)) continue;
             if (skip && skip(q)) continue;
             const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
             if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { bestT = th; best = q; }
@@ -694,7 +772,7 @@ export function ceilingAt(match, x, y, z) {
     const u = x / TILE - gx, v = y / TILE - gy;
     let best = Infinity;
     for (const q of piecesIn(I, gx, gy)) {
-        if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
+        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
         const b = bottomOf(q);
         let zs;
         if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; zs = b; }
@@ -871,6 +949,20 @@ export function think(match, p, now) {
                 if (m2 && place(match, p, roofKind, gx, gy, lvl + 1, 0, m2, B, now)) {
                     act(p, roofKind === 'cone' ? 'Cono de techo' : 'Techo', now);
                     cooldown(150);
+                    return;
+                }
+            }
+            // Rampa o cono interior defensivo (capa extra en la caja si un rival presiona cerca)
+            if (danger && dD < 4 && skill > 0.48 && sumMats(p) >= 30) {
+                const L = feetLvl(pz, B);
+                if (!has(match, 'ramp', gx, gy, L, 0, B) && !has(match, 'cone', gx, gy, L, 0, B)) {
+                    const m3 = pickMat(p, 'box', match.phaseIndex);
+                    const rDir = dirToward(p, danger);
+                    if (m3 && place(match, p, 'ramp', gx, gy, L, rDir, m3, B, now)) {
+                        act(p, 'Rampa defensiva', now);
+                        cooldown(130);
+                        return;
+                    }
                 }
             }
             return;
@@ -880,15 +972,17 @@ export function think(match, p, now) {
 
     // 2) PARED DE REACCIÓN: le acaban de disparar y no hay nada entre ellos
     const att = p.lastThreat;
-    if (att && att.alive && now - (p.lastThreatTime || 0) < 400 && p._reactedTo !== p.lastThreatTime) {
+    if (att && att.alive && now - (p.lastThreatTime || 0) < 450 && p._reactedTo !== p.lastThreatTime) {
         p._reactedTo = p.lastThreatTime;
-        if (Math.random() < 0.12 + skill * 0.45) {
+        const reflex = stat(p, 'reflexes');
+        const reactProb = 0.25 + skill * 0.55 + reflex * 0.18;
+        if (Math.random() < reactProb) {
             const dir = dirToward(p, att);
             const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
-                act(p, 'Pared', now);
-                cooldown(180);
+                act(p, 'Pared de reacción', now);
+                cooldown(130);
                 return;
             }
         }
@@ -898,12 +992,36 @@ export function think(match, p, now) {
         const tz = zOf(threat);
         const d = Math.hypot(threat.x - p.x, threat.y - p.y);
 
-        // 3) CONO: el enemigo está encima → techo sobre su casilla
+        // 3) CONO DEFENSIVO: el enemigo está encima → techo sobre su casilla
         if (tz > pz + 3 && d < 2.5) {
             const lvl = bodyLvl(pz, B) + 1;
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'cone', gx, gy, lvl, 0, B) && !has(match, 'floor', gx, gy, lvl, 0, B)) {
                 if (place(match, p, 'cone', gx, gy, lvl, 0, mat, B, now)) { act(p, 'Cono', now); cooldown(180); return; }
+            }
+        }
+
+        // 3b) CONE CAP / PIECE CONTROL: el rival intenta subir por debajo -> cono sobre su cabeza para cortar su subida
+        if (tz < pz + 0.5 && tz > pz - 3.5 && d < 3.2 && skill > 0.48) {
+            const tgx = tileOf(threat.x), tgy = tileOf(threat.y);
+            const tLvl = bodyLvl(tz, B) + 1;
+            const mat = pickMat(p, 'fight', match.phaseIndex);
+            if (mat && !has(match, 'cone', tgx, tgy, tLvl, 0, B) && !has(match, 'floor', tgx, tgy, tLvl, 0, B)) {
+                if (place(match, p, 'cone', tgx, tgy, tLvl, 0, mat, B, now)) {
+                    act(p, 'Cono sobre rival', now);
+                    cooldown(170);
+                    return;
+                }
+            }
+        }
+
+        // 3c) MANTENER HIGH GROUND: si ya está claramente por encima (+2 m), no tirarse ni rampear hacia abajo
+        if (pz > tz + 2.2 && d < 6.5) {
+            if (p._push) { p._push = null; p._buildGoal = null; }
+            const L = feetLvl(pz, B);
+            const mat = pickMat(p, 'fight', match.phaseIndex);
+            if (mat && !has(match, 'floor', gx, gy, L, 0, B)) {
+                place(match, p, 'floor', gx, gy, L, 0, mat, B, now);
             }
         }
 
@@ -1043,20 +1161,63 @@ export function think(match, p, now) {
         }
     }
 
-    // 7) TARP al rotar al final: una pared hacia el enemigo más cercano en cada casilla nueva
+    // 7) TARP al rotar al final: pared hacia el rival más cercano y/o techo si están arriba
     if (match.phaseIndex >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
-        const e = knownNear(match, p, 10);
+        const e = knownNear(match, p, 11);
         const key = tKey(gx, gy);
         if (e && p._tarpTile !== key) {
             p._tarpTile = key;
-            if (Math.random() > 0.35 + skill * 0.4) return;
+            const rotS = stat(p, 'rotation');
+            if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
             const lvl = bodyLvl(pz, B);
             const dir = dirToward(p, e);
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
-                act(p, 'Tarp', now);
-                cooldown(200);
+                act(p, 'Tarp defensivo', now);
+                cooldown(140);
+                return;
+            }
+            // Si el rival está en high ground, colocar suelo/techo encima
+            if (zOf(e) > pz + 2.5 && !has(match, 'floor', gx, gy, lvl + 1, 0, B)) {
+                const m2 = pickMat(p, 'box', match.phaseIndex);
+                if (m2 && place(match, p, 'floor', gx, gy, lvl + 1, 0, m2, B, now)) {
+                    act(p, 'Tarp techo', now);
+                    cooldown(140);
+                    return;
+                }
             }
         }
     }
+}
+
+// Retake / Wall replacement (Piece Control): cuando una pieza se destruye en combate,
+// el atacante intenta robarla y el defensor intenta reponerla (turbo-build / wall take).
+export function contestWall(match, attacker, defender, piece, now) {
+    if (!piece || !match) return null;
+    const kind = piece.kind, gx = piece.gx, gy = piece.gy, lvl = piece.lvl, dir = piece.dir, base = piece.base;
+    const attOk = attacker && attacker.alive && !attacker.isKnocked && attacker.materials && sumMats(attacker) >= 10;
+    const defOk = defender && defender.alive && !defender.isKnocked && defender.materials && sumMats(defender) >= 10;
+    if (!attOk && !defOk) return null;
+
+    const attSkill = attOk ? (stat(attacker, 'build') * 0.65 + stat(attacker, 'reflexes') * 0.35) : -1;
+    const defSkill = defOk ? (stat(defender, 'build') * 0.65 + stat(defender, 'reflexes') * 0.35) : -1;
+
+    // Coinflip ponderado por reflejos y habilidad de construcción
+    const attScore = attSkill + (Math.random() - 0.5) * 0.32;
+    const defScore = defSkill + (Math.random() - 0.5) * 0.32;
+
+    const winner = (attOk && defOk) ? (attScore >= defScore ? attacker : defender) : (attOk ? attacker : defender);
+    if (!winner) return null;
+
+    const mat = pickMat(winner, 'fight', match.phaseIndex) || pickMat(winner, 'box', match.phaseIndex);
+    if (!mat) return null;
+
+    const placed = place(match, winner, kind, gx, gy, lvl, dir, mat, base, now);
+    if (placed) {
+        act(winner, winner === attacker ? 'Piece control (roba pared)' : 'Repone pared', now);
+        if (winner === attacker && attacker.brain) {
+            attacker.brain.claimedPiece = placed;
+        }
+    }
+    return placed;
 }

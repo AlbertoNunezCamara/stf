@@ -516,14 +516,45 @@ export class Match {
                     // Altura real: suelo o lo alto de una construcción (rampas, suelos...)
                     const g = World.heightAt(p.x, p.y);
                     const prevZ = typeof p.z === 'number' ? p.z : g;
-                    const z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ));
+                    const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, prevZ) : -Infinity;
+                    let z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ), solidH);
+
+                    // Si el bot tiene un suelo/rampa por la mitad del cuerpo o en phasing, salta para colocarse encima
+                    if (this.builds && this.builds.length) {
+                        const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
+                        for (const q of this.builds) {
+                            if (q.gx === gx && q.gy === gy && (q.kind === 'floor' || q.kind === 'ramp')) {
+                                const b = Builds.bottomOf(q);
+                                const sh = q.kind === 'floor' ? 0.2 : (Builds.surfaceHeight(q, (p.x / Builds.TILE - gx), (p.y / Builds.TILE - gy)) || 0.4);
+                                const surfZ = b + sh;
+                                if (prevZ < surfZ + 0.15 && prevZ + 1.6 > surfZ) {
+                                    z = Math.max(z, surfZ + 0.05);
+                                    p._jumpUntil = now + 320;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Salto táctico en combate (jump-shot de bots): arco vertical realista
+                    if (p._jumpUntil && now < p._jumpUntil) {
+                        const dur = 420;
+                        const elapsed = Math.max(0, dur - (p._jumpUntil - now));
+                        const f = Math.max(0, Math.min(1, elapsed / dur));
+                        const jumpH = Math.sin(f * Math.PI) * 1.35;
+                        z += jumpH;
+                        p.airborne = true;
+                    } else if (p.airborne && !p.isShockwaving && !p.isFlying) {
+                        p.airborne = false;
+                    }
                     // Caída (le rompieron la rampa o se tiró): daño a partir de ~3 pisos
-                    if (prevZ - z > 9) {
+                    if (!p.airborne && prevZ - z > 9) {
                         p.takeDamage(Math.round((prevZ - z - 9) * 6));
                         this.log(`${p.nombre} cae desde ${Math.round(prevZ - z)} m`, "info");
                     }
                     p.z = z;
-                    if (z < g + 1.5 && !World.isWalkable(p.x, p.y)) {
+                    const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
+                    if (z < g + 1.5 && !World.isWalkable(p.x, p.y) && !onSolid) {
                         const w = World.nearestWalkable(p.x, p.y, 4);
                         if (w) { p.x = w.x; p.y = w.y; }
                     }
@@ -908,6 +939,10 @@ export class Match {
         if (dist > weaponConfig.range) return;
         const dmg = weaponConfig.stats[weaponEntry.rarity].dmg;
         const destroyed = Builds.damage(this, piece, dmg);
+        if (destroyed) {
+            const defender = this._byId ? this._byId.get(piece.owner) : null;
+            Builds.contestWall(this, attacker, defender, piece, now);
+        }
         this.bullets.push({
             x: attacker.x, y: attacker.y, targetX: c.x, targetY: c.y, za: attacker.z ?? undefined, zb: c.z - 1.3,
             progress: 0, speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
@@ -968,18 +1003,38 @@ export class Match {
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
         const preferShotgun = dist < WEAPONS.SHOTGUN.range * 1.1;
         const first = preferShotgun ? inv.shotgun : inv.rifle, second = preferShotgun ? inv.rifle : inv.shotgun;
-        const w = usable(first) ? first : usable(second) ? second : null;
+        let w = usable(first) ? first : usable(second) ? second : null;
+
+        // Combo inteligente de armas (Shotgun -> Rifle):
+        // Si disparó recientemente con escopeta y esta aún está en su cadencia (~1s), un pro
+        // cambia al fusil para meter 2-3 balas de ráfaga o rematar antes de volver a la escopeta
+        if (preferShotgun && a.lastWeaponUsed === 'SHOTGUN' && inv.rifle && usable(inv.rifle)) {
+            const sgCooldown = 1000 / WEAPONS.SHOTGUN.fireRate;
+            if (now - (a.lastShotTime || 0) < sgCooldown && reflex > 0.45) {
+                w = inv.rifle;
+            }
+        }
+
         if (!w) return; // recargando todo
         const cfg = WEAPONS[w.type];
         if (a.weaponSwitchCooldown > now) return;
         if (a.lastWeaponUsed && a.lastWeaponUsed !== w.type) {
-            // Cambiar de arma: un pro lo hace casi al instante
+            // Cambiar de arma: un pro lo hace casi al instante (200ms - 600ms)
             a.weaponSwitchCooldown = now + 600 - reflex * 400;
             a.lastWeaponUsed = w.type;
             return;
         }
         if (now - (a.lastShotTime || 0) < 1000 / cfg.fireRate) return;
         if (dist > cfg.range) return;
+
+        // Disparo a ráfagas controladas (First-Shot Accuracy):
+        // Con fusil a distancia, los jugadores con buena puntería/compostura pausan levemente
+        // tras 3-4 balas para recuperar precisión en lugar de vaciar el cargador con máxima dispersión
+        if (w.type === 'RIFLE' && dist > 4.5 && (a._spray || 0) >= 3 && micro > 0.52 && comp > 0.42) {
+            if (now - (a.lastShotTime || 0) < 320) return; // pausa táctica de ráfaga
+            a._spray = 0;
+        }
+
         const stats = cfg.stats[w.rarity];
         const r = dist / cfg.range;
         const bMicro = Builds.stat(b, 'movement'); // esquivar balas (strafe, saltos, ir de lado)
@@ -1003,14 +1058,16 @@ export class Match {
         else if (dh < -1.5) hit *= Math.max(0.75, 1 + dh * 0.025);   // desde abajo solo asoma la cabeza
         if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
         if (b.isHealing) hit *= 1.1;
-        if (b.isHuman && b.airborne) hit *= 0.85;                   // saltando cuesta más darle
+        if (b.airborne) hit *= 0.85;                                // saltando cuesta más darle (bots y humanos)
+        if (b.isCrouching && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
         hit = Math.max(0.03, Math.min(0.95, hit));
 
         let finalDamage = 0;
         if (Math.random() < hit) {
-            const hsChance = w.type === 'SHOTGUN'
+            let hsChance = w.type === 'SHOTGUN'
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
+            if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
             if (Math.random() < hsChance) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
             finalDamage = Math.round(dmg);

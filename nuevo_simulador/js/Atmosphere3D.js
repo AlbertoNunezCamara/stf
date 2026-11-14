@@ -52,18 +52,19 @@ export class Atmosphere {
         this.renderer = renderer;
         this.scene = scene;
         this.camera = camera;
-        this.quality = 'high';
+        this.quality = 'low'; // Rendimiento competitivo por defecto
         this.time = 0;
 
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 0.95;
         renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type = THREE.BasicShadowMap; // Modo rápido por defecto
 
         this.sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEVATION), THREE.MathUtils.degToRad(SUN_AZIMUTH));
         this.initSky();
         this.initLights();
-        scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00042);
+        // Niebla algo más densa: recorta objetos muy lejanos y ahorra drawcalls
+        scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00058);
         this.initClouds();
     }
 
@@ -97,7 +98,7 @@ export class Atmosphere {
     initLights() {
         const sun = this.sun = new THREE.DirectionalLight('#fff3d6', 3.0);
         sun.castShadow = true;
-        sun.shadow.mapSize.set(4096, 4096);
+        sun.shadow.mapSize.set(512, 512); // 512 por defecto para rendimiento máximo
         sun.shadow.bias = -0.0003;
         sun.shadow.normalBias = 0.4;
         sun.shadow.camera.near = 1;
@@ -271,16 +272,16 @@ export class Atmosphere {
     // bordes los suaviza el MSAA. El AO es lo más caro con diferencia (vuelve a dibujar toda la escena
     // para sacar las normales), por eso solo va en Ultra.
     //  - Ultra: MSAA 4×, AO (a media resolución) + bloom, sombras 2048
-    //  - Alta: MSAA 4×, bloom, sombras 2048
-    //  - Media: MSAA 2×, bloom, sombras 2048
-    //  - Baja: antialias del canvas, sin posprocesado, sombras 1024
+    //  - Alta:  MSAA 4×, bloom, sombras 2048
+    //  - Media: MSAA 2×, bloom, sombras 1024
+    //  - Baja:  antialias del canvas, sin posprocesado, sombras 512 (MÁXIMO RENDIMIENTO)
     applyQuality() {
         if (!this.composer) return;
         this.aoPass.enabled = this.quality === 'ultra';
         this.bloomPass.enabled = this.quality !== 'low';
-        const samples = this.quality === 'medium' ? 2 : 4;
+        const samples = this.quality === 'ultra' ? 4 : this.quality === 'high' ? 4 : this.quality === 'medium' ? 2 : 0;
         for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
-            if (t.samples !== samples) { t.samples = samples; t.dispose(); }
+            if (t.samples !== Math.max(1, samples)) { t.samples = Math.max(1, samples); t.dispose(); }
         }
         const dpr = 1;
         if (this.renderer.getPixelRatio() !== dpr) {
@@ -288,7 +289,14 @@ export class Atmosphere {
             const s = this.renderer.getSize(new THREE.Vector2());
             this.resize(s.x, s.y);
         }
-        this.sun.shadow.mapSize.setScalar(this.quality === 'low' ? 1024 : 2048);
+        const mapSize = this.quality === 'ultra' ? 2048 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
+        this.sun.shadow.mapSize.setScalar(mapSize);
+        // Tipo de sombras: Básicas (rápidas) en Baja/Media; suavizadas en Alta/Ultra
+        const needsSoft = this.quality === 'high' || this.quality === 'ultra';
+        const newType = needsSoft ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+        if (this.renderer.shadowMap.type !== newType) {
+            this.renderer.shadowMap.type = newType;
+        }
         if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
 

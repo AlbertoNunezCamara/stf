@@ -48,7 +48,8 @@ function restore(q, s) {
 }
 
 // ---------- ediciones candidatas (en orden de preferencia) ----------
-const WINDOW = [8, 16, 32], DOOR = [9, 18, 36];
+const WINDOW = [32, 16, 8], DOOR = [9, 18, 36]; // 32 = derecha (right-hand peek), 16 = centro, 8 = izquierda
+const PEANUT_BUTTER = [416, 200];               // triángulos superiores (esquina derecha e izquierda)
 function wallCands(p, cell, purpose) {
     const r = Math.floor(cell / 3), c = cell % 3;
     const agr = Builds.stat(p, 'aggression'), s = editSkill(p);
@@ -58,12 +59,18 @@ function wallCands(p, cell, purpose) {
         if (c !== 1) out.push(c === 0 ? 457 : 484); else out.push(466); // media pared con puerta
         return out;
     }
-    if (r === 2) out.push(448, 504);                                  // por arriba: media pared
-    else if (r === 1) {
+    // Asomarse a disparar (peek):
+    // Los jugadores hábiles priorizan peanut butter (triángulo superior) o ventana derecha (right-hand peek)
+    if (s > 0.55) {
+        if (r === 2) out.push(...PEANUT_BUTTER, 448, 504);
+        else out.push(32, ...PEANUT_BUTTER, 16, 8, 448, 504);
+    } else if (r === 2) {
+        out.push(448, 504);                                  // por arriba: media pared
+    } else if (r === 1) {
         // Los buenos: ventana (asoman poco); los agresivos sin tanta técnica: pared baja
         if (s > 0.45 || agr < 0.6) out.push(WINDOW[c], DOOR[c], 504); else out.push(504, WINDOW[c], DOOR[c]);
     } else out.push(DOOR[c], c === 1 ? 466 : c === 0 ? 457 : 484);    // por abajo: puerta
-    out.push(...WINDOW, ...DOOR, 448, 504);
+    out.push(...WINDOW, ...PEANUT_BUTTER, ...DOOR, 448, 504);
     return [...new Set(out)];
 }
 function floorCands(cell) {
@@ -128,9 +135,9 @@ function schedule(match, p, q, mode, c, now, retry = false) {
 function apply(match, p, e, now) {
     if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
-    // Cerrar: los pros al momento; los malos tardan, y a veces se lo dejan abierto
+    // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
     const s = editSkill(p);
-    e.closeDelay = rnd() < (1 - s) * 0.3 ? Infinity : 120 + Math.pow(1 - s, 1.5) * 3200 + rnd() * 250;
+    e.closeDelay = rnd() < (1 - s) * 0.15 ? Infinity : 90 + Math.pow(1 - s, 1.4) * 1200 + rnd() * 150;
     p.buildAction = 'Edita'; p.buildActionAt = now;
     return true;
 }
@@ -152,9 +159,16 @@ export function peek(match, p, q, e, now) {
     if (now < (p._edWait || 0)) return true;
     const s = editSkill(p), agr = Builds.stat(p, 'aggression');
     // Riesgo: poca vida y el rival encañonándole → no se asoma (los agresivos sí)
+    // Inteligencia anti pre-fire: si el rival espera con escopeta apuntando fijo, un bot inteligente espera o reposiciona
     const hpT = p.hp + (p.shield || 0);
     const aimed = e.shootTarget === p && now - (e.lastShotTime || 0) < 1200;
-    if (aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) { p._edWait = now + 500 + rnd() * 400; return true; }
+    const dist = Math.hypot(e.x - p.x, e.y - p.y);
+    const prefireDanger = aimed && dist < 3.5 && e.inventory && e.inventory.shotgun;
+    const gs = (Builds.stat(p, 'fightPick') + Builds.stat(p, 'perception') + Builds.stat(p, 'composure')) / 3;
+    if ((aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) || (prefireDanger && gs > 0.45 && rnd() < gs * 0.85)) {
+        p._edWait = now + 350 + rnd() * 400;
+        return true;
+    }
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
@@ -228,6 +242,11 @@ export function tick(match, p, now) {
         if (q.editAt !== e.editAt) { drop(p, e); continue; } // la ha vuelto a editar otro
         // ¿Lo sigue usando?
         if (e.mode === 'peek') {
+            // Shoot & Reset (mecánica pro): en cuanto dispara el tiro, resetea la pared para taparse de inmediato
+            const justShot = p.lastShotTime && (now - p.lastShotTime < 140);
+            if (justShot && s > 0.45 && !e.closeAt) {
+                e.closeAt = now + 50 + Math.round((1 - s) * 180);
+            }
             if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120;

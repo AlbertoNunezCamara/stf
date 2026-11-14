@@ -367,9 +367,12 @@ function fightValue(match, p, b, m, c, now) {
     if (mind.type === 'closed') { if (!easy) { agrW = 0.25; bonus = -0.18; } crowdK = 1.4; }
     else if (mind.highKill) { bonus = 0.2 + Math.min(0.15, mind.edge * 0.1); crowdK = 0.5; distK = 0.5; }
     else bonus = 0.04;
+    const surv = st(p, 'survival');
     let v = -0.45 + agr * agrW + bonus + adv * (0.35 + pick * 0.9) + third - crowd * (0.06 + pick * 0.14) * crowdK - (d / 20) * 0.35 * distK;
     v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
-    v -= c.rotUrgency * (0.55 - agr * 0.3);
+    // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
+    v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
+    if (c.inStorm) v -= 0.55 * (0.6 + surv * 0.7);
     if (match.phaseIndex >= 4 && c.ptsBias < 0) v -= 0.15 * (1 - agr);          // jugar a colocación
     if (match.isStackedLobby) v -= 0.06 * pick;
     if (m.by === 'intuición') v -= 0.35;
@@ -412,7 +415,29 @@ export function think(match, p, now) {
     const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 : 0;
     const safeAtRot = rot ? stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
     const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * 1.1;
-    const rotUrgency = !rot ? 0 : (tCatch === Infinity && hyp(p.x, p.y, rot.x, rot.y) < 1.5) ? 0 : clamp(1 - (slack - rot.margin) / 15000);
+
+    // Percepción natural del cambio de zona: los humanos no se giran al mismo milisegundo exacto
+    if (b._lastSeenPhase !== phase) {
+        b._lastSeenPhase = phase;
+        // Retardo humano orgánico: 1.5 a 6.5s según percepción y game sense, desincronizado con su semilla única
+        const pPer = st(p, 'perception'), pGs = st(p, 'gameSense');
+        const reactDelay = 1500 + (1 - pPer * 0.6 - pGs * 0.4) * 4000 + (b.seedC * 2000);
+        b._phaseNoticeTime = (match.lastPhaseChange || now) + reactDelay;
+    }
+    const noticedZone = now >= (b._phaseNoticeTime || 0);
+
+    // Urgencia de rotación orgánica: si hay mucho tiempo de sobra (>25s) y no está en tormenta, rotUrgency no se dispara de golpe
+    const rawSlack = slack - (rot ? rot.margin : 0);
+    let rotUrgency = 0;
+    if (rot) {
+        if (inStorm) {
+            rotUrgency = 1.0;
+        } else if (!noticedZone && rawSlack > 12000) {
+            rotUrgency = 0;
+        } else if (rawSlack < 18000) {
+            rotUrgency = clamp(1 - rawSlack / 18000);
+        }
+    }
     const c = { hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
     if (!b.mind) b.mind = mindset(match, p);
     c.mind = b.mind;
@@ -454,9 +479,13 @@ export function think(match, p, now) {
     if (rot) {
         const dRot = hyp(p.x, p.y, rot.x, rot.y);
         const there = dRot < 1.2;
-        let sc = there ? 0.05 : 0.2 + rotUrgency * 1.05 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
+        let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
         if (b.mind.type === 'closed' && !there) sc += 0.1; // en una final se rota antes y por dentro
+        // Si hay tiempo de sobra (>20s) y el bot no ha notado la zona o está ocupado farmeando/looteando, no cortar abruptamente
+        if (!there && !inStorm && rawSlack > 20000 && (b.goal && (b.goal.type === 'FARM' || b.goal.type === 'LOOT'))) {
+            sc *= 0.55;
+        }
         const why = rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
@@ -554,6 +583,22 @@ export function think(match, p, now) {
         }
     }
 
+    // Condición de Victoria: Búsqueda activa de High Ground en late game (fase 4+, zonas móviles o <= 8 vivos)
+    const isLateGame = phase >= 4 || (match.alivePlayers && match.alivePlayers.length <= 8);
+    if (isLateGame && !inStorm && mats >= 70 && rotUrgency < 0.6 && hasGun(p)) {
+        const zoneOk = (x, y) => inNextZone(match, x, y, 0.9);
+        const myZ = typeof p.z === 'number' ? p.z : (World.ready ? World.heightAt(p.x, p.y) : 0);
+        if (World.ready) {
+            const hg = World.findHighGround(p.x, p.y, 6 + pos * 4, 2.5, zoneOk);
+            const highVal = 0.58 + pos * 0.35 + (b.mind.type === 'closed' ? 0.2 : 0) + (p.style === 'rotator' || p.style === 'fragger' ? 0.15 : 0);
+            if (hg && hg.z > myZ + 1.8) {
+                add('ROTATE', highVal, { x: hg.x, y: hg.y, why: 'Busca ganar la altura (High Ground) para asegurar la victoria en late game' });
+            } else if (myZ > (World.heightAt(p.x, p.y) + 2.5)) {
+                add('HOLD', highVal + 0.12, { x: p.x, y: p.y, why: 'Mantiene la altura dominante (High Ground) en late game' });
+            }
+        }
+    }
+
     // Dúos: no separarse mucho
     if (mate && mate.alive && !mate.isKnocked && !inStorm) {
         const dm = hyp(p.x, p.y, mate.x, mate.y);
@@ -600,12 +645,12 @@ function maybeShockwave(match, p, b, now) {
     } else if (g.type === 'ROTATE' && c.rot) {
         const dRot = hyp(p.x, p.y, c.rot.x, c.rot.y);
         // Con prisa y lejos; si solo le queda una, se la guarda salvo que vaya muy justo
-        // (error humano: los que rotan mal a veces la gastan sin necesidad)
-        // Solo si andando no llega (le pillaría la tormenta); con una sola, solo si va muy justo
+        // En zonas tardías que se mueven (moving zones, fase 5+), la onda de choque es la rotación pro
         const wasteful = rnd() < (1 - rotS) * 0.01;
+        const movingZone = match.phaseIndex >= 5 && dRot > 4.5 && rotS > 0.48;
         const late = c.slack < (count >= 2 ? 2500 : -1500) || (res < 0.4 && c.slack < 5000);
-        if (dRot > 7 && (late || wasteful)) {
-            to = c.rot; why = 'llegar a tiempo a la zona';
+        if ((dRot > 7 && (late || wasteful)) || movingZone) {
+            to = c.rot; why = movingZone ? 'rotar con onda en zona que se mueve' : 'llegar a tiempo a la zona';
             check = (l) => !enemyNear(l.x, l.y, 4) && (inSafe(l.x, l.y) || match.phaseState === 'WAITING');
         }
     } else if (g.type === 'DISENGAGE') {
@@ -948,6 +993,11 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     let pref = hasAR ? 4.5 - agr * 1.5 : 1.2;
     if (hasSG && (agr > 0.6 || weak) && hpT >= 70) pref = 1.0;
     if (!hasSG) pref = Math.max(pref, 3.5);
+    // Control de distancias táctico (matchup de armas y salud):
+    const eHasSG = e.inventory && e.inventory.shotgun;
+    if (!hasSG && eHasSG) pref = Math.max(pref, 4.2 + (1 - agr) * 0.8); // kitear/retroceder si no tiene escopeta y el rival sí
+    if (hpT < 70 && pos > 0.4) pref = Math.max(pref, 3.2);             // con poca vida no buscar 50/50 a quemarropa
+    if (weak && (hasSG || agr > 0.5) && hpT >= 80) pref = 0.85;        // rival muy tocado: presionar la ventaja
     // Altura: los que se posicionan bien buscan el terreno alto cercano
     if (pref > 2 && pos > 0.45 && (!b.hgAt || now > b.hgAt)) {
         b.hgAt = now + 2200;
@@ -964,12 +1014,15 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
         const k = clamp(pref - d, -1.5, 1.5);
         ax = p.x + ux * k; ay = p.y + uy * k;
     }
-    // Strafe: los que se mueven bien cambian de lado rápido y con más amplitud
+    // Strafe: los que se mueven bien cambian de lado rápido y con más amplitud;
+    // los que se posicionan bien buscan el ángulo de hombro derecho (right-hand peek)
     const ux = (p.x - e.x) / d, uy = (p.y - e.y) / d;
     const period = 950 - mv * 500;
     const side = Math.floor((now + p.id * 137) / period) % 2 ? 1 : -1;
     const amp = 0.15 + mv * 0.45;
-    let gx = ax - uy * amp * side, gy = ay + ux * amp * side;
+    const rightBias = pos > 0.48 ? 0.35 * pos : 0; // sesgo al ángulo derecho
+    const effectiveSide = side + rightBias;
+    let gx = ax - uy * amp * effectiveSide, gy = ay + ux * amp * effectiveSide;
     if (!inZone(gx, gy) && match.phaseIndex >= 1) { gx = ax; gy = ay; if (!inZone(gx, gy)) return null; }
     // Perdido de vista demasiado tiempo: deja la pelea
     if (!m && now - (mm.seenT || 0) > 3500) g.done = true;
