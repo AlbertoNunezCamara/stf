@@ -125,8 +125,9 @@ export class ChestsView {
         for (let k = 0; k < n; k++) {
             const c = chests[k];
             if (c.opened) { this.body.setMatrixAt(k, zero); this.lid.setMatrixAt(k, zero); continue; }
-            this._q.setFromAxisAngle(this._up, Math.floor(hash(c.id || k) * 4) * Math.PI / 2);
-            this._p.set(toWorldX(c.x), groundAt(c.x, c.y), toWorldZ(c.y));
+            // Dentro de una casa: en el suelo de su planta, de espaldas a la pared (c.z, c.rot)
+            this._q.setFromAxisAngle(this._up, typeof c.rot === 'number' ? c.rot : Math.floor(hash(c.id || k) * 4) * Math.PI / 2);
+            this._p.set(toWorldX(c.x), typeof c.z === 'number' ? c.z : groundAt(c.x, c.y), toWorldZ(c.y));
             m.compose(this._p, this._q, this._s);
             this.body.setMatrixAt(k, m); this.lid.setMatrixAt(k, m);
         }

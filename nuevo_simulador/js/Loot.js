@@ -180,7 +180,7 @@ export function openChest(match, p, chest) {
     const loot = rollChest();
     for (const l of loot) {
         const rest = p.isHuman ? [l] : botTake(p, l);
-        for (const r of rest) drop(match, chest.x, chest.y, null, r, 0.35);
+        for (const r of rest) drop(match, chest.x, chest.y, typeof chest.z === 'number' ? chest.z : null, r, 0.35);
     }
 }
 

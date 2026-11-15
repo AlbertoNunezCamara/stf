@@ -596,9 +596,11 @@ export function think(match, p, now) {
     if (!hasGun(p) || lootQ < 0.75) {
         const early = phase <= 1;
         let best = null, bd = early ? 16 : 6;
+        const pz = typeof p.z === 'number' ? p.z : null;
         for (const ch of match.chests) {
             if (ch.opened) continue;
-            const d = hyp(p.x, p.y, ch.x, ch.y);
+            // (los cofres de otra planta de una casa están más lejos de lo que parece: escalera)
+            const d = hyp(p.x, p.y, ch.x, ch.y) + (pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) * 0.25 : 0);
             if (d >= bd) continue;
             if (!early || !isWithinSpotArea(ch.x, ch.y, p.spot)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
@@ -903,7 +905,7 @@ export function act(match, p, now) {
         case 'LOOT': {
             selfDefense();
             if (!g.chest || g.chest.opened) { g.done = true; return null; }
-            return { x: g.chest.x, y: g.chest.y };
+            return { x: g.chest.x, y: g.chest.y, z: g.chest.z };   // z: en qué planta (cofres dentro de las casas)
         }
         case 'FARM': {
             // Un rival a la vista y cerca: deja de picar y lo vuelve a pensar

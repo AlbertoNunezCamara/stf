@@ -768,20 +768,29 @@ export function interact(match, p) {
     else pickup(match, p, t.ref);
 }
 
-const PICK_R = 0.45;   // unidades de mapa (3,6 m)
+const PICK_R = 0.25;    // unidades de mapa (2 m) para coger loot del suelo
+const CHEST_R = 0.3;    // y 2,4 m para abrir un cofre
+const LOOK_COS = Math.cos(40 * Math.PI / 180);   // hay que mirarlo: como mucho 40° a un lado
 const footZ = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
-// Lo más cercano con lo que se puede interactuar: { kind: 'loot'|'chest', ref, d }
+// ¿Lo está mirando? (encima del todo cuenta siempre: mirando abajo el rumbo no dice nada)
+function facing(p, x, y, d) {
+    if (typeof p.lookYaw !== 'number' || d < 0.08) return true;
+    const fx = -Math.sin(p.lookYaw), fy = -Math.cos(p.lookYaw);
+    return (fx * (x - p.x) + fy * (y - p.y)) / d > LOOK_COS;
+}
+
+// Lo más cercano con lo que se puede interactuar (cerca y mirándolo): { kind: 'loot'|'chest', ref, d }
 export function nearestInteract(match, p) {
     let best = null;
     const z = footZ(p);
     const consider = (kind, ref, maxD) => {
         const d = hyp(ref.x, ref.y, p.x, p.y);
-        if (d < maxD && (!best || d < best.d)) best = { kind, ref, d };
+        if (d < maxD && facing(p, ref.x, ref.y, d) && (!best || d < best.d)) best = { kind, ref, d };
     };
     for (const it of match.floorLoot || []) if (Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = nearestChest(match, p);
-    if (c) consider('chest', c, 1.3);
+    if (c) consider('chest', c, CHEST_R);
     return best;
 }
 
@@ -916,12 +925,14 @@ export function moveSlot(p, i, j) {
 
 export const slotAt = (p, i) => order(p)[i];
 
-export function nearestChest(match, p, maxD = 1.3) {
+export function nearestChest(match, p, maxD = CHEST_R) {
     let best = null, bd = maxD;
+    const z = footZ(p);
     for (const c of match.chests) {
         if (c.opened) continue;
         const d = hyp(c.x, c.y, p.x, p.y);
-        if (d < bd) { bd = d; best = c; }
+        // Cerca, mirándolo y en el mismo piso (los cofres de una casa pueden estar arriba)
+        if (d < bd && facing(p, c.x, c.y, d) && Math.abs((c.z ?? World.heightAt(c.x, c.y)) - z) < 2.5) { bd = d; best = c; }
     }
     return best;
 }

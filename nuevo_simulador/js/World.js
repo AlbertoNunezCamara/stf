@@ -27,7 +27,8 @@ export const World = {
     // --- Consultas básicas ---
     heightAt(mx, my) { return this._groundAt(mx, my); },
     isWater(mx, my) { return this.water[idxOf(mx, my)] > 0; },
-    // ¿Dentro de un edificio con interior? (la IA no entra: esas celdas están bloqueadas para ella)
+    // ¿Dentro de un edificio con interior? (bloqueadas en la rejilla: los bots entran por las
+    // puertas con el grafo de cada edificio, ver _steerIndoor)
     isIndoor(mx, my) {
         if (!this.indoor || mx < 0 || my < 0 || mx > 100 || my > 100) return false;
         return this.indoor[idxOf(mx, my)] > 0;
@@ -364,9 +365,172 @@ export const World = {
         for (const k of cover) updateCover(this, k);
     },
 
+    // --- Cofres ---
+    // n sitios fijos (siempre los mismos) para los cofres de un spot: dentro de los edificios
+    // (Towns3D: pegados a una pared, en cualquier planta) y bien repartidos; si no hay bastantes,
+    // el resto fuera, junto a algo que tape. accept(x, y): ¿dentro del spot? (cx, cy): su centro.
+    // Devuelve [{ x, y, z, rot? }].
+    chestSpots(n, accept, cx, cy) {
+        const pick = (cand, out, want) => {
+            const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) / S);
+            const minD = cand.map(c => out.length ? Math.min(...out.map(o => dist(c, o))) : -Math.hypot(c.x - cx, c.y - cy));
+            while (out.length < want && cand.length) {
+                let bi = 0;
+                for (let i = 1; i < cand.length; i++) if (minD[i] > minD[bi]) bi = i;
+                const c = cand[bi];
+                out.push(c);
+                cand.splice(bi, 1); minD.splice(bi, 1);
+                for (let i = 0; i < cand.length; i++) minD[i] = Math.min(minD[i] < 0 ? Infinity : minD[i], dist(cand[i], c));
+            }
+            return out;
+        };
+        const inside = [];
+        for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
+        const out = pick(inside, [], n);
+        if (out.length < n) {
+            const outside = [];
+            for (let j = 0; j < N; j += 2) for (let i = 0; i < N; i += 2) {
+                const k = j * N + i;
+                if (this.cover[k] !== 1 || this.water[k] || this.blocked[k] || this.indoor[k]) continue;
+                const x = centerOf(i), y = centerOf(j);
+                if (accept(x, y)) outside.push({ x, y, z: this.ground[k] });
+            }
+            pick(outside, out, n);
+        }
+        return out;
+    },
+
+    // --- Interiores (los bots entran: Towns3D.indoorNav) ---
+    buildingAt(mx, my) {
+        if (!this.buildings || mx < 0 || my < 0 || mx > 100 || my > 100) return null;
+        const n = this.indoor[idxOf(mx, my)];
+        return n ? this.buildings[n - 1] : null;
+    },
+    // Casilla del edificio más cercana a (x, y) a la altura z (una planta pesa como 1 unidad)
+    _bNode(B, x, y, z) {
+        let best = -1, bd = Infinity;
+        B.nav.nodes.forEach((q, i) => {
+            const d = Math.hypot(q.x - x, q.y - y) + Math.abs(q.z - z) * 0.25;
+            if (d < bd) { bd = d; best = i; }
+        });
+        return best;
+    },
+    // Camino más corto (Dijkstra, grafos de pocas decenas de casillas) de la casilla from a la
+    // primera que cumpla isGoal. Devuelve { goal, pts: [{ x, y }] } empezando por from.
+    _bPath(B, from, isGoal) {
+        const nodes = B.nav.nodes, n = nodes.length;
+        if (from < 0 || !n) return null;
+        const dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), via = new Array(n), done = new Uint8Array(n);
+        dist[from] = 0;
+        for (;;) {
+            let u = -1, bd = Infinity;
+            for (let i = 0; i < n; i++) if (!done[i] && dist[i] < bd) { bd = dist[i]; u = i; }
+            if (u < 0) return null;
+            if (isGoal(u)) {
+                const segs = [];
+                for (let v = u; v !== from; v = prev[v]) segs.push([...(via[v] || []).map(p => ({ x: p[0], y: p[1], z: p[2] })), { x: nodes[v].x, y: nodes[v].y, z: nodes[v].z }]);
+                const pts = [{ x: nodes[from].x, y: nodes[from].y, z: nodes[from].z }];
+                for (let s = segs.length - 1; s >= 0; s--) pts.push(...segs[s]);
+                return { goal: u, pts };
+            }
+            done[u] = 1;
+            for (const e of B.adj[u]) {
+                const nd = dist[u] + e.len;
+                if (nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; via[e.to] = e.via; }
+            }
+        }
+    },
+    // Escalera por la que va subiendo o bajando el agente (encima de la rampa, entre dos plantas)
+    _rampUnder(B, agent, z) {
+        for (const r of B.ramps) {
+            const ux = r.high.x - r.low.x, uy = r.high.y - r.low.y, L2 = ux * ux + uy * uy;
+            if (!L2 || z < r.low.z + 0.15 || z > r.high.z - 0.15) continue;
+            const t = ((agent.x - r.low.x) * ux + (agent.y - r.low.y) * uy) / L2;
+            const off = Math.abs((agent.x - r.low.x) * uy - (agent.y - r.low.y) * ux) / Math.sqrt(L2);
+            if (t > -0.1 && t < 1.1 && off < 0.2) return r;
+        }
+        return null;
+    },
+    // ¿Junto a una puerta de un edificio (umbral, escalón o rampa de entrada)?
+    nearDoor(x, y, r = 0.45) {
+        for (const B of this.buildings || []) for (const d of B.nav.doors) {
+            if (Math.hypot(d.in[0] - x, d.in[1] - y) < r || Math.hypot(d.out[0] - x, d.out[1] - y) < r) return true;
+            // entre los dos puntos (la rampa de entrada puede ser larga)
+            const ux = d.out[0] - d.in[0], uy = d.out[1] - d.in[1], L2 = ux * ux + uy * uy;
+            const t = L2 ? ((x - d.in[0]) * ux + (y - d.in[1]) * uy) / L2 : -1;
+            if (t > 0 && t < 1 && Math.abs((x - d.in[0]) * uy - (y - d.in[1]) * ux) / Math.sqrt(L2) < 0.15) return true;
+        }
+        return false;
+    },
+    // Siguiente punto de una lista: se salta los ya alcanzados y los que quedan atrás cuando ya va
+    // por el tramo siguiente (pegado a él: si no, se saltaba esquinas y se metía por donde no hay paso)
+    _follow(agent, pts) {
+        while (pts.length > 1) {
+            const a = pts[0], b = pts[1];
+            if (Math.hypot(agent.x - a.x, agent.y - a.y) < 0.1) { pts.shift(); continue; }
+            const ux = b.x - a.x, uy = b.y - a.y, L2 = ux * ux + uy * uy;
+            const t = L2 ? ((agent.x - a.x) * ux + (agent.y - a.y) * uy) / L2 : 0;
+            const off = L2 ? Math.abs((agent.x - a.x) * uy - (agent.y - a.y) * ux) / Math.sqrt(L2) : Infinity;
+            if (t > 0 && t < 2 && off < 0.1) pts.shift();
+            else break;
+        }
+        return pts[0];
+    },
+    // Dentro de un edificio, o yendo a uno: { x, y } a donde ir ahora; { x, y, outside: true } si
+    // hay que llegar antes a la puerta por fuera (camino normal); null si nada de esto aplica.
+    _steerIndoor(agent, tx, ty, tz, now) {
+        const A = this.buildingAt(agent.x, agent.y), T = this.buildingAt(tx, ty);
+        if (!A && !T) return null;
+        const az = typeof agent.z === 'number' ? agent.z : this.heightAt(agent.x, agent.y);
+        if (A) {
+            // Destino en este edificio, o salir por la puerta más cercana (el resto ya es por fuera)
+            const goal = T === A ? this._bNode(A, tx, ty, typeof tz === 'number' ? tz : az) : -1;
+            const isGoal = T === A ? (u) => u === goal : (u) => A.doorOf.has(u);
+            const tail = (r) => {
+                if (T === A) r.pts.push({ x: tx, y: ty, z: A.nav.nodes[goal].z });
+                else { const d = A.doorOf.get(r.goal), z = A.nav.nodes[r.goal].z; r.pts.push({ x: d.in[0], y: d.in[1], z }, { x: d.out[0], y: d.out[1], z }); }
+                return r.pts;
+            };
+            // En mitad de una escalera: seguir hacia arriba o hacia abajo según lo que quede más corto
+            // (con la casilla más cercana dudaba entre las dos plantas y se quedaba en la rampa)
+            const ramp = this._rampUnder(A, agent, az);
+            if (ramp) {
+                const len = (pts) => pts.reduce((s, q, i) => i ? s + Math.hypot(q.x - pts[i - 1].x, q.y - pts[i - 1].y) : 0, 0);
+                const up = this._bPath(A, ramp.b, isGoal), down = this._bPath(A, ramp.a, isGoal);
+                const cu = up ? len(up.pts) + Math.hypot(agent.x - ramp.high.x, agent.y - ramp.high.y) : Infinity;
+                const cd = down ? len(down.pts) + Math.hypot(agent.x - ramp.low.x, agent.y - ramp.low.y) : Infinity;
+                if (cu === Infinity && cd === Infinity) return null;
+                const pts = cu <= cd ? [ramp.high, ...tail(up)] : [ramp.low, ...tail(down)];
+                return this._follow(agent, pts);
+            }
+            const r = this._bPath(A, this._bNode(A, agent.x, agent.y, az), isGoal);
+            if (!r) return T === A ? { x: tx, y: ty } : null;
+            return this._follow(agent, tail(r));
+        }
+        // Fuera, hacia dentro de T: primero a la puerta (por fuera), luego cruzarla. Al llegar a la
+        // puerta se compromete a entrar unos segundos (si no, oscilaba en el umbral entre los dos puntos)
+        const e = agent._enter;
+        if (e && e.T === T && now < e.until) return { x: e.door.in[0], y: e.door.in[1] };
+        let door = null, bd = Infinity;
+        for (const d of T.nav.doors) {
+            const c = Math.hypot(agent.x - d.out[0], agent.y - d.out[1]) + Math.hypot(d.out[0] - tx, d.out[1] - ty);
+            if (c < bd) { bd = c; door = d; }
+        }
+        if (!door) return null;
+        if (Math.hypot(agent.x - door.out[0], agent.y - door.out[1]) > 0.25) return { x: door.out[0], y: door.out[1], outside: true };
+        agent._enter = { T, door, until: now + 4000 };
+        return { x: door.in[0], y: door.in[1] };
+    },
+
     // --- Navegación ---
     // Punto hacia el que debe caminar el agente ahora para llegar a (tx, ty) rodeando obstáculos.
-    steer(agent, tx, ty, now) {
+    // tz: altura (m) del destino si está dentro de un edificio (en qué planta).
+    steer(agent, tx, ty, now, tz) {
+        if (this.buildings) {
+            const r = this._steerIndoor(agent, tx, ty, tz, now);
+            if (r && !r.outside) return r;
+            if (r) { tx = r.x; ty = r.y; }
+        }
         const nav = agent._nav || (agent._nav = { path: null, idx: 0, tx: -99, ty: -99, checkAt: 0, direct: true, lastX: agent.x, lastY: agent.y, stuckAt: now });
         if (!this.isWalkable(tx, ty)) {
             const w = this.nearestWalkable(tx, ty, 3);
@@ -662,9 +826,10 @@ export function initWorld() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
         const t0 = performance.now();
-        const { generateWorldData } = await import('./Terrain3D.js');
+        const { generateWorldData, POI_VISUAL_SCALE } = await import('./Terrain3D.js');
         const data = await generateWorldData();
         const W = World;
+        W.poiScale = POI_VISUAL_SCALE || 1;   // los pueblos se dibujan más grandes que su zona lógica
         W._groundAt = data.groundAt;
         const NN = N * N;
         W.ground = new Float32Array(NN);
@@ -814,6 +979,33 @@ export function initWorld() {
         W._closed = new Uint32Array(NN);
         W._run = 0;
         W._heap = new Heap(NN * 2);
+
+        // Edificios por dentro: grafo de casillas (para los bots) y sitios para cofres (Towns3D.indoorNav)
+        W.buildings = (data.towns.indoor || []).map((r) => {
+            const nav = r.nav || { nodes: [], edges: [], doors: [] };
+            const adj = nav.nodes.map(() => []);
+            for (const [a, b, via] of nav.edges) {
+                const A = nav.nodes[a], B = nav.nodes[b];
+                const len = Math.hypot(A.x - B.x, A.y - B.y) + (via ? 0.3 : 0);
+                adj[a].push({ to: b, via, len });
+                adj[b].push({ to: a, via: via ? [...via].reverse() : null, len });
+            }
+            // Puertas que de verdad se pueden cruzar (alguna da contra la pared maciza del edificio de al
+            // lado) y su punto de fuera en suelo transitable
+            nav.doors = nav.doors.filter(d => {
+                const z = nav.nodes[d.node].z + 1.0;
+                return !(W.mapHit && W.mapHit(d.out[0], d.out[1], z, d.in[0], d.in[1], z));
+            });
+            for (const d of nav.doors) {
+                const w = W.nearestWalkable(d.out[0], d.out[1], 1);
+                if (w) d.out = [w.x, w.y];
+            }
+            // Sin puerta útil no se entra: tampoco hay cofres dentro
+            const ramps = nav.edges.filter(e => e[2]).map(([a, b, via]) => ({
+                a, b, low: { x: via[0][0], y: via[0][1], z: via[0][2] }, high: { x: via[1][0], y: via[1][1], z: via[1][2] },
+            }));
+            return { nav, adj, ramps, doorOf: new Map(nav.doors.map(d => [d.node, d])), slots: nav.doors.length ? (r.slots || []) : [] };
+        });
         W.topDown = renderTopDown(data, W);
         W.ready = true;
         console.log(`[World] IA 3D lista en ${Math.round(performance.now() - t0)} ms`);

@@ -454,9 +454,20 @@ export class MatchPlayer {
             // strafe...) y el camino rodea edificios, rocas, mar y acantilados.
             const nowMs = Date.now();
             const goal = (this._buildGoal && nowMs < this._buildGoal.until ? this._buildGoal : this._moveGoal) || { x: this.x, y: this.y };
-            const onBuild = World.ready && typeof this.z === 'number' && this.z > World.heightAt(this.x, this.y) + 1.5;
-            const steerTo = World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs) : goal;
-            const d = Math.sqrt((goal.x - this.x) ** 2 + (goal.y - this.y) ** 2);
+            // (en los pisos de arriba de una casa no está "sobre una construcción": se guía por el edificio)
+            const indoor = World.ready && World.isIndoor(this.x, this.y);
+            const onBuild = World.ready && !indoor && typeof this.z === 'number' && this.z > World.heightAt(this.x, this.y) + 1.5;
+            // Dentro de una casa (o yendo a un sitio de dentro) se gira en el acto y sin desvíos: con
+            // la inercia normal daban vueltas alrededor de la puerta o de las casillas (4 m)
+            const tight = World.ready && (indoor || !!World.buildingAt(goal.x, goal.y));
+            const steerTo = World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal;
+            // Altura del siguiente punto dentro de una casa: si es más bajo, al bajar la escalera se
+            // pisa la rampa de abajo y no la de arriba (están apiladas; ver Match: altura de los bots)
+            this._navZ = tight && typeof steerTo.z === 'number' ? steerTo.z : null;
+            // (dentro de una casa el destino puede estar justo encima, en otra planta: cuenta lo que
+            // falta hasta el siguiente punto del camino)
+            const d = tight ? Math.max(Math.hypot(goal.x - this.x, goal.y - this.y), Math.hypot(steerTo.x - this.x, steerTo.y - this.y))
+                : Math.sqrt((goal.x - this.x) ** 2 + (goal.y - this.y) ** 2);
             let desiredVX = 0;
             let desiredVY = 0;
             let moveSpeed = this.getSpeed(storm, otherPlayers, tournamentInfo);
@@ -473,7 +484,7 @@ export class MatchPlayer {
                 const pY = nTX;
                 if (this._fearSeed === undefined) this._fearSeed = (this._rotateSeed !== undefined ? this._rotateSeed : (this.id * 0.1337));
                 const side = Math.sin(this._fearSeed * 3.7) >= 0 ? 1 : -1;
-                const dev = fear * (World.ready ? 0.2 : 0.55); // 0..0.55 (0 => línea recta); con caminos, menos desvío
+                const dev = tight ? 0 : fear * (World.ready ? 0.2 : 0.55); // 0..0.55 (0 => línea recta); con caminos, menos desvío
                 const mixX = nTX + pX * dev * side;
                 const mixY = nTY + pY * dev * side;
                 const mixLen = Math.sqrt(mixX * mixX + mixY * mixY) || 0.0001;
@@ -484,7 +495,7 @@ export class MatchPlayer {
                 let delta = desiredAngle - this.rotation;
                 while (delta <= -Math.PI) delta += Math.PI * 2;
                 while (delta > Math.PI) delta -= Math.PI * 2;
-                this.rotation = this.rotation + delta * 0.1;
+                this.rotation = this.rotation + delta * (tight ? 1 : 0.1);
 
                 const angle = this.rotation;
 
@@ -501,7 +512,7 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = tight ? 0.3 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -512,7 +523,9 @@ export class MatchPlayer {
             // 2. Add Repulsion (Anti-clumping)
             let repelX = 0;
             let repelY = 0;
-            const repelRadius = 1.5; // Slightly increased for better personal space
+            // (dentro de una casa casi nada: con 12 m de espacio personal dos bots en la misma casa se
+            // bloqueaban empujándose)
+            const repelRadius = tight ? 0.2 : 1.5; // Slightly increased for better personal space
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 const dx = this.x - p.x;
@@ -531,7 +544,7 @@ export class MatchPlayer {
 
             // 2.5 Add "human" correction noise (lower skill = more wobble)
             // Kept small so it doesn't break pathing, but it prevents laser-straight lines.
-            if (!this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
+            if (!tight && !this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
                 const skill = Math.max(0, Math.min(100, (this.stats && this.stats.movement) || this.microGame));
                 const wobble = (1 - skill / 100) * 0.012; // 0..0.012
                 if (wobble > 0) {
@@ -574,7 +587,7 @@ export class MatchPlayer {
                 this.vy *= 0.92;
             }
             // Soft limit: blend direction gradually.
-            const blend = maxTurn;
+            const blend = tight ? 1 : maxTurn;
             const blendedNX = curNX + (desNX - curNX) * blend;
             const blendedNY = curNY + (desNY - curNY) * blend;
             const blendedMag = Math.sqrt(blendedNX * blendedNX + blendedNY * blendedNY) || 1;
@@ -587,7 +600,22 @@ export class MatchPlayer {
             let nextX = this.x + this.vx;
             let nextY = this.y + this.vy;
 
-            const isBarrier = (tx, ty) => getMapChar(tx, ty) === '0' || (World.ready && !onBuild && !World.isWalkable(tx, ty));
+            const isBarrier = (tx, ty) => {
+                if (getMapChar(tx, ty) === '0') return true;
+                if (!World.ready || onBuild) return false;
+                // Entrando, saliendo o dentro de una casa: lo que corta el paso son sus paredes
+                // (las puertas son huecos) y, hacia fuera, el suelo no transitable
+                if (indoor || tight || World.isIndoor(tx, ty)) {
+                    if (Builds.mapMoveBlocked(this, this.x, this.y, tx, ty)) return true;
+                    if (World.isIndoor(tx, ty) || World.isWalkable(tx, ty)) return false;
+                    if (World.nearDoor(tx, ty)) return false;   // umbral de la puerta (marco, escalón)
+                    // Rampa o escalón de entrada de una casa con el suelo alto (en la rejilla cuenta
+                    // como obstáculo, pero se sube andando)
+                    const z = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
+                    return !(Builds.mapSurfaceAt(tx, ty, z) > z - 1.5);
+                }
+                return !World.isWalkable(tx, ty);
+            };
 
             // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)
             const match = tournamentInfo.match;

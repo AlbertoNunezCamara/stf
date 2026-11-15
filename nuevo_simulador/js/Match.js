@@ -516,8 +516,12 @@ export class Match {
                     // Altura real: suelo o lo alto de una construcción (rampas, suelos...)
                     const g = World.heightAt(p.x, p.y);
                     const prevZ = typeof p.z === 'number' ? p.z : g;
+                    // (y los suelos y escaleras de los edificios del mapa: los bots entran en las casas)
+                    // (bajando una escalera de casa, la superficie de debajo de los pies: MatchPlayer._navZ)
+                    const goingDown = typeof p._navZ === 'number' && p._navZ < prevZ - 0.5;
+                    const onMap = Builds.mapSurfaceAt(p.x, p.y, goingDown ? prevZ - 1.2 : prevZ);
                     const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, prevZ) : -Infinity;
-                    let z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ), solidH);
+                    let z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ), solidH, onMap);
 
                     // Si el bot tiene un suelo/rampa por la mitad del cuerpo o en phasing, salta para colocarse encima
                     if (this.builds && this.builds.length) {
@@ -554,7 +558,8 @@ export class Match {
                     }
                     p.z = z;
                     const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
-                    if (z < g + 1.5 && !World.isWalkable(p.x, p.y) && !onSolid) {
+                    // (salvo dentro de una casa o subiendo su rampa de entrada)
+                    if (z < g + 1.5 && !World.isWalkable(p.x, p.y) && !onSolid && !World.isIndoor(p.x, p.y) && !(onMap > g + 0.05) && !World.nearDoor(p.x, p.y)) {
                         const w = World.nearestWalkable(p.x, p.y, 4);
                         if (w) { p.x = w.x; p.y = w.y; }
                     }
@@ -638,7 +643,10 @@ export class Match {
                     // USER REQUEST: Must be "on top" of chest (< 1.0 distance)
                     // (el jugador humano los abre con la tecla E, un poco más lejos)
                     const nearest = p.isHuman ? Human.nearestChest(this, p)
-                        : this.chests.find(c => !c.opened && Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0);
+                        : this.chests.find(c => !c.opened && (typeof c.z === 'number'
+                            // Colocado en el mundo 3D: al lado y en la misma planta (no a través del techo)
+                            ? Math.hypot(c.x - p.x, c.y - p.y) < 0.4 && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
+                            : Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0));
                     if (p.isHuman && !(p._interact && nearest)) { p._interact = false; /* espera a que pulse E junto al cofre */ }
                     else if (nearest) {
                         p._interact = false;
@@ -897,18 +905,31 @@ export class Match {
         this.processPendingDeaths(now);
     }
 
-    // Recoloca los cofres en suelo accesible (pegados a los edificios, como en sus puertas)
+    // Coloca los cofres en sus sitios fijos de cada spot (World.chestSpots: dentro de las casas, en
+    // cualquier planta, y si no caben, fuera junto a los edificios). z = altura del suelo del cofre.
     placeChestsInWorld() {
         this._chestsPlaced = true;
-        const used = new Set();
-        const cellKey = (x, y) => Math.floor(x * 4) + ',' + Math.floor(y * 4);
+        const bySpot = new Map();
         this.chests.forEach(c => {
             if (c.opened) return;
-            const accept = (x, y) => !used.has(cellKey(x, y)) && (!c.spot || isWithinSpotArea(x, y, c.spot));
-            const pos = World.placeChest(c.x, c.y, accept);
-            if (pos) { c.x = pos.x; c.y = pos.y; }
-            used.add(cellKey(c.x, c.y));
+            const k = c.spot || '';
+            if (!bySpot.has(k)) bySpot.set(k, []);
+            bySpot.get(k).push(c);
         });
+        for (const [spot, list] of bySpot) {
+            const co = SPOT_COORDS[spot];
+            // (con la escala visual de los pueblos: sus casas ocupan más que la zona lógica del spot)
+            const k = World.poiScale || 1;
+            const inSpot = (x, y) => isWithinSpotArea(co.x + (x - co.x) / k, co.y + (y - co.y) / k, spot);
+            const spots = spot && co ? World.chestSpots(list.length, inSpot, co.x, co.y) : [];
+            list.forEach((c, i) => {
+                const s = spots[i] || World.placeChest(c.x, c.y);
+                if (!s) return;
+                c.x = s.x; c.y = s.y;
+                c.z = typeof s.z === 'number' ? s.z : World.heightAt(s.x, s.y);
+                if (typeof s.rot === 'number') c.rot = s.rot;
+            });
+        }
     }
 
     // ¿Se ven a y b? Relieve real con la altura de cada uno (pueden estar sobre construcciones),
