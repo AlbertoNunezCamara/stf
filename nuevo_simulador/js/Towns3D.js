@@ -401,16 +401,16 @@ function indoorNav(b, s) {
         const u = N(i, j + 1, f);
         if (u !== undefined) edges.push([a, u, null]);
     }
-    // Escaleras: de la casilla del pie de la rampa (planta f) a la de lo alto (planta f + 1)
+    // Escaleras: del rellano de entrada (planta f, al lado del arranque) al de salida (planta f + 1).
+    // Puntos: en el rellano a la altura del arranque, el arranque y lo alto del tramo
     for (const r of ramps) {
-        const [cx, cz] = tileC(r.i, r.j);
-        const top = N(r.i + r.dx, r.j + r.dz, r.lvl + 1);
-        let bot = N(r.i - r.dx, r.j - r.dz, r.lvl);
-        if (bot === undefined) bot = r.dx ? (N(r.i, r.j + 1, r.lvl) ?? N(r.i, r.j - 1, r.lvl)) : (N(r.i + 1, r.j, r.lvl) ?? N(r.i - 1, r.j, r.lvl));
+        const [cx, cz] = tileC(r.i, r.j), [ex, ez] = tileC(...r.entry);
+        const top = N(r.exit[0], r.exit[1], r.lvl + 1), bot = N(r.entry[0], r.entry[1], r.lvl);
         if (top === undefined || bot === undefined) continue;
-        const [lx, ly] = pt(cx - r.dx * CELL * 0.4, cz - r.dz * CELL * 0.4);
-        const [hx, hy] = pt(cx + r.dx * CELL * 0.4, cz + r.dz * CELL * 0.4);
-        edges.push([bot, top, [[lx, ly, zOf(r.lvl)], [hx, hy, zOf(r.lvl + 1)]]]);
+        // (el arranque, a 1 m del borde: el pie del tramo suele dar a una pared y los bots miden 0,84 m de radio)
+        const lo = [cx - r.dx * CELL * 0.25, cz - r.dz * CELL * 0.25], hi = [cx + r.dx * CELL * 0.42, cz + r.dz * CELL * 0.42];
+        const al = r.dx ? [lo[0], ez] : [ex, lo[1]];
+        edges.push([bot, top, [[...pt(...al), zOf(r.lvl)], [...pt(...lo), zOf(r.lvl)], [...pt(...hi), zOf(r.lvl + 1)]]]);
     }
     // Puertas de la planta baja: delante (fila nz-1, hacia +z) y detrás (fila 0, hacia -z)
     const doors = [];
@@ -420,13 +420,13 @@ function indoorNav(b, s) {
         const [tx, tz] = tileC(i, j);
         doors.push({ node: n, in: pt(tx, tz + sg * (CELL / 2 - 0.6)), out: pt(tx, tz + sg * (CELL / 2 + far)) });
     };
-    door(doorI, nz - 1, 1, L > 1.1 ? CELL + 0.8 : 1.0);   // con el suelo alto, al pie de la rampa de entrada
-    if (backI >= 0 && L <= 1.1) door(backI, 0, -1, 1.0);
+    door(doorI, nz - 1, 1, L > 0.9 ? CELL + 0.8 : 1.0);   // con el suelo alto, al pie de la rampa de entrada
+    if (backI >= 0 && s.LB <= 0.9) door(backI, 0, -1, 1.0);   // (escalón que se sube sin saltar)
     const slots = [];
     const doorT = new Set([key(doorI, nz - 1) + ',0', key(backI, 0) + ',0']);
     for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const k = key(i, j) + ',' + f;
-        if (!id.has(k) || stairT.has(key(i, j)) || doorT.has(k)) continue;
+        if (!id.has(k) || stairT.has(k) || doorT.has(k)) continue;
         const [tx, tz] = tileC(i, j), off = CELL / 2 - 0.6;
         // Pegado a cada pared exterior de la casilla (en las esquinas, dos sitios; en medio de la
         // sala ninguno: estorbaría). Con mueble, solo la pared lateral de una esquina (el mueble va
@@ -448,7 +448,8 @@ function indoorNav(b, s) {
 function shell(b, rng, w, d, floors, o = {}) {
     if (!MAP || !b.toMap || !b.isFit || !b.isFit()) return null;
     const nx = Math.round(w / CELL), nz = Math.round(d / CELL);
-    if (nx < 2 || nz < 2 || Math.abs(nx * CELL - w) > 0.01 || Math.abs(nz * CELL - d) > 0.01) return null;
+    // (de una casilla de ancho solo con una planta: la escalera necesita un bloque de 2×2)
+    if (nx * nz < 2 || (floors > 1 && (nx < 2 || nz < 2)) || Math.abs(nx * CELL - w) > 0.01 || Math.abs(nz * CELL - d) > 0.01) return null;
     const isInt = (v) => Math.abs(v / MAP_TILE - Math.round(v / MAP_TILE)) < 0.02;
     const [ax, ay] = b.toMap(-w / 2, -d / 2), [cx, cy] = b.toMap(w / 2, d / 2);
     if (!isInt(ax) || !isInt(ay) || !isInt(cx) || !isInt(cy)) return null;
@@ -463,12 +464,36 @@ function shell(b, rng, w, d, floors, o = {}) {
     // En la rejilla de alturas de las construcciones (Builds: múltiplos de media pared, 2 m), para
     // que una pared puesta junto a un edificio quede a la misma altura que las suyas
     const F = Math.ceil((Math.max(gy, maxT - 0.15) - 0.05) / HALF_WALL) * HALF_WALL, L = F - gy;
-    if (L > WALL_H) {
+    if (L > WALL_H && !o._lifted) {
         // Base del conjunto muy por debajo de este edificio (p. ej. una pieza de un recinto grande en
         // cuesta): se apoya en el terreno más bajo de su propia huella
         const lift = minT - 0.25 - gy;
-        if (!o._lifted && lift > 0.3) return shell(sub(b, 0, 0, 0, lift), rng, w, d, floors, { ...o, _lifted: true });
-        return null;
+        if (lift > 0.3) return shell(sub(b, 0, 0, 0, lift), rng, w, d, floors, { ...o, _lifted: true });
+    }
+    // Puerta: delante no puede haber otro edificio con interior (ni en su rampa de entrada) y el suelo
+    // de delante tiene que quedar como mucho una planta por debajo del interior (en cuesta, la puerta
+    // va a la fachada de arriba). Si la fachada principal no vale, se gira el edificio.
+    if (!o._turned) {
+        const di = o.door != null ? clamp(o.door, 0, nx - 1) : Math.floor(nx / 2);
+        const dxl = -w / 2 + (di + 0.5) * CELL;
+        const frontL = (bb) => { const [mx, my] = bb.toMap(dxl, d / 2 + 1.2); return F - ENV.groundAt(mx, my); };
+        const ok = (bb) => {
+            const fl = frontL(bb);
+            if (fl > WALL_H + 0.1 || fl < -0.6) return false;   // (ni con el suelo de fuera por encima de la puerta)
+            const depth = fl > 0.9 ? CELL + 1.6 : 2.2;
+            for (let s2 = 0.3; s2 <= depth; s2 += 0.6) for (const c of [-1.1, 0, 1.1]) {
+                const [mx, my] = bb.toMap(dxl + c, d / 2 + s2);
+                for (const r of MAP.indoor) if (mx > r.x0 - 0.05 && mx < r.x1 + 0.05 && my > r.y0 - 0.05 && my < r.y1 + 0.05) return false;
+            }
+            return true;
+        };
+        if (!ok(b)) {
+            for (const rot of w === d ? [PI, PI / 2, -PI / 2] : [PI]) {
+                const bb = sub(b, 0, 0, rot);
+                if (ok(bb)) return shell(bb, rng, w, d, floors, { ...o, _turned: true, _lifted: true });
+            }
+            if (L > WALL_H) return null;     // ninguna fachada con entrada posible
+        }
     }
     const wall = o.wall || '#d6d3d1', inner = o.inner || pick(rng, INNER), floorC = o.floor || pick(rng, FLOOR_C);
     const frame = o.frame || '#f8f5ee', mat = o.mat || 'stone';
@@ -501,26 +526,29 @@ function shell(b, rng, w, d, floors, o = {}) {
         return P(q);
     };
 
-    // --- Escalera: rampas apiladas en la casilla central de una fila de 3 (o una sola rampa en 2×2) ---
+    // --- Escalera: tramos rectos en zigzag en un bloque de 2×2 casillas de una esquina del fondo ---
+    // P0 y P1 en la fila del fondo (j = 0), P3 y P2 debajo (j = 1). Los tramos pares van en P0 (suben
+    // hacia P1) y los impares en P2 (suben hacia P3); se entra a cada tramo por el lado, desde el
+    // rellano de al lado (P3 o P1), y se sale por arriba al otro rellano (P1 o P3). Así nunca hay dos
+    // tramos uno encima de otro a menos de dos plantas (con los apilados, al bajar se subía al de
+    // encima) y encima de cada tramo queda el hueco de la planta siguiente.
+    // stairT: casillas por planta ("i,j,f") de la escalera y sus rellanos: sin muebles ni cofres.
     const ramps = [], hole = new Set(), stairT = new Set();
     const key = (i, j) => i + ',' + j;
-    let stairAxis = null;
+    const partOn = o.partition !== false && nx >= 3 && nz >= 3, partCol = Math.floor(nx / 2);
     if (floors > 1) {
-        if (nx >= 3) {
-            const i0 = rng() < 0.5 ? 0 : nx - 3;
-            stairAxis = 'x';
-            for (let k = 0; k < 3; k++) stairT.add(key(i0 + k, 0));
-            for (let f = 0; f < floors - 1; f++) ramps.push({ i: i0 + 1, j: 0, lvl: f, dx: f % 2 ? -1 : 1, dz: 0 });
-        } else if (nz >= 3) {
-            stairAxis = 'z';
-            for (let k = 0; k < 3; k++) stairT.add(key(0, k));
-            for (let f = 0; f < floors - 1; f++) ramps.push({ i: 0, j: 1, lvl: f, dx: 0, dz: f % 2 ? -1 : 1 });
-        } else {
-            stairAxis = 'x';
-            stairT.add(key(0, 0)); stairT.add(key(1, 0));
-            ramps.push({ i: 0, j: 0, lvl: 0, dx: 1, dz: 0 });
+        // El tabique (columna partCol, filas 1..) no puede cortar el paso entre P3 y P2
+        const cands = [0, nx - 2].filter((i0, k, a) => a.indexOf(i0) === k && !(partOn && partCol === i0 + 1));
+        const i0 = cands.length ? cands[Math.floor(rng() * cands.length)] : 0;
+        const rise = rng() < 0.5 ? 1 : -1;
+        const P0 = [rise > 0 ? i0 : i0 + 1, 0], P1 = [P0[0] + rise, 0], P2 = [P1[0], 1], P3 = [P0[0], 1];
+        for (let f = 0; f < floors - 1; f++) {
+            const even = f % 2 === 0;
+            const [T, E, X] = even ? [P0, P3, P1] : [P2, P1, P3];
+            ramps.push({ i: T[0], j: T[1], lvl: f, dx: even ? rise : -rise, dz: 0, entry: E, exit: X });
+            hole.add(key(T[0], T[1]) + ',' + (f + 1));
+            stairT.add(key(...T) + ',' + f); stairT.add(key(...E) + ',' + f); stairT.add(key(...X) + ',' + (f + 1));
         }
-        for (const r of ramps) hole.add(key(r.i, r.j) + ',' + (r.lvl + 1));
     }
 
     // --- Huecos de las fachadas ---
@@ -530,7 +558,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     let backI = -1;
     if (o.backDoor !== false && (o.backDoor || rng() < 0.5)) {
         const opts = [];
-        for (let i = 0; i < nx; i++) if (!stairT.has(key(i, 0))) opts.push(i);
+        for (let i = 0; i < nx; i++) if (!stairT.has(key(i, 0) + ',0')) opts.push(i);
         if (opts.length) backI = pick(rng, opts);
     }
     const winP = o.winP ?? 0.75;
@@ -604,10 +632,13 @@ function shell(b, rng, w, d, floors, o = {}) {
         }
     }
     // Escalón de entrada si el suelo queda alto
-    if (L > 0.5 && L <= 1.1) {
+    // (según el suelo de delante de la puerta, no la base del edificio: en cuesta la puerta va arriba)
+    const fz = (lx, lz) => { const [mx, my] = b.toMap(lx, lz); return F - ENV.groundAt(mx, my); };
+    const LF = fz(tileC(doorI, nz - 1)[0], d / 2 + 1.2), LB = backI >= 0 ? fz(tileC(backI, 0)[0], -d / 2 - 1.2) : 9;
+    if (LF > 0.5 && LF <= 0.9) {
         const [dx0] = tileC(doorI, nz - 1);
         b('box', dx0, 0, d / 2 + 0.75, 2.2, L + 0.1, 1.2, '#a8a29e', NR);
-    } else if (L > 1.1) {
+    } else if (LF > 0.9) {
         // Rampa en la casilla de delante de la puerta: sube del suelo (F - 4 m) a la planta baja
         const [dx0] = tileC(doorI, nz - 1);
         const [gx, gyy] = tileOfL(dx0, d / 2 + CELL / 2);
@@ -631,24 +662,41 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
         }
     }
-    // --- Escalera: peldaños macizos (10 de 0,4 m) sobre cada rampa ---
-    const stairC = o.stair || '#78716c';
+    // --- Escalera: 12 peldaños (0,33 m) volados sobre cada rampa, con zanca escalonada por debajo y
+    // barandilla en los lados abiertos (no en el arranque, por donde se entra de lado) ---
+    const stairC = o.stair || '#78716c', railC = o.rail || '#3f3f46';
+    const NS = 12, RUN = CELL / NS, RISE = WALL_H / NS;
     for (const r of ramps) {
         const [tx, tz] = tileC(r.i, r.j);
         const T = { nr: true, piece: rampP(r.i, r.j, r.lvl, r.dx, r.dz) };
-        const yb = L + r.lvl * WALL_H;
-        for (let k = 0; k < 10; k++) {
-            const t = -CELL / 2 + (k + 0.5) * 0.4, hgt = (k + 1) * 0.4;
-            if (r.dx) b('box', tx + r.dx * t, yb, tz, 0.4, hgt, CELL - 0.3, k % 2 ? stairC : floorC, T);
-            else b('box', tx, yb, tz + r.dz * t, CELL - 0.3, hgt, 0.4, k % 2 ? stairC : floorC, T);
+        const yb = L + r.lvl * WALL_H, sw = CELL - 0.3;
+        // a = posición a lo largo del tramo (sentido de subida), c = de lado
+        const at = (type, a, y, c, sa, sy, sc, color, opts = T) => r.dx
+            ? b(type, tx + r.dx * a, y, tz + c, sa, sy, sc, color, opts)
+            : b(type, tx + c, y, tz + r.dz * a, sc, sy, sa, color, opts);
+        for (let k = 0; k < NS; k++) {
+            const a = -CELL / 2 + (k + 0.5) * RUN, top = (k + 1) * RISE, bot = Math.max(0, top - 0.75);
+            at('box', a, yb + bot, 0, RUN + 0.01, top - bot - 0.06, sw, stairC);     // zanca
+            at('box', a, yb + top - 0.06, 0, RUN + 0.03, 0.06, sw + 0.04, floorC); // huella
+        }
+        // Lados: hacia una pared exterior no hace falta barandilla
+        for (const side of [-1, 1]) {
+            const nj = r.j + (r.dx ? side : 0), ni = r.i + (r.dx ? 0 : side);
+            if (nj < 0 || nj >= nz || ni < 0 || ni >= nx) continue;
+            const c = side * (sw / 2 - 0.04);
+            for (let k = 3; k < NS; k += 2) {
+                const a = -CELL / 2 + (k + 0.5) * RUN, top = (k + 1) * RISE;
+                at('box', a, yb + top, c, 0.06, 0.95, 0.06, railC);                    // balaustre
+                at('box', a, yb + top + 0.92, c, 2 * RUN + 0.02, 0.07, 0.09, railC);   // pasamanos (por tramos)
+            }
         }
     }
 
     // --- Tabique con puerta (plantas con sitio de sobra) ---
     let partI = -1;
     const partJd = [];
-    if (o.partition !== false && nx >= 3 && nz >= 3 && stairAxis !== 'z') {
-        const p = partI = Math.floor(nx / 2), x = -w / 2 + p * CELL;
+    if (partOn) {
+        const p = partI = partCol, x = -w / 2 + p * CELL;
         for (let f = 0; f < floors; f++) {
             const yb = L + f * WALL_H, jd = partJd[f] = 1 + Math.floor(rng() * (nz - 1));
             for (let j = 1; j < nz; j++) {
@@ -706,9 +754,9 @@ function shell(b, rng, w, d, floors, o = {}) {
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-            if (stairT.has(key(i, j))) continue;
             const [tx, tz] = tileC(i, j);
-            if ((i + j) % 2 === 0) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp' });
+            if ((i + j) % 2 === 0 && !hole.has(key(i, j) + ',' + (f + 1))) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp' });
+            if (stairT.has(key(i, j) + ',' + f) || hole.has(key(i, j) + ',' + f)) continue;
             if (f === 0 && j === nz - 1 && i === doorI) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
             if (rng() > 0.55) continue;
@@ -730,7 +778,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
         lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
-        ...indoorNav(b, { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
+        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
@@ -754,15 +802,19 @@ const A = {
         const floors = o.floors || 7 + Math.floor(rng() * 5), fh = WALL_H, h = floors * fh;
         const core = pick(rng, ['#d6d3d1', '#cbd5e1', '#94a3b8', '#e7e5e4', '#a8a29e', '#f1f5f9']);
         const gl = pick(rng, ['#5b86b0', '#4f7da3', '#6a9cc0', '#3e6f8f', '#7aa6c2', '#5d8aa8']);
-        b('box', 0, 0, 0, w, h, d, core);
-        for (let f = 1; f < floors; f++) b('box', 0, f * fh + 0.5, 0, w + 0.14, fh - 1.0, d + 0.14, gl, { mat: 'glass' });
+        // Las dos plantas de abajo (vestíbulo y entreplanta) huecas; encima, la torre maciza
+        const { r, hollow } = body(b, rng, w, d, 2, core, { mat: 'stone', furn: 'shop', winP: 0.9, glass: '#9ec5e0', frame: core, doorColor: '#1e293b' });
+        b = r;
+        const f0 = hollow ? 2 : 1;
+        if (hollow) b('box', 0, 2 * fh, 0, w, h - 2 * fh, d, core);
+        for (let f = f0; f < floors; f++) b('box', 0, f * fh + 0.5, 0, w + 0.14, fh - 1.0, d + 0.14, gl, { mat: 'glass' });
         const nx = Math.max(2, Math.round(w / 3.2)), nz = Math.max(2, Math.round(d / 3.2));
-        for (let i = 0; i <= nx; i++) for (const sz of [-1, 1]) b('box', -w / 2 + i * w / nx, fh, sz * (d / 2 + 0.12), 0.3, h - fh, 0.3, core);
-        for (let i = 1; i < nz; i++) for (const sx of [-1, 1]) b('box', sx * (w / 2 + 0.12), fh, -d / 2 + i * d / nz, 0.3, h - fh, 0.3, core);
+        for (let i = 0; i <= nx; i++) for (const sz of [-1, 1]) b('box', -w / 2 + i * w / nx, f0 * fh, sz * (d / 2 + 0.12), 0.3, h - f0 * fh, 0.3, core);
+        for (let i = 1; i < nz; i++) for (const sx of [-1, 1]) b('box', sx * (w / 2 + 0.12), f0 * fh, -d / 2 + i * d / nz, 0.3, h - f0 * fh, 0.3, core);
         // Vestíbulo
-        b('box', 0, 0, d / 2 + 0.06, w * 0.75, fh - 0.5, 0.1, PAL.glassDark, { mat: 'glass' });
+        if (!hollow) b('box', 0, 0, d / 2 + 0.06, w * 0.75, fh - 0.5, 0.1, PAL.glassDark, { mat: 'glass' });
         b('box', 0, 3.3, d / 2 + 1.6, w * 0.5, 0.35, 3.2, '#334155');
-        b('box', 0, 0, d / 2 + 0.1, 2.2, 2.6, 0.12, '#1e293b');
+        if (!hollow) b('box', 0, 0, d / 2 + 0.1, 2.2, 2.6, 0.12, '#1e293b');
         b('box', 0, fh - 0.4, d / 2 + 0.15, w * 0.55, 0.7, 0.12, pick(rng, ['#e2e8f0', '#fbbf24', '#22d3ee']), { mat: 'neon' });
         // Coronación retranqueada
         const cw = w - 3, cd = d - 3, ch = fh * 1.3;
@@ -887,14 +939,18 @@ const A = {
         const d0 = Math.min(D * 0.48, 24), bz = -D / 2 + d0 / 2 + 1;
         const [w, d] = b.fit(Math.min(W - 2, 40), d0 - 2, 0, bz), h = 2 * WALL_H;
         b.g('rect', 0, 0, W, D, GC.asphaltDark);
-        b('box', 0, 0, bz, w, h, d, '#e7e5e4');
-        b('box', 0, h - 1.4, bz, w + 0.3, 1.4, d + 0.3, '#dc2626');
-        b('box', 0, 0, bz + d / 2 + 0.06, w * 0.35, 3.6, 0.12, PAL.glass, { mat: 'glass' });
+        const { r: m, hollow } = body(sub(b, 0, bz), rng, w, d, 2, '#e7e5e4', { mat: 'stone', furn: 'shop', winP: 0.6, frame: '#dc2626', bigDoor: 3.4, doorColor: '#475569' });
+        if (hollow) ring(m, w, d, h - 1.4, 1.4, '#dc2626', 0.15);
+        else {
+            b('box', 0, 0, bz, w, h, d, '#e7e5e4');
+            b('box', 0, h - 1.4, bz, w + 0.3, 1.4, d + 0.3, '#dc2626');
+            b('box', 0, 0, bz + d / 2 + 0.06, w * 0.35, 3.6, 0.12, PAL.glass, { mat: 'glass' });
+        }
         b('box', 0, 3.7, bz + d / 2 + 2.2, w * 0.45, 0.4, 4.4, '#f8fafc');
         for (const x of [-w * 0.2, w * 0.2]) b('cyl', x, 0, bz + d / 2 + 4.1, 0.45, 3.7, 0.45, '#9ca3af', { mat: 'metal' });
-        b('box', 0, h, bz + d / 2 - 0.6, w * 0.45, 2.6, 0.5, '#fde047', { mat: 'neon' });
-        b('box', 0, h + 0.5, bz + d / 2 - 0.3, w * 0.38, 1.6, 0.3, '#dc2626', { mat: 'neon' });
-        for (let i = 0; i < 4; i++) b('box', -w * 0.3 + i * w * 0.2, h, bz - d * 0.1, 3, 1.4, 2.2, '#c9ccd1', { mat: 'metal' });
+        m('box', 0, h, d / 2 - 0.6, w * 0.45, 2.6, 0.5, '#fde047', { mat: 'neon' });
+        m('box', 0, h + 0.5, d / 2 - 0.3, w * 0.38, 1.6, 0.3, '#dc2626', { mat: 'neon' });
+        for (let i = 0; i < 4; i++) m('box', -w * 0.3 + i * w * 0.2, h, -d * 0.1, 3, 1.4, 2.2, '#c9ccd1', { mat: 'metal' });
         // Muelles de carga detrás
         for (const x of [-8, 0, 8]) b('box', x, 0.2, bz - d / 2 - 0.05, 3.2, 3.2, 0.1, '#475569');
         // Aparcamiento: plazas y coches
@@ -914,12 +970,13 @@ const A = {
     stripMall(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 40, 44), Math.min(o.d || 14, 12)), h = WALL_H;
         const n = Math.max(2, Math.floor(w / 8));
-        b('box', 0, 0, 0, w, h, d, '#f5f5f4');
+        const { r, hollow } = body(b, rng, w, d, 1, '#f5f5f4', { mat: 'stone', furn: 'shop', winP: 0.85, frame: '#d6d3d1', doorColor: '#1f2937' });
+        const g0 = b; b = r;
         b('box', 0, h, 0, w + 0.3, 0.6, d + 0.3, '#78716c');
         for (let i = 0; i < n; i++) {
             const x = -w / 2 + (i + 0.5) * w / n, uw = w / n;
             const acc = pick(rng, PAL.awnings);
-            b('box', x, 0.3, d / 2 + 0.06, uw - 1.6, 2.0, 0.1, PAL.glass, { mat: 'glass' });
+            if (!hollow) b('box', x, 0.3, d / 2 + 0.06, uw - 1.6, 2.0, 0.1, PAL.glass, { mat: 'glass' });
             b('box', x, h - 1.1, d / 2 + 0.08, uw - 0.6, 1.0, 0.12, acc);
             b('box', x, h - 0.95, d / 2 + 0.16, uw * 0.6, 0.6, 0.06, pick(rng, PAL.signs), { mat: 'neon' });
             b('box', x - uw / 2, 0, d / 2 + 0.1, 0.4, h, 0.4, '#d6d3d1');
@@ -930,6 +987,7 @@ const A = {
         parapet(b, w + 0.3, d + 0.3, h + 0.6, '#a8a29e', 0.7);
         for (let i = 0; i < n; i++) b('box', -w / 2 + (i + 0.5) * w / n, h + 0.6, -d * 0.2, 1.8, 1.0, 1.3, '#c9ccd1', { mat: 'metal' });
         roofExtras(b, rng, -w / 2 + 1.5, w / 2 - 1.5, 0.3, d / 2 - 1.2, h + 0.6);
+        b = g0;
         for (const x of [-w / 2 - 0.4, w / 2 + 0.4]) A.dumpster(sub(b, x * 0.98, -d / 2 + 1.6, PI / 2), rng);
         return Math.max(w, d) / 2 + 2;
     },
@@ -940,8 +998,9 @@ const A = {
         const floors = o.floors || 10 + Math.floor(rng() * 3), fh = WALL_H, h = floors * fh;
         const col = pick(rng, ['#f5efe0', '#e8dccb', '#dfe7ee', '#f3e2d3']), acc = pick(rng, ['#9f1239', '#1e3a8a', '#0f766e', '#7c2d12']);
         // Zócalo (2 plantas, huella completa)
-        b('box', 0, 0, 0, w, 2 * fh, d, '#d6d3d1');
-        b('box', 0, 0.3, d / 2 + 0.06, w * 0.8, 2 * fh - 1.6, 0.1, PAL.glassDark, { mat: 'glass' });
+        const { r, hollow } = body(b, rng, w, d, 2, '#d6d3d1', { mat: 'stone', furn: 'home', winP: 0.9, glass: '#5b7a99', frame: '#ffffff', doorColor: acc });
+        b = r;
+        if (!hollow) b('box', 0, 0.3, d / 2 + 0.06, w * 0.8, 2 * fh - 1.6, 0.1, PAL.glassDark, { mat: 'glass' });
         b('box', 0, 3.6, d / 2 + 2.2, w * 0.6, 0.35, 4.4, acc);
         b('box', 0, 3.95, d / 2 + 4.3, w * 0.5, 0.5, 0.2, '#fde68a', { mat: 'neon' });
         for (const x of [-w * 0.27, w * 0.27]) b('cyl', x, 0, d / 2 + 4.1, 0.35, 3.6, 0.35, '#d4d4d8', { mat: 'metal' });
@@ -999,10 +1058,11 @@ const A = {
     cinema(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 18, 20), Math.min(o.d || 16, 20)), h = 3 * WALL_H;
         const wall = pick(rng, ['#7f1d1d', '#1e3a8a', '#4c1d95', '#831843']), trim = '#fde68a';
-        b('box', 0, 0, 0, w, h, d, wall);
+        const { r, hollow } = body(b, rng, w, d, 3, wall, { mat: 'stone', furn: 'shop', winP: 0.35, frame: trim, inner: '#3f3f46', doorColor: '#111827' });
+        const g0 = b; b = r;
         b('box', 0, h, 0, w + 0.4, 0.8, d + 0.4, trim);
         for (let i = 0; i < 4; i++) b('box', -w / 2 + (i + 0.5) * w / 4, h - 3, d / 2 + 0.05, 0.4, 3, 0.1, trim);
-        b('box', 0, 0.2, d / 2 + 0.06, w * 0.6, 3, 0.1, PAL.glass, { mat: 'glass' });
+        if (!hollow) b('box', 0, 0.2, d / 2 + 0.06, w * 0.6, 3, 0.1, PAL.glass, { mat: 'glass' });
         // Marquesina triangular con bombillas
         b('box', 0, 3.6, d / 2 + 1.8, w * 0.8, 1.6, 3.6, '#111827');
         b('box', 0, 3.9, d / 2 + 3.62, w * 0.72, 1.0, 0.05, '#fef9c3', { mat: 'neon' });
@@ -1015,29 +1075,33 @@ const A = {
         // Rótulo vertical
         b('box', w / 2 - 1.5, 5.6, d / 2 + 1.0, 0.6, h - 1, 1.8, '#111827');
         for (let k = 0; k < 5; k++) b('box', w / 2 - 1.5, 6.2 + k * 1.15, d / 2 + 1.0, 0.7, 0.9, 1.4, pick(rng, ['#f43f5e', '#facc15', '#22d3ee']), { mat: 'neon' });
-        b('box', 0, 0, d / 2 + 0.2, 3, 0.9, 0.5, '#9f1239'); // taquilla
+        b('box', hollow ? -w * 0.25 : 0, 0, d / 2 + 0.2, 3, 0.9, 0.5, '#9f1239'); // taquilla
         rooftop(b, rng, w, d, h + 0.8, wall);
+        b = g0;
         return Math.max(w, d) / 2 + 2;
     },
     // Parque de bomberos: ladrillo, dos portones rojos, torre de mangueras y camión
     fireStation(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 18, 18), Math.min(o.d || 14, 16)), h = 2 * WALL_H;
         const brick = pick(rng, PAL.brick);
-        b('box', 0, 0, 0, w, h, d, brick);
+        const { r, hollow } = body(b, rng, w, d, 2, brick, { mat: 'stone', furn: 'store', winP: 0.6, frame: '#e7e2d6', doorColor: '#7f1d1d' });
+        const g0 = b; b = r;
         b('box', 0, h - 0.6, 0, w + 0.4, 0.6, d + 0.4, '#e7e2d6');
         for (const x of [-w * 0.22, w * 0.22]) {
             b('box', x, 0, d / 2 + 0.05, w * 0.34, 4.6, 0.12, '#b91c1c');
             for (let k = 0; k < 4; k++) b('box', x, 0.9 + k * 1.0, d / 2 + 0.13, w * 0.34, 0.08, 0.04, '#7f1d1d');
             b('box', x, 0, d / 2 + 3, 3.2, 0.03, 6, '#e8c547');
         }
-        windowGrid(b, w, d, 1, WALL_H, WALL_H, { frontOnly: true, frame: '#e7e2d6', spacing: 3 });
+        if (!hollow) windowGrid(b, w, d, 1, WALL_H, WALL_H, { frontOnly: true, frame: '#e7e2d6', spacing: 3 });
         b('box', 0, 5.0, d / 2 + 0.1, w * 0.5, 0.8, 0.1, '#f8fafc');
         b('box', 0, 5.15, d / 2 + 0.16, w * 0.42, 0.5, 0.05, '#b91c1c', { mat: 'neon' });
         // Torre de secado de mangueras
-        b('box', -w / 2 + 2, 0, -d / 2 + 2, 4, h + 7, 4, brick);
+        if (hollow) b('box', -w / 2 + 2, h, -d / 2 + 2, 4, 7, 4, brick);   // (sobre la azotea: dentro está la escalera)
+        else b('box', -w / 2 + 2, 0, -d / 2 + 2, 4, h + 7, 4, brick);
         b('pyr', -w / 2 + 2, h + 7, -d / 2 + 2, 4.6, 2, 4.6, '#3f3f46', { mat: 'flat' });
         b('box', -w / 2 + 2, h + 4, -d / 2 + 4.05, 1, 1.4, 0.06, PAL.glass, { mat: 'glass' });
         b('cylc', w / 2 - 2, h + 0.6, d / 2 - 1.5, 0.7, 0.6, 0.7, '#ef4444', { mat: 'neon' });
+        b = g0;
         // Camión de bomberos en la puerta
         const t = sub(b, w * 0.22, d / 2 + 5.2, 0);
         t('box', 0, 0.6, 2.4, 2.5, 2.4, 2.4, '#dc2626');
@@ -1208,7 +1272,8 @@ const A = {
         const lw = o.lw || (o.w || 13) + 4, ld = o.ld || (o.d || 14) + 4;
         const hx = -2; // casa desplazada para dejar sitio al garaje
         const [w, d] = b.fit(Math.min((o.w || 13) - 4.5, 8 + rng() * 3), Math.min((o.d || 14) - 5, 7.5 + rng() * 2.5), hx, 0);
-        const floors = o.floors || (rng() < 0.5 ? 2 : 1), h = floors * WALL_H;
+        // (de una casilla de fondo, una sola planta: la escalera necesita 2×2 casillas)
+        const floors = Math.min(w, d) < 2 * CELL - 0.01 ? 1 : o.floors || (rng() < 0.5 ? 2 : 1), h = floors * WALL_H;
         const wall = o.wall || (rng() < 0.25 ? pick(rng, PAL.brick) : pick(rng, PAL.walls.concat(PAL.stucco)));
         const roof = o.roof || pick(rng, PAL.roofs);
         if (o.lawn !== false) b.g('rect', 0, 0, lw - 1, ld - 1, o.lawnColor || GC.lawn);
@@ -1487,11 +1552,15 @@ const A = {
     },
     greenhouse(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 8, 8), Math.min(o.d || 18, 18));
-        b('box', 0, 0, 0, w, WALL_H, d, '#dbeafe', { mat: 'glass' });
-        b('gable', 0, WALL_H, 0, w, 1.8, d, '#dbeafe', { mat: 'glass' });
-        for (let z = -d / 2; z <= d / 2 + 0.01; z += CELL) b('box', 0, WALL_H - 0.1, z, w + 0.1, 0.1, 0.1, '#f8fafc', { mat: 'metal' });
-        b('box', 0, 0, 0, w + 0.15, 0.4, d + 0.15, '#e5e7eb');
-        for (let i = -1; i <= 1; i++) b('box', i * w / 3.4, 0.4, 0, 1.2, 0.5, d - 2, pick(rng, ['#16a34a', '#dc2626', '#65a30d']));
+        const { r, hollow } = body(b, rng, w, d, 1, '#e0f2fe', { mat: 'metal', furn: 'barn', winP: 1, glass: '#dbeafe', frame: '#f8fafc', inner: '#f0f9ff', floor: '#65a30d', partition: false, doorColor: '#f8fafc' });
+        if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, '#dbeafe', { mat: 'glass' });
+        r('gable', 0, WALL_H, 0, w, 1.8, d, '#dbeafe', { mat: 'glass' });
+        for (let z = -d / 2; z <= d / 2 + 0.01; z += CELL) r('box', 0, WALL_H - 0.1, z, w + 0.1, 0.1, 0.1, '#f8fafc', { mat: 'metal' });
+        if (hollow) ring(b, w, d, 0, 0.4, '#e5e7eb', 0.08);
+        else {
+            b('box', 0, 0, 0, w + 0.15, 0.4, d + 0.15, '#e5e7eb');
+            for (let i = -1; i <= 1; i++) b('box', i * w / 3.4, 0.4, 0, 1.2, 0.5, d - 2, pick(rng, ['#16a34a', '#dc2626', '#65a30d']));
+        }
         return Math.max(w, d) / 2;
     },
     tractor(b, rng) {
@@ -1785,11 +1854,11 @@ const A = {
     },
     // Castillete de mina (torre de extracción)
     headframe(b, rng) {
-        b.fit(8, 8, 0, 8);
+        b.fit(8, 8, 0, -8);   // la caseta, detrás del castillete (delante quedan las bocas de mina)
         for (const [x, z] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) b('box', x, 0, z, 0.5, 16, 0.5, '#7c2d12', { mat: 'metal' });
         for (let y = 4; y <= 16; y += 4) b('box', 0, y, 0, 4.5, 0.3, 4.5, '#9a3412', { mat: 'metal' });
         b('cylc', 0, 17, 0, 0.4, 3.4, 3.4, '#3f3f46', { rz: PI / 2 });
-        const { r } = body(sub(b, 0, 8), rng, 8, 8, 1, '#a8a29e', { mat: 'stone', furn: 'store', frame: '#7c2d12', winP: 0.5, backDoor: false, partition: false, doorColor: '#7c2d12' });
+        const { r } = body(sub(b, 0, -8, PI / 2), rng, 8, 8, 1, '#a8a29e', { mat: 'stone', furn: 'store', frame: '#7c2d12', winP: 0.5, backDoor: false, partition: false, doorColor: '#7c2d12' });
         r('gable', 0, WALL_H, 0, 8.6, 1.8, 8.6, '#7c2d12', { mat: 'flat', ry: PI / 2 });
         return 5;
     },
@@ -1841,13 +1910,17 @@ const A = {
     },
     chapel(b, rng) {
         const [w, d] = b.fit(12, 16), h = 2 * WALL_H, th = 3 * WALL_H;
-        b('box', 0, 0, 0, w, h, d, '#57534e');
-        b('gable', 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { mat: 'flat' });
-        b('box', 0, 0, d / 2 - CELL / 2, CELL, th, CELL, '#57534e');
-        b('pyr', 0, th, d / 2 - CELL / 2, 4.6, 6, 4.6, '#1c1917', { mat: 'flat' });
-        b('box', 0, 0, d / 2 + 0.06, 1.8, 3.2, 0.12, '#3f2a1d');
-        for (const z of [-4, 0, 4]) for (const s of [-1, 1]) b('box', s * (w / 2 + 0.06), 1.6, z, 0.08, 3, 1.2, '#a78bfa', { mat: 'glass' });
-        b('cylc', 0, 9.5, d / 2 + 0.05, 1.6, 0.1, 1.6, '#fde047', { mat: 'lamp', rx: PI / 2 });
+        const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'home', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
+        r('gable', 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { mat: 'flat' });
+        // Campanario: hueco por dentro el edificio, arranca del tejado (dentro está la puerta)
+        if (hollow) r('box', 0, h, d / 2 - CELL / 2, CELL, th - h, CELL, '#57534e');
+        else b('box', 0, 0, d / 2 - CELL / 2, CELL, th, CELL, '#57534e');
+        r('pyr', 0, th, d / 2 - CELL / 2, 4.6, 6, 4.6, '#1c1917', { mat: 'flat' });
+        if (!hollow) {
+            b('box', 0, 0, d / 2 + 0.06, 1.8, 3.2, 0.12, '#3f2a1d');
+            for (const z of [-4, 0, 4]) for (const s of [-1, 1]) b('box', s * (w / 2 + 0.06), 1.6, z, 0.08, 3, 1.2, '#a78bfa', { mat: 'glass' });
+        }
+        r('cylc', 0, 9.5, d / 2 + 0.05, 1.6, 0.1, 1.6, '#fde047', { mat: 'lamp', rx: PI / 2 });
         return 9;
     },
     // ===== Lugares concretos =====
@@ -1980,14 +2053,13 @@ const A = {
         return 5;
     },
     longhouse(b, rng) {
-        b.fit(8, 16);
-        const { r, hollow } = body(b, rng, 8, 16, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
-        r('gable', 0, WALL_H, 0, 9.6, 5.5, 17, '#a16207', { mat: 'flat' });
-        for (const z of [-8.6, 8.6]) { r('box', -1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: 0.5 }); r('box', 1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: -0.5 }); }
-        if (!hollow) b('box', 0, 0, 8.05, 2, 2.6, 0.15, '#27180e');
-        for (const z of [-5, 0, 5]) b('cyl', 4.1, 1.6, z, 1.4, 0.15, 1.4, pick(rng, ['#dc2626', '#facc15', '#2563eb']), { rz: PI / 2 });
-        b('box', 0, 0, 9.5, 3, 0.3, 3, '#6b4226');
-        return 11;
+        b.fit(8, 12);
+        const { r, hollow } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
+        r('gable', 0, WALL_H, 0, 9.6, 5.5, 13, '#a16207', { mat: 'flat' });
+        for (const z of [-6.6, 6.6]) { r('box', -1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: 0.5 }); r('box', 1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: -0.5 }); }
+        if (!hollow) b('box', 0, 0, 6.05, 2, 2.6, 0.15, '#27180e');
+        for (const z of [-4, 0, 4]) r('cyl', 4.1, 1.6, z, 1.4, 0.15, 1.4, pick(rng, ['#dc2626', '#facc15', '#2563eb']), { rz: PI / 2 });
+        return 9;
     },
     // Empalizada circular de troncos con puerta
     palisade(b, rng, o = {}) {
@@ -2389,15 +2461,15 @@ const A = {
     },
     // Faro de la isla
     lighthouse(b, rng) {
-        b.fit(CELL, CELL, 4, 0);
+        b.fit(2 * CELL, 2 * CELL, 7, 0);
         b('cyl', 0, 0, 0, 6, 1, 6, '#a8a29e');
         for (let k = 0; k < 6; k++) b('cyl', 0, 1 + k * 2.6, 0, 4 - k * 0.25, 2.6, 4 - k * 0.25, k % 2 ? '#dc2626' : '#f8fafc');
         b('cyl', 0, 16.6, 0, 3.6, 0.4, 3.6, '#334155');
         b('cyl', 0, 17, 0, 2.4, 2.2, 2.4, '#fef9c3', { mat: 'lamp' });
         b('cone', 0, 19.2, 0, 3, 2, 3, '#1f2937');
-        b('box', 4, 0, 0, CELL, WALL_H, CELL, '#f8fafc');
-        b('box', 4, WALL_H, 0, CELL + 0.4, 0.3, CELL + 0.4, '#dc2626');
-        return 5;
+        const { r } = body(sub(b, 7, 0), rng, 2 * CELL, 2 * CELL, 1, '#f8fafc', { mat: 'stone', furn: 'home', frame: '#dc2626', backDoor: false, partition: false, doorColor: '#dc2626' });
+        r('box', 0, WALL_H, 0, 2 * CELL + 0.4, 0.3, 2 * CELL + 0.4, '#dc2626');
+        return 11;
     },
     boathouse(b, rng) {
         b.fit(8, 12);
@@ -2494,7 +2566,7 @@ const RECIPES = {
         T.put(-T.hx / 2 + rx / 2 - 1, -3, A.saltworks, { w: T.hx + rx - 12, d: T.hz * 2 - 12 }, 0, true);
         for (const [x, z] of [[-T.hx + 8, T.hz - 5], [-T.hx * 0.45, T.hz - 4], [-6, T.hz - 5]]) T.put(x, z, A.saltPile, {}, 0, true);
         T.put(-T.hx + 12, -T.hz + 3, A.warehouse, { w: 18, d: 9, wall: '#e2e8f0', sign: '#0369a1' }, PI, true);
-        T.put(rx + 15, -T.hz + 9, A.farmhouse, { wall: '#f8fafc' }, -PI / 2, true);
+        T.put(rx + 15, -T.hz - 1, A.farmhouse, { wall: '#f8fafc' }, -PI / 2, true);
         for (let k = 0; k < 3; k++) T.put(rx + 13, -3 + k * 12, A.house, { w: 13, d: 12, lw: 16, ld: 11, wall: pick(T.rng, ['#f8fafc', '#e0f2fe', '#f1f5f9']), roof: pick(T.rng, ['#1e3a8a', '#0369a1', '#475569']), lawnColor: '#9fbf6a' }, -PI / 2, true);
         T.put(rx - 4.5, -T.hz + 4, A.truck, { cab: '#0369a1', box: '#f8fafc' }, 0, true);
         T.furnish({ lampStep: 14, trees: false, cars: 0.25, extras: 0.4, oldLamps: true });
@@ -2510,7 +2582,7 @@ const RECIPES = {
         for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2 + PI / 6; T.putFacing(Math.sin(a) * 8.5, Math.cos(a) * 8.5, A.marketStall, {}, true); }
         for (let k = 0; k < 4; k++) { const a = k / 4 * PI * 2 + PI / 4; T.put(Math.sin(a) * 11.5, Math.cos(a) * 11.5, A.oldLamp, {}, 0, true); }
         for (let k = 0; k < 7; k++) { const a = k / 7 * PI * 2 + 0.3; T.putFacing(Math.sin(a) * 21, Math.cos(a) * 21, A.chalet); }
-        for (let k = 0; k < 11; k++) { const a = k / 11 * PI * 2 + 0.1; T.putFacing(Math.sin(a) * 34, Math.cos(a) * 34, A.chalet); }
+        for (let k = 0; k < 11; k++) { const a = k / 11 * PI * 2 + 0.1; if (T.reliefL(Math.sin(a) * 34, Math.cos(a) * 34, 6) <= 5) T.putFacing(Math.sin(a) * 34, Math.cos(a) * 34, A.chalet); }
         T.scatterRing(10, 40, A.pine, { snow: true });
     },
     // Desguace con chiringuito: valla perimetral, columnas de coches, prensa, grúa y bar de contenedor
@@ -2545,6 +2617,7 @@ const RECIPES = {
         T.paintLocal(px, 0, 7, T.hz * 2, GC.asphalt);
         T.paintLocal(px + waterSide * 6, 0, 5, T.hz * 2, GC.tiles);
         for (let z = -T.hz + 6; z < T.hz - 4; z += 10) {
+            if (T.reliefL(px - waterSide * 11, z, 6) > 5) continue;   // (no contra el monte)
             T.put(px - waterSide * 11, z, A.townhouse, { w: 8.5, d: 11 }, waterSide > 0 ? PI / 2 : -PI / 2);
         }
         for (let z = -T.hz + 10; z < T.hz - 4; z += 14) {
@@ -2802,7 +2875,7 @@ const RECIPES = {
     'Pueblo Vikingo': (T) => {
         T.disc(0, 0, 40, 40, '#d4c9b5');
         T.put(0, 0, A.palisade, { r: 21, gate: 0 }, 0, true);
-        for (let k = 0; k < 3; k++) { const a = PI / 3 + k * PI * 2 / 3; T.put(Math.sin(a) * 11.5, Math.cos(a) * 11.5, A.longhouse, {}, a + PI / 2, true); }
+        for (let k = 0; k < 3; k++) { const a = PI / 3 + k * PI * 2 / 3; T.put(Math.sin(a) * 13, Math.cos(a) * 13, A.longhouse, {}, a + PI / 2, true); }
         T.put(0, 0, A.campfire, {}, 0, true);
         T.put(-17, -9, A.watchtower, {}, 0.4, true);
         for (const x of [-3.5, 3.5]) T.put(x, 22.5, A.runeStone, {}, 0, true);
@@ -2935,6 +3008,28 @@ export function layoutTowns(env) {
         if (i >= 0 && j >= 0 && i < OCC && j < OCC && occ[j * OCC + i]) return true;
         return poiNames.some(n => inArea(n, mx, my, 0.4));
     };
+    // Nada rompible (árboles, bancos, coches, vallas...) en el paso de una puerta: no se podría entrar
+    const X0 = toWorldX(0), Z0 = toWorldZ(0), doorSegs = [];
+    for (const r of MAP.indoor) for (const dd of r.nav.doors) doorSegs.push(dd);
+    const segD = (px, py, a, c) => {
+        const ux = c[0] - a[0], uy = c[1] - a[1], L2 = ux * ux + uy * uy || 1e-9;
+        const t = Math.max(0, Math.min(1, ((px - a[0]) * ux + (py - a[1]) * uy) / L2));
+        return Math.hypot(px - a[0] - ux * t, py - a[1] - uy * t);
+    };
+    const drop = new Set();
+    for (const g of PROPS) {
+        const hit = g.items.some(it => {
+            const mx = (it[0] - X0) / S, my = (it[2] - Z0) / S, rad = Math.max(it[3], it[5]) / 2 / S;
+            return doorSegs.some(dd => segD(mx, my, dd.in, dd.out) < 0.2 + rad);
+        });
+        if (hit) drop.add(g);
+    }
+    if (drop.size) {
+        const gone = new Set();
+        for (const g of drop) for (const it of g.items) gone.add(it);
+        for (const [k, l] of kit.items) kit.items.set(k, l.filter(it => !gone.has(it)));
+        PROPS = PROPS.filter(g => !drop.has(g));
+    }
     const props = PROPS;
     KIT = PROPS = null;
     return { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props };
@@ -2956,6 +3051,12 @@ function makeTown(ctx) {
         isWaterL: (lx, lz, rad = 0) => {
             for (const [dx, dz] of [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]]) { const [mx, my] = toMap(lx + dx, lz + dz); if (isWaterAt(mx, my)) return true; }
             return false;
+        },
+        // Desnivel del terreno (m) en un cuadrado de lado 2·rad alrededor de un punto
+        reliefL: (lx, lz, rad) => {
+            let lo = Infinity, hi = -Infinity;
+            for (let dx = -rad; dx <= rad; dx += rad / 2) for (let dz = -rad; dz <= rad; dz += rad / 2) { const [mx, my] = toMap(lx + dx, lz + dz); const g = groundAt(mx, my); lo = Math.min(lo, g); hi = Math.max(hi, g); }
+            return hi - lo;
         },
         // ¿Hacia qué lado (x) está el agua? (-1 oeste, 1 este)
         waterDir: () => {
