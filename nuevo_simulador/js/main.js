@@ -122,7 +122,11 @@ const TOURNAMENT_STORAGE_KEY = 'stf_last_tournament';
 let isStandaloneTournament = false;
 let currentCareerEventId = null;
 let _lastCheckpointSave = 0;
-let _checkpointEvery = 2000;
+let _lastCheckpointSig = '';
+// Guardado automático: al empezar/terminar una partida (como mucho cada CHECKPOINT_MIN_GAP) y,
+// si no, cada CHECKPOINT_EVERY. Además se guarda al instante con "Volver" y al salir de la página.
+const CHECKPOINT_MIN_GAP = 3000;
+const CHECKPOINT_EVERY = 20000;
 
 // Global hotkeys
 document.addEventListener('keydown', (e) => {
@@ -1579,13 +1583,22 @@ function matchCheckpointReplacer(key, value) {
     if (key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
     // Cerebro de la IA (memoria con referencias a otros jugadores, pizarra del dúo): se rehace solo
     if (key === 'brain' || key === 'shootTarget' || key === '_aimAt' || key === '_moveGoal' || key === '_byId' || key === '_boards') return undefined;
+    // alivePlayers/deadPlayers son los mismos MatchPlayer que participants: se guardan solo sus ids
+    // (antes se guardaba cada jugador dos veces). rehydrateMatch() acepta ids u objetos.
+    if ((key === 'alivePlayers' || key === 'deadPlayers') && Array.isArray(value)) {
+        return value.map(p => (p && typeof p === 'object' && p.id != null) ? p.id : p);
+    }
+    // Decimales de más (posiciones, ángulos, tiempos con fracción): 3 decimales sobran y el JSON pesa
+    // mucho menos. Nunca en ids ni semillas (los cofres usan Math.random() como id).
+    if (typeof value === 'number' && !Number.isInteger(value) && Number.isFinite(value) && !/(^id$|Id$|seed)/i.test(key)) return Math.round(value * 1000) / 1000;
     return value;
 }
 
-// Serializa las partidas en curso (activeMatches) para que "Volver" + "Continuar Torneo" las
-// reanude tal cual estaban, en vez de perderlas y crear otras nuevas con jugadores distintos.
-function serializeActiveMatches(matches) {
-    return matches.map(m => JSON.parse(JSON.stringify(m, matchCheckpointReplacer)));
+// Serializa las partidas en curso (activeMatches) a texto JSON para que "Volver" + "Continuar
+// Torneo" las reanude tal cual estaban. Se mete tal cual en el JSON del checkpoint (sin el
+// JSON.parse(JSON.stringify()) de antes, que serializaba cada partida dos veces).
+function serializeActiveMatchesJson(matches) {
+    return '[' + matches.map(m => JSON.stringify(m, matchCheckpointReplacer)).join(',') + ']';
 }
 
 // Reconstruye una Match (y sus MatchPlayer) a partir del JSON guardado: reasigna el
@@ -1606,8 +1619,10 @@ function rehydrateMatch(raw, sim, playersById) {
         return mp;
     };
     match.participants = (raw.participants || []).map(rehydratePlayer);
-    match.alivePlayers = (raw.alivePlayers || []).map(rawP => byId.get(rawP.id) || rehydratePlayer(rawP));
-    match.deadPlayers = (raw.deadPlayers || []).map(rawP => byId.get(rawP.id) || rehydratePlayer(rawP));
+    // Guardados nuevos: ids de participants; guardados antiguos: el jugador entero
+    const relink = rawP => (rawP && typeof rawP === 'object') ? (byId.get(rawP.id) || rehydratePlayer(rawP)) : byId.get(rawP);
+    match.alivePlayers = (raw.alivePlayers || []).map(relink).filter(Boolean);
+    match.deadPlayers = (raw.deadPlayers || []).map(relink).filter(Boolean);
     // lastAttacker se guardó como un id (ver matchCheckpointReplacer): re-enlazarlo al MatchPlayer real
     byId.forEach(mp => {
         if (typeof mp.lastAttacker === 'number') mp.lastAttacker = byId.get(mp.lastAttacker) || null;
@@ -1617,10 +1632,38 @@ function rehydrateMatch(raw, sim, playersById) {
     return match;
 }
 
-function saveTournamentCheckpoint() {
-    // Duos (básico): sin soporte de Continuar Torneo por ahora — no se auto-guarda checkpoint.
-    if (!sim || sim.isDuos) return;
+// Compresión del checkpoint en segundo plano (checkpointWorker.js). _ckSeq numera cada guardado:
+// si llega una compresión vieja (después de un guardado inmediato, de borrar el checkpoint o de
+// empezar otro torneo) se descarta, para no pisar un estado más nuevo.
+let _ckSeq = 0;
+let _ckWorker = null;
+let _ckWorkerBusy = false;
+let _ckWorkerFailed = false;
+
+function getCheckpointWorker() {
+    if (_ckWorker || _ckWorkerFailed) return _ckWorker;
     try {
+        _ckWorker = new Worker(new URL('./checkpointWorker.js', import.meta.url), { type: 'module' });
+        _ckWorker.onmessage = (e) => {
+            _ckWorkerBusy = false;
+            const { seq, packed, error } = e.data || {};
+            if (error || seq !== _ckSeq) return;
+            try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, packed); }
+            catch (err) { console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido'); }
+        };
+        _ckWorker.onerror = () => { _ckWorkerBusy = false; _ckWorkerFailed = true; _ckWorker = null; };
+    } catch (e) {
+        _ckWorkerFailed = true;
+        _ckWorker = null;
+    }
+    return _ckWorker;
+}
+
+// Texto JSON del checkpoint ({ savedAt, state }), o null si no hay torneo que guardar.
+function buildTournamentCheckpointJson() {
+    // Duos (básico): sin soporte de Continuar Torneo por ahora — no se auto-guarda checkpoint.
+    if (!sim || sim.isDuos) return null;
+    {
         const state = {
             careerEventId: currentCareerEventId, // null = torneo suelto; si no, id del evento de Carrera
             allPlayers: sim.allPlayers.map(p => ({
@@ -1661,19 +1704,49 @@ function saveTournamentCheckpoint() {
             matchParticipants: sim.matchParticipants,
             // Partidas en curso + cola, para que "Continuar Torneo" las reanude tal cual
             // estaban en vez de perderlas y crear otras nuevas con jugadores distintos.
-            activeMatches: serializeActiveMatches(sim.activeMatches),
+            activeMatches: CK_MATCHES_SLOT,
             queue: sim.queue.map(p => p.id),
             isWaitingForMatch: sim.isWaitingForMatch,
             nextMatchTimer: sim.nextMatchTimer
         };
-        // Sin comprimir y, si no cabe en localStorage, comprimido (storage.js). Comprimir cuesta más: se guarda menos a menudo.
-        const res = writeJson(TOURNAMENT_STORAGE_KEY, { savedAt: Date.now(), state });
-        _checkpointEvery = res.mode === 'lz' ? 6000 : 2000;
-        if (!res.ok) console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido');
+        const json = JSON.stringify({ savedAt: Date.now(), state });
+        const slot = JSON.stringify(CK_MATCHES_SLOT);
+        const at = json.indexOf(slot);
+        return json.slice(0, at) + serializeActiveMatchesJson(sim.activeMatches) + json.slice(at + slot.length);
+    }
+}
+const CK_MATCHES_SLOT = '\u0000activeMatches\u0000';
+
+// Guarda el checkpoint del torneo.
+// - immediate (Volver, salir de la página): en el acto; si hay que comprimir, comprime aquí mismo.
+// - automático: sin comprimir si cabe (rápido); si no cabe, la compresión va al worker y no bloquea.
+function saveTournamentCheckpoint({ immediate = true } = {}) {
+    try {
+        const json = buildTournamentCheckpointJson();
+        if (json == null) return;
+        if (immediate) {
+            _ckSeq++; // invalida cualquier compresión en marcha (es más vieja)
+            const res = writeJson(TOURNAMENT_STORAGE_KEY, json);
+            if (!res.ok) console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido');
+            return;
+        }
+        try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, json); _ckSeq++; return; } catch (e) { /* no cabe: se comprime */ }
+        const worker = getCheckpointWorker();
+        if (worker) {
+            if (_ckWorkerBusy) return; // ya hay una compresión en marcha: la siguiente vez
+            _ckWorkerBusy = true;
+            worker.postMessage({ seq: ++_ckSeq, raw: json });
+        } else {
+            // Sin workers (raro): compresión en el hilo principal, pero mucho menos a menudo
+            if (Date.now() - _lastLzFallback < 120000) return;
+            _lastLzFallback = Date.now();
+            writeJson(TOURNAMENT_STORAGE_KEY, json);
+        }
     } catch (e) {
         console.warn('No se pudo guardar el torneo en localStorage:', e.message);
     }
 }
+let _lastLzFallback = 0;
 
 // Finaliza el torneo (botón "Finalizar", tanto en directo como tras restaurar un checkpoint):
 // limpia el checkpoint y devuelve al menú principal, o resuelve el evento de Carrera.
@@ -1714,6 +1787,7 @@ function goBackFromTournament() {
 }
 
 function clearTournamentCheckpoint() {
+    _ckSeq++; // una compresión en marcha ya no debe volver a crear el checkpoint
     try { localStorage.removeItem(TOURNAMENT_STORAGE_KEY); } catch (e) { /* ignore */ }
 }
 
@@ -1903,10 +1977,15 @@ function getPlayerActiveMatchId(playerId) {
 function updateUI() {
     if (!sim) return;
 
-    // Checkpoint automático (throttled), torneo suelto o evento de Carrera por igual
-    if (Date.now() - _lastCheckpointSave > _checkpointEvery) {
+    // Checkpoint automático, torneo suelto o evento de Carrera por igual: cuando empieza o termina
+    // una partida (como mucho cada CHECKPOINT_MIN_GAP) y, si no, cada CHECKPOINT_EVERY. Antes era
+    // cada 2 s y, con la compresión en el hilo principal, congelaba la pantalla en torneos grandes.
+    const ckSig = sim.matchesStartedCount + '|' + sim.finishedPlayers.length + '|' + sim.activeMatches.map(m => m.id + (m.phaseIndex === -1 ? 'e' : '')).join(',');
+    const sinceCk = Date.now() - _lastCheckpointSave;
+    if ((ckSig !== _lastCheckpointSig && sinceCk > CHECKPOINT_MIN_GAP) || sinceCk > CHECKPOINT_EVERY) {
         _lastCheckpointSave = Date.now();
-        saveTournamentCheckpoint();
+        _lastCheckpointSig = ckSig;
+        saveTournamentCheckpoint({ immediate: false });
     }
 
     // 1. Queue Info

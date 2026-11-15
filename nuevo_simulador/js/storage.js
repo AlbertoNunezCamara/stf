@@ -3,7 +3,7 @@
 // compressToUTF16, MIT). El JSON se comprime ~6-10x. Se intenta siempre primero sin comprimir (rápido).
 // Lectura transparente: readJson detecta si el valor está comprimido.
 
-const MARK = '\u0001z:';
+export const MARK = '\u0001z:';
 
 // ---- LZ (compressToUTF16 / decompressFromUTF16) ----
 
