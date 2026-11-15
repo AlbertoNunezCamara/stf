@@ -121,7 +121,12 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
-    q.id = (match._buildSeq = (match._buildSeq || 0) + 1);
+    // Bots: solo a su alcance (≈ 9 m en planta y un piso arriba o abajo), nunca desde lejos
+    if (!p.isHuman) {
+        const c = pieceCenter(q), z = zOf(p), b = bottomOf(q);
+        if (Math.hypot(c.x - p.x, c.y - p.y) > 1.1 || b > z + 4.8 || b < z - 5.5) return null;
+    }
+    q.id =(match._buildSeq = (match._buildSeq || 0) + 1);
     q.mat = mat;
     const def = BUILD_MATS[mat];
     q.max = def.hp;

@@ -385,7 +385,11 @@ function fightValue(match, p, b, m, c, now) {
     const adv = mine - his + m.noise * (1 - pick) * 0.35;
     // Tercear: el rival ya está peleando con otro (lo ves u oyes)
     const busyWith = (m.fighting && m.fighting !== p) || (m.heardFight && now - m.heardFight.t < 2500);
-    const third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
+    let third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
+    // Al final, los listos no entran a tercear mientras los dos siguen enteros: esperan a que se
+    // quiten vida y entran a por el que queda tocado
+    const lateGame = match.alivePlayers.length <= 14 || match.phaseIndex >= 4;
+    if (busyWith && lateGame && pick > 0.5 && d > 5) third += hisHp > 120 ? -(0.12 + (pick - 0.5) * 0.5) : 0.1 + pick * 0.15;
     // Más gente cerca de él: riesgo de que me terceen a mí
     let crowd = 0;
     for (const o of b.mem.values()) if (o !== m && hyp(o.x, o.y, m.x, m.y) < 7) crowd++;
@@ -1061,15 +1065,25 @@ function disengageMove(match, p, b, g, threat, td, now, inZone, selfDefense) {
     const mats = p.totalMaterials;
     // Encima de él y con materiales: caja y a curarse
     if (td < 3.5 && mats >= 50) { p.isBoxed = true; p.boxTimer = 2500; return null; }
+    // Huye de todos los que tiene a la vista, no solo de uno (el más cercano pesa más)
+    let fx = 0, fy = 0, wsum = 0;
+    for (const m of b.mem.values()) {
+        if (!memVisible(m, now) || m.ref.isKnocked) continue;
+        const dm = hyp(p.x, p.y, m.x, m.y);
+        if (dm > 12) continue;
+        const w = 1 / Math.max(0.5, dm);
+        fx += m.x * w; fy += m.y * w; wsum += w;
+    }
+    const ex = wsum ? fx / wsum : e.x, ey = wsum ? fy / wsum : e.y;
     const okCover = coverFilter(p, b, now, inZone);
     if (!b.cover || now > b.cover.until) {
-        const c = World.findCover(p.x, p.y, e.x, e.y, 5, okCover);
+        const c = World.findCover(p.x, p.y, ex, ey, 5, okCover);
         b.cover = c ? { x: c.x, y: c.y, until: now + 3000 } : null;
     }
     if (b.cover) return b.cover;
-    const d = hyp(p.x, p.y, e.x, e.y) || 1;
+    const d = hyp(p.x, p.y, ex, ey) || 1;
     const s = match.storm;
-    let x = p.x + (p.x - e.x) / d * 4, y = p.y + (p.y - e.y) / d * 4;
+    let x = p.x + (p.x - ex) / d * 4, y = p.y + (p.y - ey) / d * 4;
     if (!inZone(x, y)) { x = (x + s.x) / 2; y = (y + s.y) / 2; }
     return { x, y };
 }
