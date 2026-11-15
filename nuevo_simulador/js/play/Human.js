@@ -19,7 +19,7 @@ const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por
 const BOT_FLY_SPEED = 5;                                  // = MatchPlayer (speed al saltar del autobús)
 const GLIDER_AT = 55;                                     // metros sobre el suelo: se abre el planeador
 const SWING_MS = 420;
-const GRAVITY = 22, JUMP_V = 7.6;                         // m/s² y m/s (salto de ~1,3 m)
+const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
