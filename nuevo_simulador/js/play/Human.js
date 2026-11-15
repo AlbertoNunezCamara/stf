@@ -13,7 +13,7 @@ const S = 8;
 export const BUS_ALT = 140;
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
-const FIRE_RATE = { RIFLE: 5.5, SHOTGUN: 0.9 };         // disparos por segundo
+const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const RANGE_M = { RIFLE: 120, SHOTGUN: 22, PICKAXE: 2.8 };
 const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
 const BOT_FLY_SPEED = 5;                                  // = MatchPlayer (speed al saltar del autobús)
@@ -27,13 +27,34 @@ const SLIDE_MIN = SPRINT * 0.85;                          // velocidad mínima p
 const SLIDE_START = 1.3, SLIDE_MAX = 1.8;                 // u/s al empezar (10,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
-const MANTLE_REACH = 1.5;                                 // m por encima de los pies a los que llegan las manos
+const MANTLE_REACH = 2.2;                                 // m por encima de los pies a los que llegan las manos
 const MANTLE_MS = 380;
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.95 : p.crouched ? 1.15 : 1.7;
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+// Objetos sólidos del mapa (rocas, coches, contenedores…): ocupan celdas de 2 m que la IA no pisa.
+// El jugador puede estar encima y trepar a ellos como a una construcción. Solo cuentan en celdas
+// bloqueadas (lo bajo y fino, como una valla, se sigue atravesando como antes).
+const OBJ_N = 400, OBJ_CELL = 100 / OBJ_N;
+// Lo más alto de un objeto en la celda de (x, y) por debajo de zRef + 1,3 m (como Builds.surfaceAt)
+function objSurfaceAt(x, y, zRef = Infinity) {
+    if (!World.cellObjs || x < 0 || y < 0 || x >= 100 || y >= 100 || World.isWalkable(x, y)) return -Infinity;
+    const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
+    let best = -Infinity;
+    if (list) for (const c of list) {
+        const ob = World.objects[c.obj];
+        if (!ob || !ob.alive || ob.kind === 'tree' || c.hi == null) continue;
+        if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
+    }
+    return best;
+}
+// Suelo para unos pies a la altura z: terreno, construcciones, edificios del mapa y objetos
+function groundUnder(match, x, y, z) {
+    return Math.max(World.heightAt(x, y), Builds.surfaceAt(match, x, y, z), Builds.mapSurfaceAt(x, y, z), objSurfaceAt(x, y, z));
+}
 
 // Ganchos de la vista (PlayView): los impactos se calculan contra donde se VE a cada rival (el
 // dibujo va suavizado unos ms por detrás de la simulación) y las balas salen del cañón del arma.
@@ -225,13 +246,18 @@ function jumpNow(p, inp) {
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
     let z = typeof p.z === 'number' ? p.z : g;
-    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z));
+    const support = groundUnder(match, p.x, p.y, z);
     p.vz = p.vz || 0;
     const wantJump = !p.isOpeningChest && (inp.jump || now - (inp.jumpAt || 0) < JUMP_BUFFER);
     if (!p.airborne) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
-        if (wantJump) { p.airborne = true; jumpNow(p, inp); }
+        if (wantJump) {
+            p.airborne = true; jumpNow(p, inp);
+            // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
+            const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z));
+            if (c < z + JUMP_V * JUMP_V / (2 * GRAVITY) + HEAD_H) underLip(p, match, inp, z);
+        }
         if (p.airborne) p._fallFrom = z;
     } else if (wantJump && p._coyote && now - p._coyote < COYOTE && p.vz <= 0) {
         // Acaba de pisar el vacío: aún puede saltar
@@ -247,10 +273,10 @@ function vertical(p, match, inp, dt, now) {
         // Techo (construcción o planta de un edificio): la cabeza choca y empieza a caer
         if (p.vz > 0) {
             const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0));
-            if (z + HEAD_H > ceil) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
+            if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0)); // superficies hasta 0,3 m por encima de los pies
+        const land = groundUnder(match, p.x, p.y, z - 1.0);   // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -265,7 +291,7 @@ function vertical(p, match, inp, dt, now) {
         }
     }
     p.z = z;
-    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y)) {
+    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y) && !(objSurfaceAt(p.x, p.y) >= z - 0.35)) {
         const w = World.nearestWalkable(p.x, p.y, 4);
         if (w) { p.x = w.x; p.y = w.y; }
     }
@@ -328,7 +354,18 @@ function stepMove(p, match, v, dt) {
     // (antes bastaba con ir alto: saltando cuesta abajo te colabas y luego te recolocaba de golpe)
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const supported = (x, y) => match.builds && match.builds.length && Builds.surfaceAt(match, x, y, z) > World.heightAt(x, y) + 1.5;
-    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y))
+    const onObject = (x, y) => { const t = objSurfaceAt(x, y); return t > -Infinity && z >= t - 0.35; };   // encima de una roca, un coche…
+    // Subiendo en un salto no se mete bajo el borde de un suelo al que va a llegar con las manos (se
+    // daría con la cabeza): se queda pegado al borde y trepa
+    // (solo si es un borde: si ya tiene ese techo encima, por ejemplo dentro de una casa, no)
+    let rise = p.airborne && p.vz > 0 ? p.vz * p.vz / (2 * GRAVITY) : 0;
+    const lowRoof = (x, y) => {
+        const c = Math.min(Builds.ceilingAt(match, x, y, z), Builds.mapCeilingAt(x, y, z));
+        return c < z + rise + HEAD_H && c + 0.2 <= z + rise + MANTLE_REACH;
+    };
+    if (rise && lowRoof(p.x, p.y)) rise = 0;
+    const lip = (x, y) => rise > 0 && lowRoof(x, y);
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
         && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
@@ -375,7 +412,7 @@ function slideStep(p, match, inp, len, dt) {
     }
     // Pendiente bajo los pies en la dirección del deslizamiento (terreno, rampas y suelos)
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-    const hAt = (x, y) => Math.max(World.heightAt(x, y), Builds.surfaceAt(match, x, y, z), Builds.mapSurfaceAt(x, y, z));
+    const hAt = (x, y) => groundUnder(match, x, y, z);
     const L = 0.1;
     const slope = Math.max(-1, Math.min(1, (hAt(p.x + sl.dx * L, p.y + sl.dy * L) - hAt(p.x, p.y)) / (L * S)));
     sl.s = Math.min(SLIDE_MAX, sl.s - (SLIDE_FRICTION + SLIDE_SLOPE * slope) * dt);
@@ -384,34 +421,69 @@ function slideStep(p, match, inp, len, dt) {
 }
 
 // ---------- Trepar ----------
-// En el aire, empujando hacia un borde (suelo construido, rampa, tejado o planta de un edificio)
-// que queda a mano (hasta MANTLE_REACH por encima de los pies), se agarra y sube encima.
+// En el aire, empujando hacia un borde (suelo construido, rampa, tejado o planta de un edificio,
+// roca, coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies), se
+// agarra y sube encima. Se mira en la dirección en la que empujas y en la que vas, a varias
+// distancias, para que no falle por llegar en diagonal o algo deprisa.
 function tryMantle(p, match, inp, z, now) {
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
     if (len < 0.01 || p.isOpeningChest || p.isHealing) return false;
-    const dx = inp.dx / len, dy = inp.dy / len;
     const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
-    for (const d of [0.05, 0.09]) {
+    const dirs = [[inp.dx / len, inp.dy / len]];
+    const v = p._vel, vl = v ? Math.hypot(v[0], v[1]) : 0;
+    if (vl > 0.2) {
+        const vx = v[0] / vl, vy = v[1] / vl;
+        if (vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
+    }
+    for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1]) {
         const x = p.x + dx * d, y = p.y + dy * d;
-        if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) return false;
+        if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
-        const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref));
+        const obj = objSurfaceAt(x, y, ref);
+        const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref), obj);
         if (top <= z + 0.35 || top > z + MANTLE_REACH || top < g + 0.3) continue;
-        if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5)) continue;
-        // Sitio para la cabeza al subir y encima del borde
-        const roof = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z),
-            Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top));
-        if (roof < top + HEAD_H) continue;
+        if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
+        // Sitio para la cabeza encima del borde
+        if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top)) < top + HEAD_H) continue;
+        // ...y al subir. Si ha saltado pegado al borde y ya tiene el suelo encima de la cabeza, se
+        // agarra desde justo antes del borde (a menos de 0,8 m hacia atrás)
+        const roofAt = (bx, by) => Math.min(Builds.ceilingAt(match, bx, by, z), Builds.mapCeilingAt(bx, by, z));
+        let sx = p.x, sy = p.y;
+        if (roofAt(sx, sy) < top + HEAD_H) {
+            sx = null;
+            for (const b of [0.03, 0.06, 0.1]) {
+                const bx = p.x - dx * b, by = p.y - dy * b;
+                if (roofAt(bx, by) >= top + HEAD_H && !Builds.moveBlocked(match, p, p.x, p.y, bx, by) && !Builds.mapMoveBlocked(p, p.x, p.y, bx, by)) { sx = bx; sy = by; break; }
+            }
+            if (sx == null) continue;
+        }
         // Ninguna pared entre medias a la altura del cuerpo ya subido
         const up = { z: top };
-        if (Builds.moveBlocked(match, up, p.x, p.y, x, y) || Builds.mapMoveBlocked(up, p.x, p.y, x, y)) continue;
-        p._mantle = { x0: p.x, y0: p.y, z0: z, x1: x, y1: y, z1: top, t0: now, dur: MANTLE_MS * (0.6 + 0.4 * (top - z) / MANTLE_REACH) };
+        if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
+        p._mantle = { x0: sx, y0: sy, z0: z, x1: x, y1: y, z1: top, t0: now, dur: MANTLE_MS * (0.6 + 0.4 * (top - z) / MANTLE_REACH) };
         p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
         if (p.sliding) endSlide(p, false);
         return true;
     }
     return false;
 }
+// Saltando justo debajo del borde de un suelo (hacia el que empuja): en vez de darse con la cabeza,
+// se recoloca hasta 0,8 m hacia atrás, fuera del borde, y sigue subiendo (así puede trepar)
+function underLip(p, match, inp, z) {
+    const len = Math.hypot(inp.dx || 0, inp.dy || 0);
+    if (len < 0.01) return false;
+    const dx = inp.dx / len, dy = inp.dy / len;
+    for (const b of [0.03, 0.06, 0.1]) {
+        const bx = p.x - dx * b, by = p.y - dy * b;
+        if (Math.min(Builds.ceilingAt(match, bx, by, z), Builds.mapCeilingAt(bx, by, z)) < z + HEAD_H + 1) continue;
+        if (Builds.moveBlocked(match, p, p.x, p.y, bx, by) || Builds.mapMoveBlocked(p, p.x, p.y, bx, by)) return false;
+        if (!(World.isWalkable(bx, by) || World.isIndoor(bx, by) || objSurfaceAt(bx, by) <= z)) return false;
+        p.x = bx; p.y = by;
+        return true;
+    }
+    return false;
+}
+
 // Animación de trepar: primero sube, luego pasa por encima del borde
 function mantleStep(p, now) {
     const m = p._mantle, t = Math.min(1, (now - m.t0) / m.dur);
