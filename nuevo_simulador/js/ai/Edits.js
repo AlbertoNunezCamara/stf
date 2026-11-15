@@ -199,7 +199,7 @@ export function door(match, p, q, nx, ny, now) {
 }
 
 // ---------- bajar editando el suelo ----------
-const LEAVING = new Set(['STORM', 'ROTATE', 'DISENGAGE', 'CHASE', 'LOOT', 'FARM', 'REGROUP', 'REVIVE', 'REBOOT']);
+const LEAVING = new Set(['STORM', 'ROTATE', 'DISENGAGE', 'CHASE', 'LOOT', 'PICKUP', 'FARM', 'REGROUP', 'REVIVE', 'REBOOT']);
 function maybeDrop(match, p, now) {
     if (now < (p._dropCheck || 0)) return;
     p._dropCheck = now + 600 + rnd() * 400;
