@@ -841,8 +841,13 @@ export function act(match, p, now) {
         const cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) ? att : close;
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
-    if (p.isBoxed && !p.isHealing && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
+    if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
     if (g.type !== 'SURGE_POS') p._surgePerch = 0;
+
+    // Reflejo defensivo: le están dando (o le pasan balas rozando) y está al descubierto → se tapa,
+    // haga lo que haga. Todos reaccionan; lo rápido y lo bien que lo hacen depende de sus stats
+    const cover = underFire(match, p, b, now, threat);
+    if (cover) return cover.move;
 
     switch (g.type) {
         case 'STORM': selfDefense(); return safePoint(match, p);
@@ -929,6 +934,86 @@ export function act(match, p, now) {
         case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe);
     }
     return null;
+}
+
+// ---------- defensa al recibir disparos ----------
+// Devuelve null (sigue con su objetivo) o { move } cuando el reflejo manda este tick.
+//  · Con materiales: se encaja (p.isBoxed → Builds levanta las paredes empezando por la que mira
+//    al tirador y un techo). Tarda en reaccionar según construcción, reflejos y percepción (pro:
+//    ~0,1 s; manco: ~0,7 s); los de poca percepción a veces se equivocan de lado (tapan hacia
+//    donde creen que vino el tiro, y con pocos materiales eso les deja vendidos).
+//  · Sin materiales: devuelve el fuego si le ve y corre a la cobertura natural más cercana.
+//  · Picando, abriendo cofres o curándose a pelo: lo deja.
+function underFire(match, p, b, now, threat) {
+    const hpT = p.hp + (p.shield || 0);
+    if (b.fireHp == null) b.fireHp = hpT;
+    const att0 = p.lastThreat && isFoe(p, p.lastThreat) ? p.lastThreat : null;
+    const shotAt = att0 && now - (p.lastThreatTime || 0) < 600;
+    // Le dan, o (si se entera: percepción) le pasan balas rozando
+    let alarm = hpT < b.fireHp - 0.5 && shotAt;
+    if (!alarm && shotAt && b.missT !== p.lastThreatTime) { b.missT = p.lastThreatTime; alarm = rnd() < 0.35 + st(p, 'perception') * 0.6; }
+    if (alarm) {
+        if (!b.fire || now - b.fire.last > 2500) {
+            // Evento nuevo: cuándo reacciona y si lee bien de dónde viene
+            const bs = st(p, 'build'), rf = st(p, 'reflexes'), per = st(p, 'perception');
+            const delay = 60 + Math.pow(1 - bs, 1.2) * 380 + (1 - rf) * 180 + (1 - per) * 120 - pro(p, 'build') * 40 + rnd() * 80;
+            const misread = rnd() < (1 - per) * 0.35 && hyp(p.x, p.y, att0.x, att0.y) > 4;
+            b.fire = { start: now, at: now + Math.max(40, delay), last: now, by: att0, misread, dmg: 0 };
+        }
+        b.fire.last = now; b.fire.by = att0; b.fire.dmg += b.fireHp - hpT;
+    }
+    b.fireHp = hpT;
+    const f = b.fire;
+    if (!f || now - f.last > 1800 || !f.by || !f.by.alive) return null;
+    if (now < f.at) return null;                                   // aún no ha reaccionado
+    if (p.isKnocked || p.isShockwaving || p.isReviving || p.isRebooting) return null;
+    const att = f.by;
+    // Lo que hacía quieto lo deja: picar y abrir cofres; curarse a pelo con algo largo también
+    if (p.isFarming) { p.isFarming = false; b.farm = null; if (b.goal && b.goal.type === 'FARM') b.goal.done = true; }
+    const mats = p.totalMaterials || 0;
+    if (p.isHealing && p.waitTime > 700 && mats < 10 && rnd() < 0.5 + st(p, 'composure') * 0.5) {
+        p.isHealing = false; p.activeHealItem = null; p.waitTime = 0; p.speed = p.normalSpeed;
+        b.healBlock = now + 2500;
+    }
+    // ¿Está tapado de él? (una construcción o el terreno en medio)
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const az = typeof att.z === 'number' ? att.z : World.heightAt(att.x, att.y);
+    const covered = Builds.segmentHit(match, p.x, p.y, pz + 1.6, att.x, att.y, az + 1.3, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
+    // Va de cara a por él con escopeta y le tiene encima: mejor seguir disparando
+    const pushing = b.goal && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD') && b.goal.target === att && p.inventory.shotgun && hyp(p.x, p.y, att.x, att.y) < 1.6 && hpT > 90;
+    if (pushing) return null;
+    if (mats >= 10 && !p.inStorm) {
+        if (covered && Builds.enclosure(match, p).walls >= 3) return null;
+        // Lee mal de dónde vino: Builds tapa primero hacia lo que cree (su recuerdo del tirador)
+        if (f.misread && !f.fakeSet) {
+            f.fakeSet = true;
+            const m = b.mem.get(att.id);
+            if (m) { const a = Math.atan2(att.y - p.y, att.x - p.x) + (rnd() < 0.5 ? 1 : -1) * (1.2 + rnd() * 1.2), dd = hyp(p.x, p.y, att.x, att.y); m.x = clamp(p.x + Math.cos(a) * dd, 0, 100); m.y = clamp(p.y + Math.sin(a) * dd, 0, 100); m.t = now; m.err = 3; m.seenT = 0; }
+        }
+        p.isBoxed = true;
+        p.boxTimer = Math.max(p.boxTimer || 0, 1500);
+        b.coverUntil = now + 1500;
+        if (!f.said) { f.said = true; b.history.unshift({ t: now, text: f.misread ? 'Le disparan: se tapa (hacia el lado que no es)' : 'Le disparan: se tapa' }); if (b.history.length > 6) b.history.length = 6; }
+        // Si le ve, devuelve el fuego mientras sube las paredes (editará para asomarse)
+        const m = b.mem.get(att.id);
+        if (m && memVisible(m, now) && !p.isHealing) { p.shootTarget = att; p.shootMode = 'defend'; }
+        // Para que le quepan las paredes, al centro de su casilla
+        const cx = (Builds.tileOf(p.x) + 0.5) * Builds.TILE, cy = (Builds.tileOf(p.y) + 0.5) * Builds.TILE;
+        return { move: hyp(p.x, p.y, cx, cy) > 0.07 ? { x: cx, y: cy } : null };
+    }
+    if (covered) return null;
+    // Sin materiales: devolver el fuego si puede y buscar cobertura natural
+    const m = b.mem.get(att.id);
+    if (m && memVisible(m, now) && hasGun(p) && !p.isHealing) { p.shootTarget = att; p.shootMode = 'defend'; }
+    const s = match.storm;
+    const inZone = (x, y) => hyp(x, y, s.x, s.y) <= Math.max(0.5, s.radius - 0.8);
+    if (!f.cover || now > f.cover.until) {
+        const c = World.findCover(p.x, p.y, att.x, att.y, 3 + st(p, 'positioning') * 2, inZone);
+        f.cover = c ? { x: c.x, y: c.y, until: now + 2000 } : { none: true, until: now + 1000 };
+    }
+    if (f.cover.none) return null;
+    if (!f.said) { f.said = true; b.history.unshift({ t: now, text: 'Le disparan sin materiales: busca cobertura' }); if (b.history.length > 6) b.history.length = 6; }
+    return { move: hyp(p.x, p.y, f.cover.x, f.cover.y) > 0.25 ? { x: f.cover.x, y: f.cover.y } : null };
 }
 
 // Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
