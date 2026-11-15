@@ -370,6 +370,79 @@ function ring(b, w, d, y, hgt, color, out = 0.12) {
 // cae en la cuadrícula devuelve null y el arquetipo lo dibuja macizo como antes.
 // o: wall, inner, floor, frame, glass, mat ('wood'|'stone'|'metal'), door (índice de casilla de la
 // fachada), bigDoor, backDoor, winP, frontOnly, furn ('home'|'shop'|'barn'|'store'), partition
+// Navegación por dentro (bots) y sitios para cofres de un edificio con interior (ver World.js):
+//  nodes: centro de cada casilla transitable de cada planta { x, y (mapa), z (m, suelo), f }
+//  edges: [a, b, via] entre casillas vecinas sin tabique en medio, y por las escaleras
+//         (via = puntos [x, y, z] del pie y lo alto de la rampa)
+//  doors: { node, in: [x, y], out: [x, y] } puertas de la planta baja y el punto de fuera
+//  slots: { x, y, z, rot } sitio para un cofre: pegado a una pared, sin muebles, escalera ni paso
+function indoorNav(b, s) {
+    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished } = s;
+    const key = (i, j) => i + ',' + j;
+    const zOf = (f) => F + f * WALL_H + 0.2;
+    const rampAt = new Set(ramps.map(r => key(r.i, r.j) + ',' + r.lvl));
+    const id = new Map(), nodes = [];
+    const pt = (lx, lz) => b.toMap(lx, lz);
+    for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const k = key(i, j) + ',' + f;
+        if (hole.has(k) || rampAt.has(k)) continue;   // hueco de la escalera o la propia rampa
+        const [mx, my] = pt(...tileC(i, j));
+        id.set(k, nodes.length);
+        nodes.push({ x: mx, y: my, z: zOf(f), f });
+    }
+    const N = (i, j, f) => id.get(key(i, j) + ',' + f);
+    const edges = [];
+    for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const a = N(i, j, f);
+        if (a === undefined) continue;
+        const r = N(i + 1, j, f);
+        // Tabique entre las columnas partI-1 y partI (filas 1..nz-1), con su puerta en la fila partJd[f]
+        if (r !== undefined && !(partI > 0 && i + 1 === partI && j >= 1 && j !== partJd[f])) edges.push([a, r, null]);
+        const u = N(i, j + 1, f);
+        if (u !== undefined) edges.push([a, u, null]);
+    }
+    // Escaleras: de la casilla del pie de la rampa (planta f) a la de lo alto (planta f + 1)
+    for (const r of ramps) {
+        const [cx, cz] = tileC(r.i, r.j);
+        const top = N(r.i + r.dx, r.j + r.dz, r.lvl + 1);
+        let bot = N(r.i - r.dx, r.j - r.dz, r.lvl);
+        if (bot === undefined) bot = r.dx ? (N(r.i, r.j + 1, r.lvl) ?? N(r.i, r.j - 1, r.lvl)) : (N(r.i + 1, r.j, r.lvl) ?? N(r.i - 1, r.j, r.lvl));
+        if (top === undefined || bot === undefined) continue;
+        const [lx, ly] = pt(cx - r.dx * CELL * 0.4, cz - r.dz * CELL * 0.4);
+        const [hx, hy] = pt(cx + r.dx * CELL * 0.4, cz + r.dz * CELL * 0.4);
+        edges.push([bot, top, [[lx, ly, zOf(r.lvl)], [hx, hy, zOf(r.lvl + 1)]]]);
+    }
+    // Puertas de la planta baja: delante (fila nz-1, hacia +z) y detrás (fila 0, hacia -z)
+    const doors = [];
+    const door = (i, j, sg, far) => {
+        const n = N(i, j, 0);
+        if (n === undefined) return;
+        const [tx, tz] = tileC(i, j);
+        doors.push({ node: n, in: pt(tx, tz + sg * (CELL / 2 - 0.6)), out: pt(tx, tz + sg * (CELL / 2 + far)) });
+    };
+    door(doorI, nz - 1, 1, L > 1.1 ? CELL + 0.8 : 1.0);   // con el suelo alto, al pie de la rampa de entrada
+    if (backI >= 0 && L <= 1.1) door(backI, 0, -1, 1.0);
+    const slots = [];
+    const doorT = new Set([key(doorI, nz - 1) + ',0', key(backI, 0) + ',0']);
+    for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const k = key(i, j) + ',' + f;
+        if (!id.has(k) || stairT.has(key(i, j)) || doorT.has(k) || furnished.has(k)) continue;
+        const [tx, tz] = tileC(i, j), off = CELL / 2 - 0.6;
+        // Pegado a cada pared exterior de la casilla (en las esquinas, dos sitios; en medio de la
+        // sala ninguno: estorbaría)
+        const walls = [];
+        if (j === 0) walls.push([0, -off]); else if (j === nz - 1) walls.push([0, off]);
+        if (i === 0) walls.push([-off, 0]); else if (i === nx - 1) walls.push([off, 0]);
+        const [cx, cy] = pt(tx, tz);
+        for (const [ox, oz] of walls) {
+            const [mx, my] = pt(tx + ox, tz + oz);
+            // Mirando hacia dentro de la sala (Loot3D: el frente del cofre es +z local)
+            slots.push({ x: mx, y: my, z: zOf(f), rot: Math.atan2(cx - mx, cy - my) });
+        }
+    }
+    return { nav: { nodes, edges, doors }, slots };
+}
+
 function shell(b, rng, w, d, floors, o = {}) {
     if (!MAP || !b.toMap || !b.isFit || !b.isFit()) return null;
     const nx = Math.round(w / CELL), nz = Math.round(d / CELL);
@@ -563,10 +636,12 @@ function shell(b, rng, w, d, floors, o = {}) {
     }
 
     // --- Tabique con puerta (plantas con sitio de sobra) ---
+    let partI = -1;
+    const partJd = [];
     if (o.partition !== false && nx >= 3 && nz >= 3 && stairAxis !== 'z') {
-        const p = Math.floor(nx / 2), x = -w / 2 + p * CELL;
+        const p = partI = Math.floor(nx / 2), x = -w / 2 + p * CELL;
         for (let f = 0; f < floors; f++) {
-            const yb = L + f * WALL_H, jd = 1 + Math.floor(rng() * (nz - 1));
+            const yb = L + f * WALL_H, jd = partJd[f] = 1 + Math.floor(rng() * (nz - 1));
             for (let j = 1; j < nz; j++) {
                 const z0 = -d / 2 + j * CELL, z1 = z0 + CELL, hl = j === jd ? DOOR_HOLE : null;
                 const T = { nr: true, piece: wallP(x, z0, x, z1, f, hl) };
@@ -618,6 +693,7 @@ function shell(b, rng, w, d, floors, o = {}) {
         barn: ['hay', 'crates', 'hay', 'hay'],
     }[o.furn || 'home'] || ['table'];
     const CENTER_OK = new Set(['table', 'rug', 'crates', 'hay']);
+    const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -636,6 +712,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             else if (!CENTER_OK.has(kind)) continue;
             if (kind === 'rug' || kind === 'table') { ox = 0; oz = 0; }
             item(tx + ox, yb, tz + oz, rot, kind);
+            furnished.add(key(i, j) + ',' + f);
         }
     }
 
@@ -644,6 +721,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
         lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
+        ...indoorNav(b, { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
