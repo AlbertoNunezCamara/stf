@@ -153,6 +153,15 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
         for (const [o, x, y] of q._push) { o.x = x; o.y = y; if (o._vel) o._vel[0] = o._vel[1] = 0; }
         delete q._push;
     }
+    // Suelo, rampa o cono que se le mete a alguien por los pies: lo sube encima (como al pisarlo)
+    if (q.kind !== 'wall' && match.alivePlayers) {
+        const u0 = (x) => x / TILE;
+        for (const o of match.alivePlayers) {
+            if (!o || o.inBus || o.isFlying || typeof o.z !== 'number' || tileOf(o.x) !== q.gx || tileOf(o.y) !== q.gy) continue;
+            const sp = pieceSpan(q, u0(o.x) - q.gx, u0(o.y) - q.gy);
+            if (sp && sp[1] > o.z && sp[1] - o.z <= BODY_H) o.z = sp[1];
+        }
+    }
     if (match.builds.length > MAX_PIECES) {
         const old = match.builds.shift();
         unregister(I, old);
@@ -730,14 +739,67 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 
-// Distancia mínima (unidades de mapa) entre el centro de un jugador y una pared: 0,88 m = medio
-// grosor de la pared (0,15 m) + lo que sobresale el cuerpo (brazos a 0,73 m; el cilindro de
+// ---------- El cuerpo de un jugador contra las construcciones ----------
+// Distancia mínima (unidades de mapa) entre el centro de un jugador y una pared: 0,84 m = medio
+// grosor de la pared (0,1 m) + lo que sobresale el cuerpo (brazos a 0,73 m; el cilindro de
 // impacto de los disparos mide 0,62 m). Con menos, medio cuerpo asomaba por el otro lado y se le
 // podía disparar a través de la pared.
-export const BODY_R = 0.11;
+export const BODY_R = 0.105;
+// Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
+// que se le meten por arriba
+export const BODY_H = 2.85;
+// Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
+export const PIECE_TH = 0.2;
+const RAMP_UNDER = PIECE_TH * Math.SQRT2;   // grosor en vertical de una rampa de 45°
+
+// Lo que ocupa en vertical una pieza (no pared) en el punto (u, v) de su casilla: [abajo, arriba]
+// en metros, o null si ahí no hay nada (hueco de la edición)
+function pieceSpan(q, u, v) {
+    const b = bottomOf(q);
+    if (q.kind === 'floor') return q.edit && !solidAt(q, u, v) ? null : [b, b + PIECE_TH];
+    const h = surfaceHeight(q, u, v);
+    if (h === null) return null;
+    if (q.kind === 'cone' && !q.edit) return [b, b + h];          // pirámide maciza
+    return [b + h - (q.kind === 'ramp' ? RAMP_UNDER : PIECE_TH), b + h];
+}
+
+// Puntos del cuerpo (en planta) con lo que se tolera por debajo y lo alto que llega en cada uno:
+// el centro y dos anillos (piernas y cabeza a 0,4 m; brazos y hombros a BODY_R). Por debajo se
+// tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
+const BODY_PTS = (() => {
+    const pts = [[0, 0, 0.75, BODY_H]];
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 2.05]]) {
+        for (let i = 0; i < 8; i++) {
+            const a = i * Math.PI / 4;
+            pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);
+        }
+    }
+    return pts;
+})();
+
+// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos: Map
+// pieza → metros de solape sumados por los puntos del cuerpo. Las piezas de los edificios del
+// mapa (escaleras, plantas) tienen su propia forma de andar y no cuentan.
+export function bodyOverlap(match, x, y, z, only = null) {
+    const out = new Map();
+    if (!match || !match.builds || !match.builds.length) return out;
+    const I = ix(match), now = Date.now();
+    for (const [ox, oy, low, top] of BODY_PTS) {
+        const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
+        for (const q of piecesIn(I, gx, gy)) {
+            if (q.phased || q.kind === 'wall' || q.static || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
+            if (!sp) continue;
+            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + low);
+            if (o > 0) out.set(q, (out.get(q) || 0) + o);
+        }
+    }
+    return out;
+}
 
 // Pared (cerrada) que corta el paso al moverse de (x0,y0) a (x1,y1). Ninguna se atraviesa:
-// las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas.
+// las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas. Para el
+// jugador humano también los suelos, rampas y conos que se le meterían en el cuerpo.
 export function moveBlocked(match, p, x0, y0, x1, y1) {
     if (!match.builds || !match.builds.length) return null;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(x0, y0);
@@ -750,34 +812,55 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     const probes = [[x1 + dx / len * BODY_R, y1 + dy / len * BODY_R]];
     if (Math.abs(dx) > 1e-9) probes.push([x1 + Math.sign(dx) * BODY_R, y1]);
     if (Math.abs(dy) > 1e-9) probes.push([x1, y1 + Math.sign(dy) * BODY_R]);
-    const now = Date.now(), notWall = (q) => q.kind !== 'wall';
+    const now = Date.now(), over = new Set();
+    const skip = (q) => q.kind !== 'wall' || over.has(q);
     // Pies, rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en
     // cuesta, subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo
     // entero. Los pies cuentan: sin ellos, en cuesta (pared medio enterrada) se saltaba por encima.
-    for (const h of [0.15, 0.5, 1.0, 1.7]) {
+    // Y la cabeza (2,2 m) contra paredes levantadas del suelo (con la base por encima de los pies):
+    // en cuesta abajo se colaba por debajo. Con las demás no, que una puerta editada en cuesta se
+    // queda baja; ni con los edificios del mapa (sus puertas son más bajas).
+    for (const h of [0.15, 0.5, 1.0, 1.7, 2.2]) {
         for (const [ex, ey] of probes) {
-            const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
-            if (hit) return hit.piece;
+            for (;;) {
+                const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, h > 2 ? (q) => skip(q) || q.static : skip);
+                if (!hit) break;
+                if (h > 2 && bottomOf(hit.piece) <= z + 0.5) { over.add(hit.piece); continue; }
+                // Pared que no llega más arriba de los pies al pasar sobre ella (la de arriba de una
+                // rampa: al llegar al final de la rampa los pies van a su altura): se pasa por encima
+                const t = Math.max(0, hit.t - 0.002);
+                const cx = x0 + (ex - x0) * t, cy = y0 + (ey - y0) * t;
+                const zc = Math.max(z, surfaceAt(match, cx, cy, z));
+                if (bottomOf(hit.piece) + (hit.piece.h || LEVEL_H) <= zc + 0.25) { over.add(hit.piece); continue; }
+                return hit.piece;
+            }
         }
+    }
+    // Suelos, rampas y conos: no se puede meter el cuerpo en ellos (ni por un lado ni por debajo).
+    // Solo cuenta lo que empeora: si ya estaba metido (le construyeron encima), puede salir.
+    if (p.isHuman) {
+        const now0 = bodyOverlap(match, x0, y0, z), then = bodyOverlap(match, x1, y1, z);
+        for (const [q, o] of then) if (o > (now0.get(q) || 0) + 0.01) return q;
     }
     return null;
 }
 
-// Techo: la superficie más baja (suelo, rampa o cono) por encima de la cabeza en (x, y) para
-// alguien con los pies en z (+Infinity si no hay). Saltando no se atraviesa desde abajo.
+// Techo: lo más bajo de un suelo, rampa o cono por encima de la cabeza en (x, y) para alguien
+// con los pies en z (+Infinity si no hay): en el centro y alrededor de la cabeza (0,4 m).
+// Saltando no se atraviesa desde abajo (Human: la cabeza llega a z + BODY_H).
 export function ceilingAt(match, x, y, z) {
     if (!match || !match.builds || !match.builds.length) return Infinity;
     const I = ix(match), now = Date.now();
-    const gx = tileOf(x), gy = tileOf(y);
-    const u = x / TILE - gx, v = y / TILE - gy;
     let best = Infinity;
-    for (const q of piecesIn(I, gx, gy)) {
-        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
-        const b = bottomOf(q);
-        let zs;
-        if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; zs = b; }
-        else { const h = surfaceHeight(q, u, v); if (h === null) continue; zs = b + h - 0.2; }
-        if (zs >= z + 1.8 && zs < best) best = zs;   // por encima de la cabeza (no lo que ya corta el cuerpo)
+    for (const [ox, oy] of BODY_PTS.slice(0, 9)) {
+        const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
+        for (const q of piecesIn(I, gx, gy)) {
+            if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
+            const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
+            if (!sp) continue;
+            // Por encima de la rodilla (lo que pisa o tiene al lado no es techo)
+            if (sp[0] >= z + 1.0 && sp[0] < best) best = sp[0];
+        }
     }
     return best;
 }
