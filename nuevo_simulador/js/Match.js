@@ -1081,6 +1081,7 @@ export class Match {
         if (b.isHealing) hit *= 1.1;
         if (b.airborne) hit *= 0.85;                                // saltando cuesta más darle (bots y humanos)
         if (b.isCrouching && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
+        hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
 
         let finalDamage = 0;

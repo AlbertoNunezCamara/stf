@@ -28,6 +28,9 @@ const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const rnd = Math.random;
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], centrada
 export const st = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+// Nivel "pro" de un sub-stat: 0 hasta 65, ~0,37 en 80, ~0,66 en 90 y 1 en 100. Lo que hace a los
+// mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva) sin tocar a los normales
+export const pro = (p, k) => Math.pow(clamp((st(p, k) - 0.65) / 0.35), 1.2);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
 const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
@@ -135,11 +138,12 @@ export function perceive(match, p, now) {
         }
     }
     if (now < b.nextPerceive) return;
-    b.nextPerceive = now + 360 - per * 180 + rnd() * 80;
+    const perP = pro(p, 'perception');
+    b.nextPerceive = now + 360 - per * 180 - perP * 90 + rnd() * 80 * (1 - perP * 0.7);
 
     const busy = p.isHealing || p.isOpeningChest || p.isFarming;
-    const range = 11 + per * 12;                        // 90-185 m
-    const half = (68 + per * 32) * Math.PI / 180 * (busy ? 0.65 : 1);
+    const range = 11 + per * 12 + perP * 5;             // 90-185 m (los pros, hasta 225 m)
+    const half = (68 + per * 32 + perP * 20) * Math.PI / 180 * (busy ? 0.65 + perP * 0.2 : 1);
     let facing = p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
     if (!(p.aimUntil && now < p.aimUntil) && Math.hypot(p.vx || 0, p.vy || 0) < 0.01) {
         // Parado (aguantando, en su caja, picando...): va mirando alrededor, y sobre todo hacia
@@ -175,7 +179,7 @@ export function perceive(match, p, now) {
         }
         const loud = now - (e.lastShotTime || 0) < 1200;
         const moving = Math.hypot(e.vx || 0, e.vy || 0) > 0.01;
-        let pr = (1 - d / range) * (0.5 + per * 0.65) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
+        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
         if (rnd() < pr) {
             const m = remember(b, e, e.x, e.y, now, 'vista', 0, true);
@@ -193,7 +197,7 @@ export function perceive(match, p, now) {
         if (d > hr) continue;
         const ref = match._byId ? match._byId.get(n.id) : null;
         if (!ref || !isFoe(p, ref)) continue;
-        const err = d * (0.22 - per * 0.16);
+        const err = d * (0.22 - per * 0.16) * (1 - perP * 0.6);
         remember(b, ref, n.x + gauss() * err, n.y + gauss() * err, now, n.kind === 'build' ? 'ruido de construir' : n.kind === 'chest' ? 'cofre' : 'disparos', err, false);
         const m = b.mem.get(ref.id);
         if (m && n.kind === 'shot' && n.target && n.target !== p.id) m.heardFight = { t: now, other: n.target };
@@ -215,7 +219,7 @@ export function perceive(match, p, now) {
     }
 
     // Olvido: cuánto recuerda depende de la percepción
-    const memMs = 6000 + per * 10000;
+    const memMs = 6000 + per * 10000 + perP * 8000;
     for (const [id, m] of b.mem) if (!m.ref.alive || m.ref.pendingDeath || now - m.t > memMs) b.mem.delete(id);
 
     // Intuición: "seguro que hay alguien por ahí" (vago, sin saber quién está exactamente)
@@ -398,7 +402,9 @@ function fightValue(match, p, b, m, c, now) {
     const d = hyp(p.x, p.y, m.x, m.y);
     // Ventaja real... vista con los ojos de quien la calcula (los que eligen mal las peleas se equivocan)
     const hisHp = m.hpEst != null ? m.hpEst : 150;
-    const mine = (c.hpT / 200) * 0.5 + weaponQ(p) * 0.25 + st(p, 'aim') * 0.15 + Math.min(1, c.mats / 300) * 0.1;
+    // (los pros cuentan con su ventaja mecánica: puntería y esquiva por encima del resto)
+    const mine = (c.hpT / 200) * 0.5 + weaponQ(p) * 0.25 + st(p, 'aim') * 0.15 + Math.min(1, c.mats / 300) * 0.1
+        + (pro(p, 'aim') + pro(p, 'movement')) * 0.05 * (0.5 + pick * 0.5);
     const his = (hisHp / 200) * 0.5 + weaponQ(e) * 0.25 + (0.4 + pick * ((e.ovr || 60) / 100 - 0.4)) * 0.15 + Math.min(1, (e.totalMaterials || 0) / 300) * 0.1;
     const adv = mine - his + m.noise * (1 - pick) * 0.35;
     // Tercear: el rival ya está peleando con otro (lo ves u oyes)
@@ -491,7 +497,8 @@ export function think(match, p, now) {
     // Tilt: baja con el tiempo (más rápido cuanto más compostura); sube al perder vida a lo tonto
     const hpT = p.hp + p.shield;
     const comp = st(p, 'composure');
-    if (hpT < b.lastHpT - 25) b.tilt = clamp(b.tilt + (b.lastHpT - hpT) / 400 * (1.2 - comp));
+    const compP = pro(p, 'composure');
+    if (hpT < b.lastHpT - 25) b.tilt = clamp(b.tilt + (b.lastHpT - hpT) / 400 * (1.2 - comp) * (1 - compP * 0.7));
     b.lastHpT = hpT;
     b.tilt = clamp(b.tilt - 0.0012 * (0.4 + comp));
     if (p.kills > (b.kills || 0)) { b.kills = p.kills; b.tilt = clamp(b.tilt - 0.25); }
@@ -500,7 +507,8 @@ export function think(match, p, now) {
     if (now < b.nextThink && !shotNow && !(b.goal && b.goal.done)) return;
     if (shotNow) b.reactedShot = p.lastThreatTime;
     const gs = (st(p, 'perception') + st(p, 'fightPick') + comp) / 3;
-    b.nextThink = now + 300 + (1 - gs) * 260 + rnd() * 120;
+    const gsP = (pro(p, 'perception') + pro(p, 'fightPick') + compP) / 3;
+    b.nextThink = now + 300 + (1 - gs) * 260 - gsP * 130 + rnd() * 120 * (1 - gsP * 0.6);
 
     // --- contexto ---
     const maxHP = p.getMaxPossibleHealth();
@@ -741,7 +749,7 @@ export function think(match, p, now) {
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
-    const noise = 0.04 + (1 - gs) * 0.2 + b.tilt * 0.15;
+    const noise = (0.04 + (1 - gs) * 0.2) * (1 - gsP * 0.8) + b.tilt * 0.15;
     let best = null;
     for (const o of opts) {
         o.score += gauss() * noise;
@@ -1237,9 +1245,11 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     // Strafe: los que se mueven bien cambian de lado rápido y con más amplitud;
     // los que se posicionan bien buscan el ángulo de hombro derecho (right-hand peek)
     const ux = (p.x - e.x) / d, uy = (p.y - e.y) / d;
-    const period = 950 - mv * 500;
+    const mvP = pro(p, 'movement');
+    // Los pros cambian de lado a ritmo irregular (no se les puede leer) y con más amplitud
+    const period = (950 - mv * 500 - mvP * 180) * (1 + (mvP > 0 ? Math.sin((now + p.id * 911) / 1700) * 0.35 * mvP : 0));
     const side = Math.floor((now + p.id * 137) / period) % 2 ? 1 : -1;
-    const amp = 0.15 + mv * 0.45;
+    const amp = 0.15 + mv * 0.45 + mvP * 0.3;
     const rightBias = pos > 0.48 ? 0.35 * pos : 0; // sesgo al ángulo derecho
     const effectiveSide = side + rightBias;
     let gx = ax - uy * amp * effectiveSide, gy = ay + ux * amp * effectiveSide;
@@ -1251,8 +1261,17 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
 
 // Tiempo de reacción al empezar a disparar a alguien nuevo (reflejos; más si le pillan por sorpresa)
 export function reactionMs(p, surprised) {
-    const r = st(p, 'reflexes');
-    return (surprised ? 520 : 240) - r * (surprised ? 330 : 170) + rnd() * 60;
+    const r = st(p, 'reflexes'), rP = pro(p, 'reflexes');
+    return Math.max(45, (surprised ? 520 : 240) - r * (surprised ? 330 : 170) - rP * (surprised ? 110 : 55) + rnd() * 60 * (1 - rP * 0.6));
+}
+
+// Ventaja mecánica de los pros en cada disparo (Match.worldShot): multiplica la probabilidad de
+// acierto. Puntería pro del que dispara (micro-correcciones, tracking) y esquiva pro del blanco
+// (strafe, saltos y piezas a tiempo); compostura pro: no se le va la mano yendo low
+export function shotEdge(a, b) {
+    const aimP = pro(a, 'aim'), movP = b.isHuman ? 0 : pro(b, 'movement'); // el humano esquiva él solo
+    const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.05 : 0;
+    return (1 + aimP * 0.32 + lowA) * (1 - movP * 0.16);
 }
 
 // Texto corto para la interfaz y el mini modal
