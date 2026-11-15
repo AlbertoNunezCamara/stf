@@ -160,7 +160,8 @@ export function perceive(match, p, now) {
         if (d > range) continue;
         const m0 = b.mem.get(e.id);
         // Pasos: muy cerca se le oye aunque no se vea
-        if (d < 1.8 + per * 1.4 && !memVisible(m0 || {}, now)) remember(b, e, e.x + gauss() * 0.4, e.y + gauss() * 0.4, now, 'pasos', 0.5, false);
+        const stepR = (1.8 + per * 1.4) * (e.crouch ? 0.35 : e.sprint || e._slide ? 1.35 : 1);
+        if (d < stepR && !memVisible(m0 || {}, now)) remember(b, e, e.x + gauss() * 0.4, e.y + gauss() * 0.4, now, 'pasos', 0.5, false);
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
         const s = match.sightBetween(p, e, now);
         if (!s.visible) continue;
@@ -179,7 +180,7 @@ export function perceive(match, p, now) {
         }
         const loud = now - (e.lastShotTime || 0) < 1200;
         const moving = Math.hypot(e.vx || 0, e.vy || 0) > 0.01;
-        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
+        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * (e.crouch && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
         if (rnd() < pr) {
             const m = remember(b, e, e.x, e.y, now, 'vista', 0, true);
@@ -608,8 +609,16 @@ export function think(match, p, now) {
         // Reset: nadie a la vista y pelea recién acabada → curarse ya, antes de que llegue otro
         const calm = visibleN === 0 && nd > 8;
         const justFought = now - (p.lastAttackerTime || p.lastThreatTime || 0) < 12000 || now - (p.lastShotTime || 0) < 8000;
-        const reset = calm && justFought ? 0.15 + res * 0.2 : 0;
-        add('HEAL', sc + reset - (now < (b.healBlock || 0) ? 0.8 : 0), { why: reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        let reset = calm && justFought ? 0.15 + res * 0.2 : 0;
+        b.tradeHeal = false;
+        // Tras un intercambio de balas, si el otro se esconde, se tapa o se cura, él también se cura
+        // (curarse a la vez que el rival: nadie sale perdiendo)
+        const tr = b.fire && now - b.fire.last < 8000 && b.fire.by;
+        if (tr && tr.alive && now - (p.lastShotTime || 0) < 8000) {
+            const tm = b.mem.get(tr.id);
+            if (!tm || !memVisible(tm, now) || tr.isHealing || tr.isBoxed) { reset = Math.max(reset, 0.25 + res * 0.25); b.tradeHeal = true; }
+        }
+        add('HEAL', sc + reset - (now < (b.healBlock || 0) ? 0.8 : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -809,6 +818,81 @@ function setGoal(match, p, b, g, now) {
 // ---------- ejecución por tick ----------
 // Devuelve el punto al que moverse ahora ({x, y}) o null para quedarse quieto; fija a quién dispara.
 export function act(match, p, now) {
+    const move = actInner(match, p, now);
+    moveStyle(match, p, brainOf(p), now, move);
+    return move;
+}
+
+// ---------- sprint, agacharse y deslizarse ----------
+// Cada pocos cientos de ms decide si sprinta (rápido, pero no puede disparar) o va agachado
+// (despacio, sin ruido de pasos, más difícil de ver y de acertar si está quieto); y en momentos
+// concretos se desliza (acelerón: entrar con escopeta, esquivar balas a campo abierto, bajar una
+// cuesta). Trepar lo hace MatchPlayer al encontrarse un obstáculo bajo. Todo según sus stats.
+const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT']);
+function moveStyle(match, p, b, now, move) {
+    const g = b.goal;
+    const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
+    const still = !move || hyp(p.x, p.y, move.x, move.y) < 0.15;
+    const busy = p.isHealing || p.isBoxed || p.isFarming || p.isReviving || p.isRebooting || p.isOpeningChest || p.isShockwaving || p._mantle;
+    const water = World.ready && World.isWater(p.x, p.y);
+    if (busy || water || !g) { p.sprint = false; if (!p.isHealing || water) p.crouch = false; }
+    // Decisión de postura (cada ~0,5 s; los pros la ajustan más a menudo)
+    if (now >= (b.mmAt || 0) && !water) {
+        b.mmAt = now + 520 - movP * 200 + rnd() * 160;
+        const tgt = g && g.target;
+        const dT = tgt ? hyp(p.x, p.y, tgt.x, tgt.y) : Infinity;
+        const fire = b.fire && now - b.fire.last < 1800 && !b.fire.counter;
+        let sprint = false, crouch = false;
+        if (!busy && !still && g) {
+            const far = hyp(p.x, p.y, move.x, move.y) > 1.2;
+            if (far) {
+                if (SPRINT_GOALS.has(g.type)) sprint = true;
+                else if (g.type === 'ROTATE') sprint = (b.ctx && b.ctx.rotUrgency > 0.25) || hyp(p.x, p.y, g.x, g.y) > 6;
+                else if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && dT > 2.4 && dT < 9) sprint = true; // cerrar distancia
+            }
+            if (fire) sprint = true;                                  // a cubierto, rápido
+            // Los que se mueven peor a veces se olvidan de sprintar
+            if (sprint && rnd() < (1 - mov) * 0.25) sprint = false;
+            // Acercarse por la espalda a uno desprevenido: agachado (no se le oye)
+            const m = tgt && b.mem.get(tgt.id);
+            if (m && (g.type === 'FIGHT' || g.type === 'CHASE' || g.type === 'THIRD') && dT < 6 && dT > 1.5 && unawareOf(tgt, p, now) && rnd() < 0.2 + st(p, 'fightPick') * 0.6) { crouch = true; sprint = false; }
+        } else if (still && !p.isBoxed && g) {
+            // Quieto peleando a distancia con fusil, aguantando o curándose a pelo: agachado
+            const shootingFar = p.shootTarget && p.inventory.rifle && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 3.5;
+            const want = shootingFar || g.type === 'HOLD' || g.type === 'SURGE_POS' || (p.isHealing && !p.isBoxed);
+            if (want && rnd() < 0.25 + posS * 0.45 + movP * 0.2) crouch = true;
+        }
+        p.sprint = sprint; p.crouch = crouch;
+    }
+    // Sprintando no se dispara: o corre o dispara (huir y salir del azul: correr; si no, disparar)
+    if (p.sprint && p.shootTarget) {
+        if (g && (g.type === 'DISENGAGE' || g.type === 'STORM' || (b.fire && !b.fire.counter && now - b.fire.last < 1800))) p.shootTarget = null;
+        else p.sprint = false;
+    }
+    // Deslizarse (con su espera entre uno y otro)
+    if (p._slide || busy || water || still || now < (b.slideCd || 0) || !g) return;
+    const speed = Math.hypot(p.vx || 0, p.vy || 0) * 20;
+    if (speed < 0.7) return;
+    let why = null;
+    const tgt = g.target, dT = tgt ? hyp(p.x, p.y, tgt.x, tgt.y) : Infinity;
+    const vis = tgt && b.mem.get(tgt.id) && memVisible(b.mem.get(tgt.id), now);
+    if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && vis && dT > 1.6 && dT < 4) why = 'entrar';
+    else if (b.fire && !b.fire.counter && now - b.fire.last < 1500) why = 'esquivar';
+    else if ((g.type === 'DISENGAGE' || g.type === 'STORM' || g.type === 'ROTATE') && World.ready) {
+        const ux = (p.vx || 0) / (speed / 20), uy = (p.vy || 0) / (speed / 20);
+        if (World.heightAt(p.x, p.y) - World.heightAt(p.x + ux * 1.5, p.y + uy * 1.5) > 2) why = 'cuesta';
+    }
+    b.slideCd = now + 350;
+    if (!why) return;
+    const chance = why === 'cuesta' ? 0.15 + mov * 0.45 : 0.2 + mov * 0.5 + movP * 0.3;
+    if (rnd() > chance) { b.slideCd = now + 1400; return; }
+    p._slide = { t0: now, dur: 620 + mov * 260, why };
+    p.crouch = false;
+    b.slideCd = now + 1800 - movP * 500;
+    if (why !== 'cuesta') { b.history.unshift({ t: now, text: why === 'entrar' ? 'Se desliza para entrar con escopeta' : 'Se desliza esquivando balas' }); if (b.history.length > 6) b.history.length = 6; }
+}
+
+function actInner(match, p, now) {
     const b = brainOf(p);
     const g = b.goal;
     p.shootTarget = null;
@@ -982,6 +1066,24 @@ function underFire(match, p, b, now, threat) {
     // Va de cara a por él con escopeta y le tiene encima: mejor seguir disparando
     const pushing = b.goal && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD') && b.goal.target === att && p.inventory.shotgun && hyp(p.x, p.y, att.x, att.y) < 1.6 && hpT > 90;
     if (pushing) return null;
+    // Le ha fallado o le ha dado poco y le ve: muchos devuelven el fuego para quedarse ellos con la
+    // ofensiva (agresivos, buenos tiradores y los que leen bien la pelea); si le dan mucho, se tapa
+    if (f.counter == null) {
+        const mv = b.mem.get(att.id);
+        const sees = mv && memVisible(mv, now) && hasGun(p) && myAmmo(p, now).ready;
+        const light = f.dmg < 35 && hpT > 110;
+        const wantP = st(p, 'aggression') * 0.45 + st(p, 'aim') * 0.3 + st(p, 'fightPick') * 0.25 + pro(p, 'aim') * 0.15 - (light ? 0 : 0.5);
+        f.counter = !!(sees && rnd() < wantP);
+        if (f.counter) {
+            b.nextThink = now; // que lo convierta en pelea
+            b.history.unshift({ t: now, text: f.dmg < 1 ? 'Le fallan: devuelve el fuego' : 'Le dan poco: devuelve el fuego' }); if (b.history.length > 6) b.history.length = 6;
+        }
+    }
+    if (f.counter) {
+        // Si en el intercambio le empiezan a dar de verdad, ya sí se tapa
+        if (f.dmg >= 50 || hpT < 90) f.counter = false;
+        else { const mv = b.mem.get(att.id); if (mv && memVisible(mv, now)) { p.shootTarget = att; p.shootMode = 'defend'; } return null; }
+    }
     if (mats >= 10 && !p.inStorm) {
         if (covered && Builds.enclosure(match, p).walls >= 3) return null;
         // Lee mal de dónde vino: Builds tapa primero hacia lo que cree (su recuerdo del tirador)
@@ -1301,7 +1403,16 @@ export function reactionMs(p, surprised) {
 export function shotEdge(a, b) {
     const aimP = pro(a, 'aim'), movP = b.isHuman ? 0 : pro(b, 'movement'); // el humano esquiva él solo
     const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.05 : 0;
-    return (1 + aimP * 0.32 + lowA) * (1 - movP * 0.16);
+    // Postura: agachado y quieto es más estable al disparar y ofrece menos cuerpo; deslizándose o
+    // trepando se dispara peor; al que se desliza cuesta darle, al que trepa no
+    const still = (q) => Math.hypot(q.vx || 0, q.vy || 0) < 0.012;
+    let k = 1;
+    if (a.crouch && still(a)) k *= 1.08;
+    if (a._slide) k *= 0.8;
+    if (b.crouch && still(b)) k *= 0.86;
+    if (b._slide) k *= 0.72;
+    if (b._mantle) k *= 1.12;
+    return (1 + aimP * 0.32 + lowA) * (1 - movP * 0.16) * k;
 }
 
 // Texto corto para la interfaz y el mini modal

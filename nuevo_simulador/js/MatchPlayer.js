@@ -211,7 +211,17 @@ export class MatchPlayer {
         const globalSpeedMult = 0.04;
 
         // Healing/Boxed: static
-        if (this.isHealing || this.isBoxed) return 0.0;
+        if (this.isHealing || this.isBoxed) { this._slide = null; return 0.0; }
+
+        // Movimientos de los bots (ai/Brain.js decide cuándo): deslizarse (acelerón que se va
+        // frenando), agachado (despacio y en silencio) y sprint (rápido, sin poder disparar)
+        if (this._slide) {
+            const f = (Date.now() - this._slide.t0) / this._slide.dur;
+            if (f >= 1) this._slide = null;
+            else return (1.95 - f * 0.8) * globalSpeedMult;
+        }
+        if (this.crouch && !this.inStorm) return 0.5 * globalSpeedMult;
+        if (this.sprint) return 1.6 * globalSpeedMult;
 
         // Swimming: slow
         if (World.ready ? World.isWater(this.x, this.y) : getMapType(this.x, this.y) === 'WATER') return 0.6 * globalSpeedMult;
@@ -426,6 +436,7 @@ export class MatchPlayer {
             if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
         }
         if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
+        if (this._mantle) { this._tickMantle(Date.now()); return; }      // trepando un obstáculo
         this._moveGoal = goal;
         // PHYSICAL MOVEMENT EXECUTION
         {
@@ -435,6 +446,12 @@ export class MatchPlayer {
             const nowMs = Date.now();
             const goal = (this._buildGoal && nowMs < this._buildGoal.until ? this._buildGoal : this._moveGoal) || { x: this.x, y: this.y };
             const onBuild = World.ready && typeof this.z === 'number' && this.z > World.heightAt(this.x, this.y) + 1.5;
+            // Trepar: si lo que tiene justo delante, camino de su destino, es un obstáculo bajo
+            // (coche, cajas, valla, roca pequeña...), pasa por encima en vez de rodearlo
+            if (World.ready && !onBuild && this.isMoveGoalFar(goal) && nowMs >= (this._mantleCheck || 0)) {
+                this._mantleCheck = nowMs + 300;
+                if (this._tryMantle(goal.x, goal.y, nowMs)) return;
+            }
             const steerTo = World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs) : goal;
             const d = Math.sqrt((goal.x - this.x) ** 2 + (goal.y - this.y) ** 2);
             let desiredVX = 0;
@@ -534,7 +551,7 @@ export class MatchPlayer {
 
             // 3. Inertia/turning (high sens reacts faster, low sens "drifts" more)
             const sens01 = Math.max(0, Math.min(1, (((this.stats && this.stats.reflexes) || 50) * 0.5 + ((this.stats && this.stats.movement) || 50) * 0.5) / 100));
-            const turnRate = 0.08 + sens01 * 0.22; // 0.08..0.30 per tick
+            const turnRate = (0.08 + sens01 * 0.22) * (this._slide ? 0.25 : 1); // 0.08..0.30 per tick (deslizándose apenas gira)
             const accel = 0.35 + sens01 * 0.45;    // 0.35..0.80 per tick
 
             // Move velocity toward desired velocity, but don't snap instantly.
@@ -584,6 +601,7 @@ export class MatchPlayer {
             const blockedByStorm = amISafe && !willBeSafe && this.intent !== 'Flee' &&
                 Math.sqrt((this.targetX - storm.x) ** 2 + (this.targetY - storm.y) ** 2) <= storm.radius;
 
+            if (blockedByBarrier && !blockedByStorm && World.ready && !onBuild && this._tryMantle(this.x + this.vx * 20, this.y + this.vy * 20, nowMs)) return;
             if (blockedByBarrier || blockedByStorm) {
                 // Try sliding on X only
                 if (!isBarrier(this.x + this.vx, this.y) && (!blockedByStorm || Math.sqrt((this.x + this.vx - storm.x) ** 2 + (this.y - storm.y) ** 2) <= storm.radius)) {
@@ -604,6 +622,60 @@ export class MatchPlayer {
             this.x = Math.max(0.1, Math.min(99.9, nextX));
             this.y = Math.max(0.1, Math.min(99.9, nextY));
         }
+    }
+
+    // ---------- Trepar (bots) ----------
+    // Obstáculos que se pueden trepar: celdas que bloquean el paso por un objeto de hasta 2,6 m
+    // sobre el suelo (no edificios, no agua). Rejilla de World: 400×400 celdas de 0,25 unidades.
+    isMoveGoalFar(goal) { return !!goal && Math.hypot(goal.x - this.x, goal.y - this.y) > 0.9 && !this.isFarming && !this.isHealing && !this.isBoxed; }
+    _tryMantle(tx, ty, now) {
+        if (this.isHuman || this._mantle || this.inStorm && this.hp < 15) return false;
+        if (now < (this._mantleCd || 0)) return false;
+        const dx = tx - this.x, dy = ty - this.y, L = Math.hypot(dx, dy);
+        if (L < 0.3) return false;
+        const ux = dx / L, uy = dy / L;
+        const cell = (x, y) => { const i = Math.floor(x / 0.25), j = Math.floor(y / 0.25); return i < 0 || j < 0 || i >= 400 || j >= 400 ? -1 : j * 400 + i; };
+        const climbable = (k) => k >= 0 && World.blocked[k] && World.water[k] !== 2 && !(World.indoor && World.indoor[k]) && World.solidHi[k] - World.ground[k] > 0 && World.solidHi[k] - World.ground[k] <= 2.6;
+        let first = -1, top = -Infinity, land = null;
+        for (let s = 0.15; s <= 1.7; s += 0.08) {
+            const x = this.x + ux * s, y = this.y + uy * s, k = cell(x, y);
+            if (k < 0) return false;
+            if (World.blocked[k] || World.water[k] === 2) {
+                if (!climbable(k)) return false;                 // edificio, acantilado, agua...
+                if (first < 0) { first = s; if (s > 0.6) return false; } // no lo tiene delante aún
+                top = Math.max(top, World.solidHi[k]);
+            } else if (first >= 0) {
+                if (s - first > 1.3) return false;               // demasiado largo
+                land = { x: x + ux * 0.12, y: y + uy * 0.12 };
+                break;
+            }
+        }
+        if (!land || !World.isWalkable(land.x, land.y)) return false;
+        const z0 = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
+        const z1 = World.heightAt(land.x, land.y);
+        if (z1 - z0 > 2.8 || top - z0 > 3.2) return false;
+        // No todos se lo plantean: los que se mueven bien trepan casi siempre; los demás a veces rodean
+        const mov = ((this.stats && this.stats.movement) ?? 50) / 100;
+        this._mantleCd = now + 900;
+        if (Math.random() > 0.35 + mov * 0.65) { this._mantleCd = now + 2500; return false; }
+        const h = Math.max(0.5, top - z0);
+        this._mantle = { t0: now, dur: 380 + (1 - mov) * 380 + h * 90, x0: this.x, y0: this.y, x1: land.x, y1: land.y, z0, z1, peak: top + 0.15 };
+        this._slide = null; this.crouch = false;
+        this.buildAction = 'Trepando'; this.buildActionAt = now;
+        return true;
+    }
+    _tickMantle(now) {
+        const m = this._mantle;
+        const f = Math.min(1, (now - m.t0) / m.dur);
+        // Primero sube (manos arriba, impulso) y luego pasa por encima y baja al otro lado
+        const fx = f < 0.55 ? f * 0.35 / 0.55 : 0.35 + (f - 0.55) / 0.45 * 0.65;
+        const px = this.x, py = this.y;
+        this.x = m.x0 + (m.x1 - m.x0) * fx;
+        this.y = m.y0 + (m.y1 - m.y0) * fx;
+        this.vx = this.x - px; this.vy = this.y - py;
+        const z = f < 0.55 ? m.z0 + (m.peak - m.z0) * Math.sin(f / 0.55 * Math.PI / 2) : m.peak + (m.z1 - m.peak) * ((f - 0.55) / 0.45);
+        this._swZ = z; this.z = z;
+        if (f >= 1) { this._mantle = null; this._swZ = null; this.z = m.z1; }
     }
 
     // ¿Le corta el paso una pared al ir a (nx, ny)? Si es suya (o del compañero) la edita para

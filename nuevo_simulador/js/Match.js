@@ -483,8 +483,8 @@ export class Match {
 
             // Con el mundo 3D: aterrizar en suelo libre y no quedarse nunca dentro de un muro
             if (World.ready && !p.inBus) {
-                if (p.isShockwaving && typeof p._swZ === 'number') {
-                    p.z = p._swZ; // en el aire (onda de choque): sin choques ni daño de caída
+                if ((p.isShockwaving || p._mantle) && typeof p._swZ === 'number') {
+                    p.z = p._swZ; // en el aire (onda de choque) o trepando (MatchPlayer): sin choques ni daño de caída
                 } else if (p.isFlying) {
                     if (!p._landingSnapped) {
                         const w = World.nearestWalkable(p.finalTargetX, p.finalTargetY, 4);
