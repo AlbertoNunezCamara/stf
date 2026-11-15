@@ -474,6 +474,17 @@ export const World = {
             if (t > 0 && t < 2 && off < 0.1) pts.shift();
             else break;
         }
+        // Ya pegado al tramo siguiente (recortando la esquina, p. ej. en el rellano al pie de una
+        // escalera): sigue por él. Si no, la ruta, que se recalcula, lo devolvía a la esquina y oscilaba
+        if (pts.length > 2) {
+            const a = pts[1], b = pts[2], ux = b.x - a.x, uy = b.y - a.y, L2 = ux * ux + uy * uy;
+            const az = typeof agent.z === 'number' ? agent.z : null;
+            if (L2 && (az === null || typeof a.z !== 'number' || Math.abs(az - a.z) < 1.5)) {
+                const t = ((agent.x - a.x) * ux + (agent.y - a.y) * uy) / L2;
+                const off = Math.abs((agent.x - a.x) * uy - (agent.y - a.y) * ux) / Math.sqrt(L2);
+                if (t > 0 && t < 1 && off < 0.1) pts.splice(0, 2);
+            }
+        }
         return pts[0];
     },
     // Dentro de un edificio, o yendo a uno: { x, y } a donde ir ahora; { x, y, outside: true } si
@@ -1002,7 +1013,9 @@ export function initWorld() {
             }
             // Sin puerta útil no se entra: tampoco hay cofres dentro
             const ramps = nav.edges.filter(e => e[2]).map(([a, b, via]) => ({
-                a, b, low: { x: via[0][0], y: via[0][1], z: via[0][2] }, high: { x: via[1][0], y: via[1][1], z: via[1][2] },
+                // (el tramo son los dos últimos puntos; antes puede haber uno de aproximación en el rellano)
+                a, b, low: { x: via[via.length - 2][0], y: via[via.length - 2][1], z: via[via.length - 2][2] },
+                high: { x: via[via.length - 1][0], y: via[via.length - 1][1], z: via[via.length - 1][2] },
             }));
             return { nav, adj, ramps, doorOf: new Map(nav.doors.map(d => [d.node, d])), slots: nav.doors.length ? (r.slots || []) : [] };
         });
