@@ -918,6 +918,20 @@ export class Viewer3D {
                         swingT: farming ? ((now + (a.phase || 0)) % period) / SWING_MS : null,
                         healing: !!p.isHealing,
                     }, now);
+                    // Posturas de los bots (MatchPlayer / ai/Brain.js): trepar, deslizarse, agachado, sprint
+                    if (p._mantle) {
+                        a.armL.rotation.x = a.armR.rotation.x = -2.7;           // manos arriba, al borde
+                        a.legL.rotation.x = -0.9; a.legR.rotation.x = 0.2;
+                    } else if (p._slide) {
+                        a.body.position.y = -0.55; a.body.rotation.x = -0.5;    // tumbado hacia atrás
+                        a.legL.rotation.x = a.legR.rotation.x = -1.25;          // piernas por delante
+                    } else if (p.crouch) {
+                        a.body.position.y = -0.45;
+                        a.legL.rotation.x = -0.95 + swing * 0.35; a.legR.rotation.x = 0.55 - swing * 0.35;
+                    } else if (p.sprint && speed > 0.3) {
+                        a.body.rotation.x = 0.18;                               // inclinado hacia delante
+                        a.legL.rotation.x = swing * 1.35; a.legR.rotation.x = -swing * 1.35;
+                    }
                 }
             }
             this.updateHeldItem(a, p, now);
