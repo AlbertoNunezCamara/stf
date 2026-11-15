@@ -427,6 +427,26 @@ export class MatchPlayer {
         }
         if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
         this._moveGoal = goal;
+
+        // Movimiento avanzado de combate (jump-shot y crouch-strafing según movimiento y reflejos)
+        if (this.shootTarget && !this.isHealing && !this.isBoxed && !this.inStorm) {
+            const mvSkill = Math.max(0, Math.min(1, (((this.stats && this.stats.movement) || 50) * 0.7 + ((this.stats && this.stats.reflexes) || 50) * 0.3) / 100));
+            const distFoe = Math.hypot(this.shootTarget.x - this.x, this.shootTarget.y - this.y);
+            // Salto con escopeta de cerca (jump-shot pro)
+            if (distFoe < 3.8 && this.inventory.shotgun && mvSkill > 0.45 && now > (this._nextJump || 0)) {
+                this._jumpUntil = now + 420;
+                this._nextJump = now + 1200 + (1 - mvSkill) * 1500 + Math.random() * 800;
+            }
+            // Agacharse brevemente en duelos de fusil a media distancia (crouch bobbing / esquivar tiros a la cabeza)
+            else if (distFoe > 4.0 && mvSkill > 0.48 && now > (this._nextCrouch || 0)) {
+                this.isCrouching = true;
+                this._crouchUntil = now + 320;
+                this._nextCrouch = now + 900 + (1 - mvSkill) * 1600 + Math.random() * 600;
+            }
+        }
+        if (this.isCrouching && now >= (this._crouchUntil || 0)) {
+            this.isCrouching = false;
+        }
         // PHYSICAL MOVEMENT EXECUTION
         {
             // 1. Calculate base desired velocity (then apply inertia/turning)
@@ -1000,42 +1020,65 @@ export class MatchPlayer {
 
             if (!inStorm) {
                 // Outside storm:
-                // - Panic: prioritize HP recovery.
-                // - New proactive rules: minis when shield < 50 (no enemies < 7), big when quiet 5s, HP topup after fights.
-                if (panic) {
+                // - Panic: prioritize fast HP/Shield recovery.
+                // - Regla de oro de Fortnite: Minis ANTES de Big Shield si shield < 50 (para no malgastar minis).
+                const hasMinis = inv('MINI_SHIELD');
+                if (panic && enemyWithin7 && !this.isBoxed) {
+                    // Con el rival encima y sin caja: lo más rápido primero (un botiquín son 4 s parado)
+                    if (info.key === 'CHUG_SPLASH') score = 240;
+                    else if (info.key === 'BANDAGE' && hp < 75) score = 230;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 220;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 150;
+                    else if (info.key === 'MEDKIT') score = 100;
+                } else if (panic) {
                     if (info.key === 'CHUG_SPLASH') score = 240;
                     else if (info.key === 'MEDKIT') score = 220;
                     else if (info.key === 'BANDAGE' && hp < 75) score = 180;
-                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 120;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 110;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 150;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 100 : 140;
                 } else if (shieldCritical && !enemyWithin7) {
                     if (info.key === 'MINI_SHIELD') score = 200;
+                    else if (info.key === 'CHUG_SPLASH') score = 180;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 110 : 170;
                 } else if (shieldOptimal) {
-                    if (info.key === 'BIG_SHIELD') score = 180;
+                    if (info.key === 'MINI_SHIELD' && shield < 50) score = 195;
+                    else if (info.key === 'BIG_SHIELD') score = hasMinis && shield < 50 ? 120 : 185;
                 } else if (combatHPTopup) {
                     // After fights: reach 100 HP if possible.
                     if (info.key === 'BANDAGE' && hp < 75) score = 170;
                     else if (info.key === 'MEDKIT' && missingHP > 0) score = 160;
                     else if (info.key === 'CHUG_SPLASH' && missingHP > 0) score = 175;
                 } else if (needsBasic || postCombatWindow) {
-                    // Medium danger: prefer fast items first.
-                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 10 || missingShield >= 10)) score = 165;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 155;
+                    // Medium danger: prefer fast items first; minis antes de big si shield < 50
+                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 10 || missingShield >= 10)) score = 170;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 160;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 110 : 150;
                     else if (info.key === 'BANDAGE' && hp < 75 && missingHP > 0) score = 145;
-                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 120;
                     else if (info.key === 'MEDKIT' && missingHP > 20) score = 110;
                 } else {
-                    // Normal top-up behavior
-                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 15 || missingShield >= 15)) score = 120;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 90;
-                    else if (info.key === 'BIG_SHIELD' && missingShield > 25) score = 80;
+                    // Normal top-up behavior: minis primero hasta 50, luego big shield hasta 100
+                    if (info.key === 'CHUG_SPLASH' && (missingHP >= 15 || missingShield >= 15)) score = 125;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 105;
+                    else if (info.key === 'BIG_SHIELD' && missingShield > 20) score = hasMinis && shield < 50 ? 70 : 100;
                     else if (info.key === 'BANDAGE' && missingHP > 10 && hp < 75) score = 70;
                     else if (info.key === 'MEDKIT' && missingHP > 35) score = 75;
                 }
             }
 
+            // No desperdiciar: si casi no le cura (mini con 45 de escudo, venda con 70 de vida...),
+            // mejor otra cosa. Los que gestionan bien los recursos lo miran más
+            if (score > 0 && !panic) {
+                const cap = info.maxCap || 100;
+                const effHp = (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - hp, info.healAmount)) : 0;
+                const effSh = (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - shield, info.healAmount)) : 0;
+                const eff = (effHp + effSh) / info.healAmount;
+                const res = (this.stats && this.stats.resources != null ? this.stats.resources : 50) / 100;
+                if (eff <= 0) score = 0;
+                else if (eff < 0.5) score *= 1 - (0.5 - eff) * (0.6 + res * 0.8);
+            }
+
             // Small bonus if already boxed or in building tile
-            if (this.isBoxed || getMapChar(this.x, this.y) === '3') score += 10;
+            if (score > 0 && (this.isBoxed || getMapChar(this.x, this.y) === '3')) score += 10;
 
             if (score > bestScore) {
                 bestScore = score;

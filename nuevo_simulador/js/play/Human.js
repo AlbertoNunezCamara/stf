@@ -19,8 +19,18 @@ const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por
 const BOT_FLY_SPEED = 5;                                  // = MatchPlayer (speed al saltar del autobús)
 const GLIDER_AT = 55;                                     // metros sobre el suelo: se abre el planeador
 const SWING_MS = 420;
-const GRAVITY = 22, JUMP_V = 7.6;                         // m/s² y m/s (salto de ~1,3 m)
+const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
+// Agacharse, deslizarse y trepar
+const CROUCH = 0.42;                                      // u/s agachado (3,4 m/s)
+const SLIDE_MIN = SPRINT * 0.85;                          // velocidad mínima para que agacharse sea deslizarse
+const SLIDE_START = 1.3, SLIDE_MAX = 1.8;                 // u/s al empezar (10,4 m/s) y tope cuesta abajo
+const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
+const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
+const MANTLE_REACH = 1.5;                                 // m por encima de los pies a los que llegan las manos
+const MANTLE_MS = 380;
+const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
+export const eyeHeight = (p) => p.sliding ? 0.95 : p.crouched ? 1.15 : 1.7;
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -45,11 +55,12 @@ export function spreadOf(p, w, now = Date.now()) {
     if (!w) return 0;
     const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
     const air = p.airborne ? 1 : 0;
-    if (w.type === 'SHOTGUN') return (p.ads ? 2.6 : 3.4) + (moving ? 0.7 : 0) + air * 1.2;
+    const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
+    if (w.type === 'SHOTGUN') return ck * ((p.ads ? 2.6 : 3.4) + (moving ? 0.7 : 0) + air * 1.2);
     const b = bloomOf(p, now);
-    return p.ads
+    return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
-        : 0.45 + b * 2.0 + (moving ? 0.75 : 0) + air * 2.2;
+        : 0.45 + b * 2.0 + (moving ? 0.75 : 0) + air * 2.2);
 }
 
 export function makeHuman(p) {
@@ -62,6 +73,8 @@ export function makeHuman(p) {
     p.held = 'PICKAXE';
     p.buildMat = 'wood';
     p.input = { dx: 0, dy: 0, sprint: false, jump: false };
+    p.crouched = false; p.sliding = false; p.sprinting = false;
+    p._slide = null; p._mantle = null; p._crouchQueued = 0;
     p._ammo = { RIFLE: 0, SHOTGUN: 0 };   // cargador de cada arma (lo trae el arma al cogerla)
     p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };
     // Orden de la barra de objetos (posiciones 1-5): se puede reordenar desde el inventario
@@ -180,8 +193,12 @@ function fly(p, inp, dt) {
 }
 
 function groundStep(p, match, inp, dt, now) {
-    if (p.isOpeningChest) { p.vx = p.vy = 0; p._vel = [0, 0]; inp.jump = false; inp.jumpAt = 0; }
-    else moveGround(p, match, inp, dt, now);
+    if (p.isKnocked) { p.crouched = p.sliding = false; p._slide = p._mantle = null; }
+    if (p._mantle) { mantleStep(p, now); inp.jump = false; return; }
+    if (p.isOpeningChest) {
+        p.vx = p.vy = 0; p._vel = [0, 0]; inp.jump = false; inp.jumpAt = 0;
+        if (p.sliding) endSlide(p, true);
+    } else moveGround(p, match, inp, dt, now);
     vertical(p, match, inp, dt, now);
 }
 
@@ -198,24 +215,51 @@ export function frame(p, match, dt, now = Date.now()) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = 1.9;   // de los pies a lo alto de la cabeza (techos)
+const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 2,85 m)
+function jumpNow(p, inp) {
+    // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
+    if (p.sliding) endSlide(p, false);
+    p.crouched = false;
+    p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0;
+}
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
     let z = typeof p.z === 'number' ? p.z : g;
-    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z));
+    const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, z) : -Infinity;
+    const support = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z), Builds.mapSurfaceAt(p.x, p.y, z), solidH);
     p.vz = p.vz || 0;
     const wantJump = !p.isOpeningChest && (inp.jump || now - (inp.jumpAt || 0) < JUMP_BUFFER);
+
+    // Ayuda al jugador a colocarse sobre una construcción (suelo/rampa) al saltar si la tiene por la zona media
+    if (wantJump && match && match.builds) {
+        for (const q of match.builds) {
+            if ((q.phased || q.kind === 'floor' || q.kind === 'ramp') && q.gx === Builds.tileOf(p.x) && q.gy === Builds.tileOf(p.y)) {
+                const bTop = Builds.bottomOf(q);
+                if (bTop >= z - 0.2 && bTop <= z + 1.4) {
+                    z = bTop + 0.05;
+                    p.vz = Math.max(p.vz, 2.4);
+                    p.airborne = false;
+                    inp.jump = false;
+                    inp.jumpAt = 0;
+                    break;
+                }
+            }
+        }
+    }
+
     if (!p.airborne) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
-        if (wantJump) { p.airborne = true; p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; }
+        if (wantJump) { p.airborne = true; jumpNow(p, inp); }
         if (p.airborne) p._fallFrom = z;
     } else if (wantJump && p._coyote && now - p._coyote < COYOTE && p.vz <= 0) {
         // Acaba de pisar el vacío: aún puede saltar
-        p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; p._fallFrom = z;
+        jumpNow(p, inp); p._fallFrom = z;
     }
     inp.jump = false;
     if (p.airborne) {
+        // Empujando contra un borde que queda a mano: se agarra y trepa
+        if (tryMantle(p, match, inp, z, now)) { p.z = z; return; }
         p.vz -= GRAVITY * dt;
         const z0 = z;
         z += p.vz * dt;
@@ -225,7 +269,8 @@ function vertical(p, match, inp, dt, now) {
             if (z + HEAD_H > ceil) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0)); // superficies hasta 0,3 m por encima de los pies
+        const solidLand = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, z - 1.0) : -Infinity;
+        const land = Math.max(g, Builds.surfaceAt(match, p.x, p.y, z - 1.0), Builds.mapSurfaceAt(p.x, p.y, z - 1.0), solidLand); // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -234,10 +279,14 @@ function vertical(p, match, inp, dt, now) {
                 p.takeDamage(Math.round((drop - 9) * 6));
                 match.log(`${p.nombre} cae desde ${Math.round(drop)} m`, 'info');
             }
+            // Agacharse pulsado justo antes de tocar el suelo: se agacha (o se desliza si llega rápido)
+            if (p._crouchQueued && now - p._crouchQueued < CROUCH_BUFFER) crouchAction(p, now);
+            p._crouchQueued = 0;
         }
     }
     p.z = z;
-    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y)) {
+    const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
+    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y) && !onSolid) {
         const w = World.nearestWalkable(p.x, p.y, 4);
         if (w) { p.x = w.x; p.y = w.y; }
     }
@@ -253,21 +302,48 @@ function moveFree(p, inp, step) {
 function moveGround(p, match, inp, dt, now) {
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
     const firing = now - (p.lastShotTime || 0) < 500;
-    // Apuntando se anda algo más despacio (y más preciso); corriendo no se dispara
-    const sp = p.isHealing ? HEAL_WALK : (inp.sprint && !firing && !p.ads ? SPRINT : (p.ads ? RUN * 0.8 : RUN));
-    const tvx = len > 0.01 ? inp.dx / len * sp : 0;
-    const tvy = len > 0.01 ? inp.dy / len * sp : 0;
-    // Inercia corta: arranca y frena rápido; en el aire se controla menos
+    // Esprintar: solo hacia delante (hasta 60° de donde miras), sin disparar, apuntar ni curarse.
+    // Esprintar levanta al que está agachado.
+    const yaw = p.lookYaw;
+    const ahead = len < 0.01 || typeof yaw !== 'number' || (inp.dx * -Math.sin(yaw) + inp.dy * -Math.cos(yaw)) / len > 0.5;
+    const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing;
+    if (wantSprint && p.crouched && !p.airborne) p.crouched = false;
+    p.sprinting = wantSprint && !p.sliding && !p.crouched;
     const v = p._vel || (p._vel = [0, 0]);
-    const k = 1 - Math.exp(-dt * (p.airborne ? 4 : 16));
-    v[0] += (tvx - v[0]) * k;
-    v[1] += (tvy - v[1]) * k;
+    if (p.sliding && p.airborne) endSlide(p, false);   // se sale de un borde: sigue con la inercia en el aire
+    if (p.sliding) slideStep(p, match, inp, len, dt);
+    else {
+        // Apuntando se anda algo más despacio (y más preciso); agachado, más despacio aún
+        const sp = p.isHealing ? HEAL_WALK
+            : p.crouched ? (p.ads ? CROUCH * 0.85 : CROUCH)
+            : p.sprinting ? SPRINT : (p.ads ? RUN * 0.8 : RUN);
+        const tvx = len > 0.01 ? inp.dx / len * sp : 0;
+        const tvy = len > 0.01 ? inp.dy / len * sp : 0;
+        // Inercia corta: arranca y frena rápido; en el aire se controla menos
+        const k = 1 - Math.exp(-dt * (p.airborne ? 4 : 16));
+        v[0] += (tvx - v[0]) * k;
+        v[1] += (tvy - v[1]) * k;
+    }
     if (Math.abs(v[0]) < 1e-3 && Math.abs(v[1]) < 1e-3) v[0] = v[1] = 0;
     // vx/vy: lo que avanza en un tick de 50 ms (lo usan la IA, la dispersión y el resto del simulador)
     p.vx = v[0] * 0.05; p.vy = v[1] * 0.05;
     if (!v[0] && !v[1]) return;
-    if (len > 0.01) p.rotation = Math.atan2(inp.dy, inp.dx);
+    if (p.sliding) p.rotation = Math.atan2(p._slide.dy, p._slide.dx);
+    else if (len > 0.01) p.rotation = Math.atan2(inp.dy, inp.dx);
 
+    const moved = stepMove(p, match, v, dt);
+    if (!p.sliding) return;
+    // Deslizándose contra una pared: si choca de frente se para (agachado); si roza, sigue a lo largo
+    if (!moved) { endSlide(p, true); return; }
+    if (moved === 1) {
+        const s = Math.hypot(v[0], v[1]);
+        if (s <= CROUCH + 0.05) endSlide(p, true);
+        else { p._slide.dx = v[0] / s; p._slide.dy = v[1] / s; p._slide.s = s; }
+    }
+}
+
+// Avanza v·dt chocando con paredes y bordes. 2 = entero, 1 = rozando un obstáculo, 0 = parado.
+function stepMove(p, match, v, dt) {
     const sx = v[0] * dt, sy = v[1] * dt;
     // Fuera de lo transitable (agua, edificios del mapa) solo se puede estar encima de una construcción
     // (antes bastaba con ir alto: saltando cuesta abajo te colabas y luego te recolocaba de golpe)
@@ -275,11 +351,101 @@ function moveGround(p, match, inp, dt, now) {
     const supported = (x, y) => match.builds && match.builds.length && Builds.surfaceAt(match, x, y, z) > World.heightAt(x, y) + 1.5;
     const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y))
         && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
-    if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return; }
+    if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
-    if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return; }
-    if (free(p.x, p.y + sy)) { p.y += sy; v[0] *= 0.3; return; }
+    if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
+    if (free(p.x, p.y + sy)) { p.y += sy; v[0] *= 0.3; return 1; }
     v[0] *= 0.2; v[1] *= 0.2;
+    return 0;
+}
+
+// ---------- Agacharse y deslizarse ----------
+// La tecla de agacharse alterna agachado / de pie. Esprintando (yendo rápido) en vez de agacharse
+// se desliza: sale con un impulso, pierde velocidad en llano y cuesta arriba, la gana cuesta abajo
+// y al frenarse se queda agachado. Saltar durante el deslizamiento conserva la inercia. En el aire
+// la pulsación se guarda un momento y vale al aterrizar.
+export function crouchPress(p, now = Date.now()) {
+    if (!p || !p.alive || p.inBus || p.isFlying || p.isKnocked || p.isShockwaving || p._mantle) return;
+    if (p.airborne) { p._crouchQueued = now; return; }
+    crouchAction(p, now);
+}
+function crouchAction(p, now) {
+    if (p.sliding) { endSlide(p, false); return; }            // otra vez: se levanta
+    const v = p._vel || [0, 0], sp = Math.hypot(v[0], v[1]);
+    if (!p.crouched && sp >= SLIDE_MIN && !p.isHealing && !p.isOpeningChest) {
+        p.sliding = true; p.crouched = false; p.sprinting = false;
+        p._slide = { dx: v[0] / sp, dy: v[1] / sp, s: Math.max(SLIDE_START, sp) };
+        p._slideAt = now;
+        return;
+    }
+    p.crouched = !p.crouched;
+}
+function endSlide(p, toCrouch) { p.sliding = false; p._slide = null; p.crouched = !!toCrouch; }
+
+function slideStep(p, match, inp, len, dt) {
+    const sl = p._slide, v = p._vel;
+    // Se puede girar un poco hacia donde empujas (hacia atrás no frena ni gira)
+    if (len > 0.01) {
+        const cur = Math.atan2(sl.dy, sl.dx);
+        let d = Math.atan2(inp.dy, inp.dx) - cur;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        if (Math.abs(d) < 2.4) {
+            const a = cur + Math.max(-SLIDE_TURN * dt, Math.min(SLIDE_TURN * dt, d));
+            sl.dx = Math.cos(a); sl.dy = Math.sin(a);
+        }
+    }
+    // Pendiente bajo los pies en la dirección del deslizamiento (terreno, rampas y suelos)
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const hAt = (x, y) => Math.max(World.heightAt(x, y), Builds.surfaceAt(match, x, y, z), Builds.mapSurfaceAt(x, y, z));
+    const L = 0.1;
+    const slope = Math.max(-1, Math.min(1, (hAt(p.x + sl.dx * L, p.y + sl.dy * L) - hAt(p.x, p.y)) / (L * S)));
+    sl.s = Math.min(SLIDE_MAX, sl.s - (SLIDE_FRICTION + SLIDE_SLOPE * slope) * dt);
+    if (sl.s <= CROUCH + 0.05) { endSlide(p, true); v[0] = sl.dx * CROUCH; v[1] = sl.dy * CROUCH; return; }
+    v[0] = sl.dx * sl.s; v[1] = sl.dy * sl.s;
+}
+
+// ---------- Trepar ----------
+// En el aire, empujando hacia un borde (suelo construido, rampa, tejado o planta de un edificio)
+// que queda a mano (hasta MANTLE_REACH por encima de los pies), se agarra y sube encima.
+function tryMantle(p, match, inp, z, now) {
+    const len = Math.hypot(inp.dx || 0, inp.dy || 0);
+    if (len < 0.01 || p.isOpeningChest || p.isHealing) return false;
+    const dx = inp.dx / len, dy = inp.dy / len;
+    const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
+    for (const d of [0.05, 0.09]) {
+        const x = p.x + dx * d, y = p.y + dy * d;
+        if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) return false;
+        const g = World.heightAt(x, y);
+        const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref));
+        if (top <= z + 0.35 || top > z + MANTLE_REACH || top < g + 0.3) continue;
+        if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5)) continue;
+        // Sitio para la cabeza al subir y encima del borde
+        const roof = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z),
+            Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top));
+        if (roof < top + HEAD_H) continue;
+        // Ninguna pared entre medias a la altura del cuerpo ya subido
+        const up = { z: top };
+        if (Builds.moveBlocked(match, up, p.x, p.y, x, y) || Builds.mapMoveBlocked(up, p.x, p.y, x, y)) continue;
+        p._mantle = { x0: p.x, y0: p.y, z0: z, x1: x, y1: y, z1: top, t0: now, dur: MANTLE_MS * (0.6 + 0.4 * (top - z) / MANTLE_REACH) };
+        p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
+        if (p.sliding) endSlide(p, false);
+        return true;
+    }
+    return false;
+}
+// Animación de trepar: primero sube, luego pasa por encima del borde
+function mantleStep(p, now) {
+    const m = p._mantle, t = Math.min(1, (now - m.t0) / m.dur);
+    const e = (k) => k * k * (3 - 2 * k);
+    const up = e(Math.min(1, t / 0.65)), fw = e(Math.max(0, (t - 0.35) / 0.65));
+    p.z = m.z0 + (m.z1 - m.z0) * up;
+    p.x = m.x0 + (m.x1 - m.x0) * fw;
+    p.y = m.y0 + (m.y1 - m.y0) * fw;
+    p.vx = p.vy = 0; p.airborne = true; p.vz = 0;
+    if (t < 1) return;
+    p._mantle = null; p.airborne = false; p._fallFrom = null; p.z = m.z1;
+    const d = Math.hypot(m.x1 - m.x0, m.y1 - m.y0) || 1;
+    p._vel = [(m.x1 - m.x0) / d * RUN * 0.5, (m.y1 - m.y0) / d * RUN * 0.5];
 }
 
 // ---------- Acciones (las llama la vista con el ratón y el teclado) ----------
@@ -336,7 +502,7 @@ export function primary(match, p, ray, now = Date.now()) {
 
 function eyeOf(p) {
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-    return [p.x * S, z + 1.7, p.y * S];
+    return [p.x * S, z + eyeHeight(p), p.y * S];
 }
 
 // Del rayo de la cámara al rayo del jugador: apunta a lo que hay en el centro de la pantalla

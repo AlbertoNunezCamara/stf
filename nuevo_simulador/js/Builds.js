@@ -121,13 +121,29 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
-    q.id = (match._buildSeq = (match._buildSeq || 0) + 1);
+    // Bots: solo a su alcance (≈ 9 m en planta y un piso arriba o abajo), nunca desde lejos
+    if (!p.isHuman) {
+        const c = pieceCenter(q), z = zOf(p), b = bottomOf(q);
+        if (Math.hypot(c.x - p.x, c.y - p.y) > 1.1 || b > z + 4.8 || b < z - 5.5) return null;
+    }
+    q.id =(match._buildSeq = (match._buildSeq || 0) + 1);
     q.mat = mat;
     const def = BUILD_MATS[mat];
     q.max = def.hp;
     q.hp = def.hp * START_HP;
     q.t0 = now;
     q.done = false;
+    q.phased = false;
+    // Si algún jugador está atravesando la pieza al construirla, entra en phasing (amarillo / no sólida)
+    if (match.alivePlayers) {
+        for (const pl of match.alivePlayers) {
+            if (pl.inBus || pl.isFlying || !pl.alive || pl.pendingDeath) continue;
+            if (playerIntersectsPiece(q, pl)) {
+                q.phased = true;
+                break;
+            }
+        }
+    }
     p.materials[mat] -= BUILD_COST;
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
@@ -137,6 +153,20 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     const I = ix(match);
     match.builds.push(q);
     register(I, q);
+    // Quien estaba donde va la pared queda a su lado (ver wallPushes)
+    if (q._push) {
+        for (const [o, x, y] of q._push) { o.x = x; o.y = y; if (o._vel) o._vel[0] = o._vel[1] = 0; }
+        delete q._push;
+    }
+    // Suelo, rampa o cono que se le mete a alguien por los pies: lo sube encima (como al pisarlo)
+    if (q.kind !== 'wall' && match.alivePlayers) {
+        const u0 = (x) => x / TILE;
+        for (const o of match.alivePlayers) {
+            if (!o || o.inBus || o.isFlying || typeof o.z !== 'number' || tileOf(o.x) !== q.gx || tileOf(o.y) !== q.gy) continue;
+            const sp = pieceSpan(q, u0(o.x) - q.gx, u0(o.y) - q.gy);
+            if (sp && sp[1] > o.z && sp[1] - o.z <= BODY_H) o.z = sp[1];
+        }
+    }
     if (match.builds.length > MAX_PIECES) {
         const old = match.builds.shift();
         unregister(I, old);
@@ -162,14 +192,12 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
             if (m.kind === 'wall' && m.ax === q.ax && m.ex === q.ex && m.ey === q.ey && bottomOf(m) < b + LEVEL_H - 0.5 && bottomOf(m) + LEVEL_H > b + 0.5) return null;
         }
     }
-    // Una pared no se puede poner encima de nadie (se quedaría dentro)
+    // Una pared encima de alguien lo aparta a un lado (q._push); solo no cabe si no hay sitio en
+    // ninguno de los dos
     if (kind === 'wall' && match.alivePlayers) {
-        const L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
-        for (const o of match.alivePlayers) {
-            if (o.inBus || o.isFlying) continue;
-            const across = q.ax === 'h' ? o.y - L : o.x - L, along = (q.ax === 'h' ? o.x : o.y) - s0;
-            if (Math.abs(across) < 0.06 && along > -0.05 && along < TILE + 0.05) return null;
-        }
+        const push = wallPushes(match, q, p);
+        if (!push) return null;
+        if (push.length) Object.defineProperty(q, '_push', { value: push, configurable: true });
     }
     // En el suelo, no dentro de una casa ni en el mar
     const gz = World.heightAt((gx + 0.5) * TILE, (gy + 0.5) * TILE);
@@ -178,6 +206,45 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     // Enterrada del todo (un suelo puede quedar algo hundido en una cuesta, como en Fortnite)
     if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? 1.6 : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
     return q;
+}
+
+// Jugadores que una pared nueva (q, aún sin colocar) dejaría con el cuerpo dentro (a menos de
+// BODY_R de ella) y adónde apartarlos: [[jugador, x, y], ...]; null si alguno no cabe en ningún
+// lado. Quien construye se queda en su casilla (la pared va en su borde); los demás, en el lado
+// en el que ya tienen el centro; si ese lado está tapado (otra pared, agua...), en el otro.
+function wallPushes(match, q, builder) {
+    const out = [];
+    const L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
+    const b = bottomOf(q);
+    for (const o of match.alivePlayers) {
+        if (!o || o.inBus || o.isFlying) continue;
+        const across = q.ax === 'h' ? o.y - L : o.x - L, along = (q.ax === 'h' ? o.x : o.y) - s0;
+        if (Math.abs(across) >= BODY_R || along <= -BODY_R || along >= TILE + BODY_R) continue;
+        const z = typeof o.z === 'number' ? o.z : World.heightAt(o.x, o.y);
+        if (z + 2.4 <= b || z >= b + (q.h || LEVEL_H)) continue;   // por encima o por debajo
+        // Lado preferido: +1 = hacia +x/+y del plano de la pared
+        let side;
+        if (o === builder) side = (q.ax === 'h' ? (q.gy + 0.5) * TILE : (q.gx + 0.5) * TILE) > L ? 1 : -1;
+        else side = across !== 0 ? Math.sign(across) : (builder && (q.ax === 'h' ? builder.y : builder.x) > L ? 1 : -1);
+        let spot = null;
+        for (const s of [side, -side]) {
+            const v = L + s * (BODY_R + 0.005);
+            const x = q.ax === 'h' ? o.x : v, y = q.ax === 'h' ? v : o.y;
+            if (pushFits(match, o, z, x, y)) { spot = [o, x, y]; break; }
+        }
+        if (!spot) return null;
+        out.push(spot);
+    }
+    return out;
+}
+// ¿Cabe el jugador o (pies a z) en (x, y)? Sin otra pared en el camino ni pegada, y en tierra
+// firme (o encima de una construcción)
+function pushFits(match, o, z, x, y) {
+    if (x < 0.2 || y < 0.2 || x > 99.8 || y > 99.8) return false;
+    const fake = { z };
+    if (moveBlocked(match, fake, o.x, o.y, x, y) || (World.mapMatch && moveBlocked(World.mapMatch, fake, o.x, o.y, x, y))) return false;
+    if (z > World.heightAt(x, y) + 1) return true;
+    return World.isWalkable(x, y) || !!(World.isIndoor && World.isIndoor(x, y));
 }
 
 // Daña una pieza; true si se rompe. Vale también para las de los edificios del mapa (static, en
@@ -245,15 +312,82 @@ function settle(match) {
     return fallen;
 }
 
-// Las piezas se "terminan de construir" poco a poco (su vida sube hasta el máximo)
+// Comprueba si un jugador intersecta el volumen físico de una construcción
+export function playerIntersectsPiece(q, p) {
+    if (!p || !p.alive || p.isKnocked || p.inBus || p.isFlying || p.pendingDeath) return false;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const pFeet = pz, pHead = pz + 1.85;
+    const rad = 0.045; // radio del jugador en unidades de mapa (~0.36m)
+    const b = bottomOf(q);
+
+    if (q.kind === 'wall') {
+        const bTop = b + (q.h || LEVEL_H);
+        if (pHead <= b + 0.05 || pFeet >= bTop - 0.05) return false;
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const s0 = (horiz ? q.ex : q.ey) * TILE;
+        const dist = Math.abs((horiz ? p.y : p.x) - L);
+        const along = (horiz ? p.x : p.y) - s0;
+        if (dist >= rad + 0.02 || along < -rad || along > TILE + rad) return false;
+        if (q.edit) {
+            const u = Math.max(0, Math.min(1, along / TILE));
+            const v = Math.max(0, Math.min(1, (pz + 0.9 - b) / LEVEL_H));
+            if (!solidAt(q, u, v)) return false; // pasa por el hueco abierto
+        }
+        return true;
+    }
+
+    const gx0 = q.gx * TILE, gx1 = (q.gx + 1) * TILE;
+    const gy0 = q.gy * TILE, gy1 = (q.gy + 1) * TILE;
+    if (p.x < gx0 - rad || p.x > gx1 + rad || p.y < gy0 - rad || p.y > gy1 + rad) return false;
+
+    const u = Math.max(0, Math.min(1, (p.x - gx0) / TILE));
+    const v = Math.max(0, Math.min(1, (p.y - gy0) / TILE));
+
+    if (q.kind === 'floor') {
+        if (q.edit && !solidAt(q, u, v)) return false;
+        const floorZ = b + 0.15;
+        return (pFeet < floorZ + 0.25 && pHead > floorZ - 0.25);
+    }
+
+    if (q.kind === 'ramp' || q.kind === 'cone') {
+        const sh = surfaceHeight(q, u, v);
+        if (sh === null) return false;
+        const surfZ = b + sh;
+        return (pFeet < surfZ + 0.3 && pHead > surfZ - 0.25);
+    }
+
+    return false;
+}
+
+// Las piezas se "terminan de construir" poco a poco y gestionan el phasing
 export function update(match, dtSec, now) {
     const list = match.builds;
     if (!list || !list.length) return;
+    const alive = match.alivePlayers;
     for (const q of list) {
-        if (q.done) continue;
-        const def = BUILD_MATS[q.mat];
-        q.hp = Math.min(q.max, q.hp + q.max * (1 - START_HP) * dtSec * 1000 / def.time);
-        if (now - q.t0 >= def.time) q.done = true;
+        // Vida y finalización
+        if (!q.done) {
+            const def = BUILD_MATS[q.mat];
+            if (def) {
+                q.hp = Math.min(q.max, q.hp + q.max * (1 - START_HP) * dtSec * 1000 / def.time);
+                if (now - q.t0 >= def.time) q.done = true;
+            }
+        }
+        // Phasing: si está atravesada, comprobar si los jugadores ya han salido de su volumen
+        if (q.phased) {
+            let stillPhased = false;
+            if (alive) {
+                for (const pl of alive) {
+                    if (pl.inBus || pl.isFlying || !pl.alive || pl.pendingDeath) continue;
+                    if (playerIntersectsPiece(q, pl)) {
+                        stillPhased = true;
+                        break;
+                    }
+                }
+            }
+            q.phased = stillPhased;
+        }
     }
 }
 
@@ -266,7 +400,7 @@ export function surfaceAt(match, x, y, zRef) {
     const u = x / TILE - gx, v = y / TILE - gy;
     let best = -Infinity;
     for (const q of piecesIn(I, gx, gy)) {
-        if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
+        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
         const b = bottomOf(q);
         let z;
         if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; z = b + 0.2; }
@@ -585,7 +719,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
         for (const q of arr) {
             if (seen.has(q)) continue;
             seen.add(q);
-            if (isOpen(q, now)) continue;
+            if (q.phased || isOpen(q, now)) continue;
             if (skip && skip(q)) continue;
             const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
             if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { bestT = th; best = q; }
@@ -610,39 +744,128 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 
+// ---------- El cuerpo de un jugador contra las construcciones ----------
+// Distancia mínima (unidades de mapa) entre el centro de un jugador y una pared: 0,84 m = medio
+// grosor de la pared (0,1 m) + lo que sobresale el cuerpo (brazos a 0,73 m; el cilindro de
+// impacto de los disparos mide 0,62 m). Con menos, medio cuerpo asomaba por el otro lado y se le
+// podía disparar a través de la pared.
+export const BODY_R = 0.105;
+// Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
+// que se le meten por arriba
+export const BODY_H = 2.85;
+// Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
+export const PIECE_TH = 0.2;
+const RAMP_UNDER = PIECE_TH * Math.SQRT2;   // grosor en vertical de una rampa de 45°
+
+// Lo que ocupa en vertical una pieza (no pared) en el punto (u, v) de su casilla: [abajo, arriba]
+// en metros, o null si ahí no hay nada (hueco de la edición)
+function pieceSpan(q, u, v) {
+    const b = bottomOf(q);
+    if (q.kind === 'floor') return q.edit && !solidAt(q, u, v) ? null : [b, b + PIECE_TH];
+    const h = surfaceHeight(q, u, v);
+    if (h === null) return null;
+    if (q.kind === 'cone' && !q.edit) return [b, b + h];          // pirámide maciza
+    return [b + h - (q.kind === 'ramp' ? RAMP_UNDER : PIECE_TH), b + h];
+}
+
+// Puntos del cuerpo (en planta) con lo que se tolera por debajo y lo alto que llega en cada uno:
+// el centro y dos anillos (piernas y cabeza a 0,4 m; brazos y hombros a BODY_R). Por debajo se
+// tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
+const BODY_PTS = (() => {
+    const pts = [[0, 0, 0.75, BODY_H]];
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 2.05]]) {
+        for (let i = 0; i < 8; i++) {
+            const a = i * Math.PI / 4;
+            pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);
+        }
+    }
+    return pts;
+})();
+
+// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos: Map
+// pieza → metros de solape sumados por los puntos del cuerpo. Las piezas de los edificios del
+// mapa (escaleras, plantas) tienen su propia forma de andar y no cuentan.
+export function bodyOverlap(match, x, y, z, only = null) {
+    const out = new Map();
+    if (!match || !match.builds || !match.builds.length) return out;
+    const I = ix(match), now = Date.now();
+    for (const [ox, oy, low, top] of BODY_PTS) {
+        const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
+        for (const q of piecesIn(I, gx, gy)) {
+            if (q.phased || q.kind === 'wall' || q.static || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
+            if (!sp) continue;
+            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + low);
+            if (o > 0) out.set(q, (out.get(q) || 0) + o);
+        }
+    }
+    return out;
+}
+
 // Pared (cerrada) que corta el paso al moverse de (x0,y0) a (x1,y1). Ninguna se atraviesa:
-// las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas.
+// las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas. Para el
+// jugador humano también los suelos, rampas y conos que se le meterían en el cuerpo.
 export function moveBlocked(match, p, x0, y0, x1, y1) {
     if (!match.builds || !match.builds.length) return null;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(x0, y0);
-    // Un poco más allá del paso, para no quedarse con medio cuerpo metido en la pared
-    const len = Math.hypot(x1 - x0, y1 - y0) || 1e-6;
-    const ex = x1 + (x1 - x0) / len * 0.04, ey = y1 + (y1 - y0) / len * 0.04;
-    const now = Date.now(), notWall = (q) => q.kind !== 'wall';
-    // Rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en cuesta,
-    // subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo entero
-    for (const h of [0.5, 1.0, 1.7]) {
-        const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, notWall);
-        if (hit) return hit.piece;
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1e-6;
+    // Sondas desde donde está hasta BODY_R más allá del destino: en el sentido del paso y, como
+    // las paredes van en x o en y, también en cada eje por separado (yendo en diagonal contra una
+    // pared, la sonda del paso solo se acercaba a ella una fracción de su largo). Solo hacia donde
+    // se mueve, para que alejarse de una pared que ya está cerca no se bloquee nunca.
+    const probes = [[x1 + dx / len * BODY_R, y1 + dy / len * BODY_R]];
+    if (Math.abs(dx) > 1e-9) probes.push([x1 + Math.sign(dx) * BODY_R, y1]);
+    if (Math.abs(dy) > 1e-9) probes.push([x1, y1 + Math.sign(dy) * BODY_R]);
+    const now = Date.now(), over = new Set();
+    const skip = (q) => q.kind !== 'wall' || over.has(q);
+    // Pies, rodillas, cintura y cabeza: una pared un poco más alta o más baja que los pies (en
+    // cuesta, subiendo una rampa) también corta el paso, y por un hueco tiene que caber el cuerpo
+    // entero. Los pies cuentan: sin ellos, en cuesta (pared medio enterrada) se saltaba por encima.
+    // Y la cabeza (2,2 m) contra paredes levantadas del suelo (con la base por encima de los pies):
+    // en cuesta abajo se colaba por debajo. Con las demás no, que una puerta editada en cuesta se
+    // queda baja; ni con los edificios del mapa (sus puertas son más bajas).
+    for (const h of [0.15, 0.5, 1.0, 1.7, 2.2]) {
+        for (const [ex, ey] of probes) {
+            for (;;) {
+                const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, h > 2 ? (q) => skip(q) || q.static : skip);
+                if (!hit) break;
+                if (h > 2 && bottomOf(hit.piece) <= z + 0.5) { over.add(hit.piece); continue; }
+                // Pared que no llega más arriba de los pies al pasar sobre ella (la de arriba de una
+                // rampa: al llegar al final de la rampa los pies van a su altura): se pasa por encima
+                const t = Math.max(0, hit.t - 0.002);
+                const cx = x0 + (ex - x0) * t, cy = y0 + (ey - y0) * t;
+                const zc = Math.max(z, surfaceAt(match, cx, cy, z));
+                if (bottomOf(hit.piece) + (hit.piece.h || LEVEL_H) <= zc + 0.25) { over.add(hit.piece); continue; }
+                return hit.piece;
+            }
+        }
+    }
+    // Suelos, rampas y conos: no se puede meter el cuerpo en ellos (ni por un lado ni por debajo).
+    // Solo cuenta lo que empeora: si ya estaba metido (le construyeron encima), puede salir.
+    if (p.isHuman) {
+        const now0 = bodyOverlap(match, x0, y0, z), then = bodyOverlap(match, x1, y1, z);
+        for (const [q, o] of then) if (o > (now0.get(q) || 0) + 0.01) return q;
     }
     return null;
 }
 
-// Techo: la superficie más baja (suelo, rampa o cono) por encima de la cabeza en (x, y) para
-// alguien con los pies en z (+Infinity si no hay). Saltando no se atraviesa desde abajo.
+// Techo: lo más bajo de un suelo, rampa o cono por encima de la cabeza en (x, y) para alguien
+// con los pies en z (+Infinity si no hay): en el centro y alrededor de la cabeza (0,4 m).
+// Saltando no se atraviesa desde abajo (Human: la cabeza llega a z + BODY_H).
 export function ceilingAt(match, x, y, z) {
     if (!match || !match.builds || !match.builds.length) return Infinity;
     const I = ix(match), now = Date.now();
-    const gx = tileOf(x), gy = tileOf(y);
-    const u = x / TILE - gx, v = y / TILE - gy;
     let best = Infinity;
-    for (const q of piecesIn(I, gx, gy)) {
-        if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
-        const b = bottomOf(q);
-        let zs;
-        if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; zs = b; }
-        else { const h = surfaceHeight(q, u, v); if (h === null) continue; zs = b + h - 0.2; }
-        if (zs >= z + 1.8 && zs < best) best = zs;   // por encima de la cabeza (no lo que ya corta el cuerpo)
+    for (const [ox, oy] of BODY_PTS.slice(0, 9)) {
+        const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
+        for (const q of piecesIn(I, gx, gy)) {
+            if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || isOpen(q, now)) continue;
+            const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
+            if (!sp) continue;
+            // Por encima de la rodilla (lo que pisa o tiene al lado no es techo)
+            if (sp[0] >= z + 1.0 && sp[0] < best) best = sp[0];
+        }
     }
     return best;
 }
@@ -814,6 +1037,20 @@ export function think(match, p, now) {
                 if (m2 && place(match, p, roofKind, gx, gy, lvl + 1, 0, m2, B, now)) {
                     act(p, roofKind === 'cone' ? 'Cono de techo' : 'Techo', now);
                     cooldown(150);
+                    return;
+                }
+            }
+            // Rampa o cono interior defensivo (capa extra en la caja si un rival presiona cerca)
+            if (danger && dD < 4 && skill > 0.48 && sumMats(p) >= 30) {
+                const L = feetLvl(pz, B);
+                if (!has(match, 'ramp', gx, gy, L, 0, B) && !has(match, 'cone', gx, gy, L, 0, B)) {
+                    const m3 = pickMat(p, 'box', match.phaseIndex);
+                    const rDir = dirToward(p, danger);
+                    if (m3 && place(match, p, 'ramp', gx, gy, L, rDir, m3, B, now)) {
+                        act(p, 'Rampa defensiva', now);
+                        cooldown(130);
+                        return;
+                    }
                 }
             }
             return;
@@ -823,15 +1060,17 @@ export function think(match, p, now) {
 
     // 2) PARED DE REACCIÓN: le acaban de disparar y no hay nada entre ellos
     const att = p.lastThreat;
-    if (att && att.alive && now - (p.lastThreatTime || 0) < 400 && p._reactedTo !== p.lastThreatTime) {
+    if (att && att.alive && now - (p.lastThreatTime || 0) < 450 && p._reactedTo !== p.lastThreatTime) {
         p._reactedTo = p.lastThreatTime;
-        if (Math.random() < 0.12 + skill * 0.45) {
+        const reflex = stat(p, 'reflexes');
+        const reactProb = 0.25 + skill * 0.55 + reflex * 0.18;
+        if (Math.random() < reactProb) {
             const dir = dirToward(p, att);
             const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
-                act(p, 'Pared', now);
-                cooldown(180);
+                act(p, 'Pared de reacción', now);
+                cooldown(130);
                 return;
             }
         }
@@ -841,12 +1080,36 @@ export function think(match, p, now) {
         const tz = zOf(threat);
         const d = Math.hypot(threat.x - p.x, threat.y - p.y);
 
-        // 3) CONO: el enemigo está encima → techo sobre su casilla
+        // 3) CONO DEFENSIVO: el enemigo está encima → techo sobre su casilla
         if (tz > pz + 3 && d < 2.5) {
             const lvl = bodyLvl(pz, B) + 1;
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'cone', gx, gy, lvl, 0, B) && !has(match, 'floor', gx, gy, lvl, 0, B)) {
                 if (place(match, p, 'cone', gx, gy, lvl, 0, mat, B, now)) { act(p, 'Cono', now); cooldown(180); return; }
+            }
+        }
+
+        // 3b) CONE CAP / PIECE CONTROL: el rival intenta subir por debajo -> cono sobre su cabeza para cortar su subida
+        if (tz < pz + 0.5 && tz > pz - 3.5 && d < 3.2 && skill > 0.48) {
+            const tgx = tileOf(threat.x), tgy = tileOf(threat.y);
+            const tLvl = bodyLvl(tz, B) + 1;
+            const mat = pickMat(p, 'fight', match.phaseIndex);
+            if (mat && !has(match, 'cone', tgx, tgy, tLvl, 0, B) && !has(match, 'floor', tgx, tgy, tLvl, 0, B)) {
+                if (place(match, p, 'cone', tgx, tgy, tLvl, 0, mat, B, now)) {
+                    act(p, 'Cono sobre rival', now);
+                    cooldown(170);
+                    return;
+                }
+            }
+        }
+
+        // 3c) MANTENER HIGH GROUND: si ya está claramente por encima (+2 m), no tirarse ni rampear hacia abajo
+        if (pz > tz + 2.2 && d < 6.5) {
+            if (p._push) { p._push = null; p._buildGoal = null; }
+            const L = feetLvl(pz, B);
+            const mat = pickMat(p, 'fight', match.phaseIndex);
+            if (mat && !has(match, 'floor', gx, gy, L, 0, B)) {
+                place(match, p, 'floor', gx, gy, L, 0, mat, B, now);
             }
         }
 
@@ -986,20 +1249,63 @@ export function think(match, p, now) {
         }
     }
 
-    // 7) TARP al rotar al final: una pared hacia el enemigo más cercano en cada casilla nueva
+    // 7) TARP al rotar al final: pared hacia el rival más cercano y/o techo si están arriba
     if (match.phaseIndex >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
-        const e = knownNear(match, p, 10);
+        const e = knownNear(match, p, 11);
         const key = tKey(gx, gy);
         if (e && p._tarpTile !== key) {
             p._tarpTile = key;
-            if (Math.random() > 0.35 + skill * 0.4) return;
+            const rotS = stat(p, 'rotation');
+            if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
             const lvl = bodyLvl(pz, B);
             const dir = dirToward(p, e);
             const mat = pickMat(p, 'fight', match.phaseIndex);
             if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
-                act(p, 'Tarp', now);
-                cooldown(200);
+                act(p, 'Tarp defensivo', now);
+                cooldown(140);
+                return;
+            }
+            // Si el rival está en high ground, colocar suelo/techo encima
+            if (zOf(e) > pz + 2.5 && !has(match, 'floor', gx, gy, lvl + 1, 0, B)) {
+                const m2 = pickMat(p, 'box', match.phaseIndex);
+                if (m2 && place(match, p, 'floor', gx, gy, lvl + 1, 0, m2, B, now)) {
+                    act(p, 'Tarp techo', now);
+                    cooldown(140);
+                    return;
+                }
             }
         }
     }
+}
+
+// Retake / Wall replacement (Piece Control): cuando una pieza se destruye en combate,
+// el atacante intenta robarla y el defensor intenta reponerla (turbo-build / wall take).
+export function contestWall(match, attacker, defender, piece, now) {
+    if (!piece || !match) return null;
+    const kind = piece.kind, gx = piece.gx, gy = piece.gy, lvl = piece.lvl, dir = piece.dir, base = piece.base;
+    const attOk = attacker && attacker.alive && !attacker.isKnocked && attacker.materials && sumMats(attacker) >= 10;
+    const defOk = defender && defender.alive && !defender.isKnocked && defender.materials && sumMats(defender) >= 10;
+    if (!attOk && !defOk) return null;
+
+    const attSkill = attOk ? (stat(attacker, 'build') * 0.65 + stat(attacker, 'reflexes') * 0.35) : -1;
+    const defSkill = defOk ? (stat(defender, 'build') * 0.65 + stat(defender, 'reflexes') * 0.35) : -1;
+
+    // Coinflip ponderado por reflejos y habilidad de construcción
+    const attScore = attSkill + (Math.random() - 0.5) * 0.32;
+    const defScore = defSkill + (Math.random() - 0.5) * 0.32;
+
+    const winner = (attOk && defOk) ? (attScore >= defScore ? attacker : defender) : (attOk ? attacker : defender);
+    if (!winner) return null;
+
+    const mat = pickMat(winner, 'fight', match.phaseIndex) || pickMat(winner, 'box', match.phaseIndex);
+    if (!mat) return null;
+
+    const placed = place(match, winner, kind, gx, gy, lvl, dir, mat, base, now);
+    if (placed) {
+        act(winner, winner === attacker ? 'Piece control (roba pared)' : 'Repone pared', now);
+        if (winner === attacker && attacker.brain) {
+            attacker.brain.claimedPiece = placed;
+        }
+    }
+    return placed;
 }

@@ -497,9 +497,9 @@ export class Viewer3D {
                 <select data-el="player" style="background:rgba(15,23,42,0.9);color:#fff;border:1px solid #8b5cf6;border-radius:6px;padding:4px 6px;max-width:180px;"></select>
                 <select data-el="quality" title="Calidad gráfica" style="background:rgba(15,23,42,0.9);color:#fff;border:1px solid #8b5cf6;border-radius:6px;padding:4px 6px;">
                     <option value="ultra">💎 Ultra</option>
-                    <option value="high" selected>✨ Alta</option>
+                    <option value="high">✨ Alta</option>
                     <option value="medium">Media</option>
-                    <option value="low">Baja</option>
+                    <option value="low" selected>⚡ Baja (Recomendada)</option>
                 </select>
                 </div>
             </div>
@@ -516,6 +516,8 @@ export class Viewer3D {
             const q = this.qualitySelect.value;
             this.atmosphere.setQuality(q);
         });
+        // Aplicar la calidad que tiene el selector al arrancar (por defecto 'low')
+        if (this.atmosphere) this.atmosphere.setQuality(this.qualitySelect.value);
         this.playerSelect.addEventListener('change', () => {
             this.followId = this.playerSelect.value || null;
             this.setCameraMode('follow');

@@ -2,7 +2,7 @@
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
 // chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
 import * as THREE from 'three';
-import { TILE, LEVEL_H, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
+import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
     wallShape, floorShape, rampCellH, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
@@ -10,6 +10,7 @@ const MAX = 500;
 const KINDS = ['wall', 'wallOpen', 'floor', 'ramp', 'cone']; // wallOpen = pared editada (puerta)
 const MATS = Object.keys(BUILD_MATS);
 const W = TILE * 8; // 4 m
+const TH = PIECE_TH;  // grosor de paredes y losas (0,2 m; la física usa el mismo)
 const POP_MS = 260;  // animación al colocar: la pieza sale del suelo y rebota un poco
 const easeOutBack = (k) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * (k - 1) ** 3 + c1 * (k - 1) ** 2; };
 
@@ -89,17 +90,19 @@ function mergeBoxes(boxes) {
 }
 
 export function makeGeometries() {
-    const wall = new THREE.BoxGeometry(W, LEVEL_H, 0.3); wall.translate(0, LEVEL_H / 2, 0);
+    const wall = new THREE.BoxGeometry(W, LEVEL_H, TH); wall.translate(0, LEVEL_H / 2, 0);
     // Pared editada: hueco de puerta de 1,6 m x 2,8 m en el centro
     const side = (W - 1.6) / 2;
     const wallOpen = mergeBoxes([
-        [side, LEVEL_H, 0.3, -W / 2 + side / 2, LEVEL_H / 2, 0],
-        [side, LEVEL_H, 0.3, W / 2 - side / 2, LEVEL_H / 2, 0],
-        [1.6, LEVEL_H - 2.8, 0.3, 0, 2.8 + (LEVEL_H - 2.8) / 2, 0],
+        [side, LEVEL_H, TH, -W / 2 + side / 2, LEVEL_H / 2, 0],
+        [side, LEVEL_H, TH, W / 2 - side / 2, LEVEL_H / 2, 0],
+        [1.6, LEVEL_H - 2.8, TH, 0, 2.8 + (LEVEL_H - 2.8) / 2, 0],
     ]);
-    const floor = new THREE.BoxGeometry(W, 0.3, W); floor.translate(0, 0.15, 0);
-    // Rampa: losa inclinada 45° que sube hacia +Z local
-    const ramp = new THREE.BoxGeometry(W, 0.3, Math.hypot(W, LEVEL_H)); ramp.rotateX(-Math.atan2(LEVEL_H, W)); ramp.translate(0, LEVEL_H / 2, 0);
+    const floor = new THREE.BoxGeometry(W, TH, W); floor.translate(0, TH / 2, 0);
+    // Rampa: losa inclinada 45° que sube hacia +Z local, con la cara de arriba donde se pisa
+    const ra = Math.atan2(LEVEL_H, W);
+    const ramp = new THREE.BoxGeometry(W, TH, Math.hypot(W, LEVEL_H)); ramp.rotateX(-ra);
+    ramp.translate(0, LEVEL_H / 2 - TH / 2 * Math.cos(ra), TH / 2 * Math.sin(ra));
     // Cono: pirámide cuadrada baja que cubre la casilla
     const cone = new THREE.ConeGeometry(W * Math.SQRT1_2, 1.6, 4, 1); cone.rotateY(Math.PI / 4); cone.translate(0, 0.8, 0);
     return { wall, wallOpen, floor, ramp, cone };
@@ -146,16 +149,16 @@ function fixUV(g, wall) {
 // Forma especial (triángulo, arco, puente, esquina): el polígono extruido
 function extrudePoly(poly, wall) {
     const shape = new THREE.Shape(poly.map(([u, v]) => new THREE.Vector2((u - 0.5) * W, wall ? v * LEVEL_H : (v - 0.5) * W)));
-    const g = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: false, curveSegments: 1 });
+    const g = new THREE.ExtrudeGeometry(shape, { depth: TH, bevelEnabled: false, curveSegments: 1 });
     g.clearGroups();
-    if (wall) g.translate(0, 0, -0.15);
-    else { g.rotateX(Math.PI / 2); g.translate(0, 0.3, 0); }
+    if (wall) g.translate(0, 0, -TH / 2);
+    else { g.rotateX(Math.PI / 2); g.translate(0, TH, 0); }
     return fixUV(g, wall);
 }
 
 // Lámina con grosor a partir de triángulos de su cara de arriba (conos y rampas editados)
 function surfaceGeometry(tris) {
-    const T = 0.25, out = [];
+    const T = TH, out = [];
     const push = (...ps) => { for (const p of ps) out.push(p[0], p[1], p[2]); };
     for (let [a, b, c] of tris) {
         const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
@@ -192,12 +195,12 @@ function cellBoxes(kind, mask) {
     if (kind === 'wall') {
         const cw = W / 3, ch = LEVEL_H / 3;
         for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
-            if (!((mask >> (r * 3 + c)) & 1)) boxes.push([cw, ch, 0.3, -W / 2 + cw * (c + 0.5), ch * (r + 0.5), 0]);
+            if (!((mask >> (r * 3 + c)) & 1)) boxes.push([cw, ch, TH, -W / 2 + cw * (c + 0.5), ch * (r + 0.5), 0]);
         }
     } else {
         const cw = W / 2;
         for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
-            if (!((mask >> (r * 2 + c)) & 1)) boxes.push([cw, 0.3, cw, -W / 2 + cw * (c + 0.5), 0.15, -W / 2 + cw * (r + 0.5)]);
+            if (!((mask >> (r * 2 + c)) & 1)) boxes.push([cw, TH, cw, -W / 2 + cw * (c + 0.5), TH / 2, -W / 2 + cw * (r + 0.5)]);
         }
     }
     return fixUV(mergeBoxes(boxes), kind === 'wall');
@@ -337,6 +340,10 @@ export class BuildsView {
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
             if ((b.hitAt && now - b.hitAt < 120) || (b.editAt && now - b.editAt < 90)) c.setRGB(1.4, 1.3, 1.2);
+            if (b.phased) {
+                // Amarillo translúcido / dorado cuando un jugador la está atravesando (phasing de Fortnite)
+                c.setRGB(2.2, 1.85, 0.2);
+            }
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
