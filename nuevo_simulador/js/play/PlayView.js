@@ -596,10 +596,12 @@ export class PlayView extends Viewer3D {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         super.updateActors(match, dt, now);
+        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales);
+        // espectando, sí
+        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating;
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
-        a.label.sprite.visible = this.spectating;
         if (!this.spectating && a.placed) {
             // Tu personaje va exactamente donde está (sin el suavizado de los demás): control directo
             const y = p.isFlying && typeof p.airZ === 'number' ? p.airZ : (typeof p.z === 'number' ? p.z : groundAt(p.x, p.y));
