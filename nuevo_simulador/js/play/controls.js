@@ -10,8 +10,9 @@ export const ACTIONS = [
     { id: 'back', label: 'Retroceder', group: 'Movimiento', def: 'KeyS' },
     { id: 'left', label: 'Izquierda', group: 'Movimiento', def: 'KeyA' },
     { id: 'right', label: 'Derecha', group: 'Movimiento', def: 'KeyD' },
-    { id: 'sprint', label: 'Correr (mantener)', group: 'Movimiento', def: 'ShiftLeft' },
-    { id: 'jump', label: 'Saltar / saltar del dirigible', group: 'Movimiento', def: 'Space' },
+    { id: 'sprint', label: 'Esprintar (mantener)', group: 'Movimiento', def: 'ShiftLeft' },
+    { id: 'jump', label: 'Saltar / trepar / saltar del dirigible', group: 'Movimiento', def: 'Space' },
+    { id: 'crouch', label: 'Agacharse (esprintando: deslizarse)', group: 'Movimiento', def: 'ControlLeft' },
     { id: 'fire', label: 'Disparar / usar / colocar', group: 'Combate', def: 'Mouse0' },
     { id: 'aim', label: 'Apuntar (en construcción: material)', group: 'Combate', def: 'Mouse2' },
     { id: 'reload', label: 'Recargar (en construcción: girar rampa)', group: 'Combate', def: 'KeyR' },
@@ -61,11 +62,13 @@ function save() {
 }
 
 export const bindOf = (id) => binds[id];
-// Acción de un código (o null). Shift derecho cuenta como el izquierdo si correr va en Shift.
+// Acción de un código (o null). Shift / Ctrl derecho cuentan como el izquierdo si esa acción va en
+// el izquierdo y el derecho no tiene otra.
 export function actionOf(code) {
     if (!code) return null;
     for (const a of ACTIONS) if (binds[a.id] === code) return a.id;
-    if (code === 'ShiftRight' && binds.sprint === 'ShiftLeft') return 'sprint';
+    const twin = { ShiftRight: 'ShiftLeft', ControlRight: 'ControlLeft' }[code];
+    if (twin) for (const a of ACTIONS) if (binds[a.id] === twin) return a.id;
     return null;
 }
 // Todas las acciones de un código (editar y reiniciar la edición pueden compartir tecla)

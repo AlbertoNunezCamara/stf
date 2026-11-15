@@ -121,6 +121,14 @@ export function hurt(pan = 0) {
     noise(d, t, 0.1, 400, 1, 0.5);
 }
 
+// Deslizarse: roce largo que se apaga
+export function slide() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    noise(d, t, 0.55, 520, 0.6, 0.7);
+    noise(d, t, 0.25, 1500, 1.5, 0.25);
+}
+
 // Paso: golpe sordo y corto (lowpass)
 export function step(vol = 0.3, pan = 0) {
     if (!ready() || vol < 0.02) return;
