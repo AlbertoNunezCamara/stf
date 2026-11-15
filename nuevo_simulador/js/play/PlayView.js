@@ -270,6 +270,7 @@ export class PlayView extends Viewer3D {
                 if (p.inBus) p.input.jump = true;      // saltar del dirigible
                 else p.input.jumpAt = Date.now();      // salto con margen: vale pulsarlo justo antes de aterrizar
             }
+            if (act === 'crouch' && !repeat) Human.crouchPress(p);   // agacharse / deslizarse esprintando
             if (repeat && !BUILD_ACTS[act]) return;
             if (act in SLOT_ACTS) {
                 if (this.buildKind) this.setBuild(null);
@@ -339,7 +340,11 @@ export class PlayView extends Viewer3D {
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
             Sound.unlock();
             if (e.code === 'Escape' && this.mapOpen) { this.toggleBigMap(false); return; }
-            if (e.code === 'Tab' || (Controls.isBound(e.code) && !e.ctrlKey && !e.metaKey)) e.preventDefault();
+            // Con Ctrl pulsado se dejan pasar los atajos del navegador, salvo si Ctrl es una tecla del
+            // juego (agacharse): entonces Ctrl+S, Ctrl+D… tampoco hacen nada (Ctrl+W no se puede
+            // bloquear: main.js pide confirmación antes de cerrar la pestaña en mitad de la partida)
+            const ctrlInGame = Controls.actionOf('ControlLeft') || Controls.actionOf('ControlRight');
+            if (e.code === 'Tab' || (Controls.isBound(e.code) && (!e.ctrlKey || ctrlInGame) && !e.metaKey)) e.preventDefault();
             this.press(e.code, e.repeat);
         };
         this.onKeyUp = (e) => this.release(e.code);
@@ -496,7 +501,9 @@ export class PlayView extends Viewer3D {
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
             cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.85 : 1.15) - cs.side) * ease(12);
-            cs.up += ((aimCam ? 2.05 : 2.3) - cs.up) * ease(12);
+            // Agachado o deslizándose la cámara baja con el personaje
+            const low = p.sliding ? 0.95 : p.crouched && !p.airborne ? 0.6 : 0;
+            cs.up += ((aimCam ? 2.05 : 2.3) - low - cs.up) * ease(12);
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
@@ -549,7 +556,8 @@ export class PlayView extends Viewer3D {
         this.camera.position.copy(cam);
         this.camera.rotation.set(Math.min(1.4, pitch + this.kick), yaw + this.kickYaw, 0, 'YXZ');
         // Campo de visión: cerrado al apuntar, algo más abierto en caída libre (sensación de velocidad)
-        const fov = aimCam ? 42 : (p.isFlying && !p.glider && !p.inBus ? 78 : 70);
+        // (y un poco más al esprintar o deslizarse)
+        const fov = aimCam ? 42 : (p.isFlying && !p.glider && !p.inBus ? 78 : p.sliding ? 76 : p.sprinting ? 73 : 70);
         if (Math.abs(this.camera.fov - fov) > 0.2) {
             this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
             this.camera.updateProjectionMatrix();
@@ -578,9 +586,10 @@ export class PlayView extends Viewer3D {
         }
         // Salto mantenido: vuelve a saltar en cuanto toca el suelo
         if (p.input && k.has(Controls.bindOf('jump')) && !p.inBus) p.input.jumpAt = now;
-        p.lookYaw = yaw;                                // la IA sabe hacia dónde miras (ver Human.awareOf)
+        p.lookYaw = yaw;                                // la IA sabe hacia dónde miras (ver Human.awareOf); esprintar solo hacia delante
         p.ads = this.aiming && !this.buildKind;
         Human.frame(p, match, dt, now);
+        if (p._slideAt && p._slideAt !== this._slideSnd) { this._slideSnd = p._slideAt; Sound.slide(); }
     }
 
     updateActors(match, dt, now) {
@@ -637,6 +646,17 @@ export class PlayView extends Viewer3D {
                 }, now);
                 if (p.airborne && !w) { a.armL.rotation.z = 0.5; a.armR.rotation.z = Math.min(a.armR.rotation.z, -0.3); }
             }
+            // Agachado: cuerpo más bajo y piernas dobladas. Deslizándose: echado hacia atrás con las
+            // piernas por delante. Trepando: brazos arriba.
+            const crouchPose = p.crouched && !p.airborne;
+            a.body.position.y = p.sliding ? -0.85 : crouchPose ? -0.5 : 0;
+            if (p.sliding) {
+                a.body.rotation.x = -0.5;
+                a.legL.rotation.x = -1.15; a.legR.rotation.x = -0.85;
+            } else if (crouchPose) {
+                a.legL.rotation.x = -1.0 + sw * 0.35; a.legR.rotation.x = -1.0 - sw * 0.35;
+            }
+            if (p._mantle) { a.armL.rotation.set(-2.6, 0, 0.2); a.armR.rotation.set(-2.6, 0, -0.2); }
         }
     }
 

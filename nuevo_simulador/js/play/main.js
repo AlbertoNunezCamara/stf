@@ -94,6 +94,12 @@ function showEnd(place, title, canSpectate) {
     $('end').style.display = 'flex';
 }
 
+// En mitad de la partida, cerrar o recargar la pestaña pide confirmación (Ctrl agacha y Ctrl+W no
+// se puede bloquear: así un Ctrl+W sin querer no te saca de la partida)
+window.addEventListener('beforeunload', (e) => {
+    if (match && !ended && human && human.alive) { e.preventDefault(); e.returnValue = ''; }
+});
+
 $('play').addEventListener('click', startMatch);
 $('again').addEventListener('click', () => { clearInterval(loop); location.reload(); });
 $('spectate').addEventListener('click', () => { $('end').style.display = 'none'; view.spectate(); });
