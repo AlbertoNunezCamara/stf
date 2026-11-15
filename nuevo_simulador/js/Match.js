@@ -983,6 +983,7 @@ export class Match {
         if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
         if (b.isHealing) hit *= 1.1;
         if (b.isHuman && b.airborne) hit *= 0.85;                   // saltando cuesta más darle
+        hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
 
         let finalDamage = 0;
