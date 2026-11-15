@@ -431,6 +431,18 @@ function fightValue(match, p, b, m, c, now) {
     if (memVisible(m, now) && d < 9 && !e.isKnocked && unawareOf(e, p, now)) {
         v += (0.18 + pick * 0.22 + agr * 0.1) * (1 - d / 12) + (e.isFarming || e.isOpeningChest ? 0.08 : 0);
     }
+    // Armas según la distancia: solo con escopeta contra uno con fusil, acercarse a campo abierto
+    // sale caro; al revés, a distancia se le gana
+    const myAR = !!p.inventory.rifle, hisAR = !!(e.inventory && e.inventory.rifle), hisSG = !!(e.inventory && e.inventory.shotgun);
+    if (d > 3) {
+        if (!myAR && hisAR) v -= 0.12 + pick * 0.22;
+        else if (myAR && !hisAR && hisSG) v += 0.06 + pick * 0.12;
+    }
+    // Altura: desde arriba se pelea mucho mejor (los que se posicionan bien lo valoran más)
+    const dz = (typeof p.z === 'number' && typeof e.z === 'number') ? p.z - e.z : 0;
+    const posS = st(p, 'positioning');
+    if (dz > 3) v += 0.06 + posS * 0.14;
+    else if (dz < -3) v -= 0.05 + posS * 0.12;
     // Balas: sin munición no hay pelea; recargando, mejor no empezar una de cerca
     const am = myAmmo(p, now);
     if (!hasGun(p) || !am.ok) v -= 1.2;
@@ -1147,6 +1159,18 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
         b.hg = World.findHighGround(p.x, p.y, 3, 3, inZone);
     }
     let ax, ay;
+    // Solo con escopeta contra un fusil: se acerca de cobertura en cobertura (los que se posicionan
+    // bien), en vez de correr a campo abierto comiéndose las balas
+    const hisAR = !!(e.inventory && e.inventory.rifle);
+    if (m && !hasAR && hasSG && hisAR && d > 2.5) {
+        let cv = b.pushCover;
+        if (!cv || now > cv.until || (!cv.none && hyp(cv.x, cv.y, p.x, p.y) < 0.3)) {
+            const k = 0.45;
+            const c = rnd() < 0.3 + pos * 0.7 ? World.findCover(p.x + (e.x - p.x) * k, p.y + (e.y - p.y) * k, e.x, e.y, 2.5, inZone) : null;
+            cv = b.pushCover = c && hyp(c.x, c.y, e.x, e.y) < d - 0.5 ? { x: c.x, y: c.y, until: now + 2500 } : { until: now + 1500, none: true };
+        }
+        if (!cv.none) return { x: cv.x, y: cv.y };
+    }
     if (!m) {
         // No le ve: va a donde cree que está (extrapola su carrera si sabe leer la pelea)
         const pp = predictPos(p, mm, now);
