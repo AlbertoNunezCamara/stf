@@ -14,7 +14,7 @@ import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
 export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
-const CHEST_AMMO = { RIFLE: 60, SHOTGUN: 10 };        // munición que sale de un cofre (por tipo)
+const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
 const MAX_FLOOR = 500;                                // tope de objetos en el suelo por partida
 const BOT_PICK_R = 0.5;                               // unidades de mapa (4 m)
 
@@ -66,18 +66,17 @@ export function rollChest() {
         { type: t, rarity: rollRarity(), mag: MAG_SIZE[t] },
         { type: 'ITEM', name: item, count: startCount(item) },
         { type: 'AMMO', ammo: t, count: CHEST_AMMO[t] },
-        // A veces, también munición del otro tipo
-        ...(Math.random() < 0.5 ? [{ type: 'AMMO', ammo: t === 'RIFLE' ? 'SHOTGUN' : 'RIFLE', count: Math.round(CHEST_AMMO[t === 'RIFLE' ? 'SHOTGUN' : 'RIFLE'] / 2) }] : []),
     ];
 }
 
 export const lootLabel = (l) => l.type === 'AMMO' ? `ammo:${l.ammo}` : l.type === 'ITEM' ? l.name : l.type;
 
-// Deja un objeto en el suelo cerca de (x, y). z = altura de los pies (m), si se sabe.
-export function drop(match, x, y, z, loot, spread = 0.3) {
+// Deja un objeto en el suelo cerca de (x, y). z = altura de los pies (m), si se sabe. dir: ángulo
+// (en el mapa) hacia el que cae; sin él, a cualquier lado.
+export function drop(match, x, y, z, loot, spread = 0.3, dir = null) {
     ensure(match);
     if (!loot || (loot.count != null && loot.count <= 0)) return null;
-    const a = Math.random() * Math.PI * 2, r = spread * (0.4 + Math.random() * 0.6);
+    const a = dir ?? Math.random() * Math.PI * 2, r = spread * (dir != null ? 0.75 + Math.random() * 0.25 : 0.4 + Math.random() * 0.6);
     let nx = Math.max(0.5, Math.min(99.5, x + Math.cos(a) * r));
     let ny = Math.max(0.5, Math.min(99.5, y + Math.sin(a) * r));
     if (World.ready && !World.isWalkable(nx, ny) && !World.isIndoor(nx, ny)) { nx = x; ny = y; }
@@ -176,12 +175,20 @@ export function botTick(match, p, now) {
 }
 
 // ---------- Cofres y bajas ----------
+// Frente del cofre (Loot3D: +z local girado rot; sin rot, el mismo giro al azar con el que se dibuja)
+const hash = (v) => { const x = Math.sin(v * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+const chestRot = (c) => typeof c.rot === 'number' ? c.rot : Math.floor(hash(c.id) * 4) * Math.PI / 2;
+
 export function openChest(match, p, chest) {
     const loot = rollChest();
-    for (const l of loot) {
-        const rest = p.isHuman ? [l] : botTake(p, l);
-        for (const r of rest) drop(match, chest.x, chest.y, typeof chest.z === 'number' ? chest.z : null, r, 0.35);
-    }
+    const rot = chestRot(chest), front = Math.atan2(Math.cos(rot), Math.sin(rot));   // (sin rot, cos rot) en el mapa
+    const out = [];
+    for (const l of loot) out.push(...(p.isHuman ? [l] : botTake(p, l)));
+    // Solo hacia delante: en abanico de ±35° delante del cofre, entre 1,4 y 1,9 m
+    out.forEach((r, i) => {
+        const fan = out.length > 1 ? (i / (out.length - 1) - 0.5) * 1.2 : 0;
+        drop(match, chest.x, chest.y, typeof chest.z === 'number' ? chest.z : null, r, 0.24, front + fan + (Math.random() - 0.5) * 0.15);
+    });
 }
 
 // Lo que llevaba un eliminado y no se queda nadie cae al suelo (skip: ranuras que ya se ha

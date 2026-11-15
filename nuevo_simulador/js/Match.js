@@ -1310,10 +1310,10 @@ export class Match {
         }
         p.targetChest.opened = true;
         p.isOpeningChest = false;
-        // Con construcciones: los cofres también dan materiales (30 de uno al azar)
+        // Con construcciones: los cofres también dan materiales (50 de uno al azar)
         if (World.ready && p.materials) {
-            const m = ['wood', 'wood', 'stone', 'metal'][Math.floor(Math.random() * 4)];
-            p.materials[m] = Math.min(p.maxMaterials || 500, (p.materials[m] || 0) + 30);
+            const m = ['wood', 'stone', 'metal'][Math.floor(Math.random() * 3)];
+            p.materials[m] = Math.min(p.maxMaterials || 500, (p.materials[m] || 0) + 50);
         }
         if (p.globalPlayer) p.globalPlayer.totalChestsOpened = (p.globalPlayer.totalChestsOpened || 0) + 1;
 
