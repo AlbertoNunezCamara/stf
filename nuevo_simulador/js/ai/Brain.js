@@ -327,6 +327,24 @@ function planRotation(match, p, b) {
     let ang = Math.atan2(p.y - zy, p.x - zx) + (b.seedA - 0.5) * (1.7 - rotS * 1.4);
     const styleDepth = { wkey: 0.85, fragger: 0.75, smartAggro: 0.6, balanced: 0.55, rotator: 0.3, passive: 0.5 }[p.style] ?? 0.55;
     const depth = clamp(styleDepth - (pos - 0.5) * 0.35 + (b.seedB - 0.5) * 0.2, 0.08, 0.9);
+    // Los que rotan bien eligen un lado de la zona con menos gente conocida (aunque den algo de
+    // rodeo); los agresivos que buscan peleas no se molestan
+    if (rotS > 0.5 && p.style !== 'wkey' && phase >= 1) {
+        const now = Date.now();
+        const foes = [...b.mem.values()].filter(m => m.by !== 'intuición' && !m.ref.isKnocked && now - m.t < 15000);
+        if (foes.length) {
+            let bestA = ang, bestC = Infinity;
+            for (const da of [0, -0.6, 0.6, -1.1, 1.1]) {
+                const a = ang + da;
+                const ex = zx + Math.cos(a) * zr * depth, ey = zy + Math.sin(a) * zr * depth;
+                let crowd = 0;
+                for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7);
+                const cost = Math.abs(da) * (0.5 + (1 - rotS) * 0.6) + crowd * (0.4 + rotS * 0.6);
+                if (cost < bestC) { bestC = cost; bestA = a; }
+            }
+            ang = bestA;
+        }
+    }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
     // Buen posicionamiento: busca altura dentro de la zona
     if (pos > 0.55 && phase >= 2 && World.ready) {
@@ -385,7 +403,11 @@ function fightValue(match, p, b, m, c, now) {
     const adv = mine - his + m.noise * (1 - pick) * 0.35;
     // Tercear: el rival ya está peleando con otro (lo ves u oyes)
     const busyWith = (m.fighting && m.fighting !== p) || (m.heardFight && now - m.heardFight.t < 2500);
-    const third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
+    let third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
+    // Al final, los listos no entran a tercear mientras los dos siguen enteros: esperan a que se
+    // quiten vida y entran a por el que queda tocado
+    const lateGame = match.alivePlayers.length <= 14 || match.phaseIndex >= 4;
+    if (busyWith && lateGame && pick > 0.5 && d > 5) third += hisHp > 120 ? -(0.12 + (pick - 0.5) * 0.5) : 0.1 + pick * 0.15;
     // Más gente cerca de él: riesgo de que me terceen a mí
     let crowd = 0;
     for (const o of b.mem.values()) if (o !== m && hyp(o.x, o.y, m.x, m.y) < 7) crowd++;
@@ -412,6 +434,18 @@ function fightValue(match, p, b, m, c, now) {
     if (memVisible(m, now) && d < 9 && !e.isKnocked && unawareOf(e, p, now)) {
         v += (0.18 + pick * 0.22 + agr * 0.1) * (1 - d / 12) + (e.isFarming || e.isOpeningChest ? 0.08 : 0);
     }
+    // Armas según la distancia: solo con escopeta contra uno con fusil, acercarse a campo abierto
+    // sale caro; al revés, a distancia se le gana
+    const myAR = !!p.inventory.rifle, hisAR = !!(e.inventory && e.inventory.rifle), hisSG = !!(e.inventory && e.inventory.shotgun);
+    if (d > 3) {
+        if (!myAR && hisAR) v -= 0.12 + pick * 0.22;
+        else if (myAR && !hisAR && hisSG) v += 0.06 + pick * 0.12;
+    }
+    // Altura: desde arriba se pelea mucho mejor (los que se posicionan bien lo valoran más)
+    const dz = (typeof p.z === 'number' && typeof e.z === 'number') ? p.z - e.z : 0;
+    const posS = st(p, 'positioning');
+    if (dz > 3) v += 0.06 + posS * 0.14;
+    else if (dz < -3) v -= 0.05 + posS * 0.12;
     // Balas: sin munición no hay pelea; recargando, mejor no empezar una de cerca
     const am = myAmmo(p, now);
     if (!hasGun(p) || !am.ok) v -= 1.2;
@@ -1106,15 +1140,25 @@ function disengageMove(match, p, b, g, threat, td, now, inZone, selfDefense) {
     const mats = p.totalMaterials;
     // Encima de él y con materiales: caja y a curarse
     if (td < 3.5 && mats >= 50) { p.isBoxed = true; p.boxTimer = 2500; return null; }
+    // Huye de todos los que tiene a la vista, no solo de uno (el más cercano pesa más)
+    let fx = 0, fy = 0, wsum = 0;
+    for (const m of b.mem.values()) {
+        if (!memVisible(m, now) || m.ref.isKnocked) continue;
+        const dm = hyp(p.x, p.y, m.x, m.y);
+        if (dm > 12) continue;
+        const w = 1 / Math.max(0.5, dm);
+        fx += m.x * w; fy += m.y * w; wsum += w;
+    }
+    const ex = wsum ? fx / wsum : e.x, ey = wsum ? fy / wsum : e.y;
     const okCover = coverFilter(p, b, now, inZone);
     if (!b.cover || now > b.cover.until) {
-        const c = World.findCover(p.x, p.y, e.x, e.y, 5, okCover);
+        const c = World.findCover(p.x, p.y, ex, ey, 5, okCover);
         b.cover = c ? { x: c.x, y: c.y, until: now + 3000 } : null;
     }
     if (b.cover) return b.cover;
-    const d = hyp(p.x, p.y, e.x, e.y) || 1;
+    const d = hyp(p.x, p.y, ex, ey) || 1;
     const s = match.storm;
-    let x = p.x + (p.x - e.x) / d * 4, y = p.y + (p.y - e.y) / d * 4;
+    let x = p.x + (p.x - ex) / d * 4, y = p.y + (p.y - ey) / d * 4;
     if (!inZone(x, y)) { x = (x + s.x) / 2; y = (y + s.y) / 2; }
     return { x, y };
 }
@@ -1165,6 +1209,18 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
         b.hg = World.findHighGround(p.x, p.y, 3, 3, inZone);
     }
     let ax, ay;
+    // Solo con escopeta contra un fusil: se acerca de cobertura en cobertura (los que se posicionan
+    // bien), en vez de correr a campo abierto comiéndose las balas
+    const hisAR = !!(e.inventory && e.inventory.rifle);
+    if (m && !hasAR && hasSG && hisAR && d > 2.5) {
+        let cv = b.pushCover;
+        if (!cv || now > cv.until || (!cv.none && hyp(cv.x, cv.y, p.x, p.y) < 0.3)) {
+            const k = 0.45;
+            const c = rnd() < 0.3 + pos * 0.7 ? World.findCover(p.x + (e.x - p.x) * k, p.y + (e.y - p.y) * k, e.x, e.y, 2.5, inZone) : null;
+            cv = b.pushCover = c && hyp(c.x, c.y, e.x, e.y) < d - 0.5 ? { x: c.x, y: c.y, until: now + 2500 } : { until: now + 1500, none: true };
+        }
+        if (!cv.none) return { x: cv.x, y: cv.y };
+    }
     if (!m) {
         // No le ve: va a donde cree que está (extrapola su carrera si sabe leer la pelea)
         const pp = predictPos(p, mm, now);

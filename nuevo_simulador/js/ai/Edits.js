@@ -24,6 +24,15 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const MODE_TEXT = { peek: 'Editando para asomarse', door: 'Editando una puerta', drop: 'Editando el suelo para bajar' };
+// Alcance de edición, como el humano (play/Human.js, EDIT_REACH): del jugador al centro de la
+// pieza ≈ 9 m en planta y como mucho un piso por encima o por debajo. Nada de editar desde lejos.
+export const EDIT_REACH = 1.1;
+function inReach(p, q, extra = 0) {
+    const c = Builds.pieceCenter(q);
+    if (Math.hypot(c.x - p.x, c.y - p.y) > EDIT_REACH + extra) return false;
+    const z = zOf(p), b = Builds.bottomOf(q);
+    return b < z + 4.5 + extra * 4 && b > z - 5.5 - extra * 4;
+}
 
 // Habilidad de edición 0..1
 export function editSkill(p) {
@@ -133,6 +142,7 @@ function schedule(match, p, q, mode, c, now, retry = false) {
     return e;
 }
 function apply(match, p, e, now) {
+    if (!inReach(p, e.q, 0.3)) { drop(p, e); return false; } // se ha alejado mientras editaba
     if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
@@ -154,6 +164,7 @@ function blocksSight(match, p, e, now) {
 // Match: la línea de tiro de p a e la corta q (propia). Edita para asomarse. true = no dispara este tick.
 export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
+    if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (now < (p._edWait || 0)) return true;
@@ -184,6 +195,7 @@ export function peek(match, p, q, e, now) {
 // false = no hay edición que valga (que la rodee o la rompa).
 export function door(match, p, q, nx, ny, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
+    if (!inReach(p, q)) return false;
     const en = entryOf(p, q);
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (en && en.open && en.failAt && now < en.failAt) return false;
@@ -258,6 +270,8 @@ export function tick(match, p, now) {
             if (zOf(p) > Builds.bottomOf(q) - 0.5) e.lastUse = now; // aún no ha caído
         }
         if (!e.closeAt && e.closeDelay !== Infinity && now - e.lastUse > e.closeDelay) e.closeAt = now + editTime(p, 1) * 0.5;
+        // Lejos de la pieza ya no la puede cerrar: se queda abierta (como haría una persona)
+        if (!inReach(p, q, 0.4)) { drop(p, e); continue; }
         if (e.closeAt && now >= e.closeAt) {
             Builds.resetEdit(q);
             p.buildAction = 'Resetea la edición'; p.buildActionAt = now;
