@@ -327,6 +327,24 @@ function planRotation(match, p, b) {
     let ang = Math.atan2(p.y - zy, p.x - zx) + (b.seedA - 0.5) * (1.7 - rotS * 1.4);
     const styleDepth = { wkey: 0.85, fragger: 0.75, smartAggro: 0.6, balanced: 0.55, rotator: 0.3, passive: 0.5 }[p.style] ?? 0.55;
     const depth = clamp(styleDepth - (pos - 0.5) * 0.35 + (b.seedB - 0.5) * 0.2, 0.08, 0.9);
+    // Los que rotan bien eligen un lado de la zona con menos gente conocida (aunque den algo de
+    // rodeo); los agresivos que buscan peleas no se molestan
+    if (rotS > 0.5 && p.style !== 'wkey' && phase >= 1) {
+        const now = Date.now();
+        const foes = [...b.mem.values()].filter(m => m.by !== 'intuición' && !m.ref.isKnocked && now - m.t < 15000);
+        if (foes.length) {
+            let bestA = ang, bestC = Infinity;
+            for (const da of [0, -0.6, 0.6, -1.1, 1.1]) {
+                const a = ang + da;
+                const ex = zx + Math.cos(a) * zr * depth, ey = zy + Math.sin(a) * zr * depth;
+                let crowd = 0;
+                for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7);
+                const cost = Math.abs(da) * (0.5 + (1 - rotS) * 0.6) + crowd * (0.4 + rotS * 0.6);
+                if (cost < bestC) { bestC = cost; bestA = a; }
+            }
+            ang = bestA;
+        }
+    }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
     // Buen posicionamiento: busca altura dentro de la zona
     if (pos > 0.55 && phase >= 2 && World.ready) {

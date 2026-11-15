@@ -974,7 +974,14 @@ export class MatchPlayer {
                 // Outside storm:
                 // - Panic: prioritize HP recovery.
                 // - New proactive rules: minis when shield < 50 (no enemies < 7), big when quiet 5s, HP topup after fights.
-                if (panic) {
+                if (panic && enemyWithin7 && !this.isBoxed) {
+                    // Con el rival encima y sin caja: lo más rápido primero (un botiquín son 4 s parado)
+                    if (info.key === 'CHUG_SPLASH') score = 240;
+                    else if (info.key === 'BANDAGE' && hp < 75) score = 230;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 220;
+                    else if (info.key === 'BIG_SHIELD' && shield < 100) score = 150;
+                    else if (info.key === 'MEDKIT') score = 100;
+                } else if (panic) {
                     if (info.key === 'CHUG_SPLASH') score = 240;
                     else if (info.key === 'MEDKIT') score = 220;
                     else if (info.key === 'BANDAGE' && hp < 75) score = 180;
@@ -1006,8 +1013,20 @@ export class MatchPlayer {
                 }
             }
 
+            // No desperdiciar: si casi no le cura (mini con 45 de escudo, venda con 70 de vida...),
+            // mejor otra cosa. Los que gestionan bien los recursos lo miran más
+            if (score > 0 && !panic) {
+                const cap = info.maxCap || 100;
+                const effHp = (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - hp, info.healAmount)) : 0;
+                const effSh = (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - shield, info.healAmount)) : 0;
+                const eff = (effHp + effSh) / info.healAmount;
+                const res = (this.stats && this.stats.resources != null ? this.stats.resources : 50) / 100;
+                if (eff <= 0) score = 0;
+                else if (eff < 0.5) score *= 1 - (0.5 - eff) * (0.6 + res * 0.8);
+            }
+
             // Small bonus if already boxed or in building tile
-            if (this.isBoxed || getMapChar(this.x, this.y) === '3') score += 10;
+            if (score > 0 && (this.isBoxed || getMapChar(this.x, this.y) === '3')) score += 10;
 
             if (score > bestScore) {
                 bestScore = score;
