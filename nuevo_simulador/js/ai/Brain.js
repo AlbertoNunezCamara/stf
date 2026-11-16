@@ -19,6 +19,8 @@ import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
+import * as Edits from './Edits.js';
+import * as Boxfight from './Boxfight.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 
@@ -27,10 +29,12 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const rnd = Math.random;
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], centrada
-export const st = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+const rawSt = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+// Habilidad efectiva (Builds.skillCurve): sube mucho a los malos y a los normales
+export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve(rawSt(p, k));
 // Nivel "pro" de un sub-stat: 0 hasta 65, ~0,37 en 80, ~0,66 en 90 y 1 en 100. Lo que hace a los
 // mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva) sin tocar a los normales
-export const pro = (p, k) => Math.pow(clamp((st(p, k) - 0.65) / 0.35), 1.2);
+export const pro = (p, k) => Math.pow(clamp((rawSt(p, k) - 0.65) / 0.35), 1.2);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
 const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
@@ -407,7 +411,11 @@ function fightValue(match, p, b, m, c, now) {
     const mine = (c.hpT / 200) * 0.5 + weaponQ(p) * 0.25 + st(p, 'aim') * 0.15 + Math.min(1, c.mats / 300) * 0.1
         + (pro(p, 'aim') + pro(p, 'movement')) * 0.05 * (0.5 + pick * 0.5);
     const his = (hisHp / 200) * 0.5 + weaponQ(e) * 0.25 + (0.4 + pick * ((e.ovr || 60) / 100 - 0.4)) * 0.15 + Math.min(1, (e.totalMaterials || 0) / 300) * 0.1;
-    const adv = mine - his + m.noise * (1 - pick) * 0.35;
+    let adv = mine - his + m.noise * (1 - pick) * 0.35;
+    // Cazador: un pro sabe lo que vale cada uno; contra uno mucho peor que él, va a por él sin dudar
+    const hunt = pro(p, 'fightPick') * 0.5 + pro(p, 'aim') * 0.3 + pro(p, 'build') * 0.2;
+    const gapLvl = mechOf(p) - clamp((e.ovr || 60) / 100 + m.noise * 0.1);
+    if (hunt > 0 && gapLvl > 0) adv += hunt * gapLvl * 0.9;
     // Tercear: el rival ya está peleando con otro (lo ves u oyes)
     const busyWith = (m.fighting && m.fighting !== p) || (m.heardFight && now - m.heardFight.t < 2500);
     let third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
@@ -475,6 +483,11 @@ function fightValue(match, p, b, m, c, now) {
         v += numbers * (0.12 + pick * 0.16);
     }
     return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
+}
+
+// Nivel mecánico real del jugador 0..1 (puntería, construcción, movimiento y reflejos)
+function mechOf(p) {
+    return (rawSt(p, 'aim') + rawSt(p, 'build') + rawSt(p, 'movement') + rawSt(p, 'reflexes')) / 4;
 }
 
 // Munición propia: ok = tiene con qué disparar (cargador o reserva); ready = puede disparar ya
@@ -692,7 +705,9 @@ export function think(match, p, now) {
         } else m.faceSince = 0;
         // Ya en la pelea o le están disparando: devolver fuego (salir corriendo cuesta)
         const engaged = (b.goal && b.goal.target === m.ref && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD')) || (p.lastThreat === m.ref && now - (p.lastThreatTime || 0) < 2500);
-        const v = f.v + (engaged ? 0.3 : 0) + (board(match, p, m.ref) ? 0.2 : 0);
+        // Le acaba de meter una ráfaga fuerte: seguir pegándose con él a pecho descubierto sale caro
+        const burstV = p.lastThreat === m.ref && Edits.tooHurtToPeek(p, m.ref, now) ? 0.35 + st(p, 'fightPick') * 0.25 - st(p, 'aggression') * 0.15 : 0;
+        const v = f.v + (engaged ? 0.3 : 0) + (board(match, p, m.ref) ? 0.2 : 0) - burstV;
         if (!bestFight || v > bestFight.v) bestFight = { m, v, f, engaged };
     }
     if (bestFight) {
@@ -866,8 +881,115 @@ function setGoal(match, p, b, g, now) {
 // Devuelve el punto al que moverse ahora ({x, y}) o null para quedarse quieto; fija a quién dispara.
 export function act(match, p, now) {
     const move = actInner(match, p, now);
-    moveStyle(match, p, brainOf(p), now, move);
+    const b = brainOf(p);
+    // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
+    // salvo que le tenga encima (ahí no hay más remedio que pelear)
+    if (p.shootTarget && Edits.tooHurtToPeek(p, p.shootTarget, now) && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 1.5) {
+        p.shootTarget = null;
+        if ((p.totalMaterials || 0) >= 10 && !p.inStorm && !p.isBoxed) {
+            p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); b.coverUntil = now + 1500;
+            if (!b.hideSaid || now - b.hideSaid > 5000) { b.hideSaid = now; b.history.unshift({ t: now, text: 'Le han dado mucho de golpe: se tapa y no se asoma' }); if (b.history.length > 6) b.history.length = 6; }
+        }
+    }
+    // Boxfight (los que saben construir): casilla pegada a la suya, caja, encerrarle y editar
+    const bfMove = p.shootTarget || p._bf ? Boxfight.tick(match, p, b, now) : null;
+    if (bfMove) {
+        p._push = null; p._buildGoal = null;
+        if (p.isBoxed && hyp(p.x, p.y, bfMove.x, bfMove.y) > 0.05) p._centerBox = now + 300;
+        moveStyle(match, p, b, now, bfMove);
+        return bfMove;
+    }
+    moveStyle(match, p, b, now, move);
+    const fix = patchCover(match, p, b, now);
+    if (fix) { p._moveFix = fix; p._moveFixUntil = now + 500; }
+    if (p._moveFix && now < p._moveFixUntil) {
+        if (hyp(p.x, p.y, p._moveFix.x, p._moveFix.y) > 0.05) { p._centerBox = now + 300; return p._moveFix; }
+        p._moveFix = null;
+    }
     return move;
+}
+
+// ---------- huecos en la cobertura ----------
+// ¿Qué partes del cuerpo le ve "att" desde sus ojos? Mismos obstáculos que los disparos: el
+// terreno, sus construcciones y las del mapa. Puntos: pies, rodillas, pecho, hombros, cabeza (más
+// bajos si está agachado), en el centro y a los lados del cuerpo.
+const BODY_H = [0.25, 0.8, 1.4, 1.95, 2.4], BODY_H_CROUCH = [0.25, 0.7, 1.05, 1.3, 1.6];
+function exposure(match, p, att, now) {
+    const gp = World.heightAt(p.x, p.y), ga = World.heightAt(att.x, att.y);
+    const pz = typeof p.z === 'number' ? p.z : gp, az = typeof att.z === 'number' ? att.z : ga;
+    const eye = az + 1.6;
+    const dx = p.x - att.x, dy = p.y - att.y, L = Math.hypot(dx, dy) || 1;
+    const ox = -dy / L * 0.04, oy = dx / L * 0.04;          // ±0,3 m a los lados
+    const hs = p.crouch ? BODY_H_CROUCH : BODY_H;
+    return hs.map(h => {
+        for (const k of [0, 1, -1]) {
+            const x = p.x + ox * k, y = p.y + oy * k, z = pz + h;
+            if (!World.hasLineOfSight(att.x, att.y, x, y, eye - ga, z - gp)) continue;
+            if (Builds.segmentHit(match, att.x, att.y, eye, x, y, z, now)) continue;
+            if (Builds.mapHit(att.x, att.y, eye, x, y, z)) continue;
+            return true;
+        }
+        return false;
+    });
+}
+const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+// Encajado (o aguantando tras sus paredes): mira si por algún sitio se le ve (los pies bajo una
+// pared que queda alta en una cuesta, la cabeza por encima de una pared baja o subido a una rampa,
+// desde arriba sin techo) y tapa el hueco: pared un piso más abajo, agacharse o pared un piso más
+// arriba, o techo. Cuánto lo vigila y lo rápido que lo arregla depende de construcción y posicionamiento.
+function patchCover(match, p, b, now) {
+    if (!World.ready || p.isHuman || now < (b.patchAt || 0)) return;
+    const g = b.goal;
+    const sheltering = p.isBoxed || (g && (g.type === 'HOLD' || g.type === 'HEAL')) || (b.fire && now - b.fire.last < 2500 && !b.fire.counter);
+    if (!sheltering || p._mantle || p._slide || p.isShockwaving || p.isKnocked) return;
+    if ((p._edits || []).some(e => e.mode === 'peek')) return; // asomándose a propósito: ese hueco es suyo
+    const bs = st(p, 'build'), posS = st(p, 'positioning');
+    b.patchAt = now + 140 + (1 - bs) * 420 + rnd() * 120;
+    // Contra quién: el que le dispara y los rivales que tiene a la vista cerca
+    const atts = [];
+    if (p.lastThreat && isFoe(p, p.lastThreat) && now - (p.lastThreatTime || 0) < 3000) atts.push(p.lastThreat);
+    for (const m of b.mem.values()) if (memVisible(m, now) && !m.ref.isKnocked && !atts.includes(m.ref) && hyp(p.x, p.y, m.ref.x, m.ref.y) < 10) atts.push(m.ref);
+    if (!atts.length) return;
+    const mats = p.totalMaterials || 0;
+    for (const att of atts.slice(0, 2)) {
+        const ex = exposure(match, p, att, now);
+        if (!ex.some(Boolean)) continue;
+        // Los que construyen y se posicionan bien siempre se dan cuenta; los malos a veces no
+        if (rnd() > 0.45 + bs * 0.35 + posS * 0.2) { b.patchAt = now + 900; return; }
+        const low = ex[0] || ex[1], mid = ex[2], high = ex[3] || ex[4];
+        const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+        const az = typeof att.z === 'number' ? att.z : World.heightAt(att.x, att.y);
+        const B = Builds.gridBase(match, p.x, p.y, pz);
+        const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), lvl = Builds.bodyLvl(pz, B);
+        const dx = att.x - p.x, dy = att.y - p.y;
+        const d1 = dirOf(dx, dy), d2 = Math.abs(dx) > Math.abs(dy) ? (dy > 0 ? 2 : 0) : (dx > 0 ? 1 : 3);
+        const mat = mats >= 10 ? Builds.pickMat(p, 'box', match.phaseIndex) : null;
+        const tryWall = (L) => {
+            if (!mat) return false;
+            for (const d of [d1, d2]) if (!Builds.has(match, 'wall', gx, gy, L, d, B) && Builds.place(match, p, 'wall', gx, gy, L, d, mat, B, now)) return true;
+            return false;
+        };
+        let did = null;
+        if (az > pz + 2.5 && (high || mid) && mat && !Builds.has(match, 'floor', gx, gy, lvl + 1, 0, B) && !Builds.has(match, 'cone', gx, gy, lvl + 1, 0, B)
+            && Builds.place(match, p, 'floor', gx, gy, lvl + 1, 0, mat, B, now)) did = 'techo (le ven desde arriba)';
+        else if (mid && tryWall(lvl)) did = 'pared que le faltaba';
+        else if ((mid || low) && hyp(p.x, p.y, (gx + 0.5) * Builds.TILE, (gy + 0.5) * Builds.TILE) > 0.07) {
+            // No le cabe la pared: está en la raya entre dos casillas → al centro de la suya
+            if (!b.patchSaid || now - b.patchSaid > 4000) { b.patchSaid = now; b.history.unshift({ t: now, text: 'Se le veía: se coloca en el centro para cerrar la caja' }); if (b.history.length > 6) b.history.length = 6; }
+            b.patchAt = now + 120;
+            return { x: (gx + 0.5) * Builds.TILE, y: (gy + 0.5) * Builds.TILE };
+        }
+        else if (low && !mid && tryWall(lvl - 1)) did = 'hueco de los pies';
+        else if (high && !mid) {
+            if (!p.crouch && rnd() < 0.5 + posS * 0.5) { p.crouch = true; b.crouchHold = now + 2500; did = 'se agacha (le asomaba la cabeza)'; }
+            else if (tryWall(lvl + 1)) did = 'pared encima (le asomaba la cabeza)';
+        }
+        if (did) {
+            p.buildAction = 'Tapa un hueco'; p.buildActionAt = now;
+            if (!b.patchSaid || now - b.patchSaid > 4000) { b.patchSaid = now; b.history.unshift({ t: now, text: 'Se le veía: ' + did }); if (b.history.length > 6) b.history.length = 6; }
+            return;
+        }
+    }
 }
 
 // ---------- sprint, agacharse y deslizarse ----------
@@ -895,7 +1017,7 @@ function moveStyle(match, p, b, now, move) {
             if (far) {
                 if (SPRINT_GOALS.has(g.type)) sprint = true;
                 else if (g.type === 'ROTATE') sprint = (b.ctx && b.ctx.rotUrgency > 0.25) || hyp(p.x, p.y, g.x, g.y) > 6;
-                else if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && dT > 2.4 && dT < 9) sprint = true; // cerrar distancia
+                else if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && ((dT > 2.4 && dT < 9) || (b.rushUntil && now < b.rushUntil && dT > 0.9))) sprint = true; // cerrar distancia (rush)
             }
             if (fire) sprint = true;                                  // a cubierto, rápido
             // Los que se mueven peor a veces se olvidan de sprintar
@@ -911,6 +1033,7 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
+    if (now < (b.crouchHold || 0) && !water && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sprintando no se dispara: o corre o dispara (huir y salir del azul: correr; si no, disparar)
     if (p.sprint && p.shootTarget) {
         if (g && (g.type === 'DISENGAGE' || g.type === 'STORM' || (b.fire && !b.fire.counter && now - b.fire.last < 1800))) p.shootTarget = null;
@@ -1143,12 +1266,15 @@ function underFire(match, p, b, now, threat) {
         p.boxTimer = Math.max(p.boxTimer || 0, 1500);
         b.coverUntil = now + 1500;
         if (!f.said) { f.said = true; b.history.unshift({ t: now, text: f.misread ? 'Le disparan: se tapa (hacia el lado que no es)' : 'Le disparan: se tapa' }); if (b.history.length > 6) b.history.length = 6; }
-        // Si le ve, devuelve el fuego mientras sube las paredes (editará para asomarse)
+        // Si le ve, devuelve el fuego mientras sube las paredes (editará para asomarse), salvo que le
+        // acaben de meter una ráfaga fuerte: entonces se queda tapado
         const m = b.mem.get(att.id);
-        if (m && memVisible(m, now) && !p.isHealing) { p.shootTarget = att; p.shootMode = 'defend'; }
+        if (m && memVisible(m, now) && !p.isHealing && !Edits.tooHurtToPeek(p, att, now)) { p.shootTarget = att; p.shootMode = 'defend'; }
         // Para que le quepan las paredes, al centro de su casilla
         const cx = (Builds.tileOf(p.x) + 0.5) * Builds.TILE, cy = (Builds.tileOf(p.y) + 0.5) * Builds.TILE;
-        return { move: hyp(p.x, p.y, cx, cy) > 0.07 ? { x: cx, y: cy } : null };
+        const off = hyp(p.x, p.y, cx, cy) > 0.07;
+        if (off) p._centerBox = now + 400;
+        return { move: off ? { x: cx, y: cy } : null };
     }
     if (covered) return null;
     // Sin materiales: devolver el fuego si puede y buscar cobertura natural
@@ -1224,7 +1350,7 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     let move = null;
     if (box && Builds.enclosure(match, p).walls < 4) {
         const cx = (Builds.tileOf(p.x) + 0.5) * Builds.TILE, cy = (Builds.tileOf(p.y) + 0.5) * Builds.TILE;
-        if (hyp(p.x, p.y, cx, cy) > 0.07) move = { x: cx, y: cy };
+        if (hyp(p.x, p.y, cx, cy) > 0.07) { move = { x: cx, y: cy }; p._centerBox = now + 400; }
     }
     if (p.shootTarget) return move;
     // Alguien se le echa encima: le recibe a tiros
@@ -1395,6 +1521,20 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     const enemyReload = mm.reloading && now - (mm.seenT || 0) < 1500;
     const am = myAmmo(p, now);
     if (enemyReload && hasSG && hpT >= 60 && rnd() < 0.4 + st(p, 'fightPick') * 0.6) pref = 1.0;
+    // RUSH: los buenos se echan encima en cuanto hay ventana (tocado, recargando, curándose, o es
+    // mucho peor que él) y no paran hasta tenerle pegado (escopeta o boxfight)
+    const rushK = pro(p, 'fightPick') * 0.4 + pro(p, 'aim') * 0.3 + pro(p, 'build') * 0.3 + (agr > 0.6 ? 0.15 : 0);
+    if (hasSG && hpT >= 75 && rushK > 0.05) {
+        if (!b.rushUntil || now > b.rushUntil + 1500) {
+            const gapLvl = mechOf(p) - (e.ovr || 60) / 100;
+            const window = weak || enemyReload || e.isHealing || (m && unawareOf(e, p, now)) || gapLvl > 0.12;
+            if (window && rnd() < rushK * 1.6) {
+                b.rushUntil = now + 4000 + rushK * 3000;
+                say(match, p, 'rush', '¡Rusheando a ' + (e.nombre || 'su rival') + '!', now, 8000);
+            }
+        }
+        if (b.rushUntil && now < b.rushUntil) { pref = 0.55; b.sprintRush = now + 300; }
+    }
     if (!am.ready) {
         pref = Math.max(pref, 5);
         if (d < 5 && p.totalMaterials >= 30 && (b.reloadBox || 0) < now - 3000 && rnd() < st(p, 'build') * 0.9) b.reloadBox = now;
@@ -1467,7 +1607,14 @@ export function shotEdge(a, b) {
     if (b.crouch && still(b)) k *= 0.86;
     if (b._slide) k *= 0.72;
     if (b._mantle) k *= 1.12;
-    return (1 + aimP * 0.32 + lowA) * (1 - movP * 0.16) * k;
+    // Tracking: el pro no pierde al que se mueve, y menos si se mueve mal (no le cuesta leerle)
+    if (!still(b) && aimP > 0) k *= 1 + aimP * (0.12 + 0.3 * (1 - st(b, 'movement')));
+    return (1 + aimP * 0.5 + lowA) * (1 - movP * 0.25) * k;
+}
+
+// Tiros a la cabeza: los pros los buscan y los clavan mucho más (multiplica la probabilidad)
+export function hsEdge(a) {
+    return 1 + pro(a, 'aim') * 0.9;
 }
 
 // Texto corto para la interfaz y el mini modal

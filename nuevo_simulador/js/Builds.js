@@ -976,8 +976,12 @@ export function edit(q, now, ms = 1100, delay = 0) {
 export const isOpen = (q, now) => !!q.openUntil && now < q.openUntil && now >= (q.openFrom || 0);
 // Tiempo que tarda en editar según su microGame (0,35 s un manco, ~0,05 s un pro)
 export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
-// Sub-stat 0..1 del jugador (ver Stats.js); sin sub-stats, su microGame
-export const stat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) || 50) / 100));
+// Sub-stat 0..1 del jugador tal cual (ver Stats.js); sin sub-stats, su microGame
+export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
+// Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
+// ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
+export const skillCurve = (v) => 0.4 + 0.6 * Math.pow(Math.max(0, Math.min(1, v)), 0.8);
+export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo
 export function enclosure(match, p) {
@@ -1174,7 +1178,7 @@ export function think(match, p, now) {
         let P = p._push;
         if (P && (P.target !== threat || now > P.until)) P = p._push = null;
         const committed = goalType === 'FIGHT' || goalType === 'THIRD' || goalType === 'CHASE';
-        if (!P && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
+        if (!P && !p._bf && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
             P = p._push = { target: threat, dir: dirToward(p, threat), base: B, steps: 0, until: now + 9000 };
         }
         if (P) {

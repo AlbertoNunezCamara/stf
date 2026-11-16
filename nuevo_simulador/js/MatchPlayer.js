@@ -211,6 +211,9 @@ export class MatchPlayer {
         const globalSpeedMult = 0.04;
 
         // Healing/Boxed: static
+        // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
+        // caben las paredes; ai/Brain.js marca _centerBox)
+        if (this.isBoxed && !this.isHealing && (this._centerBox || 0) > Date.now()) { this._slide = null; return 0.5 * globalSpeedMult; }
         if (this.isHealing || this.isBoxed) { this._slide = null; return 0.0; }
 
         // Movimientos de los bots (ai/Brain.js decide cuándo): deslizarse (acelerón que se va
@@ -251,6 +254,12 @@ export class MatchPlayer {
 
         this.totalDamageTaken += amount;
         this.lastDamageTime = Date.now();
+        // Daño reciente (no tormenta): la IA lo usa para no asomarse tras una ráfaga fuerte
+        if (!isStormDamage) {
+            const log = this._dmgLog || (this._dmgLog = []);
+            log.push({ t: this.lastDamageTime, a: amount });
+            while (log.length && this.lastDamageTime - log[0].t > 4000) log.shift();
+        }
         this.hasHealedSinceDamage = false;
 
         if (isStormDamage) {
@@ -491,7 +500,7 @@ export class MatchPlayer {
 
             if (d > 0.01) {
                 // Suavizado de ruta (curvatura): "desvío por miedo" proporcional a (1 - confidence)
-                const fear = Math.max(0, Math.min(1, 1 - ((this.stats && this.stats.positioning) || 50) / 100)) * (this.intent === 'Combat' ? 0 : 1);
+                const fear = (1 - Builds.stat(this, 'positioning')) * (this.intent === 'Combat' ? 0 : 1);
                 const toTX = steerTo.x - this.x;
                 const toTY = steerTo.y - this.y;
                 const toLen = Math.sqrt(toTX * toTX + toTY * toTY) || 0.0001;
@@ -545,6 +554,9 @@ export class MatchPlayer {
             const repelRadius = tight ? 0.2 : 1.5; // Slightly increased for better personal space
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
+                // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
+                const foe = this.team == null || p.team !== this.team;
+                if (foe && (this._bf || this.shootTarget === p || (this.brain && this.brain.goal && this.brain.goal.target === p))) return;
                 const dx = this.x - p.x;
                 const dy = this.y - p.y;
                 const distSq = dx * dx + dy * dy;
@@ -562,7 +574,7 @@ export class MatchPlayer {
             // 2.5 Add "human" correction noise (lower skill = more wobble)
             // Kept small so it doesn't break pathing, but it prevents laser-straight lines.
             if (!tight && !this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
-                const skill = Math.max(0, Math.min(100, (this.stats && this.stats.movement) || this.microGame));
+                const skill = (Builds.stat(this, 'movement') * 100);
                 const wobble = (1 - skill / 100) * 0.012; // 0..0.012
                 if (wobble > 0) {
                     // Perpendicular to desired direction
@@ -583,7 +595,7 @@ export class MatchPlayer {
             }
 
             // 3. Inertia/turning (high sens reacts faster, low sens "drifts" more)
-            const sens01 = Math.max(0, Math.min(1, (((this.stats && this.stats.reflexes) || 50) * 0.5 + ((this.stats && this.stats.movement) || 50) * 0.5) / 100));
+            const sens01 = ((Builds.stat(this, 'reflexes') + Builds.stat(this, 'movement')) * 0.5);
             const turnRate = (0.08 + sens01 * 0.22) * (this._slide ? 0.25 : 1); // 0.08..0.30 per tick (deslizándose apenas gira)
             const accel = 0.35 + sens01 * 0.45;    // 0.35..0.80 per tick
 
@@ -703,7 +715,7 @@ export class MatchPlayer {
         const z1 = World.heightAt(land.x, land.y);
         if (z1 - z0 > 2.8 || top - z0 > 3.2) return false;
         // No todos se lo plantean: los que se mueven bien trepan casi siempre; los demás a veces rodean
-        const mov = ((this.stats && this.stats.movement) ?? 50) / 100;
+        const mov = Builds.stat(this, 'movement');
         this._mantleCd = now + 900;
         if (Math.random() > 0.35 + mov * 0.65) { this._mantleCd = now + 2500; return false; }
         const h = Math.max(0.5, top - z0);
@@ -1144,7 +1156,7 @@ export class MatchPlayer {
                 const effHp = (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - hp, info.healAmount)) : 0;
                 const effSh = (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - shield, info.healAmount)) : 0;
                 const eff = (effHp + effSh) / info.healAmount;
-                const res = (this.stats && this.stats.resources != null ? this.stats.resources : 50) / 100;
+                const res = Builds.stat(this, 'resources');
                 if (eff <= 0) score = 0;
                 else if (eff < 0.5) score *= 1 - (0.5 - eff) * (0.6 + res * 0.8);
             }
@@ -1276,7 +1288,7 @@ export class MatchPlayer {
         if (d < 1.5) return null;
         const D = Math.min(5.8, d);
         // Puntería del lanzamiento: los que se mueven peor caen algo desviados
-        const err = (1 - Math.max(0, Math.min(1, ((this.stats && this.stats.movement) || 50) / 100))) * 0.8;
+        const err = (1 - Builds.stat(this, 'movement')) * 0.8;
         let x = this.x + (tx - this.x) / d * D + (Math.random() - 0.5) * err;
         let y = this.y + (ty - this.y) / d * D + (Math.random() - 0.5) * err;
         if (x < 1 || y < 1 || x > 99 || y > 99) return null;

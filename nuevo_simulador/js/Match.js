@@ -937,8 +937,9 @@ export class Match {
     sightBetween(a, b, now) {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
-        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + 1.3)) return { visible: false, piece: null };
-        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + 1.3, now);
+        const hb = b.crouch ? 0.9 : 1.3; // agachado (bots): apunta más bajo
+        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
+        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now);
         return { visible: true, piece: hit ? hit.piece : null };
     }
 
@@ -991,7 +992,7 @@ export class Match {
             if (!a._fight || a._fight.foe !== b || now > a._fight.until) {
                 // Pelea nueva para "a": tarda en reaccionar (más si le han pillado desprevenido)
                 const surprised = only && only !== a;
-                a._reactAt = only === a ? now : now + (surprised ? 520 : 260) - (a.microGame || 50) * (surprised ? 3.4 : 1.8);
+                a._reactAt = only === a ? now : now + (surprised ? 520 : 260) - Builds.stat(a, 'reflexes') * (surprised ? 340 : 180);
             }
             a._fight = { foe: b, until: now + 3500 };
         }
@@ -1091,7 +1092,7 @@ export class Match {
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
-            if (Math.random() < hsChance) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
+            if (Math.random() < hsChance * Brain.hsEdge(a)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
