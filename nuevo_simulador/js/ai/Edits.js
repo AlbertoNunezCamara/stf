@@ -48,6 +48,29 @@ export function editTime(p, cells = 1) {
     return 95 - sP * 45 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 * (1 - sP * 0.5) + late;
 }
 const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
+// Daño recibido en los últimos ms (MatchPlayer._dmgLog)
+export function recentDamage(p, now, ms = 1500) {
+    let n = 0;
+    for (const d of p._dmgLog || []) if (now - d.t <= ms) n += d.a;
+    return n;
+}
+// ¿Le acaban de meter una ráfaga como para no asomarse? (100 en un segundo: casi nadie se asoma;
+// los que eligen bien las peleas se esconden antes; los agresivos aguantan algo más, y con poca
+// compostura a veces se asoman igual)
+export function tooHurtToPeek(p, e, now) {
+    // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
+    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
+    const burst = recentDamage(p, now, 1200);
+    if (burst < 40 || (p._hideFrom || 0) > now - 1200) return false;   // (esta ráfaga ya la valoró)
+    const agr = Builds.stat(p, 'aggression'), fp = Builds.stat(p, 'fightPick'), comp = Builds.stat(p, 'composure');
+    const limit = 50 + agr * 25 - fp * 15;                             // ~45-75 de daño en poco más de un segundo
+    if (burst < limit) return false;
+    p._hideFrom = now;
+    if (e && e.hp + (e.shield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
+    if (rnd() < (1 - comp) * 0.2) return false;                        // poca cabeza: se asoma igual
+    p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
+    return true;
+}
 const bits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
 
 // ---------- estado de la pieza (para probar ediciones sin que se note) ----------
@@ -168,6 +191,8 @@ export function peek(match, p, q, e, now) {
     const hpT = p.hp + (p.shield || 0);
     const aimed = e.shootTarget === p && now - (e.lastShotTime || 0) < 1200;
     if (aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) { p._edWait = now + 500 + rnd() * 400; return true; }
+    // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
+    if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
@@ -246,6 +271,8 @@ export function tick(match, p, now) {
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120;
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
+            // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
+            if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 40 + (1 - s) * 260;
         } else if (e.mode === 'door') {
             const c = Builds.pieceCenter(q);
             if (Math.hypot(c.x - p.x, c.y - p.y) < 0.5) e.lastUse = now;

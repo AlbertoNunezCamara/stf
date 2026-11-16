@@ -864,8 +864,9 @@ export class Match {
     sightBetween(a, b, now) {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
-        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + 1.3)) return { visible: false, piece: null };
-        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + 1.3, now);
+        const hb = b.crouch ? 0.9 : 1.3; // agachado (bots): apunta más bajo
+        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
+        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now);
         return { visible: true, piece: hit ? hit.piece : null };
     }
 

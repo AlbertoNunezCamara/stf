@@ -388,7 +388,7 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
         const knocked = e.isKnocked;
         // Cabeza
-        const hc = [c[0], fz + (knocked ? 0.6 : 2.4), c[2]];
+        const hc = [c[0], fz + (knocked ? 0.6 : e.crouch ? 1.6 : 2.4), c[2]]; // (bots agachados: más bajos)
         const th = (hc[0] - o[0]) * d[0] + (hc[1] - o[1]) * d[1] + (hc[2] - o[2]) * d[2];
         if (th > tMin && th < best.t) {
             const q = [o[0] + d[0] * th - hc[0], o[1] + d[1] * th - hc[1], o[2] + d[2] * th - hc[2]];
@@ -400,7 +400,7 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
         if (tb <= tMin || tb >= best.t) continue;
         const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
-        const top = fz + (knocked ? 0.9 : 2.05);
+        const top = fz + (knocked ? 0.9 : e.crouch ? 1.4 : 2.05);
         if (Math.hypot(px - c[0], pz - c[2]) < 0.62 && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
     }
     // Construcciones (en coordenadas de mapa)

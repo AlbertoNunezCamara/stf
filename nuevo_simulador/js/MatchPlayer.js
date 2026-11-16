@@ -211,6 +211,9 @@ export class MatchPlayer {
         const globalSpeedMult = 0.04;
 
         // Healing/Boxed: static
+        // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
+        // caben las paredes; ai/Brain.js marca _centerBox)
+        if (this.isBoxed && !this.isHealing && (this._centerBox || 0) > Date.now()) { this._slide = null; return 0.5 * globalSpeedMult; }
         if (this.isHealing || this.isBoxed) { this._slide = null; return 0.0; }
 
         // Movimientos de los bots (ai/Brain.js decide cuándo): deslizarse (acelerón que se va
@@ -251,6 +254,12 @@ export class MatchPlayer {
 
         this.totalDamageTaken += amount;
         this.lastDamageTime = Date.now();
+        // Daño reciente (no tormenta): la IA lo usa para no asomarse tras una ráfaga fuerte
+        if (!isStormDamage) {
+            const log = this._dmgLog || (this._dmgLog = []);
+            log.push({ t: this.lastDamageTime, a: amount });
+            while (log.length && this.lastDamageTime - log[0].t > 4000) log.shift();
+        }
         this.hasHealedSinceDamage = false;
 
         if (isStormDamage) {
