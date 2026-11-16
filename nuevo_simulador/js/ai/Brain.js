@@ -730,7 +730,9 @@ export function think(match, p, now) {
     let best = null;
     for (const o of opts) {
         o.score += gauss() * noise;
-        if (b.goal && o.type === b.goal.type && o.target === b.goal.target) o.score += 0.12;
+        // (pelear, tercear y perseguir al mismo rival es la misma pelea: no salta de una a otra)
+        const FAM = { FIGHT: 1, THIRD: 1, CHASE: 1 };
+        if (b.goal && o.target === b.goal.target && (o.type === b.goal.type || (FAM[o.type] && FAM[b.goal.type]))) o.score += 0.12;
         if (!best || o.score > best.score) best = o;
     }
     setGoal(match, p, b, best, now);
@@ -854,11 +856,17 @@ export function act(match, p, now) {
     }
     moveStyle(match, p, b, now, move);
     const fix = patchCover(match, p, b, now);
-    if (fix) { p._moveFix = fix; p._moveFixUntil = now + 500; }
+    if (fix) {
+        // Mismo sitio que antes: si lleva un rato sin llegar (algo le corta el paso), lo deja
+        const same = p._moveFix && hyp(p._moveFix.x, p._moveFix.y, fix.x, fix.y) < 0.05;
+        if (!same) p._moveFixT0 = now;
+        if (same && now - (p._moveFixT0 || now) > 1500) { p._moveFix = null; b.patchAt = now + 4000; }
+        else { p._moveFix = fix; p._moveFixUntil = now + 500; }
+    }
     if (p._moveFix && now < p._moveFixUntil) {
         if (hyp(p.x, p.y, p._moveFix.x, p._moveFix.y) > 0.05) { p._centerBox = now + 300; return p._moveFix; }
         p._moveFix = null;
-    }
+    } else if (p._moveFix) p._moveFix = null;
     return move;
 }
 
@@ -1025,6 +1033,19 @@ function actInner(match, p, now) {
     const s = match.storm;
     const safeR = Math.max(0.5, s.radius - 0.8);
     const inZone = (x, y) => hyp(x, y, s.x, s.y) <= safeR;
+    // El punto de la zona segura más cercano a (x, y) (el borde que mira hacia allí)
+    const toZone = (x, y) => {
+        const d = hyp(x, y, s.x, s.y);
+        if (d <= safeR) return { x, y };
+        const k = Math.max(0, safeR - 0.3) / d;
+        return { x: s.x + (x - s.x) * k, y: s.y + (y - s.y) * k };
+    };
+    // Espera al rival en el borde de la zona (está fuera: tiene que entrar): se encaja y aguanta
+    const waitAtEdge = (to) => {
+        if (hyp(p.x, p.y, to.x, to.y) > 0.6) return to;
+        if ((p.totalMaterials || 0) >= 40 && !p.isHealing) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); b.coverUntil = now + 1500; }
+        return null;
+    };
     const visibleFoe = (e) => { const m = e && b.mem.get(e.id); return m && memVisible(m, now) ? m : null; };
 
     // Amenaza para Builds: el objetivo (si se le ve) o el enemigo visible más cercano
@@ -1136,9 +1157,12 @@ function actInner(match, p, now) {
             const pp = predictPos(p, m, now);
             if (hyp(p.x, p.y, pp.x, pp.y) < 0.8) { b.mem.delete(g.target.id); g.done = true; return null; }
             selfDefense();
-            return inZone(pp.x, pp.y) || match.phaseIndex < 1 ? pp : (inZone(m.x, m.y) ? { x: m.x, y: m.y } : null);
+            if (inZone(pp.x, pp.y) || match.phaseIndex < 1) return pp;
+            if (inZone(m.x, m.y)) return { x: m.x, y: m.y };
+            // Está fuera de la zona: no se queda parado a campo abierto; va al borde que da a él
+            return waitAtEdge(toZone(m.x, m.y));
         }
-        case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe);
+        case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe, toZone);
     }
     return null;
 }
@@ -1439,7 +1463,7 @@ function disengageMove(match, p, b, g, threat, td, now, inZone, selfDefense) {
     return { x, y };
 }
 
-function fightMove(match, p, b, g, now, inZone, visibleFoe) {
+function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const e = g.target;
     if (!e || !e.alive) { g.done = true; return null; }
     const m = visibleFoe(e);
@@ -1525,7 +1549,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     const side = Math.floor((now + p.id * 137) / period) % 2 ? 1 : -1;
     const amp = 0.15 + mv * 0.45 + mvP * 0.3;
     let gx = ax - uy * amp * side, gy = ay + ux * amp * side;
-    if (!inZone(gx, gy) && match.phaseIndex >= 1) { gx = ax; gy = ay; if (!inZone(gx, gy)) return null; }
+    if (!inZone(gx, gy) && match.phaseIndex >= 1) { gx = ax; gy = ay; if (!inZone(gx, gy)) { const z = toZone(gx, gy); gx = z.x; gy = z.y; } }
     // Perdido de vista demasiado tiempo: deja la pelea
     if (!m && now - (mm.seenT || 0) > 3500) g.done = true;
     return { x: gx, y: gy };
