@@ -58,12 +58,19 @@ export function tick(match, p, b, now) {
     if (!adj) {
         // No llega a ponerse al lado en un rato (algo en medio, el rival se mueve mucho): lo deja
         if (now - B.t0 > 2500 && !B.placed) { p._bfCheck = now + 4000; return stop(); }
+        // Ya tenía su caja y el rival se ha movido: no se queda empujando sus paredes; lo deja
+        // (sigue la pelea normal: editará una puerta si tiene que salir)
+        if (B.placed) {
+            if (!B.lostAt) B.lostAt = now;
+            if (now - B.lostAt > 900) { p._bfCheck = now + 2500; return stop(); }
+        }
         const side = dirOf(p.x - e.x, p.y - e.y);
         const [sx, sy] = Builds.DIRS[side];
         const c = centre(egx + sx, egy + sy);
         if (!World.isWalkable(c.x, c.y) || World.isWater(c.x, c.y)) { p._bfCheck = now + 3000; return stop(); }
         return c;
     }
+    B.lostAt = 0;
     // 2) Piezas, una cada poco (los pros casi sin pausa)
     if (now < B.at) return centre(pgx, pgy);
     const toE = dirOf(-tdx, -tdy);          // lado de mi casilla que da a la suya

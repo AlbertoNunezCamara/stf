@@ -1078,7 +1078,20 @@ function actInner(match, p, now) {
     if (cover) return cover.move;
 
     switch (g.type) {
-        case 'STORM': selfDefense(); return safePoint(match, p);
+        case 'STORM': {
+            selfDefense();
+            // No llega andando antes de morir, o ya no queda zona a la que ir (final cerrado): se cura
+            // en la tormenta para aguantar más que el rival (useHeal solo usa lo que compense)
+            const dEdge = hyp(p.x, p.y, s.x, s.y) - s.radius;
+            const dps = s.dmgConfig || 1;
+            const noZone = s.radius < 1.2;
+            const dies = p.hp - Math.max(0, dEdge) / WALK * dps < 15;
+            if ((noZone || dies) && !p.shootTarget && healCount(p) > 0) {
+                const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
+                if (p.useHeal(false, s, known) || p.isHealing) return null;
+            }
+            return safePoint(match, p);
+        }
         case 'ROTATE': {
             selfDefense();
             const r = b.rot || g;
@@ -1387,9 +1400,19 @@ function healMove(match, p, b, threat, td, now, inZone) {
     const g = b.goal;
     if (p.isHealing) return null;
     const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
+    // Peligro aunque ahora no le vea: alguien que tenía cerca hace nada (el de la pelea que se ha
+    // escondido un momento, o que viene a por él al verle curarse)
+    if (!threat || td >= 10) {
+        for (const m of b.mem.values()) {
+            if (m.by === 'intuición' || m.ref.isKnocked || !m.ref.alive || now - m.t > 5000) continue;
+            const dm = hyp(p.x, p.y, m.x, m.y);
+            if (dm < 12 && dm < td) { threat = m.ref; td = dm; }
+        }
+    }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     if (threat && td < 10) {
-        if (p.totalMaterials >= 40 && (td < 6 || rnd() < 0.5) && !(b.boxFail && now < b.boxFail)) {
+        const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25;
+        if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
             p.isBoxed = true; p.boxTimer = 2500;
             if (!b.boxSince) b.boxSince = now;
             if (Builds.enclosure(match, p).walls >= 2 || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
