@@ -440,29 +440,38 @@ function fitToGame(h) {
     }
 
     // 7) Explanadas en los pueblos (los edificios necesitan suelo llano), a la altura media de la zona
+    // redondeada a la rejilla de las construcciones (medias paredes de 2 m: Builds.HALF_H), para que
+    // un suelo o una pared puestos en la calle queden a ras del suelo y a la altura de los edificios.
+    // Llana hasta FLAT_PAD fuera de la zona (las casas de las afueras) y luego una transición suave.
+    // Con pueblos vecinos, en cada punto manda el que más pesa (antes la transición de uno se comía
+    // la explanada del otro y la dejaba fuera de la rejilla)
+    const GRID_H = 2, FLAT_PAD = 1, BLEND = 4;
+    const bestW = new Float32Array(NV * NV), bestT = new Float32Array(NV * NV);
     for (const [name, area] of Object.entries(CITY_AREAS)) {
         const c = SPOT_COORDS[name];
         if (!c) continue;
         const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
-        const i0 = Math.max(0, Math.floor((c.x - rx - 3) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + 3) * K));
-        const j0 = Math.max(0, Math.floor((c.y - ry - 3) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + 3) * K));
+        const M = FLAT_PAD + BLEND;
+        const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + M) * K));
+        const j0 = Math.max(0, Math.floor((c.y - ry - M) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
         let sum = 0, n = 0;
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K;
             if (Math.abs(mx - c.x) <= rx && Math.abs(my - c.y) <= ry && h[j * NV + i] > 0) { sum += h[j * NV + i]; n++; }
         }
-        const target = Math.max(0.6, n ? sum / n : 0.6);
+        const target = Math.max(GRID_H, Math.round((n ? sum / n : 0) / GRID_H) * GRID_H);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K;
             const dx = Math.max(0, Math.abs(mx - c.x) - rx), dy = Math.max(0, Math.abs(my - c.y) - ry);
-            const w = 1 - smoothstep(0, 3, Math.hypot(dx, dy));
+            const w = 1 - smoothstep(FLAT_PAD, M, Math.hypot(dx, dy));
             const k = j * NV + i;
             if (h[k] < 0) continue; // no rellenar lagos (Balsa Botín)
             let t = target;
             if (name === 'Socavón Soterrado') t = target - 6 * (1 - smoothstep(0, rx + 1, Math.hypot(mx - c.x, my - c.y))); // cráter
-            h[k] = h[k] * (1 - w) + t * w;
+            if (w > bestW[k]) { bestW[k] = w; bestT[k] = t; }
         }
     }
+    for (let k = 0; k < NV * NV; k++) if (bestW[k] > 0) h[k] = h[k] * (1 - bestW[k]) + bestT[k] * bestW[k];
 
     // 8) Cauces de los ríos (después del suavizado, para que no se rellenen)
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
