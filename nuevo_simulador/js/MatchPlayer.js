@@ -521,6 +521,9 @@ export class MatchPlayer {
             const repelRadius = 1.5; // Slightly increased for better personal space
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
+                // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
+                const foe = this.team == null || p.team !== this.team;
+                if (foe && (this._bf || this.shootTarget === p || (this.brain && this.brain.goal && this.brain.goal.target === p))) return;
                 const dx = this.x - p.x;
                 const dy = this.y - p.y;
                 const distSq = dx * dx + dy * dy;

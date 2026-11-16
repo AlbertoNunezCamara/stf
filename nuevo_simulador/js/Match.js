@@ -993,7 +993,7 @@ export class Match {
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             let dmg = stats.dmg * dmgMult;
-            if (Math.random() < hsChance) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
+            if (Math.random() < hsChance * Brain.hsEdge(a)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;

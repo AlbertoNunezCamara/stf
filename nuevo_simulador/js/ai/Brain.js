@@ -20,6 +20,7 @@ import * as Builds from '../Builds.js';
 import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
 import * as Edits from './Edits.js';
+import * as Boxfight from './Boxfight.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 
@@ -410,7 +411,11 @@ function fightValue(match, p, b, m, c, now) {
     const mine = (c.hpT / 200) * 0.5 + weaponQ(p) * 0.25 + st(p, 'aim') * 0.15 + Math.min(1, c.mats / 300) * 0.1
         + (pro(p, 'aim') + pro(p, 'movement')) * 0.05 * (0.5 + pick * 0.5);
     const his = (hisHp / 200) * 0.5 + weaponQ(e) * 0.25 + (0.4 + pick * ((e.ovr || 60) / 100 - 0.4)) * 0.15 + Math.min(1, (e.totalMaterials || 0) / 300) * 0.1;
-    const adv = mine - his + m.noise * (1 - pick) * 0.35;
+    let adv = mine - his + m.noise * (1 - pick) * 0.35;
+    // Cazador: un pro sabe lo que vale cada uno; contra uno mucho peor que él, va a por él sin dudar
+    const hunt = pro(p, 'fightPick') * 0.5 + pro(p, 'aim') * 0.3 + pro(p, 'build') * 0.2;
+    const gapLvl = mechOf(p) - clamp((e.ovr || 60) / 100 + m.noise * 0.1);
+    if (hunt > 0 && gapLvl > 0) adv += hunt * gapLvl * 0.9;
     // Tercear: el rival ya está peleando con otro (lo ves u oyes)
     const busyWith = (m.fighting && m.fighting !== p) || (m.heardFight && now - m.heardFight.t < 2500);
     let third = busyWith ? 0.12 + pick * 0.35 + (p.style === 'smartAggro' ? 0.1 : 0) : 0;
@@ -475,6 +480,11 @@ function fightValue(match, p, b, m, c, now) {
         v += numbers * (0.12 + pick * 0.16);
     }
     return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
+}
+
+// Nivel mecánico real del jugador 0..1 (puntería, construcción, movimiento y reflejos)
+function mechOf(p) {
+    return (rawSt(p, 'aim') + rawSt(p, 'build') + rawSt(p, 'movement') + rawSt(p, 'reflexes')) / 4;
 }
 
 // Munición propia: ok = tiene con qué disparar (cargador o reserva); ready = puede disparar ya
@@ -834,6 +844,14 @@ export function act(match, p, now) {
             if (!b.hideSaid || now - b.hideSaid > 5000) { b.hideSaid = now; b.history.unshift({ t: now, text: 'Le han dado mucho de golpe: se tapa y no se asoma' }); if (b.history.length > 6) b.history.length = 6; }
         }
     }
+    // Boxfight (los que saben construir): casilla pegada a la suya, caja, encerrarle y editar
+    const bfMove = p.shootTarget || p._bf ? Boxfight.tick(match, p, b, now) : null;
+    if (bfMove) {
+        p._push = null; p._buildGoal = null;
+        if (p.isBoxed && hyp(p.x, p.y, bfMove.x, bfMove.y) > 0.05) p._centerBox = now + 300;
+        moveStyle(match, p, b, now, bfMove);
+        return bfMove;
+    }
     moveStyle(match, p, b, now, move);
     const fix = patchCover(match, p, b, now);
     if (fix) { p._moveFix = fix; p._moveFixUntil = now + 500; }
@@ -952,7 +970,7 @@ function moveStyle(match, p, b, now, move) {
             if (far) {
                 if (SPRINT_GOALS.has(g.type)) sprint = true;
                 else if (g.type === 'ROTATE') sprint = (b.ctx && b.ctx.rotUrgency > 0.25) || hyp(p.x, p.y, g.x, g.y) > 6;
-                else if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && dT > 2.4 && dT < 9) sprint = true; // cerrar distancia
+                else if ((g.type === 'FIGHT' || g.type === 'THIRD') && p.inventory.shotgun && ((dT > 2.4 && dT < 9) || (b.rushUntil && now < b.rushUntil && dT > 0.9))) sprint = true; // cerrar distancia (rush)
             }
             if (fire) sprint = true;                                  // a cubierto, rápido
             // Los que se mueven peor a veces se olvidan de sprintar
@@ -1451,6 +1469,20 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe) {
     const enemyReload = mm.reloading && now - (mm.seenT || 0) < 1500;
     const am = myAmmo(p, now);
     if (enemyReload && hasSG && hpT >= 60 && rnd() < 0.4 + st(p, 'fightPick') * 0.6) pref = 1.0;
+    // RUSH: los buenos se echan encima en cuanto hay ventana (tocado, recargando, curándose, o es
+    // mucho peor que él) y no paran hasta tenerle pegado (escopeta o boxfight)
+    const rushK = pro(p, 'fightPick') * 0.4 + pro(p, 'aim') * 0.3 + pro(p, 'build') * 0.3 + (agr > 0.6 ? 0.15 : 0);
+    if (hasSG && hpT >= 75 && rushK > 0.05) {
+        if (!b.rushUntil || now > b.rushUntil + 1500) {
+            const gapLvl = mechOf(p) - (e.ovr || 60) / 100;
+            const window = weak || enemyReload || e.isHealing || (m && unawareOf(e, p, now)) || gapLvl > 0.12;
+            if (window && rnd() < rushK * 1.6) {
+                b.rushUntil = now + 4000 + rushK * 3000;
+                say(match, p, 'rush', '¡Rusheando a ' + (e.nombre || 'su rival') + '!', now, 8000);
+            }
+        }
+        if (b.rushUntil && now < b.rushUntil) { pref = 0.55; b.sprintRush = now + 300; }
+    }
     if (!am.ready) {
         pref = Math.max(pref, 5);
         if (d < 5 && p.totalMaterials >= 30 && (b.reloadBox || 0) < now - 3000 && rnd() < st(p, 'build') * 0.9) b.reloadBox = now;
@@ -1520,7 +1552,14 @@ export function shotEdge(a, b) {
     if (b.crouch && still(b)) k *= 0.86;
     if (b._slide) k *= 0.72;
     if (b._mantle) k *= 1.12;
-    return (1 + aimP * 0.4 + lowA) * (1 - movP * 0.2) * k;
+    // Tracking: el pro no pierde al que se mueve, y menos si se mueve mal (no le cuesta leerle)
+    if (!still(b) && aimP > 0) k *= 1 + aimP * (0.12 + 0.3 * (1 - st(b, 'movement')));
+    return (1 + aimP * 0.5 + lowA) * (1 - movP * 0.25) * k;
+}
+
+// Tiros a la cabeza: los pros los buscan y los clavan mucho más (multiplica la probabilidad)
+export function hsEdge(a) {
+    return 1 + pro(a, 'aim') * 0.9;
 }
 
 // Texto corto para la interfaz y el mini modal

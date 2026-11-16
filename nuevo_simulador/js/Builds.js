@@ -868,7 +868,7 @@ export function think(match, p, now) {
         let P = p._push;
         if (P && (P.target !== threat || now > P.until)) P = p._push = null;
         const committed = goalType === 'FIGHT' || goalType === 'THIRD' || goalType === 'CHASE';
-        if (!P && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
+        if (!P && !p._bf && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
             P = p._push = { target: threat, dir: dirToward(p, threat), base: B, steps: 0, until: now + 9000 };
         }
         if (P) {
