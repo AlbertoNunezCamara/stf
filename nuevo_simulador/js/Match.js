@@ -915,7 +915,7 @@ export class Match {
             if (!a._fight || a._fight.foe !== b || now > a._fight.until) {
                 // Pelea nueva para "a": tarda en reaccionar (más si le han pillado desprevenido)
                 const surprised = only && only !== a;
-                a._reactAt = only === a ? now : now + (surprised ? 520 : 260) - (a.microGame || 50) * (surprised ? 3.4 : 1.8);
+                a._reactAt = only === a ? now : now + (surprised ? 520 : 260) - Builds.stat(a, 'reflexes') * (surprised ? 340 : 180);
             }
             a._fight = { foe: b, until: now + 3500 };
         }

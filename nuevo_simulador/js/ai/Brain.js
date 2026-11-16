@@ -28,10 +28,12 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const rnd = Math.random;
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], centrada
-export const st = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+const rawSt = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+// Habilidad efectiva (Builds.skillCurve): sube mucho a los malos y a los normales
+export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve(rawSt(p, k));
 // Nivel "pro" de un sub-stat: 0 hasta 65, ~0,37 en 80, ~0,66 en 90 y 1 en 100. Lo que hace a los
 // mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva) sin tocar a los normales
-export const pro = (p, k) => Math.pow(clamp((st(p, k) - 0.65) / 0.35), 1.2);
+export const pro = (p, k) => Math.pow(clamp((rawSt(p, k) - 0.65) / 0.35), 1.2);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
 const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
@@ -1518,7 +1520,7 @@ export function shotEdge(a, b) {
     if (b.crouch && still(b)) k *= 0.86;
     if (b._slide) k *= 0.72;
     if (b._mantle) k *= 1.12;
-    return (1 + aimP * 0.32 + lowA) * (1 - movP * 0.16) * k;
+    return (1 + aimP * 0.4 + lowA) * (1 - movP * 0.2) * k;
 }
 
 // Texto corto para la interfaz y el mini modal

@@ -706,8 +706,12 @@ export function edit(q, now, ms = 1100, delay = 0) {
 export const isOpen = (q, now) => !!q.openUntil && now < q.openUntil && now >= (q.openFrom || 0);
 // Tiempo que tarda en editar según su microGame (0,35 s un manco, ~0,05 s un pro)
 export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
-// Sub-stat 0..1 del jugador (ver Stats.js); sin sub-stats, su microGame
-export const stat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) || 50) / 100));
+// Sub-stat 0..1 del jugador tal cual (ver Stats.js); sin sub-stats, su microGame
+export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
+// Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
+// ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
+export const skillCurve = (v) => 0.4 + 0.6 * Math.pow(Math.max(0, Math.min(1, v)), 0.8);
+export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo
 export function enclosure(match, p) {
