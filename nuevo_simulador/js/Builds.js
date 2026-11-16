@@ -169,6 +169,13 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     // Ni en un hueco ocupado ni medio piso por encima/debajo de otra pieza igual (se solaparían)
     const h = halfOf(q);
     if (I.slots.has(slotKey(q, h)) || I.slots.has(slotKey(q, h - 1)) || I.slots.has(slotKey(q, h + 1))) return null;
+    // Ni en el hueco de un suelo o escalera de un edificio del mapa (se duplicaban encima)
+    if (kind !== 'wall' && World.mapMatch) {
+        const M = ix(World.mapMatch);
+        if (M.slots.has(slotKey(q, h)) || M.slots.has(slotKey(q, h - 1)) || M.slots.has(slotKey(q, h + 1))) return null;
+    }
+    // Ni metida en un edificio macizo (los que no tienen interior) u otra cosa grande del mapa
+    if (insideMapSolid(q)) return null;
     // Ni dentro de una pared de un edificio del mapa
     if (kind === 'wall' && World.mapMatch) {
         const b = bottomOf(q);
@@ -190,6 +197,48 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     // Enterrada del todo (un suelo puede quedar algo hundido en una cuesta, como en Fortnite)
     if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? 1.6 : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
     return q;
+}
+
+// ¿Hay algo macizo del mapa (rejilla de World: celdas de 2 m) en (x, y) entre z0 y z1? En las
+// celdas de un interior solo cuenta lo que hay por encima del techo (el tejado). Las de objetos
+// rompibles (árboles, rocas, coches, caravanas: World.cellObjs) no cuentan: se construye a través.
+function mapSolid(x, y, z0, z1) {
+    const lo = World.solidLo, hi = World.solidHi;
+    if (!lo || x < 0 || y < 0 || x >= 100 || y >= 100) return false;
+    const k = Math.floor(y / 0.25) * 400 + Math.floor(x / 0.25);
+    if (World.cellObjs && World.cellObjs.has(k)) return false;
+    const bot = World.indoor && World.indoor[k] ? Math.max(lo[k], World.indoorTop[k]) : lo[k];
+    return hi[k] > z0 && bot < z1;
+}
+// ¿Queda la pieza metida en un edificio macizo? Se mira por celdas de la rejilla de World (una
+// casilla de 4 m son 2×2): un suelo, rampa o cono con media casilla dentro, o una pared con algo
+// macizo a los dos lados. Algo pequeño (un árbol, un banco: una celda) no lo impide, y pegada a
+// una fachada (macizo a un lado) sí se puede poner.
+function insideMapSolid(q) {
+    const b = bottomOf(q);
+    if (q.kind === 'wall') {
+        const top = b + (q.h || LEVEL_H), L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
+        for (const a of [0.25, 0.75]) {
+            const al = s0 + a * TILE;
+            const both = [-0.1, 0.1].every(o => {
+                const x = q.ax === 'h' ? al : L + o * TILE, y = q.ax === 'h' ? L + o * TILE : al;
+                return mapSolid(x, y, b + 0.5, top - 0.5);
+            });
+            if (both) return true;
+        }
+        return false;
+    }
+    let n = 0;
+    for (const u of [0.25, 0.75]) for (const v of [0.25, 0.75]) {
+        let z0 = b, z1 = b + PIECE_TH;
+        if (q.kind !== 'floor') {
+            const h = surfaceHeight(q, u, v);
+            if (h === null) continue;
+            z1 = b + h; z0 = q.kind === 'cone' ? b : z1 - 0.5;
+        }
+        if (mapSolid((q.gx + u) * TILE, (q.gy + v) * TILE, z0 + 0.2, z1 - 0.1 + 0.3)) n++;
+    }
+    return n >= 2;
 }
 
 // Jugadores que una pared nueva (q, aún sin colocar) dejaría con el cuerpo dentro (a menos de
