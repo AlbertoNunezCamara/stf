@@ -35,14 +35,16 @@ const parity = (b) => ((Math.round(b / HALF_H) % 2) + 2) % 2 ? HALF_H : 0;
 
 // Base (0 o 2 m) para construir junto a (x, y) con los pies a z: la de una pieza vecina a esa
 // altura si la hay (para seguir la misma estructura); si no, la media pared más cercana al suelo.
+// Manda lo construido en la partida: solo si no hay nada cerca se mira la de los edificios del
+// mapa (antes contaban igual y la pieza de una casa en tu casilla ganaba a tu estructura de la
+// casilla de al lado: en las ciudades la rejilla subía o bajaba media pared de golpe).
 export function gridBase(match, x, y, z) {
-    // Piezas cercanas de la partida y de los edificios del mapa (que están en la misma rejilla)
-    let best = null, bd = Infinity;
+    const gx = tileOf(x), gy = tileOf(y);
     for (const m of [match, World.mapMatch]) {
         if (!m || !m.builds || !m.builds.length) continue;
         const I = ix(m);
-        const gx = tileOf(x), gy = tileOf(y);
-        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        let best = null, bd = Infinity;
+        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
             for (const q of piecesIn(I, gx + dx, gy + dy)) {
                 const b = bottomOf(q);
                 if (b > z + 1.2 || b < z - LEVEL_H - 0.6) continue;
@@ -50,8 +52,9 @@ export function gridBase(match, x, y, z) {
                 if (d < bd) { bd = d; best = q; }
             }
         }
+        // De los edificios, solo los que están pegados (la casilla o la de al lado)
+        if (best && (m === match || bd < 2)) return parity(bottomOf(best));
     }
-    if (best) return parity(bottomOf(best));
     return parity(Math.floor((z + 0.5) / HALF_H) * HALF_H);
 }
 
