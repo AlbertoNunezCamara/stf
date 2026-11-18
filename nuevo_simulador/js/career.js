@@ -778,7 +778,7 @@ class Career {
             m.player.spotHistory = m.player.spotHistory || [];
             m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
         });
-        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to, ...(m.reason ? { reason: m.reason } : {}) })) });
     }
 
     // Un día más en el calendario (currentDate/currentDay ya actualizados)
@@ -3007,7 +3007,7 @@ function _openBulletinModal(career, filter = 'all') {
             </div>`;
         }
         const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
-        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
+        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
