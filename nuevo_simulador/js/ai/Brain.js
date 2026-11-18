@@ -705,17 +705,28 @@ export function think(match, p, now) {
         // (en la fase 0, cuando ya ha looteado, aprovecha para llenarse de materiales)
         // Cuánto quiere llevar: más según avanza la partida (el final se juega con muchos
         // materiales) y según lo bien que gestiona los recursos
-        const target = [320, 380, 450, 520, 600, 650, 650][Math.max(0, Math.min(6, phase))] * (0.7 + res * 0.4);
+        // (máximo 500 de cada: 1.500. En early se ponen casi a full; luego se rellenan siempre que pueden)
+        const target = Math.min(1450, [900, 1100, 1200, 1250, 1300, 1300, 1300][Math.max(0, Math.min(6, phase))] * (0.65 + res * 0.4));
         c.matTarget = target;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         if (want && !inStorm && now >= (b.farmBlock || 0)) {
-            let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.15 : 0);
+            let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.2 : mats < 400 && phase >= 2 ? 0.12 : 0);
             // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
-            if (World.ready && rotUrgency < 0.35 && World.nearestResource(p.x, p.y, 1.2)) need += 0.18 + res * 0.12;
-            // (en las zonas finales casi no se pica: se rota y se juega con lo que hay; menos aún si
-            // la tormenta está al llegar)
-            const lateFarm = (phase >= 4 ? 0.3 : 0) + (tCatch < 20000 ? 0.45 : 0);
-            add('FARM', need - rotUrgency * 0.9 - lateFarm - (nearest && nd < 8 ? 0.4 : 0) - (nearest && nd < 12 && now - nearest.t < 4000 ? 0.25 + LowHp.care(p) * 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
+            // (yendo escaso, también rotando si la tormenta no aprieta)
+            const lowM = mats < target * 0.6;
+            if (World.ready && rotUrgency < (lowM ? 0.55 : 0.35) && World.nearestResource(p.x, p.y, lowM ? 1.6 : 1.2)) need += 0.18 + res * 0.12;
+            // Al final se pica menos, pero se pica: con poco material no se juega una zona final (y
+            // nada si la tormenta está al llegar)
+            const lateFarm = (phase >= 5 ? (mats < 300 ? 0.05 : 0.25) : phase >= 4 ? (mats < 300 ? 0 : 0.1) : 0) + (tCatch < 20000 ? 0.45 : 0);
+            // Con un rival cerca se lo piensa (con materiales para taparse mientras pica, algo menos)
+            const coverOk = mats >= 40;
+            const nearPen = (nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0);
+            // Qué material: el que no tenga lleno (ladrillo y metal, para el final)
+            const full = (k) => (m[k] || 0) >= p.maxMaterials - 15;
+            let wantMat = hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null;
+            if (!wantMat && full('wood')) wantMat = m.stone <= m.metal ? 'stone' : 'metal';
+            if (wantMat && full(wantMat)) wantMat = ['stone', 'metal', 'wood'].find(k => !full(k)) || null;
+            add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
 
@@ -1360,7 +1371,7 @@ function actInner(match, p, now) {
         case 'FARM': {
             // Un rival a la vista y cerca: deja de picar y lo vuelve a pensar
             if (threat && td < 5) { g.done = true; p.isFarming = false; selfDefense(); return null; }
-            return farmMove(p, b, g, now, inZone);
+            return farmMove(match, p, b, g, now, inZone);
         }
         case 'HEAL': return healMove(match, p, b, threat, td, now, inZone);
         case 'REVIVE': {
@@ -1634,14 +1645,18 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     return move;
 }
 
-function farmMove(p, b, g, now, inZone) {
+function farmMove(match, p, b, g, now, inZone) {
     let f = b.farm;
     const m = p.materials;
-    if (f && (now > f.until || (m[f.mat] || 0) >= Math.min(p.maxMaterials, f.goal))) { f = b.farm = null; g.done = true; p.isFarming = false; return null; }
+    if (f && (now > f.until || (m[f.mat] || 0) >= Math.min(p.maxMaterials - 5, f.goal))) { f = b.farm = null; g.done = true; p.isFarming = false; return null; }
     if (!f) {
         if (now < (b.farmCheck || 0)) return null;
         b.farmCheck = now + 1200;
-        const r = World.nearestResource(p.x, p.y, 2.8, g.want);
+        // (con pocos materiales va a buscar algo que picar un poco más lejos)
+        const rad = (p.totalMaterials || 0) < 300 ? 4.5 : 3.2;
+        let r = World.nearestResource(p.x, p.y, rad, g.want);
+        // (lo que ya tiene lleno no se pica)
+        if (r && (m[r.mat] || 0) >= p.maxMaterials - 15) r = null;
         if (!r || !inZone(r.x, r.y)) { g.done = true; return null; }
         // Los que gestionan bien los recursos pican más y mejor (cogen lo que necesitan)
         const res = st(p, 'resources');
@@ -1649,11 +1664,48 @@ function farmMove(p, b, g, now, inZone) {
         const tgt = Breaks.farmTarget(p, r), mat = (tgt && tgt.mat) || r.mat;
         // Tanda: hasta acercarse a lo que quiere llevar (los que gestionan bien, más larga)
         const short = Math.max(0, ((b.ctx && b.ctx.matTarget) || 400) - p.totalMaterials);
-        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 3500 + res * 5000, goal: (m[mat] || 0) + clamp(short, 60, 220) * (0.6 + res * 0.5) };
+        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
     }
     p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
     p._farm = f;
+    if (p.isFarming) farmCover(match, p, b, now);
     return p.isFarming ? null : { x: f.x, y: f.y };
+}
+
+// Picar a cubierto: mientras pica, pone una pared (dos si el rival está cerca) hacia donde le
+// pueden disparar: el rival conocido más cercano o, desde la fase 3, hacia fuera de la zona (por
+// donde llega la gente rotando). Los que se posicionan y construyen bien lo hacen casi siempre.
+function farmCover(match, p, b, now) {
+    if (now < (b.farmCoverAt || 0) || (p.totalMaterials || 0) < 40 || p.isBoxed) return;
+    b.farmCoverAt = now + 1800;
+    let near = null, nd = 32;
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || !m.ref.alive || m.ref.isKnocked || now - m.t > 15000) continue;
+        const d = hyp(p.x, p.y, m.x, m.y);
+        if (d < nd) { nd = d; near = m; }
+    }
+    const phase = match.phaseIndex || 0;
+    let tx, ty;
+    if (near) { tx = near.x; ty = near.y; }
+    else if (phase >= 3 && match.storm) { const s = match.storm; tx = p.x + (p.x - s.x); ty = p.y + (p.y - s.y); }
+    else return;
+    const posS = st(p, 'positioning'), bs = st(p, 'build');
+    if (rnd() > 0.25 + posS * 0.45 + bs * 0.25) return;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const B = Builds.gridBase(match, p.x, p.y, pz);
+    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), L = Builds.bodyLvl(pz, B);
+    const dx = tx - p.x, dy = ty - p.y;
+    if (Math.hypot(dx, dy) < 0.3) return;
+    const d1 = dirOf(dx, dy), d2 = Math.abs(dx) > Math.abs(dy) ? (dy > 0 ? 2 : 0) : (dx > 0 ? 1 : 3);
+    const mat = Builds.pickMat(p, phase >= 4 ? 'box' : 'fight', phase);
+    if (!mat) return;
+    const dirs = near && nd < 18 && d2 !== d1 ? [d1, d2] : [d1];
+    let did = 0;
+    for (const d of dirs) if (!Builds.has(match, 'wall', gx, gy, L, d, B) && Builds.place(match, p, 'wall', gx, gy, L, d, mat, B, now)) did++;
+    if (did) {
+        p.buildAction = 'Pared para picar a cubierto'; p.buildActionAt = now;
+        if (!b.farmCoverSaid || now - b.farmCoverSaid > 15000) { b.farmCoverSaid = now; b.history.unshift({ t: now, text: near ? `Pica tapado (pared hacia ${near.ref.nombre})` : 'Pica tapado (pared hacia fuera de la zona)' }); if (b.history.length > 6) b.history.length = 6; }
+    }
 }
 
 // Cobertura: si le dan estando ya en ella, desde ahí no le tapa (asoma algo). La descarta un rato
