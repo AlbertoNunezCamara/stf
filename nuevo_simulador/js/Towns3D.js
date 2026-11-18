@@ -234,7 +234,8 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
     if (it && !o.plain) it.roof = { x: it[0], y: it[1], z: it[2], span: it[3], H: it[4], len: it[5], ry: it[8] };
     if (o.plain) return;
     // Nieve en lo alto (es parte del mismo tejado: se rompe con él)
-    if (o.snow) put('gable', 0, y + H * 0.42, 0, span * 0.58, H * 0.58 + 0.12, len + 0.1, o.snow);
+    // (misma pendiente, 0,15 m por encima del faldón y de las hiladas: sin parpadeo)
+    if (o.snow) put('gable', 0, y + H * 0.42 + 0.15, 0, span * 0.58, H * 0.58, len + 0.1, o.snow);
     const a = Math.atan2(H, span / 2), L = Math.hypot(span / 2, H);
     const dark = shade(color, 0.8), trim = o.trim || shade(color, 0.58);
     // Hiladas de teja (listones un poco más oscuros a lo largo del faldón)
@@ -1322,8 +1323,10 @@ const A = {
             gableRoof(s, 0, h, 0, w + 1.1, rh, d + 1.1, roof);
             // Buhardilla en el faldón delantero
             if (w >= 8 && rng() < 0.5) {
-                s('box', -w / 4, h, d / 4, 1.8, 1.7, 1.6, wall);
-                s('gable', -w / 4, h + 1.7, d / 4, 2.2, 0.9, 1.9, roof, { mat: 'flat' });
+                // (caja y tejadillo llegan hasta la cumbrera: no queda una cuña suelta en el faldón)
+                const zf = d / 4 + 0.8;
+                s('box', -w / 4, h, zf / 2, 1.8, 1.7, zf, wall);
+                s('gable', -w / 4, h + 1.7, (zf + 0.15) / 2, 2.2, 0.9, zf + 0.15, roof, { mat: 'flat' });
                 s('box', -w / 4, h + 0.4, d / 4 + 0.82, 1.0, 0.9, 0.05, PAL.glass, { mat: 'glass' });
             }
         } else s('pyr', 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof, { mat: 'flat' });
@@ -1483,7 +1486,9 @@ const A = {
         if (hollow) ring(b, w, d, 0, 0.8, '#3f3f46', 0.08);
         else b('box', 0, 0, 0, w + 0.3, 0.8, d + 0.3, '#3f3f46');
         gableRoof(b, 0, h, 0, w + 1, 4.8, d + 1, roof);
-        b('gable', w / 4, h - 1.2, d / 2 + 0.3, 3.6, 3.4, 2.4, roof, { mat: 'flat' });
+        // Hastial delantero: un tejadillo con la cumbrera hacia la fachada que entra en el tejado
+        gableRoof(b, w / 4, h - 1.2, d / 4 + 0.4, 3.8, 3.4, d / 2 + 0.8, roof, { ridge: 'z' });
+        b('gable', w / 4, h - 1.2, d / 2 + 0.75, 3.4, 3.1, 0.1, wall, { mat: 'flat' });
         if (!hollow) {
             windowGrid(b, w, d, floors, fh, 0, { spacing: 3.2, ww: 1.1, wh: 1.7, frame: '#57534e', glass: '#1f2937', skipDoor: true });
             for (let k = 0; k < 3; k++) b('box', -w / 4 + k * w / 4, fh + 1.3 + (k % 2) * fh, d / 2 + 0.12, 1.1, 1.5, 0.05, '#fde047', { mat: 'lamp' });
@@ -2068,7 +2073,7 @@ const A = {
         const c = pick(rng, PAL.awnings);
         b('box', 0, 0, 0, 3.4, 1.0, 1.6, '#8b5a2b');
         for (const [x, z] of [[-1.6, -0.7], [1.6, -0.7], [-1.6, 0.7], [1.6, 0.7]]) b('box', x, 0, z, 0.12, 2.5, 0.12, '#6b4226');
-        b('gable', 0, 2.5, 0, 3.8, 0.9, 2.2, c, { mat: 'flat', ry: PI / 2 });
+        b('gable', 0, 2.5, 0, 2.2, 0.9, 3.8, c, { mat: 'flat', ry: PI / 2 });   // (cumbrera a lo largo del puesto)
         for (let k = 0; k < 3; k++) b('box', -1 + k, 1.0, 0.2, 0.7, 0.3, 0.7, pick(rng, ['#ef4444', '#f97316', '#84cc16', '#facc15']));
         return 2.2;
     },
