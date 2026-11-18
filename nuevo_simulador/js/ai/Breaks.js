@@ -9,6 +9,7 @@
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { WEAPONS } from '../constants_utils.js';
+import { rangeOf } from './Range.js';
 
 const S = 8;                     // metros por unidad de mapa
 const PICK_DMG = 50;             // daño de un golpe de pico (como el humano)
@@ -67,7 +68,7 @@ const obPos = (p, e, o) => o.obj ? { x: o.obj.x, y: o.obj.y, z: o.obj.g + 1.3 }
 const stat = (p, k) => Builds.stat(p, k);
 function weaponFor(p, dist) {
     const inv = p.inventory || {};
-    return dist < WEAPONS.SHOTGUN.range ? (inv.shotgun || inv.rifle) : (inv.rifle || inv.shotgun);
+    return dist < rangeOf('SHOTGUN') ? (inv.shotgun || inv.rifle) : (inv.rifle || inv.shotgun);
 }
 
 // El cerebro (fightMove): ¿dispara a lo que tapa a e? Decide cada ~1,5 s. true = le apunta.
@@ -78,7 +79,7 @@ export function wantCoverShot(match, p, e, mem, now) {
     if (!mem || now - (mem.seenT || 0) > 2200) return false;      // tiene que saber que está ahí
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     const w = weaponFor(p, d);
-    if (!w || d > WEAPONS[w.type].range) return false;
+    if (!w || d > rangeOf(w.type)) return false;
     const ob = obstacleBetween(p, e);
     if (!ob) return false;
     // Lo que le tapa a él (cerca del rival), no la cobertura propia
@@ -105,7 +106,7 @@ export function fireAtCover(match, p, e, now) {
     const w = weaponFor(p, dist);
     if (!w) return false;
     const cfg = WEAPONS[w.type];
-    if (dist > cfg.range || p.weaponSwitchCooldown > now) return true;
+    if (dist > rangeOf(w.type) || p.weaponSwitchCooldown > now) return true;
     if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + 500; p.lastWeaponUsed = w.type; return true; }
     if (now - (p.lastShotTime || 0) < 1000 / cfg.fireRate) return true;
     const dmg = cfg.stats[w.rarity].dmg;

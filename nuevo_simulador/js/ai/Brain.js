@@ -21,6 +21,7 @@ import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
 import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
+import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 
@@ -158,14 +159,37 @@ export function perceive(match, p, now) {
         for (const m of b.mem.values()) { const d = hyp(p.x, p.y, m.x, m.y); if (d < nkd) { nkd = d; nk = m; } }
         if (nk && nkd < 12 && rnd() < 0.5) facing = Math.atan2(nk.y - p.y, nk.x - p.x);
     }
+    // Acaba de oír algo cerca (pasos, picar, disparos...): gira la cabeza hacia ahí (los que tienen
+    // buena percepción casi siempre), así luego le ve
+    if (!(p.aimUntil && now < p.aimUntil)) {
+        let cue = null, cd = 14;
+        for (const m of b.mem.values()) {
+            if (m.by === 'vista' || m.by === 'intuición' || now - m.t > 1500) continue;
+            const d = hyp(p.x, p.y, m.x, m.y);
+            if (d < cd) { cd = d; cue = m; }
+        }
+        if (cue && rnd() < 0.45 + per * 0.5) facing = Math.atan2(cue.y - p.y, cue.x - p.x);
+    }
     for (const e of match.alivePlayers) {
         if (!isFoe(p, e)) continue;
         const d = hyp(p.x, p.y, e.x, e.y);
         if (d > range) continue;
         const m0 = b.mem.get(e.id);
-        // Pasos: muy cerca se le oye aunque no se vea
-        const stepR = (1.8 + per * 1.4) * (e.crouch ? 0.35 : e.sprint || e._slide ? 1.35 : 1);
-        if (d < stepR && !memVisible(m0 || {}, now)) remember(b, e, e.x + gauss() * 0.4, e.y + gauss() * 0.4, now, 'pasos', 0.5, false);
+        // Oído (igual para bots y jugador; mejor cuanta más percepción): pasos si se mueve (sprintando
+        // o deslizándose se oyen lejos, agachado casi nada), picar materiales y curarse
+        if (!memVisible(m0 || {}, now)) {
+            const spd = Math.hypot(e.vx || 0, e.vy || 0) * 20;
+            const hm = 0.75 + per * 0.45 + perP * 0.2;
+            let hr = 0, what = 'pasos';
+            if (spd > 0.15 && !e.airborne) hr = 2.6 * hm * (e.crouch ? 0.3 : e._slide ? 1.3 : e.sprint || spd > 0.88 ? 1.5 : 1);
+            const farming = e.isFarming || now - (e._swingAt || 0) < 700;
+            if (farming && 5.5 * hm > hr) { hr = 5.5 * hm; what = 'ruido de picar'; }
+            if (e.isHealing && 2.4 * hm > hr) { hr = 2.4 * hm; what = 'ruido de curarse'; }
+            if (hr && d < hr) {
+                const err = 0.2 + d * (0.16 - per * 0.1) * (1 - perP * 0.6);
+                remember(b, e, e.x + gauss() * err, e.y + gauss() * err, now, what, err, false);
+            }
+        }
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
         const s = match.sightBetween(p, e, now);
         if (!s.visible) continue;
@@ -197,7 +221,7 @@ export function perceive(match, p, now) {
     const hearMul = 0.75 + per * 0.5;
     for (const n of (match.noises || [])) {
         if (n.t <= b.heardUpTo || n.id === p.id || (p.team != null && n.team === p.team)) continue;
-        const hr = (n.kind === 'build' ? 9 : n.kind === 'chest' ? 5 : 22) * hearMul;
+        const hr = (n.kind === 'build' ? 11 : n.kind === 'chest' ? 6 : 22) * hearMul;
         const d = hyp(p.x, p.y, n.x, n.y);
         if (d > hr) continue;
         const ref = match._byId ? match._byId.get(n.id) : null;
@@ -1151,7 +1175,7 @@ function actInner(match, p, now) {
             selfDefense();
             if (!p.shootTarget) {
                 // Desde arriba: al visible más cercano a tiro, solo para hacer daño
-                let tgt = null, best = WEAPONS.RIFLE.range;
+                let tgt = null, best = rangeOf('RIFLE');
                 for (const m of b.mem.values()) {
                     if (!memVisible(m, now) || m.ref.isKnocked) continue;
                     const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
@@ -1346,7 +1370,7 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     // Alguien se le echa encima: le recibe a tiros
     if (threat && td < 3.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; return move; }
     // A tiro: ráfaga corta (más larga si es agresivo o el rival va tocado) y vuelta a la caja
-    if (threat && td < WEAPONS.RIFLE.range && p.inventory.rifle) {
+    if (threat && td < rangeOf('RIFLE') && p.inventory.rifle) {
         let h = b.holdShot;
         if (!h || h.id !== threat.id || now > h.next) {
             const agr = st(p, 'aggression');
@@ -1442,7 +1466,7 @@ function tagMove(match, p, b, g, now, inZone, visibleFoe) {
     const m = visibleFoe(e);
     if (!e.alive || b.tagShots <= 0 || now > b.tagUntil) { g.done = true; b.tagCd = now + 4000 + rnd() * 4000; return null; }
     const d = hyp(p.x, p.y, e.x, e.y);
-    const range = WEAPONS.RIFLE.range * 0.92;
+    const range = rangeOf('RIFLE') * 0.92;
     if (m && d <= range) {
         p.shootTarget = e; p.shootMode = 'tag';
         if (p.lastShotTime && now - p.lastShotTime < 60) b.tagShots--;
@@ -1497,6 +1521,29 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const mv = st(p, 'movement'), pos = st(p, 'positioning');
     const hasSG = !!p.inventory.shotgun, hasAR = !!p.inventory.rifle;
     if (m) { p.shootTarget = e; p.shootMode = 'commit'; }
+    // PRIMER DISPARO: le ha pillado desprevenido. El que sabe jugar no dispara en cuanto le ve (eso
+    // le avisa): con escopeta se acerca agachado para el escopetazo; con fusil espera a que se pare
+    // para el primer tiro (los pros, a la cabeza). Los malos muchas veces disparan antes de tiempo.
+    const hasSG0 = !!p.inventory.shotgun;
+    if (m && !e.isKnocked && unawareOf(e, p, now) && now - (p.lastThreatTime || 0) > 3000 && now - (p.lastShotTime || 0) > 3000) {
+        let A = b.ambush;
+        if (!A || A.e !== e || now > A.until + 4000) {
+            const q = st(p, 'fightPick') * 0.5 + st(p, 'positioning') * 0.3 + pro(p, 'fightPick') * 0.2;
+            A = b.ambush = { e, until: now + (hasSG0 ? 6000 : 1800), yes: rnd() < q * 1.1 - 0.15 };
+        }
+        if (A.yes && now < A.until) {
+            const dd = hyp(p.x, p.y, e.x, e.y);
+            if (hasSG0 && dd > 1.5 && dd < 9) {
+                p.shootTarget = null; if (dd < 5) { p.crouch = true; b.crouchHold = now + 300; }
+                b.firstShot = { e, t: now };
+                return { x: e.x + (p.x - e.x) / dd * 0.9, y: e.y + (p.y - e.y) / dd * 0.9 };
+            }
+            if (!hasSG0 || dd >= 9) {
+                const still = Math.hypot(e.vx || 0, e.vy || 0) * 20 < 0.15;
+                if (!still) { p.shootTarget = null; b.firstShot = { e, t: now }; return null; }
+            }
+        }
+    } else if (b.ambush && b.ambush.e === e && (!m || !unawareOf(e, p, now))) b.ambush.until = 0;
     else if (d < 6 && now - (mm.t || 0) < 1500 && World.hasLineOfSight(p.x, p.y, e.x, e.y)) {
         // Sabe que está justo detrás de una construcción (suya o del rival): edita su pared para
         // asomarse o rompe la del rival (lo resuelve Match con la pieza que haya en medio). Antes
@@ -1588,7 +1635,7 @@ export function reactionMs(p, surprised) {
 // acierto. Puntería pro del que dispara (micro-correcciones, tracking) y esquiva pro del blanco
 // (strafe, saltos y piezas a tiempo); compostura pro: no se le va la mano yendo low
 export function shotEdge(a, b) {
-    const aimP = pro(a, 'aim'), movP = b.isHuman ? 0 : pro(b, 'movement'); // el humano esquiva él solo
+    const aimP = pro(a, 'aim');
     const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.05 : 0;
     // Postura: agachado y quieto es más estable al disparar y ofrece menos cuerpo; deslizándose o
     // trepando se dispara peor; al que se desliza cuesta darle, al que trepa no
@@ -1596,17 +1643,50 @@ export function shotEdge(a, b) {
     let k = 1;
     if (a.crouch && still(a)) k *= 1.08;
     if (a._slide) k *= 0.8;
-    if (b.crouch && still(b)) k *= 0.86;
-    if (b._slide) k *= 0.72;
-    if (b._mantle) k *= 1.12;
-    // Tracking: el pro no pierde al que se mueve, y menos si se mueve mal (no le cuesta leerle)
-    if (!still(b) && aimP > 0) k *= 1 + aimP * (0.12 + 0.3 * (1 - st(b, 'movement')));
-    return (1 + aimP * 0.5 + lowA) * (1 - movP * 0.25) * k;
+    return (1 + aimP * 0.5 + lowA) * k;
+}
+
+// Puntería según cómo se mueven DE VERDAD tirador y blanco (igual para bots y jugador):
+//  · Tirador: quieto apunta mejor; andando algo peor; sprintando bastante peor; en el aire, mucho
+//    (los que apuntan bien lo compensan).
+//  · Blanco: lo que cuenta es lo que se desplaza de lado visto desde el tirador (velocidad
+//    angular: de cerca un strafe se nota mucho, de lejos poco), los cambios de dirección (ir de
+//    un lado a otro), los saltos (los pros le siguen igual), agacharse y deslizarse.
+export function trackSkill(a) { return clamp(st(a, 'aim') * 0.6 + st(a, 'reflexes') * 0.25 + pro(a, 'aim') * 0.15); }
+export function motionAim(a, b, dist, now) {
+    const tr = trackSkill(a), aimP = pro(a, 'aim');
+    let k = 1;
+    const sa = Math.hypot(a.vx || 0, a.vy || 0) * 20;          // unidades/s
+    if (a.airborne || a.isShockwaving) k *= 0.62 + aimP * 0.28;
+    else if (sa > 0.1) k *= 1 - clamp(sa / 1.3) * (a.sprint ? 0.42 : 0.3) * (1 - tr * 0.55);
+    const vx = (b.vx || 0) * 20, vy = (b.vy || 0) * 20;
+    const ux = (b.x - a.x) / (dist || 1), uy = (b.y - a.y) / (dist || 1);
+    const along = vx * ux + vy * uy;
+    const lat = Math.hypot(vx - along * ux, vy - along * uy);
+    const ang = lat / Math.max(0.6, dist);                     // rad/s
+    k *= 1 - clamp(ang / 0.7) * 0.42 * (1 - tr * 0.6);
+    // Cambios de dirección: se guarda en el blanco (lo comparten todos los que le disparan)
+    const J = b._jig || (b._jig = { vx, vy, t: now, flip: 0 });
+    if (now - J.t > 120) {
+        const s0 = Math.hypot(J.vx, J.vy), s1 = Math.hypot(vx, vy);
+        if (s0 > 0.25 && s1 > 0.25 && (J.vx * vx + J.vy * vy) / (s0 * s1) < -0.2) J.flip = now;
+        J.vx = vx; J.vy = vy; J.t = now;
+    }
+    if (now - J.flip < 400) k *= 1 - 0.2 * (1 - (st(a, 'reflexes') * 0.5 + tr * 0.5) * 0.75);
+    if (b.airborne || b.isShockwaving) k *= 1 - 0.22 * (1 - aimP * 0.8) * (1 - tr * 0.3);
+    else if (b._mantle) k *= 1.1;
+    if (b.crouch && lat < 0.2) k *= 0.88;
+    if (b._slide) k *= 0.85;
+    return k;
 }
 
 // Tiros a la cabeza: los pros los buscan y los clavan mucho más (multiplica la probabilidad)
-export function hsEdge(a) {
-    return 1 + pro(a, 'aim') * 0.9;
+export function hsEdge(a, b, now) {
+    let k = 1 + pro(a, 'aim') * 0.9;
+    // Primer tiro preparado (le esperó desprevenido): busca la cabeza
+    const f = a.brain && a.brain.firstShot;
+    if (f && b && f.e === b && now - f.t < 1500 && now - (a.lastShotTime || 0) > 1500) k *= 1.3 + pro(a, 'aim') * 1.2;
+    return k;
 }
 
 // Texto corto para la interfaz y el mini modal

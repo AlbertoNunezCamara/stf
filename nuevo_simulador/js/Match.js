@@ -3,6 +3,7 @@ import { MatchPlayer } from './MatchPlayer.js';
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
+import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Human from './play/Human.js';
@@ -667,7 +668,7 @@ export class Match {
                 p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
             }
             const dist = Math.hypot(p.x - e.x, p.y - e.y);
-            if (dist > WEAPONS.RIFLE.range) continue;
+            if (dist > rangeOf('RIFLE')) continue;
             const sight = this.sightBetween(p, e, now);
             if (!sight.visible) {
                 // Tapado por un árbol, una roca o una pared de casa: si ha decidido romperlo, le dispara (ai/Breaks.js)
@@ -873,7 +874,7 @@ export class Match {
     shootBuild(attacker, piece, now) {
         const c = Builds.pieceCenter(piece);
         const dist = Math.hypot(c.x - attacker.x, c.y - attacker.y);
-        const weaponEntry = dist < WEAPONS.SHOTGUN.range
+        const weaponEntry = dist < rangeOf('SHOTGUN')
             ? (attacker.inventory.shotgun || attacker.inventory.rifle)
             : (attacker.inventory.rifle || attacker.inventory.shotgun);
         if (!weaponEntry) return;
@@ -885,7 +886,7 @@ export class Match {
             return;
         }
         if (now - attacker.lastShotTime < 1000 / weaponConfig.fireRate) return;
-        if (dist > weaponConfig.range) return;
+        if (dist > rangeOf(weaponEntry.type)) return;
         const dmg = weaponConfig.stats[weaponEntry.rarity].dmg;
         const destroyed = Builds.damage(this, piece, dmg);
         this.bullets.push({
@@ -946,7 +947,7 @@ export class Match {
             else if (!ammo[t + '_r'] && ammo[t] < MAGS[t].size && now - (a.lastShotTime || 0) > MAGS[t].reload) fill();
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
-        const preferShotgun = dist < WEAPONS.SHOTGUN.range * 1.1;
+        const preferShotgun = dist < rangeOf('SHOTGUN') * 1.1;
         const first = preferShotgun ? inv.shotgun : inv.rifle, second = preferShotgun ? inv.rifle : inv.shotgun;
         const w = usable(first) ? first : usable(second) ? second : null;
         if (!w) return; // recargando todo
@@ -959,10 +960,10 @@ export class Match {
             return;
         }
         if (now - (a.lastShotTime || 0) < 1000 / cfg.fireRate) return;
-        if (dist > cfg.range) return;
+        const R = rangeOf(w.type);   // mismo alcance que el jugador en el mundo 3D (ai/Range.js)
+        if (dist > R) return;
         const stats = cfg.stats[w.rarity];
-        const r = dist / cfg.range;
-        const bMicro = Builds.stat(b, 'movement'); // esquivar balas (strafe, saltos, ir de lado)
+        const r = dist / R;
         let hit, dmgMult = 1;
         if (w.type === 'SHOTGUN') {
             // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
@@ -974,16 +975,13 @@ export class Match {
             a._spray = now - (a.lastShotTime || 0) < 450 ? (a._spray || 0) + 1 : 0;
             hit *= Math.max(0.55, 1 - a._spray * 0.06 * (1.2 - micro));
         }
-        const moving = (q) => Math.hypot(q.vx || 0, q.vy || 0) > 0.015;
-        if (moving(a)) hit *= 1 - 0.3 * (1 - micro * 0.6);           // disparar corriendo (rotando, huyendo...)
-        if (unaware) hit *= 1.25;                                    // blanco quieto y confiado
-        else if (moving(b)) hit *= 1 - 0.28 * bMicro;                // el buen jugador hace strafe
+        if (unaware) hit *= 1.25;                                    // blanco confiado (no esquiva)
+        hit *= Brain.motionAim(a, b, dist, now);                     // movimiento real de los dos (ai/Brain.js)
         const dh = (a.z ?? 0) - (b.z ?? 0);
         if (dh > 1.5) hit *= 1 + Math.min(0.3, dh * 0.03);           // desde arriba
         else if (dh < -1.5) hit *= Math.max(0.75, 1 + dh * 0.025);   // desde abajo solo asoma la cabeza
         if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
         if (b.isHealing) hit *= 1.1;
-        if (b.isHuman && b.airborne) hit *= 0.85;                   // saltando cuesta más darle
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
 
@@ -993,7 +991,7 @@ export class Match {
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             let dmg = stats.dmg * dmgMult;
-            if (Math.random() < hsChance * Brain.hsEdge(a)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
+            if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
