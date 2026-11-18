@@ -74,6 +74,9 @@ const SEA_FLOOR = '#1d5a80';
 
 // Los pueblos 3D ocupan algo más que la zona de la simulación (se parecen más a la imagen)
 export const POI_VISUAL_SCALE = 1.35;
+// Socavón Soterrado (u. de mapa desde su centro): fondo llano hasta floor, pared hasta el borde
+// (rise metros por encima del fondo) y fuera, hasta out, vuelta al terreno de alrededor
+export const CRATER = { floor: 1.4, rim: 3.4, out: 6.2, rise: 8 };
 
 export const toWorldX = (mx) => mx * S - HALF;
 export const toWorldZ = (my) => my * S - HALF;
@@ -451,7 +454,8 @@ function fitToGame(h) {
         const c = SPOT_COORDS[name];
         if (!c) continue;
         const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
-        const M = FLAT_PAD + BLEND;
+        const crater = name === 'Socavón Soterrado';
+        const M = crater ? CRATER.out : FLAT_PAD + BLEND;
         const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + M) * K));
         const j0 = Math.max(0, Math.floor((c.y - ry - M) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
         let sum = 0, n = 0;
@@ -461,13 +465,19 @@ function fitToGame(h) {
         }
         const target = Math.max(GRID_H, Math.round((n ? sum / n : 0) / GRID_H) * GRID_H);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-            const mx = i / K, my = j / K;
-            const dx = Math.max(0, Math.abs(mx - c.x) - rx), dy = Math.max(0, Math.abs(my - c.y) - ry);
-            const w = 1 - smoothstep(FLAT_PAD, M, Math.hypot(dx, dy));
-            const k = j * NV + i;
-            if (h[k] < 0) continue; // no rellenar lagos (Balsa Botín)
-            let t = target;
-            if (name === 'Socavón Soterrado') t = target - 6 * (1 - smoothstep(0, rx + 1, Math.hypot(mx - c.x, my - c.y))); // cráter
+            const mx = i / K, my = j / K, k = j * NV + i;
+            let w, t = target;
+            if (crater) {
+                // Fondo llano (en la rejilla), pared hasta el borde levantado y fuera vuelve al terreno
+                const d = Math.hypot(mx - c.x, my - c.y);
+                if (d > M) continue;
+                t = target + CRATER.rise * smoothstep(CRATER.floor, CRATER.rim, d);
+                w = 1 - smoothstep(CRATER.rim, M, d);
+            } else {
+                if (h[k] < 0) continue; // no rellenar lagos (Balsa Botín)
+                const dx = Math.max(0, Math.abs(mx - c.x) - rx), dy = Math.max(0, Math.abs(my - c.y) - ry);
+                w = 1 - smoothstep(FLAT_PAD, M, Math.hypot(dx, dy));
+            }
             if (w > bestW[k]) { bestW[k] = w; bestT[k] = t; }
         }
     }
@@ -768,10 +778,21 @@ function buildTerrainMesh(layers) {
 // los usa también la IA para ver y cubrirse.
 const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF };
 
+// Sitios sin vegetación aunque la haya en data/vegetacion.json: dentro del cráter del Socavón (solo
+// los árboles que pone Towns3D) y la explanada de la instalación de su borde este
+function vegAllowed(x, y) {
+    const c = SPOT_COORDS['Socavón Soterrado'];
+    if (!c) return true;
+    if (Math.hypot(x - c.x, y - c.y) < CRATER.rim + 0.9) return false;
+    if (x > c.x + CRATER.rim && x < c.x + CRATER.out + 0.8 && Math.abs(y - c.y) < 2.6) return false;
+    return true;
+}
+
 async function loadVegetation(isOccupied) {
     const json = await fetchVegetationJSON();
     if (json) {
         const items = itemsFromJSON(json, VEG_ENV);
+        for (const k of Object.keys(items)) items[k] = items[k].filter(it => vegAllowed(it[0], it[1]));
         console.info(`[Vegetación] ${VEGETATION_URL}: ${Object.values(items).reduce((n, l) => n + l.length, 0)} ejemplares`);
         return items;
     }
@@ -795,6 +816,7 @@ function layoutVegetation(isOccupied) {
             const x = mx + (rand() - 0.5) * STEP, y = my + (rand() - 0.5) * STEP;
             const b = biomeAt(x, y);
             if (b === BIOME.WATER || isOccupied(x, y) || roadAt(x, y)) continue;
+            if (!vegAllowed(x, y)) continue;
             const g = terrainAt(x, y);
             if (g < 0.4 || riverField[maskIdx(x, y)] > 0.05) continue;
             const r = rand();

@@ -213,6 +213,42 @@ const GC = {
 // Interior que se ve a través de algunas ventanas: cortinas, persianas bajadas o luz cálida
 const CURTAINS = ['#f1e4c6', '#e9d5ff', '#fecdd3', '#d9f99d', '#bae6fd', '#fde68a', '#e7e5e4'];
 
+// Tejado a dos aguas sobre una planta W (x local) × D (z local), cumbrera a lo largo de x
+// (o.ridge 'x', por defecto) o de z. Además del prisma: hiladas de teja, remate de cumbrera, tablas
+// de alero y de los piñones (o.plain: solo el prisma). Es rompible: un objeto 'roof' (ver asProp).
+// (La pieza 'gable' tiene la cumbrera en su z y no cambia ancho y fondo al girarla: aquí se hace bien)
+const shade = (hex, f) => {
+    const n = parseInt(hex.slice(1), 16), c = (v) => Math.max(0, Math.min(255, Math.round(v * f)));
+    return '#' + ((1 << 24) | (c(n >> 16 & 255) << 16) | (c(n >> 8 & 255) << 8) | c(n & 255)).toString(16).slice(1);
+};
+function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
+    const alongX = (o.ridge || 'x') === 'x';
+    const span = alongX ? D : W, len = alongX ? W : D, ry = alongX ? PI / 2 : 0, M = o.mat || 'flat';
+    // marco del prisma (cumbrera en z) -> local del edificio
+    const put = (type, px, py, pz, sx, sy, sz, c, rz = 0, nr = false) =>
+        b(type, alongX ? x + pz : x + px, py, alongX ? z - px : z + pz, sx, sy, sz, c, { mat: M, ry, rz, nr });
+    put('gable', 0, y, 0, span, H, len, color);
+    // Forma del tejado en el mundo para pisarlo (World.solidSurfaceAt): la de la pieza recién puesta
+    // [x, y, z, ancho, alto, largo, ..., ry]
+    const list = KIT && KIT.items.get('gable|' + M), it = list && list[list.length - 1];
+    if (it && !o.plain) it.roof = { x: it[0], y: it[1], z: it[2], span: it[3], H: it[4], len: it[5], ry: it[8] };
+    if (o.plain) return;
+    // Nieve en lo alto (es parte del mismo tejado: se rompe con él)
+    if (o.snow) put('gable', 0, y + H * 0.42, 0, span * 0.58, H * 0.58 + 0.12, len + 0.1, o.snow);
+    const a = Math.atan2(H, span / 2), L = Math.hypot(span / 2, H);
+    const dark = shade(color, 0.8), trim = o.trim || shade(color, 0.58);
+    // Hiladas de teja (listones un poco más oscuros a lo largo del faldón)
+    const n = Math.max(2, Math.round(L / 0.7));
+    for (const sd of [-1, 1]) for (let k = 1; k <= n; k++) {
+        const t = (k - 0.35) / n * L;
+        put('box', sd * (t * Math.cos(a) + 0.03 * Math.sin(a)), y + H - t * Math.sin(a) + 0.03 * Math.cos(a), 0, 0.14, 0.05, len + 0.02, dark, -sd * a, true);
+    }
+    // Remate de la cumbrera, tablas de alero y de los piñones
+    put('box', 0, y + H - 0.12, 0, 0.42, 0.24, len + 0.14, trim, 0, true);
+    for (const sd of [-1, 1]) put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.06, trim, 0, true);
+    for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
+}
+
 // Ventanas en cuadrícula en las 4 fachadas (marco + alféizar + cristal). Cada ventana varía un poco:
 // cristal más oscuro, cortinas, persiana medio bajada o luz encendida. Opciones extra:
 // o.ac (prob. de aparato de aire acondicionado bajo la ventana), o.flowers (jardinera), o.shutters
@@ -1290,7 +1326,7 @@ const A = {
         else s('box', 0, 0, 0, w + 0.2, 0.5, d + 0.2, '#8f8a80');
         const rh = 2.3 + rng() * 0.8;
         if (rng() < 0.55) {
-            s('gable', 0, h, 0, w + 1.1, rh, d + 1.1, roof, { mat: 'flat', ry: PI / 2 });
+            gableRoof(s, 0, h, 0, w + 1.1, rh, d + 1.1, roof);
             // Buhardilla en el faldón delantero
             if (w >= 8 && rng() < 0.5) {
                 s('box', -w / 4, h, d / 4, 1.8, 1.7, 1.6, wall);
@@ -1369,7 +1405,7 @@ const A = {
         b('box', doorX, 0, d / 2 + 0.8, 2.4, 0.4, 1.6, '#e7e5e4');
         b('box', 0, WALL_H, d / 2 + 0.6, w - 1, 0.15, 1.1, '#ffffff');
         b('box', 0, WALL_H + 0.15, d / 2 + 1.12, w - 1, 0.9, 0.05, '#1f2937', { mat: 'metal' });
-        b('gable', 0, h, 0, w + 0.6, 2.6, d + 0.6, pick(rng, ['#334155', '#475569', '#1f2937']), { mat: 'flat' });
+        gableRoof(b, 0, h, 0, w + 0.6, 2.6, d + 0.6, pick(rng, ['#334155', '#475569', '#1f2937']), { ridge: 'z' });
         b('box', w / 3, h, -d / 4, 0.8, 2.6, 0.8, '#a8a29e');
         return Math.max(w, d) / 2;
     },
@@ -1382,8 +1418,7 @@ const A = {
         if (hollow) b = r;
         else b('box', 0, h1, 0, w, h2, d, wood);
         const rh = 4.6;
-        b('gable', 0, h1 + h2, 0, w + 1.6, rh, d + 1.4, roofC, { mat: 'flat', ry: PI / 2 });
-        b('gable', 0, h1 + h2 + rh * 0.42, 0, (w + 1.6) * 0.58, rh * 0.58 + 0.12, d + 1.5, '#f1f5f9', { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, h1 + h2, 0, w + 1.6, rh, d + 1.4, roofC, { snow: '#f1f5f9' });
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.06, 1.3, 2.3, 0.14, '#3f2a1d');
             windowGrid(b, w, d, 1, h1, 0, { spacing: 3.2, ww: 1.2, wh: 1.2, frame: '#f8f5ee', skipDoor: true, shutters: pick(rng, ['#7f1d1d', '#14532d', '#78350f']) });
@@ -1454,7 +1489,7 @@ const A = {
         const g0 = b; b = r;
         if (hollow) ring(b, w, d, 0, 0.8, '#3f3f46', 0.08);
         else b('box', 0, 0, 0, w + 0.3, 0.8, d + 0.3, '#3f3f46');
-        b('gable', 0, h, 0, w + 1, 4.8, d + 1, roof, { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, h, 0, w + 1, 4.8, d + 1, roof);
         b('gable', w / 4, h - 1.2, d / 2 + 0.3, 3.6, 3.4, 2.4, roof, { mat: 'flat' });
         if (!hollow) {
             windowGrid(b, w, d, floors, fh, 0, { spacing: 3.2, ww: 1.1, wh: 1.7, frame: '#57534e', glass: '#1f2937', skipDoor: true });
@@ -1502,7 +1537,7 @@ const A = {
             for (let r = 0; r < 5; r++) b('box', 0, 0.3 + r * 0.62, 0, w + 0.5, 0.3, d + 0.5, '#6b4226');
             b('box', 0, 0, 0, w - 0.1, h, d - 0.1, wood);
         }
-        b('gable', 0, h, 0, w + 1.2, 2.8, d + 1.2, o.roof || pick(rng, ['#f1f5f9', '#3f3f46', '#57534e', '#14532d']), { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, h, 0, w + 1.2, 2.8, d + 1.2, o.roof || pick(rng, ['#f1f5f9', '#3f3f46', '#57534e', '#14532d']));
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.05, 1.2, 2.2, 0.15, '#3f2a1d');
             b('box', -w / 3.2, 1.3, d / 2 + 0.05, 1.3, 1.1, 0.12, '#fcd34d', { mat: 'glass' });
@@ -1518,7 +1553,7 @@ const A = {
         const [w, d] = b.fit(12, 8), h = 2 * WALL_H, wall = o.wall || '#fef3c7';
         const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', doorColor: '#5b3a1e' });
         b = r;
-        b('gable', 0, h, 0, w + 1, 3.4, d + 1, '#7f1d1d', { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, h, 0, w + 1, 3.4, d + 1, '#7f1d1d');
         b('box', 0, 0, d / 2 + 1.4, w + 1, 0.4, 2.8, '#a8a29e');
         b('box', 0, 3.3, d / 2 + 1.4, w + 1.4, 0.2, 3, '#7f1d1d', { rx: -0.1 });
         for (let i = 0; i < 5; i++) b('box', -w / 2 + i * w / 4, 0, d / 2 + 2.7, 0.22, 3.3, 0.22, '#f8f5ee');
@@ -1536,8 +1571,8 @@ const A = {
         const { r, hollow } = body(b, rng, w, d, 2, '#b91c1c', { mat: 'wood', furn: 'barn', bigDoor: 3.4, winP: 0.35, frame: '#f5f5f4', inner: '#a16207', floor: '#a16207', doorColor: '#7f1d1d', partition: false });
         b = r;
         b('box', 0, h, 0, w + 0.4, 0.3, d + 0.4, '#f5f5f4');
-        b('gable', 0, h, 0, w + 1.2, 4.6, d + 1, '#3f3f46', { mat: 'flat', ry: PI / 2 });
-        b('gable', 0, h, d / 2 + 0.15, w + 1.2, 4.6, 0.3, '#b91c1c', { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, h, 0, w + 1.2, 4.6, d + 1, '#3f3f46', { ridge: 'z' });   // (piñón en la fachada del portón)
+        b('gable', 0, h, d / 2 + 0.15, w + 1.2, 4.6, 0.3, '#b91c1c', { mat: 'flat' });
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.05, 5.5, 4.6, 0.2, '#f5f5f4');
             b('box', 0, 0.15, d / 2 + 0.1, 5, 4.3, 0.2, '#7f1d1d');
@@ -1866,7 +1901,7 @@ const A = {
         for (let y = 4; y <= 16; y += 4) b('box', 0, y, 0, 4.5, 0.3, 4.5, '#9a3412', { mat: 'metal' });
         b('cylc', 0, 17, 0, 0.4, 3.4, 3.4, '#3f3f46', { rz: PI / 2 });
         const { r } = body(sub(b, 0, -8, PI / 2), rng, 8, 8, 1, '#a8a29e', { mat: 'stone', furn: 'store', frame: '#7c2d12', winP: 0.5, backDoor: false, partition: false, doorColor: '#7c2d12' });
-        r('gable', 0, WALL_H, 0, 8.6, 1.8, 8.6, '#7c2d12', { mat: 'flat', ry: PI / 2 });
+        gableRoof(r, 0, WALL_H, 0, 8.6, 1.8, 8.6, '#7c2d12');
         return 5;
     },
     shed(b, rng, o = {}) {
@@ -1889,7 +1924,7 @@ const A = {
     sawmill(b, rng) {
         b('box', 0, 0, 0, 22, 0.5, 12, '#7a4b2a');
         for (const x of [-10, -5, 0, 5, 10]) for (const z of [-5.5, 5.5]) b('box', x, 0, z, 0.6, 6, 0.6, '#6b4226');
-        b('gable', 0, 6, 0, 24, 3.4, 14, '#57534e', { mat: 'flat', ry: PI / 2 });
+        gableRoof(b, 0, 6, 0, 24, 3.4, 14, '#57534e');
         b('box', 0, 0.5, 0, 16, 1.0, 1.8, '#3f3f46', { mat: 'metal' });
         b('cylc', 2, 1.6, 0, 3, 0.1, 3, '#cbd5e1', { mat: 'metal', rx: PI / 2 });
         b('cylc', -4, 1.9, 0, 0.8, 7, 0.8, '#8b5a2b', { rz: PI / 2 });
@@ -1918,7 +1953,7 @@ const A = {
     chapel(b, rng) {
         const [w, d] = b.fit(12, 16), h = 2 * WALL_H, th = 3 * WALL_H;
         const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'home', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
-        r('gable', 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { mat: 'flat' });
+        gableRoof(r, 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { ridge: 'z' });
         // Campanario: hueco por dentro el edificio, arranca del tejado (dentro está la puerta)
         if (hollow) r('box', 0, h, d / 2 - CELL / 2, CELL, th - h, CELL, '#57534e');
         else b('box', 0, 0, d / 2 - CELL / 2, CELL, th, CELL, '#57534e');
@@ -1947,7 +1982,7 @@ const A = {
         }
         if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: '#ffffff', skipDoor: true });
         for (const x of [-4.5, -1.5, 1.5, 4.5]) b('cyl', x, 0, D / 2 + 1.6, 0.9, h, 0.9, '#f5f5f4');
-        m('gable', 0, h, D / 2 + 1.6, 11, 2.6, 2.6, wall, { mat: 'flat', ry: PI / 2 });
+        m('gable', 0, h, D / 2 + 1.6, 11, 2.6, 2.6, wall, { mat: 'flat' });   // frontón del pórtico
         b('box', 0, 0, D / 2 + 1.6, 11, 0.5, 3, '#d6d3d1');
         if (!hollow) b('box', 0, 0, D / 2 + 0.05, 2.2, 3.4, 0.15, '#78350f');
         for (const s of [-1, 1]) m('box', s * 6, h, -2, 1.2, 4.6, 1.2, '#a8a29e');
@@ -2059,10 +2094,60 @@ const A = {
         b('cone', 0, 0, 0, 8 + rng() * 3, 4 + rng() * 1.5, 8 + rng() * 3, '#f8fafc', { mat: 'flat' });
         return 5;
     },
+    // ===== Instalación del borde del cráter (Socavón Soterrado) =====
+    // Cafetería pequeña: caja encalada de azotea plana con una franja de neón y aparato de aire
+    craterDiner(b, rng) {
+        const [w, d] = b.fit(8, 8);
+        const { r } = body(b, rng, w, d, 1, '#f5f5f4', { mat: 'stone', furn: 'shop', winP: 0.8, frame: '#d4d4d8', inner: '#fef3c7', floor: '#78716c', doorColor: '#334155', partition: false, backDoor: false });
+        r('box', 0, WALL_H, 0, w + 0.4, 0.45, d + 0.4, '#e7e5e4');
+        for (const sd of [-1, 1]) {
+            r('box', 0, WALL_H + 0.2, sd * (d / 2 + 0.23), w + 0.5, 0.16, 0.06, '#ec4899', { mat: 'lamp', nr: true });
+            r('box', sd * (w / 2 + 0.23), WALL_H + 0.2, 0, 0.06, 0.16, d + 0.5, '#ec4899', { mat: 'lamp', nr: true });
+        }
+        r('box', 1.6, WALL_H + 0.45, -1.2, 1.6, 0.9, 1.2, '#a1a1aa', { mat: 'metal' });
+        return 6;
+    },
+    // Torre de perforación de celosía: cuatro pies, anillos y cruces, plataforma con barandilla
+    // amarilla a media altura y cabina con pluma naranja arriba
+    rigTower(b, rng) {
+        const H = 16, W = 3, c = '#27272a', y = '#facc15', o = '#c2410c', M = { mat: 'metal' }, MN = { mat: 'metal', nr: true };
+        for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', x * W / 2, 0, z * W / 2, 0.3, H, 0.3, c, M);
+        for (let h = 2; h < H; h += 2.5) for (const sd of [-1, 1]) {
+            b('box', 0, h, sd * W / 2, W, 0.16, 0.16, c, MN);
+            b('box', sd * W / 2, h, 0, 0.16, 0.16, W, c, MN);
+            b('box', 0, h + 0.1, sd * W / 2, 0.12, 3.0, 0.12, c, { ...MN, rz: sd * 0.72 });
+        }
+        b('box', 0, 8, 0, W + 2.4, 0.2, W + 2.4, '#3f3f46', M);
+        for (const sd of [-1, 1]) {
+            b('box', 0, 9, sd * (W / 2 + 1.15), W + 2.4, 0.08, 0.08, y, MN);
+            b('box', sd * (W / 2 + 1.15), 9, 0, 0.08, 0.08, W + 2.4, y, MN);
+            for (const t of [-1, 1]) b('box', t * (W / 2 + 1.15), 8.2, sd * (W / 2 + 1.15), 0.08, 0.85, 0.08, y, MN);
+        }
+        b('box', 0, H, 0, W + 0.6, 2.2, W + 0.6, o, M);
+        b('box', 0, H + 2.6, -3.2, 0.9, 0.7, 8.5, o, { ...M, rx: -0.4 });
+        b('box', 0, H + 0.4, 2.8, 1.4, 1.4, 1.8, '#52525b', M);
+        return 3;
+    },
+    // Letrero redondo de carretera sobre un poste, con una taza
+    roadSign(b, rng) {
+        b('cyl', 0, 0, 0, 0.35, 5, 0.35, '#3f3f46', { mat: 'metal' });
+        b('cylc', 0, 6.4, 0, 4, 0.3, 4, '#f9a8d4', { rx: PI / 2 });
+        b('cylc', 0, 6.4, 0.17, 3.3, 0.05, 3.3, '#7c3aed', { rx: PI / 2, mat: 'lamp', nr: true });
+        b('box', 0, 5.7, 0.25, 1.4, 1.5, 0.12, '#f8fafc', { nr: true });
+        b('box', 0.95, 6.0, 0.25, 0.4, 0.7, 0.1, '#f8fafc', { nr: true });
+        b('box', 0, 7.0, 0.27, 1.2, 0.2, 0.08, '#7c2d12', { nr: true });
+        return 2;
+    },
+    // Depósito de gas sobre patas
+    gasTank(b, rng) {
+        for (const x of [-1, 1]) b('box', x, 0, 0, 0.3, 0.8, 1.2, '#71717a', { mat: 'metal' });
+        b('cylc', 0, 1.6, 0, 1.6, 3.6, 1.6, '#f5f5f4', { mat: 'metal', rz: PI / 2 });
+        return 2.2;
+    },
     longhouse(b, rng) {
         b.fit(8, 12);
         const { r, hollow } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
-        r('gable', 0, WALL_H, 0, 9.6, 5.5, 13, '#a16207', { mat: 'flat' });
+        gableRoof(r, 0, WALL_H, 0, 9.6, 5.5, 13, '#a16207', { ridge: 'z' });
         for (const z of [-6.6, 6.6]) { r('box', -1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: 0.5 }); r('box', 1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: -0.5 }); }
         if (!hollow) b('box', 0, 0, 6.05, 2, 2.6, 0.15, '#27180e');
         for (const z of [-4, 0, 4]) r('cyl', 4.1, 1.6, z, 1.4, 0.15, 1.4, pick(rng, ['#dc2626', '#facc15', '#2563eb']), { rz: PI / 2 });
@@ -2136,7 +2221,7 @@ const A = {
     workshop(b, rng) {
         b.fit(12, 8);
         const { r, hollow } = body(b, rng, 12, 8, 1, '#8b5a2b', { mat: 'wood', furn: 'store', bigDoor: 3.4, frame: '#3f2a1d', inner: '#c8a27a', floor: '#7a4b2a', winP: 0.4, glass: '#fde68a', doorColor: '#3f2a1d', partition: false });
-        r('gable', 0, 4, 0, 13, 2.6, 9, '#57534e', { mat: 'flat', ry: PI / 2 });
+        gableRoof(r, 0, 4, 0, 13, 2.6, 9, '#57534e');
         if (!hollow) {
             b('box', 0, 0, 4.05, 5, 3.4, 0.12, '#3f2a1d');
             b('box', -4, 1.6, 4.05, 1.6, 1.1, 0.1, '#fde68a', { mat: 'glass' });
@@ -2481,7 +2566,7 @@ const A = {
     boathouse(b, rng) {
         b.fit(8, 12);
         b('box', 0, 0, 0, 8, WALL_H, 12, pick(rng, ['#1e3a8a', '#7f1d1d', '#14532d', '#f8fafc']));
-        b('gable', 0, WALL_H, 0, 9, 2.4, 13, '#f8fafc', { mat: 'flat' });
+        gableRoof(b, 0, WALL_H, 0, 9, 2.4, 13, '#f8fafc', { ridge: 'z' });
         b('box', 0, 0, 6.05, 5, 3.4, 0.12, '#e5e7eb');
         return 6;
     },
@@ -2566,19 +2651,42 @@ const RECIPES = {
     },
     // Salinas junto a una casa señorial: balsas de sal, montañas blancas, almacenes y casas de los salineros
     'Señorío de la Sal': (T) => {
-        // Calle mayor norte-sur: al oeste las balsas de sal, al este la casa señorial y las casas encaladas
-        const rx = 6;
-        T.base(GC.gravel);
-        T.streets({ xs: [rx], zs: [], width: 7 });
-        T.put(-T.hx / 2 + rx / 2 - 1, -3, A.saltworks, { w: T.hx + rx - 12, d: T.hz * 2 - 12 }, 0, true);
-        for (const [x, z] of [[-T.hx + 8, T.hz - 5], [-T.hx * 0.45, T.hz - 4], [-6, T.hz - 5]]) T.put(x, z, A.saltPile, {}, 0, true);
-        T.put(-T.hx + 12, -T.hz + 3, A.warehouse, { w: 18, d: 9, wall: '#e2e8f0', sign: '#0369a1' }, PI, true);
-        T.put(rx + 15, -T.hz - 1, A.farmhouse, { wall: '#f8fafc' }, -PI / 2, true);
-        for (let k = 0; k < 3; k++) T.put(rx + 13, -3 + k * 12, A.house, { w: 13, d: 12, lw: 16, ld: 11, wall: pick(T.rng, ['#f8fafc', '#e0f2fe', '#f1f5f9']), roof: pick(T.rng, ['#1e3a8a', '#0369a1', '#475569']), lawnColor: '#9fbf6a' }, -PI / 2, true);
-        T.put(rx - 4.5, -T.hz + 4, A.truck, { cab: '#0369a1', box: '#f8fafc' }, 0, true);
-        T.furnish({ lampStep: 14, trees: false, cars: 0.25, extras: 0.4, oldLamps: true });
-        T.powerLine([[rx + 6.5, -T.hz - 30], [rx + 6.5, T.hz + 30]]);
-        for (let k = 0; k < 4; k++) T.scatter(1, k % 2 ? A.pallets : A.crates);
+        // Barrio residencial tranquilo: carretera al norte, una calle que baja hasta una rotonda sin
+        // salida, casas de una y dos plantas con jardín, garaje y entrada, árboles (algunos ya
+        // otoñales), tienda de la esquina y parada de autobús
+        const AUTUMN = ['#e0892b', '#d9a521', '#c2571a', '#5cae45', '#4f9e3a'];
+        const ROAD = -21, SW = 1.6;
+        T.base(GC.lawn);
+        // Carretera (de lado a lado, sigue fuera del barrio) con aceras
+        T.paintLocal(0, ROAD, 130, 8, GC.asphalt);
+        for (const sd of [-1, 1]) T.paintLocal(0, ROAD + sd * (4 + SW / 2), 130, SW, GC.sidewalk);
+        // Calle del barrio y rotonda sin salida
+        T.paintLocal(0, -5, 7, 26, GC.asphalt);
+        for (const sd of [-1, 1]) T.paintLocal(sd * (3.5 + SW / 2), -6, SW, 22, GC.sidewalk);
+        T.disc(0, 10, 19, 19, GC.sidewalk);
+        T.disc(0, 10, 16, 16, GC.asphalt);
+        T.disc(0, 10, 5, 5, GC.lawnDark);
+        T.put(0, 10, A.tree, { color: '#c2571a', size: 1.1 }, 0, true);
+        // Casas: dos a cada lado de la calle, dos mirando a la rotonda y una al fondo
+        const ROOFS = ['#7c4a32', '#6b6f76', '#8b5a3c', '#4b5563', '#9a3412', '#5b4636'];
+        const WALLS = ['#f5f1e8', '#e9e4d8', '#c9d3dc', '#8aa0b8', '#a0522d', '#e7d9bf', '#f8fafc'];
+        const HOUSE = () => ({ w: 13, d: 14, lw: 15, ld: 16, floors: T.rng() < 0.7 ? 2 : 1, wall: pick(T.rng, WALLS), roof: pick(T.rng, ROOFS), treeColor: pick(T.rng, AUTUMN), fence: T.rng() < 0.6 });
+        const lots = [[-13, -8, PI / 2], [13, -8, -PI / 2], [-16, 9, PI / 2 - 0.35], [16, 9, -PI / 2 + 0.35], [-9, 25, PI - 0.5], [10, 25, PI + 0.5]];
+        for (const [x, z, r] of lots) {
+            if (T.reliefL(x, z, 7) > 4) continue;
+            T.put(x, z, A.house, HOUSE(), Math.round(r / (PI / 2)) * PI / 2, true);
+        }
+        T.put(6, ROAD - 5.6, A.busStop, {}, 0, true);
+        // Farolas y árboles a lo largo de la calle
+        for (const z of [-14, -2]) for (const sd of [-1, 1]) T.put(sd * 5, z, A.lamp, {}, 0, true);
+        for (const x of [-30, -12, 12, 30]) T.put(x, ROAD + 5.4, A.lamp, {}, 0, true);
+        for (const [x, z] of [[-5.6, -10], [5.6, -6], [-24, 0], [24, -1], [-28, 16], [27, 18], [-3, 30], [30, -12], [-31, -12]]) {
+            T.put(x, z, A.tree, { color: pick(T.rng, AUTUMN) }, 0, true);
+        }
+        T.put(-2, -16, A.car, {}, 0.05, true);
+        T.put(4.5, 13, A.car, {}, 1.2, true);
+        T.put(-12, ROAD + 1.8, A.car, {}, PI / 2, true);
+        T.put(-6, 5.5, A.newsBox, {}, PI / 2, true);
     },
     // Aldea alpina: plaza con árbol de fiesta y puestos, chalets en corro mirando a la plaza
     'Aldehuela Alegre': (T) => {
@@ -2667,8 +2775,8 @@ const RECIPES = {
         T.powerLine([[6, -T.hz - 24], [6, T.hz + 24]], { step: 26 });
         T.put(-12, -T.hz + 12, A.farmhouse, {}, 0, true);
         T.put(14, -T.hz + 16, A.barn, {}, -PI / 2, true);
-        T.put(24, -T.hz + 6, A.silo, {}, 0, true);
-        T.put(24, -T.hz + 13, A.silo, { r: 4.5, h: 11 }, 0, true);
+        T.put(29, -T.hz + 6, A.silo, {}, 0, true);   // (no pegados al granero)
+        T.put(29, -T.hz + 15, A.silo, { r: 4.5, h: 11 }, 0, true);
         T.put(-20, -T.hz * 0.35, A.waterTower, {}, 0, true);
         T.put(-8, -T.hz * 0.3, A.greenhouse, { w: 8, d: 16 }, PI / 2, true);
         T.put(-8, -T.hz * 0.12, A.greenhouse, { w: 8, d: 16 }, PI / 2, true);
@@ -2780,16 +2888,42 @@ const RECIPES = {
     },
     // Estación de investigación en el cráter: cúpula, laboratorios, parabólica, antena y focos
     'Socavón Soterrado': (T) => {
-        T.dryCrater = true; // el cráter queda por debajo del nivel del agua pero es suelo seco
-        T.disc(0, 0, T.hx * 2, T.hz * 2, '#6b6a5c');
-        T.ring(0, 0, T.hx * 1.85, T.hz * 1.85, '#f59e0b', 0.6);
-        T.put(0, -2, A.bunker, {}, 0, true);
-        T.put(-T.hx * 0.6, T.hz * 0.45, A.dish, {}, 0.6, true);
-        T.put(T.hx * 0.6, T.hz * 0.4, A.labModule, {}, PI / 2, true);
-        T.put(T.hx * 0.62, -T.hz * 0.45, A.labModule, {}, PI / 2, true);
-        T.put(-T.hx * 0.65, -T.hz * 0.5, A.antennaMast, {}, 0, true);
-        for (const a of [0.7, 2.4, 3.9, 5.5]) T.put(Math.sin(a) * T.hx * 0.85, Math.cos(a) * T.hz * 0.85, A.floodlight, {}, a + PI, true);
-        T.scatter(3, A.crates);
+        // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
+        // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
+        // borde y pista de tierra para bajar; en el borde este, una pequeña instalación con nave,
+        // torre de perforación, cafetería y letrero
+        const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
+        T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
+        T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
+        T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
+        // Pista de tierra que baja desde el borde oeste
+        T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
+        // Campamento vallado en el fondo, con la puerta mirando a la pista
+        T.paintLocal(0, 0, 20, 14, '#78716c');
+        T.put(0, 0, (b) => { fenceRect(b, 20, 14, '#a1a1aa', { h: 2.2, step: 2.5, post: 0.12, mat: 'metal', gapW: 5 }); return 0; }, {}, -PI / 2, true);
+        T.put(-1, -3.5, A.labModule, {}, PI, true);
+        T.put(-1, 3.5, A.officeTrailer, {}, 0, true);
+        T.put(6, 0, A.crates, {}, 0, true);
+        T.put(-7, 5.2, A.pallets, {}, 0.3, true);
+        // Cajas sueltas por el fondo y la pared
+        for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
+        // Focos y torre de vigía en el borde, mirando hacia dentro
+        for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
+        T.put(0, -(R + 3), A.watchtower, {}, 0, true);
+        // Instalación del borde este (mirando al cráter): nave, cafetería, torre y su explanada
+        const E = R + 13;
+        T.paintLocal(E + 3, 0, 22, 32, '#5d6168');
+        T.paintLocal(E - 7.5, 9, 3, 6, GC.sidewalk);
+        T.put(E + 4, -7, A.warehouse, { w: 12, d: 8, wall: '#9a4f3f', sign: '#f59e0b' }, -PI / 2, true);
+        T.put(E, 7, A.craterDiner, {}, -PI / 2, true);
+        T.put(E + 9, 6, A.rigTower, {}, 0, true);
+        T.put(E - 7, 14, A.roadSign, {}, -PI / 2, true);
+        T.put(E + 7, 13.5, A.gasTank, {}, 0, true);
+        T.put(E + 11, -6, A.crates, {}, 0.2, true);
+        T.put(E + 11, -13, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
+        T.put(E - 6, -13, A.car, { color: '#7dd3fc' }, 1.3, true);
+        T.put(E - 4, 1, A.forklift, {}, 0.8, true);
+        for (const z of [-15, 15]) T.put(E - 8, z, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {
@@ -2936,6 +3070,7 @@ function asProp(name, fn) {
 }
 for (const n of BREAKABLE) if (A[n]) A[n] = asProp(n, A[n]);
 fence = asProp('fence', fence);
+gableRoof = asProp('roof', gableRoof);   // (los tejados se rompen enteros)
 
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
@@ -2990,7 +3125,10 @@ export function layoutTowns(env) {
         const c = SPOT_COORDS[name];
         const recipe = RECIPES[name];
         if (!c || !recipe) continue;
-        const T = makeTown({ kit, rng, S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
+        // Cada pueblo con su propio azar (sembrado con su nombre): cambiar uno no descoloca los demás
+        let seed = 2024;
+        for (const ch of name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
+        const T = makeTown({ kit, rng: mulberry32(seed), S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
         const n0 = kit.count();
         recipe(T);
         townStats[name] = kit.count() - n0;
@@ -3025,6 +3163,7 @@ export function layoutTowns(env) {
     };
     const drop = new Set();
     for (const g of PROPS) {
+        if (g.name === 'roof') continue;   // (está en lo alto, no estorba)
         const hit = g.items.some(it => {
             const mx = (it[0] - X0) / S, my = (it[2] - Z0) / S, rad = Math.max(it[3], it[5]) / 2 / S;
             return doorSegs.some(dd => segD(mx, my, dd.in, dd.out) < 0.2 + rad);
@@ -3053,7 +3192,7 @@ function makeTown(ctx) {
     let net = null; // calles: { xs, zs, W, SW }
 
     const T = {
-        rng, hx, hz, R, R0: R || Math.min(hx, hz),
+        rng, S, hx, hz, R, R0: R || Math.min(hx, hz),
         inside,
         isWaterL: (lx, lz, rad = 0) => {
             for (const [dx, dz] of [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]]) { const [mx, my] = toMap(lx + dx, lz + dz); if (isWaterAt(mx, my)) return true; }
