@@ -2584,9 +2584,6 @@ const RECIPES = {
             if (T.reliefL(x, z, 7) > 4) continue;
             T.put(x, z, A.house, HOUSE(), Math.round(r / (PI / 2)) * PI / 2, true);
         }
-        // Al otro lado de la carretera: tienda de la esquina y una casa más
-        if (T.reliefL(20, -33, 7) <= 4) T.put(20, -33, A.shop, { w: 12, d: 10 }, 0, true);
-        if (T.reliefL(-18, -34, 7) <= 4) T.put(-18, -34, A.house, HOUSE(), 0, true);
         T.put(6, ROAD - 5.6, A.busStop, {}, 0, true);
         // Farolas y árboles a lo largo de la calle
         for (const z of [-14, -2]) for (const sd of [-1, 1]) T.put(sd * 5, z, A.lamp, {}, 0, true);
@@ -2799,16 +2796,32 @@ const RECIPES = {
     },
     // Estación de investigación en el cráter: cúpula, laboratorios, parabólica, antena y focos
     'Socavón Soterrado': (T) => {
-        T.dryCrater = true; // el cráter queda por debajo del nivel del agua pero es suelo seco
-        T.disc(0, 0, T.hx * 2, T.hz * 2, '#6b6a5c');
-        T.ring(0, 0, T.hx * 1.85, T.hz * 1.85, '#f59e0b', 0.6);
-        T.put(0, -2, A.bunker, {}, 0, true);
-        T.put(-T.hx * 0.6, T.hz * 0.45, A.dish, {}, 0.6, true);
-        T.put(T.hx * 0.6, T.hz * 0.4, A.labModule, {}, PI / 2, true);
-        T.put(T.hx * 0.62, -T.hz * 0.45, A.labModule, {}, PI / 2, true);
-        T.put(-T.hx * 0.65, -T.hz * 0.5, A.antennaMast, {}, 0, true);
-        for (const a of [0.7, 2.4, 3.9, 5.5]) T.put(Math.sin(a) * T.hx * 0.85, Math.cos(a) * T.hz * 0.85, A.floodlight, {}, a + PI, true);
-        T.scatter(3, A.crates);
+        // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
+        // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
+        // borde, pista de tierra para bajar y una ladera que ha vuelto a ponerse verde
+        const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
+        T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
+        T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
+        T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
+        // Ladera verde con árboles (al sureste)
+        T.disc(R * 0.5, R * 0.5, 22, 16, GC.lawnDark);
+        T.disc(R * 0.55, R * 0.45, 14, 10, GC.lawn);
+        for (const [x, z, sz] of [[0.42, 0.62, 1.1], [0.62, 0.38, 0.9], [0.7, 0.62, 1.0], [0.3, 0.75, 0.8]]) T.put(R * x, R * z, A.tree, { size: sz }, 0, true);
+        // Pista de tierra que baja desde el borde oeste
+        T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
+        // Campamento vallado en el fondo, con la puerta mirando a la pista
+        T.paintLocal(0, 0, 20, 14, '#78716c');
+        T.put(0, 0, (b) => { fenceRect(b, 20, 14, '#a1a1aa', { h: 2.2, step: 2.5, post: 0.12, mat: 'metal', gapW: 5 }); return 0; }, {}, -PI / 2, true);
+        T.put(-1, -3.5, A.labModule, {}, PI, true);
+        T.put(-1, 3.5, A.officeTrailer, {}, 0, true);
+        T.put(6, 0, A.crates, {}, 0, true);
+        T.put(-7, 5.2, A.pallets, {}, 0.3, true);
+        // Cajas sueltas por el fondo y la pared
+        for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
+        // Focos y torre de vigía en el borde, mirando hacia dentro
+        for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
+        T.put(0, -(R + 3), A.watchtower, {}, 0, true);
+        T.put(R * 0.85 + 4, -R * 0.35, A.antennaMast, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {
@@ -3075,7 +3088,7 @@ function makeTown(ctx) {
     let net = null; // calles: { xs, zs, W, SW }
 
     const T = {
-        rng, hx, hz, R, R0: R || Math.min(hx, hz),
+        rng, S, hx, hz, R, R0: R || Math.min(hx, hz),
         inside,
         isWaterL: (lx, lz, rad = 0) => {
             for (const [dx, dz] of [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]]) { const [mx, my] = toMap(lx + dx, lz + dz); if (isWaterAt(mx, my)) return true; }
