@@ -292,6 +292,9 @@ export function tick(match, p, now) {
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
             // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
             if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 40 + (1 - s) * 260;
+            // Edita, dispara la escopeta y resetea (los buenos no dejan la ventana abierta tras el tiro)
+            if (e.shotSeen === undefined) e.shotSeen = p.lastShotTime || 0;
+            else if (!e.closeAt && s > 0.6 && p.lastWeaponUsed === 'SHOTGUN' && (p.lastShotTime || 0) > e.shotSeen) e.closeAt = now + 50 + (1 - s) * 240;
         } else if (e.mode === 'door') {
             const c = Builds.pieceCenter(q);
             if (Math.hypot(c.x - p.x, c.y - p.y) < 0.5) e.lastUse = now;

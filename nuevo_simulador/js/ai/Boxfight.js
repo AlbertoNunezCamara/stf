@@ -27,11 +27,14 @@ export function tick(match, p, b, now) {
     const g = b.goal;
     const e = g && IN_FIGHT[g.type] ? g.target : null;
     const bf = p._bf;
-    const stop = (why) => { if (p._bf) { p._bf = null; if (why) p.lastAction = why; } return null; };
+    const label = (t) => { p.buildAction = t; p.buildActionAt = now; };
+    const stop = () => { p._bf = null; return null; };
     if (!e || !e.alive || e.isKnocked || e.pendingDeath || p.isKnocked || p.isShockwaving || p._mantle) return stop();
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     const pz = zOf(p), ez = zOf(e);
     if (d > 2.6 || Math.abs(pz - ez) > 2.5 || p.inStorm) return stop();
+    // Dentro de un edificio o en el agua no hay boxfight que valga (la IA no entra / no construye ahí)
+    if (World.isIndoor(e.x, e.y) || World.isIndoor(p.x, p.y) || World.isWater(e.x, e.y) || World.isWater(p.x, p.y)) return stop();
     if ((p.totalMaterials || 0) < 30) return stop();
     const L = level(p);
     if (!bf || bf.target !== e || now > bf.until) {
@@ -40,9 +43,9 @@ export function tick(match, p, b, now) {
         p._bfCheck = now + 450;
         const agr = Builds.stat(p, 'aggression');
         if (L <= 0 || rnd() > L * 0.85 + agr * 0.1) return null;
-        p._bf = { target: e, until: now + 7000, at: 0 };
+        p._bf = { target: e, until: now + 7000, at: 0, t0: now };
         if (p.brain) p.brain.lastBf = now;
-        p.lastAction = 'Boxfight';
+        label('Boxfight');
     }
     const B = p._bf;
     const B0 = Builds.gridBase(match, p.x, p.y, pz);
@@ -53,10 +56,21 @@ export function tick(match, p, b, now) {
     // 1) Colocarse en la casilla pegada a la suya (no en diagonal, ni en la misma)
     const adj = Math.abs(tdx) + Math.abs(tdy) === 1;
     if (!adj) {
+        // No llega a ponerse al lado en un rato (algo en medio, el rival se mueve mucho): lo deja
+        if (now - B.t0 > 2500 && !B.placed) { p._bfCheck = now + 4000; return stop(); }
+        // Ya tenía su caja y el rival se ha movido: no se queda empujando sus paredes; lo deja
+        // (sigue la pelea normal: editará una puerta si tiene que salir)
+        if (B.placed) {
+            if (!B.lostAt) B.lostAt = now;
+            if (now - B.lostAt > 900) { p._bfCheck = now + 2500; return stop(); }
+        }
         const side = dirOf(p.x - e.x, p.y - e.y);
         const [sx, sy] = Builds.DIRS[side];
-        return centre(egx + sx, egy + sy);
+        const c = centre(egx + sx, egy + sy);
+        if (!World.isWalkable(c.x, c.y) || World.isWater(c.x, c.y)) { p._bfCheck = now + 3000; return stop(); }
+        return c;
     }
+    B.lostAt = 0;
     // 2) Piezas, una cada poco (los pros casi sin pausa)
     if (now < B.at) return centre(pgx, pgy);
     const toE = dirOf(-tdx, -tdy);          // lado de mi casilla que da a la suya
@@ -64,10 +78,10 @@ export function tick(match, p, b, now) {
     const mat = Builds.pickMat(p, 'fight', match.phaseIndex);
     if (!mat) return stop();
     const gap = () => { B.at = now + 90 + (1 - L) * 260 + rnd() * 60; };
-    const put = (kind, gx, gy, l, dir, label) => {
+    const put = (kind, gx, gy, l, dir, text) => {
         if (Builds.has(match, kind, gx, gy, l, dir, B0)) return false;
         if (!Builds.place(match, p, kind, gx, gy, l, dir, mat, B0, now)) return false;
-        p.lastAction = label; gap(); return true;
+        label(text); B.placed = true; gap(); return true;
     };
     // Pared compartida primero (es la que edita para asomarse), luego su caja y luego encerrarle
     if (put('wall', pgx, pgy, lvl, toE, 'Boxfight: pared delante')) return centre(pgx, pgy);
