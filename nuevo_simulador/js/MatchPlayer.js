@@ -1275,7 +1275,7 @@ export class MatchPlayer {
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
                 // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
-                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 0.6, stone: 0.4, metal: 0.3 }[mat]);
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.2, stone: 0.8, metal: 0.6 }[mat]);   // (el doble que antes)
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             } else {
                 this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);

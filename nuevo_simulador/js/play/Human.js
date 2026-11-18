@@ -724,7 +724,7 @@ function swing(match, p, ray, now) {
     if (ob) World.damageObject(ob, 50);
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
-    const gain = { wood: 7, stone: 5, metal: 4 }[mat];
+    const gain = { wood: 14, stone: 10, metal: 8 }[mat];   // (el doble que antes)
     p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
     p._lastFarm = { at: now, mat, gain };
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
