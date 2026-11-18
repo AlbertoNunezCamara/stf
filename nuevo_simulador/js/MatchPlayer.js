@@ -754,6 +754,7 @@ export class MatchPlayer {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
             // Si la puerta no le sale (lleva un rato), la quita del todo: editada entera
             if (blocked > 1500 && !wall.static) {
+                this._exitWall = { ax: wall.ax, ex: wall.ex, ey: wall.ey, until: nowMs + 4000 };   // (que no la reponga al momento: Builds.place)
                 Builds.damage(match, wall, (wall.hp || 0) + 1);
                 this.buildAction = 'Quita su pared (no le salía la puerta)'; this.buildActionAt = nowMs;
                 this._blockWall = null; this._blockSince = nowMs;
