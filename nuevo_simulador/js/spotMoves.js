@@ -22,6 +22,10 @@
 //  · Prestigio: los eventos jugados en un spot (y más si salen bien) lo "consagran"; sueltan el spot a
 //    regañadientes y los demás dudan en disputárselo si el dueño es de su nivel o mejor.
 // La distancia al spot actual no cuenta (se lanzan desde el bus). El humano nunca se mueve solo.
+//
+// Mínimo de cofres según el OVR (MIN_CHESTS_BY_OVR): un pro no se conforma con un spot pobre. Los spots
+// por debajo de su mínimo no los elige nunca, y si su spot se le queda corto (porque ha subido de nivel o
+// venía así de inicio) busca otro en los días siguientes.
 
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 
@@ -52,6 +56,20 @@ const ovrOfPlayer = (p) => p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGa
 const isHumanPlayer = (p) => p.id === HUMAN_ID || p.isHuman;
 export const aggressionOf = (p) => (p.stats && typeof p.stats.aggression === 'number') ? p.stats.aggression : 50;
 const validSpot = (s) => !!(s && CITY_AREAS[s]);
+
+// Mínimo de cofres del spot según el OVR del jugador ([OVR desde, cofres mínimos], de mayor a menor).
+// Por debajo del último tramo no hay mínimo. Cofres de los spots: de 4 a 44 (la mayoría entre 8 y 16).
+const MIN_CHESTS_BY_OVR = [[85, 12], [75, 10], [65, 8], [55, 6]];
+const chestsOf = (s) => (CITY_AREAS[s] && CITY_AREAS[s].chests) || 5;
+export function minChestsFor(p) {
+    const o = ovrOfPlayer(p);
+    for (const [from, chests] of MIN_CHESTS_BY_OVR) if (o >= from) return chests;
+    return 0;
+}
+// ¿Le vale este spot por loot a este jugador?
+export const spotAllowedFor = (p, s) => validSpot(s) && chestsOf(s) >= minChestsFor(p);
+const andAllowed = (p, filter) => (s) => spotAllowedFor(p, s) && (!filter || filter(s));
+const FORCE_REVIEW_CHANCE = 0.3; // probabilidad diaria de buscar spot si el suyo está por debajo de su mínimo
 
 const PRESSURE_WEIGHT = 60;  // peso de la presión en la puntuación de un spot
 const QUALITY_WEIGHT = 50;   // peso del valor (loot + centralidad)
@@ -189,15 +207,15 @@ export function maybeMoveSpotAfterMatch(sim, player) {
     if (player._spotStrikes >= FLEE_STRIKES && Math.random() < FLEE_CHANCE) {
         // (a) Huir: a un spot menos disputado (en closed, mejor uno libre)
         const here = pressure.p[player.spot] || 0;
-        const ranked = rankedAlternatives(player.spot, score, s => (pressure.p[s] || 0) < here * 0.8 + 0.001);
+        const ranked = rankedAlternatives(player.spot, score, andAllowed(player, s => (pressure.p[s] || 0) < here * 0.8 + 0.001));
         target = pickAmongTop(ranked)?.s || null;
         player._spotStrikes = 0;
     } else if (player._homeSpot && player.spot !== player._homeSpot && Math.random() < RETURN_CHANCE) {
         // (b) Volver a su spot de siempre si ahora está mejor que el actual
-        if (score(player._homeSpot) - HOME_BONUS < score(player.spot)) target = player._homeSpot;
+        if (spotAllowedFor(player, player._homeSpot) && score(player._homeSpot) - HOME_BONUS < score(player.spot)) target = player._homeSpot;
     } else if (Math.random() < OPPORTUNIST_CHANCE) {
         // (c) Oportunista: hay un spot claramente mejor (p. ej. uno libre con buen loot)
-        const best = pickAmongTop(rankedAlternatives(player.spot, score), 2);
+        const best = pickAmongTop(rankedAlternatives(player.spot, score, andAllowed(player)), 2);
         if (best && best.score < score(player.spot) - OPPORTUNIST_MARGIN) target = best.s;
     }
     if (!target) return;
@@ -286,6 +304,8 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
         if (isHumanPlayer(p) || !validSpot(p.spot)) continue;
         let chance = DAILY_CHANCE * timeBoost * (1 + p._restless);
         if (closedSet && closedSet.has(p)) chance *= 2;
+        const tooPoor = !spotAllowedFor(p, p.spot); // su spot tiene menos cofres que su mínimo
+        if (tooPoor) chance = Math.max(chance, FORCE_REVIEW_CHANCE);
         if (Math.random() > chance) continue;
 
         const inClosed = !!(closedSet && closedSet.has(p));
@@ -309,13 +329,14 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
         const pressure = pressureFor(p, players, meet, mult);
         const score = makeScorer(p, pressure, quality, career.spotMeta);
         const cur = score(p.spot);
-        const best = pickAmongTop(rankedAlternatives(p.spot, score));
+        const best = pickAmongTop(rankedAlternatives(p.spot, score, andAllowed(p)));
         const margin = DAILY_MARGIN - Math.min(4, p._restless * 3); // el descontento rebaja el listón
-        if (!best || best.score > cur - margin) continue;
+        // Con un spot por debajo de su mínimo se va al mejor que le valga, aunque no gane puntuación
+        if (!best || (!tooPoor && best.score > cur - margin)) continue;
 
         const from = p.spot;
         // Rivalidad: si se va por culpa de un rival claramente mejor que ocupa el spot, lo recuerda
-        if (isTop || ovrOfPlayer(p) >= 50) {
+        if (!tooPoor && (isTop || ovrOfPlayer(p) >= 50)) {
             let culprit = null, cw = 0;
             for (const o of players) {
                 if (o === p || o.spot !== from || ovrOfPlayer(o) < ovrOfPlayer(p) + 3) continue;
@@ -330,7 +351,7 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
         }
         p.spot = best.s;
         p._restless = 0;
-        moves.push({ player: p, from, to: best.s });
+        moves.push({ player: p, from, to: best.s, reason: tooPoor ? 'loot' : null });
     }
     return moves;
 }
@@ -387,5 +408,5 @@ export function explainSpotScores(career, p, closedIds = null) {
     const meet = (o) => { const q = (inClosed && set.has(o)) ? 1 : closedShare(p) * closedShare(o); return q + (1 - q) * openFrac; };
     const pr = pressureFor(p, players, meet, null);
     const score = makeScorer(p, pr, spotQuality(), career.spotMeta);
-    return spotList().map(s => ({ s, score: Math.round(score(s) * 10) / 10, press: Math.round((pr.p[s] || 0) * 100) / 100, crowd: Math.round((pr.c[s] || 0) * 100) / 100, q: Math.round(spotQuality()[s] * 100) / 100, here: (players.filter(o => o.spot === s && o !== p)).map(o => o.nombre + ' ' + o.ovr).slice(0, 4) })).sort((a, b) => a.score - b.score);
+    return spotList().map(s => ({ s, score: Math.round(score(s) * 10) / 10, press: Math.round((pr.p[s] || 0) * 100) / 100, crowd: Math.round((pr.c[s] || 0) * 100) / 100, q: Math.round(spotQuality()[s] * 100) / 100, chests: chestsOf(s), allowed: spotAllowedFor(p, s), here: (players.filter(o => o.spot === s && o !== p)).map(o => o.nombre + ' ' + o.ovr).slice(0, 4) })).sort((a, b) => a.score - b.score);
 }
