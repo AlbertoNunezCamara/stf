@@ -28,33 +28,35 @@ export const bottomOf = (q) => q.base + q.lvl * LEVEL_H;
 // vecinas siguen quedando a la misma altura.
 // bodyLvl: el piso que cubre su cuerpo (paredes, cajas); feetLvl: el piso donde apoya (rampas).
 export const HALF_H = LEVEL_H / 2;
-export const bodyLvl = (z, base = 0) => Math.floor((z - base + 1) / LEVEL_H);
+export const bodyLvl = (z, base = 0) => Math.floor((z - base + 1.5) / LEVEL_H);
 export const feetLvl = (z, base = 0) => Math.floor((z - base + 0.5) / LEVEL_H);
 const halfOf = (q) => Math.round(bottomOf(q) / HALF_H);   // altura de la base en medias paredes
 const parity = (b) => ((Math.round(b / HALF_H) % 2) + 2) % 2 ? HALF_H : 0;
 
-// Base (0 o 2 m) para construir junto a (x, y) con los pies a z: la de una pieza vecina a esa
-// altura si la hay (para seguir la misma estructura); si no, la media pared más cercana al suelo.
-// Manda lo construido en la partida: solo si no hay nada cerca se mira la de los edificios del
-// mapa (antes contaban igual y la pieza de una casa en tu casilla ganaba a tu estructura de la
-// casilla de al lado: en las ciudades la rejilla subía o bajaba media pared de golpe).
+// Base (0 o 2 m) para construir junto a (x, y) con los pies a z. La rejilla de altura la marca
+// lo que ya hay cerca (hasta 4 casillas, a cualquier altura razonable): primero lo construido en
+// la partida y, si no hay nada, los edificios del mapa (que están en la misma rejilla). Solo
+// lejos de todo se toma del terreno (la media pared más cercana a los pies). Antes se miraba solo
+// lo que había pegado y casi a la altura de los pies: al alejarse un poco de la estructura o en
+// cuesta, la rejilla se iba al terreno y la pieza nueva quedaba media pared desfasada.
+const GRID_R = 4;
 export function gridBase(match, x, y, z) {
     const gx = tileOf(x), gy = tileOf(y);
-    for (const m of [match, World.mapMatch]) {
+    let best = null, bd = Infinity;
+    for (const [m, pen] of [[match, 0], [World.mapMatch, 1.5]]) {
         if (!m || !m.builds || !m.builds.length) continue;
         const I = ix(m);
-        let best = null, bd = Infinity;
-        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -GRID_R; dx <= GRID_R; dx++) for (let dy = -GRID_R; dy <= GRID_R; dy++) {
             for (const q of piecesIn(I, gx + dx, gy + dy)) {
                 const b = bottomOf(q);
-                if (b > z + 1.2 || b < z - LEVEL_H - 0.6) continue;
-                const d = Math.abs(dx) + Math.abs(dy) + Math.abs(b - z) * 0.1;
+                if (b > z + 2 * LEVEL_H || b < z - 3 * LEVEL_H) continue;
+                // Una casa en tu casilla no le gana a tu estructura de al lado (pen)
+                const d = Math.max(Math.abs(dx), Math.abs(dy)) + Math.abs(b - z) * 0.1 + pen;
                 if (d < bd) { bd = d; best = q; }
             }
         }
-        // De los edificios, solo los que están pegados (la casilla o la de al lado)
-        if (best && (m === match || bd < 2)) return parity(bottomOf(best));
     }
+    if (best) return parity(bottomOf(best));
     return parity(Math.floor((z + 0.5) / HALF_H) * HALF_H);
 }
 
@@ -315,6 +317,7 @@ export function damage(match, q, amount) {
     if (i >= 0) match.builds.splice(i, 1);
     unregister(I, q);
     const gone = [q, ...settle(match)];
+    if (q.static && lastMatch && lastMatch !== match) settle(lastMatch);
     if (q.static) for (const g of gone) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);
@@ -343,7 +346,18 @@ function settle(match) {
     const list = match.builds;
     // Apoyadas en el terreno: su base está a ras de suelo (o por debajo); las de los edificios del
     // mapa, la planta baja (está sobre los cimientos)
-    const grounded = (q) => { if (q.static) return q.lvl <= 0; const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4; };
+    // Y las de la partida pegadas a un edificio del mapa (sus paredes y suelos sostienen igual que
+    // una construcción: así se puede construir desde una planta alta)
+    const M = !list.length || list[0].static || !World.mapMatch || !World.mapMatch.builds.length ? null : ix(World.mapMatch);
+    const onMap = (q) => {
+        if (!M) return false;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+            if (dx && dy) continue;
+            for (const n of piecesIn(M, q.gx + dx, q.gy + dy)) if (Math.abs(bottomOf(n) - bottomOf(q)) <= LEVEL_H + 0.1) return true;
+        }
+        return false;
+    };
+    const grounded = (q) => { if (q.static) return q.lvl <= 0; const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4 || onMap(q); };
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
     while (stack.length) {
@@ -416,7 +430,9 @@ export function playerIntersectsPiece(q, p) {
 }
 
 // Las piezas se "terminan de construir" poco a poco y gestionan el phasing
+let lastMatch = null;   // la partida en curso (para tirar lo que colgaba de un edificio roto)
 export function update(match, dtSec, now) {
+    lastMatch = match;
     const list = match.builds;
     if (!list || !list.length) return;
     const alive = match.alivePlayers;
