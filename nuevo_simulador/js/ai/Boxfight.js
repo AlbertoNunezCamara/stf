@@ -5,6 +5,7 @@
 // Los malos casi nunca lo intentan; los pros lo hacen rápido y casi siempre.
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import * as LowHp from './LowHp.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -43,6 +44,7 @@ export function tick(match, p, b, now) {
         p._bfCheck = now + 450;
         const agr = Builds.stat(p, 'aggression');
         if (L <= 0 || rnd() > L * 0.85 + agr * 0.1) return null;
+        if (LowHp.risky(p, e)) return null;          // con poca vida no se mete en un boxfight
         p._bf = { target: e, until: now + 7000, at: 0, t0: now };
         if (p.brain) p.brain.lastBf = now;
         label('Boxfight');
