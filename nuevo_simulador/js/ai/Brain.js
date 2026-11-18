@@ -359,12 +359,24 @@ function planRotation(match, p, b) {
         b.rot = { ...r, x: clamp(r.x + (b.seedA - 0.5) * 1.2, 1, 99), y: clamp(r.y + (b.seedB - 0.5) * 1.2, 1, 99) };
         return b.rot;
     }
-    const zx = moving ? s.x + (s.targetX - s.x) * 0.5 : s.targetX, zy = moving ? s.y + (s.targetY - s.y) * 0.5 : s.targetY;
-    const zr = Math.max(0.3, moving ? Math.min(s.radius, s.targetRadius + 1) : s.targetRadius);
+    // Zona que se mueve: no va a donde está ahora sino a donde estará cuando llegue (y un poco
+    // más allá: los que rotan bien se adelantan más), y bien por dentro
+    let zx = s.targetX, zy = s.targetY, zr = Math.max(0.3, s.targetRadius);
+    if (moving) {
+        const cfg = match.STORM_CONFIG[phase] || {};
+        const el = Date.now() - match.lastPhaseChange;
+        const lead = (hyp(p.x, p.y, s.x, s.y) / WALK) * 1000 + 3000 + rotS * 5000;
+        const f = cfg.close ? clamp((el + lead) / cfg.close) : 1;
+        const px0 = s.prevX ?? s.x, py0 = s.prevY ?? s.y, pr0 = s.prevRadius ?? s.radius;
+        zx = px0 + (s.targetX - px0) * f; zy = py0 + (s.targetY - py0) * f;
+        zr = Math.max(0.3, Math.min(s.radius, pr0 + (s.targetRadius - pr0) * f));
+    }
     // Entra por "su" lado (el más corto); los malos rotando entran por cualquier sitio
     let ang = Math.atan2(p.y - zy, p.x - zx) + (b.seedA - 0.5) * (1.7 - rotS * 1.4);
     const styleDepth = { wkey: 0.85, fragger: 0.75, smartAggro: 0.6, balanced: 0.55, rotator: 0.3, passive: 0.5 }[p.style] ?? 0.55;
-    const depth = clamp(styleDepth - (pos - 0.5) * 0.35 + (b.seedB - 0.5) * 0.2, 0.08, 0.9);
+    let depth = clamp(styleDepth - (pos - 0.5) * 0.35 + (b.seedB - 0.5) * 0.2, 0.08, 0.9);
+    // En las últimas zonas (mucho daño por segundo) nadie se queda en el borde
+    if (phase >= 4) depth = Math.min(depth, moving ? 0.4 : 0.6);
     // Los que rotan bien eligen un lado de la zona con menos gente conocida (aunque den algo de
     // rodeo); los agresivos que buscan peleas no se molestan
     if (rotS > 0.5 && p.style !== 'wkey' && phase >= 1) {
@@ -392,7 +404,10 @@ function planRotation(match, p, b) {
     if (World.ready) { const w = World.nearestWalkable(tx, ty, 3); if (w) { tx = w.x; ty = w.y; } }
     // Margen con el que sale: los buenos rotan pronto; los malos calculan mal (a veces tarde)
     const misread = (b.seedC - 0.5) * 9000 * (1 - surv) + gauss() * 2500 * (1 - rotS);
-    const margin = 2500 + rotS * 11000 + (p.style === 'rotator' ? 6000 : 0) - (p.style === 'wkey' ? 3000 : 0) + misread;
+    let margin = 2500 + rotS * 11000 + (p.style === 'rotator' ? 6000 : 0) - (p.style === 'wkey' ? 3000 : 0) + misread;
+    // Zonas finales: la tormenta quita 5-10 por segundo y el camino tiene gente y construcciones:
+    // todos salen con más colchón (y nadie con margen negativo)
+    if (phase >= 3) margin = Math.max(2000 + rotS * 2000, margin + (3000 + (phase - 3) * 1500) * (0.6 + surv * 0.6));
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'rotation'))) {
         board.rot = b.rot;
@@ -472,6 +487,13 @@ function fightValue(match, p, b, m, c, now) {
     const survS = st(p, 'survival');
     if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8);
     // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
+    // Sentido común con la zona (desde la fase 2): no seguir a un rival hacia donde la tormenta va
+    // a llegar antes de poder volver (ir, pelear un rato y volver a la zona). Rematar al lado, sí
+    if (match.phaseIndex >= 2 && !e.isKnocked) {
+        const back = (d + hyp(m.x, m.y, match.storm.targetX, match.storm.targetY)) / WALK * 1000 + 8000;
+        const tE = stormEdgeTime(match, m.x, m.y, now);
+        if (tE < back) v -= (0.25 + survS * 0.35) * (tE < back * 0.5 ? 1.6 : 1) * (match.phaseIndex >= 4 ? 1.4 : 1);
+    }
     const careV = LowHp.care(p);
     if (careV > 0 && !LowHp.finishable(e)) v -= careV * 0.75;
     v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
@@ -571,7 +593,7 @@ export function think(match, p, now) {
     const tCatch = stormEdgeTime(match, p.x, p.y, now);
     const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 : 0;
     const safeAtRot = rot ? stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
-    const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * 1.1;
+    const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * (phase >= 3 ? 1.3 : 1.1);
 
     // Percepción natural del cambio de zona: los humanos no se giran al mismo milisegundo exacto
     if (b._lastSeenPhase !== phase) {
@@ -648,7 +670,8 @@ export function think(match, p, now) {
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        if (there && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0), { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
+        const holdSafe = stormEdgeTime(match, rot.x, rot.y, now) > 6000 + (phase >= 5 ? 4000 : 0);
+        if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0), { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
@@ -668,7 +691,10 @@ export function think(match, p, now) {
         }
         if (best) {
             const greed = (1 - surv) * 0.25; // los que sobreviven mal arriesgan por loot
-            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (early ? 0.25 : 0) - rotUrgency * (0.8 - greed), { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
+            // (un cofre que se va a comer la tormenta antes de volver a la zona: no, salvo sin arma)
+            const backL = (hyp(p.x, p.y, best.x, best.y) + hyp(best.x, best.y, s.targetX, s.targetY)) / WALK * 1000 + 6000;
+            const lootLate = phase >= 2 && hasGun(p) && stormEdgeTime(match, best.x, best.y, now) < backL ? 0.35 + surv * 0.3 : 0;
+            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (early ? 0.25 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
 
@@ -685,7 +711,10 @@ export function think(match, p, now) {
             let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.15 : 0);
             // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
             if (World.ready && rotUrgency < 0.35 && World.nearestResource(p.x, p.y, 1.2)) need += 0.18 + res * 0.12;
-            add('FARM', need - rotUrgency * 0.9 - (nearest && nd < 8 ? 0.4 : 0) - (nearest && nd < 12 && now - nearest.t < 4000 ? 0.25 + LowHp.care(p) * 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
+            // (en las zonas finales casi no se pica: se rota y se juega con lo que hay; menos aún si
+            // la tormenta está al llegar)
+            const lateFarm = (phase >= 4 ? 0.3 : 0) + (tCatch < 20000 ? 0.45 : 0);
+            add('FARM', need - rotUrgency * 0.9 - lateFarm - (nearest && nd < 8 ? 0.4 : 0) - (nearest && nd < 12 && now - nearest.t < 4000 ? 0.25 + LowHp.care(p) * 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
         }
     }
 
@@ -708,7 +737,10 @@ export function think(match, p, now) {
         }
         // (acaba de terminar una cura y le sigue faltando: encadena la siguiente, no se va a lootear a medias)
         const chain = now - (p._healEnd || 0) < 1500 ? 0.45 : 0;
-        add('HEAL', sc + reset + chain + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        // En la tormenta no se cura (salvo que no llegue: eso lo decide el caso STORM); y con la
+        // tormenta a punto de pillarle, primero rotar y luego curarse dentro
+        const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
+        add('HEAL', sc + reset + chain - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -804,9 +836,11 @@ export function think(match, p, now) {
         if (World.ready) {
             const hg = World.findHighGround(p.x, p.y, 6 + pos * 4, 2.5, zoneOk);
             const highVal = 0.58 + pos * 0.35 + (b.mind.type === 'closed' ? 0.2 : 0) + (p.style === 'rotator' || p.style === 'fragger' ? 0.15 : 0);
-            if (hg && hg.z > myZ + 1.8) {
+            const edgeHere = stormEdgeTime(match, p.x, p.y, now);
+            const hgOk = hg && stormEdgeTime(match, hg.x, hg.y, now) > hyp(p.x, p.y, hg.x, hg.y) / WALK * 1000 + 9000;
+            if (hgOk && hg.z > myZ + 1.8) {
                 add('ROTATE', highVal, { x: hg.x, y: hg.y, why: 'Busca ganar la altura (High Ground) para asegurar la victoria en late game' });
-            } else if (myZ > (World.heightAt(p.x, p.y) + 2.5)) {
+            } else if (myZ > (World.heightAt(p.x, p.y) + 2.5) && edgeHere > 9000 + (myZ - World.heightAt(p.x, p.y)) * 400) {
                 add('HOLD', highVal + 0.12, { x: p.x, y: p.y, why: 'Mantiene la altura dominante (High Ground) en late game' });
             }
         }
