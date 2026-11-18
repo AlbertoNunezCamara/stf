@@ -5,6 +5,7 @@ import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotShare
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
+import { jugadoresDb } from './localdb.js';
 
 // --- CONSTANTS ---
 
@@ -691,6 +692,30 @@ class Career {
     isHumanInEvent(event) {
         if (!event || !this.human) return false;
         return this.getEventParticipants(event).some(p => p.isHuman);
+    }
+
+    // Añade jugadores (del roster) a una carrera ya empezada. Entran con la fecha de hoy: los eventos
+    // ya jugados cuentan como no jugados (sin resultados, PR 0) y juegan a partir de los siguientes.
+    // Se ignoran los que ya están (por id o porque los controla el humano). Devuelve los añadidos.
+    addPlayers(list) {
+        const taken = new Set([String(HUMAN_ID)]);
+        this.players.forEach(p => { taken.add(String(p.id)); if (p.rosterId != null) taken.add(String(p.rosterId)); });
+        const added = [];
+        for (const d of list || []) {
+            if (!d || d.id == null || taken.has(String(d.id))) continue;
+            const cp = new CareerPlayer({ ...d, isHuman: false });
+            cp.joinedDate = { ...this.currentDate };
+            cp.joinedDateString = dateToString(this.currentDate);
+            cp.joinedSeason = this.absoluteSeason;
+            this.players.push(cp);
+            taken.add(String(d.id));
+            added.push(cp);
+        }
+        if (added.length) {
+            this.addBulletin({ type: 'playersJoined', players: added.map(p => ({ id: p.id, nombre: p.nombre, ovr: p.ovr, spot: p.spot })) });
+            this.recomputeAllPR();
+        }
+        return added;
     }
 
     get prLeaderboard() {
@@ -2581,6 +2606,7 @@ function renderCareerUI(career) {
         </div>
         <div class="career-header-right">
             <button id="career-btn-advance" class="${advanceBtnClass}"${advanceBtnDisabled ? ' disabled' : ''}>${advanceBtnContent}</button>
+            <button id="career-btn-add-players" class="career-btn-back"${['IDLE', 'EVENT_PENDING'].includes(career.state) ? '' : ' disabled style="opacity:0.45;cursor:default;"'} title="Añadir jugadores del roster a esta carrera"><i class="fas fa-user-plus"></i> Jugadores</button>
             <button id="career-btn-back" class="career-btn-back"><i class="fas fa-arrow-left"></i> Menu</button>
         </div>
     </div>
@@ -2875,6 +2901,8 @@ function renderCareerUI(career) {
         }
     });
 
+    document.getElementById('career-btn-add-players')?.addEventListener('click', () => _openAddPlayersModal(career));
+
     // Back to menu
     document.getElementById('career-btn-back')?.addEventListener('click', () => {
         if (career._advanceInterval) {
@@ -2967,6 +2995,10 @@ function renderCareerUI(career) {
 function _bulletinHeadline(e) {
     if (!e) return '';
     if (e.type === 'spotMap') return `Mapa de spots: ${e.eventName}`;
+    if (e.type === 'playersJoined') {
+        const n = (e.players || []).length;
+        return n === 1 ? `${e.players[0].nombre} se une a la carrera` : `${n} jugadores se unen a la carrera`;
+    }
     if (e.type === 'spotMoves') {
         const n = (e.moves || []).length;
         if (e.kind === 'manual') return `${e.moves[0]?.nombre} cambia de spot`;
@@ -3004,6 +3036,17 @@ function _openBulletinModal(career, filter = 'all') {
                     <div class="career-bulletin-sub">${when} · ${n} participantes · ${shared} spot${shared === 1 ? '' : 's'} compartido${shared === 1 ? '' : 's'}</div>
                 </div>
                 ${n ? `<button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>` : '<span class="career-bulletin-sub">mapa archivado</span>'}
+            </div>`;
+        }
+        if (e.type === 'playersJoined') {
+            const list = (e.players || []).map(p => `<div class="career-bulletin-move">${nameHtml(p)} <span>OVR ${p.ovr ?? '-'}</span> · <b>${sp(p.spot)}</b></div>`).join('');
+            return `<div class="career-bulletin-item">
+                <div class="career-bulletin-icon" style="color:#34d399;"><i class="fas fa-user-plus"></i></div>
+                <div class="career-bulletin-main">
+                    <div class="career-bulletin-title">${escapeHtmlCareer(_bulletinHeadline(e))}</div>
+                    <div class="career-bulletin-sub">${when} · los eventos anteriores cuentan como no jugados</div>
+                    <div class="career-bulletin-moves">${list}</div>
+                </div>
             </div>`;
         }
         const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
@@ -3478,6 +3521,118 @@ function escapeHtmlCareer(str) {
 
 // --- PLAYER DETAIL MODAL ---
 
+// --- AÑADIR JUGADORES A UNA CARRERA EN CURSO ---
+// Lista del roster (menú Jugadores) con los que aún no están en la carrera. Entran hoy con sus stats
+// del roster; los eventos ya jugados cuentan como no jugados (Career.addPlayers).
+function _openAddPlayersModal(career) {
+    if (!['IDLE', 'EVENT_PENDING'].includes(career.state)) return;
+    let roster = [];
+    try { roster = jugadoresDb.getJugadores() || []; } catch (e) { roster = []; }
+    const inCareer = new Set();
+    career.players.forEach(p => { inCareer.add(String(p.id)); if (p.rosterId != null) inCareer.add(String(p.rosterId)); });
+    const available = roster
+        .filter(j => j && j.id != null && !inCareer.has(String(j.id)))
+        .map(j => ({ j, ovr: ovrOf(j.stats || {}) || Math.round(((j.microGame || 0) + (j.macroGame || 0) + (j.gameSens || 0)) / 3) }))
+        .sort((a, b) => b.ovr - a.ovr || String(a.j.nombre).localeCompare(String(b.j.nombre), 'es'));
+    const selected = new Set();
+
+    document.getElementById('career-add-players')?.remove();
+    const ov = document.createElement('div');
+    ov.id = 'career-add-players';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `
+        <style>
+            #career-add-players .cap-card{background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:14px;max-width:560px;width:100%;max-height:min(720px,92vh);display:flex;flex-direction:column;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-size:0.9rem;}
+            #career-add-players h3{margin:0 0 4px;font-size:1.1rem;color:#fff;}
+            #career-add-players .cap-hint{color:#94a3b8;font-size:0.8rem;margin:0 0 10px;line-height:1.4;}
+            #career-add-players .cap-tools{display:flex;gap:8px;margin-bottom:8px;}
+            #career-add-players input[type=search]{flex:1;min-width:0;background:rgba(148,163,184,0.1);border:1px solid rgba(148,163,184,0.3);border-radius:8px;color:#e2e8f0;padding:7px 10px;}
+            #career-add-players .cap-list{overflow:auto;flex:1;min-height:120px;border:1px solid rgba(148,163,184,0.15);border-radius:10px;}
+            #career-add-players label.cap-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.08);cursor:pointer;}
+            #career-add-players label.cap-row:hover{background:rgba(148,163,184,0.08);}
+            #career-add-players .cap-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+            #career-add-players .cap-ovr{font-weight:800;width:34px;text-align:right;}
+            #career-add-players .cap-spot{color:#94a3b8;font-size:0.78rem;width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+            #career-add-players .cap-empty{padding:18px;color:#94a3b8;text-align:center;line-height:1.5;}
+            #career-add-players .cap-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+            #career-add-players button{border:1px solid rgba(148,163,184,0.35);background:transparent;color:#e2e8f0;border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer;}
+            #career-add-players button.primary{background:#10b981;border-color:#10b981;color:#fff;}
+            #career-add-players button:disabled{opacity:0.45;cursor:default;}
+            @media (max-width:520px){#career-add-players .cap-spot{display:none;}}
+        </style>
+        <div class="cap-card" role="dialog" aria-modal="true">
+            <h3><i class="fas fa-user-plus"></i> Añadir jugadores a la carrera</h3>
+            <p class="cap-hint">Entran hoy (${escapeHtmlCareer(dateToString(career.currentDate))}) con sus stats del roster. Los eventos ya jugados cuentan como no jugados: empiezan con 0 PR y juegan a partir del próximo evento al que puedan entrar.</p>
+            <div class="cap-tools">
+                <input type="search" id="cap-search" placeholder="Buscar jugador…" autocomplete="off">
+                <button id="cap-all" type="button">Todos</button>
+            </div>
+            <div class="cap-list" id="cap-list"></div>
+            <div class="cap-btns">
+                <button id="cap-cancel" type="button">Cancelar</button>
+                <button id="cap-ok" type="button" class="primary" disabled>Añadir</button>
+            </div>
+        </div>`;
+    document.body.appendChild(ov);
+    const listEl = ov.querySelector('#cap-list');
+    const okBtn = ov.querySelector('#cap-ok');
+    const search = ov.querySelector('#cap-search');
+    const visible = () => {
+        const q = search.value.trim().toLowerCase();
+        return q ? available.filter(a => String(a.j.nombre).toLowerCase().includes(q)) : available;
+    };
+    const update = () => {
+        okBtn.disabled = selected.size === 0;
+        okBtn.textContent = selected.size ? `Añadir ${selected.size}` : 'Añadir';
+    };
+    const draw = () => {
+        if (!available.length) {
+            listEl.innerHTML = '<div class="cap-empty">Todos los jugadores del roster ya están en la carrera.<br>Crea jugadores nuevos en el menú <b>Jugadores</b> y vuelve aquí para añadirlos.</div>';
+            return;
+        }
+        const rows = visible();
+        listEl.innerHTML = rows.length ? rows.map(({ j, ovr }) => `
+            <label class="cap-row">
+                <input type="checkbox" data-id="${escapeHtmlCareer(String(j.id))}"${selected.has(String(j.id)) ? ' checked' : ''}>
+                <span class="cap-name">${escapeHtmlCareer(j.nombre)}</span>
+                <span class="cap-spot">${escapeHtmlCareer(j.spot || '—')}</span>
+                <span class="cap-ovr" style="color:${OVR_TIER_COLORS[getOvrTier(ovr)]};">${ovr}</span>
+            </label>`).join('') : '<div class="cap-empty">Ningún jugador coincide con la búsqueda.</div>';
+    };
+    listEl.addEventListener('change', (e) => {
+        const id = e.target?.dataset?.id;
+        if (!id) return;
+        if (e.target.checked) selected.add(id); else selected.delete(id);
+        update();
+    });
+    search.addEventListener('input', draw);
+    ov.querySelector('#cap-all').addEventListener('click', () => {
+        const rows = visible();
+        const allOn = rows.length && rows.every(a => selected.has(String(a.j.id)));
+        rows.forEach(a => allOn ? selected.delete(String(a.j.id)) : selected.add(String(a.j.id)));
+        draw(); update();
+    });
+    const close = () => ov.remove();
+    ov.querySelector('#cap-cancel').addEventListener('click', close);
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    okBtn.addEventListener('click', () => {
+        const list = available.filter(a => selected.has(String(a.j.id))).map(({ j }) => ({
+            id: j.id, nombre: j.nombre,
+            microGame: j.microGame, macroGame: j.macroGame, gameSens: j.gameSens,
+            stats: j.stats ? { ...j.stats } : null,
+            spot: j.spot
+        }));
+        const added = career.addPlayers(list);
+        close();
+        if (!added.length) return;
+        saveCareerCheckpoint(career);
+        renderCareerUI(career);
+        _toastCareer(added.length === 1 ? `${added[0].nombre} se une a la carrera` : `${added.length} jugadores se unen a la carrera`);
+    });
+    draw(); update();
+    search.focus();
+}
+
 function _openPlayerDetailModal(career, playerId) {
     const modal = document.getElementById('career-player-modal');
     const title = document.getElementById('career-player-title');
@@ -3559,6 +3714,7 @@ function _openPlayerDetailModal(career, playerId) {
                 </div>
                 ${spotEditor}
                 ${spotExp}
+                ${player.joinedDateString ? `<div class="player-detail-spot-moves"><i class="fas fa-user-plus"></i> Se unió a la carrera el ${escapeHtmlCareer(player.joinedDateString)} (Temporada ${player.joinedSeason ?? '-'}): los eventos anteriores cuentan como no jugados</div>` : ''}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
 
