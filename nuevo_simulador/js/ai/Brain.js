@@ -993,10 +993,14 @@ function watchdog(match, p, b, now, move) {
             if (b.history.length > 6) b.history.length = 6;
         }
     } else W.farm = null;
-    const busy = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting || p.isShockwaving
-        || p._mantle || p._fall || p.isKnocked || p.inBus || p.isFlying || (p.waitTime || 0) > 0 || p._bf;
+    // Pausas de verdad (curarse, picar, abrir un cofre...): el reloj se para. Cosas de un momento
+    // (un escalón, una caída corta, un boxfight): no cuentan, pero tampoco borran la cuenta
+    const pause = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting
+        || p.isKnocked || p.inBus || p.isFlying || (p.waitTime || 0) > 0;
+    if (pause) { W.t = now; return move; }
+    if (p.isShockwaving || p._mantle || p._fall || p._bf) return move;
     const tgt = g && typeof g.x === 'number' ? g : move;
-    if (busy || !g || STILL_OK.has(g.type) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
+    if (!g || STILL_OK.has(g.type) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
         W.key = null; return move;
     }
     const key = g.type + ':' + (g.chest ? g.chest.id : (g.target ? g.target.id : Math.round(tgt.x * 2) + ',' + Math.round(tgt.y * 2)));
