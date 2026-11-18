@@ -537,7 +537,9 @@ export class Match {
                                 const b = Builds.bottomOf(q);
                                 const sh = q.kind === 'floor' ? 0.2 : (Builds.surfaceHeight(q, (p.x / Builds.TILE - gx), (p.y / Builds.TILE - gy)) || 0.4);
                                 const surfZ = b + sh;
-                                if (prevZ < surfZ + 0.15 && prevZ + 1.6 > surfZ) {
+                                // (solo si de verdad le queda por encima de los pies y no ha subido ya:
+                                // de pie encima de un suelo no salta, que antes saltaban sin parar)
+                                if (surfZ > prevZ + 0.3 && prevZ + 1.6 > surfZ && z < surfZ - 0.1) {
                                     z = Math.max(z, surfZ + 0.05);
                                     p._jumpUntil = now + 320;
                                     break;
@@ -1079,10 +1081,10 @@ export class Match {
         let hit, dmgMult = 1;
         if (w.type === 'SHOTGUN') {
             // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
-            hit = 0.5 + micro * 0.38;
+            hit = 0.3 + micro * 0.6;
             dmgMult = Math.max(0.3, 1.1 - r * 0.75);
         } else {
-            hit = (0.22 + micro * 0.5) * (1 - 0.55 * Math.pow(r, 1.2));
+            hit = (0.1 + micro * 0.62) * (1 - 0.55 * Math.pow(r, 1.2));
             // Dispersión al vaciar el cargador seguido (el bueno dispara a ráfagas cortas)
             a._spray = now - (a.lastShotTime || 0) < 450 ? (a._spray || 0) + 1 : 0;
             hit *= Math.max(0.55, 1 - a._spray * 0.06 * (1.2 - micro));

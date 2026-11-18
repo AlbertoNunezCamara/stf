@@ -34,7 +34,7 @@ function surfaceAhead(match, x, y, z) {
 
 // Devuelve el movimiento corregido (o el mismo)
 export function tick(match, p, b, now, move) {
-    if (!World.ready || p.isHuman || p.inBus || p.isFlying || p.isShockwaving || p._mantle || p.isKnocked) return move;
+    if (!World.ready || p.isHuman || p.inBus || p.isFlying || p.isShockwaving || p._mantle || p.isKnocked || World.isIndoor(p.x, p.y)) return move;   // (dentro de una casa manda el edificio)
     cap(match, p);
     const pz = zOf(p), ground = World.heightAt(p.x, p.y), up = pz - ground;
     if (up < 3) return move;

@@ -124,6 +124,9 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
+    // (un bot que acaba de quitar su pared para salir no la vuelve a poner enseguida: MatchPlayer._buildBlocks)
+    const X = p._exitWall;
+    if (X && kind === 'wall' && now < X.until && q.ax === X.ax && q.ex === X.ex && q.ey === X.ey) return null;
     // Bots: solo a su alcance (≈ 9 m en planta y un piso arriba o abajo), nunca desde lejos
     if (!p.isHuman) {
         const c = pieceCenter(q), z = zOf(p), b = bottomOf(q);
@@ -980,7 +983,8 @@ export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
 export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
 // Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
 // ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
-export const skillCurve = (v) => 0.4 + 0.6 * Math.pow(Math.max(0, Math.min(1, v)), 0.8);
+// (menos plana que antes: un 30 rinde ~0,54 y un 85 ~0,9; que las stats pesen de verdad)
+export const skillCurve = (v) => 0.3 + 0.7 * Math.pow(Math.max(0, Math.min(1, v)), 0.9);
 export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo
@@ -1300,7 +1304,7 @@ export function think(match, p, now) {
 
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
-    if (pz > ground + 2.5 && vmag > 0.01) {
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y)) {   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {

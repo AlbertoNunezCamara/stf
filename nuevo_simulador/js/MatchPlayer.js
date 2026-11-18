@@ -744,13 +744,27 @@ export class MatchPlayer {
     _buildBlocks(match, nx, ny, nowMs) {
         if (!World.ready || !match || !match.builds || !match.builds.length) return false;
         const wall = Builds.moveBlocked(match, this, this.x, this.y, nx, ny);
-        if (!wall) return false;
+        if (!wall) { this._blockWall = null; return false; }
+        // Cuánto lleva esta pared cortándole el paso (para no quedarse atascado para siempre)
+        if (!this._blockSince || nowMs - (this._blockLast || 0) > 1000) this._blockSince = nowMs;   // (cualquier pared: en una caja son varias)
+        this._blockWall = wall;
+        this._blockLast = nowMs;
+        const blocked = nowMs - this._blockSince;
         if (Builds.isMine(wall, this)) {
-            // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe
+            // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
+            // Si la puerta no le sale (lleva un rato), la quita del todo: editada entera
+            if (blocked > 1500 && !wall.static) {
+                this._exitWall = { ax: wall.ax, ex: wall.ex, ey: wall.ey, until: nowMs + 4000 };   // (que no la reponga al momento: Builds.place)
+                Builds.damage(match, wall, (wall.hp || 0) + 1);
+                this.buildAction = 'Quita su pared (no le salía la puerta)'; this.buildActionAt = nowMs;
+                this._blockWall = null; this._blockSince = nowMs;
+                return true;
+            }
             if (Edits.door(match, this, wall, nx, ny, nowMs)) return true;
         }
-        // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival)
-        if (!this._threat || this.inStorm) {
+        // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival;
+        // las paredes de las casas, mejor rodearlas; y si lleva rato picando una, también)
+        if (!this._threat || this.inStorm || wall.static || blocked > 2500) {
             // Rodearla: deslizarse a lo largo de la pared (si va de frente contra ella, hacia un
             // lado, y sigue por ese lado un rato; si ese lado también está cerrado, prueba el otro)
             const dx = nx - this.x, dy = ny - this.y, stp = Math.hypot(dx, dy);
