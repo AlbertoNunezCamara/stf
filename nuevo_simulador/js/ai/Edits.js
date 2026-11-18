@@ -18,6 +18,7 @@
 // Estado por jugador: p._edits = [{ q, mode, sel, strokes, readyAt, open, lastUse, closeDelay, closeAt, editAt }]
 
 import * as Builds from '../Builds.js';
+import * as LowHp from './LowHp.js';
 import { World } from '../World.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -205,6 +206,8 @@ export function peek(match, p, q, e, now) {
         p._edWait = now + 350 + rnd() * 400;
         return true;
     }
+    // Con poca vida no arriesga un edit (salvo para rematar a uno que está casi muerto)
+    if (LowHp.risky(p, e)) { p._edWait = now + 600 + rnd() * 500; p.buildAction = 'Poca vida: no se asoma'; p.buildActionAt = now; return true; }
     // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
     if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
     const blocks = blocksSight(match, p, e, now);
@@ -288,7 +291,7 @@ export function tick(match, p, now) {
             }
             if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
             // Los buenos cierran al recargar o si les están dando con poca vida
-            const hurt = now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120;
+            const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
             // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
             if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 40 + (1 - s) * 260;

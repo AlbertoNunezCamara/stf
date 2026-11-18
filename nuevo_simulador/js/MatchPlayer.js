@@ -946,9 +946,9 @@ export class MatchPlayer {
         if (this._seekingCover && Date.now() < this._seekingCover.until) return false;
 
         const now = Date.now();
-        // Frequency: only evaluate healing once per second.
+        // Cada cuánto se lo plantea: tapado, casi enseguida (encadena curas); a campo abierto, cada segundo
         if (now < (this.nextHealCheckTime || 0)) return false;
-        this.nextHealCheckTime = now + 1000;
+        this.nextHealCheckTime = now + (this.isBoxed ? 300 : 1000);
 
         const hp = this.hp;
         const shield = this.shield;
@@ -972,6 +972,7 @@ export class MatchPlayer {
         );
         const veryCloseEnemy = enemiesClose.some(p => Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 2);
         const enemyWithin7 = enemiesClose.some(p => Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 7);
+        const enemyWithin4 = enemiesClose.some(p => Math.sqrt((p.x - this.x) ** 2 + (p.y - this.y) ** 2) < 4);
 
         // Post-combat check: right after a kill or after combat has gone quiet, prefer healing before rotating/looting.
         const justGotKill = (now - (this.lastKillTime || 0)) < 2000;
@@ -1116,8 +1117,9 @@ export class MatchPlayer {
                 // - Panic: prioritize fast HP/Shield recovery.
                 // - Regla de oro de Fortnite: Minis ANTES de Big Shield si shield < 50 (para no malgastar minis).
                 const hasMinis = inv('MINI_SHIELD');
-                if (panic && enemyWithin7 && !this.isBoxed) {
-                    // Con el rival encima y sin caja: lo más rápido primero (un botiquín son 4 s parado)
+                if (panic && enemyWithin7 && (!this.isBoxed || enemyWithin4)) {
+                    // Con el rival encima (sin caja, o a 4 casillas aunque esté encajado: le puede
+                    // entrar editando): lo más rápido primero (un botiquín son 4 s parado)
                     if (info.key === 'CHUG_SPLASH') score = 240;
                     else if (info.key === 'BANDAGE' && hp < 75) score = 230;
                     else if (info.key === 'MINI_SHIELD' && shield < 50) score = 220;
@@ -1129,6 +1131,11 @@ export class MatchPlayer {
                     else if (info.key === 'BANDAGE' && hp < 75) score = 180;
                     else if (info.key === 'MINI_SHIELD' && shield < 50) score = 150;
                     else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 100 : 140;
+                } else if (enemyWithin4) {
+                    // Rival muy cerca y sin estar en las últimas: solo curas rápidas
+                    if (info.key === 'CHUG_SPLASH') score = 200;
+                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 190;
+                    else if (info.key === 'BANDAGE' && hp < 75) score = 170;
                 } else if (shieldCritical && !enemyWithin7) {
                     if (info.key === 'MINI_SHIELD') score = 200;
                     else if (info.key === 'CHUG_SPLASH') score = 180;
@@ -1250,6 +1257,10 @@ export class MatchPlayer {
             this.isHealing = false;
             this.activeHealItem = null;
             this.speed = this.normalSpeed;
+            // Encadena: si le sigue faltando vida, la siguiente cura sin esperar (y sin salir de la caja)
+            this.nextHealCheckTime = 0;
+            this._healEnd = Date.now();
+            if (this.isBoxed && this.hp + this.shield < this.getMaxPossibleHealth()) this.boxTimer = Math.max(this.boxTimer || 0, 1200);
         }
     }
 

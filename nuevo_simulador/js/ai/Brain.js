@@ -23,6 +23,7 @@ import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
 import * as Counter from './Counter.js';
 import * as Height from './Height.js';
+import * as LowHp from './LowHp.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -470,6 +471,9 @@ function fightValue(match, p, b, m, c, now) {
     const aliveK = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
     const survS = st(p, 'survival');
     if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8);
+    // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
+    const careV = LowHp.care(p);
+    if (careV > 0 && !LowHp.finishable(e)) v -= careV * 0.75;
     v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
     // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
     v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
@@ -681,7 +685,7 @@ export function think(match, p, now) {
             let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.15 : 0);
             // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
             if (World.ready && rotUrgency < 0.35 && World.nearestResource(p.x, p.y, 1.2)) need += 0.18 + res * 0.12;
-            add('FARM', need - rotUrgency * 0.9 - (nearest && nd < 8 ? 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
+            add('FARM', need - rotUrgency * 0.9 - (nearest && nd < 8 ? 0.4 : 0) - (nearest && nd < 12 && now - nearest.t < 4000 ? 0.25 + LowHp.care(p) * 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
         }
     }
 
@@ -702,7 +706,9 @@ export function think(match, p, now) {
             const tm = b.mem.get(tr.id);
             if (!tm || !memVisible(tm, now) || tr.isHealing || tr.isBoxed) { reset = Math.max(reset, 0.25 + res * 0.25); b.tradeHeal = true; }
         }
-        add('HEAL', sc + reset - (now < (b.healBlock || 0) ? 0.8 : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        // (acaba de terminar una cura y le sigue faltando: encadena la siguiente, no se va a lootear a medias)
+        const chain = now - (p._healEnd || 0) < 1500 ? 0.45 : 0;
+        add('HEAL', sc + reset + chain + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -924,7 +930,41 @@ function setGoal(match, p, b, g, now) {
 // Devuelve el punto al que moverse ahora ({x, y}) o null para quedarse quieto; fija a quién dispara.
 export function act(match, p, now) {
     // Altura (ai/Height.js): tope de torre, asegurarse arriba y no tirarse al vacío
-    return Height.tick(match, p, brainOf(p), now, actCore(match, p, now));
+    const b = brainOf(p);
+    return Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+}
+
+// Con poca vida, tapado todo el rato: si un rival conocido (visto hace poco, a tiro) le puede dar,
+// se encaja y se queda dentro mientras se cura o hasta que el rival se va. No si la tormenta
+// aprieta (ahí manda correr) ni para rematar a uno que está casi muerto
+function lowCover(match, p, b, now, move) {
+    const c = LowHp.care(p);
+    if (c < 0.35 || p.inStorm || p.isKnocked || (p.totalMaterials || 0) < 30) return move;
+    const g = b.goal;
+    if (g && (g.type === 'STORM' || g.type === 'REVIVE')) return move;
+    if (b.ctx && b.ctx.rotUrgency > 0.7) return move;
+    let near = null, nd = rangeOf('RIFLE');
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || !m.ref.alive || m.ref.isKnocked || now - m.t > 5000) continue;
+        const d = hyp(p.x, p.y, m.x, m.y);
+        if (d < nd) { nd = d; near = m.ref; }
+    }
+    if (!near || LowHp.finishable(near)) { b.lowBoxSince = 0; return move; }
+    if (now < (b.lowBoxOff || 0)) return move;
+    if (rnd() > 0.5 + c * 0.6 && !p.isBoxed) return move;          // (los de menos cabeza, a veces no)
+    // Sin nada con lo que curarse no se queda encajado para siempre: al rato, se va (de cobertura en cobertura)
+    const canHeal = ['slot3', 'slot4', 'slot5'].some(s => p.inventory[s] && p.inventory[s].count > 0 && /HEAL/.test((ITEMS[p.inventory[s].key] || {}).type || ''));
+    if (!b.lowBoxSince) b.lowBoxSince = now;
+    if (!canHeal && !p.isHealing && now - b.lowBoxSince > 7000) { b.lowBoxSince = 0; b.lowBoxOff = now + 5000; return move; }
+    p.isBoxed = true;
+    p.boxTimer = Math.max(p.boxTimer || 0, 1500);
+    b.coverUntil = Math.max(b.coverUntil || 0, now + 1500);
+    if (!b.lowSaid || now - b.lowSaid > 10000) {
+        b.lowSaid = now;
+        b.history.unshift({ t: now, text: `Poca vida (${Math.round(p.hp + (p.shield || 0))}): se queda tapado (${near.nombre} cerca)` });
+        if (b.history.length > 6) b.history.length = 6;
+    }
+    return p.isHealing ? null : move;
 }
 function actCore(match, p, now) {
     const move = actInner(match, p, now);
@@ -1397,7 +1437,7 @@ function coverHop(match, p, b, r, now, inZone) {
         const d = hyp(p.x, p.y, m.x, m.y);
         if (d < ed && d > 2.5 && World.hasLineOfSight(p.x, p.y, m.x, m.y)) { ed = d; e = m; }
     }
-    if (!e || rnd() > 0.3 + smart * 0.7) return null;
+    if (!e || rnd() > 0.3 + smart * 0.7 + LowHp.care(p)) return null;
     const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy) || 1;
     const c = World.findCover(p.x + dx / L * 1.5, p.y + dy / L * 1.5, e.x, e.y, 2.5, inZone);
     if (!c || ((c.x - p.x) * dx + (c.y - p.y) * dy) / L < 0.4) return null;   // que quede de camino
@@ -1537,8 +1577,9 @@ function healMove(match, p, b, threat, td, now, inZone) {
         }
     }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
-    if (threat && td < 10) {
-        const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25;
+    const lowC = LowHp.care(p);
+    if (threat && td < (lowC > 0.3 ? rangeOf('RIFLE') : 10)) {
+        const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25 + lowC * 0.4;
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
             p.isBoxed = true; p.boxTimer = 2500;
             if (!b.boxSince) b.boxSince = now;
@@ -1687,6 +1728,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
                 say(match, p, 'rush', '¡Rusheando a ' + (e.nombre || 'su rival') + '!', now, 8000);
             }
         }
+        if (b.rushUntil && now < b.rushUntil && LowHp.risky(p, e)) { b.rushUntil = 0; say(match, p, 'low', 'Me he quedado low, me tapo', now, 8000); }
         if (b.rushUntil && now < b.rushUntil) { pref = 0.55; b.sprintRush = now + 300; }
     }
     if (!am.ready) {
