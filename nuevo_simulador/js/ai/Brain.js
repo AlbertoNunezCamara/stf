@@ -687,6 +687,7 @@ export function think(match, p, now) {
             if (d >= bd) continue;
             if (!early || !isWithinSpotArea(ch.x, ch.y, p.spot)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
+            if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             best = ch; bd = d;
         }
         if (best) {
@@ -707,7 +708,7 @@ export function think(match, p, now) {
         const target = [320, 380, 450, 520, 600, 650, 650][Math.max(0, Math.min(6, phase))] * (0.7 + res * 0.4);
         c.matTarget = target;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
-        if (want && !inStorm) {
+        if (want && !inStorm && now >= (b.farmBlock || 0)) {
             let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.15 : 0);
             // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
             if (World.ready && rotUrgency < 0.35 && World.nearestResource(p.x, p.y, 1.2)) need += 0.18 + res * 0.12;
@@ -965,7 +966,65 @@ function setGoal(match, p, b, g, now) {
 export function act(match, p, now) {
     // Altura (ai/Height.js): tope de torre, asegurarse arriba y no tirarse al vacío
     const b = brainOf(p);
-    return Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
+    b.unstuck = null;
+    const move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    return watchdog(match, p, b, now, move);
+}
+
+// Vigilante de atascos: si lleva un rato sin acercarse a donde quiere ir (una pared que no sabe
+// rodear, un cofre al que no llega, una construcción en medio...) y no está quieto a propósito
+// (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
+// cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
+// sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD']);
+function watchdog(match, p, b, now, move) {
+    const g = b.goal;
+    const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
+    // Picando sin sacar nada (no llega al árbol desde donde está, p. ej. encima de su construcción): lo deja
+    if (p.isFarming) {
+        const mats = p.totalMaterials || 0;
+        if (!W.farm || mats > W.farm.m + 1) W.farm = { m: mats, t: now };
+        else if (now - W.farm.t > 5000) {
+            W.farm = null; p.isFarming = false; b.farm = null;
+            if (g && g.type === 'FARM') g.done = true;
+            b.farmBlock = now + 8000;
+            b.history.unshift({ t: now, text: 'Pica y no saca nada: lo deja' });
+            if (b.history.length > 6) b.history.length = 6;
+        }
+    } else W.farm = null;
+    const busy = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting || p.isShockwaving
+        || p._mantle || p._fall || p.isKnocked || p.inBus || p.isFlying || (p.waitTime || 0) > 0 || p._bf;
+    const tgt = g && typeof g.x === 'number' ? g : move;
+    if (busy || !g || STILL_OK.has(g.type) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
+        W.key = null; return move;
+    }
+    const key = g.type + ':' + (g.chest ? g.chest.id : (g.target ? g.target.id : Math.round(tgt.x * 2) + ',' + Math.round(tgt.y * 2)));
+    const d = hyp(p.x, p.y, tgt.x, tgt.y);
+    if (W.key !== key) { W.key = key; W.best = d; W.t = now; W.x = p.x; W.y = p.y; return move; }
+    // (se va acercando, o se está moviendo de verdad: todo bien)
+    if (d < W.best - 0.25 || hyp(p.x, p.y, W.x, W.y) > 1.2) { W.best = Math.min(W.best, d); W.t = now; W.x = p.x; W.y = p.y; return move; }
+    const limit = g.type === 'STORM' ? 2500 : g.type === 'LOOT' && d < 1 ? 2500 : 4000;
+    if (now - W.t < limit) return move;
+    // Atascado
+    W.key = null;
+    b.stuckN = (b.stuckN || 0) + 1;
+    if (g.type === 'LOOT' && g.chest) { (b.badChests || (b.badChests = new Map())).set(g.chest, now + 60000); }
+    if (g.type === 'PICKUP') b.pickBlock = now + 6000;
+    g.done = true;
+    p._buildGoal = null;
+    if (g.type !== 'STORM') { p.isBoxed = false; p.boxTimer = 0; b.coverUntil = 0; }
+    // Se aparta a un sitio libre: hacia un lado de donde quería ir (en la tormenta, hacia el centro)
+    const s = match.storm;
+    const ax = (g.type === 'STORM' ? s.x : tgt.x) - p.x, ay = (g.type === 'STORM' ? s.y : tgt.y) - p.y, L = Math.hypot(ax, ay) || 1;
+    const side = rnd() < 0.5 ? 1 : -1, k = 1.5 + rnd() * 1.5;
+    let x = p.x + (ax / L) * 0.8 + (-ay / L) * side * k, y = p.y + (ay / L) * 0.8 + (ax / L) * side * k;
+    if (World.ready) { const w = World.nearestWalkable(x, y, 3); if (w) { x = w.x; y = w.y; } }
+    b.unstuck = { x, y, until: now + 2500 };
+    b.nextThink = 0;
+    b.history.unshift({ t: now, text: `Se ha quedado atascado (${GOAL_LABEL[g.type] || g.type}): cambia de plan` });
+    if (b.history.length > 6) b.history.length = 6;
+    return b.unstuck;
 }
 
 // Con poca vida, tapado todo el rato: si un rival conocido (visto hace poco, a tiro) le puede dar,
@@ -1276,7 +1335,19 @@ function actInner(match, p, now) {
             return { x: it.x, y: it.y };
         }
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
-        case 'IDLE': selfDefense(); return null;
+        case 'IDLE': {
+            // Nada mejor que hacer: no plantado a campo abierto. A su sitio de la zona; ya allí,
+            // encajado si tiene materiales o, si no, a un refugio cercano (árbol, roca, casa)
+            selfDefense();
+            const r = b.rot;
+            if (r && hyp(p.x, p.y, r.x, r.y) > 1.2 && inZone(r.x, r.y)) return { x: r.x, y: r.y };
+            if (p.totalMaterials >= 60 && match.phaseIndex >= 1) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); return null; }
+            if (!b.idleCover || now > b.idleCover.until) {
+                const c = World.ready ? World.findCover(p.x, p.y, match.storm.x + 3, match.storm.y + 3, 4, inZone) : null;
+                b.idleCover = c ? { x: c.x, y: c.y, until: now + 8000 } : { x: p.x, y: p.y, until: now + 4000 };
+            }
+            return hyp(p.x, p.y, b.idleCover.x, b.idleCover.y) > 0.3 ? b.idleCover : null;
+        }
         case 'LOOT': {
             selfDefense();
             if (!g.chest || g.chest.opened) { g.done = true; return null; }

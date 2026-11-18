@@ -532,7 +532,9 @@ export class Match {
                                 const b = Builds.bottomOf(q);
                                 const sh = q.kind === 'floor' ? 0.2 : (Builds.surfaceHeight(q, (p.x / Builds.TILE - gx), (p.y / Builds.TILE - gy)) || 0.4);
                                 const surfZ = b + sh;
-                                if (prevZ < surfZ + 0.15 && prevZ + 1.6 > surfZ) {
+                                // (solo si de verdad le queda por encima de los pies y no ha subido ya:
+                                // de pie encima de un suelo no salta, que antes saltaban sin parar)
+                                if (surfZ > prevZ + 0.3 && prevZ + 1.6 > surfZ && z < surfZ - 0.1) {
                                     z = Math.max(z, surfZ + 0.05);
                                     p._jumpUntil = now + 320;
                                     break;

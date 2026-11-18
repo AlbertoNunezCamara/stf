@@ -1300,7 +1300,7 @@ export function think(match, p, now) {
 
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
-    if (pz > ground + 2.5 && vmag > 0.01) {
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y)) {   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
