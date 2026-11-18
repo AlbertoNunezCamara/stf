@@ -2052,6 +2052,56 @@ const A = {
         b('cone', 0, 0, 0, 8 + rng() * 3, 4 + rng() * 1.5, 8 + rng() * 3, '#f8fafc', { mat: 'flat' });
         return 5;
     },
+    // ===== Instalación del borde del cráter (Socavón Soterrado) =====
+    // Cafetería pequeña: caja encalada de azotea plana con una franja de neón y aparato de aire
+    craterDiner(b, rng) {
+        const [w, d] = b.fit(8, 8);
+        const { r } = body(b, rng, w, d, 1, '#f5f5f4', { mat: 'stone', furn: 'shop', winP: 0.8, frame: '#d4d4d8', inner: '#fef3c7', floor: '#78716c', doorColor: '#334155', partition: false, backDoor: false });
+        r('box', 0, WALL_H, 0, w + 0.4, 0.45, d + 0.4, '#e7e5e4');
+        for (const sd of [-1, 1]) {
+            r('box', 0, WALL_H + 0.2, sd * (d / 2 + 0.23), w + 0.5, 0.16, 0.06, '#ec4899', { mat: 'lamp', nr: true });
+            r('box', sd * (w / 2 + 0.23), WALL_H + 0.2, 0, 0.06, 0.16, d + 0.5, '#ec4899', { mat: 'lamp', nr: true });
+        }
+        r('box', 1.6, WALL_H + 0.45, -1.2, 1.6, 0.9, 1.2, '#a1a1aa', { mat: 'metal' });
+        return 6;
+    },
+    // Torre de perforación de celosía: cuatro pies, anillos y cruces, plataforma con barandilla
+    // amarilla a media altura y cabina con pluma naranja arriba
+    rigTower(b, rng) {
+        const H = 16, W = 3, c = '#27272a', y = '#facc15', o = '#c2410c', M = { mat: 'metal' }, MN = { mat: 'metal', nr: true };
+        for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', x * W / 2, 0, z * W / 2, 0.3, H, 0.3, c, M);
+        for (let h = 2; h < H; h += 2.5) for (const sd of [-1, 1]) {
+            b('box', 0, h, sd * W / 2, W, 0.16, 0.16, c, MN);
+            b('box', sd * W / 2, h, 0, 0.16, 0.16, W, c, MN);
+            b('box', 0, h + 0.1, sd * W / 2, 0.12, 3.0, 0.12, c, { ...MN, rz: sd * 0.72 });
+        }
+        b('box', 0, 8, 0, W + 2.4, 0.2, W + 2.4, '#3f3f46', M);
+        for (const sd of [-1, 1]) {
+            b('box', 0, 9, sd * (W / 2 + 1.15), W + 2.4, 0.08, 0.08, y, MN);
+            b('box', sd * (W / 2 + 1.15), 9, 0, 0.08, 0.08, W + 2.4, y, MN);
+            for (const t of [-1, 1]) b('box', t * (W / 2 + 1.15), 8.2, sd * (W / 2 + 1.15), 0.08, 0.85, 0.08, y, MN);
+        }
+        b('box', 0, H, 0, W + 0.6, 2.2, W + 0.6, o, M);
+        b('box', 0, H + 2.6, -3.2, 0.9, 0.7, 8.5, o, { ...M, rx: -0.4 });
+        b('box', 0, H + 0.4, 2.8, 1.4, 1.4, 1.8, '#52525b', M);
+        return 3;
+    },
+    // Letrero redondo de carretera sobre un poste, con una taza
+    roadSign(b, rng) {
+        b('cyl', 0, 0, 0, 0.35, 5, 0.35, '#3f3f46', { mat: 'metal' });
+        b('cylc', 0, 6.4, 0, 4, 0.3, 4, '#f9a8d4', { rx: PI / 2 });
+        b('cylc', 0, 6.4, 0.17, 3.3, 0.05, 3.3, '#7c3aed', { rx: PI / 2, mat: 'lamp', nr: true });
+        b('box', 0, 5.7, 0.25, 1.4, 1.5, 0.12, '#f8fafc', { nr: true });
+        b('box', 0.95, 6.0, 0.25, 0.4, 0.7, 0.1, '#f8fafc', { nr: true });
+        b('box', 0, 7.0, 0.27, 1.2, 0.2, 0.08, '#7c2d12', { nr: true });
+        return 2;
+    },
+    // Depósito de gas sobre patas
+    gasTank(b, rng) {
+        for (const x of [-1, 1]) b('box', x, 0, 0, 0.3, 0.8, 1.2, '#71717a', { mat: 'metal' });
+        b('cylc', 0, 1.6, 0, 1.6, 3.6, 1.6, '#f5f5f4', { mat: 'metal', rz: PI / 2 });
+        return 2.2;
+    },
     longhouse(b, rng) {
         b.fit(8, 12);
         const { r, hollow } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
@@ -2798,15 +2848,12 @@ const RECIPES = {
     'Socavón Soterrado': (T) => {
         // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
         // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
-        // borde, pista de tierra para bajar y una ladera que ha vuelto a ponerse verde
+        // borde y pista de tierra para bajar; en el borde este, una pequeña instalación con nave,
+        // torre de perforación, cafetería y letrero
         const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
         T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
         T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
         T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
-        // Ladera verde con árboles (al sureste)
-        T.disc(R * 0.5, R * 0.5, 22, 16, GC.lawnDark);
-        T.disc(R * 0.55, R * 0.45, 14, 10, GC.lawn);
-        for (const [x, z, sz] of [[0.42, 0.62, 1.1], [0.62, 0.38, 0.9], [0.7, 0.62, 1.0], [0.3, 0.75, 0.8]]) T.put(R * x, R * z, A.tree, { size: sz }, 0, true);
         // Pista de tierra que baja desde el borde oeste
         T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
         // Campamento vallado en el fondo, con la puerta mirando a la pista
@@ -2821,7 +2868,20 @@ const RECIPES = {
         // Focos y torre de vigía en el borde, mirando hacia dentro
         for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
         T.put(0, -(R + 3), A.watchtower, {}, 0, true);
-        T.put(R * 0.85 + 4, -R * 0.35, A.antennaMast, {}, 0, true);
+        // Instalación del borde este (mirando al cráter): nave, cafetería, torre y su explanada
+        const E = R + 13;
+        T.paintLocal(E + 3, 0, 22, 32, '#5d6168');
+        T.paintLocal(E - 7.5, 9, 3, 6, GC.sidewalk);
+        T.put(E + 4, -7, A.warehouse, { w: 12, d: 8, wall: '#9a4f3f', sign: '#f59e0b' }, -PI / 2, true);
+        T.put(E, 7, A.craterDiner, {}, -PI / 2, true);
+        T.put(E + 9, 6, A.rigTower, {}, 0, true);
+        T.put(E - 7, 14, A.roadSign, {}, -PI / 2, true);
+        T.put(E + 7, 13.5, A.gasTank, {}, 0, true);
+        T.put(E + 11, -6, A.crates, {}, 0.2, true);
+        T.put(E + 11, -13, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
+        T.put(E - 6, -13, A.car, { color: '#7dd3fc' }, 1.3, true);
+        T.put(E - 4, 1, A.forklift, {}, 0.8, true);
+        for (const z of [-15, 15]) T.put(E - 8, z, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {

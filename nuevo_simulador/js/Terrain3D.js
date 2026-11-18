@@ -778,10 +778,21 @@ function buildTerrainMesh(layers) {
 // los usa también la IA para ver y cubrirse.
 const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF };
 
+// Sitios sin vegetación aunque la haya en data/vegetacion.json: dentro del cráter del Socavón (solo
+// los árboles que pone Towns3D) y la explanada de la instalación de su borde este
+function vegAllowed(x, y) {
+    const c = SPOT_COORDS['Socavón Soterrado'];
+    if (!c) return true;
+    if (Math.hypot(x - c.x, y - c.y) < CRATER.rim + 0.9) return false;
+    if (x > c.x + CRATER.rim && x < c.x + CRATER.out + 0.8 && Math.abs(y - c.y) < 2.6) return false;
+    return true;
+}
+
 async function loadVegetation(isOccupied) {
     const json = await fetchVegetationJSON();
     if (json) {
         const items = itemsFromJSON(json, VEG_ENV);
+        for (const k of Object.keys(items)) items[k] = items[k].filter(it => vegAllowed(it[0], it[1]));
         console.info(`[Vegetación] ${VEGETATION_URL}: ${Object.values(items).reduce((n, l) => n + l.length, 0)} ejemplares`);
         return items;
     }
@@ -799,13 +810,13 @@ export async function exportVegetationJSON() {
 function layoutVegetation(isOccupied) {
     const rand = mulberry32(1337);
     const items = { pine: [], snowPine: [], round: [], cactus: [], rock: [] };
-    const STEP = 0.42, crater = SPOT_COORDS['Socavón Soterrado'];
+    const STEP = 0.42;
     for (let my = 0.5; my < 99.5; my += STEP) {
         for (let mx = 0.5; mx < 99.5; mx += STEP) {
             const x = mx + (rand() - 0.5) * STEP, y = my + (rand() - 0.5) * STEP;
             const b = biomeAt(x, y);
             if (b === BIOME.WATER || isOccupied(x, y) || roadAt(x, y)) continue;
-            if (crater && Math.hypot(x - crater.x, y - crater.y) < CRATER.rim + 0.9) continue;   // (dentro del cráter, solo los suyos)
+            if (!vegAllowed(x, y)) continue;
             const g = terrainAt(x, y);
             if (g < 0.4 || riverField[maskIdx(x, y)] > 0.05) continue;
             const r = rand();
