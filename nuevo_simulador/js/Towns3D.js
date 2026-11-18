@@ -2052,6 +2052,94 @@ const A = {
         b('cone', 0, 0, 0, 8 + rng() * 3, 4 + rng() * 1.5, 8 + rng() * 3, '#f8fafc', { mat: 'flat' });
         return 5;
     },
+    // ===== Salina señorial (Señorío de la Sal) =====
+    // Casa del salinero mayor: encalada, tejado de teja a cuatro aguas, soportal de columnas y espadaña
+    saltManor(b, rng) {
+        const [w, d] = b.fit(16, 8), h = 2 * WALL_H;
+        const { r, hollow, doorX } = body(b, rng, w, d, 2, '#f8fafc', { mat: 'stone', furn: 'home', frame: '#0e7490', inner: '#f5f0e6', floor: '#a8a29e', doorColor: '#0e4a5c' });
+        const dx = doorX || 0;
+        if (hollow) ring(b, w, d, 0, 0.7, '#d6d3d1', 0.12);
+        r('pyr', 0, h, 0, w + 1.2, 3.2, d + 1.2, '#9a3412', { mat: 'flat' });
+        // Espadaña con campana sobre la fachada y reloj de sol
+        r('box', 0, h, d / 2 - 0.4, 2.6, 3.8, 0.6, '#f8fafc');
+        r('cone', 0, h + 2.2, d / 2 - 0.4, 0.9, 0.9, 0.9, '#a16207');
+        r('cylc', dx > 0 ? -4.5 : 4.5, WALL_H + 1.6, d / 2 + 0.03, 1.4, 0.06, 1.4, '#fde68a', { rx: PI / 2 });
+        // Soportal: losa, columnas (sin tapar la puerta) y tejadillo
+        b('box', 0, 0, d / 2 + 1.6, w + 0.4, 0.25, 3.2, '#d6d3d1');
+        for (const x of [-7.3, -4.4, 4.4, 7.3]) if (Math.abs(x - dx) > 1.6) b('cyl', x, 0.25, d / 2 + 2.8, 0.5, WALL_H - 0.45, 0.5, '#f5f5f4');
+        b('box', 0, WALL_H - 0.2, d / 2 + 1.6, w + 0.6, 0.3, 3.4, '#9a3412');
+        return 10;
+    },
+    // Alfolí: almacén de la sal, nave encalada con entramado de madera, tejado empinado y portón
+    alfoli(b, rng) {
+        const [w, d] = b.fit(16, 8);
+        const { r, doorX } = body(b, rng, w, d, 1, '#f1f5f9', { mat: 'stone', furn: 'store', bigDoor: 3.2, winP: 0.25, frame: '#5b3a1e', inner: '#e7e5e4', floor: '#d6d3d1', doorColor: '#5b3a1e', partition: false });
+        r('gable', 0, WALL_H, 0, w + 0.8, 4.4, d + 0.8, '#7c2d12', { mat: 'flat', ry: PI / 2 });
+        for (let i = 0; i <= 4; i++) {
+            const x = -w / 2 + 0.15 + i * (w - 0.3) / 4;
+            if (Math.abs(x - (doorX || 0)) < 2.2) continue;
+            b('box', x, 0, d / 2 + 0.08, 0.25, WALL_H, 0.12, '#5b3a1e');
+        }
+        b('box', 0, WALL_H - 0.3, d / 2 + 0.08, w, 0.25, 0.12, '#5b3a1e');
+        // Sacos de sal apilados junto a las esquinas
+        for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) b('box', sd * (w / 2 - 1.2), k * 0.45, d / 2 + 1 + (k % 2) * 0.2, 1.3, 0.45, 0.8, '#e7e5e4', { mat: 'flat' });
+        return 9;
+    },
+    // Eras de evaporación en terrazas sobre muretes, bajando desde el canal de madera que reparte la
+    // salmuera (como las salinas de interior escalonadas)
+    saltTerraces(b, rng, o = {}) {
+        const cols = o.cols || 4, rows = o.rows || 3, P = 4.2, STEP = 0.5;
+        for (let j = 0; j < rows; j++) {
+            const y = 0.35 + (rows - 1 - j) * STEP, z = (j - (rows - 1) / 2) * P;
+            for (let i = 0; i < cols; i++) {
+                const x = (i - (cols - 1) / 2) * P;
+                b('box', x, 0, z, P - 0.1, y, P - 0.1, '#a8a29e', { mat: 'stone' });                   // murete
+                b('box', x, y, z, P - 0.1, 0.12, P - 0.1, '#6b4226', { mat: 'flat' });                // borde de madera
+                b('box', x, y + 0.12, z, P - 0.7, 0.03, P - 0.7, pick(rng, [GC.salt, '#fce7f3', GC.saltPan, '#f8fafc']), { mat: 'flat' });
+                if (rng() < 0.35) b('cone', x + (rng() - 0.5), y + 0.14, z + (rng() - 0.5), 1.1, 0.6, 1.1, '#f8fafc', { mat: 'flat' });
+            }
+        }
+        // Canal de madera sobre postes por lo alto de las eras
+        const zc = -rows / 2 * P - 0.6, yc = 0.35 + (rows - 1) * STEP + 0.7;
+        b('box', 0, yc, zc, cols * P, 0.3, 0.45, '#6b4226', { mat: 'flat' });
+        for (let i = 0; i <= cols; i++) b('box', (i - cols / 2) * P, 0, zc, 0.2, yc, 0.2, '#5b3a1e');
+        return Math.max(cols, rows) * P / 2 + 1;
+    },
+    // Torre de graduación: muro largo de ramaje sobre un entramado de madera por el que gotea la
+    // salmuera (se concentra con el viento), pila de recogida abajo y molino que bombea
+    graduationTower(b, rng, o = {}) {
+        const L = o.len || 22, H = 7.5, T = 2.4;
+        b('box', 0, 0, 0, L + 0.8, 0.45, T + 1.8, '#78716c', { mat: 'stone' });
+        b('box', 0, 0.45, 0, L, H - 1, T, '#55623a');
+        const n = Math.round(L / 2.75);
+        for (let i = 0; i <= n; i++) for (const sd of [-1, 1]) b('box', -L / 2 + i * L / n, 0.45, sd * (T / 2 + 0.12), 0.25, H - 0.45, 0.25, '#5b3a1e');
+        for (const y of [2.6, 4.9]) for (const sd of [-1, 1]) b('box', 0, y, sd * (T / 2 + 0.12), L, 0.18, 0.18, '#5b3a1e', { nr: true });
+        b('box', 0, H - 0.4, 0, L + 0.4, 0.3, T + 0.6, '#5b3a1e');
+        b('box', 0, H - 0.1, 0, L, 0.3, 0.5, '#6b4226');
+        const mx = L / 2 + 2.2;
+        b('box', mx, 0, 0, 0.6, H + 3, 0.6, '#5b3a1e');
+        b('box', mx, H + 3, 0.45, 0.35, 7, 0.08, '#e7e5e4', { rz: 0.5, nr: true });
+        b('box', mx, H + 3, 0.45, 0.35, 7, 0.08, '#e7e5e4', { rz: 0.5 + PI / 2, nr: true });
+        return L / 2 + 3;
+    },
+    // Pozo de salmuera: brocal de piedra, armazón de madera con polea y cubo
+    brineWell(b, rng) {
+        b('cyl', 0, 0, 0, 3, 0.9, 3, '#a8a29e', { mat: 'stone' });
+        b('cyl', 0, 0.86, 0, 2.4, 0.05, 2.4, '#a5d8e8', { mat: 'flat' });
+        for (const x of [-1.35, 1.35]) b('box', x, 0.9, 0, 0.2, 2.3, 0.2, '#5b3a1e');
+        b('box', 0, 3.15, 0, 3, 0.2, 0.2, '#5b3a1e');
+        b('cylc', 0, 3.0, 0, 0.5, 0.25, 0.5, '#3f3f46', { rz: PI / 2, nr: true });
+        b('cyl', 0.3, 1.9, 0, 0.45, 0.5, 0.45, '#6b4226', { nr: true });
+        return 2.5;
+    },
+    // Carro de sal: caja de madera con sal, dos ruedas y varas
+    saltCart(b, rng) {
+        b('box', 0, 0.7, 0, 1.6, 0.6, 2.6, '#8b5a2b');
+        b('box', 0, 1.3, 0, 1.4, 0.3, 2.3, '#f8fafc', { mat: 'flat' });
+        for (const sd of [-1, 1]) b('cylc', sd * 0.9, 0.55, 0, 1.1, 0.15, 1.1, '#3f2a1d', { rz: PI / 2 });
+        for (const sd of [-1, 1]) b('box', sd * 0.5, 0.75, 2.2, 0.1, 0.1, 1.8, '#5b3a1e', { nr: true });
+        return 2;
+    },
     longhouse(b, rng) {
         b.fit(8, 12);
         const { r, hollow } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
@@ -2559,19 +2647,31 @@ const RECIPES = {
     },
     // Salinas junto a una casa señorial: balsas de sal, montañas blancas, almacenes y casas de los salineros
     'Señorío de la Sal': (T) => {
-        // Calle mayor norte-sur: al oeste las balsas de sal, al este la casa señorial y las casas encaladas
-        const rx = 6;
+        // Salina señorial: la casa del salinero mayor preside una plaza con el pozo de salmuera, con
+        // dos alfolíes (almacenes de sal) a los lados; al sur, las eras en terrazas con su canal y la
+        // torre de graduación con su molino; al norte, casas encaladas de los salineros
         T.base(GC.gravel);
-        T.streets({ xs: [rx], zs: [], width: 7 });
-        T.put(-T.hx / 2 + rx / 2 - 1, -3, A.saltworks, { w: T.hx + rx - 12, d: T.hz * 2 - 12 }, 0, true);
-        for (const [x, z] of [[-T.hx + 8, T.hz - 5], [-T.hx * 0.45, T.hz - 4], [-6, T.hz - 5]]) T.put(x, z, A.saltPile, {}, 0, true);
-        T.put(-T.hx + 12, -T.hz + 3, A.warehouse, { w: 18, d: 9, wall: '#e2e8f0', sign: '#0369a1' }, PI, true);
-        T.put(rx + 15, -T.hz - 1, A.farmhouse, { wall: '#f8fafc' }, -PI / 2, true);
-        for (let k = 0; k < 3; k++) T.put(rx + 13, -3 + k * 12, A.house, { w: 13, d: 12, lw: 16, ld: 11, wall: pick(T.rng, ['#f8fafc', '#e0f2fe', '#f1f5f9']), roof: pick(T.rng, ['#1e3a8a', '#0369a1', '#475569']), lawnColor: '#9fbf6a' }, -PI / 2, true);
-        T.put(rx - 4.5, -T.hz + 4, A.truck, { cab: '#0369a1', box: '#f8fafc' }, 0, true);
-        T.furnish({ lampStep: 14, trees: false, cars: 0.25, extras: 0.4, oldLamps: true });
-        T.powerLine([[rx + 6.5, -T.hz - 30], [rx + 6.5, T.hz + 30]]);
-        for (let k = 0; k < 4; k++) T.scatter(1, k % 2 ? A.pallets : A.crates);
+        T.disc(0, 3, 20, 20, GC.tiles);
+        T.paintLocal(0, -5, 8, 6, GC.tiles);
+        T.paintLocal(0, 15, 4, 12, GC.pavingWarm);
+        T.paintLocal(-9, 3, 8, 3, GC.pavingWarm);
+        T.paintLocal(9, 3, 8, 3, GC.pavingWarm);
+        T.put(0, -12, A.saltManor, {}, 0, true);
+        T.put(-17, -1, A.alfoli, {}, PI / 2, true);
+        T.put(17, -1, A.alfoli, {}, -PI / 2, true);
+        T.put(0, 3, A.brineWell, {}, 0, true);
+        for (const [x, z] of [[-7, -2], [7, -2], [-7, 9], [7, 9]]) T.put(x, z, A.oldLamp, {}, 0, true);
+        for (const x of [-5, 5]) T.put(x, 6.5, A.bench, {}, PI, true);
+        T.put(-16, 16, A.saltTerraces, { cols: 4, rows: 3 }, 0, true);
+        T.put(14, 16, A.graduationTower, { len: 20 }, 0, true);
+        for (const [x, z] of [[-30, 6], [30, 4], [-29, -8]]) T.put(x, z, A.saltPile, {}, 0, true);
+        for (const [x, z, r] of [[-9, 10, 0.4], [10, -6, -0.3], [-27, 15, PI / 2]]) T.put(x, z, A.saltCart, {}, r, true);
+        for (const [x, z] of [[-21, -20], [21, -20]]) {
+            if (T.reliefL(x, z, 6) > 5) continue;
+            T.put(x, z, A.house, { w: 13, d: 12, lw: 14, ld: 12, floors: 1, wall: pick(T.rng, ['#f8fafc', '#f1f5f9']), roof: '#9a3412', lawn: false }, 0, true);
+        }
+        T.put(25, -9, A.truck, { cab: '#0e7490', box: '#f8fafc' }, PI / 2, true);
+        for (let k = 0; k < 3; k++) T.scatter(1, k % 2 ? A.pallets : A.crates);
     },
     // Aldea alpina: plaza con árbol de fiesta y puestos, chalets en corro mirando a la plaza
     'Aldehuela Alegre': (T) => {
@@ -2660,8 +2760,8 @@ const RECIPES = {
         T.powerLine([[6, -T.hz - 24], [6, T.hz + 24]], { step: 26 });
         T.put(-12, -T.hz + 12, A.farmhouse, {}, 0, true);
         T.put(14, -T.hz + 16, A.barn, {}, -PI / 2, true);
-        T.put(24, -T.hz + 6, A.silo, {}, 0, true);
-        T.put(24, -T.hz + 13, A.silo, { r: 4.5, h: 11 }, 0, true);
+        T.put(29, -T.hz + 6, A.silo, {}, 0, true);   // (no pegados al granero)
+        T.put(29, -T.hz + 15, A.silo, { r: 4.5, h: 11 }, 0, true);
         T.put(-20, -T.hz * 0.35, A.waterTower, {}, 0, true);
         T.put(-8, -T.hz * 0.3, A.greenhouse, { w: 8, d: 16 }, PI / 2, true);
         T.put(-8, -T.hz * 0.12, A.greenhouse, { w: 8, d: 16 }, PI / 2, true);
@@ -2983,7 +3083,10 @@ export function layoutTowns(env) {
         const c = SPOT_COORDS[name];
         const recipe = RECIPES[name];
         if (!c || !recipe) continue;
-        const T = makeTown({ kit, rng, S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
+        // Cada pueblo con su propio azar (sembrado con su nombre): cambiar uno no descoloca los demás
+        let seed = 2024;
+        for (const ch of name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
+        const T = makeTown({ kit, rng: mulberry32(seed), S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
         const n0 = kit.count();
         recipe(T);
         townStats[name] = kit.count() - n0;
