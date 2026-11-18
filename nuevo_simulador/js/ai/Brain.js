@@ -21,6 +21,7 @@ import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
 import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
+import * as Counter from './Counter.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -631,10 +632,16 @@ export function think(match, p, now) {
     {
         const m = p.materials, hard = m.stone + m.metal;
         // (en la fase 0, cuando ya ha looteado, aprovecha para llenarse de materiales)
-        const want = mats < 150 || (phase >= 2 && hard < 100 && mats < 450) || (phase >= 4 && mats < 250) || (phase === 0 && mats < 300);
+        // Cuánto quiere llevar: más según avanza la partida (el final se juega con muchos
+        // materiales) y según lo bien que gestiona los recursos
+        const target = [320, 380, 450, 520, 600, 650, 650][Math.max(0, Math.min(6, phase))] * (0.7 + res * 0.4);
+        c.matTarget = target;
+        const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         if (want && !inStorm) {
-            const need = clamp(1 - mats / 400) * (0.55 + res * 0.6) + (phase >= 4 ? 0.15 * res : 0);
-            add('FARM', need - rotUrgency * 0.9 - (nearest && nd < 8 ? 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)})`, want: hard < 100 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
+            let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.15 : 0);
+            // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
+            if (World.ready && rotUrgency < 0.35 && World.nearestResource(p.x, p.y, 1.2)) need += 0.18 + res * 0.12;
+            add('FARM', need - rotUrgency * 0.9 - (nearest && nd < 8 ? 0.4 : 0), { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null });
         }
     }
 
@@ -878,6 +885,8 @@ export function act(match, p, now) {
         moveStyle(match, p, b, now, bfMove);
         return bfMove;
     }
+    // Respuesta a sus construcciones: rampeando por encima de él → le rompe la rampa (ai/Counter.js)
+    if (p.shootTarget && Counter.tick(match, p, b, p.shootTarget, now)) p.shootTarget = null;
     moveStyle(match, p, b, now, move);
     const fix = patchCover(match, p, b, now);
     if (fix) {
@@ -1397,7 +1406,9 @@ function farmMove(p, b, g, now, inZone) {
         const res = st(p, 'resources');
         // Pica algo concreto (árbol, roca, coche, pared de casa...) hasta romperlo (ai/Breaks.js)
         const tgt = Breaks.farmTarget(p, r), mat = (tgt && tgt.mat) || r.mat;
-        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 2500 + res * 3500, goal: (m[mat] || 0) + 40 + res * 60 };
+        // Tanda: hasta acercarse a lo que quiere llevar (los que gestionan bien, más larga)
+        const short = Math.max(0, ((b.ctx && b.ctx.matTarget) || 400) - p.totalMaterials);
+        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 3500 + res * 5000, goal: (m[mat] || 0) + clamp(short, 60, 220) * (0.6 + res * 0.5) };
     }
     p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
     p._farm = f;
@@ -1569,7 +1580,9 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     if (hasSG && hpT >= 75 && rushK > 0.05) {
         if (!b.rushUntil || now > b.rushUntil + 1500) {
             const gapLvl = mechOf(p) - (e.ovr || 60) / 100;
-            const window = weak || enemyReload || e.isHealing || (m && unawareOf(e, p, now)) || gapLvl > 0.12;
+            // (encajado en su caja: le rompe la pared y entra con escopeta en vez de esperar fuera)
+            const boxedIn = d < 6 && Builds.enclosure(match, e).walls >= 3;
+            const window = weak || enemyReload || e.isHealing || boxedIn || (m && unawareOf(e, p, now)) || gapLvl > 0.12;
             if (window && rnd() < rushK * 1.6) {
                 b.rushUntil = now + 4000 + rushK * 3000;
                 say(match, p, 'rush', '¡Rusheando a ' + (e.nombre || 'su rival') + '!', now, 8000);
