@@ -22,6 +22,7 @@ import * as Loot from '../Loot.js';
 import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
 import * as Counter from './Counter.js';
+import * as Height from './Height.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -160,6 +161,8 @@ export function perceive(match, p, now) {
         for (const m of b.mem.values()) { const d = hyp(p.x, p.y, m.x, m.y); if (d < nkd) { nkd = d; nk = m; } }
         if (nk && nkd < 12 && rnd() < 0.5) facing = Math.atan2(nk.y - p.y, nk.x - p.x);
     }
+    // Andando: de vez en cuando echa un vistazo a los lados y atrás (los de buena percepción, más)
+    else if (!(p.aimUntil && now < p.aimUntil) && rnd() < 0.18 + per * 0.3) facing += (rnd() - 0.5) * Math.PI * 1.6;
     // Acaba de oír algo cerca (pasos, picar, disparos...): gira la cabeza hacia ahí (los que tienen
     // buena percepción casi siempre), así luego le ve
     if (!(p.aimUntil && now < p.aimUntil)) {
@@ -461,6 +464,12 @@ function fightValue(match, p, b, m, c, now) {
     else bonus = 0.04;
     const surv = st(p, 'survival');
     let v = -0.45 + agr * agrW + bonus + adv * (0.35 + pick * 0.9) + third - crowd * (0.06 + pick * 0.14) * crowdK - (d / 20) * 0.35 * distK;
+    // Instinto de supervivencia: con mucha gente viva, una pelea que no hace falta es regalar
+    // puestos (y más en un lobby cerrado, donde la colocación vale mucho). Los que sobreviven y
+    // leen bien la partida lo tienen más claro; una kill fácil se coge igual
+    const aliveK = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
+    const survS = st(p, 'survival');
+    if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8);
     v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
     // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
     v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
@@ -755,7 +764,8 @@ export function think(match, p, now) {
             + f.nearMe * (0.1 + pk * 0.2) - f.numbers * (0.15 + pk * 0.15) + (f.reloading && f.d < 5 ? 0.1 + pk * 0.15 : 0);
         const dWhy = f.nearMe >= 1 ? `Tiene ${f.nearMe + 1} rivales encima: sale de ahí`
             : f.numbers < 0 ? `Están 1 contra 2: se retira` : `La pelea con ${m.ref.nombre} pinta mal (${Math.round(hpT)} de vida)`;
-        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0), { target: m.ref, why: dWhy });
+        const aliveD = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
+        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12), { target: m.ref, why: dWhy });
         // Surge: dar alguna bala sin comprometerse
         if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
             add('TAG', c.surge * 0.95 + 0.1 - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
@@ -913,6 +923,10 @@ function setGoal(match, p, b, g, now) {
 // ---------- ejecución por tick ----------
 // Devuelve el punto al que moverse ahora ({x, y}) o null para quedarse quieto; fija a quién dispara.
 export function act(match, p, now) {
+    // Altura (ai/Height.js): tope de torre, asegurarse arriba y no tirarse al vacío
+    return Height.tick(match, p, brainOf(p), now, actCore(match, p, now));
+}
+function actCore(match, p, now) {
     const move = actInner(match, p, now);
     const b = brainOf(p);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
@@ -1176,7 +1190,7 @@ function actInner(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (match.phaseIndex >= 5) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
-            return rotWaypoint(match, p, b, r, now) || { x: r.x, y: r.y };
+            return coverHop(match, p, b, r, now, inZone) || rotWaypoint(match, p, b, r, now) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
             selfDefense();
@@ -1311,7 +1325,9 @@ function underFire(match, p, b, now, threat) {
     if (f.counter == null) {
         const mv = b.mem.get(att.id);
         const sees = mv && memVisible(mv, now) && hasGun(p) && myAmmo(p, now).ready;
-        const light = f.dmg < 35 && hpT > 110;
+        // (a pecho descubierto solo si le tiene encima; de lejos se tapa primero y devuelve el
+        // fuego desde la caja, editando)
+        const light = f.dmg < 35 && hpT > 110 && hyp(p.x, p.y, att.x, att.y) < 3;
         const wantP = st(p, 'aggression') * 0.45 + st(p, 'aim') * 0.3 + st(p, 'fightPick') * 0.25 + pro(p, 'aim') * 0.15 - (light ? 0 : 0.5);
         f.counter = !!(sees && rnd() < wantP);
         if (f.counter) {
@@ -1333,8 +1349,10 @@ function underFire(match, p, b, now, threat) {
             if (m) { const a = Math.atan2(att.y - p.y, att.x - p.x) + (rnd() < 0.5 ? 1 : -1) * (1.2 + rnd() * 1.2), dd = hyp(p.x, p.y, att.x, att.y); m.x = clamp(p.x + Math.cos(a) * dd, 0, 100); m.y = clamp(p.y + Math.sin(a) * dd, 0, 100); m.t = now; m.err = 3; m.seenT = 0; }
         }
         p.isBoxed = true;
-        p.boxTimer = Math.max(p.boxTimer || 0, 1500);
-        b.coverUntil = now + 1500;
+        // Aguanta tapado un rato después del último disparo (los que sobreviven bien, más)
+        const hold = 1500 + st(p, 'survival') * 1800;
+        p.boxTimer = Math.max(p.boxTimer || 0, hold);
+        b.coverUntil = Math.max(b.coverUntil || 0, f.last + hold);
         if (!f.said) { f.said = true; b.history.unshift({ t: now, text: f.misread ? 'Le disparan: se tapa (hacia el lado que no es)' : 'Le disparan: se tapa' }); if (b.history.length > 6) b.history.length = 6; }
         // Si le ve, devuelve el fuego mientras sube las paredes (editará para asomarse), salvo que le
         // acaben de meter una ráfaga fuerte: entonces se queda tapado
@@ -1359,6 +1377,33 @@ function underFire(match, p, b, now, threat) {
     if (f.cover.none) return null;
     if (!f.said) { f.said = true; b.history.unshift({ t: now, text: 'Le disparan sin materiales: busca cobertura' }); if (b.history.length > 6) b.history.length = 6; }
     return { move: hyp(p.x, p.y, f.cover.x, f.cover.y) > 0.25 ? { x: f.cover.x, y: f.cover.y } : null };
+}
+
+// Rotar por coberturas: si un rival conocido (visto hace poco, a tiro) tiene línea de visión con
+// él y va a campo abierto, va a la siguiente cobertura que quede de camino (los que rotan y se
+// posicionan bien casi siempre; con mucha prisa, recto)
+function coverHop(match, p, b, r, now, inZone) {
+    if (!World.ready || (b.ctx && b.ctx.rotUrgency > 0.75)) { b.hop = null; return null; }
+    const H = b.hop;
+    if (H && now < H.until && hyp(p.x, p.y, H.x, H.y) > 0.3) return H;
+    if (H && now < H.until + 600) return null;                     // acaba de llegar: sigue
+    b.hop = null;
+    if (now < (b.hopCheck || 0)) return null;
+    b.hopCheck = now + 700;
+    const smart = (st(p, 'rotation') + st(p, 'positioning')) / 2;
+    let e = null, ed = rangeOf('RIFLE');
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || m.ref.isKnocked || now - m.t > 6000) continue;
+        const d = hyp(p.x, p.y, m.x, m.y);
+        if (d < ed && d > 2.5 && World.hasLineOfSight(p.x, p.y, m.x, m.y)) { ed = d; e = m; }
+    }
+    if (!e || rnd() > 0.3 + smart * 0.7) return null;
+    const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy) || 1;
+    const c = World.findCover(p.x + dx / L * 1.5, p.y + dy / L * 1.5, e.x, e.y, 2.5, inZone);
+    if (!c || ((c.x - p.x) * dx + (c.y - p.y) * dy) / L < 0.4) return null;   // que quede de camino
+    b.hop = { x: c.x, y: c.y, until: now + 3500 };
+    if (!b.hopSaid || now - b.hopSaid > 8000) { b.hopSaid = now; b.history.unshift({ t: now, text: `Rota de cobertura en cobertura (le puede ver ${e.ref.nombre})` }); if (b.history.length > 6) b.history.length = 6; }
+    return b.hop;
 }
 
 // Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
@@ -1635,7 +1680,9 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
             // (encajado en su caja: le rompe la pared y entra con escopeta en vez de esperar fuera)
             const boxedIn = d < 6 && Builds.enclosure(match, e).walls >= 3;
             const window = weak || enemyReload || e.isHealing || boxedIn || (m && unawareOf(e, p, now)) || gapLvl > 0.12;
-            if (window && rnd() < rushK * 1.6) {
+            const aliveK = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
+            const calm = b.mind && b.mind.type === 'closed' ? 1 - aliveK * 0.6 : 1 - aliveK * 0.3;
+            if (window && rnd() < rushK * 1.6 * calm) {
                 b.rushUntil = now + 4000 + rushK * 3000;
                 say(match, p, 'rush', '¡Rusheando a ' + (e.nombre || 'su rival') + '!', now, 8000);
             }

@@ -1178,11 +1178,15 @@ export function think(match, p, now) {
         let P = p._push;
         if (P && (P.target !== threat || now > P.until)) P = p._push = null;
         const committed = goalType === 'FIGHT' || goalType === 'THIRD' || goalType === 'CHASE';
-        if (!P && !p._bf && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
+        // Tope de altura (lo calcula la IA según la situación: ai/Height.js) y pausa entre subidas,
+        // para no acabar en una torre al cielo
+        const upNow = pz - World.heightAt(p.x, p.y);
+        const capH = p._heightCap ?? Infinity;
+        if (!P && !p._bf && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30 && upNow < capH - LEVEL_H * 0.5 && now >= (p._pushCd || 0)) {
             P = p._push = { target: threat, dir: dirToward(p, threat), base: B, steps: 0, until: now + 9000 };
         }
         if (P) {
-            if (P.steps >= 6 || pz > tz + LEVEL_H + 0.5 || d > 9) { p._push = null; p._buildGoal = null; }
+            if (P.steps >= 4 || pz > tz + LEVEL_H + 0.5 || d > 9 || upNow >= capH) { p._push = null; p._buildGoal = null; p._pushCd = now + 2500 + Math.random() * 2500; }
             else {
                 const [dx, dy] = DIRS[P.dir];
                 const L = feetLvl(pz, B);
@@ -1242,7 +1246,7 @@ export function think(match, p, now) {
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
         const wantUp = hill ? 0 : 2 + (skill > 0.7 ? 1 : 0);
-        if (levelsUp < wantUp && sumMats(p) > 90) { climbStep(b, 'Torre para el surge'); return; }
+        if (levelsUp < wantUp && sumMats(p) > 90 && pz - ground < (p._heightCap ?? Infinity)) { climbStep(b, 'Torre para el surge'); return; }
         p._buildGoal = null;
         // El cubo / lo alto de la torre se fija donde empieza (la rampa le sube y no debe
         // ponerse a hacer otro cubo un piso más arriba)
@@ -1280,7 +1284,7 @@ export function think(match, p, now) {
         if (b.playHigh === undefined) b.playHigh = agr * 0.5 + stat(p, 'positioning') * 0.5 + (Math.random() - 0.5) * 0.3 > 0.52;
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
         const wantUp = b.playHigh ? 2 + (stat(p, 'positioning') > 0.7 ? 1 : 0) : 0;
-        if (levelsUp < wantUp && sumMats(p) > 120) {
+        if (levelsUp < wantUp && sumMats(p) > 120 && pz - ground < (p._heightCap ?? Infinity)) {
             if (!climbStep(b, 'Subiendo capas')) b.playHigh = false;
             return;
         }
@@ -1301,6 +1305,11 @@ export function think(match, p, now) {
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
             const mat = pickMat(p, 'fight', match.phaseIndex);
+            // (muy por encima del tope de altura, p. ej. cruzando un valle: el tarp va bajando en rampa)
+            if (mat && L >= 1 && pz - ground > (p._heightCap ?? Infinity) + LEVEL_H) {
+                const d = Math.abs(p.vx) > Math.abs(p.vy) ? (p.vx > 0 ? 1 : 3) : (p.vy > 0 ? 2 : 0);
+                if (!has(match, 'ramp', ngx, ngy, L - 1, 0, B) && place(match, p, 'ramp', ngx, ngy, L - 1, (d + 2) % 4, mat, B, now)) { act(p, 'Tarp bajando', now); cooldown(120); return; }
+            }
             if (mat && place(match, p, 'floor', ngx, ngy, L, 0, mat, B, now)) { act(p, 'Tarp', now); cooldown(120); return; }
         }
     }

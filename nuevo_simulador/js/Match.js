@@ -506,7 +506,7 @@ export class Match {
             // Con el mundo 3D: aterrizar en suelo libre y no quedarse nunca dentro de un muro
             if (World.ready && !p.inBus) {
                 if ((p.isShockwaving || p._mantle) && typeof p._swZ === 'number') {
-                    p.z = p._swZ; // en el aire (onda de choque) o trepando (MatchPlayer): sin choques ni daño de caída
+                    p.z = p._swZ; p._fall = null; // en el aire (onda de choque) o trepando (MatchPlayer): sin choques ni daño de caída
                 } else if (p.isFlying) {
                     if (!p._landingSnapped) {
                         const w = World.nearestWalkable(p.finalTargetX, p.finalTargetY, 4);
@@ -552,10 +552,21 @@ export class Match {
                     } else if (p.airborne && !p.isShockwaving && !p.isFlying) {
                         p.airborne = false;
                     }
-                    // Caída (le rompieron la rampa o se tiró): daño a partir de ~3 pisos
-                    if (!p.airborne && prevZ - z > 9) {
-                        p.takeDamage(Math.round((prevZ - z - 9) * 6));
-                        this.log(`${p.nombre} cae desde ${Math.round(prevZ - z)} m`, "info");
+                    // Caída con gravedad (le rompieron la base o se tiró), como el jugador (play/Human.js):
+                    // si el suelo baja de golpe, cae acelerando; al tocar suelo, daño a partir de 9 m
+                    if (!(p._jumpUntil && now < p._jumpUntil) && (p._fall || z < prevZ - 0.7)) {
+                        const F = p._fall || (p._fall = { vz: 0, from: prevZ });
+                        F.vz -= 22 * dtSec;
+                        const nz = prevZ + F.vz * dtSec;
+                        if (nz > z) { z = nz; p.airborne = true; }
+                        else {
+                            const drop = F.from - z;
+                            p._fall = null; p.airborne = false;
+                            if (drop > 9) {
+                                p.takeDamage(Math.round((drop - 9) * 6));
+                                this.log(`${p.nombre} cae desde ${Math.round(drop)} m`, "info");
+                            }
+                        }
                     }
                     p.z = z;
                     const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;

@@ -749,13 +749,22 @@ export class MatchPlayer {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe
             if (Edits.door(match, this, wall, nx, ny, nowMs)) return true;
         }
-        if (!this._threat) {
-            // Rodearla: deslizarse a lo largo de la pared
-            const dx = nx - this.x, dy = ny - this.y;
-            const sx = wall.ax === 'h' ? this.x + dx : this.x, sy = wall.ax === 'h' ? this.y : this.y + dy;
-            if ((sx !== this.x || sy !== this.y) && !Builds.moveBlocked(match, this, this.x, this.y, sx, sy) && World.isWalkable(sx, sy)) {
-                this.x = sx; this.y = sy;
-                return true;
+        // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival)
+        if (!this._threat || this.inStorm) {
+            // Rodearla: deslizarse a lo largo de la pared (si va de frente contra ella, hacia un
+            // lado, y sigue por ese lado un rato; si ese lado también está cerrado, prueba el otro)
+            const dx = nx - this.x, dy = ny - this.y, stp = Math.hypot(dx, dy);
+            const h = wall.ax === 'h';
+            const along = h ? dx : dy;
+            const tryTo = (sx, sy) => (sx !== this.x || sy !== this.y) && !Builds.moveBlocked(match, this, this.x, this.y, sx, sy) && World.isWalkable(sx, sy);
+            if (Math.abs(along) > stp * 0.25) {
+                const sx = h ? this.x + dx : this.x, sy = h ? this.y : this.y + dy;
+                if (tryTo(sx, sy)) { this.x = sx; this.y = sy; return true; }
+            }
+            if (!this._wallSlide || nowMs > this._wallSlide.until) this._wallSlide = { side: Math.random() < 0.5 ? 1 : -1, until: nowMs + 1500 };
+            for (const side of [this._wallSlide.side, -this._wallSlide.side]) {
+                const sx = h ? this.x + side * stp : this.x, sy = h ? this.y : this.y + side * stp;
+                if (tryTo(sx, sy)) { this._wallSlide.side = side; this._wallSlide.until = nowMs + 1500; this.x = sx; this.y = sy; return true; }
             }
         }
         const w = this.inventory && (this.inventory.shotgun || this.inventory.rifle);
