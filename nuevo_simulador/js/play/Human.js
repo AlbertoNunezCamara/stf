@@ -455,7 +455,7 @@ function tryMantle(p, match, inp, z, now) {
         const vx = v[0] / vl, vy = v[1] / vl;
         if (vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
     }
-    for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1]) {
+    for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
