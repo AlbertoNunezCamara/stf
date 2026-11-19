@@ -17,6 +17,8 @@ export class Player {
         this.ovr = raw.ovr;
         this.style = styleOf(this.stats);
         this.spot = data.spot;
+        // Estrellas por spot (Carrera, spotMoves.js): cuánto se sabe cada spot. null fuera de la Carrera
+        this.spotStars = data.spotStars ? { ...data.spotStars } : null;
 
         // Persistent Stats
         this.gamesPlayed = 0;

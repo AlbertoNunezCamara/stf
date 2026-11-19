@@ -23,6 +23,16 @@
 //    regañadientes y los demás dudan en disputárselo si el dueño es de su nivel o mejor.
 // La distancia al spot actual no cuenta (se lanzan desde el bus). El humano nunca se mueve solo.
 //
+// Estrellas de un spot (0-6, p.prestige en la Carrera; p.spotStars en un torneo): cuánto se lo sabe de
+// memoria. Suben con cada evento jugado ahí (y un poco con cada partida que lo prueba en un torneo) y,
+// en los spots que ya no son el suyo, bajan una por semana hasta olvidarlo. En partida se traducen en
+// su preparación efectiva en ese spot (spotFamiliarity → MatchPlayer): sin estrellas no sabe dónde están
+// los cofres ni la ruta de loot, y lotea y pica peor. Un spot nuevo a mitad de torneo no se lo sabe.
+// También pesan al elegir spot: cambiarse a uno que no conoces sale caro, y más a los muy preparados.
+//
+// Pros (OVR ≥ TOP_LEVEL) en un torneo: los cabezotas (según su carácter) no huyen de su spot aunque
+// caigan pronto una y otra vez; el resto solo se va tras dos earlys seguidos.
+//
 // Mínimo de cofres según el OVR (MIN_CHESTS_BY_OVR): un pro no se conforma con un spot pobre. Los spots
 // por debajo de su mínimo no los elige nunca, y si su spot se le queda corto (porque ha subido de nivel o
 // venía así de inicio) busca otro en los días siguientes.
@@ -70,6 +80,17 @@ export function minChestsFor(p) {
 export const spotAllowedFor = (p, s) => validSpot(s) && chestsOf(s) >= minChestsFor(p);
 const andAllowed = (p, filter) => (s) => spotAllowedFor(p, s) && (!filter || filter(s));
 const FORCE_REVIEW_CHANCE = 0.3; // probabilidad diaria de buscar spot si el suyo está por debajo de su mínimo
+
+// ---- Estrellas (memoria del spot)
+export const STARS_MAX = 6;
+const STARS_FORGET_PER_DAY = 1 / 7;  // una estrella por semana en los spots que ya no son el suyo
+const STARS_PER_TRIAL_GAME = 0.15;   // lo que aprende de un spot por cada partida de torneo en él
+const STARS_TRIAL_MAX = 2;           // (probarlo en un torneo no da para sabérselo de memoria)
+const KNOW_WEIGHT = 2.2;             // cuánto pesa cada estrella al elegir spot (× preparación)
+export const starsIn = (p, s) => ((p && (p.spotStars || p.prestige)) || {})[s] || 0;
+// Preparación efectiva en un spot (multiplica la stat): 0 estrellas → 30 %, 5 o más → 100 %
+export const spotFamiliarity = (stars) => 0.3 + 0.7 * Math.min(1, Math.max(0, stars || 0) / 5);
+const prepOf = (p) => ((p.stats && typeof p.stats.preparation === 'number') ? p.stats.preparation : 50) / 100;
 
 const PRESSURE_WEIGHT = 60;  // peso de la presión en la puntuación de un spot
 const QUALITY_WEIGHT = 50;   // peso del valor (loot + centralidad)
@@ -144,6 +165,7 @@ function makeScorer(p, pr, quality, meta) {
         let v = (pr.p[s] || 0) * PRESSURE_WEIGHT * fear + (pr.c[s] || 0) * CROWD_WEIGHT - quality[s] * QUALITY_WEIGHT + k * quality[s]
             - spotEdge(p, s, meta) * EDGE_WEIGHT;
         if (s === p.spot && p.prestige) v -= Math.min(PRESTIGE_MAX, p.prestige[s] || 0) * PRESTIGE_STAY;
+        v -= Math.min(STARS_MAX, starsIn(p, s)) * KNOW_WEIGHT * (0.5 + prepOf(p)); // se lo sabe de memoria
         return v;
     };
 }
@@ -165,6 +187,14 @@ const OPPORTUNIST_CHANCE = 0.12; // tras cada partida, probabilidad de mirar si 
 const OPPORTUNIST_MARGIN = 8;    // cuánto mejor tiene que ser (en puntos de puntuación)
 const RETURN_CHANCE = 0.4;       // si está fuera de su spot de siempre, probabilidad de mirar si volver
 const HOME_BONUS = 5;            // familiaridad: el spot de siempre se valora algo más
+const PRO_FLEE_STREAK = 2;       // pros no cabezotas: earlys seguidos antes de pensar en irse
+
+// Pros cabezotas: no sueltan su spot a mitad de torneo. Depende del jugador (fijo) y de su agresividad
+// (35 % de los pacíficos, 65 % de los muy agresivos)
+function stubbornPro(p) {
+    const h = ((Number(p.id) || 0) * 2654435761 >>> 0) % 100;
+    return h < 35 + aggressionOf(p) * 0.3;
+}
 
 // sim: Simulation · player: Player (global) que acaba de terminar una partida (matchHistory[0])
 export function maybeMoveSpotAfterMatch(sim, player) {
@@ -193,18 +223,29 @@ export function maybeMoveSpotAfterMatch(sim, player) {
     const quality = spotQuality();
     const score = makeScorer(player, pressure, quality, null);
 
-    // Avisos por resultados malos con un rival al que no consigue ganar el spot (los agresivos
-    // se lo toman con más calma)
-    player._spotStrikes = player._spotStrikes || 0;
-    if (good) player._spotStrikes = 0;
-    else if (early) {
-        let add = outlasted.length ? 1 : 0.5;
-        if (outlasted.length && Math.max(...outlasted.map(ovrOfPlayer)) >= ovrOfPlayer(player) + 8) add += 1;
-        player._spotStrikes += add * fear;
+    // Pros: los cabezotas no se van (lo intentan hasta hacerse con el spot); el resto, tras dos earlys seguidos
+    const isPro = ovrOfPlayer(player) >= TOP_LEVEL;
+    const stubborn = isPro && stubbornPro(player);
+    let wantFlee = false;
+    if (isPro) {
+        player._earlyStreak = early ? (player._earlyStreak || 0) + 1 : 0;
+        wantFlee = !stubborn && player._earlyStreak >= PRO_FLEE_STREAK && Math.random() < FLEE_CHANCE;
+        if (wantFlee) player._earlyStreak = 0;
+    } else {
+        // Avisos por resultados malos con un rival al que no consigue ganar el spot (los agresivos
+        // se lo toman con más calma)
+        player._spotStrikes = player._spotStrikes || 0;
+        if (good) player._spotStrikes = 0;
+        else if (early) {
+            let add = outlasted.length ? 1 : 0.5;
+            if (outlasted.length && Math.max(...outlasted.map(ovrOfPlayer)) >= ovrOfPlayer(player) + 8) add += 1;
+            player._spotStrikes += add * fear;
+        }
+        wantFlee = player._spotStrikes >= FLEE_STRIKES && Math.random() < FLEE_CHANCE;
     }
 
     let target = null;
-    if (player._spotStrikes >= FLEE_STRIKES && Math.random() < FLEE_CHANCE) {
+    if (wantFlee) {
         // (a) Huir: a un spot menos disputado (en closed, mejor uno libre)
         const here = pressure.p[player.spot] || 0;
         const ranked = rankedAlternatives(player.spot, score, andAllowed(player, s => (pressure.p[s] || 0) < here * 0.8 + 0.001));
@@ -213,7 +254,7 @@ export function maybeMoveSpotAfterMatch(sim, player) {
     } else if (player._homeSpot && player.spot !== player._homeSpot && Math.random() < RETURN_CHANCE) {
         // (b) Volver a su spot de siempre si ahora está mejor que el actual
         if (spotAllowedFor(player, player._homeSpot) && score(player._homeSpot) - HOME_BONUS < score(player.spot)) target = player._homeSpot;
-    } else if (Math.random() < OPPORTUNIST_CHANCE) {
+    } else if (!stubborn && !(isPro && early) && Math.random() < OPPORTUNIST_CHANCE) { // (un pro no se va justo tras un early: eso sería huir)
         // (c) Oportunista: hay un spot claramente mejor (p. ej. uno libre con buen loot)
         const best = pickAmongTop(rankedAlternatives(player.spot, score, andAllowed(player)), 2);
         if (best && best.score < score(player.spot) - OPPORTUNIST_MARGIN) target = best.s;
@@ -254,6 +295,12 @@ export function rememberTournamentMoves(career, sim) {
             const start = m.games;
             const prevStart = i === 0 ? 0 : moves[i - 1].games;
             const after = chrono.slice(start, end), before = chrono.slice(prevStart, start);
+            // Memoria: cada partida en el spot probado le enseña un poco (sin llegar a sabérselo)
+            if (after.length) {
+                cp.prestige = cp.prestige || {};
+                const cur = cp.prestige[m.to] || 0;
+                if (cur < STARS_TRIAL_MAX) cp.prestige[m.to] = Math.min(STARS_TRIAL_MAX, cur + after.length * STARS_PER_TRIAL_GAME);
+            }
             if (!after.length || !before.length) return;
             const delta = mean(after) - mean(before);
             cp.spotTrials = cp.spotTrials || {};
@@ -270,7 +317,6 @@ export function rememberTournamentMoves(career, sim) {
 const DAILY_CHANCE = 0.025;   // probabilidad base, por jugador y día, de revisar su spot
 const DAILY_MARGIN = 7;       // cuánto mejor tiene que ser el spot nuevo para cambiar
 const REST_DECAY = 0.9;       // el "malestar" tras un mal evento decae cada día
-const PRESTIGE_DECAY = 0.99;  // el prestigio de un spot que ya no ocupas se va apagando
 
 // career: Career · nextEvent: próximo evento programado (o null) · daysToNext: días que faltan
 // Devuelve la lista de cambios [{ player, from, to }].
@@ -300,7 +346,8 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
 
     for (const p of players) {
         p._restless = (p._restless || 0) * REST_DECAY;
-        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot) { p.prestige[k] *= PRESTIGE_DECAY; if (p.prestige[k] < 0.05) delete p.prestige[k]; }
+        // Memoria: en los spots que ya no son el suyo pierde una estrella por semana hasta olvidarlos
+        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
         if (isHumanPlayer(p) || !validSpot(p.spot)) continue;
         let chance = DAILY_CHANCE * timeBoost * (1 + p._restless);
         if (closedSet && closedSet.has(p)) chance *= 2;

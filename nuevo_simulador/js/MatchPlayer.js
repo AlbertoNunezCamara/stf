@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import { styleOf } from './Stats.js';
+import { spotFamiliarity } from './spotMoves.js';
 
 export class MatchPlayer {
     constructor(globalPlayer, spotOverride = null) {
@@ -151,6 +152,11 @@ export class MatchPlayer {
         this.currentMicro = this.microGame; // for loot modifiers
         // Sub-stats (FIFA) y estilo de juego: los usa el cerebro de la IA (ai/Brain.js)
         this.stats = { ...(globalPlayer.stats || {}) };
+        // Carrera: la preparación (saberse cofres, ruta de loot y de picar) depende de las estrellas que
+        // tenga en el spot donde cae; uno nuevo no se lo sabe (spotMoves.js)
+        if (globalPlayer.spotStars && typeof this.stats.preparation === 'number') {
+            this.stats.preparation = Math.round(this.stats.preparation * spotFamiliarity(globalPlayer.spotStars[this.spot] || 0));
+        }
         this.style = globalPlayer.style || styleOf(this.stats);
         this.ovr = globalPlayer.ovr || Math.round((this.microGame + this.macroGame + this.gameSens) / 3);
 

@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
@@ -546,6 +546,8 @@ function fastSimMatch(players, scoring, playersPerMatch) {
         // Weighted performance system
         const perf = lobby.map(p => {
             let performance = p.microGame * 0.4 + p.macroGame * 0.35 + p.gameSens * 0.25;
+            // Saberse el spot (estrellas): mejor loot y materiales desde el principio
+            performance += (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
             // Base randomness (players with high macro are more consistent)
             const consistencyFactor = 1 - (p.macroGame / 100) * 0.4; // 0.6 to 1.0
             performance += (Math.random() * 25 - 12.5) * consistencyFactor;
@@ -1391,7 +1393,8 @@ class Career {
             stats: p.stats ? { ...p.stats } : null,
             // En directo, el usuario (id HUMAN_ID → Simulation lo trata como humano) cae según su
             // preferencia del modo Jugar: null = salta a mano; si no, cae solo en ese spot.
-            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot
+            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot,
+            spotStars: { ...(p.prestige || {}) } // memoria de cada spot (preparación en partida)
         }));
 
         const config = this.presetConfig(event.presetId);
@@ -1452,7 +1455,8 @@ class Career {
             id: p.id, nombre: p.nombre,
             microGame: p.microGame, macroGame: p.macroGame,
             gameSens: p.gameSens, spot: p.spot,
-            stats: p.stats ? { ...p.stats } : null
+            stats: p.stats ? { ...p.stats } : null,
+            know: spotFamiliarity(starsIn(p, p.spot)) // 0,3-1: cuánto se sabe su spot
         }));
 
         const scoring = config.scoring;
@@ -1568,7 +1572,8 @@ class Career {
             // Victim selection: low skill = slightly more likely, but very noisy
             const candidates = vulnerable.filter((_, i) => i !== killerIdx);
             const victimWeights = candidates.map(p => {
-                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15;
+                // (saberse el spot = mejor loot y materiales: algo menos expuesto)
+                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15 + ((p.know ?? 0.65) - 0.65) * 12;
                 return Math.max(10, 60 - skill + Math.random() * 80);
             });
             const totalW = victimWeights.reduce((a, b) => a + b, 0);
@@ -3703,7 +3708,7 @@ function _openPlayerDetailModal(career, playerId) {
     const stHere = player.spotStats && player.spotStats[player.spot];
     const prest = Math.round(((player.prestige && player.prestige[player.spot]) || 0) * 10) / 10;
     const spotExp = (stHere && stHere.n) || prest
-        ? `<div class="player-detail-spot-moves">Prestigio ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
+        ? `<div class="player-detail-spot-moves" title="Estrellas: cuánto se sabe el spot (cofres, ruta de loot y de picar). Bajan una por semana en los spots que deja">Estrellas ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
         : '';
     const spotHtml = `
             <div class="player-detail-spot">
@@ -3714,6 +3719,10 @@ function _openPlayerDetailModal(career, playerId) {
                 </div>
                 ${spotEditor}
                 ${spotExp}
+                ${(() => {
+                    const others = Object.entries(player.prestige || {}).filter(([k, v]) => k !== player.spot && v >= 0.5).sort((a, b) => b[1] - a[1]);
+                    return others.length ? `<div class="player-detail-spot-moves">Recuerda: ${others.slice(0, 5).map(([k, v]) => `${escapeHtmlCareer(k)} ${'★'.repeat(Math.min(STARS_MAX, Math.round(v)))}`).join(' · ')}</div>` : '';
+                })()}
                 ${player.joinedDateString ? `<div class="player-detail-spot-moves"><i class="fas fa-user-plus"></i> Se unió a la carrera el ${escapeHtmlCareer(player.joinedDateString)} (Temporada ${player.joinedSeason ?? '-'}): los eventos anteriores cuentan como no jugados</div>` : ''}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
