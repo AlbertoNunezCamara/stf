@@ -110,7 +110,7 @@ const piecesIn = (I, gx, gy) => I.tiles.get(tKey(gx, gy)) || [];
 export function pieceCenter(q) {
     let x = (q.gx + 0.5) * TILE, y = (q.gy + 0.5) * TILE;
     if (q.kind === 'wall') { x += DIRS[q.dir][0] * TILE / 2; y += DIRS[q.dir][1] * TILE / 2; }
-    const z = bottomOf(q) + (q.kind === 'floor' ? 0.1 : q.kind === 'cone' ? 0.8 : LEVEL_H / 2);
+    const z = bottomOf(q) + (q.kind === 'floor' ? 0.1 : q.kind === 'cone' ? CONE_H / 2 : LEVEL_H / 2);
     return { x, y, z };
 }
 
@@ -180,7 +180,38 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
         unregister(I, old);
         settle(match);
     }
+    // Pared pegada al terreno: se pone sola la otra (encima si casi la tapa la cuesta, debajo si
+    // queda un hueco por el que se ve y se dispara). Para el humano y los bots; gasta material.
+    if (kind === 'wall' && !autoWall) {
+        const extra = autoWallLvl(q);
+        if (extra !== null) {
+            autoWall = true;
+            try { place(match, p, 'wall', gx, gy, extra, dir, mat, base, now); } finally { autoWall = false; }
+        }
+    }
     return q;
+}
+let autoWall = false;
+// Lo que sobresale por encima del terreno (si es menos, va otra encima) y el hueco por debajo
+// (si lo hay y es de menos de medio piso y algo, va otra debajo)
+const AUTO_WALL_SHOW = 2.2, AUTO_WALL_GAP = [0.5, 2.6];
+function autoWallLvl(q) {
+    const b = bottomOf(q);
+    let gMin = Infinity, gMax = -Infinity;
+    for (let k = 0; k <= 6; k++) {
+        const u = (0.08 + 0.84 * k / 6) * TILE;
+        for (const off of [-0.06, 0.06]) {
+            const x = q.ax === 'h' ? q.ex * TILE + u : q.ex * TILE + off;
+            const y = q.ax === 'h' ? q.ey * TILE + off : q.ey * TILE + u;
+            const g = World.heightAt(x, y);
+            if (g < gMin) gMin = g;
+            if (g > gMax) gMax = g;
+        }
+    }
+    if (b + LEVEL_H - gMax < AUTO_WALL_SHOW && b + LEVEL_H > gMax - 0.1) return q.lvl + 1;
+    const gap = b - gMin;
+    if (gap > AUTO_WALL_GAP[0] && gap < AUTO_WALL_GAP[1]) return q.lvl - 1;
+    return null;
 }
 
 // ¿Cabe aquí una pieza? Devuelve la pieza (sin colocar ni gastar nada) o null. La usa place() y
@@ -219,7 +250,7 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     const cx = (gx + 0.5) * TILE, cy = (gy + 0.5) * TILE;
     if (kind !== 'wall' && bottomOf(q) < gz + 1 && !World.isWalkable(cx, cy) && !(World.isIndoor && World.isIndoor(cx, cy))) return null;
     // Enterrada del todo (un suelo puede quedar algo hundido en una cuesta, como en Fortnite)
-    if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? 1.6 : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
+    if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? CONE_H : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
     return q;
 }
 
@@ -511,8 +542,8 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
 //    null (quitada) o [dir, h0, h1] (dir = hacia dónde sube, -1 plano; alturas en pisos).
 //    2 casillas seguidas → media rampa; 3 → rampa en L; 4 en recorrido → rampa en U; las 4 de
 //    otra forma (en dos trazos o con un salto en diagonal) → rampa entera hacia donde se arrastra.
-export const CONE_H = 1.6;      // altura del pico del cono
-export const CONE_UP = 3.2;     // altura de las esquinas levantadas al editarlo
+export const CONE_H = 3.4;      // altura del pico del cono (desde el pico, saltando, se sube un piso)
+export const CONE_UP = LEVEL_H; // altura de las esquinas levantadas al editarlo (2 de un lado = rampa)
 export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : 2;
 export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
 const clampI = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
@@ -927,27 +958,87 @@ function rampUnderFeet(match, x, y, z) {
 
 // Editar: tu pieza (editable) a la que apuntas; si la mira no da justo en ninguna, la tuya más
 // cercana a la línea de la mira (hasta 1,5 m de ella) dentro del alcance (reach, en unidades).
-// A, B = extremos del rayo en unidades de mapa ([x, y, alto]).
+// A, B = extremos del rayo en unidades de mapa ([x, y, alto]). El rayo sale de la cámara (detrás
+// del jugador): solo cuenta desde 1 m antes del jugador, para no coger la rampa que pisa o la que
+// tiene detrás. Las rampas y conos cuentan por su superficie, no por su caja (la caja tapaba la
+// pared de al lado o de detrás). En la junta de una rampa con una pared suya (a menos de 0,5 m), la pared.
 export function aimOwnPiece(match, p, A, B, reach, now = Date.now()) {
     if (!match || !match.builds || !match.builds.length) return null;
-    const h = segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, null, true);
-    if (h && isMine(h.piece, p) && editGrid(h.piece)) return h.piece;
-    if (h && !isMine(h.piece, p)) return h.piece;     // otra pieza delante: es esa (y no se puede)
     const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
-    const L2 = dx * dx + dy * dy + dz * dz || 1;
-    let best = h ? h.piece : null, bd = 1.5;
+    const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const tp = ((p.x - A[0]) * 8 * dx + (p.y - A[1]) * 8 * dy + (pz + 1.2 - A[2]) * dz) / L2;
+    const ts = Math.max(0, Math.min(0.9, tp - 1 / len));
+    const S0 = [A[0] + (B[0] - A[0]) * ts, A[1] + (B[1] - A[1]) * ts, A[2] + (B[2] - A[2]) * ts];
+    const segLen = len * (1 - ts);
+    const near = (q) => { const c = pieceCenter(q); return Math.hypot(c.x - p.x, c.y - p.y) <= reach; };
+    const ok = (q) => isMine(q, p) && editGrid(q) && near(q);
+    const hits = [];
     for (const q of match.builds) {
-        if (!isMine(q, p) || !editGrid(q)) continue;
-        const c = pieceCenter(q);
-        if (Math.hypot(c.x - p.x, c.y - p.y) > reach) continue;
-        const wx = (c.x - A[0]) * 8, wy = (c.y - A[1]) * 8, wz = c.z - A[2];
-        const t = (wx * dx + wy * dy + wz * dz) / L2;
-        if (t <= 0) continue;
-        const d = Math.hypot(wx - dx * t, wy - dy * t, wz - dz * t);
-        if (d < bd) { bd = d; best = q; }
+        if (isOpen(q, now)) continue;
+        // Rampas y conos por su superficie (su caja entera tapaba la pared de detrás); si el rayo
+        // solo pasa por su caja (por debajo), solo cuenta si no da en nada más
+        let t = hitPiece(q, S0[0], S0[1], S0[2], B[0], B[1], B[2], q.kind === 'wall' || q.kind === 'floor');
+        if (t === null && (q.kind === 'ramp' || q.kind === 'cone')) {
+            const tb = hitPiece(q, S0[0], S0[1], S0[2], B[0], B[1], B[2], true);
+            if (tb !== null) t = tb + 10;
+        }
+        if (t !== null && t >= 0 && t <= 11) hits.push({ q, t });
     }
-    return best;
+    hits.sort((a, b) => a.t - b.t);
+    const first = hits[0];
+    if (first && first.t < 10) {
+        if (ok(first.q)) {
+            if (first.q.kind !== 'wall') {
+                const f = first.q;
+                const w = hits.find(h => h.q.kind === 'wall' && (h.t - first.t) * segLen < 0.5 && ok(h.q) && wallTouches(h.q, f.gx, f.gy));
+                if (w) return w.q;
+            }
+            return first.q;
+        }
+        if (!isMine(first.q, p)) return first.q;     // otra pieza delante: es esa (y no se puede)
+    }
+    // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
+    // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
+    let best = first && first.t < 10 ? first.q : null, bd = 1.5;
+    for (const q of match.builds) {
+        if (!ok(q)) continue;
+        for (const c of piecePoints(q)) {
+            const wx = (c.x - A[0]) * 8, wy = (c.y - A[1]) * 8, wz = c.z - A[2];
+            const t = (wx * dx + wy * dy + wz * dz) / L2;
+            if (t <= ts) continue;
+            const d = Math.hypot(wx - dx * t, wy - dy * t, wz - dz * t);
+            if (d < bd) { bd = d; best = q; }
+        }
+    }
+    return best || (first && ok(first.q) ? first.q : null);
 }
+
+// Puntos de una pieza (en unidades de mapa; z en metros): 3×3 por su cara
+function piecePoints(q) {
+    const b = bottomOf(q), pts = [];
+    for (const i of [0.15, 0.5, 0.85]) for (const j of [0.1, 0.5, 0.9]) {
+        if (q.kind === 'wall') {
+            const s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE + i * TILE, L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+            pts.push(q.ax === 'h' ? { x: s0, y: L, z: b + j * LEVEL_H } : { x: L, y: s0, z: b + j * LEVEL_H });
+        } else {
+            const h = q.kind === 'floor' ? 0.1 : (surfaceHeight(q, i, j) ?? LEVEL_H / 2);
+            pts.push({ x: (q.gx + i) * TILE, y: (q.gy + j) * TILE, z: b + h });
+        }
+    }
+    return pts;
+}
+
+// ¿La pared está en uno de los 4 bordes de la casilla (gx, gy)?
+function wallTouches(w, gx, gy) {
+    return w.ax === 'h' ? w.ex === gx && (w.ey === gy || w.ey === gy + 1) : w.ey === gy && (w.ex === gx || w.ex === gx + 1);
+}
+
+// Ver a través de una rampa o un cono mientras se edita (como en Fortnite: solo quien la edita).
+// Quien edita deja q.editBy = su id (el humano en play/Human.js; los bots, en su IA). Para la
+// línea de visión: segmentHit(..., skip = sightSkip(p)) ignora las piezas que p ve a través.
+export const seeThrough = (q, p) => !!p && q.editBy === p.id && (q.kind === 'ramp' || q.kind === 'cone');
+export const sightSkip = (p, also = null) => (q) => seeThrough(q, p) || (also ? also(q) : false);
 
 export const isMine = (q, p) => !q.static && (q.owner === p.id || (p.team != null && q.team === p.team));
 
@@ -1030,7 +1121,10 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
             if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
-            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + low);
+            // El cono sin editar es más empinado que una rampa (3,4 m en 2 m): se sube andando igual
+            const lo = q.kind === 'cone' && !q.edit && !airborne && (ox || oy)
+                ? Math.max(low, CONE_H / (TILE * 4) * Math.hypot(ox, oy) * 8 * 1.05 + 0.3) : low;
+            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + lo);
             if (o > 0) out.set(q, (out.get(q) || 0) + o);
         }
     }
