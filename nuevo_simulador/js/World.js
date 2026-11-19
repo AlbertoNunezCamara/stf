@@ -738,7 +738,9 @@ function roofHeight(roof, mx, my, pad = 0) {
     const dx = mx * S - HALF - roof.x, dz = my * S - HALF - roof.z, c = Math.cos(roof.ry), s = Math.sin(roof.ry);
     const px = dx * c - dz * s, pz = dx * s + dz * c, P = pad * S;
     if (Math.abs(px) > roof.span / 2 + P || Math.abs(pz) > roof.len / 2 + P) return -Infinity;
-    return roof.y + roof.H * Math.max(0, 1 - Math.abs(px) / (roof.span / 2));
+    // (a cuatro aguas, los extremos también bajan)
+    const e = roof.hip ? Math.max(Math.abs(px), Math.abs(pz) - (roof.len - roof.span) / 2) : Math.abs(px);
+    return roof.y + roof.H * Math.max(0, 1 - e / (roof.span / 2));
 }
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {

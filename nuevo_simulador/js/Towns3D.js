@@ -250,6 +250,38 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
     for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
 }
 
+// Tejado a cuatro aguas sobre W × D: cumbrera a lo largo del lado largo y faldones triangulares en los
+// extremos (prisma central + dos medias pirámides; con planta cuadrada, una pirámide). Con alero,
+// remate de cumbrera e hiladas. Rompible y pisable como el de dos aguas (objeto 'roof', hip: true).
+function hipRoof(b, x, y, z, W, H, D, color, o = {}) {
+    const alongX = W >= D, span = Math.min(W, D), len = Math.max(W, D), core = len - span;
+    const ry = alongX ? PI / 2 : 0, M = o.mat || 'flat';
+    const put = (type, px, py, pz, sx, sy, sz, c, rz = 0, nr = false) =>
+        b(type, alongX ? x + pz : x + px, py, alongX ? z - px : z + pz, sx, sy, sz, c, { mat: M, ry, rz, nr });
+    const tag = (type) => {
+        const list = KIT && KIT.items.get(type + '|' + M), it = list && list[list.length - 1];
+        if (it) it.roof = { x: it[0], y: it[1], z: it[2], span, H, len, ry: it[8], hip: true };
+    };
+    if (core > 0.05) {
+        put('gable', 0, y, 0, span, H, core, color); tag('gable');
+        for (const e of [-1, 1]) put('pyr', 0, y, e * core / 2, span, H, span, color);
+    } else { put('pyr', 0, y, 0, span, H, span, color); tag('pyr'); }
+    const a = Math.atan2(H, span / 2), L = Math.hypot(span / 2, H);
+    const dark = shade(color, 0.8), trim = o.trim || shade(color, 0.58);
+    if (core > 0.3) {
+        const n = Math.max(2, Math.round(L / 0.7));
+        for (const sd of [-1, 1]) for (let k = 1; k <= n; k++) {
+            const t = (k - 0.35) / n * L, l = core + 2 * t * Math.cos(a) * 0.9;
+            put('box', sd * (t * Math.cos(a) + 0.03 * Math.sin(a)), y + H - t * Math.sin(a) + 0.03 * Math.cos(a), 0, 0.14, 0.05, l, dark, -sd * a, true);
+        }
+        put('box', 0, y + H - 0.12, 0, 0.36, 0.22, core + 0.1, trim, 0, true);
+    }
+    for (const sd of [-1, 1]) {
+        put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.12, trim, 0, true);
+        put('box', 0, y - 0.2, sd * (len / 2 - 0.03), span + 0.12, 0.26, 0.12, trim, 0, true);
+    }
+}
+
 // Ventanas en cuadrícula en las 4 fachadas (marco + alféizar + cristal). Cada ventana varía un poco:
 // cristal más oscuro, cortinas, persiana medio bajada o luz encendida. Opciones extra:
 // o.ac (prob. de aparato de aire acondicionado bajo la ventana), o.flowers (jardinera), o.shutters
@@ -1329,7 +1361,7 @@ const A = {
                 s('gable', -w / 4, h + 1.7, (zf + 0.15) / 2, 2.2, 0.9, zf + 0.15, roof, { mat: 'flat' });
                 s('box', -w / 4, h + 0.4, d / 4 + 0.82, 1.0, 0.9, 0.05, PAL.glass, { mat: 'glass' });
             }
-        } else s('pyr', 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof, { mat: 'flat' });
+        } else hipRoof(s, 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof);
         // Canalón y bajante
         s('box', 0, h - 0.25, d / 2 + 0.55, w + 1.0, 0.18, 0.18, '#d4d4d8', { mat: 'metal' });
         s('box', -w / 2 - 0.3, 0, d / 2 + 0.45, 0.12, h - 0.2, 0.12, '#d4d4d8', { mat: 'metal' });
@@ -1644,7 +1676,7 @@ const A = {
         const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'metal', furn: 'store', bigDoor: 3.6, winP: 0.3, frame: '#64748b', inner: '#9ca3af', floor: '#6b7280', doorColor: '#475569', partition: false });
         const g0 = b; b = r;
         const n = Math.max(2, Math.floor(w / 6));
-        for (let i = 0; i < n; i++) b('gable', -w / 2 + (i + 0.5) * w / n, h, 0, w / n, 2.2, d, '#64748b', { mat: 'metal' });
+        for (let i = 0; i < n; i++) gableRoof(b, -w / 2 + (i + 0.5) * w / n, h, 0, w / n + 0.2, 2.2, d + 0.8, o.roof || '#64748b', { ridge: 'z', mat: 'metal' });
         if (!hollow) for (let i = 0; i < n; i++) b('box', -w / 2 + (i + 0.5) * w / n, 0, d / 2 + 0.06, w / n - 2.4, 4.6, 0.1, '#cbd5e1', { mat: 'metal' });
         b('box', 0, h - 1.8, d / 2 + 0.2, w * 0.4, 1.1, 0.1, o.sign || '#1e3a8a');
         b = g0;
@@ -1972,10 +2004,10 @@ const A = {
         const { r: m, hollow } = body(b, rng, W, D, 2, wall, { mat: 'stone', furn: 'home', frame: '#ffffff', inner: '#f5f0e6', doorColor: '#78350f' });
         if (hollow) { ring(b, W, D, 0, 0.8, '#d6d3d1', 0.2); ring(m, W, D, WALL_H - 0.1, 0.3, '#e7e5e4', 0.15); }
         else { b('box', 0, 0, 0, W + 0.4, 0.8, D + 0.4, '#d6d3d1'); b('box', 0, WALL_H - 0.1, 0, W + 0.3, 0.3, D + 0.3, '#e7e5e4'); }
-        m('pyr', 0, h, 0, W + 2, 4, D + 2, roof, { mat: 'flat' });
+        hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
         for (const s of [-1, 1]) {
             b('box', s * wx, 0, 0, ww, WALL_H, D, wall);
-            b('pyr', s * wx, WALL_H, 0, ww + 1, 2.6, D + 1, roof, { mat: 'flat' });
+            hipRoof(b, s * wx, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
             windowGrid(sub(b, s * wx, 0), ww, D, 1, WALL_H, 0, { spacing: 2.8, ww: 1.3, wh: 2.2, frame: '#ffffff' });
         }
         if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: '#ffffff', skipDoor: true });
@@ -2243,7 +2275,7 @@ const A = {
             b('box', x, 9, z + 3, 1, 2, 0.1, '#7dd3fc', { mat: 'neon' });
         }
         const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'home', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
-        k('pyr', 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd', { mat: 'flat' });
+        hipRoof(k, 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd');
         for (const x of [-3, 3]) k('box', x, 6, hollow ? 6.1 : 5.6, 1.4, 4, 0.1, '#38bdf8', { mat: 'neon' });
         for (let k = 0; k < 6; k++) b('ico', -9 + k * 3.6, 0.6, W / 2 + 4, 1.6, 2.4, 1.6, '#e0f2fe', { mat: 'flat' });
         return 18;
@@ -3068,7 +3100,8 @@ function asProp(name, fn) {
 }
 for (const n of BREAKABLE) if (A[n]) A[n] = asProp(n, A[n]);
 fence = asProp('fence', fence);
-gableRoof = asProp('roof', gableRoof);   // (los tejados se rompen enteros)
+gableRoof = asProp('roof', gableRoof);
+hipRoof = asProp('roof', hipRoof);   // (los tejados se rompen enteros)
 
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
