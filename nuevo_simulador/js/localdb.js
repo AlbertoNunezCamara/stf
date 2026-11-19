@@ -35,7 +35,10 @@ function loadAll() {
 // Jugadores añadidos al roster de ejemplo después de que el navegador ya tuviera su roster guardado:
 // se añaden una sola vez (si luego se borran, no vuelven). Si su id ya lo usa otro jugador, reciben uno
 // nuevo; si ya hay uno con el mismo nombre, no se duplica.
-const SEED_ADDITIONS = [{ key: 'uni', ids: [125, 126, 127, 128, 129, 130] }];
+const SEED_ADDITIONS = [
+    { key: 'uni', ids: [125, 126, 127, 128, 129, 130] },
+    { key: 'tanda2', ids: [131, 132, 133, 134, 135, 136, 137, 138] }
+];
 const SEED_ADDED_KEY = 'stf_jugadores_seed_added';
 
 function addNewSeedPlayers(list) {
