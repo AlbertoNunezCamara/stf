@@ -173,16 +173,26 @@ export class PlayView extends Viewer3D {
         this.flashLight.intensity = on ? 3 : 0;
     }
 
-    // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no)
+    // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no), con el contorno
+    // marcado y vista también a través de otras construcciones (más tenue)
     makeGhost() {
         const geos = makeGeometries();
-        this.ghostOk = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.4, depthWrite: false });
-        this.ghostBad = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.35, depthWrite: false });
+        this.ghostOk = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        this.ghostBad = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.4, depthWrite: false });
+        const behind = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false, depthTest: false });
+        const edge = (c) => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthTest: false });
+        this.ghostMats = { ok: [behind('#56c8ff'), edge('#d6f3ff')], bad: [behind('#f87171'), edge('#ffd0d0')] };
         this.ghost = {};
         for (const k of BUILD_ORDER) {
             const m = new THREE.Mesh(geos[k], this.ghostOk);
             m.visible = false;
             m.renderOrder = 4;
+            const back = new THREE.Mesh(geos[k], this.ghostMats.ok[0]);
+            back.renderOrder = 3;
+            const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geos[k], 20), this.ghostMats.ok[1]);
+            lines.renderOrder = 6;
+            m.add(back, lines);
+            m.userData.parts = [back, lines];
             this.scene.add(m);
             this.ghost[k] = m;
         }
@@ -221,6 +231,9 @@ export class PlayView extends Viewer3D {
         g.rotation.set(0, ry, 0);
         g.scale.setScalar(1.02);
         g.material = ok ? this.ghostOk : this.ghostBad;
+        const gm = ok ? this.ghostMats.ok : this.ghostMats.bad;
+        g.userData.parts[0].material = gm[0];
+        g.userData.parts[1].material = gm[1];
         g.visible = true;
     }
 
@@ -563,6 +576,7 @@ export class PlayView extends Viewer3D {
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
+        p._aimRay = this.ray();   // la mira: construir donde apunta (Builds.aimTargets)
         this.updateGhost();
     }
 
