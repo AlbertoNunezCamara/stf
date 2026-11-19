@@ -486,7 +486,10 @@ export class MatchPlayer {
             // Dentro de una casa (o yendo a un sitio de dentro) se gira en el acto y sin desvíos: con
             // la inercia normal daban vueltas alrededor de la puerta o de las casillas (4 m)
             const tight = World.ready && (indoor || !!World.buildingAt(goal.x, goal.y));
-            const steerTo = World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal;
+            // (dando vueltas dentro de una casa sin encontrar la salida: va recto hacia donde quiere ir
+            // y rompe la pared que se encuentre; lo activa Brain.watchdog)
+            const forceOut = indoor && this._forceOut && nowMs < this._forceOut.until;
+            const steerTo = forceOut ? goal : World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal;
             // Altura del siguiente punto dentro de una casa: si es más bajo, al bajar la escalera se
             // pisa la rampa de abajo y no la de arriba (están apiladas; ver Match: altura de los bots)
             this._navZ = tight && typeof steerTo.z === 'number' ? steerTo.z : null;
@@ -521,7 +524,11 @@ export class MatchPlayer {
                 let delta = desiredAngle - this.rotation;
                 while (delta <= -Math.PI) delta += Math.PI * 2;
                 while (delta > Math.PI) delta -= Math.PI * 2;
-                this.rotation = this.rotation + delta * (tight ? 1 : 0.1);
+                // (cerca del destino gira mucho más rápido: girando poco a poco a toda velocidad se
+                // quedaba orbitando alrededor del punto, dando vueltas sin llegar nunca)
+                const nearGoal = d < 2.5;
+                this.rotation = this.rotation + delta * (tight ? 1 : nearGoal ? 0.5 : 0.1);
+                if (!tight && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
 
@@ -676,12 +683,37 @@ export class MatchPlayer {
                 // Else fully blocked
                 this.vx *= 0.25;
                 this.vy *= 0.25;
+                // Dentro de un edificio sin poder salir (sin camino a una puerta o rozando una pared):
+                // rompe la pared que le corta el paso
+                if (blockedByBarrier && World.ready && !this.isHuman) this._breakOut(nextX, nextY, nowMs);
                 return;
             }
 
             this.x = Math.max(0.1, Math.min(99.9, nextX));
             this.y = Math.max(0.1, Math.min(99.9, nextY));
         }
+    }
+
+    // ---------- Salir de un edificio rompiendo una pared (bots) ----------
+    // Primero va por la puerta (World.steer lleva a la más cercana); si lleva un rato sin avanzar
+    // contra una pared del edificio, la rompe con el arma (o con el pico). En la tormenta, enseguida.
+    _breakOut(nx, ny, now) {
+        const w = Builds.mapMoveBlocked(this, this.x, this.y, nx, ny);
+        if (!w || !w.static || !(w.hp > 0)) return;
+        const P = this._outProg;
+        if (!P || Math.hypot(this.x - P.x, this.y - P.y) > 0.4 || now - P.last > 1500) { this._outProg = { x: this.x, y: this.y, t: now, last: now }; return; }
+        P.last = now;
+        const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
+        const forced = this._forceOut && now < this._forceOut.until;
+        const wait = this.inStorm || forced ? 250 : 800 + (1 - smart) * 1000;
+        if (now - P.t < wait) return;
+        const inv = this.inventory || {}, wpn = inv.shotgun || inv.rifle;
+        const dps = wpn ? Math.min(160, WEAPONS[wpn.type].stats[wpn.rarity].dps) : 60;
+        // (arma y pico a la vez: una pared de casa cae en ~2 s; en la tormenta, más rápido)
+        const broke = Builds.damageMap(w, dps * 0.05 * (this.inStorm ? 3 : 2));
+        this.buildAction = broke ? 'Rompe la pared para salir' : 'Rompiendo la pared para salir';
+        this.buildActionAt = now;
+        if (broke) this._outProg = null;
     }
 
     // ---------- Trepar (bots) ----------
