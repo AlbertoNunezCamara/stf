@@ -691,6 +691,7 @@ export function think(match, p, now) {
             if (!early || !isWithinSpotArea(ch.x, ch.y, p.spot)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
+            if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
             best = ch; bd = d;
         }
         if (best) {
@@ -1016,7 +1017,20 @@ function watchdog(match, p, b, now, move) {
     // (un escalón, una caída corta, un boxfight): no cuentan, pero tampoco borran la cuenta
     const pause = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting
         || p.isKnocked || p.inBus || p.isFlying || (p.waitTime || 0) > 0;
-    if (pause) { W.t = now; return move; }
+    if (pause) { W.t = now; W.trail = null; W.circSince = 0; return move; }
+    // Dando vueltas: en 3,5 s recorre mucho camino sin salir de un círculo pequeño (alrededor de un
+    // cofre de otro piso al que no llega, dudando entre dos planes...). Va aparte del objetivo
+    // (si cambia de plan a cada momento, la cuenta normal se reinicia y no lo pillaba)
+    if (now - (W.trailAt || 0) > 250) {
+        W.trailAt = now;
+        const T = W.trail || (W.trail = []);
+        T.push({ x: p.x, y: p.y, t: now });
+        while (T.length && now - T[0].t > 3500) T.shift();
+        let len = 0, span = 0;
+        for (let i = 1; i < T.length; i++) { len += hyp(T[i].x, T[i].y, T[i - 1].x, T[i - 1].y); span = Math.max(span, hyp(T[i].x, T[i].y, T[0].x, T[0].y)); }
+        const circ = T.length >= 12 && len > 2.4 && span < 1.4;
+        W.circSince = circ ? (W.circSince || now) : 0;
+    }
     if (p.isShockwaving || p._mantle || p._fall || p._bf) return move;
     const tgt = g && typeof g.x === 'number' ? g : move;
     if (!g || STILL_OK.has(g.type) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
@@ -1024,18 +1038,39 @@ function watchdog(match, p, b, now, move) {
     }
     const key = g.type + ':' + (g.chest ? g.chest.id : (g.target ? g.target.id : Math.round(tgt.x * 2) + ',' + Math.round(tgt.y * 2)));
     const d = hyp(p.x, p.y, tgt.x, tgt.y);
-    if (W.key !== key) { W.key = key; W.best = d; W.t = now; W.x = p.x; W.y = p.y; return move; }
-    // (se va acercando, o se está moviendo de verdad: todo bien)
-    if (d < W.best - 0.25 || hyp(p.x, p.y, W.x, W.y) > 1.2) { W.best = Math.min(W.best, d); W.t = now; W.x = p.x; W.y = p.y; return move; }
-    const limit = g.type === 'STORM' ? 2500 : g.type === 'LOOT' && d < 1 ? 2500 : 4000;
-    if (now - W.t < limit) return move;
+    // (dando vueltas: eso no es moverse de verdad, cambie o no de plan)
+    const circling = W.circSince && now - W.circSince > 1200;
+    if (!circling) {
+        if (W.key !== key) { W.key = key; W.best = d; W.t = now; W.x = p.x; W.y = p.y; return move; }
+        // (se va acercando, o se está moviendo de verdad: todo bien)
+        if (d < W.best - 0.25 || hyp(p.x, p.y, W.x, W.y) > 2.5) { W.best = Math.min(W.best, d); W.t = now; W.x = p.x; W.y = p.y; return move; }
+        const limit = g.type === 'STORM' ? 2500 : g.type === 'LOOT' && d < 1.5 ? 2000 : 4000;
+        if (now - W.t < limit) return move;
+    }
+    W.circSince = 0;
+    W.trail = null;
     // Atascado
     W.key = null;
     b.stuckN = (b.stuckN || 0) + 1;
-    if (g.type === 'LOOT' && g.chest) { (b.badChests || (b.badChests = new Map())).set(g.chest, now + 60000); }
+    if (g.type === 'LOOT' && g.chest) {
+        (b.badChests || (b.badChests = new Map())).set(g.chest, now + 60000);
+        // En otro piso y sin llegar: ese cofre no se ve "a mano" desde aquí para nadie durante un rato
+        const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+        if (typeof g.chest.z === 'number' && Math.abs(g.chest.z - pz) > 2) g.chest._badUntil = now + 90000;
+    }
     if (g.type === 'PICKUP') b.pickBlock = now + 6000;
+    // Dando vueltas dentro de un edificio (no da con la puerta): sale recto rompiendo la pared
+    if (circling && World.ready && World.isIndoor(p.x, p.y) && g.type !== 'LOOT') {
+        p._forceOut = { until: now + 5000 };
+        p._nav = null; p._enter = null;
+        b.history.unshift({ t: now, text: 'No encuentra la salida: rompe la pared' });
+        if (b.history.length > 6) b.history.length = 6;
+        W.key = null;
+        return move;
+    }
     g.done = true;
     p._buildGoal = null;
+    p._nav = null; p._enter = null;   // (camino nuevo: el que tenía le hacía dar vueltas)
     if (g.type !== 'STORM') { p.isBoxed = false; p.boxTimer = 0; b.coverUntil = 0; }
     // Se aparta a un sitio libre: hacia un lado de donde quería ir (en la tormenta, hacia el centro)
     const s = match.storm;
