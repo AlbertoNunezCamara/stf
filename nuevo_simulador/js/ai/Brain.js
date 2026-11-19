@@ -197,8 +197,14 @@ export function perceive(match, p, now) {
             }
         }
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
-        const s = match.sightBetween(p, e, now);
+        let s = match.sightBetween(p, e, now);
         if (!s.visible) continue;
+        // Editando su rampa o su cono: ve a través (solo él; Builds.seeThrough)
+        if (s.piece && Builds.seeThrough(s.piece, p)) {
+            const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
+            const h2 = Builds.segmentHit(match, p.x, p.y, pz + 1.6, e.x, e.y, ez + (e.crouch ? 0.9 : 1.3), now, Builds.sightSkip(p));
+            s = { visible: true, piece: h2 ? h2.piece : null, through: true };
+        }
         if (s.piece) {
             // Desde su propia caja: va asomándose y vigilando, así que ve venir a la gente (algo peor)
             const pc = Builds.pieceCenter(s.piece);
@@ -216,6 +222,7 @@ export function perceive(match, p, now) {
         const moving = Math.hypot(e.vx || 0, e.vy || 0) > 0.01;
         let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * (e.crouch && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
+        if (s.through) pr = Math.max(pr, 0.9);              // (está mirando a propósito)
         if (rnd() < pr) {
             const m = remember(b, e, e.x, e.y, now, 'vista', 0, true);
             if (!m0 || now - (m0.t || 0) > 8000) {
