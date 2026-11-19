@@ -37,9 +37,10 @@ const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], cent
 const rawSt = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
 // Habilidad efectiva (Builds.skillCurve): la diferencia entre un 30 y un 85 se nota mucho
 export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve(rawSt(p, k));
-// Nivel "pro" de un sub-stat: 0 hasta 65, ~0,37 en 80, ~0,66 en 90 y 1 en 100. Lo que hace a los
-// mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva) sin tocar a los normales
-export const pro = (p, k) => Math.pow(clamp((rawSt(p, k) - 0.65) / 0.35), 1.2);
+// Nivel "pro" de un sub-stat, gradual (sin umbral): ~0,03 en 30, ~0,13 en 50, ~0,27 en 65, ~0,51 en 80,
+// ~0,73 en 90 y 1 en 100. Cuanto mejor, más se dispara la ventaja. Lo que hace a los
+// mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva)
+export const pro = (p, k) => Math.pow(clamp(rawSt(p, k)), 3);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
 const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
