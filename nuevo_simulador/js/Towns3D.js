@@ -61,6 +61,8 @@ class Kit {
         const geos = makeGeometries(), mats = makeMaterials();
         const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+        // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
+        const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -73,13 +75,28 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
-                list.forEach((it, k) => { if (it.prop) it.vis = [[mesh, k]]; }); // objetos rompibles (World.js)
-                list.forEach(([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece], k) => {
+                fresh.add(mesh);
+                list.forEach((it, k) => {
+                    const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
                     e.set(rx, ry, rz);
                     q.setFromEuler(e);
                     m4.compose(p.set(x, y, z), q, s.set(sx, sy, sz));
                     mesh.setMatrixAt(k, m4);
-                    if (piece) { (piece._vis || (piece._vis = [])).push([mesh, k, null]); piece._setVis = setPieceVisible; }
+                    // Objetos rompibles (World.js): sus instancias en TODAS las vistas que hay (el
+                    // simulador tiene la de espectador y la del jugador a la vez); si ya está roto, oculto
+                    if (it.prop) {
+                        const v = [mesh, k];
+                        it.vis = (it.vis || []).filter(live);
+                        it.vis.push(v);
+                        if (it._ob && !it._ob.alive) { v.orig = Float32Array.from(m4.elements); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
+                    if (piece) {
+                        const v = [mesh, k, null];
+                        piece._vis = (piece._vis || []).filter(live);
+                        piece._vis.push(v);
+                        piece._setVis = setPieceVisible;
+                        if (piece.hp <= 0) { v[2] = m4.clone(); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
                     c.set(color);
                     if (toned && tone) c.offsetHSL(tone * 0.012, tone * 0.05, tone * 0.045);
                     mesh.setColorAt(k, c);
@@ -3615,5 +3632,63 @@ function makeTown(ctx) {
 }
 
 export function buildTownMeshes(scene, towns) {
+    if (!towns._slabs) { towns._slabs = true; linkRoofSlabs(towns.kit, towns.mapPieces || []); }
     towns.kit.build(scene);
+}
+
+// Losas de azotea, cornisas anchas y tapas que se pusieron enteras encima de los forjados de un
+// edificio (no van con ninguna pieza): se parten por casillas y cada trozo va con la pieza de suelo
+// de debajo, para que al romperla desaparezca también (si no, quedaba la losa flotando).
+function linkRoofSlabs(kit, pieces) {
+    const T = 4, H0 = 400;                     // casilla de construcción (m) y medio mapa (m)
+    const floors = new Map();
+    for (const q of pieces) if (q.kind === 'floor' && q.lvl >= 1) {
+        const k = q.gx + ',' + q.gy;
+        if (!floors.has(k)) floors.set(k, []);
+        floors.get(k).push(q);
+    }
+    const pieceAt = (gx, gy, y0, y1) => {
+        for (const q of floors.get(gx + ',' + gy) || []) {
+            const h = q.base + q.lvl * T;
+            if (y0 > h - 0.9 && y0 < h + 0.9 && y1 < h + 1.6) return q;
+        }
+        return null;
+    };
+    const right = (a) => Math.abs(a / (Math.PI / 2) - Math.round(a / (Math.PI / 2))) < 1e-3;
+    let split = 0;
+    for (const [key, list] of kit.items) {
+        if (!key.startsWith('box|')) continue;
+        const out = [];
+        for (const it of list) {
+            const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
+            const swap = right(ry) && Math.round(ry / (Math.PI / 2)) % 2 !== 0;
+            const W = swap ? sz : sx, D = swap ? sx : sz;
+            if (piece || it.prop || sy > 0.8 || Math.abs(rx) > 1e-3 || Math.abs(rz) > 1e-3 || !right(ry) || W * D < 1.5 * T * T) { out.push(it); continue; }
+            const x0 = x - W / 2 + H0, x1 = x + W / 2 + H0, z0 = z - D / 2 + H0, z1 = z + D / 2 + H0;
+            const gx0 = Math.floor(x0 / T), gx1 = Math.floor((x1 - 1e-6) / T), gz0 = Math.floor(z0 / T), gz1 = Math.floor((z1 - 1e-6) / T);
+            // ¿Encima de forjados de un edificio? (al menos dos casillas)
+            let n = 0;
+            for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) if (pieceAt(gx, gz, y, y + sy)) n++;
+            if (n < 2) { out.push(it); continue; }
+            for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+                const a0 = Math.max(x0, gx * T), a1 = Math.min(x1, (gx + 1) * T), b0 = Math.max(z0, gz * T), b1 = Math.min(z1, (gz + 1) * T);
+                if (a1 - a0 < 1e-3 || b1 - b0 < 1e-3) continue;
+                const q = pieceAt(gx, gz, y, y + sy);
+                const c = [(a0 + a1) / 2 - H0, y, (b0 + b1) / 2 - H0, a1 - a0, sy, b1 - b0, color, 0, 0, 0, tone, nr, q || null];
+                out.push(c);
+            }
+            split++;
+        }
+        kit.items.set(key, out);
+    }
+    // Lo pequeño que está apoyado encima (aparatos, muebles de la planta...) va con la pieza de debajo
+    for (const [key, list] of kit.items) for (const it of list) {
+        if (it[12] || it.prop || Math.max(it[3], it[5]) > T) continue;
+        const gx = Math.floor((it[0] + H0) / T), gz = Math.floor((it[2] + H0) / T);
+        for (const q of floors.get(gx + ',' + gz) || []) {
+            const h = q.base + q.lvl * T;
+            if (it[1] > h - 0.05 && it[1] < h + 0.8) { it[12] = q; break; }
+        }
+    }
+    return split;
 }

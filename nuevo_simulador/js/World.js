@@ -960,6 +960,10 @@ export function initWorld() {
             ob.maxHp = ob.hp = Math.round(OBJ_HP[ob.mat] * (size < 1.5 ? 0.5 : size > 6 ? 1.5 : 1));
         }
 
+        // Cada pieza sabe de qué objeto es: una vista que se crea después (el simulador tiene dos)
+        // dibuja ya ocultos los que están rotos (Towns3D Kit.build, Vegetation3D)
+        for (const ob of propObj.values()) for (const it of ob.items) it._ob = ob;
+
         // Tejados a dos aguas (objetos 'roof' de Towns3D.gableRoof): casillas que cubre cada uno, para
         // pisarlos con su forma (solidSurfaceAt)
         W.roofCells = new Map();
@@ -990,6 +994,7 @@ export function initWorld() {
         const tree = (it, dens, lo, top, hp, trunk) => {
             const [x, y, g, s] = it;
             const ob = newObject({ kind: 'tree', mat: 'wood', items: [it], x, y, g, top, r: 0.75 * s, hp: Math.round(hp * s) });
+            it._ob = ob;
             ob.maxHp = ob.hp;
             addCanopy(ob, x, y, dens, lo, top);
             if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });
@@ -1001,6 +1006,7 @@ export function initWorld() {
             const [x, y, g, s, sy] = it;
             const rad = 1.05 * s, top = g - 0.2 + 1.1 * sy;
             const ob = newObject({ kind: 'rock', mat: 'stone', items: [it], x, y, g, top, hp: Math.round(Math.min(600, Math.max(150, 220 * s))) });
+            it._ob = ob;
             ob.maxHp = ob.hp;
             const r = rad / S;
             for (let j = cellX(y - r); j <= cellX(y + r); j++) for (let i = cellX(x - r); i <= cellX(x + r); i++) {
