@@ -61,6 +61,8 @@ class Kit {
         const geos = makeGeometries(), mats = makeMaterials();
         const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+        // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
+        const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -73,13 +75,28 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
-                list.forEach((it, k) => { if (it.prop) it.vis = [[mesh, k]]; }); // objetos rompibles (World.js)
-                list.forEach(([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece], k) => {
+                fresh.add(mesh);
+                list.forEach((it, k) => {
+                    const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
                     e.set(rx, ry, rz);
                     q.setFromEuler(e);
                     m4.compose(p.set(x, y, z), q, s.set(sx, sy, sz));
                     mesh.setMatrixAt(k, m4);
-                    if (piece) { (piece._vis || (piece._vis = [])).push([mesh, k, null]); piece._setVis = setPieceVisible; }
+                    // Objetos rompibles (World.js): sus instancias en TODAS las vistas que hay (el
+                    // simulador tiene la de espectador y la del jugador a la vez); si ya está roto, oculto
+                    if (it.prop) {
+                        const v = [mesh, k];
+                        it.vis = (it.vis || []).filter(live);
+                        it.vis.push(v);
+                        if (it._ob && !it._ob.alive) { v.orig = Float32Array.from(m4.elements); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
+                    if (piece) {
+                        const v = [mesh, k, null];
+                        piece._vis = (piece._vis || []).filter(live);
+                        piece._vis.push(v);
+                        piece._setVis = setPieceVisible;
+                        if (piece.hp <= 0) { v[2] = m4.clone(); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
                     c.set(color);
                     if (toned && tone) c.offsetHSL(tone * 0.012, tone * 0.05, tone * 0.045);
                     mesh.setColorAt(k, c);
@@ -248,6 +265,38 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
     put('box', 0, y + H - 0.12, 0, 0.42, 0.24, len + 0.14, trim, 0, true);
     for (const sd of [-1, 1]) put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.06, trim, 0, true);
     for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
+}
+
+// Tejado a cuatro aguas sobre W × D: cumbrera a lo largo del lado largo y faldones triangulares en los
+// extremos (prisma central + dos medias pirámides; con planta cuadrada, una pirámide). Con alero,
+// remate de cumbrera e hiladas. Rompible y pisable como el de dos aguas (objeto 'roof', hip: true).
+function hipRoof(b, x, y, z, W, H, D, color, o = {}) {
+    const alongX = W >= D, span = Math.min(W, D), len = Math.max(W, D), core = len - span;
+    const ry = alongX ? PI / 2 : 0, M = o.mat || 'flat';
+    const put = (type, px, py, pz, sx, sy, sz, c, rz = 0, nr = false) =>
+        b(type, alongX ? x + pz : x + px, py, alongX ? z - px : z + pz, sx, sy, sz, c, { mat: M, ry, rz, nr });
+    const tag = (type) => {
+        const list = KIT && KIT.items.get(type + '|' + M), it = list && list[list.length - 1];
+        if (it) it.roof = { x: it[0], y: it[1], z: it[2], span, H, len, ry: it[8], hip: true };
+    };
+    if (core > 0.05) {
+        put('gable', 0, y, 0, span, H, core, color); tag('gable');
+        for (const e of [-1, 1]) put('pyr', 0, y, e * core / 2, span, H, span, color);
+    } else { put('pyr', 0, y, 0, span, H, span, color); tag('pyr'); }
+    const a = Math.atan2(H, span / 2), L = Math.hypot(span / 2, H);
+    const dark = shade(color, 0.8), trim = o.trim || shade(color, 0.58);
+    if (core > 0.3) {
+        const n = Math.max(2, Math.round(L / 0.7));
+        for (const sd of [-1, 1]) for (let k = 1; k <= n; k++) {
+            const t = (k - 0.35) / n * L, l = core + 2 * t * Math.cos(a) * 0.9;
+            put('box', sd * (t * Math.cos(a) + 0.03 * Math.sin(a)), y + H - t * Math.sin(a) + 0.03 * Math.cos(a), 0, 0.14, 0.05, l, dark, -sd * a, true);
+        }
+        put('box', 0, y + H - 0.12, 0, 0.36, 0.22, core + 0.1, trim, 0, true);
+    }
+    for (const sd of [-1, 1]) {
+        put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.12, trim, 0, true);
+        put('box', 0, y - 0.2, sd * (len / 2 - 0.03), span + 0.12, 0.26, 0.12, trim, 0, true);
+    }
 }
 
 // Ventanas en cuadrícula en las 4 fachadas (marco + alféizar + cristal). Cada ventana varía un poco:
@@ -1336,7 +1385,7 @@ const A = {
                 s('gable', -w / 4, h + 1.7, (zf + 0.15) / 2, 2.2, 0.9, zf + 0.15, roof, { mat: 'flat' });
                 s('box', -w / 4, h + 0.4, d / 4 + 0.82, 1.0, 0.9, 0.05, PAL.glass, { mat: 'glass' });
             }
-        } else s('pyr', 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof, { mat: 'flat' });
+        } else hipRoof(s, 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof);
         // Canalón y bajante
         s('box', 0, h - 0.25, d / 2 + 0.55, w + 1.0, 0.18, 0.18, '#d4d4d8', { mat: 'metal' });
         s('box', -w / 2 - 0.3, 0, d / 2 + 0.45, 0.12, h - 0.2, 0.12, '#d4d4d8', { mat: 'metal' });
@@ -1651,7 +1700,7 @@ const A = {
         const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'metal', furn: 'store', bigDoor: 3.6, winP: 0.3, frame: '#64748b', inner: '#9ca3af', floor: '#6b7280', doorColor: '#475569', partition: false });
         const g0 = b; b = r;
         const n = Math.max(2, Math.floor(w / 6));
-        for (let i = 0; i < n; i++) b('gable', -w / 2 + (i + 0.5) * w / n, h, 0, w / n, 2.2, d, '#64748b', { mat: 'metal' });
+        for (let i = 0; i < n; i++) gableRoof(b, -w / 2 + (i + 0.5) * w / n, h, 0, w / n + 0.2, 2.2, d + 0.8, o.roof || '#64748b', { ridge: 'z', mat: 'metal' });
         if (!hollow) for (let i = 0; i < n; i++) b('box', -w / 2 + (i + 0.5) * w / n, 0, d / 2 + 0.06, w / n - 2.4, 4.6, 0.1, '#cbd5e1', { mat: 'metal' });
         b('box', 0, h - 1.8, d / 2 + 0.2, w * 0.4, 1.1, 0.1, o.sign || '#1e3a8a');
         b = g0;
@@ -1979,10 +2028,10 @@ const A = {
         const { r: m, hollow } = body(b, rng, W, D, 2, wall, { mat: 'stone', furn: 'home', frame: '#ffffff', inner: '#f5f0e6', doorColor: '#78350f' });
         if (hollow) { ring(b, W, D, 0, 0.8, '#d6d3d1', 0.2); ring(m, W, D, WALL_H - 0.1, 0.3, '#e7e5e4', 0.15); }
         else { b('box', 0, 0, 0, W + 0.4, 0.8, D + 0.4, '#d6d3d1'); b('box', 0, WALL_H - 0.1, 0, W + 0.3, 0.3, D + 0.3, '#e7e5e4'); }
-        m('pyr', 0, h, 0, W + 2, 4, D + 2, roof, { mat: 'flat' });
+        hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
         for (const s of [-1, 1]) {
             b('box', s * wx, 0, 0, ww, WALL_H, D, wall);
-            b('pyr', s * wx, WALL_H, 0, ww + 1, 2.6, D + 1, roof, { mat: 'flat' });
+            hipRoof(b, s * wx, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
             windowGrid(sub(b, s * wx, 0), ww, D, 1, WALL_H, 0, { spacing: 2.8, ww: 1.3, wh: 2.2, frame: '#ffffff' });
         }
         if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: '#ffffff', skipDoor: true });
@@ -2250,7 +2299,7 @@ const A = {
             b('box', x, 9, z + 3, 1, 2, 0.1, '#7dd3fc', { mat: 'neon' });
         }
         const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'home', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
-        k('pyr', 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd', { mat: 'flat' });
+        hipRoof(k, 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd');
         for (const x of [-3, 3]) k('box', x, 6, hollow ? 6.1 : 5.6, 1.4, 4, 0.1, '#38bdf8', { mat: 'neon' });
         for (let k = 0; k < 6; k++) b('ico', -9 + k * 3.6, 0.6, W / 2 + 4, 1.6, 2.4, 1.6, '#e0f2fe', { mat: 'flat' });
         return 18;
@@ -3075,7 +3124,8 @@ function asProp(name, fn) {
 }
 for (const n of BREAKABLE) if (A[n]) A[n] = asProp(n, A[n]);
 fence = asProp('fence', fence);
-gableRoof = asProp('roof', gableRoof);   // (los tejados se rompen enteros)
+gableRoof = asProp('roof', gableRoof);
+hipRoof = asProp('roof', hipRoof);   // (los tejados se rompen enteros)
 
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
@@ -3589,5 +3639,63 @@ function makeTown(ctx) {
 }
 
 export function buildTownMeshes(scene, towns) {
+    if (!towns._slabs) { towns._slabs = true; linkRoofSlabs(towns.kit, towns.mapPieces || []); }
     towns.kit.build(scene);
+}
+
+// Losas de azotea, cornisas anchas y tapas que se pusieron enteras encima de los forjados de un
+// edificio (no van con ninguna pieza): se parten por casillas y cada trozo va con la pieza de suelo
+// de debajo, para que al romperla desaparezca también (si no, quedaba la losa flotando).
+function linkRoofSlabs(kit, pieces) {
+    const T = 4, H0 = 400;                     // casilla de construcción (m) y medio mapa (m)
+    const floors = new Map();
+    for (const q of pieces) if (q.kind === 'floor' && q.lvl >= 1) {
+        const k = q.gx + ',' + q.gy;
+        if (!floors.has(k)) floors.set(k, []);
+        floors.get(k).push(q);
+    }
+    const pieceAt = (gx, gy, y0, y1) => {
+        for (const q of floors.get(gx + ',' + gy) || []) {
+            const h = q.base + q.lvl * T;
+            if (y0 > h - 0.9 && y0 < h + 0.9 && y1 < h + 1.6) return q;
+        }
+        return null;
+    };
+    const right = (a) => Math.abs(a / (Math.PI / 2) - Math.round(a / (Math.PI / 2))) < 1e-3;
+    let split = 0;
+    for (const [key, list] of kit.items) {
+        if (!key.startsWith('box|')) continue;
+        const out = [];
+        for (const it of list) {
+            const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
+            const swap = right(ry) && Math.round(ry / (Math.PI / 2)) % 2 !== 0;
+            const W = swap ? sz : sx, D = swap ? sx : sz;
+            if (piece || it.prop || sy > 0.8 || Math.abs(rx) > 1e-3 || Math.abs(rz) > 1e-3 || !right(ry) || W * D < 1.5 * T * T) { out.push(it); continue; }
+            const x0 = x - W / 2 + H0, x1 = x + W / 2 + H0, z0 = z - D / 2 + H0, z1 = z + D / 2 + H0;
+            const gx0 = Math.floor(x0 / T), gx1 = Math.floor((x1 - 1e-6) / T), gz0 = Math.floor(z0 / T), gz1 = Math.floor((z1 - 1e-6) / T);
+            // ¿Encima de forjados de un edificio? (al menos dos casillas)
+            let n = 0;
+            for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) if (pieceAt(gx, gz, y, y + sy)) n++;
+            if (n < 2) { out.push(it); continue; }
+            for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+                const a0 = Math.max(x0, gx * T), a1 = Math.min(x1, (gx + 1) * T), b0 = Math.max(z0, gz * T), b1 = Math.min(z1, (gz + 1) * T);
+                if (a1 - a0 < 1e-3 || b1 - b0 < 1e-3) continue;
+                const q = pieceAt(gx, gz, y, y + sy);
+                const c = [(a0 + a1) / 2 - H0, y, (b0 + b1) / 2 - H0, a1 - a0, sy, b1 - b0, color, 0, 0, 0, tone, nr, q || null];
+                out.push(c);
+            }
+            split++;
+        }
+        kit.items.set(key, out);
+    }
+    // Lo pequeño que está apoyado encima (aparatos, muebles de la planta...) va con la pieza de debajo
+    for (const [key, list] of kit.items) for (const it of list) {
+        if (it[12] || it.prop || Math.max(it[3], it[5]) > T) continue;
+        const gx = Math.floor((it[0] + H0) / T), gz = Math.floor((it[2] + H0) / T);
+        for (const q of floors.get(gx + ',' + gz) || []) {
+            const h = q.base + q.lvl * T;
+            if (it[1] > h - 0.05 && it[1] < h + 0.8) { it[12] = q; break; }
+        }
+    }
+    return split;
 }
