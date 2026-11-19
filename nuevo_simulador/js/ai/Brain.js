@@ -24,6 +24,7 @@ import * as Boxfight from './Boxfight.js';
 import * as Counter from './Counter.js';
 import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
+import * as NoMats from './NoMats.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -496,6 +497,8 @@ function fightValue(match, p, b, m, c, now) {
     }
     const careV = LowHp.care(p);
     if (careV > 0 && !LowHp.finishable(e)) v -= careV * 0.75;
+    // Sin materiales contra uno que construye: no se acepta la pelea (una kill fácil, sí)
+    v -= NoMats.fightPenalty(p, e, easy, d);
     v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
     // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
     v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
@@ -723,7 +726,7 @@ export function think(match, p, now) {
             const lateFarm = (phase >= 5 ? (mats < 300 ? 0.05 : 0.25) : phase >= 4 ? (mats < 300 ? 0 : 0.1) : 0) + (tCatch < 20000 ? 0.45 : 0);
             // Con un rival cerca se lo piensa (con materiales para taparse mientras pica, algo menos)
             const coverOk = mats >= 40;
-            const nearPen = (nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0);
+            const nearPen = (mats < 40 && !(nearest && nd < 5) ? 0.6 : 1) * ((nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0));
             // Qué material: el que no tenga lleno (ladrillo y metal, para el final)
             const full = (k) => (m[k] || 0) >= p.maxMaterials - 15;
             let wantMat = hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null;
@@ -818,7 +821,8 @@ export function think(match, p, now) {
         const dWhy = f.nearMe >= 1 ? `Tiene ${f.nearMe + 1} rivales encima: sale de ahí`
             : f.numbers < 0 ? `Están 1 contra 2: se retira` : `La pelea con ${m.ref.nombre} pinta mal (${Math.round(hpT)} de vida)`;
         const aliveD = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
-        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12), { target: m.ref, why: dWhy });
+        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12)
+            + NoMats.level(p) * ((m.ref.totalMaterials || 0) >= 100 ? 0.3 : 0.1) * NoMats.sense(p), { target: m.ref, why: NoMats.level(p) > 0.5 && (m.ref.totalMaterials || 0) >= 100 ? `Sin materiales contra ${m.ref.nombre}: se retira de cobertura en cobertura` : dWhy });
         // Surge: dar alguna bala sin comprometerse
         if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
             add('TAG', c.surge * 0.95 + 0.1 - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
@@ -1537,7 +1541,8 @@ function underFire(match, p, b, now, threat) {
         const c = World.findCover(p.x, p.y, att.x, att.y, 3 + st(p, 'positioning') * 2, inZone);
         f.cover = c ? { x: c.x, y: c.y, until: now + 2000 } : { none: true, until: now + 1000 };
     }
-    if (f.cover.none) return null;
+    // (sin nada cerca donde taparse no se queda quieto: se aleja en zigzag hacia una cobertura más lejos)
+    if (f.cover.none) return { move: NoMats.escape(p, att, now, s, inZone) };
     if (!f.said) { f.said = true; b.history.unshift({ t: now, text: 'Le disparan sin materiales: busca cobertura' }); if (b.history.length > 6) b.history.length = 6; }
     return { move: hyp(p.x, p.y, f.cover.x, f.cover.y) > 0.25 ? { x: f.cover.x, y: f.cover.y } : null };
 }
@@ -1560,7 +1565,7 @@ function coverHop(match, p, b, r, now, inZone) {
         const d = hyp(p.x, p.y, m.x, m.y);
         if (d < ed && d > 2.5 && World.hasLineOfSight(p.x, p.y, m.x, m.y)) { ed = d; e = m; }
     }
-    if (!e || rnd() > 0.3 + smart * 0.7 + LowHp.care(p)) return null;
+    if (!e || rnd() > 0.3 + smart * 0.7 + LowHp.care(p) + NoMats.level(p) * 0.6) return null;
     const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy) || 1;
     const c = World.findCover(p.x + dx / L * 1.5, p.y + dy / L * 1.5, e.x, e.y, 2.5, inZone);
     if (!c || ((c.x - p.x) * dx + (c.y - p.y) * dy) / L < 0.4) return null;   // que quede de camino
@@ -1918,6 +1923,8 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
         }
         if (!cv.none) return { x: cv.x, y: cv.y };
     }
+    // Sin materiales: pelea desde un árbol, una roca o una pared y se asoma desde ahí
+    if (m) { const cs = NoMats.coverSpot(p, b, e, d, now, inZone); if (cs) return cs; }
     if (!m) {
         // No le ve: va a donde cree que está (extrapola su carrera si sabe leer la pelea)
         const pp = predictPos(p, mm, now);
