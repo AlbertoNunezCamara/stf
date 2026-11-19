@@ -924,6 +924,14 @@ function confirmEdit(match, p, now) {
     return true;
 }
 
+// Salir de la edición al cambiar de arma o de pieza: se queda lo marcado (si es una edición que
+// vale; si no, la pieza queda como estaba)
+export function leaveEdit(match, p, now = Date.now()) {
+    if (!p.editing) return false;
+    if (!match || !confirmEdit(match, p, now)) endEdit(p);
+    return true;
+}
+
 export function endEdit(p) {
     if (!p.editing) return;
     delete p.editing.piece._edit;
@@ -946,7 +954,7 @@ export function editAim(match, p, ray, firing, now = Date.now()) {
     if (!E) return;
     const q = E.piece, c = Builds.pieceCenter(q);
     if (!p.alive || p.isKnocked || !match.builds.includes(q) || hyp(c.x, c.y, p.x, p.y) > EDIT_REACH + 0.4) return endEdit(p);
-    if (p.held !== E.held) { if (!confirmEdit(match, p, now)) endEdit(p); return; }
+    if (p.held !== E.held) { leaveEdit(match, p, now); return; }
     const h = editRayHit(match, ray, now, q);
     E.view.hover = h ? h.cell : -1;
     if (!firing) { E.paint = null; return; }

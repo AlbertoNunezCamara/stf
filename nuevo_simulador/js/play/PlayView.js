@@ -284,6 +284,11 @@ export class PlayView extends Viewer3D {
                 else p.input.jumpAt = Date.now();      // salto con margen: vale pulsarlo justo antes de aterrizar
             }
             if (repeat && !BUILD_ACTS[act]) return;
+            // Editando, cambiar de arma o de pieza sale de la edición (y no coloca nada con esa pulsación)
+            if (p.editing && (act in SLOT_ACTS || BUILD_ACTS[act] || act === 'build')) {
+                Human.leaveEdit(m, p);
+                if (BUILD_ACTS[act]) { if (!repeat) this.setBuild(BUILD_ACTS[act]); return; }
+            }
             if (act in SLOT_ACTS) {
                 if (this.buildKind) this.setBuild(null);
                 const v = SLOT_ACTS[act];
@@ -410,6 +415,7 @@ export class PlayView extends Viewer3D {
             if (Controls.actionOf(code)) { e.preventDefault(); this.press(code); this.release(code); return; }
             const p = this.human();
             if (!p || !p.alive || this.spectating) return;
+            if (p.editing) Human.leaveEdit(this.match, p);   // cambiar de pieza o arma sale de la edición
             if (this.buildKind) {
                 const i = BUILD_ORDER.indexOf(this.buildKind);
                 this.setBuild(BUILD_ORDER[(i + (e.deltaY > 0 ? 1 : 3)) % 4]);
