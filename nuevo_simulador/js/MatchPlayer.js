@@ -352,6 +352,7 @@ export class MatchPlayer {
                 this.inBus = false;
                 this.isFlying = true;
                 this.speed = 5;
+                this._prepLanding(match);
             }
             return;
         }
@@ -692,6 +693,28 @@ export class MatchPlayer {
             this.x = Math.max(0.1, Math.min(99.9, nextX));
             this.y = Math.max(0.1, Math.min(99.9, nextY));
         }
+    }
+
+    // ---------- Preparación: caer junto a un cofre de su spot ----------
+    // El que se sabe el spot cae al lado de un cofre (y no del que va a coger otro que cae con él);
+    // el que no, cae donde sea dentro de su zona
+    _prepLanding(match) {
+        if (!match || !match.chests || !this.spot) return;
+        const prep = Builds.stat(this, 'preparation');
+        if (Math.random() > prep) return;
+        const taken = new Set();
+        for (const o of match.alivePlayers) if (o !== this && o._landChest) taken.add(o._landChest);
+        let best = null, bd = Infinity;
+        for (const ch of match.chests) {
+            if (ch.opened || taken.has(ch) || !isWithinSpotArea(ch.x, ch.y, this.spot)) continue;
+            if (typeof ch.z === 'number' && World.ready && ch.z > World.heightAt(ch.x, ch.y) + 2) continue;   // (en planta baja: cae al lado)
+            const d = Math.hypot(ch.x - this.finalTargetX, ch.y - this.finalTargetY);
+            if (d < bd) { bd = d; best = ch; }
+        }
+        if (!best) return;
+        this._landChest = best;
+        this.finalTargetX = this.targetX = best.x + (Math.random() - 0.5) * 0.3;
+        this.finalTargetY = this.targetY = best.y + (Math.random() - 0.5) * 0.3;
     }
 
     // ---------- Salir de un edificio rompiendo una pared (bots) ----------
