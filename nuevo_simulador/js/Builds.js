@@ -983,8 +983,8 @@ export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
 export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
 // Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
 // ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
-// (menos plana que antes: un 30 rinde ~0,54 y un 85 ~0,9; que las stats pesen de verdad)
-export const skillCurve = (v) => 0.3 + 0.7 * Math.pow(Math.max(0, Math.min(1, v)), 0.9);
+// (curva abierta: un 30 juega a ~36 % del máximo, un 90 a ~89 %; se nota a simple vista quién es bueno)
+export const skillCurve = (v) => 0.15 + 0.85 * Math.pow(Math.max(0, Math.min(1, v)), 1.1);
 export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo

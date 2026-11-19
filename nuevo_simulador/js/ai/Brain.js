@@ -35,7 +35,7 @@ const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const rnd = Math.random;
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], centrada
 const rawSt = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
-// Habilidad efectiva (Builds.skillCurve): suaviza un poco a los malos, pero la diferencia entre un 30 y un 85 se nota
+// Habilidad efectiva (Builds.skillCurve): la diferencia entre un 30 y un 85 se nota mucho
 export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve(rawSt(p, k));
 // Nivel "pro" de un sub-stat: 0 hasta 65, ~0,37 en 80, ~0,66 en 90 y 1 en 100. Lo que hace a los
 // mejores mucho mejores (reflejos, lectura, percepción, puntería, esquiva) sin tocar a los normales
