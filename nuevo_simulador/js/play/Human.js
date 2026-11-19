@@ -907,6 +907,7 @@ export function editFront(match, p, ray, now = Date.now()) {
     if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }
     const view = { sel: q.kind === 'ramp' ? 0 : (q.edit || 0), hover: h.cell, strokes: [] };
     q._edit = view;
+    q.editBy = p.id;                      // la ve a través (Builds.seeThrough)
     p.editing = { piece: q, view, paint: null, held: p.held };
     if (p.isHealing) cancelHeal(p);
     note(p, q.kind === 'ramp' ? 'Editando: arrastra por las casillas en el sentido en que sube'
@@ -926,6 +927,7 @@ function confirmEdit(match, p, now) {
 export function endEdit(p) {
     if (!p.editing) return;
     delete p.editing.piece._edit;
+    if (p.editing.piece.editBy === p.id) delete p.editing.piece.editBy;
     p.editing = null;
 }
 

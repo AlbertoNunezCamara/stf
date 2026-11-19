@@ -3,7 +3,7 @@
 // chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
-    wallShape, floorShape, rampCellH, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
+    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
 const MAX = 500;
@@ -103,8 +103,8 @@ export function makeGeometries() {
     const ra = Math.atan2(LEVEL_H, W);
     const ramp = new THREE.BoxGeometry(W, TH, Math.hypot(W, LEVEL_H)); ramp.rotateX(-ra);
     ramp.translate(0, LEVEL_H / 2 - TH / 2 * Math.cos(ra), TH / 2 * Math.sin(ra));
-    // Cono: pirámide cuadrada baja que cubre la casilla
-    const cone = new THREE.ConeGeometry(W * Math.SQRT1_2, 1.6, 4, 1); cone.rotateY(Math.PI / 4); cone.translate(0, 0.8, 0);
+    // Cono: pirámide cuadrada que cubre la casilla
+    const cone = new THREE.ConeGeometry(W * Math.SQRT1_2, CONE_H, 4, 1); cone.rotateY(Math.PI / 4); cone.translate(0, CONE_H / 2, 0);
     return { wall, wallOpen, floor, ramp, cone };
 }
 
@@ -235,6 +235,9 @@ export class BuildsView {
         this.meshes = {};
         this.blueprint = {};
         this.bpMat = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        // Rampa o cono que estás editando: casi transparente, para ver a través
+        this.seeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.14, depthWrite: false });
+        this.seeMeshes = {};
         this.textures = {};
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
         for (const kind of KINDS) { for (const mat of MATS) this.mesh(kind, mat); this.bpMesh(kind); }
@@ -295,6 +298,17 @@ export class BuildsView {
         return (this.meshes[k] = m);
     }
 
+    seeMesh(key) {
+        let m = this.seeMeshes[key];
+        if (m) return m;
+        m = new THREE.InstancedMesh(this.geometry(key), this.seeMat, 4);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.renderOrder = 2;
+        this.scene.add(m);
+        return (this.seeMeshes[key] = m);
+    }
+
     bpMesh(key) {
         let bp = this.blueprint[key];
         if (bp) return bp;
@@ -314,7 +328,8 @@ export class BuildsView {
             if (!BUILD_MATS[b.mat]) continue;
             if (b._edit) editing = b;
             const key = geoKey(b, isOpen(b, now)); // isOpen: puerta que abre un bot un momento
-            const mesh = this.mesh(key, b.mat);
+            const see = b._edit && (b.kind === 'ramp' || b.kind === 'cone');
+            const mesh = see ? this.seeMesh(key) : this.mesh(key, b.mat);
             const cap = mesh.instanceMatrix.count;
             let mx = (b.gx + 0.5) * TILE, my = (b.gy + 0.5) * TILE, ry = 0;
             if (b.kind === 'wall') {
@@ -337,6 +352,7 @@ export class BuildsView {
             const n = counts[mesh.uuid] || 0;
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
+            if (see) { counts[mesh.uuid] = n + 1; continue; }
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -353,6 +369,10 @@ export class BuildsView {
                     bpCounts[bp.uuid] = k + 1;
                 }
             }
+        }
+        for (const mesh of Object.values(this.seeMeshes)) {
+            mesh.count = counts[mesh.uuid] || 0;
+            mesh.instanceMatrix.needsUpdate = true;
         }
         for (const mesh of Object.values(this.meshes)) {
             mesh.count = counts[mesh.uuid] || 0;
