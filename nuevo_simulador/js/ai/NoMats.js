@@ -42,6 +42,38 @@ export function coverSpot(p, b, e, d, now, inZone) {
     return { x: C.x - dy / L * 0.35 * side, y: C.y + dx / L * 0.35 * side };
 }
 
+// Red de seguridad (Brain.act): le están dando, no le quedan materiales para taparse y se iba a
+// quedar parado al descubierto (una "caja" sin paredes, esperando, curándose a pelo...): se mueve.
+export function notSittingDuck(match, p, b, now, move) {
+    if (p.isHuman || p.inBus || p.isFlying || p.isKnocked || p.isReviving || p.isRebooting || p._mantle || p.isShockwaving) return move;
+    if ((p.totalMaterials || 0) >= 40) return move;
+    const att = p.lastThreat;
+    if (!att || !att.alive || now - (p.lastThreatTime || 0) > 900) return move;
+    const enc = Builds.enclosure(match, p);
+    if (enc.walls >= 2) return move;
+    if (p.isBoxed) { p.isBoxed = false; p.boxTimer = 0; }
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const az = typeof att.z === 'number' ? att.z : World.heightAt(att.x, att.y);
+    const covered = Builds.segmentHit(match, p.x, p.y, pz + 1.6, att.x, att.y, az + 1.3, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
+    if (covered) return move;
+    // Se mueve si no iba a moverse (o casi): pegado a él con escopeta, que pelee
+    const dAtt = hyp(p.x, p.y, att.x, att.y);
+    if (dAtt < 1.6 && p.inventory && p.inventory.shotgun && (p.hp + (p.shield || 0)) > 60) return move;
+    const still = !move || hyp(move.x, move.y, p.x, p.y) < 0.15;
+    if (!still) return move;
+    // Curándose a pelo con algo largo: lo deja (los que tienen cabeza, casi siempre)
+    if (p.isHealing && p.waitTime > 600 && Math.random() < sense(p)) { p.isHealing = false; p.activeHealItem = null; p.waitTime = 0; p.speed = p.normalSpeed; }
+    if (p.isHealing) return move;
+    const s = match.storm;
+    const inZone = (x, y) => hyp(x, y, s.x, s.y) <= Math.max(0.5, s.radius - 0.8);
+    if (!b.duckSaid || now - b.duckSaid > 8000) {
+        b.duckSaid = now;
+        b.history.unshift({ t: now, text: 'Le dan sin materiales: no se queda quieto, busca dónde taparse' });
+        if (b.history.length > 6) b.history.length = 6;
+    }
+    return escape(p, att, now, s, (x, y) => inZone(x, y) && hyp(x, y, p.x, p.y) > 0.8);
+}
+
 // Le disparan, no tiene materiales y no hay cobertura cerca: no quedarse quieto. Se aleja del
 // tirador en zigzag, hacia dentro de la zona y, si puede, hacia algo que picar o una cobertura más lejos
 export function escape(p, att, now, storm, inZone) {
