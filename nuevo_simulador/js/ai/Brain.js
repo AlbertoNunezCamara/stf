@@ -25,6 +25,7 @@ import * as Counter from './Counter.js';
 import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
+import * as Hunch from './Hunch.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -121,7 +122,7 @@ function isReloading(e, now) {
 function predictPos(p, m, now) {
     if (!m.vT || m.vx == null) return { x: m.x, y: m.y };
     const read = (st(p, 'fightPick') + st(p, 'perception')) / 2;
-    const dt = Math.min(2, (now - m.vT) / 1000) * clamp(read * 1.3 - 0.15);
+    const dt = Math.min(2 + read * 2, (now - m.vT) / 1000) * clamp(read * 1.3 - 0.15);
     const x = clamp(m.x + m.vx * dt, 0, 100), y = clamp(m.y + m.vy * dt, 0, 100);
     if (World.ready && !World.hasLineOfSight(m.x, m.y, x, y)) return { x: m.x, y: m.y };
     return { x, y };
@@ -267,16 +268,17 @@ export function perceive(match, p, now) {
 
     // Intuición: "seguro que hay alguien por ahí" (vago, sin saber quién está exactamente)
     if (now >= b.nextHunch) {
-        b.nextHunch = now + 2500 + rnd() * 2500;
         const g = (per + st(p, 'fightPick')) / 2;
+        b.nextHunch = now + 1200 + (1 - g) * 3000 + rnd() * 1500;
         for (const e of match.alivePlayers) {
             if (!isFoe(p, e) || b.mem.has(e.id)) continue;
             const d = hyp(p.x, p.y, e.x, e.y);
-            if (d > 24 || rnd() > 0.1 + g * 0.22) continue;
-            const err = 4 + (1 - g) * 6;
+            if (d > 24 || rnd() > 0.1 + g * 0.4) continue;
+            const err = 2.5 + (1 - g) * 6;
             remember(b, e, e.x + gauss() * err, e.y + gauss() * err, now, 'intuición', err, false);
         }
     }
+    Hunch.reason(match, p, b, now, remember);
 }
 
 // ---------- contexto de decisión ----------
@@ -388,16 +390,16 @@ function planRotation(match, p, b) {
     if (phase >= 4) depth = Math.min(depth, moving ? 0.4 : 0.6);
     // Los que rotan bien eligen un lado de la zona con menos gente conocida (aunque den algo de
     // rodeo); los agresivos que buscan peleas no se molestan
-    if (rotS > 0.5 && p.style !== 'wkey' && phase >= 1) {
+    if (rotS > 0.3 && p.style !== 'wkey' && phase >= 1) {
         const now = Date.now();
-        const foes = [...b.mem.values()].filter(m => m.by !== 'intuición' && !m.ref.isKnocked && now - m.t < 15000);
+        const foes = [...b.mem.values()].filter(m => Hunch.weight(p, m, now, 15000) > 0);
         if (foes.length) {
             let bestA = ang, bestC = Infinity;
             for (const da of [0, -0.6, 0.6, -1.1, 1.1]) {
                 const a = ang + da;
                 const ex = zx + Math.cos(a) * zr * depth, ey = zy + Math.sin(a) * zr * depth;
                 let crowd = 0;
-                for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7);
+                for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7) * Hunch.weight(p, m, now, 15000) * (1 + NoMats.level(p) * 0.6);
                 const cost = Math.abs(da) * (0.5 + (1 - rotS) * 0.6) + crowd * (0.4 + rotS * 0.6);
                 if (cost < bestC) { bestC = cost; bestA = a; }
             }
@@ -413,7 +415,8 @@ function planRotation(match, p, b) {
     if (World.ready) { const w = World.nearestWalkable(tx, ty, 3); if (w) { tx = w.x; ty = w.y; } }
     // Margen con el que sale: los buenos rotan pronto; los malos calculan mal (a veces tarde)
     const misread = (b.seedC - 0.5) * 9000 * (1 - surv) + gauss() * 2500 * (1 - rotS);
-    let margin = 2500 + rotS * 11000 + (p.style === 'rotator' ? 6000 : 0) - (p.style === 'wkey' ? 3000 : 0) + misread;
+    // (sin materiales para taparse se rota antes: llegar con la zona encima es ir al descubierto)
+    let margin = 2500 + rotS * 11000 + (p.style === 'rotator' ? 6000 : 0) - (p.style === 'wkey' ? 3000 : 0) + misread + NoMats.level(p) * (3000 + rotS * 5000);
     // Zonas finales: la tormenta quita 5-10 por segundo y el camino tiene gente y construcciones:
     // todos salen con más colchón (y nadie con margen negativo)
     if (phase >= 3) margin = Math.max(2000 + rotS * 2000, margin + (3000 + (phase - 3) * 1500) * (0.6 + surv * 0.6));
@@ -734,7 +737,7 @@ export function think(match, p, now) {
         // Cuánto quiere llevar: más según avanza la partida (el final se juega con muchos
         // materiales) y según lo bien que gestiona los recursos
         // (máximo 500 de cada: 1.500. En early se ponen casi a full; luego se rellenan siempre que pueden)
-        const target = Math.min(1450, [900, 1100, 1200, 1250, 1300, 1300, 1300][Math.max(0, Math.min(6, phase))] * (0.65 + res * 0.4));
+        const target = Math.min(1480, [1050, 1250, 1350, 1400, 1450, 1450, 1450][Math.max(0, Math.min(6, phase))] * (0.75 + res * 0.35));
         c.matTarget = target;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         if (want && !inStorm && now >= (b.farmBlock || 0)) {
@@ -1628,7 +1631,7 @@ function coverHop(match, p, b, r, now, inZone) {
     const smart = st(p, 'positioning');
     let e = null, ed = rangeOf('RIFLE');
     for (const m of b.mem.values()) {
-        if (m.by === 'intuición' || m.ref.isKnocked || now - m.t > 6000) continue;
+        if (Hunch.weight(p, m, now, 6000) < 0.4) continue;
         const d = hyp(p.x, p.y, m.x, m.y);
         if (d < ed && d > 2.5 && World.hasLineOfSight(p.x, p.y, m.x, m.y)) { ed = d; e = m; }
     }
@@ -1644,8 +1647,8 @@ function coverHop(match, p, b, r, now, inZone) {
 // Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
 // los que rotan bien lo rodean por un lado (un punto intermedio apartado). Con prisa, recto.
 function rotWaypoint(match, p, b, r, now) {
-    const smart = st(p, 'positioning');
-    if (smart < 0.45 || (b.ctx && b.ctx.rotUrgency > 0.8)) { b.wp = null; return null; }
+    const smart = st(p, 'positioning'), nm = NoMats.level(p);
+    if ((smart < 0.3 && nm < 0.5) || (b.ctx && b.ctx.rotUrgency > 0.8)) { b.wp = null; return null; }
     if (b.wp && !b.wp.passed && now < b.wp.until) {
         if (hyp(p.x, p.y, b.wp.x, b.wp.y) > 0.8) return b.wp;
         b.wp.passed = true; // ya lo ha rodeado: un rato sin volver a desviarse
@@ -1658,17 +1661,19 @@ function rotWaypoint(match, p, b, r, now) {
     const ux = dx / L, uy = dy / L;
     let worst = null, wd = Infinity;
     for (const m of b.mem.values()) {
-        if (m.by === 'intuición' || m.ref.isKnocked || now - m.t > 8000) continue;
+        const wgt = Hunch.weight(p, m, now, 8000);
+        if (wgt < 0.3) continue;
         const ex = m.x - p.x, ey = m.y - p.y;
         const along = ex * ux + ey * uy;
         if (along < 2 || along > L - 1) continue;              // detrás o ya en la zona
         const side = Math.abs(ex * uy - ey * ux);
-        const lim = 3 + smart * 2;
+        // (lo que puede ver un fusil: sin materiales para taparse, se aparta mucho más)
+        const lim = (3 + smart * 2 + nm * 2.5) * (0.6 + wgt * 0.4);
         if (side < lim && hyp(m.x, m.y, p.x, p.y) > 3 && side < wd) { wd = side; worst = { m, along, sgn: (ex * uy - ey * ux) > 0 ? 1 : -1 }; }
     }
     if (!worst) return null;
     // Rodea por el lado contrario al rival, apartándose lo justo de su línea
-    const off = 4 + smart * 3 - wd;
+    const off = 4 + smart * 3 + nm * 2.5 - wd;
     const s = match.storm;
     // n = (uy, -ux) es la perpendicular; el rival está del lado sgn·n → primero se prueba el otro
     // (a wd + off ≈ 4-7 unidades de él) y, si allí no se puede andar, el suyo pero más lejos
