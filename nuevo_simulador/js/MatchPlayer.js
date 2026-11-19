@@ -676,12 +676,36 @@ export class MatchPlayer {
                 // Else fully blocked
                 this.vx *= 0.25;
                 this.vy *= 0.25;
+                // Dentro de un edificio sin poder salir (sin camino a una puerta o rozando una pared):
+                // rompe la pared que le corta el paso
+                if (blockedByBarrier && World.ready && !this.isHuman) this._breakOut(nextX, nextY, nowMs);
                 return;
             }
 
             this.x = Math.max(0.1, Math.min(99.9, nextX));
             this.y = Math.max(0.1, Math.min(99.9, nextY));
         }
+    }
+
+    // ---------- Salir de un edificio rompiendo una pared (bots) ----------
+    // Primero va por la puerta (World.steer lleva a la más cercana); si lleva un rato sin avanzar
+    // contra una pared del edificio, la rompe con el arma (o con el pico). En la tormenta, enseguida.
+    _breakOut(nx, ny, now) {
+        const w = Builds.mapMoveBlocked(this, this.x, this.y, nx, ny);
+        if (!w || !w.static || !(w.hp > 0)) return;
+        const P = this._outProg;
+        if (!P || Math.hypot(this.x - P.x, this.y - P.y) > 0.4 || now - P.last > 1500) { this._outProg = { x: this.x, y: this.y, t: now, last: now }; return; }
+        P.last = now;
+        const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
+        const wait = this.inStorm ? 250 : 800 + (1 - smart) * 1000;
+        if (now - P.t < wait) return;
+        const inv = this.inventory || {}, wpn = inv.shotgun || inv.rifle;
+        const dps = wpn ? Math.min(160, WEAPONS[wpn.type].stats[wpn.rarity].dps) : 60;
+        // (arma y pico a la vez: una pared de casa cae en ~2 s; en la tormenta, más rápido)
+        const broke = Builds.damageMap(w, dps * 0.05 * (this.inStorm ? 3 : 2));
+        this.buildAction = broke ? 'Rompe la pared para salir' : 'Rompiendo la pared para salir';
+        this.buildActionAt = now;
+        if (broke) this._outProg = null;
     }
 
     // ---------- Trepar (bots) ----------
