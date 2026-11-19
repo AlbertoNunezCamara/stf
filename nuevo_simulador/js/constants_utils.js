@@ -627,7 +627,13 @@ export const JUGADORES = [
     { id: 121, nombre: "Angelua", microGame: 43, macroGame: 36, gameSens: 31, spot: "Motel" },
     { id: 122, nombre: "Ariel", microGame: 55, macroGame: 35, gameSens: 22, spot: "Balsa Botín" },
     { id: 123, nombre: "Adrián Sánchez", microGame: 20, macroGame: 8, gameSens: 5, spot: "Carabanas" },
-    { id: 124, nombre: "Barroso", microGame: 8, macroGame: 3, gameSens: 5, spot: "Gasolinera Desierto" },
+    { id: 124, nombre: "Barroso", microGame: 8, macroGame: 3, gameSens: 5, spot: "Gasolinera Desierto" },    // Jugadores «Uni» (stats completas: el estilo de juego sale de ellas)
+    { id: 125, nombre: "Pablo Uni", microGame: 74, macroGame: 82, gameSens: 75, spot: "Aeródromo Ártico", stats: { aim: 70, build: 71, movement: 72, reflexes: 83, rotation: 85, positioning: 75, resources: 89, survival: 79, perception: 79, fightPick: 81, composure: 65, aggression: 50 } },
+    { id: 126, nombre: "Sergio Uni", microGame: 81, macroGame: 84, gameSens: 73, spot: "Carretes Comprometidos", stats: { aim: 80, build: 94, movement: 74, reflexes: 76, rotation: 90, positioning: 79, resources: 80, survival: 87, perception: 70, fightPick: 80, composure: 69, aggression: 59 } },
+    { id: 127, nombre: "Valentin Uni", microGame: 60, macroGame: 56, gameSens: 65, spot: "Casa Batman", stats: { aim: 64, build: 64, movement: 62, reflexes: 50, rotation: 73, positioning: 59, resources: 38, survival: 54, perception: 70, fightPick: 59, composure: 66, aggression: 30 } },
+    { id: 128, nombre: "Julio Uni", microGame: 69, macroGame: 64, gameSens: 54, spot: "Discoteca", stats: { aim: 76, build: 66, movement: 69, reflexes: 65, rotation: 60, positioning: 63, resources: 65, survival: 68, perception: 57, fightPick: 53, composure: 52, aggression: 50 } },
+    { id: 129, nombre: "Nico Uni", microGame: 69, macroGame: 85, gameSens: 74, spot: "Aterrizaje Afortunado", stats: { aim: 66, build: 71, movement: 71, reflexes: 68, rotation: 80, positioning: 89, resources: 91, survival: 80, perception: 72, fightPick: 78, composure: 72, aggression: 30 } },
+    { id: 130, nombre: "Rodri Uni", microGame: 85, macroGame: 76, gameSens: 68, spot: "Chiringuito Chatarra", stats: { aim: 86, build: 88, movement: 77, reflexes: 89, rotation: 74, positioning: 68, resources: 87, survival: 75, perception: 60, fightPick: 66, composure: 78, aggression: 75 } },
 ];
 
 /** JUGADORES Y SPOTS T1
