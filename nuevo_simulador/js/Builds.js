@@ -542,7 +542,7 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
 //    null (quitada) o [dir, h0, h1] (dir = hacia dónde sube, -1 plano; alturas en pisos).
 //    2 casillas seguidas → media rampa; 3 → rampa en L; 4 en recorrido → rampa en U; las 4 de
 //    otra forma (en dos trazos o con un salto en diagonal) → rampa entera hacia donde se arrastra.
-export const CONE_H = 3.4;      // altura del pico del cono (desde el pico, saltando, se sube un piso)
+export const CONE_H = 2.0;      // altura del pico del cono
 export const CONE_UP = LEVEL_H; // altura de las esquinas levantadas al editarlo (2 de un lado = rampa)
 export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : 2;
 export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
@@ -1121,7 +1121,7 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
             if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
-            // El cono sin editar es más empinado que una rampa (3,4 m en 2 m): se sube andando igual
+            // El cono sin editar (pendiente CONE_H en 2 m) se sube andando aunque sea empinado
             const lo = q.kind === 'cone' && !q.edit && !airborne && (ox || oy)
                 ? Math.max(low, CONE_H / (TILE * 4) * Math.hypot(ox, oy) * 8 * 1.05 + 0.3) : low;
             const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + lo);
