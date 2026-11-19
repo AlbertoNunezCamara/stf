@@ -836,6 +836,7 @@ function pieceSpan(q, u, v) {
     const h = surfaceHeight(q, u, v);
     if (h === null) return null;
     if (q.kind === 'cone' && !q.edit) return [b, b + h];          // pirámide maciza
+    if (q.kind === 'ramp' && q.static) return [b, b + h];         // escalera de un edificio: peldaños macizos
     return [b + h - (q.kind === 'ramp' ? RAMP_UNDER : PIECE_TH), b + h];
 }
 
@@ -853,17 +854,30 @@ const BODY_PTS = (() => {
     return pts;
 })();
 
-// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos: Map
-// pieza → metros de solape sumados por los puntos del cuerpo. Las piezas de los edificios del
-// mapa (escaleras, plantas) tienen su propia forma de andar y no cuentan.
-export function bodyOverlap(match, x, y, z, only = null) {
+// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos (también
+// los de los edificios del mapa: plantas y escaleras): Map pieza → metros de solape sumados por
+// los puntos del cuerpo. En el hueco de una escalera de edificio (pisando uno de sus tramos), el
+// tramo de encima de la misma casilla no cuenta: van apilados y se sube por debajo de él.
+export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
     const out = new Map();
     if (!match || !match.builds || !match.builds.length) return out;
     const I = ix(match), now = Date.now();
-    for (const [ox, oy, low, top] of BODY_PTS) {
+    const cgx = tileOf(x), cgy = tileOf(y);
+    let stairB = Infinity;
+    for (const q of piecesIn(I, cgx, cgy)) {
+        if (q.kind !== 'ramp' || !q.static || q.gx !== cgx || q.gy !== cgy) continue;
+        const h = surfaceHeight(q, x / TILE - cgx, y / TILE - cgy);
+        if (h !== null && Math.abs(bottomOf(q) + h - z) < 0.5) stairB = Math.min(stairB, bottomOf(q));
+    }
+    for (const [ox, oy, low0, top] of BODY_PTS) {
+        // En el aire solo se aterriza en lo que queda a 0,3 m de los pies (Human): lo más alto no
+        // se puede pisar (antes, saltando, se metía con un suelo a la altura de las rodillas). En el
+        // anillo de las piernas algo más, lo que sube una rampa en 0,4 m (saltar rampa arriba).
+        const low = airborne && low0 < 1 ? (ox || oy ? 0.45 : 0.3) : low0;
         const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
         for (const q of piecesIn(I, gx, gy)) {
-            if (q.phased || q.kind === 'wall' || q.static || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
             const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + low);
@@ -914,8 +928,16 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     }
     // Suelos, rampas y conos: no se puede meter el cuerpo en ellos (ni por un lado ni por debajo).
     // Solo cuenta lo que empeora: si ya estaba metido (le construyeron encima), puede salir.
+    // Con los pies donde los tendrá al llegar: andando, sube a lo que pisa (una rampa); antes se
+    // miraba a la altura de ahora y, subiendo una rampa con un techo encima, la cabeza lo atravesaba.
     if (p.isHuman) {
-        const now0 = bodyOverlap(match, x0, y0, z), then = bodyOverlap(match, x1, y1, z);
+        let zd = z;
+        if (!p.airborne) {
+            const m = lastMatch || match;
+            zd = Math.max(z, surfaceAt(m, x1, y1, z), World.mapMatch ? surfaceAt(World.mapMatch, x1, y1, z) : -Infinity);
+        }
+        const air = !!p.airborne;
+        const now0 = bodyOverlap(match, x0, y0, z, null, air), then = bodyOverlap(match, x1, y1, zd, null, air);
         for (const [q, o] of then) if (o > (now0.get(q) || 0) + 0.01) return q;
     }
     return null;
