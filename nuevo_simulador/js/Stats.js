@@ -7,7 +7,7 @@
 
 export const STAT_GROUPS = [
     { id: 'micro', field: 'microGame', label: 'MICRO', icon: 'fa-crosshairs', keys: ['aim', 'build', 'movement', 'reflexes'] },
-    { id: 'macro', field: 'macroGame', label: 'MACRO', icon: 'fa-brain', keys: ['rotation', 'positioning', 'resources', 'survival'] },
+    { id: 'macro', field: 'macroGame', label: 'MACRO', icon: 'fa-brain', keys: ['positioning', 'preparation', 'resources', 'survival'] },
     { id: 'gameSense', field: 'gameSens', label: 'GAMESENSE', icon: 'fa-eye', keys: ['perception', 'fightPick', 'composure'], extra: ['aggression'] },
 ];
 
@@ -16,8 +16,8 @@ export const STAT_LABELS = {
     build: 'Construcción',
     movement: 'Movimiento',
     reflexes: 'Reflejos',
-    rotation: 'Rotación',
     positioning: 'Posicionamiento',
+    preparation: 'Preparación',
     resources: 'Gestión de recursos',
     survival: 'Supervivencia',
     perception: 'Percepción',
@@ -31,8 +31,8 @@ export const STAT_HINTS = {
     build: 'Velocidad y precisión construyendo y editando',
     movement: 'Strafe, esquivar balas, no caerse',
     reflexes: 'Tiempo de reacción y cambio de arma',
-    rotation: 'Cuándo y por dónde moverse',
-    positioning: 'Coberturas, altura, borde o centro de la zona',
+    positioning: 'Cuándo y por dónde rotar, coberturas, altura, borde o centro de la zona',
+    preparation: 'Se sabe su spot: cofres, materiales, ruta de loot y qué hacer si se lo disputan',
     resources: 'Materiales, curas e inventario',
     survival: 'Sobrevivir a la tormenta y a los terceros',
     perception: 'Ver y oír antes que el rival',
@@ -42,7 +42,7 @@ export const STAT_HINTS = {
 };
 
 // Orden fijo (también el del formato largo de importación)
-export const STAT_KEYS = ['aim', 'build', 'movement', 'reflexes', 'rotation', 'positioning', 'resources', 'survival', 'perception', 'fightPick', 'composure', 'aggression'];
+export const STAT_KEYS = ['aim', 'build', 'movement', 'reflexes', 'positioning', 'preparation', 'resources', 'survival', 'perception', 'fightPick', 'composure', 'aggression'];
 
 const clamp = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
 
@@ -111,7 +111,7 @@ export function generateSubStats(micro, macro, gameSens, seed = '') {
 // medias. Devuelve true si ha cambiado algo (para guardarlo).
 export function normalizePlayerStats(j) {
     if (!j) return false;
-    let changed = false;
+    let changed = migrateMacro(j);
     const valid = j.stats && typeof j.stats === 'object' && STAT_KEYS.every(k => typeof j.stats[k] === 'number');
     if (!valid) {
         j.stats = generateSubStats(clamp(j.microGame ?? j.baseMicro ?? 50), clamp(j.macroGame ?? j.baseMacro ?? 50), clamp(j.gameSens ?? j.baseGameSens ?? 50), j.id ?? j.nombre);
@@ -123,6 +123,22 @@ export function normalizePlayerStats(j) {
     }
     changed = syncAverages(j) || changed;
     return changed;
+}
+
+// Jugadores guardados con las stats antiguas: Rotación y Posicionamiento pasan a ser una sola
+// (Posicionamiento, la media de las dos) y aparece Preparación. La media de MACRO no cambia.
+function migrateMacro(j) {
+    const s = j.stats;
+    if (!s || typeof s !== 'object' || typeof s.rotation !== 'number' || typeof s.preparation === 'number') return false;
+    const g = STAT_GROUPS.find(x => x.id === 'macro');
+    const pos0 = typeof s.positioning === 'number' ? s.positioning : s.rotation;
+    const oldAvg = clamp((s.rotation + pos0 + (s.resources || 0) + (s.survival || 0)) / 4);
+    const rnd = seededRandom(`${j.id ?? j.nombre}|preparacion`);
+    s.positioning = clamp((s.rotation + pos0) / 2);
+    s.preparation = clamp(oldAvg + (rnd() - 0.5) * 20);
+    delete s.rotation;
+    fitGroup(s, g, oldAvg);
+    return true;
 }
 
 // microGame/macroGame/gameSens = medias de sus grupos
@@ -161,7 +177,7 @@ export function styleOf(stats) {
     if (agg >= 70 && (pick < 58 || macro < 58)) return 'wkey';
     if (agg >= 62 && micro >= 70) return 'fragger';
     if (agg >= 55 && pick >= 62) return 'smartAggro';
-    if (agg <= 38 && (s.rotation + s.positioning) / 2 >= 62) return 'rotator';
+    if (agg <= 38 && s.positioning >= 62) return 'rotator';
     if (agg <= 35) return 'passive';
     return 'balanced';
 }

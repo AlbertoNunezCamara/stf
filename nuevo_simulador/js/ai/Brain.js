@@ -359,7 +359,7 @@ function planRotation(match, p, b) {
     const moving = phase >= 5;
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
     if (b.rot && b.rot.key === key && !moving) return b.rot;
-    const pos = st(p, 'positioning'), rotS = st(p, 'rotation'), surv = st(p, 'survival');
+    const pos = st(p, 'positioning'), rotS = st(p, 'positioning'), surv = st(p, 'survival');
     // Dúos: el que mejor rota marca la rotación; el otro le sigue
     const board = boardOf(match, p);
     if (board && board.rot && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
@@ -417,7 +417,7 @@ function planRotation(match, p, b) {
     // todos salen con más colchón (y nadie con margen negativo)
     if (phase >= 3) margin = Math.max(2000 + rotS * 2000, margin + (3000 + (phase - 3) * 1500) * (0.6 + surv * 0.6));
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
-    if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'rotation'))) {
+    if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
         say(match, p, 'rot', `Rotamos al ${compass(tx - p.x, ty - p.y)}`, Date.now(), 15000);
     }
@@ -486,8 +486,17 @@ function fightValue(match, p, b, m, c, now) {
     if (mind.type === 'closed') { if (!easy) { agrW = 0.25; bonus = -0.18; } crowdK = 1.4; }
     else if (mind.highKill) { bonus = 0.2 + Math.min(0.15, mind.edge * 0.1); crowdK = 0.5; distK = 0.5; }
     else bonus = 0.04;
+    // Spot disputado (early, el rival en su spot): el que va preparado sabe qué hacer. Con arma y
+    // el otro aún sin ella, a por él; sin arma, primero lootea (no pelea a pico); y si el otro ya va
+    // armado y él no, se aparta al otro lado del spot. El que no, entra o se va casi al azar
+    let contest = 0;
+    if (match.phaseIndex <= 1 && p.spot && isWithinSpotArea(m.x, m.y, p.spot)) {
+        const prep = st(p, 'preparation'), myGun = hasGun(p), hisGun = hasGun(e);
+        contest = myGun && !hisGun ? prep * 0.45 : !myGun ? -prep * 0.5 : myGun && hisGun ? (adv > 0 ? prep * 0.15 : -prep * 0.2) : 0;
+        contest += (rnd() - 0.5) * (1 - prep) * 0.4;
+    }
     const surv = st(p, 'survival');
-    let v = -0.45 + agr * agrW + bonus + adv * (0.35 + pick * 0.9) + third - crowd * (0.06 + pick * 0.14) * crowdK - (d / 20) * 0.35 * distK;
+    let v = -0.45 + contest + agr * agrW + bonus + adv * (0.35 + pick * 0.9) + third - crowd * (0.06 + pick * 0.14) * crowdK - (d / 20) * 0.35 * distK;
     // Instinto de supervivencia: con mucha gente viva, una pelea que no hace falta es regalar
     // puestos (y más en un lobby cerrado, donde la colocación vale mucho). Los que sobreviven y
     // leen bien la partida lo tienen más claro; una kill fácil se coge igual
@@ -690,12 +699,16 @@ export function think(match, p, now) {
         const early = phase <= 1;
         let best = null, bd = early ? 16 : 6;
         const pz = typeof p.z === 'number' ? p.z : null;
+        // Preparación: el que se sabe el spot conoce todos sus cofres y la escalera para llegar a los
+        // de otra planta; el que no, solo va a los que ve o tiene muy cerca
+        const prep = st(p, 'preparation');
         for (const ch of match.chests) {
             if (ch.opened) continue;
             // (los cofres de otra planta de una casa están más lejos de lo que parece: escalera)
-            const d = hyp(p.x, p.y, ch.x, ch.y) + (pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) * 0.25 : 0);
+            const d = hyp(p.x, p.y, ch.x, ch.y) + (pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) * (0.08 + (1 - prep) * 0.4) : 0);
             if (d >= bd) continue;
             if (!early || !isWithinSpotArea(ch.x, ch.y, p.spot)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
+            else if (d > 3 + prep * 13 && !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue;
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
@@ -904,7 +917,7 @@ function maybeShockwave(match, p, b, now) {
     const g = b.goal, c = b.ctx, s = match.storm;
     if (!g || !c) return;
     const count = ['slot3', 'slot4', 'slot5'].reduce((n, k) => n + (p.inventory[k] && p.inventory[k].key === 'SHOCKWAVE' ? p.inventory[k].count : 0), 0);
-    const res = st(p, 'resources'), agr = clamp(st(p, 'aggression') + b.tilt * 0.3), rotS = st(p, 'rotation');
+    const res = st(p, 'resources'), agr = clamp(st(p, 'aggression') + b.tilt * 0.3), rotS = st(p, 'positioning');
     const inSafe = (x, y, k = 1) => hyp(x, y, s.x, s.y) <= s.radius * k - 0.3;
     const enemyNear = (x, y, r, except) => { for (const m of b.mem.values()) if (m.ref !== except && m.by !== 'intuición' && hyp(m.x, m.y, x, y) < r) return true; return false; };
     let to = null, why = '', check = null;
@@ -1611,7 +1624,7 @@ function coverHop(match, p, b, r, now, inZone) {
     b.hop = null;
     if (now < (b.hopCheck || 0)) return null;
     b.hopCheck = now + 700;
-    const smart = (st(p, 'rotation') + st(p, 'positioning')) / 2;
+    const smart = st(p, 'positioning');
     let e = null, ed = rangeOf('RIFLE');
     for (const m of b.mem.values()) {
         if (m.by === 'intuición' || m.ref.isKnocked || now - m.t > 6000) continue;
@@ -1630,7 +1643,7 @@ function coverHop(match, p, b, r, now, inZone) {
 // Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
 // los que rotan bien lo rodean por un lado (un punto intermedio apartado). Con prisa, recto.
 function rotWaypoint(match, p, b, r, now) {
-    const smart = (st(p, 'rotation') + st(p, 'positioning')) / 2;
+    const smart = st(p, 'positioning');
     if (smart < 0.45 || (b.ctx && b.ctx.rotUrgency > 0.8)) { b.wp = null; return null; }
     if (b.wp && !b.wp.passed && now < b.wp.until) {
         if (hyp(p.x, p.y, b.wp.x, b.wp.y) > 0.8) return b.wp;
@@ -1714,7 +1727,8 @@ function farmMove(match, p, b, g, now, inZone) {
         if (now < (b.farmCheck || 0)) return null;
         b.farmCheck = now + 1200;
         // (con pocos materiales va a buscar algo que picar un poco más lejos)
-        const rad = (p.totalMaterials || 0) < 300 ? 4.5 : 3.2;
+        // (y el que se sabe el spot sabe dónde están: árboles, coches, paredes que dan mucho)
+        const rad = ((p.totalMaterials || 0) < 300 ? 4.5 : 3.2) * (0.7 + st(p, 'preparation') * 0.6);
         let r = World.nearestResource(p.x, p.y, rad, g.want);
         // (lo que ya tiene lleno no se pica)
         if (r && (m[r.mat] || 0) >= p.maxMaterials - 15) r = null;

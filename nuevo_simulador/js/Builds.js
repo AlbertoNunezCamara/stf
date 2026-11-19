@@ -1265,8 +1265,9 @@ export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
 export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
 // Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
 // ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
-// (curva abierta: un 30 juega a ~36 % del máximo, un 90 a ~89 %; se nota a simple vista quién es bueno)
-export const skillCurve = (v) => 0.15 + 0.85 * Math.pow(Math.max(0, Math.min(1, v)), 1.1);
+// Curva muy abierta: un 5 es alguien que ha jugado dos partidas (~4 % del máximo), un 30 ~18 %,
+// un 60 ~44 %, un 85 ~77 % y un 100 el mejor del mundo (100 %). Contra un 100, un 5 no tiene nada que hacer
+export const skillCurve = (v) => 0.03 + 0.97 * Math.pow(Math.max(0, Math.min(1, v)), 1.7);
 export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo
@@ -1606,7 +1607,7 @@ export function think(match, p, now) {
         const key = tKey(gx, gy);
         if (e && p._tarpTile !== key) {
             p._tarpTile = key;
-            const rotS = stat(p, 'rotation');
+            const rotS = stat(p, 'positioning');
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
             const lvl = bodyLvl(pz, B);
             const dir = dirToward(p, e);
