@@ -5,6 +5,8 @@ import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
 
+const HUMAN_REJOIN_MS = 10000; // espera del jugador humano entre caer y volver a la cola
+
 export class Simulation {
     // isDuos + teams: modo Duos "básico" (ver actualizacion.txt). En Duos la cola avanza por
     // EQUIPOS (Team, de Team.js) en vez de por jugadores sueltos, para que un dúo nunca se
@@ -55,7 +57,8 @@ export class Simulation {
     }
 
     // ---------- Jugador humano ----------
-    // humanState: 'idle' (fuera de la cola, p. ej. se acabó el tiempo) · 'queued' · 'playing' · 'done'
+    // humanState: 'idle' (fuera de la cola, p. ej. se acabó el tiempo) · 'cooldown' (acaba de caer:
+    // espera HUMAN_REJOIN_MS antes de volver a la cola) · 'queued' · 'playing' · 'done'
     // first: entra el primero de la cola (al crear el torneo, para que juegue la primera partida)
     attachHuman(first = false) {
         this.human = this.isDuos ? null : (this.allPlayers.find(p => p.id === HUMAN_ID) || null);
@@ -74,6 +77,26 @@ export class Simulation {
     // La partida en curso en la que sigue vivo el humano (o null)
     humanMatch() {
         return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => p.id === HUMAN_ID)) || null;
+    }
+
+    // Tras caer en una partida, el humano espera unos segundos antes de volver a la cola
+    humanCooldown() {
+        this.humanState = 'cooldown';
+        this.humanRejoinAt = Date.now() + HUMAN_REJOIN_MS;
+    }
+
+    // Milisegundos que le quedan de espera (congelados mientras el torneo está en pausa)
+    humanRejoinLeft() {
+        if (this.humanState !== 'cooldown') return 0;
+        const now = this.isPaused ? this.pauseStartTime : Date.now();
+        return Math.max(0, (this.humanRejoinAt || 0) - now);
+    }
+
+    // Milisegundos que quedan de torneo (null si no hay límite de tiempo)
+    timeLeft() {
+        if (!(this.maxTime > 0) || !this.startTime) return null;
+        const now = this.isPaused ? this.pauseStartTime : Date.now();
+        return Math.max(0, this.maxTime - (now - this.startTime));
     }
 
     timeUp() { return this.maxTime > 0 && this.startTime && Date.now() - this.startTime >= this.maxTime; }
@@ -104,6 +127,7 @@ export class Simulation {
         this.isPaused = false;
         const pauseDuration = Date.now() - this.pauseStartTime;
         this.startTime += pauseDuration;
+        if (this.humanRejoinAt) this.humanRejoinAt += pauseDuration;
         
         // Also shift times for active matches
         this.activeMatches.forEach(m => {
@@ -150,6 +174,12 @@ export class Simulation {
         } */
         if (typeof globalThis.updateTimerUI === 'function') {
             globalThis.updateTimerUI(elapsed, this.maxTime);
+        }
+
+        // Fin de la espera del humano tras caer (o antes, si se acaba el tiempo del torneo)
+        if (this.humanState === 'cooldown' && (now >= this.humanRejoinAt || this.timeUp())) {
+            this.humanState = 'idle';
+            this.humanReady();
         }
 
         this.tryCreateMatch(elapsed);
@@ -238,7 +268,7 @@ export class Simulation {
                 const countdownContainer = document.getElementById('next-match-countdown-container');
                 if (countdownContainer) countdownContainer.style.display = 'none';
             }
-        } else if (this.human && this.queue.length >= 2 && this.activeMatches.every(m => m.phaseIndex === -1)) {
+        } else if (this.human && this.humanState !== 'cooldown' && this.queue.length >= 2 && this.activeMatches.every(m => m.phaseIndex === -1)) {
             // Con el humano fuera de la cola puede no llegar a haber un lobby completo: si no
             // queda ninguna partida en juego que vaya a devolver jugadores, se juega con los que hay.
             this.createMatch();
@@ -313,11 +343,8 @@ export class Simulation {
             return;
         }
         if (player.id === HUMAN_ID) {
-            // El humano vuelve solo a la cola al caer, igual que los bots
-            if (player.gamesPlayed < this.maxGames) {
-                this.humanState = 'idle';
-                this.humanReady();
-            }
+            // El humano vuelve solo a la cola al caer, como los bots, pero tras HUMAN_REJOIN_MS (ver tick)
+            if (player.gamesPlayed < this.maxGames) this.humanCooldown();
             else {
                 this.humanState = 'done';
                 if (!this.finishedPlayers.includes(player)) this.finishedPlayers.push(player);
