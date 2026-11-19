@@ -51,7 +51,7 @@ export function editTime(p, cells = 1) {
     const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
     // Los pros (construcción ≥ 90) editan casi al instante: hasta ~45 ms menos
     const sP = Math.pow(clamp((Builds.rawStat(p, 'build') - 0.65) / 0.35), 1.2);
-    return 95 - sP * 45 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 * (1 - sP * 0.5) + late;
+    return 95 - sP * 65 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 * (1 - sP * 0.5) + late;
 }
 const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
 // Daño recibido en los últimos ms (MatchPlayer._dmgLog)

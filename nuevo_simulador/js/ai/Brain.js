@@ -461,7 +461,7 @@ function fightValue(match, p, b, m, c, now) {
     const hisHp = m.hpEst != null ? m.hpEst : 150;
     // (los pros cuentan con su ventaja mecánica: puntería y esquiva por encima del resto)
     const mine = (c.hpT / 200) * 0.5 + weaponQ(p) * 0.25 + st(p, 'aim') * 0.15 + Math.min(1, c.mats / 300) * 0.1
-        + (pro(p, 'aim') + pro(p, 'movement')) * 0.05 * (0.5 + pick * 0.5);
+        + (pro(p, 'aim') + pro(p, 'movement')) * 0.1 * (0.5 + pick * 0.5);
     const his = (hisHp / 200) * 0.5 + weaponQ(e) * 0.25 + (0.4 + pick * ((e.ovr || 60) / 100 - 0.4)) * 0.15 + Math.min(1, (e.totalMaterials || 0) / 300) * 0.1;
     let adv = mine - his + m.noise * (1 - pick) * 0.35;
     // Cazador: un pro sabe lo que vale cada uno; contra uno mucho peor que él, va a por él sin dudar
@@ -2023,7 +2023,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
 // Tiempo de reacción al empezar a disparar a alguien nuevo (reflejos; más si le pillan por sorpresa)
 export function reactionMs(p, surprised) {
     const r = st(p, 'reflexes'), rP = pro(p, 'reflexes');
-    return Math.max(45, (surprised ? 520 : 240) - r * (surprised ? 330 : 170) - rP * (surprised ? 110 : 55) + rnd() * 60 * (1 - rP * 0.6));
+    return Math.max(35, (surprised ? 520 : 240) - r * (surprised ? 330 : 170) - rP * (surprised ? 170 : 90) + rnd() * 60 * (1 - rP * 0.7));
 }
 
 // Ventaja mecánica de los pros en cada disparo (Match.worldShot): multiplica la probabilidad de
@@ -2031,14 +2031,16 @@ export function reactionMs(p, surprised) {
 // (strafe, saltos y piezas a tiempo); compostura pro: no se le va la mano yendo low
 export function shotEdge(a, b) {
     const aimP = pro(a, 'aim');
-    const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.05 : 0;
+    const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.1 : 0;
+    // (y al pro, cuesta mucho más darle: strafe, saltos y piezas a tiempo)
+    const dodge = 1 / (1 + pro(b, 'movement') * 0.35 + pro(b, 'build') * 0.15);
     // Postura: agachado y quieto es más estable al disparar y ofrece menos cuerpo; deslizándose o
     // trepando se dispara peor; al que se desliza cuesta darle, al que trepa no
     const still = (q) => Math.hypot(q.vx || 0, q.vy || 0) < 0.012;
     let k = 1;
     if (a.crouch && still(a)) k *= 1.08;
     if (a._slide) k *= 0.8;
-    return (1 + aimP * 0.5 + lowA) * k;
+    return (1 + aimP * 0.9 + lowA) * k * dodge;
 }
 
 // Puntería según cómo se mueven DE VERDAD tirador y blanco (igual para bots y jugador):
