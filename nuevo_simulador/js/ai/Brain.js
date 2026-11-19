@@ -986,7 +986,8 @@ export function act(match, p, now) {
     const b = brainOf(p);
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
-    const move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    move = NoMats.notSittingDuck(match, p, b, now, move);
     return watchdog(match, p, b, now, move);
 }
 
@@ -1054,7 +1055,7 @@ function watchdog(match, p, b, now, move) {
 // aprieta (ahí manda correr) ni para rematar a uno que está casi muerto
 function lowCover(match, p, b, now, move) {
     const c = LowHp.care(p);
-    if (c < 0.35 || p.inStorm || p.isKnocked || (p.totalMaterials || 0) < 30) return move;
+    if (c < 0.35 || p.inStorm || p.isKnocked || ((p.totalMaterials || 0) < 40 && Builds.enclosure(match, p).walls < 2)) return move;
     const g = b.goal;
     if (g && (g.type === 'STORM' || g.type === 'REVIVE')) return move;
     if (b.ctx && b.ctx.rotUrgency > 0.7) return move;
@@ -1088,7 +1089,7 @@ function actCore(match, p, now) {
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
     if (p.shootTarget && Edits.tooHurtToPeek(p, p.shootTarget, now) && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 1.5) {
         p.shootTarget = null;
-        if ((p.totalMaterials || 0) >= 10 && !p.inStorm && !p.isBoxed) {
+        if ((p.totalMaterials || 0) >= 40 && !p.inStorm && !p.isBoxed) {
             p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); b.coverUntil = now + 1500;
             if (!b.hideSaid || now - b.hideSaid > 5000) { b.hideSaid = now; b.history.unshift({ t: now, text: 'Le han dado mucho de golpe: se tapa y no se asoma' }); if (b.history.length > 6) b.history.length = 6; }
         }
@@ -1507,8 +1508,11 @@ function underFire(match, p, b, now, threat) {
         if (f.dmg >= 50 || hpT < 90) f.counter = false;
         else { const mv = b.mem.get(att.id); if (mv && memVisible(mv, now)) { p.shootTarget = att; p.shootMode = 'defend'; } return null; }
     }
-    if (mats >= 10 && !p.inStorm) {
-        if (covered && Builds.enclosure(match, p).walls >= 3) return null;
+    // (caja solo si le da para cerrarla, o ya tiene casi todas las paredes; con 10-30 materiales
+    // quedarse "en caja" es quedarse quieto a pecho descubierto)
+    const encW = Builds.enclosure(match, p).walls;
+    if ((mats >= 40 || (mats >= 10 && encW >= 2)) && !p.inStorm) {
+        if (covered && encW >= 3) return null;
         // Lee mal de dónde vino: Builds tapa primero hacia lo que cree (su recuerdo del tirador)
         if (f.misread && !f.fakeSet) {
             f.fakeSet = true;
@@ -1531,6 +1535,8 @@ function underFire(match, p, b, now, threat) {
         if (off) p._centerBox = now + 400;
         return { move: off ? { x: cx, y: cy } : null };
     }
+    // Sin materiales (o sin bastantes para una caja): nada de quedarse "en caja" sin paredes
+    if (p.isBoxed && encW < 2) { p.isBoxed = false; p.boxTimer = 0; }
     if (covered) return null;
     // Sin materiales: devolver el fuego si puede y buscar cobertura natural
     const m = b.mem.get(att.id);
@@ -1544,7 +1550,12 @@ function underFire(match, p, b, now, threat) {
     // (sin nada cerca donde taparse no se queda quieto: se aleja en zigzag hacia una cobertura más lejos)
     if (f.cover.none) return { move: NoMats.escape(p, att, now, s, inZone) };
     if (!f.said) { f.said = true; b.history.unshift({ t: now, text: 'Le disparan sin materiales: busca cobertura' }); if (b.history.length > 6) b.history.length = 6; }
-    return { move: hyp(p.x, p.y, f.cover.x, f.cover.y) > 0.25 ? { x: f.cover.x, y: f.cover.y } : null };
+    // Ya está en la cobertura y aun así le dan (no le tapa): otra, o alejarse; nunca quieto
+    if (hyp(p.x, p.y, f.cover.x, f.cover.y) <= 0.25) {
+        f.cover = { none: true, until: now + 800 };
+        return { move: NoMats.escape(p, att, now, s, (x, y) => inZone(x, y) && hyp(x, y, p.x, p.y) > 0.8) };
+    }
+    return { move: { x: f.cover.x, y: f.cover.y } };
 }
 
 // Rotar por coberturas: si un rival conocido (visto hace poco, a tiro) tiene línea de visión con
@@ -1902,7 +1913,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     }
     if (!am.ready) {
         pref = Math.max(pref, 5);
-        if (d < 5 && p.totalMaterials >= 30 && (b.reloadBox || 0) < now - 3000 && rnd() < st(p, 'build') * 0.9) b.reloadBox = now;
+        if (d < 5 && p.totalMaterials >= 40 && (b.reloadBox || 0) < now - 3000 && rnd() < st(p, 'build') * 0.9) b.reloadBox = now;
         if (now - (b.reloadBox || 0) < 1800) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 600); return null; }
     }
     // Altura: los que se posicionan bien buscan el terreno alto cercano
