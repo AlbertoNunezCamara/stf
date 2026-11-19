@@ -86,6 +86,7 @@ function buildDom() {
     o.innerHTML = `
         <div id="tp-game" class="tp-game"></div>
         <button class="tp-back" data-act="close" title="Tu partida sigue en marcha">← Torneo</button>
+        <div id="tp-clock" class="tp-back" style="display:none;top:52px;cursor:default;font-variant-numeric:tabular-nums" title="Tiempo que queda de torneo"></div>
         <div id="tp-spec" class="tp-spec" style="display:none"></div>
         <div id="tp-end" class="tp-end" style="display:none">
             <div class="tp-panel">
@@ -157,6 +158,7 @@ function statusText(s) {
             const pos = s.queue.indexOf(h) + 1;
             return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
         }
+        case 'cooldown': return `⏳ Vuelves a la cola en ${Math.ceil(s.humanRejoinLeft() / 1000)} s · ${games}`;
         case 'playing': return `🎮 En partida · ${games}`;
         case 'done': return s.rebootMode && h.totalPoints >= 1000 ? `🏆 Has llegado a 1000 pts · ¡fuera del torneo!` : `🏁 Has jugado todas tus partidas`;
         default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `⏳ Esperando partida · ${games}`;
@@ -190,6 +192,17 @@ function watch() {
     setHtml($('tp-wmain'), `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}`);
 
     if (!overlayOpen || !view) return;
+
+    // Torneo con límite de tiempo: cuánto queda, bajo el botón de volver
+    const clock = $('tp-clock'), left = s.timeLeft();
+    if (left === null || s._completed) clock.style.display = 'none';
+    else {
+        const t = Math.ceil(left / 1000), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60;
+        const txt = (hh ? `${hh}:${String(mm).padStart(2, '0')}` : `${mm}`) + `:${String(ss).padStart(2, '0')}`;
+        clock.style.display = 'block';
+        clock.style.color = t <= 60 ? '#f87171' : '#fff';
+        clock.textContent = left > 0 ? `⏱ ${txt}${s.isPaused ? ' · en pausa' : ''}` : '⏱ Tiempo agotado';
+    }
 
     // Fin de su partida: muerto o ganador
     if (me && current && !endShown) {
