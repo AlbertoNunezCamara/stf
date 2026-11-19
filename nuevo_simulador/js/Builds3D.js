@@ -246,8 +246,9 @@ export class BuildsView {
             wall: new THREE.BoxGeometry(W / 3 * cell, LEVEL_H / 3 * cell, 0.46),
             flat: new THREE.BoxGeometry(W / 2 * cell, 0.12, W / 2 * cell),
         };
-        const kept = new THREE.MeshBasicMaterial({ color: '#1ea7ff', transparent: true, opacity: 0.45, depthWrite: false, depthTest: false });
-        const marked = new THREE.MeshBasicMaterial({ color: '#9aa1a9', transparent: true, opacity: 0.7, depthWrite: false, depthTest: false });
+        // (el color va por casilla: azul = se queda, gris = marcada; la de la mira, más clara y grande)
+        const kept = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
+        const marked = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthWrite: false, depthTest: false });
         this.editCells = {};
         for (const k of Object.keys(this.cellGeo)) {
             for (const [state, m] of [['kept', kept], ['marked', marked]]) {
@@ -391,11 +392,13 @@ export class BuildsView {
                     q.identity();
                 }
                 p.set(toWorldX(mx), y, toWorldZ(my));
+                const on = (sel >> cell) & 1, hov = cell === hover;
+                s.setScalar(hov ? 1.08 : 1);
                 m4.compose(p, q, s);
-                const im = this.editCells[geo + '|' + (((sel >> cell) & 1) ? 'marked' : 'kept')];
+                const im = this.editCells[geo + '|' + (on ? 'marked' : 'kept')];
                 const i = im.count++;
                 im.setMatrixAt(i, m4);
-                c.setScalar(cell === hover ? 1.7 : 1);
+                c.set(on ? (hov ? '#e5e7eb' : '#8b939c') : (hov ? '#bae6fd' : '#1ea7ff'));
                 im.setColorAt(i, c);
             }
         }

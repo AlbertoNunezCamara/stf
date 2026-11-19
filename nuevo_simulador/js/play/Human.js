@@ -771,6 +771,8 @@ export function nearestChest(match, p, maxD = 1.3) {
 // Nunca a través de una pared: si hay una entre el jugador y la casilla de delante, lo que iba
 // en esa casilla se pone en la suya (delante de la pared).
 export function buildTargets(match, p, kind, yaw, pitch) {
+    // Con la mira de la cámara (la vista deja el rayo en p._aimRay): donde apunta (Builds.aimTargets)
+    if (p._aimRay) return Builds.aimTargets(match, p, kind, p._aimRay, p.rampRot || 0);
     const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
     const dir = Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 1 : 3) : (fy > 0 ? 2 : 0);
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -875,13 +877,18 @@ function liftOnto(p, q) {
 // T otra vez confirma y recargar la deja entera. Cambiar de arma confirma; alejarse o que la
 // rompan, cancela.
 // La vista llama a editAim cada frame mientras p.editing.
-const EDIT_REACH = 1.1;   // unidades de mapa (≈ 9 m) del jugador al centro de la pieza
+const EDIT_REACH = 1.4;   // unidades de mapa (≈ 11 m) del jugador al centro de la pieza
 
 // Pieza (y casilla) que hay en el centro de la pantalla; only = solo esa pieza (ignora las demás)
-function editRayHit(match, ray, now, only = null) {
+function editRayHit(match, ray, now, only = null, p = null) {
     const L = 16;
     const [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
+    // Para empezar a editar: tu pieza a la que apuntas o, si la mira no da justo, la más cercana
+    if (!only && p) {
+        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now);
+        return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
+    }
     const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
     if (!h) return null;
     return { piece: h.piece, cell: Builds.editCellOnRay(h.piece, A[0], A[1], A[2], B[0], B[1], B[2]) };
@@ -891,7 +898,7 @@ export function editFront(match, p, ray, now = Date.now()) {
     if (paused()) return false;
     if (p.editing) return confirmEdit(match, p, now);
     if (!canBuild(p) || !match.builds || !match.builds.length) return false;
-    const h = editRayHit(match, ray, now);
+    const h = editRayHit(match, ray, now, null, p);
     if (!h) return false;
     const q = h.piece;
     if (!Builds.isMine(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
