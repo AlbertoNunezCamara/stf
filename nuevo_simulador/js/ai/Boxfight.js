@@ -10,7 +10,7 @@ import * as LowHp from './LowHp.js';
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const proOf = (p, k) => Math.pow(clamp((Builds.rawStat(p, k) - 0.65) / 0.35), 1.2);
+const proOf = (p, k) => Math.pow(Builds.rawStat(p, k), 3);   // (gradual, como Brain.pro)
 const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
 const centre = (gx, gy) => ({ x: (gx + 0.5) * Builds.TILE, y: (gy + 0.5) * Builds.TILE });
 
