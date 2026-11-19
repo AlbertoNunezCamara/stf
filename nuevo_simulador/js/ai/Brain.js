@@ -695,7 +695,10 @@ export function think(match, p, now) {
             // (un cofre que se va a comer la tormenta antes de volver a la zona: no, salvo sin arma)
             const backL = (hyp(p.x, p.y, best.x, best.y) + hyp(best.x, best.y, s.targetX, s.targetY)) / WALK * 1000 + 6000;
             const lootLate = phase >= 2 && hasGun(p) && stormEdgeTime(match, best.x, best.y, now) < backL ? 0.35 + surv * 0.3 : 0;
-            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (early ? 0.25 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
+            // (en early, con buen loot ya y pocos materiales, prefiere picar a abrir otro cofre;
+            // con loot flojo sigue buscándolo)
+            const goodLoot = hasGun(p) && lootQ >= 0.6 && mats < 700;
+            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (early ? (goodLoot ? 0.02 : 0.25) : 0) - (goodLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
 
