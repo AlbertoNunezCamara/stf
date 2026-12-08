@@ -140,6 +140,7 @@ function buildModels() {
 }
 
 // ---------- Sistema de vegetación ----------
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);   // (instancia oculta: árbol o roca roto)
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(),
     _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
 
@@ -183,9 +184,12 @@ export class VegetationSystem {
                     _m4.compose(_p, _q, _s.set(sx, sy, sz));
                     chunk.box.union(_box.copy(modelBox).applyMatrix4(_m4));
                     // Para romperlo (World.js): el LOD comparte instanceMatrix con estas mallas
-                    list[i].vis = meshes.map(m => [m, k]);
+                    // (en todas las vistas que hay a la vez; si ya está roto, se crea oculto)
+                    const it = list[i], vs = meshes.map(m => [m, k]), dead = it._ob && !it._ob.alive;
+                    it.vis = (it.vis || []).filter(u => u[0].parent && !meshes.includes(u[0])).concat(vs);
+                    if (dead) vs.forEach(v => { v.orig = Float32Array.from(_m4.elements); });
                     meshes.forEach((mesh, mi) => {
-                        mesh.setMatrixAt(k, _m4);
+                        mesh.setMatrixAt(k, dead ? _zero : _m4);
                         const color = model.parts[mi][2];
                         if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
                     });

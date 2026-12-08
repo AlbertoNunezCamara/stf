@@ -1,10 +1,11 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
+import { jugadoresDb } from './localdb.js';
 
 // --- CONSTANTS ---
 
@@ -530,8 +531,30 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
 
 // --- FAST SIMULATION ---
 
-function fastSimMatch(players, scoring, playersPerMatch) {
-    // Split into lobbies
+// --- SIMULACIÓN INSTANTÁNEA DE UNA PARTIDA (avanzar el calendario) ---
+// Cada lobby se juega "por eliminaciones", como un battle royale: hasta que queda uno, se elige una pelea
+// (al principio casi siempre entre los que caen en el mismo spot), la gana uno según su nivel con bastante
+// azar (terceros, loot, zona...) y el que gana se lleva la kill. Algunas muertes no son de nadie (tormenta,
+// caídas). Así el puesto y las kills salen coherentes, y el mejor gana mucho pero no siempre.
+//  · Nivel en la partida: OVR + forma del día del evento (form, ver simulateEventInstant) + saberse el spot
+//    + variación de la partida (menor con mucha compostura).
+//  · Los agresivos pelean más (más kills y más muertes pronto); los que sobreviven bien evitan peleas.
+const FS_FIGHT_T = 12;         // escala del azar en una pelea: +10 de nivel ≈ 70 % de ganarla, +20 ≈ 84 %
+const FS_MATCH_SD = 8;         // variación de nivel de una partida a otra (con compostura 0; con 100, la mitad)
+const FS_EARLY = 0.3;          // primera parte de la partida: peleas por el spot
+const FS_SPOT_FIGHT = 0.75;    // en early, probabilidad de que la pelea sea con alguien de su spot
+const FS_NO_KILLER = 0.07;     // muertes sin asesino (tormenta, caídas)
+const FS_FORM_SD = 7;          // forma del día (todo el evento), en puntos de nivel
+const FS_ELITE = 80, FS_ELITE_K = 0.55; // compresión del nivel en la élite (ver fastSimMatch)
+const fsGauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const fsPick = (arr, w) => {
+    let t = 0; const ws = arr.map(x => { const v = Math.max(0.001, w(x)); t += v; return v; });
+    let r = Math.random() * t;
+    for (let i = 0; i < arr.length; i++) { r -= ws[i]; if (r <= 0) return arr[i]; }
+    return arr[arr.length - 1];
+};
+
+function fastSimMatch(players, scoring, playersPerMatch, form = null) {
     // Lobbies equilibrados (nunca uno casi vacío): n = ceil(jugadores / lobby), reparto por turnos
     const shuffled = [...players].sort(() => Math.random() - 0.5);
     const lobbyCount = Math.max(1, Math.ceil(shuffled.length / playersPerMatch));
@@ -540,40 +563,46 @@ function fastSimMatch(players, scoring, playersPerMatch) {
 
     // Results map: id → { points, kills }
     const matchResults = new Map();
+    const stat = (p, k) => ((p.stats && typeof p.stats[k] === 'number') ? p.stats[k] : 50) / 100;
 
     for (const lobby of lobbies) {
-        // Weighted performance system
-        const perf = lobby.map(p => {
-            let performance = p.microGame * 0.4 + p.macroGame * 0.35 + p.gameSens * 0.25;
-            // Base randomness (players with high macro are more consistent)
-            const consistencyFactor = 1 - (p.macroGame / 100) * 0.4; // 0.6 to 1.0
-            performance += (Math.random() * 25 - 12.5) * consistencyFactor;
-            // Hot streak: 20% chance, +15
-            if (Math.random() < 0.20) performance += 15;
-            // Cold streak: 15% chance, -10
-            else if (Math.random() < 0.15) performance -= 10;
-            return { ...p, score: performance };
+        const S = lobby.map(p => {
+            const raw = p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
+            // En la élite las diferencias son más pequeñas de lo que dice el OVR: un 99 y un 94 están mucho
+            // más cerca entre sí que un 60 y un 55 (por encima de FS_ELITE cuenta FS_ELITE_K de cada punto)
+            const ovr = raw <= FS_ELITE ? raw : FS_ELITE + (raw - FS_ELITE) * FS_ELITE_K;
+            const know = (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
+            const day = fsGauss() * FS_MATCH_SD * (1 - stat(p, 'composure') * 0.5);
+            return {
+                p, skill: ovr + (form ? form.get(p.id) || 0 : 0) + know + day,
+                aggr: stat(p, 'aggression'), surv: stat(p, 'survival'), kills: 0
+            };
         });
-
-        // Sort by performance (higher = better placement = lower rank number)
-        perf.sort((a, b) => b.score - a.score);
-
-        // Assign placements and kills
-        perf.forEach((p, i) => {
+        const total = S.length;
+        const alive = [...S];
+        const deathOrder = []; // del primero en caer al último
+        const kill = (victim, killer) => {
+            alive.splice(alive.indexOf(victim), 1);
+            deathOrder.push(victim);
+            if (killer) killer.kills++;
+        };
+        while (alive.length > 1) {
+            const early = 1 - alive.length / total < FS_EARLY;
+            if (Math.random() < FS_NO_KILLER) { kill(fsPick(alive, x => 1.3 - x.surv), null); continue; }
+            // Quién busca pelea (agresivos más) y contra quién (en early, su spot; los que sobreviven bien se esconden)
+            const a = fsPick(alive, x => 0.4 + x.aggr);
+            const sameSpot = early && a.p.spot ? alive.filter(x => x !== a && x.p.spot === a.p.spot) : [];
+            const pool = sameSpot.length && Math.random() < FS_SPOT_FIGHT ? sameSpot : alive.filter(x => x !== a);
+            const b = fsPick(pool, x => (0.5 + x.aggr * 0.5) * (1.3 - x.surv * 0.6));
+            const pA = 1 / (1 + Math.exp(-(a.skill - b.skill) / FS_FIGHT_T));
+            if (Math.random() < pA) kill(b, a); else kill(a, b);
+        }
+        const ranking = [...alive, ...deathOrder.reverse()];
+        ranking.forEach((x, i) => {
             const rank = i + 1;
-            const placementPts = scoring.placements[rank] || 0;
-            // Realistic kill distribution
-            const kills = Math.floor(
-                (p.microGame / 100) * 5 * (0.5 + Math.random()) +
-                (p.gameSens / 100) * 2 * Math.random()
-            );
-            const killPts = kills * scoring.kill;
-
-            const prev = matchResults.get(p.id) || { points: 0, kills: 0 };
-            matchResults.set(p.id, {
-                points: prev.points + placementPts + killPts,
-                kills: prev.kills + kills
-            });
+            const pts = (scoring.placements[rank] || 0) + x.kills * scoring.kill;
+            const prev = matchResults.get(x.p.id) || { points: 0, kills: 0 };
+            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills });
         });
     }
 
@@ -693,6 +722,30 @@ class Career {
         return this.getEventParticipants(event).some(p => p.isHuman);
     }
 
+    // Añade jugadores (del roster) a una carrera ya empezada. Entran con la fecha de hoy: los eventos
+    // ya jugados cuentan como no jugados (sin resultados, PR 0) y juegan a partir de los siguientes.
+    // Se ignoran los que ya están (por id o porque los controla el humano). Devuelve los añadidos.
+    addPlayers(list) {
+        const taken = new Set([String(HUMAN_ID)]);
+        this.players.forEach(p => { taken.add(String(p.id)); if (p.rosterId != null) taken.add(String(p.rosterId)); });
+        const added = [];
+        for (const d of list || []) {
+            if (!d || d.id == null || taken.has(String(d.id))) continue;
+            const cp = new CareerPlayer({ ...d, isHuman: false });
+            cp.joinedDate = { ...this.currentDate };
+            cp.joinedDateString = dateToString(this.currentDate);
+            cp.joinedSeason = this.absoluteSeason;
+            this.players.push(cp);
+            taken.add(String(d.id));
+            added.push(cp);
+        }
+        if (added.length) {
+            this.addBulletin({ type: 'playersJoined', players: added.map(p => ({ id: p.id, nombre: p.nombre, ovr: p.ovr, spot: p.spot })) });
+            this.recomputeAllPR();
+        }
+        return added;
+    }
+
     get prLeaderboard() {
         return [...this.players].sort((a, b) => b.prPoints - a.prPoints || b.totalCareerKills - a.totalCareerKills);
     }
@@ -778,7 +831,7 @@ class Career {
             m.player.spotHistory = m.player.spotHistory || [];
             m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
         });
-        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to, ...(m.reason ? { reason: m.reason } : {}) })) });
     }
 
     // Un día más en el calendario (currentDate/currentDay ya actualizados)
@@ -800,8 +853,11 @@ class Career {
         const config = this.presetConfig(event.presetId);
         if (!config || !participants.length) { event.status = 'COMPLETED'; event.results = []; return []; }
         const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
+        // Forma del día: hay días en que uno está fino y otros en que no le sale nada (los de mucha
+        // compostura varían menos). Dura todo el evento.
+        const form = new Map(participants.map(p => [p.id, fsGauss() * FS_FORM_SD * (1 - ((p.stats?.composure ?? 50) / 100) * 0.4)]));
         for (let g = 0; g < config.maxGames; g++) {
-            fastSimMatch(participants, config.scoring, config.playersPerMatch).forEach((v, id) => {
+            fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
                 const a = acc.get(id);
                 a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
             });
@@ -1366,7 +1422,8 @@ class Career {
             stats: p.stats ? { ...p.stats } : null,
             // En directo, el usuario (id HUMAN_ID → Simulation lo trata como humano) cae según su
             // preferencia del modo Jugar: null = salta a mano; si no, cae solo en ese spot.
-            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot
+            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot,
+            spotStars: { ...(p.prestige || {}) } // memoria de cada spot (preparación en partida)
         }));
 
         const config = this.presetConfig(event.presetId);
@@ -1427,7 +1484,8 @@ class Career {
             id: p.id, nombre: p.nombre,
             microGame: p.microGame, macroGame: p.macroGame,
             gameSens: p.gameSens, spot: p.spot,
-            stats: p.stats ? { ...p.stats } : null
+            stats: p.stats ? { ...p.stats } : null,
+            know: spotFamiliarity(starsIn(p, p.spot)) // 0,3-1: cuánto se sabe su spot
         }));
 
         const scoring = config.scoring;
@@ -1543,7 +1601,8 @@ class Career {
             // Victim selection: low skill = slightly more likely, but very noisy
             const candidates = vulnerable.filter((_, i) => i !== killerIdx);
             const victimWeights = candidates.map(p => {
-                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15;
+                // (saberse el spot = mejor loot y materiales: algo menos expuesto)
+                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15 + ((p.know ?? 0.65) - 0.65) * 12;
                 return Math.max(10, 60 - skill + Math.random() * 80);
             });
             const totalW = victimWeights.reduce((a, b) => a + b, 0);
@@ -2581,6 +2640,7 @@ function renderCareerUI(career) {
         </div>
         <div class="career-header-right">
             <button id="career-btn-advance" class="${advanceBtnClass}"${advanceBtnDisabled ? ' disabled' : ''}>${advanceBtnContent}</button>
+            <button id="career-btn-add-players" class="career-btn-back"${['IDLE', 'EVENT_PENDING'].includes(career.state) ? '' : ' disabled style="opacity:0.45;cursor:default;"'} title="Añadir jugadores del roster a esta carrera"><i class="fas fa-user-plus"></i> Jugadores</button>
             <button id="career-btn-back" class="career-btn-back"><i class="fas fa-arrow-left"></i> Menu</button>
         </div>
     </div>
@@ -2875,6 +2935,8 @@ function renderCareerUI(career) {
         }
     });
 
+    document.getElementById('career-btn-add-players')?.addEventListener('click', () => _openAddPlayersModal(career));
+
     // Back to menu
     document.getElementById('career-btn-back')?.addEventListener('click', () => {
         if (career._advanceInterval) {
@@ -2967,6 +3029,10 @@ function renderCareerUI(career) {
 function _bulletinHeadline(e) {
     if (!e) return '';
     if (e.type === 'spotMap') return `Mapa de spots: ${e.eventName}`;
+    if (e.type === 'playersJoined') {
+        const n = (e.players || []).length;
+        return n === 1 ? `${e.players[0].nombre} se une a la carrera` : `${n} jugadores se unen a la carrera`;
+    }
     if (e.type === 'spotMoves') {
         const n = (e.moves || []).length;
         if (e.kind === 'manual') return `${e.moves[0]?.nombre} cambia de spot`;
@@ -3006,8 +3072,19 @@ function _openBulletinModal(career, filter = 'all') {
                 ${n ? `<button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>` : '<span class="career-bulletin-sub">mapa archivado</span>'}
             </div>`;
         }
+        if (e.type === 'playersJoined') {
+            const list = (e.players || []).map(p => `<div class="career-bulletin-move">${nameHtml(p)} <span>OVR ${p.ovr ?? '-'}</span> · <b>${sp(p.spot)}</b></div>`).join('');
+            return `<div class="career-bulletin-item">
+                <div class="career-bulletin-icon" style="color:#34d399;"><i class="fas fa-user-plus"></i></div>
+                <div class="career-bulletin-main">
+                    <div class="career-bulletin-title">${escapeHtmlCareer(_bulletinHeadline(e))}</div>
+                    <div class="career-bulletin-sub">${when} · los eventos anteriores cuentan como no jugados</div>
+                    <div class="career-bulletin-moves">${list}</div>
+                </div>
+            </div>`;
+        }
         const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
-        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
+        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
@@ -3478,6 +3555,118 @@ function escapeHtmlCareer(str) {
 
 // --- PLAYER DETAIL MODAL ---
 
+// --- AÑADIR JUGADORES A UNA CARRERA EN CURSO ---
+// Lista del roster (menú Jugadores) con los que aún no están en la carrera. Entran hoy con sus stats
+// del roster; los eventos ya jugados cuentan como no jugados (Career.addPlayers).
+function _openAddPlayersModal(career) {
+    if (!['IDLE', 'EVENT_PENDING'].includes(career.state)) return;
+    let roster = [];
+    try { roster = jugadoresDb.getJugadores() || []; } catch (e) { roster = []; }
+    const inCareer = new Set();
+    career.players.forEach(p => { inCareer.add(String(p.id)); if (p.rosterId != null) inCareer.add(String(p.rosterId)); });
+    const available = roster
+        .filter(j => j && j.id != null && !inCareer.has(String(j.id)))
+        .map(j => ({ j, ovr: ovrOf(j.stats || {}) || Math.round(((j.microGame || 0) + (j.macroGame || 0) + (j.gameSens || 0)) / 3) }))
+        .sort((a, b) => b.ovr - a.ovr || String(a.j.nombre).localeCompare(String(b.j.nombre), 'es'));
+    const selected = new Set();
+
+    document.getElementById('career-add-players')?.remove();
+    const ov = document.createElement('div');
+    ov.id = 'career-add-players';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `
+        <style>
+            #career-add-players .cap-card{background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:14px;max-width:560px;width:100%;max-height:min(720px,92vh);display:flex;flex-direction:column;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-size:0.9rem;}
+            #career-add-players h3{margin:0 0 4px;font-size:1.1rem;color:#fff;}
+            #career-add-players .cap-hint{color:#94a3b8;font-size:0.8rem;margin:0 0 10px;line-height:1.4;}
+            #career-add-players .cap-tools{display:flex;gap:8px;margin-bottom:8px;}
+            #career-add-players input[type=search]{flex:1;min-width:0;background:rgba(148,163,184,0.1);border:1px solid rgba(148,163,184,0.3);border-radius:8px;color:#e2e8f0;padding:7px 10px;}
+            #career-add-players .cap-list{overflow:auto;flex:1;min-height:120px;border:1px solid rgba(148,163,184,0.15);border-radius:10px;}
+            #career-add-players label.cap-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.08);cursor:pointer;}
+            #career-add-players label.cap-row:hover{background:rgba(148,163,184,0.08);}
+            #career-add-players .cap-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+            #career-add-players .cap-ovr{font-weight:800;width:34px;text-align:right;}
+            #career-add-players .cap-spot{color:#94a3b8;font-size:0.78rem;width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+            #career-add-players .cap-empty{padding:18px;color:#94a3b8;text-align:center;line-height:1.5;}
+            #career-add-players .cap-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+            #career-add-players button{border:1px solid rgba(148,163,184,0.35);background:transparent;color:#e2e8f0;border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer;}
+            #career-add-players button.primary{background:#10b981;border-color:#10b981;color:#fff;}
+            #career-add-players button:disabled{opacity:0.45;cursor:default;}
+            @media (max-width:520px){#career-add-players .cap-spot{display:none;}}
+        </style>
+        <div class="cap-card" role="dialog" aria-modal="true">
+            <h3><i class="fas fa-user-plus"></i> Añadir jugadores a la carrera</h3>
+            <p class="cap-hint">Entran hoy (${escapeHtmlCareer(dateToString(career.currentDate))}) con sus stats del roster. Los eventos ya jugados cuentan como no jugados: empiezan con 0 PR y juegan a partir del próximo evento al que puedan entrar.</p>
+            <div class="cap-tools">
+                <input type="search" id="cap-search" placeholder="Buscar jugador…" autocomplete="off">
+                <button id="cap-all" type="button">Todos</button>
+            </div>
+            <div class="cap-list" id="cap-list"></div>
+            <div class="cap-btns">
+                <button id="cap-cancel" type="button">Cancelar</button>
+                <button id="cap-ok" type="button" class="primary" disabled>Añadir</button>
+            </div>
+        </div>`;
+    document.body.appendChild(ov);
+    const listEl = ov.querySelector('#cap-list');
+    const okBtn = ov.querySelector('#cap-ok');
+    const search = ov.querySelector('#cap-search');
+    const visible = () => {
+        const q = search.value.trim().toLowerCase();
+        return q ? available.filter(a => String(a.j.nombre).toLowerCase().includes(q)) : available;
+    };
+    const update = () => {
+        okBtn.disabled = selected.size === 0;
+        okBtn.textContent = selected.size ? `Añadir ${selected.size}` : 'Añadir';
+    };
+    const draw = () => {
+        if (!available.length) {
+            listEl.innerHTML = '<div class="cap-empty">Todos los jugadores del roster ya están en la carrera.<br>Crea jugadores nuevos en el menú <b>Jugadores</b> y vuelve aquí para añadirlos.</div>';
+            return;
+        }
+        const rows = visible();
+        listEl.innerHTML = rows.length ? rows.map(({ j, ovr }) => `
+            <label class="cap-row">
+                <input type="checkbox" data-id="${escapeHtmlCareer(String(j.id))}"${selected.has(String(j.id)) ? ' checked' : ''}>
+                <span class="cap-name">${escapeHtmlCareer(j.nombre)}</span>
+                <span class="cap-spot">${escapeHtmlCareer(j.spot || '—')}</span>
+                <span class="cap-ovr" style="color:${OVR_TIER_COLORS[getOvrTier(ovr)]};">${ovr}</span>
+            </label>`).join('') : '<div class="cap-empty">Ningún jugador coincide con la búsqueda.</div>';
+    };
+    listEl.addEventListener('change', (e) => {
+        const id = e.target?.dataset?.id;
+        if (!id) return;
+        if (e.target.checked) selected.add(id); else selected.delete(id);
+        update();
+    });
+    search.addEventListener('input', draw);
+    ov.querySelector('#cap-all').addEventListener('click', () => {
+        const rows = visible();
+        const allOn = rows.length && rows.every(a => selected.has(String(a.j.id)));
+        rows.forEach(a => allOn ? selected.delete(String(a.j.id)) : selected.add(String(a.j.id)));
+        draw(); update();
+    });
+    const close = () => ov.remove();
+    ov.querySelector('#cap-cancel').addEventListener('click', close);
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    okBtn.addEventListener('click', () => {
+        const list = available.filter(a => selected.has(String(a.j.id))).map(({ j }) => ({
+            id: j.id, nombre: j.nombre,
+            microGame: j.microGame, macroGame: j.macroGame, gameSens: j.gameSens,
+            stats: j.stats ? { ...j.stats } : null,
+            spot: j.spot
+        }));
+        const added = career.addPlayers(list);
+        close();
+        if (!added.length) return;
+        saveCareerCheckpoint(career);
+        renderCareerUI(career);
+        _toastCareer(added.length === 1 ? `${added[0].nombre} se une a la carrera` : `${added.length} jugadores se unen a la carrera`);
+    });
+    draw(); update();
+    search.focus();
+}
+
 function _openPlayerDetailModal(career, playerId) {
     const modal = document.getElementById('career-player-modal');
     const title = document.getElementById('career-player-title');
@@ -3548,7 +3737,7 @@ function _openPlayerDetailModal(career, playerId) {
     const stHere = player.spotStats && player.spotStats[player.spot];
     const prest = Math.round(((player.prestige && player.prestige[player.spot]) || 0) * 10) / 10;
     const spotExp = (stHere && stHere.n) || prest
-        ? `<div class="player-detail-spot-moves">Prestigio ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
+        ? `<div class="player-detail-spot-moves" title="Estrellas: cuánto se sabe el spot (cofres, ruta de loot y de picar). Bajan una por semana en los spots que deja">Estrellas ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
         : '';
     const spotHtml = `
             <div class="player-detail-spot">
@@ -3559,6 +3748,11 @@ function _openPlayerDetailModal(career, playerId) {
                 </div>
                 ${spotEditor}
                 ${spotExp}
+                ${(() => {
+                    const others = Object.entries(player.prestige || {}).filter(([k, v]) => k !== player.spot && v >= 0.5).sort((a, b) => b[1] - a[1]);
+                    return others.length ? `<div class="player-detail-spot-moves">Recuerda: ${others.slice(0, 5).map(([k, v]) => `${escapeHtmlCareer(k)} ${'★'.repeat(Math.min(STARS_MAX, Math.round(v)))}`).join(' · ')}</div>` : '';
+                })()}
+                ${player.joinedDateString ? `<div class="player-detail-spot-moves"><i class="fas fa-user-plus"></i> Se unió a la carrera el ${escapeHtmlCareer(player.joinedDateString)} (Temporada ${player.joinedSeason ?? '-'}): los eventos anteriores cuentan como no jugados</div>` : ''}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
 

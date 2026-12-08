@@ -455,7 +455,7 @@ function tryMantle(p, match, inp, z, now) {
         const vx = v[0] / vl, vy = v[1] / vl;
         if (vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
     }
-    for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1]) {
+    for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
@@ -795,7 +795,7 @@ function swing(match, p, ray, now) {
     if (ob) World.damageObject(ob, 50);
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
-    const gain = { wood: 7, stone: 5, metal: 4 }[mat];
+    const gain = { wood: 14, stone: 10, metal: 8 }[mat];   // (el doble que antes)
     p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
     p._lastFarm = { at: now, mat, gain };
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
@@ -1125,21 +1125,41 @@ function liftOnto(p, q) {
 // T otra vez confirma y recargar la deja entera. Cambiar de arma confirma; alejarse o que la
 // rompan, cancela.
 // La vista llama a editAim cada frame mientras p.editing.
-const EDIT_REACH = 1.4;   // unidades de mapa (≈ 11 m) del jugador al centro de la pieza
+const EDIT_REACH = 1.9;   // unidades de mapa (≈ 15 m) del jugador al centro de la pieza
 
 // Pieza (y casilla) que hay en el centro de la pantalla; only = solo esa pieza (ignora las demás)
 function editRayHit(match, ray, now, only = null, p = null) {
-    const L = 16;
+    const L = 26;   // la cámara va ~6 m por detrás: llega a ~20 m por delante del jugador
     const [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
     // Para empezar a editar: tu pieza a la que apuntas o, si la mira no da justo, la más cercana
     if (!only && p) {
-        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now);
+        // Con una pieza elegida para construir, solo las de ese tipo (p.buildMode, ver PlayView.setBuild)
+        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null);
         return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
+    }
+    // Editando una pieza: la casilla bajo la mira (o la del borde más cercana, Builds.editCellOnRay)
+    if (only) {
+        const cell = Builds.editCellOnRay(only, A[0], A[1], A[2], B[0], B[1], B[2]);
+        return cell >= 0 ? { piece: only, cell } : null;
     }
     const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
     if (!h) return null;
     return { piece: h.piece, cell: Builds.editCellOnRay(h.piece, A[0], A[1], A[2], B[0], B[1], B[2]) };
+}
+
+// La pieza que se editaría ahora con la tecla de editar (para enseñar la tecla en su centro);
+// null si no hay ninguna tuya editable a tiro. Se recalcula como mucho cada 100 ms.
+export function editTarget(match, p, ray, now = Date.now()) {
+    if (!p || !ray || p.editing || !canBuild(p) || !match || !match.builds || !match.builds.length) return null;
+    const c = p._editTarget;
+    if (c && now - c.at < 100 && c.mode === (p.buildMode || null)) return c.q;
+    const h = editRayHit(match, ray, now, null, p);
+    let q = h ? h.piece : null;
+    if (q && (!Builds.isMine(q, p) || !Builds.editGrid(q))) q = null;
+    if (q) { const pc = Builds.pieceCenter(q); if (hyp(pc.x, pc.y, p.x, p.y) > EDIT_REACH) q = null; }
+    p._editTarget = { q, at: now, mode: p.buildMode || null };
+    return q;
 }
 
 export function editFront(match, p, ray, now = Date.now()) {
@@ -1172,6 +1192,14 @@ function confirmEdit(match, p, now) {
     return true;
 }
 
+// Salir de la edición al cambiar de arma o de pieza: se queda lo marcado (si es una edición que
+// vale; si no, la pieza queda como estaba)
+export function leaveEdit(match, p, now = Date.now()) {
+    if (!p.editing) return false;
+    if (!match || !confirmEdit(match, p, now)) endEdit(p);
+    return true;
+}
+
 export function endEdit(p) {
     if (!p.editing) return;
     delete p.editing.piece._edit;
@@ -1194,7 +1222,7 @@ export function editAim(match, p, ray, firing, now = Date.now()) {
     if (!E) return;
     const q = E.piece, c = Builds.pieceCenter(q);
     if (!p.alive || p.isKnocked || !match.builds.includes(q) || hyp(c.x, c.y, p.x, p.y) > EDIT_REACH + 0.4) return endEdit(p);
-    if (p.held !== E.held) { if (!confirmEdit(match, p, now)) endEdit(p); return; }
+    if (p.held !== E.held) { leaveEdit(match, p, now); return; }
     const h = editRayHit(match, ray, now, q);
     E.view.hover = h ? h.cell : -1;
     if (!firing) { E.paint = null; return; }

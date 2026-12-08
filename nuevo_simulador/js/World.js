@@ -43,7 +43,26 @@ export const World = {
     solidSurfaceAt(mx, my, zRef) {
         if (!this.ready || mx < 0 || my < 0 || mx > 100 || my > 100) return -Infinity;
         const k = idxOf(mx, my);
-        const hi = this.solidHi[k];
+        // Tejados a dos aguas: la altura exacta del faldón (en la rejilla solo cabe la de la cumbrera)
+        const rl = this.roofCells && this.roofCells.get(k);
+        let best = -Infinity;
+        if (rl) for (const ob of rl) {
+            if (!ob.alive) continue;
+            const h = roofHeight(ob.roof, mx, my);
+            // (macizo: dentro del prisma o poco por debajo del alero también sube a la superficie, para no
+            // colarse al caer rápido; desde la planta de arriba de la casa no se llega)
+            if (h > best && (typeof zRef !== 'number' || zRef >= Math.min(h - 1.3, ob.roof.y - 2.4))) best = h;
+        }
+        if (best > -Infinity) return best;
+        let hi = this.solidHi[k];
+        if (rl && rl.some(ob => ob.alive)) {
+            // Bajo el alero (porche, escalones...): lo que hay sin contar el tejado
+            hi = this._base.solidHi[k];
+            for (const c of this.cellObjs.get(k) || []) {
+                const ob = this.objects[c.obj];
+                if (ob.alive && !ob.roof && c.hi != null && c.hi > hi) hi = c.hi;
+            }
+        }
         if (hi > -1e8 && (!this.indoor || !this.indoor[k])) {
             const g = this._groundAt(mx, my);
             if (hi > g + 0.3) {
@@ -713,11 +732,21 @@ function rasterizeParts(parts, put) {
 // ---------- Objetos rompibles ----------
 // Vida según material (como las construcciones: madera 150, piedra 300, metal 500, algo menos aquí)
 const OBJ_HP = { wood: 150, stone: 300, metal: 400 };
+// Altura (m) de un tejado a dos aguas en (mx, my), o -Infinity fuera de él (pad: margen en u. de mapa).
+// roof = { x, y, z (mundo, centro de la base), span (de alero a alero), H, len (a lo largo de la cumbrera), ry }
+function roofHeight(roof, mx, my, pad = 0) {
+    const dx = mx * S - HALF - roof.x, dz = my * S - HALF - roof.z, c = Math.cos(roof.ry), s = Math.sin(roof.ry);
+    const px = dx * c - dz * s, pz = dx * s + dz * c, P = pad * S;
+    if (Math.abs(px) > roof.span / 2 + P || Math.abs(pz) > roof.len / 2 + P) return -Infinity;
+    // (a cuatro aguas, los extremos también bajan)
+    const e = roof.hip ? Math.max(Math.abs(px), Math.abs(pz) - (roof.len - roof.span) / 2) : Math.abs(px);
+    return roof.y + roof.H * Math.max(0, 1 - e / (roof.span / 2));
+}
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
-    campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
+    roof: 'wood', campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
 };
 
 // Escribe en la rejilla lo que aporta un objeto a una celda (mismas reglas que la generación)
@@ -931,6 +960,26 @@ export function initWorld() {
             ob.maxHp = ob.hp = Math.round(OBJ_HP[ob.mat] * (size < 1.5 ? 0.5 : size > 6 ? 1.5 : 1));
         }
 
+        // Cada pieza sabe de qué objeto es: una vista que se crea después (el simulador tiene dos)
+        // dibuja ya ocultos los que están rotos (Towns3D Kit.build, Vegetation3D)
+        for (const ob of propObj.values()) for (const it of ob.items) it._ob = ob;
+
+        // Tejados a dos aguas (objetos 'roof' de Towns3D.gableRoof): casillas que cubre cada uno, para
+        // pisarlos con su forma (solidSurfaceAt)
+        W.roofCells = new Map();
+        for (const ob of propObj.values()) {
+            const it = ob.items.find(i => i.roof);
+            if (!it) continue;
+            ob.roof = it.roof;
+            const r = Math.hypot(ob.roof.span, ob.roof.len) / 2 / S, cx = (ob.roof.x + HALF) / S, cy = (ob.roof.z + HALF) / S;
+            for (let j = cellX(cy - r); j <= cellX(cy + r); j++) for (let i = cellX(cx - r); i <= cellX(cx + r); i++) {
+                if (i < 0 || j < 0 || i >= N || j >= N || roofHeight(ob.roof, centerOf(i), centerOf(j), CELL) === -Infinity) continue;
+                const k = j * N + i;
+                if (!W.roofCells.has(k)) W.roofCells.set(k, []);
+                W.roofCells.get(k).push(ob);
+            }
+        }
+
         // Vegetación: rocas sólidas, copas de árbol que tapan la vista (cada ejemplar es un objeto rompible)
         const veg = data.vegetation;
         const addCanopy = (ob, x, y, dens, lo, hi) => {
@@ -945,6 +994,7 @@ export function initWorld() {
         const tree = (it, dens, lo, top, hp, trunk) => {
             const [x, y, g, s] = it;
             const ob = newObject({ kind: 'tree', mat: 'wood', items: [it], x, y, g, top, r: 0.75 * s, hp: Math.round(hp * s) });
+            it._ob = ob;
             ob.maxHp = ob.hp;
             addCanopy(ob, x, y, dens, lo, top);
             if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });
@@ -956,6 +1006,7 @@ export function initWorld() {
             const [x, y, g, s, sy] = it;
             const rad = 1.05 * s, top = g - 0.2 + 1.1 * sy;
             const ob = newObject({ kind: 'rock', mat: 'stone', items: [it], x, y, g, top, hp: Math.round(Math.min(600, Math.max(150, 220 * s))) });
+            it._ob = ob;
             ob.maxHp = ob.hp;
             const r = rad / S;
             for (let j = cellX(y - r); j <= cellX(y + r); j++) for (let i = cellX(x - r); i <= cellX(x + r); i++) {

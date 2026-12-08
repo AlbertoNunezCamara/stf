@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import { styleOf } from './Stats.js';
+import { spotFamiliarity } from './spotMoves.js';
 
 export class MatchPlayer {
     constructor(globalPlayer, spotOverride = null) {
@@ -151,6 +152,11 @@ export class MatchPlayer {
         this.currentMicro = this.microGame; // for loot modifiers
         // Sub-stats (FIFA) y estilo de juego: los usa el cerebro de la IA (ai/Brain.js)
         this.stats = { ...(globalPlayer.stats || {}) };
+        // Carrera: la preparación (saberse cofres, ruta de loot y de picar) depende de las estrellas que
+        // tenga en el spot donde cae; uno nuevo no se lo sabe (spotMoves.js)
+        if (globalPlayer.spotStars && typeof this.stats.preparation === 'number') {
+            this.stats.preparation = Math.round(this.stats.preparation * spotFamiliarity(globalPlayer.spotStars[this.spot] || 0));
+        }
         this.style = globalPlayer.style || styleOf(this.stats);
         this.ovr = globalPlayer.ovr || Math.round((this.microGame + this.macroGame + this.gameSens) / 3);
 
@@ -159,7 +165,7 @@ export class MatchPlayer {
         this.vy = 0;
 
         // Storm Surge Data
-        this.damageDealt = -30; // Puntuación del Storm Surge: -30 + daño infligido - daño recibido de jugadores
+        this.damageDealt = -30; // Puntuación del Storm Surge: -30 + daño infligido (el recibido no resta)
 
         // Clamp targets to the map to avoid getting stuck
         this.finalTargetX = Math.max(0, Math.min(100, this.finalTargetX));
@@ -1457,9 +1463,9 @@ export class MatchPlayer {
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
                 // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
-                // Punto débil: el que lo acierta siempre (buena gestión de recursos) saca casi el doble
-                const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.8;
-                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 0.6, stone: 0.4, metal: 0.3 }[mat] * weak);
+                // Punto débil: el que lo acierta (buena gestión de recursos) saca más de cada golpe
+                const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.4;
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.2, stone: 0.8, metal: 0.6 }[mat] * weak);   // (el doble que antes)
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             } else {
                 this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);

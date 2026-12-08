@@ -112,8 +112,9 @@ export class Match {
             { wait: 25000, close: 25000, radius: 20, dmg: 2, surge: surgeLimits[2] }, // Fase 2
             { wait: 25000, close: 25000, radius: 12, dmg: 5, surge: surgeLimits[3] }, // Fase 3
             { wait: 10000, close: 30000, radius: 6, dmg: 8, surge: surgeLimits[4] },  // Fase 4 (50/50 Zone)
-            { wait: 1, close: 35000, radius: 2, moveDist: 8, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
-            { wait: 1, close: 45000, radius: 0, moveDist: 6, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
+            // moveDist: lo que se desplaza el centro (u. de mapa, fijo: 1 u. = 8 m)
+            { wait: 1, close: 35000, radius: 2, moveDist: 4, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
+            { wait: 1, close: 45000, radius: 0, moveDist: 4, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
         ];
 
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
@@ -325,11 +326,15 @@ export class Match {
                 tx = this.storm.prevX + Math.cos(ang) * dist;
                 ty = this.storm.prevY + Math.sin(ang) * dist;
             } else {
-                // Phases 5+: Moving Zones
-                const ang = Math.random() * Math.PI * 2;
-                const dist = this.storm.prevRadius + (config.moveDist || 5);
-                tx = this.storm.prevX + Math.cos(ang) * dist;
-                ty = this.storm.prevY + Math.sin(ang) * dist;
+                // Phases 5+: Moving Zones: el centro se desplaza siempre la misma distancia (moveDist);
+                // se prueba en varias direcciones hasta caer en tierra lejos del borde del mapa
+                const dist = config.moveDist || 4, a0 = Math.random() * Math.PI * 2;
+                for (let i = 0; i < 24; i++) {
+                    const ang = a0 + i * Math.PI * 2 / 24;
+                    tx = this.storm.prevX + Math.cos(ang) * dist;
+                    ty = this.storm.prevY + Math.sin(ang) * dist;
+                    if (getMapType(tx, ty) !== 'WATER' && getMapChar(tx, ty) !== '0' && !this.isNearMapEdge(tx, ty)) break;
+                }
             }
 
             // STricter Water Clamp: We REALLY don't want water centers
@@ -337,7 +342,7 @@ export class Match {
             ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
 
             // Intensive land finding
-            if (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty)) {
+            if (this.phaseIndex < 5 && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
                 for (let r = 2; r < 25; r += 2) {
                     let found = false;
                     for (let a = 0; a < 12; a++) {
@@ -1497,7 +1502,7 @@ export class Match {
                     baseDamage *= (stats.hs || 1.5);
                 }
                 finalDamage = baseDamage;
-                attacker.damageDealt += finalDamage; // Puntuación Storm Surge (neta: ver más abajo, se resta el daño recibido)
+                attacker.damageDealt += finalDamage; // Puntuación Storm Surge (solo daño infligido)
                 attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + finalDamage; // Stat limpia (sin el offset de -30) para el modal de estadísticas
             }
 
@@ -1538,10 +1543,8 @@ export class Match {
             defender.lastDamageTime = now;
             defender.lastAttackerTime = now;
             defender.hasHealedSinceDamage = false;
-            // Storm Surge: la puntuación de cada jugador es daño infligido - daño recibido de
-            // OTROS jugadores (la tormenta y el propio surge no restan, para no crear una
-            // espiral). Por eso se descuenta aquí, único punto donde un jugador daña a otro.
-            defender.damageDealt -= finalDamage;
+            // Storm Surge: la puntuación de cada jugador es solo el daño que inflige (empieza en
+            // -30); el daño recibido no resta
             if (typeof defender.takeDamage === 'function') {
                 defender.takeDamage(finalDamage);
             } else {

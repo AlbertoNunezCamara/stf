@@ -1671,7 +1671,7 @@ function buildTournamentCheckpointJson() {
                 id: p.id, nombre: p.nombre,
                 baseMicro: p.baseMicro, baseMacro: p.baseMacro, baseGameSens: p.baseGameSens,
                 stats: p.stats,
-                spot: p.spot,
+                spot: p.spot, spotStars: p.spotStars || null,
                 gamesPlayed: p.gamesPlayed, totalKills: p.totalKills,
                 totalPoints: p.totalPoints, totalWins: p.totalWins,
                 sumOfPlacements: p.sumOfPlacements, totalTimeAlive: p.totalTimeAlive,
@@ -1801,7 +1801,7 @@ function restoreTournament(saved) {
     statsPointsSelectedIds = [];
 
     const players = state.allPlayers.map(d => {
-        const p = new Player({ id: d.id, nombre: d.nombre, microGame: d.baseMicro, macroGame: d.baseMacro, gameSens: d.baseGameSens, stats: d.stats, spot: d.spot });
+        const p = new Player({ id: d.id, nombre: d.nombre, microGame: d.baseMicro, macroGame: d.baseMacro, gameSens: d.baseGameSens, stats: d.stats, spot: d.spot, spotStars: d.spotStars });
         p.gamesPlayed = d.gamesPlayed || 0;
         p.totalKills = d.totalKills || 0;
         p.totalPoints = d.totalPoints || 0;
