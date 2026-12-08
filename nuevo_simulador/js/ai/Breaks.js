@@ -13,7 +13,7 @@ import { rangeOf } from './Range.js';
 
 const S = 8;                     // metros por unidad de mapa
 const PICK_DMG = 50;             // daño de un golpe de pico (como el humano)
-const PICK_GAIN = { wood: 14, stone: 10, metal: 8 }; // material por golpe (como el humano)
+const PICK_GAIN = { wood: 21, stone: 15, metal: 12 }; // material por golpe (como el humano)
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const rnd = Math.random;
 
