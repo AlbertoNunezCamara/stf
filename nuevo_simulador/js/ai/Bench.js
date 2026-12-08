@@ -56,6 +56,7 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
             rotSec: 0, dmgRot: 0, exposedRot: 0, circSec: 0,
             mats: [0, 0, 0, 0, 0, 0, 0, 0], matsN: [0, 0, 0, 0, 0, 0, 0, 0],
             noMatsSec: 0, noMatsHitSec: 0, finished: 0, winOvr: [], stormPh: [0, 0, 0, 0, 0, 0, 0, 0],
+            acts: {},
         },
     });
     return 'listo';
@@ -101,6 +102,8 @@ function sample(sim) {
             if (!T) { T = { pts: [], hp: hpT }; S.track.set(p, T); }
             const lost = Math.max(0, T.hp - hpT);
             T.hp = hpT; T.goal = goal; T.mats = p.totalMaterials || 0;
+            // Qué construye (etiqueta de la última pieza: Builds.think y ai/Buildfight.js)
+            if (p.buildActionAt && p.buildActionAt !== T.actAt) { T.actAt = p.buildActionAt; m.acts[p.buildAction] = (m.acts[p.buildAction] || 0) + 1; }
             const ph = Math.max(0, Math.min(7, match.phaseIndex));
             m.mats[ph] += T.mats; m.matsN[ph]++;
             const shot = p.lastAttacker && Date.now() - (p.lastAttackerTime || 0) < 300;
@@ -176,6 +179,7 @@ export function report() {
         pctDandoVueltas: pct(m.circSec, m.botSec),
         muertesPorMinBot: perMin(m.deaths),
         ovrGanadores: m.winOvr.length ? Math.round(m.winOvr.reduce((a, b) => a + b, 0) / m.winOvr.length) : null,
+        construye: Object.fromEntries(Object.entries(m.acts).sort((a, b) => b[1] - a[1]).slice(0, 45)),
     };
 }
 

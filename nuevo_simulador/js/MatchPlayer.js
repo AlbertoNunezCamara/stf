@@ -210,6 +210,9 @@ export class MatchPlayer {
         if (!this.alive) return 0.0;
         const globalSpeedMult = 0.04;
 
+        // 90s (ai/Buildfight.js): sube rampa a rampa sin pararse (aunque la IA quiera taparse)
+        if (this._ninety && !this.isHealing) { this._slide = null; return 1.6 * globalSpeedMult; }
+
         // Healing/Boxed: static
         // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
         // caben las paredes; ai/Brain.js marca _centerBox)

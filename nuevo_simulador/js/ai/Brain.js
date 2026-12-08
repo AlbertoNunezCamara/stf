@@ -543,7 +543,12 @@ function fightValue(match, p, b, m, c, now) {
     // leen bien la partida lo tienen más claro; una kill fácil se coge igual
     const aliveK = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
     const survS = st(p, 'survival');
-    if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8);
+    // Peleas por puntos: los que leen bien la partida echan la cuenta de verdad (lo que da la baja
+    // frente a los puntos de colocación que se juegan si sale mal, con sus opciones de ganarla) en
+    // vez de ir "a ojo"; los demás, solo el instinto
+    const head = clamp(pro(p, 'fightPick') * 0.6 + pro(p, 'preparation') * 0.4);
+    if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8) * (1 - head * 0.6);
+    v += pointsEV(match, adv, easy) * head * 0.45;
     // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
     // Sentido común con la zona (desde la fase 2): no seguir a un rival hacia donde la tormenta va
     // a llegar antes de poder volver (ir, pelear un rato y volver a la zona). Rematar al lado, sí
@@ -603,6 +608,20 @@ function fightValue(match, p, b, m, c, now) {
         v += numbers * (0.12 + pick * 0.16);
     }
     return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
+}
+
+// Cuenta de puntos de una pelea (-1..1): opciones de ganarla × puntos por baja, menos opciones de
+// perderla × los puntos de colocación que sumaría sobreviviendo (lo que va de su puesto ahora a la
+// mitad de los que quedan, con lo que cuesta llegar ahí). Con la puntuación del torneo
+function pointsEV(match, adv, easy) {
+    const sc = match.scoring;
+    if (!sc || !sc.placements) return 0;
+    const alive = match.alivePlayers.length;
+    const left = match.teamsInMatch ? Math.ceil(alive / 2) : alive;
+    const P = (r) => sc.placements[r] || 0;
+    const atStake = Math.max(0, P(Math.max(1, Math.ceil(left / 2))) - P(left)) * 0.6;
+    const pWin = clamp(0.5 + adv * 1.5 + (easy ? 0.15 : 0), 0.08, 0.92);
+    return clamp((pWin * (sc.kill || 0) - (1 - pWin) * atStake) / 6, -1, 1);
 }
 
 // Nivel mecánico real del jugador 0..1 (puntería, construcción, movimiento y reflejos)

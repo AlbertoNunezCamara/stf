@@ -6,6 +6,7 @@ import * as Brain from './ai/Brain.js';
 import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
+import * as Buildfight from './ai/Buildfight.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 
@@ -691,7 +692,8 @@ export class Match {
                 };
                 p.updatePosition(dtSec, this.getPhaseName(), this.storm, this.participants, this.bus, this.chests, tournamentInfo);
                 // Construcciones (caja, paredes, rampas, conos, tarp) — solo con el mundo 3D
-                if (!p.isHuman) Builds.think(this, p, now);
+                // (antes, lo que construye un pro: reacción con la pieza que toca, 90s y túnel: ai/Buildfight.js)
+                if (!p.isHuman && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);
             }
 
         });
