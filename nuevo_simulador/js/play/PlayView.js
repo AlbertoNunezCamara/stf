@@ -1568,28 +1568,28 @@ export class PlayView extends Viewer3D {
         const small = !big && sc < 5;                                     // minimapa desde el dirigible: sin nombres
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
         const placed = [], m0 = big ? 18 : 2;                             // (en el grande, sin pisar las letras del borde)
-        // Primero los sitios principales (los del spot de caída) y luego los pequeños
-        const names = Object.keys(SPOT_COORDS).sort((a, b) => (SPOTS[b] ? 1 : 0) - (SPOTS[a] ? 1 : 0));
-        for (const name of names) {
-            const c = SPOT_COORDS[name], main = !!SPOTS[name];
+        // Solo los sitios principales (los del spot de caída); los pequeños no llevan nombre
+        for (const name of Object.keys(SPOTS)) {
+            const c = SPOT_COORDS[name];
+            if (!c) continue;
             let x = X(c.x), y = Y(c.y);
             if (x < -60 || x > W + 60 || y < -10 || y > W + 10) continue;
-            // Minimapa: solo los sitios principales cercanos; el tuyo ya sale debajo y taparía tu flecha
-            if (!big && (!main || small || name === here)) continue;
-            const size = big ? (main ? 11 : 9.5) * Math.min(1.6, Math.max(1, sc / 8)) : 9.5;
-            ctx.font = `${main ? 800 : 700} ${size.toFixed(1)}px Inter, sans-serif`;
+            // Minimapa: solo los cercanos; el tuyo ya sale debajo y taparía tu flecha
+            if (!big && (small || name === here)) continue;
+            const size = big ? 9.5 * Math.min(1.6, Math.max(1, sc / 8)) : 8.5;
+            ctx.font = `800 ${size.toFixed(1)}px Inter, sans-serif`;
             const label = big ? name.toUpperCase() : name;
             const hw = ctx.measureText(label).width / 2 + 2, hh = size * 0.62;
             x = Math.max(m0 + hw, Math.min(W - hw - 2, x));                   // que no se corte por los lados
-            // Si pisa otro nombre, prueba un poco más abajo o más arriba; si no cabe, el pequeño no sale
+            // Si pisa otro nombre, prueba un poco más abajo o más arriba (en el minimapa, si no cabe, no sale)
             const hits = (yy) => placed.some(r => Math.abs(r.x - x) < r.hw + hw && Math.abs(r.y - yy) < r.hh + hh);
             const ty = [y, y + hh * 2.1, y - hh * 2.1].find(yy => !hits(yy));
-            if (ty == null && (!main || !big)) continue;
+            if (ty == null && !big) continue;
             y = ty ?? y;
             placed.push({ x, y, hw, hh });
-            ctx.strokeStyle = 'rgba(6,10,22,0.85)'; ctx.lineWidth = 3.2;
+            ctx.strokeStyle = 'rgba(6,10,22,0.85)'; ctx.lineWidth = 3;
             ctx.strokeText(label, x, y);
-            ctx.fillStyle = name === here ? '#fde68a' : main ? '#fff' : 'rgba(226,232,240,0.85)';
+            ctx.fillStyle = name === here ? '#fde68a' : '#fff';
             ctx.fillText(label, x, y);
         }
         ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'miter';
