@@ -1185,7 +1185,7 @@ export function editFront(match, p, ray, now = Date.now()) {
 
 function confirmEdit(match, p, now) {
     const E = p.editing;
-    const why = match.builds.includes(E.piece) ? Builds.applyEdit(match, E.piece, E.view.sel, E.view.strokes) : '';
+    const why = match.builds.includes(E.piece) ? Builds.commitEdit(match, E.piece, E.view.sel, E.view.strokes, now) : '';
     if (why) { note(p, why); return false; }   // sigue editando
     endEdit(p);
     p.buildAction = 'Editando'; p.buildActionAt = now;

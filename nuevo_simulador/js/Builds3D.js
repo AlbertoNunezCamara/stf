@@ -1,7 +1,7 @@
 // Dibujo 3D de las construcciones de los jugadores (match.builds, ver Builds.js).
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
-// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir (el
-// material la va llenando: ver withFill).
+// placas de metal), más una capa azul de "plano" mientras la pieza se construye: el material va
+// apareciendo a trozos repartidos y deja huecos fijos en madera y ladrillo (ver withFill).
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
@@ -48,17 +48,24 @@ function makeTexture(mat) {
             }
         }
     } else {
-        // Chapa metálica con remaches
+        // Placas de metal (3 x 3, las que van saliendo al construir) con remaches
         const grd = g.createLinearGradient(0, 0, 128, 128);
         grd.addColorStop(0, '#a9b2bb'); grd.addColorStop(1, '#7d8792');
         g.fillStyle = grd;
         g.fillRect(0, 0, 128, 128);
-        g.strokeStyle = 'rgba(40,45,52,0.7)';
+        const s3 = 128 / 3;
         g.lineWidth = 2;
-        g.strokeRect(2, 2, 124, 60); g.strokeRect(2, 66, 124, 60);
-        g.fillStyle = '#5c646d';
-        for (const y of [8, 56, 72, 120]) for (const x of [8, 40, 88, 120]) { g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fill(); }
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+            const x = c * s3, y = r * s3;
+            g.fillStyle = (r + c) % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+            g.fillRect(x + 2, y + 2, s3 - 4, s3 - 4);
+            g.strokeStyle = 'rgba(40,45,52,0.7)';
+            g.strokeRect(x + 2, y + 2, s3 - 4, s3 - 4);
+            g.fillStyle = '#5c646d';
+            for (const [dx, dy] of [[7, 7], [s3 - 7, 7], [7, s3 - 7], [s3 - 7, s3 - 7]]) { g.beginPath(); g.arc(x + dx, y + dy, 2.2, 0, 7); g.fill(); }
+        }
         g.strokeStyle = 'rgba(255,255,255,0.15)';
+        g.lineWidth = 1;
         for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(0, 20 + k * 18); g.lineTo(128, 10 + k * 18); g.stroke(); }
     }
     // Marco de panel en el borde de cada cara: cada pieza se lee como una pieza de la cuadrícula
@@ -226,33 +233,82 @@ function patternGeometry(key) {
     return g;
 }
 
-// ---------- Plano que se rellena (como en Fortnite) ----------
-// Mientras una pieza se construye se ve como plano azul y el material la va llenando: de abajo
-// arriba (paredes, rampas, conos) o del centro a los bordes (suelos). Cada instancia lleva
-// aFill = (modo, límite) en metros de la pieza (0 = altura, 1 = distancia al centro en planta):
-// el material solo se dibuja por debajo del límite y el plano solo por encima.
-const FILL_DONE = 1e4;
-function withFill(material, plan) {
-    const cut = plan ? 'if (fillAt < vFill.y) discard;' : 'if (fillAt > vFill.y) discard;';
+// ---------- Construcción por bloques ----------
+// Mientras una pieza se construye se ve como plano azul y el material va apareciendo a trozos,
+// repartidos: ladrillos (8 filas de 4, alternadas), tablones (4 filas de 4 trozos) o placas de
+// metal (3 x 3). Los trozos salen de la posición en la pieza (no de la textura), así que coinciden
+// por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z).
+// Huecos fijos de cada pieza: ladrillos que faltan y, en la madera, rendijas entre tablones y
+// algún trozo roto (más que en el ladrillo). El metal, sin huecos. Solo se ven: la pieza sigue
+// parando balas y cuerpos entera.
+// Cada instancia lleva aFill = (avance 0–1, semilla de la pieza); terminada, avance 2.
+const FILL_DONE = 2;
+const FILL_GLSL = `
+varying vec2 vFill;
+varying vec3 vFillPos;
+float fillHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Trozo (bloque) de la pieza en el punto st (0–1) y si ahí hay un hueco fijo
+vec2 fillCell(vec2 st, out float hole) {
+    hole = 0.0;
+    bool inner = st.x > 0.06 && st.x < 0.94 && st.y > 0.06 && st.y < 0.94;
+#if FILL_MAT == 0
+    float row = floor((1.0 - st.y) * 4.0);
+    float sx = st.x * 4.0 + mod(row, 2.0) * 0.5;
+    vec2 cell = vec2(floor(sx), row);
+    float fy = fract((1.0 - st.y) * 4.0), fx = fract(sx);
+    // rendija bajo el tablón y algún trozo roto
+    if (inner && fy > 0.9 && fillHash(cell + vFill.y + 7.3) < 0.6) hole = 1.0;
+    if (inner && fillHash(cell + vFill.y + 3.1) < 0.2 && fx > 0.5 && fx < 0.95 && fy > 0.2 && fy < 0.75) hole = 1.0;
+    return cell;
+#elif FILL_MAT == 1
+    float row = floor((1.0 - st.y) * 8.0);
+    vec2 cell = vec2(floor((st.x - mod(row, 2.0) * 0.125) * 4.0), row);
+    if (inner && fillHash(cell + vFill.y + 5.7) < 0.09) hole = 1.0;
+    return cell;
+#else
+    return floor(st * 3.0);
+#endif
+}
+`;
+function withFill(material, mat, wall, mode) {
+    // mode: 'mat' (la pieza, con destello al salir cada trozo), 'plan' (lo que falta) o 'depth' (sombra)
+    material.defines = Object.assign(material.defines || {}, { FILL_MAT: MATS.indexOf(mat), FILL_WALL: wall ? 1 : 0 });
+    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5 || fillHole > 0.5) discard;';
     material.onBeforeCompile = (sh) => {
-        sh.vertexShader = ['attribute vec2 aFill;', 'varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
+        sh.vertexShader = 'attribute vec2 aFill;\nvarying vec2 vFill;\nvarying vec3 vFillPos;\n'
             + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
-        sh.fragmentShader = ['varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
-            + sh.fragmentShader.replace('void main() {', ['void main() {',
-                '    float fillAt = vFill.x < 0.5 ? vFillPos.y : max(abs(vFillPos.x), abs(vFillPos.z));',
-                '    ' + cut, ''].join('\n'));
+        let f = FILL_GLSL + sh.fragmentShader.replace('void main() {', [
+            'void main() {',
+            '#if FILL_WALL == 1',
+            `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, vFillPos.y / ${LEVEL_H.toFixed(1)});`,
+            '#else',
+            `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, 0.5 - vFillPos.z / ${W.toFixed(1)});`,
+            '#endif',
+            '    float fillHole;',
+            '    vec2 fillC = fillCell(fillSt, fillHole);',
+            '    float fillR = fillHash(fillC + vFill.y);',
+            '#if FILL_WALL == 1',
+            '    fillR = mix(fillR, clamp(fillSt.y, 0.0, 1.0), 0.3);',   // algo más pronto abajo
+            '#endif',
+            '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
+            '    ' + cut, ''].join('\n'));
+        if (mode === 'mat') {
+            f = f.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n'
+                + '    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.96, 0.86), (1.0 - clamp((vFill.x - fillR) / 0.07, 0.0, 1.0)) * 0.6);');
+        }
+        sh.fragmentShader = f;
     };
-    material.customProgramCacheKey = () => plan ? 'stf-fill-plan' : 'stf-fill';
+    material.customProgramCacheKey = () => 'stf-fill-' + mode;
     return material;
 }
-// Lo construido de la pieza b (aFill): terminada, todo
+// Lo construido de la pieza b (aFill): sale con algunos trozos y se llena con el tiempo de su
+// material (lo mismo al reconstruirse tras editarla); la semilla da sus huecos
 function fillOf(b, now) {
-    if (b.done) return [0, FILL_DONE];
+    const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
+    if (b.done) return [FILL_DONE, seed];
     const def = BUILD_MATS[b.mat];
     const k = Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
-    if (b.kind === 'floor') return [1, k * W / 2];
-    const h = b.kind === 'cone' ? (b.edit ? CONE_UP : CONE_H) : LEVEL_H;
-    return [0, k * h - 0.02];
+    return [0.08 + 0.92 * k, seed];
 }
 
 // Tecla dibujada como una tecla de teclado (para el aviso de editar)
@@ -284,15 +340,15 @@ export class BuildsView {
         this.geos = makeGeometries();
         this.meshes = {};
         this.blueprint = {};
-        this.bpMat = withFill(new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.42, depthWrite: false }), true);
-        // Sombra solo de lo ya construido
-        this.depthMat = withFill(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), false);
+        // Plano y sombra (solo de lo ya construido), por material y por si es pared
+        this.bpMats = {};
+        this.depthMats = {};
         // Rampa o cono que estás editando: casi transparente, para ver a través
         this.seeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.14, depthWrite: false });
         this.seeMeshes = {};
         this.textures = {};
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
-        for (const kind of KINDS) { for (const mat of MATS) this.mesh(kind, mat); this.bpMesh(kind); }
+        for (const kind of KINDS) for (const mat of MATS) { this.mesh(kind, mat); this.bpMesh(kind, mat); }
 
         // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada (se ve
         // a través de la pieza). La de suelos, conos y rampas va siempre plana en su base.
@@ -341,10 +397,13 @@ export class BuildsView {
         let m = this.meshes[k];
         if (m) return m;
         const cap = this.geos[key] ? MAX : PAT_MAX;
+        const wall = key.startsWith('wall');
         m = new THREE.InstancedMesh(this.fillGeometry(key, cap), withFill(new THREE.MeshStandardMaterial({
             map: this.textures[mat], roughness: mat === 'metal' ? 0.45 : 0.85, metalness: mat === 'metal' ? 0.55 : 0,
-        }), false), cap);
-        m.customDepthMaterial = this.depthMat;
+        }), mat, wall, 'mat'), cap);
+        const dk = mat + (wall ? '|w' : '');
+        m.customDepthMaterial = this.depthMats[dk]
+            || (this.depthMats[dk] = withFill(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), mat, wall, 'depth'));
         m.count = 0;
         m.castShadow = m.receiveShadow = true;
         m.frustumCulled = false;
@@ -367,20 +426,24 @@ export class BuildsView {
     fillGeometry(key, cap) {
         const g = this.geometry(key).clone();
         const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
-        for (let i = 0; i < cap; i++) a.setXY(i, 0, FILL_DONE);
+        for (let i = 0; i < cap; i++) a.setXY(i, FILL_DONE, 0);
         g.setAttribute('aFill', a);
         return g;
     }
 
-    bpMesh(key) {
-        let bp = this.blueprint[key];
+    bpMesh(key, mat) {
+        const k = key + '|' + mat;
+        let bp = this.blueprint[k];
         if (bp) return bp;
         const cap = this.geos[key] ? MAX : PAT_MAX;
-        bp = new THREE.InstancedMesh(this.fillGeometry(key, cap), this.bpMat, cap);
+        const wall = key.startsWith('wall'), mk = mat + (wall ? '|w' : '');
+        const bm = this.bpMats[mk] || (this.bpMats[mk] = withFill(new THREE.MeshBasicMaterial({
+            color: '#56c8ff', transparent: true, opacity: 0.42, depthWrite: false }), mat, wall, 'plan'));
+        bp = new THREE.InstancedMesh(this.fillGeometry(key, cap), bm, cap);
         bp.count = 0;
         bp.frustumCulled = false;
         this.scene.add(bp);
-        return (this.blueprint[key] = bp);
+        return (this.blueprint[k] = bp);
     }
 
     update(match, now) {
@@ -406,7 +469,7 @@ export class BuildsView {
             p.set(toWorldX(mx), bottomOf(b), toWorldZ(my));
             e.set(0, ry, 0);
             q.setFromEuler(e);
-            const age = now - (b.t0 || 0);
+            const age = now - (b.born != null ? b.born : b.t0 || 0);   // al reconstruirse tras editarla no rebota
             if (age >= 0 && age < POP_MS) {
                 const k = easeOutBack(age / POP_MS);
                 if (b.kind === 'floor' || b.kind === 'cone') s.set(0.6 + 0.4 * k, Math.max(0.05, k), 0.6 + 0.4 * k);
@@ -417,8 +480,8 @@ export class BuildsView {
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
             if (see) { counts[mesh.uuid] = n + 1; continue; }
-            const [fm, fv] = fillOf(b, now);
-            mesh.geometry.attributes.aFill.setXY(n, fm, fv);
+            const [fk, fs] = fillOf(b, now);
+            mesh.geometry.attributes.aFill.setXY(n, fk, fs);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -430,13 +493,13 @@ export class BuildsView {
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
-                const bp = this.bpMesh(key);
+                const bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k < bp.instanceMatrix.count) {
                     s.multiplyScalar(1.01);
                     m4.compose(p, q, s);
                     bp.setMatrixAt(k, m4);
-                    bp.geometry.attributes.aFill.setXY(k, fm, fv);
+                    bp.geometry.attributes.aFill.setXY(k, fk, fs);
                     bpCounts[bp.uuid] = k + 1;
                 }
             }

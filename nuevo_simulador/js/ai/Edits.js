@@ -175,7 +175,7 @@ function schedule(match, p, q, mode, c, now, retry = false) {
 }
 function apply(match, p, e, now) {
     if (!inReach(p, e.q, 0.3)) { drop(p, e); return false; } // se ha alejado mientras editaba
-    if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
+    if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
     release(p, e.q);   // (confirmada: ya no está en modo edición)
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
