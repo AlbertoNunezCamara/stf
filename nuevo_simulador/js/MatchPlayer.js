@@ -165,7 +165,7 @@ export class MatchPlayer {
         this.vy = 0;
 
         // Storm Surge Data
-        this.damageDealt = -30; // Puntuación del Storm Surge: -30 + daño infligido - daño recibido de jugadores
+        this.damageDealt = -30; // Puntuación del Storm Surge: -30 + daño infligido (el recibido no resta)
 
         // Clamp targets to the map to avoid getting stuck
         this.finalTargetX = Math.max(0, Math.min(100, this.finalTargetX));
