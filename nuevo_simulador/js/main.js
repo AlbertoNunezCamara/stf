@@ -1525,6 +1525,7 @@ function launchTournament(playerDataList, config) {
 
     sim = new Simulation(players, config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
     sim.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
+    sim.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
     window.sim = sim;
 
     // Finish button
@@ -1687,6 +1688,7 @@ function buildTournamentCheckpointJson() {
             finishedPlayers: sim.finishedPlayers.map(p => p.id),
             maxGames: sim.maxGames,
             lobbyType: sim.lobbyType,
+            presetId: sim.presetId || null,
             scoring: sim.scoring,
             playersPerMatch: sim.playersPerMatch,
             rebootMode: sim.rebootMode,
@@ -1835,6 +1837,7 @@ function restoreTournament(saved) {
 
     sim = new Simulation(players, state.maxGames, { ...state.scoring }, state.playersPerMatch, state.rebootMode);
     sim.lobbyType = state.lobbyType || 'open';
+    sim.presetId = state.presetId || null;
     sim.matchesStartedCount = state.matchesStartedCount || 0;
     sim.matchIdCounter = state.matchIdCounter || 0;
     sim.globalFeed = state.globalFeed || [];

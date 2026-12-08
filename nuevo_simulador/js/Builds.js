@@ -1571,7 +1571,7 @@ export function think(match, p, now) {
         if (b.playHigh === undefined) b.playHigh = agr * 0.5 + stat(p, 'positioning') * 0.5 + (Math.random() - 0.5) * 0.3 > 0.52;
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
         const wantUp = b.playHigh ? 2 + (stat(p, 'positioning') > 0.7 ? 1 : 0) : 0;
-        if (levelsUp < wantUp && sumMats(p) > 120 && pz - ground < (p._heightCap ?? Infinity)) {
+        if (levelsUp < wantUp && sumMats(p) > Math.max(120, p._matReserve || 0) && pz - ground < (p._heightCap ?? Infinity)) {
             if (!climbStep(b, 'Subiendo capas')) b.playHigh = false;
             return;
         }
@@ -1587,7 +1587,8 @@ export function think(match, p, now) {
 
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
-    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y)) {   // (no en los pisos de arriba de una casa)
+    // (si caer no le hace daño y no hay nadie cerca, se deja caer: no gasta materiales por gastar)
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && (pz - ground > 9 || (knownNear(match, p, 5) && sumMats(p) > (p._matReserve || 0)))) {   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
@@ -1608,7 +1609,8 @@ export function think(match, p, now) {
         // (solo si le están disparando o ese rival le ve de cerca: tapar cada casilla "por si acaso"
         // le vaciaba los materiales para el final)
         const shotAt = p.lastThreat && now - (p.lastThreatTime || 0) < 1500;
-        if (e && p._tarpTile !== key && (shotAt || Math.hypot(e.x - p.x, e.y - p.y) < 4.5) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
+        // (sin que le disparen, solo por encima de su reserva para el final)
+        if (e && p._tarpTile !== key && (shotAt || (Math.hypot(e.x - p.x, e.y - p.y) < 4.5 && sumMats(p) > (p._matReserve || 0))) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
             p._tarpTile = key;
             const rotS = stat(p, 'positioning');
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
