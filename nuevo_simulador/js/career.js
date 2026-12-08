@@ -531,8 +531,30 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
 
 // --- FAST SIMULATION ---
 
-function fastSimMatch(players, scoring, playersPerMatch) {
-    // Split into lobbies
+// --- SIMULACIÓN INSTANTÁNEA DE UNA PARTIDA (avanzar el calendario) ---
+// Cada lobby se juega "por eliminaciones", como un battle royale: hasta que queda uno, se elige una pelea
+// (al principio casi siempre entre los que caen en el mismo spot), la gana uno según su nivel con bastante
+// azar (terceros, loot, zona...) y el que gana se lleva la kill. Algunas muertes no son de nadie (tormenta,
+// caídas). Así el puesto y las kills salen coherentes, y el mejor gana mucho pero no siempre.
+//  · Nivel en la partida: OVR + forma del día del evento (form, ver simulateEventInstant) + saberse el spot
+//    + variación de la partida (menor con mucha compostura).
+//  · Los agresivos pelean más (más kills y más muertes pronto); los que sobreviven bien evitan peleas.
+const FS_FIGHT_T = 12;         // escala del azar en una pelea: +10 de nivel ≈ 70 % de ganarla, +20 ≈ 84 %
+const FS_MATCH_SD = 8;         // variación de nivel de una partida a otra (con compostura 0; con 100, la mitad)
+const FS_EARLY = 0.3;          // primera parte de la partida: peleas por el spot
+const FS_SPOT_FIGHT = 0.75;    // en early, probabilidad de que la pelea sea con alguien de su spot
+const FS_NO_KILLER = 0.07;     // muertes sin asesino (tormenta, caídas)
+const FS_FORM_SD = 7;          // forma del día (todo el evento), en puntos de nivel
+const FS_ELITE = 80, FS_ELITE_K = 0.55; // compresión del nivel en la élite (ver fastSimMatch)
+const fsGauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const fsPick = (arr, w) => {
+    let t = 0; const ws = arr.map(x => { const v = Math.max(0.001, w(x)); t += v; return v; });
+    let r = Math.random() * t;
+    for (let i = 0; i < arr.length; i++) { r -= ws[i]; if (r <= 0) return arr[i]; }
+    return arr[arr.length - 1];
+};
+
+function fastSimMatch(players, scoring, playersPerMatch, form = null) {
     // Lobbies equilibrados (nunca uno casi vacío): n = ceil(jugadores / lobby), reparto por turnos
     const shuffled = [...players].sort(() => Math.random() - 0.5);
     const lobbyCount = Math.max(1, Math.ceil(shuffled.length / playersPerMatch));
@@ -541,42 +563,46 @@ function fastSimMatch(players, scoring, playersPerMatch) {
 
     // Results map: id → { points, kills }
     const matchResults = new Map();
+    const stat = (p, k) => ((p.stats && typeof p.stats[k] === 'number') ? p.stats[k] : 50) / 100;
 
     for (const lobby of lobbies) {
-        // Weighted performance system
-        const perf = lobby.map(p => {
-            let performance = p.microGame * 0.4 + p.macroGame * 0.35 + p.gameSens * 0.25;
-            // Saberse el spot (estrellas): mejor loot y materiales desde el principio
-            performance += (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
-            // Base randomness (players with high macro are more consistent)
-            const consistencyFactor = 1 - (p.macroGame / 100) * 0.4; // 0.6 to 1.0
-            performance += (Math.random() * 25 - 12.5) * consistencyFactor;
-            // Hot streak: 20% chance, +15
-            if (Math.random() < 0.20) performance += 15;
-            // Cold streak: 15% chance, -10
-            else if (Math.random() < 0.15) performance -= 10;
-            return { ...p, score: performance };
+        const S = lobby.map(p => {
+            const raw = p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
+            // En la élite las diferencias son más pequeñas de lo que dice el OVR: un 99 y un 94 están mucho
+            // más cerca entre sí que un 60 y un 55 (por encima de FS_ELITE cuenta FS_ELITE_K de cada punto)
+            const ovr = raw <= FS_ELITE ? raw : FS_ELITE + (raw - FS_ELITE) * FS_ELITE_K;
+            const know = (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
+            const day = fsGauss() * FS_MATCH_SD * (1 - stat(p, 'composure') * 0.5);
+            return {
+                p, skill: ovr + (form ? form.get(p.id) || 0 : 0) + know + day,
+                aggr: stat(p, 'aggression'), surv: stat(p, 'survival'), kills: 0
+            };
         });
-
-        // Sort by performance (higher = better placement = lower rank number)
-        perf.sort((a, b) => b.score - a.score);
-
-        // Assign placements and kills
-        perf.forEach((p, i) => {
+        const total = S.length;
+        const alive = [...S];
+        const deathOrder = []; // del primero en caer al último
+        const kill = (victim, killer) => {
+            alive.splice(alive.indexOf(victim), 1);
+            deathOrder.push(victim);
+            if (killer) killer.kills++;
+        };
+        while (alive.length > 1) {
+            const early = 1 - alive.length / total < FS_EARLY;
+            if (Math.random() < FS_NO_KILLER) { kill(fsPick(alive, x => 1.3 - x.surv), null); continue; }
+            // Quién busca pelea (agresivos más) y contra quién (en early, su spot; los que sobreviven bien se esconden)
+            const a = fsPick(alive, x => 0.4 + x.aggr);
+            const sameSpot = early && a.p.spot ? alive.filter(x => x !== a && x.p.spot === a.p.spot) : [];
+            const pool = sameSpot.length && Math.random() < FS_SPOT_FIGHT ? sameSpot : alive.filter(x => x !== a);
+            const b = fsPick(pool, x => (0.5 + x.aggr * 0.5) * (1.3 - x.surv * 0.6));
+            const pA = 1 / (1 + Math.exp(-(a.skill - b.skill) / FS_FIGHT_T));
+            if (Math.random() < pA) kill(b, a); else kill(a, b);
+        }
+        const ranking = [...alive, ...deathOrder.reverse()];
+        ranking.forEach((x, i) => {
             const rank = i + 1;
-            const placementPts = scoring.placements[rank] || 0;
-            // Realistic kill distribution
-            const kills = Math.floor(
-                (p.microGame / 100) * 5 * (0.5 + Math.random()) +
-                (p.gameSens / 100) * 2 * Math.random()
-            );
-            const killPts = kills * scoring.kill;
-
-            const prev = matchResults.get(p.id) || { points: 0, kills: 0 };
-            matchResults.set(p.id, {
-                points: prev.points + placementPts + killPts,
-                kills: prev.kills + kills
-            });
+            const pts = (scoring.placements[rank] || 0) + x.kills * scoring.kill;
+            const prev = matchResults.get(x.p.id) || { points: 0, kills: 0 };
+            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills });
         });
     }
 
@@ -827,8 +853,11 @@ class Career {
         const config = this.presetConfig(event.presetId);
         if (!config || !participants.length) { event.status = 'COMPLETED'; event.results = []; return []; }
         const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
+        // Forma del día: hay días en que uno está fino y otros en que no le sale nada (los de mucha
+        // compostura varían menos). Dura todo el evento.
+        const form = new Map(participants.map(p => [p.id, fsGauss() * FS_FORM_SD * (1 - ((p.stats?.composure ?? 50) / 100) * 0.4)]));
         for (let g = 0; g < config.maxGames; g++) {
-            fastSimMatch(participants, config.scoring, config.playersPerMatch).forEach((v, id) => {
+            fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
                 const a = acc.get(id);
                 a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
             });

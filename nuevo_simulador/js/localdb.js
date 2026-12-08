@@ -16,6 +16,7 @@ function loadAll() {
             if (Array.isArray(parsed)) {
                 // Migración: los jugadores antiguos (solo 3 stats) reciben sus 12 sub-stats
                 let changed = addNewSeedPlayers(parsed);
+                changed = renameSeedPlayers(parsed) || changed;
                 parsed.forEach(j => { changed = normalizePlayerStats(j) || changed; });
                 if (changed) saveAll(parsed);
                 return parsed;
@@ -58,6 +59,18 @@ function addNewSeedPlayers(list) {
         done.push(add.key);
     }
     try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
+    return changed;
+}
+
+// Nombres corregidos del roster de ejemplo: se cambian en el roster guardado solo si el jugador
+// sigue llamándose como antes (si el usuario le ha puesto otro nombre, no se toca)
+const SEED_RENAMES = [{ from: 'Salas LVF', to: 'Salas NVL' }];
+function renameSeedPlayers(list) {
+    let changed = false;
+    for (const r of SEED_RENAMES) {
+        const j = list.find(x => x.nombre === r.from);
+        if (j && !list.some(x => x.nombre === r.to)) { j.nombre = r.to; changed = true; }
+    }
     return changed;
 }
 

@@ -642,7 +642,7 @@ export const JUGADORES = [
     { id: 135, nombre: "Moha", microGame: 71, macroGame: 73, gameSens: 81, spot: "Ribera Repipi", stats: { aim: 61, build: 69, movement: 79, reflexes: 75, positioning: 73, preparation: 77, resources: 69, survival: 73, perception: 81, fightPick: 78, composure: 84, aggression: 50 } },
     { id: 136, nombre: "Ryan", microGame: 65, macroGame: 65, gameSens: 70, spot: "Pueblo Vikingo", stats: { aim: 69, build: 58, movement: 65, reflexes: 68, positioning: 54, preparation: 72, resources: 69, survival: 65, perception: 77, fightPick: 61, composure: 72, aggression: 30 } },
     { id: 137, nombre: "Hugo delantero", microGame: 72, macroGame: 73, gameSens: 70, spot: "Soto Solitario", stats: { aim: 76, build: 79, movement: 71, reflexes: 62, positioning: 75, preparation: 73, resources: 82, survival: 62, perception: 75, fightPick: 71, composure: 64, aggression: 70 } },
-    { id: 138, nombre: "Salas LVF", microGame: 74, macroGame: 78, gameSens: 82, spot: "Balsa Botín", stats: { aim: 64, build: 77, movement: 74, reflexes: 81, positioning: 71, preparation: 78, resources: 79, survival: 84, perception: 72, fightPick: 87, composure: 87, aggression: 50 } },
+    { id: 138, nombre: "Salas NVL", microGame: 74, macroGame: 78, gameSens: 82, spot: "Balsa Botín", stats: { aim: 64, build: 77, movement: 74, reflexes: 81, positioning: 71, preparation: 78, resources: 79, survival: 84, perception: 72, fightPick: 87, composure: 87, aggression: 50 } },
 ];
 
 /** JUGADORES Y SPOTS T1
