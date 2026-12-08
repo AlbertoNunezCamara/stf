@@ -1502,7 +1502,7 @@ export class Match {
                     baseDamage *= (stats.hs || 1.5);
                 }
                 finalDamage = baseDamage;
-                attacker.damageDealt += finalDamage; // Puntuación Storm Surge (neta: ver más abajo, se resta el daño recibido)
+                attacker.damageDealt += finalDamage; // Puntuación Storm Surge (solo daño infligido)
                 attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + finalDamage; // Stat limpia (sin el offset de -30) para el modal de estadísticas
             }
 
@@ -1543,10 +1543,8 @@ export class Match {
             defender.lastDamageTime = now;
             defender.lastAttackerTime = now;
             defender.hasHealedSinceDamage = false;
-            // Storm Surge: la puntuación de cada jugador es daño infligido - daño recibido de
-            // OTROS jugadores (la tormenta y el propio surge no restan, para no crear una
-            // espiral). Por eso se descuenta aquí, único punto donde un jugador daña a otro.
-            defender.damageDealt -= finalDamage;
+            // Storm Surge: la puntuación de cada jugador es solo el daño que inflige (empieza en
+            // -30); el daño recibido no resta
             if (typeof defender.takeDamage === 'function') {
                 defender.takeDamage(finalDamage);
             } else {
