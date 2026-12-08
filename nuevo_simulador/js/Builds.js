@@ -1605,7 +1605,10 @@ export function think(match, p, now) {
     if (match.phaseIndex >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
         const e = knownNear(match, p, 11);
         const key = tKey(gx, gy);
-        if (e && p._tarpTile !== key) {
+        // (solo si le están disparando o ese rival le ve de cerca: tapar cada casilla "por si acaso"
+        // le vaciaba los materiales para el final)
+        const shotAt = p.lastThreat && now - (p.lastThreatTime || 0) < 1500;
+        if (e && p._tarpTile !== key && (shotAt || Math.hypot(e.x - p.x, e.y - p.y) < 4.5) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
             p._tarpTile = key;
             const rotS = stat(p, 'positioning');
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
