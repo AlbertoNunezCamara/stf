@@ -26,6 +26,9 @@ const sumMats = (p) => (p.materials.wood || 0) + (p.materials.stone || 0) + (p.m
 const act = (p, label, now) => { p.buildAction = label; p.buildActionAt = now; };
 const IN_FIGHT = { FIGHT: 1, THIRD: 1, CHASE: 1 };
 
+// ¿Hay alguna pared en esta casilla a esa altura? (para que un techo o un cono no queden en el aire)
+const wallAround = (match, gx, gy, lvl, B) => [0, 1, 2, 3].some(s => has(match, 'wall', gx, gy, lvl, s, B));
+
 function cooldown(p, now, ms) {
     const tilt = (p.brain && p.brain.tilt) || 0;
     p._buildCd = now + ms * (1.5 - stat(p, 'build')) * (1 + tilt * 0.3);
@@ -72,7 +75,11 @@ function react(match, p, now, S) {
     };
     const rampFree = !has(match, 'ramp', gx, gy, L, 0, B) && !has(match, 'cone', gx, gy, L, 0, B);
     if (dz > 2.5 && d < 1.4) {
-        if (!has(match, 'floor', gx, gy, lvl + 1, 0, B)) put('cone', gx, gy, lvl + 1, 0, 'Cono: le disparan desde encima');
+        // (el cono tiene que apoyarse en algo: si no hay nada, primero la pared)
+        if (!has(match, 'floor', gx, gy, lvl + 1, 0, B)) {
+            if (!wallAround(match, gx, gy, lvl, B)) put('wall', gx, gy, lvl, dir, 'Pared de reacción');
+            put('cone', gx, gy, lvl + 1, 0, 'Cono: le disparan desde encima');
+        }
     } else if (dz > 2.5) {
         if (rampFree) put('ramp', gx, gy, L, dir, 'Rampa: le disparan desde arriba');
         put('wall', gx, gy, lvl, dir, 'Pared de reacción');
@@ -237,6 +244,14 @@ function tunnel(match, p, now, S) {
         if (m && !has(match, 'wall', gx, gy, lvl, s, B) && place(match, p, 'wall', gx, gy, lvl, s, m, B, now)) n++;
     }
     if (roof && !has(match, 'floor', gx, gy, lvl + 1, 0, B) && !has(match, 'cone', gx, gy, lvl + 1, 0, B) && !has(match, 'ramp', gx, gy, lvl + 1, 0, B)) {
+        // (el techo tiene que apoyarse en algo: sin paredes en la casilla, primero una de lado)
+        if (!wallAround(match, gx, gy, lvl, B)) {
+            for (let s = 0; s < 4; s++) {
+                if (Math.abs(DIRS[s][0] * vx + DIRS[s][1] * vy) / v > 0.25) continue;
+                const mw = pickMat(p, 'box', match.phaseIndex);
+                if (mw && place(match, p, 'wall', gx, gy, lvl, s, mw, B, now)) { n++; break; }
+            }
+        }
         const m = pickMat(p, 'box', match.phaseIndex);
         if (m && place(match, p, 'floor', gx, gy, lvl + 1, 0, m, B, now)) n++;
     }
