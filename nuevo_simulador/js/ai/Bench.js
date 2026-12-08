@@ -51,7 +51,7 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
     Object.assign(S, {
         on: true, sim, ticks: 0, matches: new Set(), track: new Map(), dead: new Set(),
         m: {
-            botSec: 0, deaths: 0, storm: 0, fight: 0, deathRot: 0, deathRotNoMats: 0,
+            botSec: 0, deaths: 0, storm: 0, bleed: 0, fight: 0, deathRot: 0, deathRotNoMats: 0,
             killsBetter: 0, killsWorse: 0, upsets30: 0,
             rotSec: 0, dmgRot: 0, exposedRot: 0, circSec: 0,
             mats: [0, 0, 0, 0, 0, 0, 0, 0], matsN: [0, 0, 0, 0, 0, 0, 0, 0],
@@ -71,7 +71,9 @@ function classifyDeath(p, T, match) {
         if (g > 0) m.killsBetter++; else m.killsWorse++;
         if (g <= -30) m.upsets30++;
         if (T && (T.goal === 'ROTATE' || T.goal === 'STORM')) { m.deathRot++; if (T.mats < 100) m.deathRotNoMats++; }
-    } else { m.storm++; const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.stormPh[ph]++; }
+    } else if (Date.now() - (p.lastStormDamageTime || 0) < 2500) {
+        m.storm++; const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.stormPh[ph]++;
+    } else m.bleed++;                                   // (derribado que se desangra, etc.)
 }
 
 function sample(sim) {
@@ -160,6 +162,7 @@ export function report() {
         muertes: m.deaths,
         muertesTormenta: m.storm,
         tormentaPorFase: m.stormPh,
+        muertesOtras: m.bleed,
         muertesRotando: m.deathRot,
         muertesRotandoSinMats: m.deathRotNoMats,
         bajasDelMejor: m.killsBetter,

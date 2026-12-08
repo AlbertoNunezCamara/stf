@@ -449,6 +449,36 @@ function safePoint(match, p) {
     return { x: tx, y: ty };
 }
 
+// Entrada libre a la zona: le corta el paso la construcción de un rival (en las zonas finales,
+// su cubo: lo rompe y el otro lo repone) y la tormenta aprieta. Busca por el borde de la zona,
+// a los lados, un punto al que pueda ir en línea recta sin construcciones ni obstáculos. Los que
+// leen bien la partida lo ven antes (no se ponen a romper) y buscan más a los lados.
+function freeEntry(match, p, b, now) {
+    const w = p._blockWall;
+    if (!w || w.static || Builds.isMine(w, p) || now - (p._blockLast || 0) > 400) return b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4 ? b.entry : null;
+    const smart = (st(p, 'positioning') + st(p, 'survival')) / 2;
+    if (now - (p._blockSince || now) < 250 + (1 - smart) * 1500) return null;
+    if (b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4) return b.entry;
+    const s = match.storm;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const base = Math.atan2(p.y - s.y, p.x - s.x);
+    const r = Math.max(0.3, s.radius - 0.7);
+    const free = (x, y) => World.walkLine(p.x, p.y, x, y) && !Builds.segmentHit(match, p.x, p.y, pz + 1.0, x, y, pz + 1.0, now);
+    const steps = [0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2].slice(0, 4 + Math.round(smart * 4));
+    for (const da of steps) {
+        const a = base + da * Math.min(1, 6 / Math.max(1, r));     // (en zonas pequeñas, ángulos más abiertos)
+        let x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+        // (si está lejos del borde, un punto intermedio hacia ese lado)
+        const d = hyp(p.x, p.y, x, y);
+        if (d > 4) { x = p.x + (x - p.x) / d * 4; y = p.y + (y - p.y) / d * 4; }
+        if (!free(x, y)) continue;
+        b.entry = { x, y, until: now + 2500 };
+        if (!b.entrySaid || now - b.entrySaid > 6000) { b.entrySaid = now; b.history.unshift({ t: now, text: 'Construcciones de un rival en medio: entra en la zona por otro lado' }); if (b.history.length > 6) b.history.length = 6; }
+        return b.entry;
+    }
+    return null;
+}
+
 // ¿"e" no se ha dado cuenta de que "p" está ahí? Bots: no le tiene en la memoria a la vista.
 // Jugador humano: ni le mira (±75°) ni le han dado o ha disparado hace poco (como Human.awareOf).
 function unawareOf(e, p, now) {
@@ -1412,13 +1442,14 @@ function actInner(match, p, now) {
                 const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
                 if (p.useHeal(false, s, known) || p.isHealing) return null;
             }
-            return safePoint(match, p);
+            return freeEntry(match, p, b, now) || safePoint(match, p);
         }
         case 'ROTATE': {
             selfDefense();
             const r = b.rot || g;
             if (match.phaseIndex >= 5) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
             rotCover(match, p, b, now);
+            if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
             return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
