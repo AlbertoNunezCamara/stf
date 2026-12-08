@@ -26,6 +26,7 @@ import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Hunch from './Hunch.js';
+import * as Danger from './Danger.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -393,6 +394,7 @@ function planRotation(match, p, b) {
     if (rotS > 0.3 && p.style !== 'wkey' && phase >= 1) {
         const now = Date.now();
         const foes = [...b.mem.values()].filter(m => Hunch.weight(p, m, now, 15000) > 0);
+        const dFoes = Danger.threats(p, b, now);
         if (foes.length) {
             let bestA = ang, bestC = Infinity;
             for (const da of [0, -0.6, 0.6, -1.1, 1.1]) {
@@ -400,6 +402,8 @@ function planRotation(match, p, b) {
                 const ex = zx + Math.cos(a) * zr * depth, ey = zy + Math.sin(a) * zr * depth;
                 let crowd = 0;
                 for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7) * Hunch.weight(p, m, now, 15000) * (1 + NoMats.level(p) * 0.6);
+                // (y que no le vean ahí: mapa de peligro)
+                crowd += Danger.at(ex, ey, dFoes) * (0.5 + rotS * 0.5);
                 const cost = Math.abs(da) * (0.5 + (1 - rotS) * 0.6) + crowd * (0.4 + rotS * 0.6);
                 if (cost < bestC) { bestC = cost; bestA = a; }
             }
@@ -420,6 +424,9 @@ function planRotation(match, p, b) {
     // Zonas finales: la tormenta quita 5-10 por segundo y el camino tiene gente y construcciones:
     // todos salen con más colchón (y nadie con margen negativo)
     if (phase >= 3) margin = Math.max(2000 + rotS * 2000, margin + (3000 + (phase - 3) * 1500) * (0.6 + surv * 0.6));
+    // Zonas finales: el borde está lleno de construcciones (hay que romper o rodear para entrar):
+    // los que leen bien la partida entran mucho antes
+    if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
@@ -440,6 +447,36 @@ function safePoint(match, p) {
         tx = tx * (1 - k) + s.targetX * k; ty = ty * (1 - k) + s.targetY * k;
     }
     return { x: tx, y: ty };
+}
+
+// Entrada libre a la zona: le corta el paso la construcción de un rival (en las zonas finales,
+// su cubo: lo rompe y el otro lo repone) y la tormenta aprieta. Busca por el borde de la zona,
+// a los lados, un punto al que pueda ir en línea recta sin construcciones ni obstáculos. Los que
+// leen bien la partida lo ven antes (no se ponen a romper) y buscan más a los lados.
+function freeEntry(match, p, b, now) {
+    const w = p._blockWall;
+    if (!w || w.static || Builds.isMine(w, p) || now - (p._blockLast || 0) > 400) return b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4 ? b.entry : null;
+    const smart = (st(p, 'positioning') + st(p, 'survival')) / 2;
+    if (now - (p._blockSince || now) < 250 + (1 - smart) * 1500) return null;
+    if (b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4) return b.entry;
+    const s = match.storm;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const base = Math.atan2(p.y - s.y, p.x - s.x);
+    const r = Math.max(0.3, s.radius - 0.7);
+    const free = (x, y) => World.walkLine(p.x, p.y, x, y) && !Builds.segmentHit(match, p.x, p.y, pz + 1.0, x, y, pz + 1.0, now);
+    const steps = [0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2].slice(0, 4 + Math.round(smart * 4));
+    for (const da of steps) {
+        const a = base + da * Math.min(1, 6 / Math.max(1, r));     // (en zonas pequeñas, ángulos más abiertos)
+        let x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+        // (si está lejos del borde, un punto intermedio hacia ese lado)
+        const d = hyp(p.x, p.y, x, y);
+        if (d > 4) { x = p.x + (x - p.x) / d * 4; y = p.y + (y - p.y) / d * 4; }
+        if (!free(x, y)) continue;
+        b.entry = { x, y, until: now + 2500 };
+        if (!b.entrySaid || now - b.entrySaid > 6000) { b.entrySaid = now; b.history.unshift({ t: now, text: 'Construcciones de un rival en medio: entra en la zona por otro lado' }); if (b.history.length > 6) b.history.length = 6; }
+        return b.entry;
+    }
+    return null;
 }
 
 // ¿"e" no se ha dado cuenta de que "p" está ahí? Bots: no le tiene en la memoria a la vista.
@@ -506,7 +543,12 @@ function fightValue(match, p, b, m, c, now) {
     // leen bien la partida lo tienen más claro; una kill fácil se coge igual
     const aliveK = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
     const survS = st(p, 'survival');
-    if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8);
+    // Peleas por puntos: los que leen bien la partida echan la cuenta de verdad (lo que da la baja
+    // frente a los puntos de colocación que se juegan si sale mal, con sus opciones de ganarla) en
+    // vez de ir "a ojo"; los demás, solo el instinto
+    const head = clamp(pro(p, 'fightPick') * 0.6 + pro(p, 'preparation') * 0.4);
+    if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8) * (1 - head * 0.6);
+    v += pointsEV(match, adv, easy) * head * 0.45;
     // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
     // Sentido común con la zona (desde la fase 2): no seguir a un rival hacia donde la tormenta va
     // a llegar antes de poder volver (ir, pelear un rato y volver a la zona). Rematar al lado, sí
@@ -566,6 +608,20 @@ function fightValue(match, p, b, m, c, now) {
         v += numbers * (0.12 + pick * 0.16);
     }
     return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
+}
+
+// Cuenta de puntos de una pelea (-1..1): opciones de ganarla × puntos por baja, menos opciones de
+// perderla × los puntos de colocación que sumaría sobreviviendo (lo que va de su puesto ahora a la
+// mitad de los que quedan, con lo que cuesta llegar ahí). Con la puntuación del torneo
+function pointsEV(match, adv, easy) {
+    const sc = match.scoring;
+    if (!sc || !sc.placements) return 0;
+    const alive = match.alivePlayers.length;
+    const left = match.teamsInMatch ? Math.ceil(alive / 2) : alive;
+    const P = (r) => sc.placements[r] || 0;
+    const atStake = Math.max(0, P(Math.max(1, Math.ceil(left / 2))) - P(left)) * 0.6;
+    const pWin = clamp(0.5 + adv * 1.5 + (easy ? 0.15 : 0), 0.08, 0.92);
+    return clamp((pWin * (sc.kill || 0) - (1 - pWin) * atStake) / 6, -1, 1);
 }
 
 // Nivel mecánico real del jugador 0..1 (puntería, construcción, movimiento y reflejos)
@@ -748,10 +804,16 @@ export function think(match, p, now) {
             if (World.ready && rotUrgency < (lowM ? 0.55 : 0.35) && World.nearestResource(p.x, p.y, lowM ? 1.6 : 1.2)) need += 0.18 + res * 0.12;
             // Al final se pica menos, pero se pica: con poco material no se juega una zona final (y
             // nada si la tormenta está al llegar)
-            const lateFarm = (phase >= 5 ? (mats < 300 ? 0.05 : 0.25) : phase >= 4 ? (mats < 300 ? 0 : 0.1) : 0) + (tCatch < 20000 ? 0.45 : 0);
+            const lateFarm = (phase >= 5 ? (mats < 400 ? 0.02 : 0.15) : phase >= 4 ? (mats < 400 ? 0 : 0.06) : 0) + (tCatch < 20000 ? 0.45 : 0);
             // Con un rival cerca se lo piensa (con materiales para taparse mientras pica, algo menos)
             const coverOk = mats >= 40;
-            const nearPen = (mats < 40 && !(nearest && nd < 5) ? 0.6 : 1) * ((nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0));
+            let nearPen = (mats < 40 && !(nearest && nd < 5) ? 0.6 : 1) * ((nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0));
+            // Algo que picar al lado donde no le ve nadie (mapa de peligro): aunque haya gente cerca,
+            // se rellena (así llegan con materiales al final). Los que se posicionan bien lo ven más
+            if (nearPen > 0 && World.ready && (!nearest || nd > 2.5)) {
+                const rr = World.nearestResource(p.x, p.y, 2.2);
+                if (rr && !Danger.badSpot(p, b, rr.x, rr.y, now) && b.seedA < 0.5 + pos * 0.5) nearPen *= 0.3;
+            }
             // Qué material: el que no tenga lleno (ladrillo y metal, para el final)
             const full = (k) => (m[k] || 0) >= p.maxMaterials - 15;
             let wantMat = hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null;
@@ -1399,13 +1461,15 @@ function actInner(match, p, now) {
                 const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
                 if (p.useHeal(false, s, known) || p.isHealing) return null;
             }
-            return safePoint(match, p);
+            return freeEntry(match, p, b, now) || safePoint(match, p);
         }
         case 'ROTATE': {
             selfDefense();
             const r = b.rot || g;
             if (match.phaseIndex >= 5) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
-            return coverHop(match, p, b, r, now, inZone) || rotWaypoint(match, p, b, r, now) || { x: r.x, y: r.y };
+            rotCover(match, p, b, now);
+            if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
+            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
             selfDefense();
@@ -1644,50 +1708,6 @@ function coverHop(match, p, b, r, now, inZone) {
     return b.hop;
 }
 
-// Rotar sin meterse en la boca del lobo: si un rival conocido queda en el camino hacia su sitio,
-// los que rotan bien lo rodean por un lado (un punto intermedio apartado). Con prisa, recto.
-function rotWaypoint(match, p, b, r, now) {
-    const smart = st(p, 'positioning'), nm = NoMats.level(p);
-    if ((smart < 0.3 && nm < 0.5) || (b.ctx && b.ctx.rotUrgency > 0.8)) { b.wp = null; return null; }
-    if (b.wp && !b.wp.passed && now < b.wp.until) {
-        if (hyp(p.x, p.y, b.wp.x, b.wp.y) > 0.8) return b.wp;
-        b.wp.passed = true; // ya lo ha rodeado: un rato sin volver a desviarse
-        return null;
-    }
-    if (b.wp && b.wp.passed && now < b.wp.until + 3000) return null;
-    const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy);
-    b.wp = null;
-    if (L < 4) return null;
-    const ux = dx / L, uy = dy / L;
-    let worst = null, wd = Infinity;
-    for (const m of b.mem.values()) {
-        const wgt = Hunch.weight(p, m, now, 8000);
-        if (wgt < 0.3) continue;
-        const ex = m.x - p.x, ey = m.y - p.y;
-        const along = ex * ux + ey * uy;
-        if (along < 2 || along > L - 1) continue;              // detrás o ya en la zona
-        const side = Math.abs(ex * uy - ey * ux);
-        // (lo que puede ver un fusil: sin materiales para taparse, se aparta mucho más)
-        const lim = (3 + smart * 2 + nm * 2.5) * (0.6 + wgt * 0.4);
-        if (side < lim && hyp(m.x, m.y, p.x, p.y) > 3 && side < wd) { wd = side; worst = { m, along, sgn: (ex * uy - ey * ux) > 0 ? 1 : -1 }; }
-    }
-    if (!worst) return null;
-    // Rodea por el lado contrario al rival, apartándose lo justo de su línea
-    const off = 4 + smart * 3 + nm * 2.5 - wd;
-    const s = match.storm;
-    // n = (uy, -ux) es la perpendicular; el rival está del lado sgn·n → primero se prueba el otro
-    // (a wd + off ≈ 4-7 unidades de él) y, si allí no se puede andar, el suyo pero más lejos
-    for (const [sg, k] of [[-worst.sgn, off], [worst.sgn, off + 2 * wd]]) {
-        let x = p.x + ux * worst.along + uy * k * sg, y = p.y + uy * worst.along - ux * k * sg;
-        if (World.ready) { const w = World.nearestWalkable(x, y, 2); if (!w) continue; x = w.x; y = w.y; }
-        if (hyp(x, y, s.x, s.y) > s.radius - 0.8 && match.phaseIndex >= 1) continue;
-        b.wp = { x, y, until: now + 12000 };
-        if (!b.wpSaid || now - b.wpSaid > 8000) { b.wpSaid = now; b.history.unshift({ t: now, text: `Rodea a ${worst.m.ref.nombre} al rotar` }); if (b.history.length > 6) b.history.length = 6; }
-        return b.wp;
-    }
-    return null;
-}
-
 // Aguantar posición: nada de quedarse plantado. Encerrado en su cubo (4 paredes y techo, lo
 // levanta Builds), vigilando quién se acerca (desde la caja se asoma: ver percepción) y dando
 // alguna bala en ráfagas cortas antes de volver a taparse (las ediciones las hace ai/Edits.js).
@@ -1759,17 +1779,17 @@ function farmMove(match, p, b, g, now, inZone) {
 function farmCover(match, p, b, now) {
     if (now < (b.farmCoverAt || 0) || (p.totalMaterials || 0) < 40 || p.isBoxed) return;
     b.farmCoverAt = now + 1800;
-    let near = null, nd = 32;
+    // (solo si alguien que conoce le puede ver picar: mapa de peligro. Antes se tapaba "por si
+    // acaso" y gastaba casi la mitad de lo que picaba)
+    let near = null, nd = rangeOf('RIFLE') + 1;
     for (const m of b.mem.values()) {
-        if (m.by === 'intuición' || !m.ref.alive || m.ref.isKnocked || now - m.t > 15000) continue;
+        if (m.by === 'intuición' || !m.ref.alive || m.ref.isKnocked || now - m.t > 10000) continue;
         const d = hyp(p.x, p.y, m.x, m.y);
-        if (d < nd) { nd = d; near = m; }
+        if (d < nd && World.hasLineOfSight(m.x, m.y, p.x, p.y)) { nd = d; near = m; }
     }
     const phase = match.phaseIndex || 0;
-    let tx, ty;
-    if (near) { tx = near.x; ty = near.y; }
-    else if (phase >= 3 && match.storm) { const s = match.storm; tx = p.x + (p.x - s.x); ty = p.y + (p.y - s.y); }
-    else return;
+    if (!near) return;
+    const tx = near.x, ty = near.y;
     const posS = st(p, 'positioning'), bs = st(p, 'build');
     if (rnd() > 0.25 + posS * 0.45 + bs * 0.25) return;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -1786,6 +1806,37 @@ function farmCover(match, p, b, now) {
     if (did) {
         p.buildAction = 'Pared para picar a cubierto'; p.buildActionAt = now;
         if (!b.farmCoverSaid || now - b.farmCoverSaid > 15000) { b.farmCoverSaid = now; b.history.unshift({ t: now, text: near ? `Pica tapado (pared hacia ${near.ref.nombre})` : 'Pica tapado (pared hacia fuera de la zona)' }); if (b.history.length > 6) b.history.length = 6; }
+    }
+}
+
+// Rotación protegida: rotando y le están disparando (o le apunta uno de cerca), pone una pared
+// hacia el que le da en la casilla que pisa (y techo si está más alto). Solo entonces: tapar cada
+// casilla "por si acaso" le vaciaba los materiales. Los buenos casi siempre; los malos, a veces.
+function rotCover(match, p, b, now) {
+    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready) return;
+    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : null;
+    if (!att) return;
+    b.rotCoverAt = now + 250;
+    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), key = gx + ',' + gy;
+    if (b.rotCoverTile === key) return;
+    b.rotCoverTile = key;
+    const e = b.mem.get(att.id);
+    if (!e || hyp(p.x, p.y, e.x, e.y) < 1.2) return;
+    const posS = st(p, 'positioning'), bs = st(p, 'build');
+    if (rnd() > 0.2 + bs * 0.45 + posS * 0.35) return;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const B = Builds.gridBase(match, p.x, p.y, pz);
+    const L = Builds.bodyLvl(pz, B);
+    const dir = dirOf(e.x - p.x, e.y - p.y);
+    const mat = Builds.pickMat(p, 'fight', match.phaseIndex || 0);
+    if (!mat) return;
+    let did = false;
+    if (!Builds.has(match, 'wall', gx, gy, L, dir, B) && Builds.place(match, p, 'wall', gx, gy, L, dir, mat, B, now)) did = true;
+    const ez = typeof e.ref.z === 'number' ? e.ref.z : World.heightAt(e.x, e.y);
+    if (ez > pz + 2.5 && !Builds.has(match, 'floor', gx, gy, L + 1, 0, B) && Builds.place(match, p, 'floor', gx, gy, L + 1, 0, mat, B, now)) did = true;
+    if (did) {
+        p.buildAction = 'Rota tapándose'; p.buildActionAt = now;
+        if (!b.rotCoverSaid || now - b.rotCoverSaid > 10000) { b.rotCoverSaid = now; b.history.unshift({ t: now, text: `Rota tapándose de ${e.ref.nombre}` }); if (b.history.length > 6) b.history.length = 6; }
     }
 }
 

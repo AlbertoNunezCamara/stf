@@ -216,6 +216,9 @@ export class MatchPlayer {
         if (!this.alive) return 0.0;
         const globalSpeedMult = 0.04;
 
+        // 90s (ai/Buildfight.js): sube rampa a rampa sin pararse (aunque la IA quiera taparse)
+        if (this._ninety && !this.isHealing) { this._slide = null; return 1.6 * globalSpeedMult; }
+
         // Healing/Boxed: static
         // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
         // caben las paredes; ai/Brain.js marca _centerBox)
@@ -811,10 +814,13 @@ export class MatchPlayer {
         this._blockWall = wall;
         this._blockLast = nowMs;
         const blocked = nowMs - this._blockSince;
+        // En la tormenta (zonas finales llenas de construcciones) no hay tiempo: su pared la quita
+        // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
+        const rush = this.inStorm && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
             // Si la puerta no le sale (lleva un rato), la quita del todo: editada entera
-            if (blocked > 1500 && !wall.static) {
+            if (blocked > (rush ? 150 + (1 - Builds.stat(this, 'build')) * 350 : 1500) && !wall.static) {
                 this._exitWall = { ax: wall.ax, ex: wall.ex, ey: wall.ey, until: nowMs + 4000 };   // (que no la reponga al momento: Builds.place)
                 Builds.damage(match, wall, (wall.hp || 0) + 1);
                 this.buildAction = 'Quita su pared (no le salía la puerta)'; this.buildActionAt = nowMs;
@@ -844,8 +850,8 @@ export class MatchPlayer {
         }
         const w = this.inventory && (this.inventory.shotgun || this.inventory.rifle);
         const dps = w ? Math.min(160, WEAPONS[w.type].stats[w.rarity].dps) : 45; // con el pico si no tiene arma
-        Builds.damage(match, wall, dps * 0.05);
-        this.buildAction = 'Rompiendo pared';
+        Builds.damage(match, wall, dps * 0.05 * (rush ? 1.6 + Builds.stat(this, 'aim') * 1.2 : 1));
+        this.buildAction = rush ? 'Rompe para entrar en la zona' : 'Rompiendo pared';
         this.buildActionAt = nowMs;
         return true;
     }
