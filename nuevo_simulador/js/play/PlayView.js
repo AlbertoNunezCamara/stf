@@ -2,7 +2,8 @@
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
-import { S, HALF, groundAt, toWorldX, toWorldZ } from '../Terrain3D.js';
+import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ } from '../Terrain3D.js';
+import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
@@ -32,6 +33,28 @@ const HUD_SVG = {
     person: svg('<circle cx="12" cy="7.5" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5z" fill="currentColor"/>'),
     target: svg('<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>'),
     surge: svg('<path d="M12 2.2 22.6 20.6H1.4z" fill="currentColor"/><path d="M13.4 7.5 8.6 14h3.2l-1.2 5 4.8-6.6h-3.2z" fill="#0f172a"/>'),
+};
+// Mapa del HUD: resolución del fondo y colores por bioma
+const MAP_RES = 800;
+const BIOME_RGB = {
+    [BIOME.WATER]: [70, 156, 204], [BIOME.SNOW]: [214, 224, 234], [BIOME.SAND]: [206, 178, 112],
+    [BIOME.GRASS]: [84, 148, 66], [BIOME.DRY]: [146, 150, 78], [BIOME.FOREST]: [52, 112, 56], [BIOME.PAVED]: [150, 150, 146],
+};
+const BIOME_TAPS = [[0, 0], [-0.45, -0.2], [0.45, 0.2], [-0.2, 0.45], [0.2, -0.45], [0.7, -0.6], [-0.7, 0.6]];
+// Casilla de la cuadrícula del mapa (columnas A–J, filas 1–10)
+const gridRef = (x, y) => 'ABCDEFGHIJ'[Math.max(0, Math.min(9, Math.floor(x / 10)))] + Math.max(1, Math.min(10, Math.floor(y / 10) + 1));
+// Sitio con nombre en el que estás (dentro de su zona), o null
+const placeAt = (x, y) => {
+    let best = null, bd = 1e9;
+    for (const [name, area] of Object.entries(CITY_AREAS)) {
+        const c = SPOT_COORDS[name];
+        if (!c) continue;
+        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE + 0.5, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE + 0.5;
+        const dx = (x - c.x) / rx, dy = (y - c.y) / ry;
+        const d = area.radius ? Math.hypot(dx, dy) : Math.max(Math.abs(dx), Math.abs(dy));
+        if (d <= 1 && d < bd) { bd = d; best = name; }
+    }
+    return best;
 };
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -675,6 +698,7 @@ export class PlayView extends Viewer3D {
         hud.innerHTML = `
             <div class="ph-mapbox">
                 <canvas class="ph-map" data-el="map" width="180" height="180"></canvas>
+                <div class="ph-mapzone" data-el="mapzone"></div>
                 <div class="ph-mapinfo" data-el="info"></div>
                 <div class="ph-surge" data-el="surge"></div>
             </div>
@@ -705,6 +729,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pin" data-el="pinmk"></div>
                 <div class="ph-bigmap" data-el="bigmap">
                     <div class="bm-box">
+                        <div class="bm-top" data-el="bmtop"></div>
                         <canvas data-el="bigcv" width="760" height="760"></canvas>
                         <div class="bm-hint" data-el="bmhint"></div>
                     </div>
@@ -721,21 +746,48 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'stormwarn']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
-        // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita
+        // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
+        // arrastrar con el botón izquierdo mueve el mapa y la rueda acerca/aleja hacia el cursor
         const bigPos = (e) => {
-            const r = this.el.bigcv.getBoundingClientRect();
-            return [(e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.height * 100];
+            const r = this.el.bigcv.getBoundingClientRect(), { x0, y0, span } = this.bigView();
+            return [x0 + (e.clientX - r.left) / r.width * span, y0 + (e.clientY - r.top) / r.height * span];
         };
         this.el.bigcv.addEventListener('mousedown', (e) => {
             e.preventDefault(); e.stopPropagation();
-            const [x, y] = bigPos(e);
-            if (e.button === 2 || (this.pin && Math.hypot(this.pin.x - x, this.pin.y - y) < 1.8)) this.pin = null;
-            else if (e.button === 0 && x >= 0 && x <= 100 && y >= 0 && y <= 100) this.pin = { x, y };
-            this.drawBigMap();
+            if (e.button === 2) { this.pin = null; this.drawBigMap(); return; }
+            if (e.button !== 0) return;
+            const r = this.el.bigcv.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+            const v0 = { ...this.bmView }, { span } = this.bigView();
+            let moved = false;
+            const move = (ev) => {
+                if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+                moved = true;
+                this.bmView.cx = v0.cx - (ev.clientX - sx) / r.width * span;
+                this.bmView.cy = v0.cy - (ev.clientY - sy) / r.height * span;
+                this.drawBigMap();
+            };
+            const up = (ev) => {
+                window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+                if (moved) return;
+                const [x, y] = bigPos(ev);
+                if (this.pin && Math.hypot(this.pin.x - x, this.pin.y - y) < 1.8 / this.bmView.zoom) this.pin = null;
+                else if (x >= 0 && x <= 100 && y >= 0 && y <= 100) this.pin = { x, y };
+                this.drawBigMap();
+            };
+            window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
         });
+        this.el.bigcv.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const v = this.bmView || (this.bmView = { zoom: 1, cx: 50, cy: 50 });
+            const [mx, my] = bigPos(e), z0 = v.zoom;
+            v.zoom = Math.max(1, Math.min(5, z0 * (e.deltaY < 0 ? 1.25 : 0.8)));
+            const k = z0 / v.zoom;                                        // el punto bajo el cursor no se mueve
+            v.cx = mx + (v.cx - mx) * k; v.cy = my + (v.cy - my) * k;
+            this.drawBigMap();
+        }, { passive: false });
         this.el.bigcv.addEventListener('contextmenu', (e) => e.preventDefault());
         this.el.bigmap.addEventListener('mousedown', (e) => { if (e.target === this.el.bigmap) this.toggleBigMap(false); });
         // Ajustes del ratón (en el panel que sale con el ratón suelto)
@@ -1332,75 +1384,130 @@ export class PlayView extends Viewer3D {
 
     // ---------- Mapas ----------
     // Relieve del mapa (una vez, 4 px por unidad): agua, edificios/rocas y altura del terreno
+    // Fondo del mapa (una vez por partida): biomas, agua por profundidad, relieve sombreado,
+    // carreteras, edificios y árboles, a MAP_RES px para que no se vea pixelado al acercar
     mapBg() {
         if (this._mapBg || !World.ready) return this._mapBg;
-        const N = 400, c = document.createElement('canvas');
+        const N = MAP_RES, c = document.createElement('canvas');
         c.width = c.height = N;
         const g = c.getContext('2d');
-        const img = g.createImageData(N, N);
+        const img = g.createImageData(N, N), d = img.data;
+        const GN = 400, st = 100 / N;                        // rejilla de World (celdas de 0,25)
+        const land = new Uint8Array(N * N);
         for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-            const i = (y * N + x) * 4, ux = (x + 0.5) / 4, uy = (y + 0.5) / 4;
+            const i = (y * N + x) * 4, ux = (x + 0.5) * st, uy = (y + 0.5) * st;
+            const k = Math.min(GN - 1, (uy * 4) | 0) * GN + Math.min(GN - 1, (ux * 4) | 0);
             let r, gg, b;
-            if (World.isWater(ux, uy)) { r = 38; gg = 92; b = 160; }
-            else if (!World.isWalkable(ux, uy)) { r = 132; gg = 120; b = 108; }
-            else {
+            if (World.water[k]) {
+                // Agua: más clara en la orilla y en los ríos, más oscura cuanto más hondo
+                const t = Math.max(0, Math.min(1, -terrainAt(ux, uy) / 9));
+                r = 70 - t * 44; gg = 156 - t * 78; b = 204 - t * 52;
+            } else {
+                land[y * N + x] = 1;
                 const h = groundAt(ux, uy), t = Math.max(0, Math.min(1, h / 60));
-                // sombreado según la pendiente (luz desde el noroeste)
-                const sh = Math.max(-1, Math.min(1, (groundAt(ux - 0.25, uy - 0.25) - h) * 0.35));
-                r = 58 + t * 90 - sh * 18; gg = 128 + t * 40 - sh * 18; b = 56 + t * 60 - sh * 14;
+                // Color del bioma promediado alrededor (los bordes de la nieve o el desierto, suaves)
+                r = gg = b = 0;
+                for (const [ox, oy] of BIOME_TAPS) {
+                    const cc = BIOME_RGB[biomeAt(ux + ox, uy + oy)] || BIOME_RGB[BIOME.GRASS];
+                    r += cc[0]; gg += cc[1]; b += cc[2];
+                }
+                r /= BIOME_TAPS.length; gg /= BIOME_TAPS.length; b /= BIOME_TAPS.length;
+                r += t * 34; gg += t * 26; b += t * 30;               // lo alto, algo más claro
+                const road = roadAt(ux, uy);
+                if (World.indoor[k]) {                                 // tejados
+                    const edge = !World.indoor[k - 1] || !World.indoor[k + 1] || !World.indoor[k - GN] || !World.indoor[k + GN];
+                    if (edge) { r = 62; gg = 66; b = 78; } else { r = 150; gg = 156; b = 170; }
+                } else if (road === 1) { r = 214; gg = 208; b = 196; }
+                else if (road === 2) { r = 176; gg = 174; b = 168; }
+                else if (World.blocked[k]) { r = r * 0.55 + 40; gg = gg * 0.55 + 36; b = b * 0.55 + 34; }   // rocas, muros, coches
+                else if (World._treeCell && World._treeCell[k]) { r *= 0.62; gg *= 0.72; b *= 0.6; }      // árboles
+                // Sombreado del relieve (luz del noroeste)
+                const sh = Math.max(-1, Math.min(1, (groundAt(ux - 0.25, uy - 0.25) - h) * 0.4));
+                r -= sh * 22; gg -= sh * 22; b -= sh * 18;
             }
-            img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255;
+            d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
+        }
+        // Línea de costa: borde fino entre tierra y agua
+        for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+            const q = y * N + x;
+            if (land[q] || !(land[q - 1] || land[q + 1] || land[q - N] || land[q + N])) continue;
+            const i = q * 4;
+            d[i] = 214; d[i + 1] = 228; d[i + 2] = 236;
         }
         g.putImageData(img, 0, 0);
         return (this._mapBg = c);
     }
 
-    // Dibuja el mapa en ctx (W px) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
+    // Trama de la tormenta (rayas diagonales), una por contexto
+    stormFill(ctx) {
+        if (ctx._storm) return ctx._storm;
+        const c = document.createElement('canvas'); c.width = c.height = 12;
+        const g = c.getContext('2d');
+        g.fillStyle = 'rgba(124,58,237,0.42)'; g.fillRect(0, 0, 12, 12);
+        g.strokeStyle = 'rgba(196,181,253,0.22)'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(-3, 15); g.lineTo(15, -3); g.moveTo(-3, 3); g.lineTo(3, -3); g.moveTo(9, 15); g.lineTo(15, 9); g.stroke();
+        return (ctx._storm = ctx.createPattern(c, 'repeat'));
+    }
+
+    // Dibuja el mapa en ctx (W px lógicos) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
     paintMap(ctx, W, x0, y0, span, match, p, big) {
         const sc = W / span, X = (u) => (u - x0) * sc, Y = (v) => (v - y0) * sc;
-        ctx.fillStyle = '#0f2a4a'; ctx.fillRect(0, 0, W, W);         // fuera del mapa: mar
+        ctx.fillStyle = '#17406b'; ctx.fillRect(0, 0, W, W);         // fuera del mapa: mar
         const bg = this.mapBg();
-        if (bg) { ctx.imageSmoothingEnabled = true; ctx.drawImage(bg, X(0), Y(0), 100 * sc, 100 * sc); }
-        if (big) {                                                   // cuadrícula A–J / 1–10
-            ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
-            ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = 'bold 13px Inter, sans-serif';
-            for (let k = 0; k <= 10; k++) {
-                ctx.beginPath(); ctx.moveTo(X(k * 10), 0); ctx.lineTo(X(k * 10), W); ctx.stroke();
-                ctx.beginPath(); ctx.moveTo(0, Y(k * 10)); ctx.lineTo(W, Y(k * 10)); ctx.stroke();
-                if (k < 10) { ctx.fillText('ABCDEFGHIJ'[k], X(k * 10 + 4.4), 15); ctx.fillText(String(k + 1), 5, Y(k * 10 + 5.6)); }
-            }
+        if (bg) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bg, X(0), Y(0), 100 * sc, 100 * sc); }
+        // Cuadrícula A–J / 1–10 (en el minimapa, muy suave y sin letras)
+        ctx.strokeStyle = big ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k <= 10; k++) {
+            const gx = Math.round(X(k * 10)) + 0.5, gy = Math.round(Y(k * 10)) + 0.5;
+            if (gx > -1 && gx < W + 1) { ctx.moveTo(gx, 0); ctx.lineTo(gx, W); }
+            if (gy > -1 && gy < W + 1) { ctx.moveTo(0, gy); ctx.lineTo(W, gy); }
         }
+        ctx.stroke();
         const st = match.storm;
-        // Tormenta: todo lo de fuera del círculo, morado
-        ctx.fillStyle = 'rgba(139,92,246,0.42)';
+        // Tormenta: todo lo de fuera del círculo, con trama morada
+        ctx.fillStyle = this.stormFill(ctx);
         ctx.beginPath();
         ctx.rect(0, 0, W, W);
         ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2, true);
         ctx.fill('evenodd');
-        ctx.strokeStyle = 'rgba(196,181,253,0.9)'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(46,16,101,0.7)'; ctx.lineWidth = 4;
         ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#d8b4fe'; ctx.lineWidth = 2;
+        ctx.stroke();
         // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato). En la
         // Fase 0 (bus y loot) el objetivo guardado ya es el de la Fase 1, pero todavía no hay nada
         // cerrándose de verdad: no se marca hasta la Fase 1, para no tapar casi todo el mapa sin venir a cuento.
         const hasTarget = st.targetRadius != null && match.phaseIndex > 0;
         if (hasTarget) {
-            ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4; ctx.stroke();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
+        // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
+        this.paintNames(ctx, W, X, Y, sc, big, p);
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(X(b.startX), Y(b.startY)); ctx.lineTo(X(b.endX), Y(b.endY)); ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), big ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]); ctx.lineCap = 'butt';
+            // Dirigible: triángulo naranja hacia donde va
+            const a = Math.atan2(b.endY - b.startY, b.endX - b.startX), s = big ? 1.5 : 1.1;
+            ctx.save(); ctx.translate(X(b.x), Y(b.y)); ctx.rotate(a); ctx.scale(s, s);
+            ctx.fillStyle = '#f97316'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -6); ctx.lineTo(-3, 0); ctx.lineTo(-6, 6); ctx.closePath();
+            ctx.fill(); ctx.stroke(); ctx.restore();
         }
         const me = p && p.alive && !p.inBus;
         // Fuera de la próxima zona marcada (la que se cierra o se va a cerrar): línea hasta su borde,
         // aunque ya estés a salvo de la tormenta actual (p.ej. en la zona segura pero fuera de la que viene)
         if (me && hasTarget && st.targetRadius > 0) {
-            const dx = p.x - st.targetX, dy = p.y - st.targetY, d = Math.hypot(dx, dy);
-            if (d > st.targetRadius) {
-                const ex = st.targetX + dx / d * st.targetRadius, ey = st.targetY + dy / d * st.targetRadius;
+            const dx = p.x - st.targetX, dy = p.y - st.targetY, dd = Math.hypot(dx, dy);
+            if (dd > st.targetRadius) {
+                const ex = st.targetX + dx / dd * st.targetRadius, ey = st.targetY + dy / dd * st.targetRadius;
                 ctx.lineCap = 'round';
                 ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 5;
                 ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(ex), Y(ey)); ctx.stroke();
@@ -1421,17 +1528,71 @@ export class PlayView extends Viewer3D {
             }
             this.paintPin(ctx, px, py, big ? 1.4 : 1);
         }
-        if (me) {                                                    // tú: flecha según la cámara
+        if (me) {                                                    // tú: cono de visión y flecha según la cámara
             const x = X(p.x), y = Y(p.y), yaw = this.look.yaw, s = big ? 1.4 : 1.15;
-            const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
-            ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.2;
+            const fx = -Math.sin(yaw), fy = -Math.cos(yaw), a = Math.atan2(fy, fx), R = big ? 46 : 38;
+            const cone = ctx.createRadialGradient(x, y, 0, x, y, R);
+            cone.addColorStop(0, 'rgba(255,255,255,0.38)'); cone.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cone;
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, a - 0.62, a + 0.62); ctx.closePath(); ctx.fill();
+            ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
             ctx.beginPath();
             ctx.moveTo(x + fx * 8 * s, y + fy * 8 * s);
             ctx.lineTo(x - fx * 5 * s + fy * 5 * s, y - fy * 5 * s - fx * 5 * s);
             ctx.lineTo(x - fx * 2 * s, y - fy * 2 * s);
             ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
             ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.lineJoin = 'miter';
         }
+        if (big) {                                                   // letras y números de la cuadrícula
+            ctx.font = '800 12px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(8,12,24,0.55)'; ctx.fillRect(0, 0, W, 16); ctx.fillRect(0, 16, 16, W - 16);
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            for (let k = 0; k < 10; k++) {
+                const cx = X(k * 10 + 5), cy = Y(k * 10 + 5);
+                if (cx > 16 && cx < W) ctx.fillText('ABCDEFGHIJ'[k], cx, 8.5);
+                if (cy > 16 && cy < W) ctx.fillText(String(k + 1), 8, cy);
+            }
+            ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+        } else {                                                     // norte arriba
+            ctx.font = '900 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(8,12,24,0.6)'; ctx.beginPath(); ctx.arc(W / 2, 9, 8, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fca5a5'; ctx.fillText('N', W / 2, 9.5);
+            ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+        }
+    }
+
+    // Nombres de los sitios con contorno oscuro; el sitio donde estás, resaltado
+    paintNames(ctx, W, X, Y, sc, big, p) {
+        const here = p && p.alive && !p.inBus ? placeAt(p.x, p.y) : null;
+        const small = !big && sc < 5;                                     // minimapa desde el dirigible: sin nombres
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+        const placed = [], m0 = big ? 18 : 2;                             // (en el grande, sin pisar las letras del borde)
+        // Primero los sitios principales (los del spot de caída) y luego los pequeños
+        const names = Object.keys(SPOT_COORDS).sort((a, b) => (SPOTS[b] ? 1 : 0) - (SPOTS[a] ? 1 : 0));
+        for (const name of names) {
+            const c = SPOT_COORDS[name], main = !!SPOTS[name];
+            let x = X(c.x), y = Y(c.y);
+            if (x < -60 || x > W + 60 || y < -10 || y > W + 10) continue;
+            // Minimapa: solo los sitios principales cercanos; el tuyo ya sale debajo y taparía tu flecha
+            if (!big && (!main || small || name === here)) continue;
+            const size = big ? (main ? 11 : 9.5) * Math.min(1.6, Math.max(1, sc / 8)) : 9.5;
+            ctx.font = `${main ? 800 : 700} ${size.toFixed(1)}px Inter, sans-serif`;
+            const label = big ? name.toUpperCase() : name;
+            const hw = ctx.measureText(label).width / 2 + 2, hh = size * 0.62;
+            x = Math.max(m0 + hw, Math.min(W - hw - 2, x));                   // que no se corte por los lados
+            // Si pisa otro nombre, prueba un poco más abajo o más arriba; si no cabe, el pequeño no sale
+            const hits = (yy) => placed.some(r => Math.abs(r.x - x) < r.hw + hw && Math.abs(r.y - yy) < r.hh + hh);
+            const ty = [y, y + hh * 2.1, y - hh * 2.1].find(yy => !hits(yy));
+            if (ty == null && (!main || !big)) continue;
+            y = ty ?? y;
+            placed.push({ x, y, hw, hh });
+            ctx.strokeStyle = 'rgba(6,10,22,0.85)'; ctx.lineWidth = 3.2;
+            ctx.strokeText(label, x, y);
+            ctx.fillStyle = name === here ? '#fde68a' : main ? '#fff' : 'rgba(226,232,240,0.85)';
+            ctx.fillText(label, x, y);
+        }
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'miter';
     }
 
     // Chincheta del marcador con la punta en (x, y)
@@ -1449,22 +1610,66 @@ export class PlayView extends Viewer3D {
         ctx.restore();
     }
 
-    // Minimapa: con zoom, centrado en ti (o en el dirigible)
+    // Ajusta el tamaño interno de un canvas a su tamaño en pantalla × devicePixelRatio (nitidez)
+    fitCanvas(cv, ctx, size) {
+        const dpr = Math.min(3, window.devicePixelRatio || 1), px = Math.round(size * dpr);
+        if (cv.width !== px) { cv.width = cv.height = px; ctx._storm = null; }
+        ctx.setTransform(px / size, 0, 0, px / size, 0, 0);
+    }
+
+    // Minimapa: con zoom, centrado en ti (o en el dirigible); debajo, dónde estás
     drawMap(match, p) {
         const W = 180, SPAN = 26;
+        this.fitCanvas(this.el.map, this.mapCtx, W);
         let cx = 50, cy = 50, span = 100;
         if (p && p.alive && !p.inBus) { cx = p.x; cy = p.y; span = p.isFlying ? SPAN * 1.6 : SPAN; }
         else if (p && p.inBus && match.bus) { cx = match.bus.x; cy = match.bus.y; span = SPAN * 2.2; }
         this.paintMap(this.mapCtx, W, cx - span / 2, cy - span / 2, span, match, p, false);
+        const me = p && p.alive && !p.inBus;
+        const place = me ? placeAt(p.x, p.y) : null;
+        this.setHtml('mapzone', me ? `<b>${gridRef(p.x, p.y)}</b>${place ? esc(place) : ''}` : '');
     }
 
-    // Mapa grande (M): el mapa entero; clic para poner/quitar el marcador
+    // Ventana del mapa grande según el zoom (la rueda acerca hacia el cursor; arrastrar mueve)
+    bigView() {
+        const v = this.bmView || (this.bmView = { zoom: 1, cx: 50, cy: 50 });
+        const span = 100 / v.zoom;
+        v.cx = Math.max(span / 2, Math.min(100 - span / 2, v.cx));
+        v.cy = Math.max(span / 2, Math.min(100 - span / 2, v.cy));
+        return { x0: v.cx - span / 2, y0: v.cy - span / 2, span };
+    }
+
+    // Mapa grande (M): el mapa entero (o acercado); clic para poner/quitar el marcador
     drawBigMap() {
         const match = this.match || (this.getMatch && this.getMatch());
         if (!match) return;
-        this.paintMap(this.bigCtx, this.el.bigcv.width, 0, 0, 100, match, this.human(), true);
+        const cv = this.el.bigcv, W = cv.clientWidth || 760;
+        this.fitCanvas(cv, this.bigCtx, W);
+        const { x0, y0, span } = this.bigView();
+        const p = this.human();
+        this.paintMap(this.bigCtx, W, x0, y0, span, match, p, true);
+        // Cabecera: fase, tormenta, vivos y dónde estás
+        const cfg = match.STORM_CONFIG[match.phaseIndex], now = Date.now();
+        let storm = '';
+        if (cfg && match.phaseIndex > 0) {
+            const left = Math.max(0, Math.ceil(((match.phaseState === 'WAITING' ? cfg.wait : cfg.close) - (now - match.lastPhaseChange)) / 1000));
+            const t = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+            storm = match.phaseState === 'WAITING' ? `La tormenta se cierra en <b>${t}</b>` : `<b class="closing">La tormenta se está cerrando · ${t}</b>`;
+        } else storm = 'Fase de caída · la tormenta aún no se mueve';
+        const me = p && p.alive && !p.inBus, st = match.storm;
+        let where = '';
+        if (me) {
+            const place = placeAt(p.x, p.y);
+            where = `<span class="bm-me">${HUD_SVG.person}<b>${gridRef(p.x, p.y)}</b>${place ? ' · ' + esc(place) : ''}</span>`;
+            if (st.targetRadius != null && match.phaseIndex > 0) {
+                const out = Math.hypot(p.x - st.targetX, p.y - st.targetY) - st.targetRadius;
+                where += out > 0 ? `<span class="bm-out">A ${Math.round(out * S)} m de la zona segura</span>` : '<span class="bm-in">Dentro de la próxima zona</span>';
+            }
+        }
+        const phase = match.phaseIndex > 0 ? `Fase ${match.phaseIndex}` : 'Inicio';
+        this.setHtml('bmtop', `<span class="bm-phase">${phase}</span><span>${HUD_SVG.clock}${storm}</span><span>${HUD_SVG.person}${match.alivePlayers.length} vivos</span>${where}`);
         const K = Controls.keyOf;
-        this.setHtml('bmhint', `Clic: ${this.pin ? 'mover' : 'poner'} marcador · clic derecho o encima: quitarlo · <b>${esc(K('map'))}</b> / <b>Esc</b> cerrar`);
+        this.setHtml('bmhint', `Clic: ${this.pin ? 'mover' : 'poner'} marcador · clic derecho o encima: quitarlo · rueda: zoom · arrastrar: mover · <b>${esc(K('map'))}</b> / <b>Esc</b> cerrar`);
     }
 
     toggleBigMap(open = !this.mapOpen) {
@@ -1475,6 +1680,7 @@ export class PlayView extends Viewer3D {
         this.el.bigmap.style.display = open ? 'flex' : 'none';
         if (open) {
             this.firing = this.aiming = false;
+            this.bmView = { zoom: 1, cx: 50, cy: 50 };              // se abre con el mapa entero
             document.exitPointerLock?.();
             this.drawBigMap();
         } else if (this.running && !this.spectating) this.lockPointer && this.lockPointer();
