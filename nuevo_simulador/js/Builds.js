@@ -219,6 +219,8 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
             if (m.kind === 'wall' && m.ax === q.ax && m.ex === q.ex && m.ey === q.ey && bottomOf(m) < b + LEVEL_H - 0.5 && bottomOf(m) + LEVEL_H > b + 0.5) return null;
         }
     }
+    // Nada flotando: tiene que tocar el terreno, un edificio del mapa u otra construcción
+    if (!supported(match, q)) return null;
     // Una pared encima de alguien lo aparta a un lado (q._push); solo no cabe si no hay sitio en
     // ninguno de los dos
     if (kind === 'wall' && match.alivePlayers) {
@@ -354,6 +356,48 @@ export function restoreMap() {
 }
 export function damageMap(q, amount) { return World.mapMatch ? damage(World.mapMatch, q, amount) : false; }
 
+// ---------- Apoyo (como en Fortnite: nada flotando) ----------
+// Una pieza se sostiene si toca el terreno, un edificio del mapa o una construcción vecina (en su
+// casilla o en una de las 4 de al lado, como mucho un piso más arriba o más abajo). Al colocarla
+// se exige (candidate) y, al romperse algo, lo que se queda sin apoyo se cae (settle).
+// Puntos de su planta: el borde de una pared, las esquinas y el centro de las demás
+function footprint(q) {
+    if (q.kind === 'wall') {
+        const pts = [];
+        for (const k of [0.1, 0.5, 0.9]) {
+            const u = (q.ax === 'h' ? q.ex : q.ey) * TILE + k * TILE, L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+            pts.push(q.ax === 'h' ? [u, L] : [L, u]);
+        }
+        return pts;
+    }
+    const x0 = q.gx * TILE, y0 = q.gy * TILE, e = 0.05 * TILE;
+    return [[x0 + TILE / 2, y0 + TILE / 2], [x0 + e, y0 + e], [x0 + TILE - e, y0 + e], [x0 + e, y0 + TILE - e], [x0 + TILE - e, y0 + TILE - e]];
+}
+// ¿Toca el terreno? (su base a ras de suelo o por debajo en algún punto de su planta)
+function touchesGround(q) {
+    const b = bottomOf(q);
+    for (const [x, y] of footprint(q)) if (b <= World.heightAt(x, y) + 0.4) return true;
+    return false;
+}
+// Piezas vecinas de q en el índice I (las que la sostienen o a las que sostiene)
+function neighbours(I, q) {
+    const out = [], b = bottomOf(q);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        if (dx && dy) continue;
+        for (const n of piecesIn(I, q.gx + dx, q.gy + dy)) {
+            if (n !== q && Math.abs(bottomOf(n) - b) <= LEVEL_H + 0.1 && !out.includes(n)) out.push(n);
+        }
+    }
+    return out;
+}
+const touchesPieces = (I, q) => neighbours(I, q).length > 0;
+// ¿Se puede sostener la pieza q (aún sin colocar) en la partida?
+export function supported(match, q) {
+    if (q.static || touchesGround(q)) return true;
+    if (match && match.builds && match.builds.length && touchesPieces(ix(match), q)) return true;
+    return !!(World.mapMatch && World.mapMatch.builds && World.mapMatch.builds.length && touchesPieces(ix(World.mapMatch), q));
+}
+
 // Lo que no está apoyado (directa o indirectamente) en el suelo se derrumba. Devuelve lo caído.
 function settle(match) {
     const I = ix(match);
@@ -363,25 +407,14 @@ function settle(match) {
     // Y las de la partida pegadas a un edificio del mapa (sus paredes y suelos sostienen igual que
     // una construcción: así se puede construir desde una planta alta)
     const M = !list.length || list[0].static || !World.mapMatch || !World.mapMatch.builds.length ? null : ix(World.mapMatch);
-    const onMap = (q) => {
-        if (!M) return false;
-        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-            if (dx && dy) continue;
-            for (const n of piecesIn(M, q.gx + dx, q.gy + dy)) if (Math.abs(bottomOf(n) - bottomOf(q)) <= LEVEL_H + 0.1) return true;
-        }
-        return false;
-    };
-    const grounded = (q) => { if (q.static) return q.lvl <= 0; const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4 || onMap(q); };
+    const grounded = (q) => q.static ? q.lvl <= 0 : touchesGround(q) || (!!M && touchesPieces(M, q));
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
     while (stack.length) {
         const q = stack.pop();
-        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-            if (dx && dy) continue;
-            for (const n of piecesIn(I, q.gx + dx, q.gy + dy)) {
-                if (ok.has(n) || Math.abs(bottomOf(n) - bottomOf(q)) > LEVEL_H + 0.1) continue;
-                ok.add(n); stack.push(n);
-            }
+        for (const n of neighbours(I, q)) {
+            if (ok.has(n)) continue;
+            ok.add(n); stack.push(n);
         }
     }
     const fallen = [];
@@ -475,19 +508,32 @@ export function cellAt(q, x, y, z) {
 }
 
 // Casilla de la rejilla de edición que corta el segmento A→B (o -1). La de la pared está en la
-// pared; la de suelos, conos y rampas, plana en la base de la pieza.
+// pared; la de suelos, conos y rampas, plana en la base de la pieza. Si la mira se sale un poco
+// de la pieza (hasta EDIT_MARGIN), cuenta la casilla del borde más cercana: no hace falta apuntar
+// justo dentro para marcar las casillas de las esquinas.
 export const GRID_LIFT = 0.15;
+const EDIT_MARGIN = 0.15;   // unidades de mapa (1,2 m)
 export function editCellOnRay(q, ax, ay, az, bx, by, bz) {
     if (q.kind === 'wall') {
-        const t = hitShape(q, ax, ay, az, bx, by, bz, true);
-        return t === null ? -1 : cellAt(q, ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t);
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const a = horiz ? ay : ax, c = horiz ? by : bx;
+        if (a === c) return -1;
+        const t = (L - a) / (c - a);
+        if (t < 0 || t > 1) return -1;
+        const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE, b = bottomOf(q);
+        if (along < -EDIT_MARGIN || along > TILE + EDIT_MARGIN) return -1;
+        if (z < b - EDIT_MARGIN * 8 || z > b + LEVEL_H + EDIT_MARGIN * 8) return -1;
+        return cellAt(q, x, y, z);
     }
     const Z = bottomOf(q) + GRID_LIFT;
     if (Math.abs(bz - az) < 1e-9) return -1;
     const t = (Z - az) / (bz - az);
     if (t < 0 || t > 1) return -1;
     const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-    if (tileOf(x) !== q.gx || tileOf(y) !== q.gy) return -1;
+    const u = x / TILE - q.gx, v = y / TILE - q.gy, m = EDIT_MARGIN / TILE;
+    if (u < -m || u > 1 + m || v < -m || v > 1 + m) return -1;
     return cellAt(q, x, y, Z);
 }
 
@@ -808,6 +854,9 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         lvl = clampL(lvl);
         if (!out.some(o => o.gx === gx && o.gy === gy && o.lvl === lvl && o.dir === dir)) out.push({ kind, gx, gy, lvl, dir, base });
     };
+    // Si ahí no se sostiene (nada flotando), los pisos de debajo en el mismo sitio: la vista
+    // previa baja al primero que toca algo (el suelo o una construcción)
+    const down = (gx, gy, L, dir) => { for (let l = clampL(L) - 1; l >= feet - 1; l--) add(gx, gy, l, dir); };
     // Mirando muy hacia arriba: encima de la cabeza (techo o pared del piso de arriba)
     const [rdx, rdy, rdz] = ray.d;
     const steepUp = rdy / (Math.hypot(rdx, rdy, rdz) || 1) > 0.6;
@@ -834,6 +883,7 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         const L = lvlAt(A.z);
         add(tx, ty, L, dir);
         if (clampL(L) !== clampL(L + 1)) add(tx, ty, L + 1, dir);
+        down(tx, ty, L, dir);
         return out;
     }
     if (kind === 'ramp') {
@@ -849,12 +899,14 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         const L = A.hit ? lvlOn(A.z) : Math.min(lvlOn(A.z), feet);
         add(tx, ty, L, rd);
         add(tx, ty, L + 1, rd);
+        down(tx, ty, L, rd);
         return out;
     }
     // Suelo y cono: mirando al suelo, el piso donde apoya; al aire, el piso en el que cae el punto
     const L = A.hit ? lvlOn(A.z) : lvlAt(A.z);
     add(tx, ty, L, 0);
     add(tx, ty, L + 1, 0);
+    down(tx, ty, L, 0);
     return out;
 }
 

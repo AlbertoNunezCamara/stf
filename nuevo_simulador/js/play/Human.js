@@ -889,6 +889,11 @@ function editRayHit(match, ray, now, only = null, p = null) {
         const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now);
         return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
     }
+    // Editando una pieza: la casilla bajo la mira (o la del borde más cercana, Builds.editCellOnRay)
+    if (only) {
+        const cell = Builds.editCellOnRay(only, A[0], A[1], A[2], B[0], B[1], B[2]);
+        return cell >= 0 ? { piece: only, cell } : null;
+    }
     const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
     if (!h) return null;
     return { piece: h.piece, cell: Builds.editCellOnRay(h.piece, A[0], A[1], A[2], B[0], B[1], B[2]) };

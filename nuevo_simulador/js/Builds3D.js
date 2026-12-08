@@ -1,6 +1,7 @@
 // Dibujo 3D de las construcciones de los jugadores (match.builds, ver Builds.js).
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
-// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
+// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir (el
+// material la va llenando: ver withFill).
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
@@ -225,6 +226,35 @@ function patternGeometry(key) {
     return g;
 }
 
+// ---------- Plano que se rellena (como en Fortnite) ----------
+// Mientras una pieza se construye se ve como plano azul y el material la va llenando: de abajo
+// arriba (paredes, rampas, conos) o del centro a los bordes (suelos). Cada instancia lleva
+// aFill = (modo, límite) en metros de la pieza (0 = altura, 1 = distancia al centro en planta):
+// el material solo se dibuja por debajo del límite y el plano solo por encima.
+const FILL_DONE = 1e4;
+function withFill(material, plan) {
+    const cut = plan ? 'if (fillAt < vFill.y) discard;' : 'if (fillAt > vFill.y) discard;';
+    material.onBeforeCompile = (sh) => {
+        sh.vertexShader = ['attribute vec2 aFill;', 'varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
+            + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
+        sh.fragmentShader = ['varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
+            + sh.fragmentShader.replace('void main() {', ['void main() {',
+                '    float fillAt = vFill.x < 0.5 ? vFillPos.y : max(abs(vFillPos.x), abs(vFillPos.z));',
+                '    ' + cut, ''].join('\n'));
+    };
+    material.customProgramCacheKey = () => plan ? 'stf-fill-plan' : 'stf-fill';
+    return material;
+}
+// Lo construido de la pieza b (aFill): terminada, todo
+function fillOf(b, now) {
+    if (b.done) return [0, FILL_DONE];
+    const def = BUILD_MATS[b.mat];
+    const k = Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
+    if (b.kind === 'floor') return [1, k * W / 2];
+    const h = b.kind === 'cone' ? (b.edit ? CONE_UP : CONE_H) : LEVEL_H;
+    return [0, k * h - 0.02];
+}
+
 const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -234,7 +264,9 @@ export class BuildsView {
         this.geos = makeGeometries();
         this.meshes = {};
         this.blueprint = {};
-        this.bpMat = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        this.bpMat = withFill(new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.42, depthWrite: false }), true);
+        // Sombra solo de lo ya construido
+        this.depthMat = withFill(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), false);
         // Rampa o cono que estás editando: casi transparente, para ver a través
         this.seeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.14, depthWrite: false });
         this.seeMeshes = {};
@@ -288,9 +320,11 @@ export class BuildsView {
         const k = key + '|' + mat;
         let m = this.meshes[k];
         if (m) return m;
-        m = new THREE.InstancedMesh(this.geometry(key), new THREE.MeshStandardMaterial({
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        m = new THREE.InstancedMesh(this.fillGeometry(key, cap), withFill(new THREE.MeshStandardMaterial({
             map: this.textures[mat], roughness: mat === 'metal' ? 0.45 : 0.85, metalness: mat === 'metal' ? 0.55 : 0,
-        }), this.geos[key] ? MAX : PAT_MAX);
+        }), false), cap);
+        m.customDepthMaterial = this.depthMat;
         m.count = 0;
         m.castShadow = m.receiveShadow = true;
         m.frustumCulled = false;
@@ -309,10 +343,20 @@ export class BuildsView {
         return (this.seeMeshes[key] = m);
     }
 
+    // Copia de la geometría con su atributo de relleno por instancia (cada malla el suyo)
+    fillGeometry(key, cap) {
+        const g = this.geometry(key).clone();
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
+        for (let i = 0; i < cap; i++) a.setXY(i, 0, FILL_DONE);
+        g.setAttribute('aFill', a);
+        return g;
+    }
+
     bpMesh(key) {
         let bp = this.blueprint[key];
         if (bp) return bp;
-        bp = new THREE.InstancedMesh(this.geometry(key), this.bpMat, this.geos[key] ? MAX : PAT_MAX);
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        bp = new THREE.InstancedMesh(this.fillGeometry(key, cap), this.bpMat, cap);
         bp.count = 0;
         bp.frustumCulled = false;
         this.scene.add(bp);
@@ -353,6 +397,8 @@ export class BuildsView {
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
             if (see) { counts[mesh.uuid] = n + 1; continue; }
+            const [fm, fv] = fillOf(b, now);
+            mesh.geometry.attributes.aFill.setXY(n, fm, fv);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -363,9 +409,10 @@ export class BuildsView {
                 const bp = this.bpMesh(key);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k < bp.instanceMatrix.count) {
-                    s.multiplyScalar(1.03);
+                    s.multiplyScalar(1.01);
                     m4.compose(p, q, s);
                     bp.setMatrixAt(k, m4);
+                    bp.geometry.attributes.aFill.setXY(k, fm, fv);
                     bpCounts[bp.uuid] = k + 1;
                 }
             }
@@ -377,11 +424,13 @@ export class BuildsView {
         for (const mesh of Object.values(this.meshes)) {
             mesh.count = counts[mesh.uuid] || 0;
             mesh.instanceMatrix.needsUpdate = true;
+            mesh.geometry.attributes.aFill.needsUpdate = true;
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
         for (const bp of Object.values(this.blueprint)) {
             bp.count = bpCounts[bp.uuid] || 0;
             bp.instanceMatrix.needsUpdate = true;
+            bp.geometry.attributes.aFill.needsUpdate = true;
         }
         this.updateEditGrid(editing);
     }
