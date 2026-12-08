@@ -877,16 +877,17 @@ function liftOnto(p, q) {
 // T otra vez confirma y recargar la deja entera. Cambiar de arma confirma; alejarse o que la
 // rompan, cancela.
 // La vista llama a editAim cada frame mientras p.editing.
-const EDIT_REACH = 1.4;   // unidades de mapa (≈ 11 m) del jugador al centro de la pieza
+const EDIT_REACH = 1.9;   // unidades de mapa (≈ 15 m) del jugador al centro de la pieza
 
 // Pieza (y casilla) que hay en el centro de la pantalla; only = solo esa pieza (ignora las demás)
 function editRayHit(match, ray, now, only = null, p = null) {
-    const L = 16;
+    const L = 26;   // la cámara va ~6 m por detrás: llega a ~20 m por delante del jugador
     const [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
     // Para empezar a editar: tu pieza a la que apuntas o, si la mira no da justo, la más cercana
     if (!only && p) {
-        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now);
+        // Con una pieza elegida para construir, solo las de ese tipo (p.buildMode, ver PlayView.setBuild)
+        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null);
         return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
     }
     // Editando una pieza: la casilla bajo la mira (o la del borde más cercana, Builds.editCellOnRay)
@@ -897,6 +898,20 @@ function editRayHit(match, ray, now, only = null, p = null) {
     const h = Builds.segmentHit(match, A[0], A[1], A[2], B[0], B[1], B[2], now, only ? (q => q !== only) : null, true);
     if (!h) return null;
     return { piece: h.piece, cell: Builds.editCellOnRay(h.piece, A[0], A[1], A[2], B[0], B[1], B[2]) };
+}
+
+// La pieza que se editaría ahora con la tecla de editar (para enseñar la tecla en su centro);
+// null si no hay ninguna tuya editable a tiro. Se recalcula como mucho cada 100 ms.
+export function editTarget(match, p, ray, now = Date.now()) {
+    if (!p || !ray || p.editing || !canBuild(p) || !match || !match.builds || !match.builds.length) return null;
+    const c = p._editTarget;
+    if (c && now - c.at < 100 && c.mode === (p.buildMode || null)) return c.q;
+    const h = editRayHit(match, ray, now, null, p);
+    let q = h ? h.piece : null;
+    if (q && (!Builds.isMine(q, p) || !Builds.editGrid(q))) q = null;
+    if (q) { const pc = Builds.pieceCenter(q); if (hyp(pc.x, pc.y, p.x, p.y) > EDIT_REACH) q = null; }
+    p._editTarget = { q, at: now, mode: p.buildMode || null };
+    return q;
 }
 
 export function editFront(match, p, ray, now = Date.now()) {

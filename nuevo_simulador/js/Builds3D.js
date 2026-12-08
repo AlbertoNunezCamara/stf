@@ -3,7 +3,7 @@
 // chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir (el
 // material la va llenando: ver withFill).
 import * as THREE from 'three';
-import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
+import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
@@ -255,6 +255,26 @@ function fillOf(b, now) {
     return [0, k * h - 0.02];
 }
 
+// Tecla dibujada como una tecla de teclado (para el aviso de editar)
+function keyCapTexture(label) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const r = 22, x = 10, y = 10, w = 108, h = 108;
+    g.beginPath();
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    g.fillStyle = 'rgba(15,23,42,0.82)'; g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#56c8ff'; g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `bold ${label.length > 2 ? 30 : label.length > 1 ? 46 : 64}px system-ui, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(label, 64, 68, 100);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+}
+
 const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -433,6 +453,30 @@ export class BuildsView {
             bp.geometry.attributes.aFill.needsUpdate = true;
         }
         this.updateEditGrid(editing);
+        // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está
+        if (this.hint && this.hint.visible && (Date.now() - this.hintAt > 300 || !list.includes(this.hintPiece))) this.hint.visible = false;
+    }
+
+    // Tecla de editar en el centro de la pieza que se editaría (q = null: nada). Siempre del
+    // mismo tamaño en pantalla y por delante de todo.
+    setEditHint(q, label) {
+        if (!this.hint) {
+            this.hint = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false }));
+            this.hint.renderOrder = 12;
+            this.hint.visible = false;
+            this.hint.scale.set(0.085, 0.085, 1);
+            this.hintTex = {};
+            this.scene.add(this.hint);
+        }
+        if (!q) { this.hint.visible = false; return; }
+        label = String(label || '?');
+        if (!this.hintTex[label]) this.hintTex[label] = keyCapTexture(label);
+        if (this.hint.material.map !== this.hintTex[label]) { this.hint.material.map = this.hintTex[label]; this.hint.material.needsUpdate = true; }
+        const c = pieceCenter(q);
+        this.hint.position.set(toWorldX(c.x), c.z, toWorldZ(c.y));
+        this.hint.visible = true;
+        this.hintAt = Date.now();
+        this.hintPiece = q;
     }
 
     // Rejilla de la pieza que se está editando (b._edit = { sel, hover }, ver play/Human.js)

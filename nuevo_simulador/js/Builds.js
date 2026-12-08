@@ -928,20 +928,51 @@ function rampUnderFeet(match, x, y, z) {
 // del jugador): solo cuenta desde 1 m antes del jugador, para no coger la rampa que pisa o la que
 // tiene detrás. Las rampas y conos cuentan por su superficie, no por su caja (la caja tapaba la
 // pared de al lado o de detrás). En la junta de una rampa con una pared suya (a menos de 0,5 m), la pared.
-export function aimOwnPiece(match, p, A, B, reach, now = Date.now()) {
+// La mira (segmento A→B) pasa rozando la pieza q: cruza su plano fuera de ella pero a menos de m
+// (unidades) del borde. Devuelve el punto del segmento (0–1) o null. Solo paredes y suelos; si
+// la atraviesa (por un hueco) no cuenta.
+const NEAR_MISS = 0.6 / 8;
+function nearMiss(q, A, B, m) {
+    if (q.kind === 'wall') {
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const a = horiz ? A[1] : A[0], c = horiz ? B[1] : B[0];
+        if (a === c) return null;
+        const t = (L - a) / (c - a);
+        if (t < 0 || t > 1) return null;
+        const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, z = A[2] + (B[2] - A[2]) * t;
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE, b = bottomOf(q);
+        if (along >= 0 && along <= TILE && z >= b && z <= b + LEVEL_H) return null;
+        if (along < -m || along > TILE + m || z < b - m * 8 || z > b + LEVEL_H + m * 8) return null;
+        return t;
+    }
+    if (q.kind !== 'floor' || Math.abs(B[2] - A[2]) < 1e-9) return null;
+    const t = (bottomOf(q) - A[2]) / (B[2] - A[2]);
+    if (t < 0 || t > 1) return null;
+    const u = (A[0] + (B[0] - A[0]) * t) / TILE - q.gx, v = (A[1] + (B[1] - A[1]) * t) / TILE - q.gy, k = m / TILE;
+    if (u >= 0 && u <= 1 && v >= 0 && v <= 1) return null;
+    if (u < -k || u > 1 + k || v < -k || v > 1 + k) return null;
+    return t;
+}
+
+// kind: con una pieza elegida para construir (p. ej. el suelo), solo cuentan las tuyas de ese
+// tipo (las demás ni se eligen ni tapan): la de ese tipo a la que apuntas o la más cercana a la mira.
+export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
     if (!match || !match.builds || !match.builds.length) return null;
     const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
     const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const tp = ((p.x - A[0]) * 8 * dx + (p.y - A[1]) * 8 * dy + (pz + 1.2 - A[2]) * dz) / L2;
-    const ts = Math.max(0, Math.min(0.9, tp - 1 / len));
+    // Desde un poco por detrás del jugador (lo que queda a su espalda no cuenta: la pared en la
+    // que te apoyas cuando miras al otro lado)
+    const ts = Math.max(0, Math.min(0.9, tp - 0.4 / len));
     const S0 = [A[0] + (B[0] - A[0]) * ts, A[1] + (B[1] - A[1]) * ts, A[2] + (B[2] - A[2]) * ts];
     const segLen = len * (1 - ts);
     const near = (q) => { const c = pieceCenter(q); return Math.hypot(c.x - p.x, c.y - p.y) <= reach; };
-    const ok = (q) => isMine(q, p) && editGrid(q) && near(q);
+    const ok = (q) => isMine(q, p) && editGrid(q) && near(q) && (!kind || q.kind === kind);
     const hits = [];
     for (const q of match.builds) {
-        if (isOpen(q, now)) continue;
+        if (isOpen(q, now) || (kind && !ok(q))) continue;
         // Rampas y conos por su superficie (su caja entera tapaba la pared de detrás); si el rayo
         // solo pasa por su caja (por debajo), solo cuenta si no da en nada más
         let t = hitPiece(q, S0[0], S0[1], S0[2], B[0], B[1], B[2], q.kind === 'wall' || q.kind === 'floor');
@@ -953,6 +984,20 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now()) {
     }
     hits.sort((a, b) => a.t - b.t);
     const first = hits[0];
+    // La rampa, suelo o cono que pisas
+    const ptx = tileOf(p.x), pty = tileOf(p.y);
+    const under = (q) => q.kind !== 'wall' && q.gx === ptx && q.gy === pty && bottomOf(q) <= pz + 0.3 && bottomOf(q) >= pz - LEVEL_H - 0.3;
+    // La mira roza el borde de una pieza tuya cercana y da de lleno en otra bastante más lejos: la
+    // cercana (subido en una rampa, la pared de al lado asoma poco por debajo de la mira)
+    if (first && first.t < 10) {
+        let nb = null;
+        for (const q of match.builds) {
+            if (q === first.q || !ok(q) || under(q)) continue;
+            const t = nearMiss(q, S0, B, NEAR_MISS);
+            if (t !== null && (first.t - t) * segLen > 3 && (!nb || t < nb.t)) nb = { q, t };
+        }
+        if (nb) return nb.q;
+    }
     if (first && first.t < 10) {
         if (ok(first.q)) {
             if (first.q.kind !== 'wall') {
@@ -966,18 +1011,20 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now()) {
     }
     // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
     // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
-    let best = first && first.t < 10 ? first.q : null, bd = 1.5;
+    // La que pisas solo gana si no hay otra cerca de la mira
+    let best = first && first.t < 10 ? first.q : null, bd = kind ? 3 : 1.5;
     for (const q of match.builds) {
         if (!ok(q)) continue;
+        const extra = under(q) ? 0.8 : 0;
         for (const c of piecePoints(q)) {
             const wx = (c.x - A[0]) * 8, wy = (c.y - A[1]) * 8, wz = c.z - A[2];
             const t = (wx * dx + wy * dy + wz * dz) / L2;
             if (t <= ts) continue;
-            const d = Math.hypot(wx - dx * t, wy - dy * t, wz - dz * t);
+            const d = Math.hypot(wx - dx * t, wy - dy * t, wz - dz * t) + extra;
             if (d < bd) { bd = d; best = q; }
         }
     }
-    return best || (first && ok(first.q) ? first.q : null);
+    return best || (first && ok(first.q) && !under(first.q) ? first.q : null);
 }
 
 // Puntos de una pieza (en unidades de mapa; z en metros): 3×3 por su cara

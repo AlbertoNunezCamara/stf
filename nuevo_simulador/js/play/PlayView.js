@@ -576,6 +576,8 @@ export class PlayView extends Viewer3D {
         this.controls.target.copy(focus);
         p._aimRay = this.ray();   // la mira: construir donde apunta (Builds.aimTargets)
         this.updateGhost();
+        // Tecla de editar en el centro de tu pieza a la que apuntas (la que se editaría)
+        if (this.buildsView) this.buildsView.setEditHint(this.match && !this.spectating ? Human.editTarget(this.match, p, p._aimRay) : null, Controls.keyOf('edit'));
     }
 
     // ---------- Actores: el humano mira hacia donde apunta la cámara y cae a su altura real ----------
