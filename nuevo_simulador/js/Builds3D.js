@@ -1,8 +1,9 @@
 // Dibujo 3D de las construcciones de los jugadores (match.builds, ver Builds.js).
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
-// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
+// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir (el
+// material la va llenando: ver withFill).
 import * as THREE from 'three';
-import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
+import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
@@ -225,6 +226,55 @@ function patternGeometry(key) {
     return g;
 }
 
+// ---------- Plano que se rellena (como en Fortnite) ----------
+// Mientras una pieza se construye se ve como plano azul y el material la va llenando: de abajo
+// arriba (paredes, rampas, conos) o del centro a los bordes (suelos). Cada instancia lleva
+// aFill = (modo, límite) en metros de la pieza (0 = altura, 1 = distancia al centro en planta):
+// el material solo se dibuja por debajo del límite y el plano solo por encima.
+const FILL_DONE = 1e4;
+function withFill(material, plan) {
+    const cut = plan ? 'if (fillAt < vFill.y) discard;' : 'if (fillAt > vFill.y) discard;';
+    material.onBeforeCompile = (sh) => {
+        sh.vertexShader = ['attribute vec2 aFill;', 'varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
+            + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
+        sh.fragmentShader = ['varying vec2 vFill;', 'varying vec3 vFillPos;', ''].join('\n')
+            + sh.fragmentShader.replace('void main() {', ['void main() {',
+                '    float fillAt = vFill.x < 0.5 ? vFillPos.y : max(abs(vFillPos.x), abs(vFillPos.z));',
+                '    ' + cut, ''].join('\n'));
+    };
+    material.customProgramCacheKey = () => plan ? 'stf-fill-plan' : 'stf-fill';
+    return material;
+}
+// Lo construido de la pieza b (aFill): terminada, todo
+function fillOf(b, now) {
+    if (b.done) return [0, FILL_DONE];
+    const def = BUILD_MATS[b.mat];
+    const k = Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
+    if (b.kind === 'floor') return [1, k * W / 2];
+    const h = b.kind === 'cone' ? (b.edit ? CONE_UP : CONE_H) : LEVEL_H;
+    return [0, k * h - 0.02];
+}
+
+// Tecla dibujada como una tecla de teclado (para el aviso de editar)
+function keyCapTexture(label) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const r = 22, x = 10, y = 10, w = 108, h = 108;
+    g.beginPath();
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    g.fillStyle = 'rgba(15,23,42,0.82)'; g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#56c8ff'; g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `bold ${label.length > 2 ? 30 : label.length > 1 ? 46 : 64}px system-ui, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(label, 64, 68, 100);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+}
+
 const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -234,7 +284,9 @@ export class BuildsView {
         this.geos = makeGeometries();
         this.meshes = {};
         this.blueprint = {};
-        this.bpMat = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        this.bpMat = withFill(new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.42, depthWrite: false }), true);
+        // Sombra solo de lo ya construido
+        this.depthMat = withFill(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), false);
         // Rampa o cono que estás editando: casi transparente, para ver a través
         this.seeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.14, depthWrite: false });
         this.seeMeshes = {};
@@ -288,9 +340,11 @@ export class BuildsView {
         const k = key + '|' + mat;
         let m = this.meshes[k];
         if (m) return m;
-        m = new THREE.InstancedMesh(this.geometry(key), new THREE.MeshStandardMaterial({
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        m = new THREE.InstancedMesh(this.fillGeometry(key, cap), withFill(new THREE.MeshStandardMaterial({
             map: this.textures[mat], roughness: mat === 'metal' ? 0.45 : 0.85, metalness: mat === 'metal' ? 0.55 : 0,
-        }), this.geos[key] ? MAX : PAT_MAX);
+        }), false), cap);
+        m.customDepthMaterial = this.depthMat;
         m.count = 0;
         m.castShadow = m.receiveShadow = true;
         m.frustumCulled = false;
@@ -309,10 +363,20 @@ export class BuildsView {
         return (this.seeMeshes[key] = m);
     }
 
+    // Copia de la geometría con su atributo de relleno por instancia (cada malla el suyo)
+    fillGeometry(key, cap) {
+        const g = this.geometry(key).clone();
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
+        for (let i = 0; i < cap; i++) a.setXY(i, 0, FILL_DONE);
+        g.setAttribute('aFill', a);
+        return g;
+    }
+
     bpMesh(key) {
         let bp = this.blueprint[key];
         if (bp) return bp;
-        bp = new THREE.InstancedMesh(this.geometry(key), this.bpMat, this.geos[key] ? MAX : PAT_MAX);
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        bp = new THREE.InstancedMesh(this.fillGeometry(key, cap), this.bpMat, cap);
         bp.count = 0;
         bp.frustumCulled = false;
         this.scene.add(bp);
@@ -353,6 +417,8 @@ export class BuildsView {
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
             if (see) { counts[mesh.uuid] = n + 1; continue; }
+            const [fm, fv] = fillOf(b, now);
+            mesh.geometry.attributes.aFill.setXY(n, fm, fv);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -367,9 +433,10 @@ export class BuildsView {
                 const bp = this.bpMesh(key);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k < bp.instanceMatrix.count) {
-                    s.multiplyScalar(1.03);
+                    s.multiplyScalar(1.01);
                     m4.compose(p, q, s);
                     bp.setMatrixAt(k, m4);
+                    bp.geometry.attributes.aFill.setXY(k, fm, fv);
                     bpCounts[bp.uuid] = k + 1;
                 }
             }
@@ -381,13 +448,39 @@ export class BuildsView {
         for (const mesh of Object.values(this.meshes)) {
             mesh.count = counts[mesh.uuid] || 0;
             mesh.instanceMatrix.needsUpdate = true;
+            mesh.geometry.attributes.aFill.needsUpdate = true;
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
         for (const bp of Object.values(this.blueprint)) {
             bp.count = bpCounts[bp.uuid] || 0;
             bp.instanceMatrix.needsUpdate = true;
+            bp.geometry.attributes.aFill.needsUpdate = true;
         }
         this.updateEditGrid(editing);
+        // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está
+        if (this.hint && this.hint.visible && (Date.now() - this.hintAt > 300 || !list.includes(this.hintPiece))) this.hint.visible = false;
+    }
+
+    // Tecla de editar en el centro de la pieza que se editaría (q = null: nada). Siempre del
+    // mismo tamaño en pantalla y por delante de todo.
+    setEditHint(q, label) {
+        if (!this.hint) {
+            this.hint = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false }));
+            this.hint.renderOrder = 12;
+            this.hint.visible = false;
+            this.hint.scale.set(0.085, 0.085, 1);
+            this.hintTex = {};
+            this.scene.add(this.hint);
+        }
+        if (!q) { this.hint.visible = false; return; }
+        label = String(label || '?');
+        if (!this.hintTex[label]) this.hintTex[label] = keyCapTexture(label);
+        if (this.hint.material.map !== this.hintTex[label]) { this.hint.material.map = this.hintTex[label]; this.hint.material.needsUpdate = true; }
+        const c = pieceCenter(q);
+        this.hint.position.set(toWorldX(c.x), c.z, toWorldZ(c.y));
+        this.hint.visible = true;
+        this.hintAt = Date.now();
+        this.hintPiece = q;
     }
 
     // Rejilla de la pieza que se está editando (b._edit = { sel, hover }, ver play/Human.js)
