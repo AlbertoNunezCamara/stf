@@ -25,7 +25,9 @@ function seeded(seed) {
     };
 }
 
-export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345 } = {}) {
+// top: cuántos de los mejores (lobby 'pros'); size: jugadores por partida (16 o 20, como la Carrera)
+// Grands con los 20 mejores: B.start({ top: 20, size: 20, preset: 'FNCS_GRAND_FINALS' })
+export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345, top = 32, size = 16 } = {}) {
     // (el torneo de prueba pisa el torneo guardado y otras preferencias: se guarda todo y
     // B.finish() lo deja como estaba)
     try { S.saved = S.saved || { ...localStorage }; localStorage.setItem('stf_play_join', '0'); } catch (e) { /* sin almacenamiento */ }
@@ -36,13 +38,13 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
     const CU = await import('../constants_utils.js');
     const mk = j => ({ id: j.id, nombre: j.nombre, microGame: j.microGame, macroGame: j.macroGame, gameSens: j.gameSens, stats: j.stats ? { ...j.stats } : null, spot: j.spot });
     let list = [...CU.JUGADORES].map(mk);
-    if (lobby === 'pros') list = list.sort((a, b) => (b.microGame + b.macroGame + b.gameSens) - (a.microGame + a.macroGame + a.gameSens)).slice(0, 32);
+    if (lobby === 'pros') list = list.sort((a, b) => (b.microGame + b.macroGame + b.gameSens) - (a.microGame + a.macroGame + a.gameSens)).slice(0, top);
     const menu = document.getElementById('menu-ui');
     if (menu) menu.style.display = 'none';
     S.realRandom = S.realRandom || Math.random;
     S.realNow = S.realNow || Date.now;
     Math.random = seeded(seed);
-    window.launchTournament(list, TP.getPresetConfig(preset));
+    window.launchTournament(list, TP.getPresetConfig(preset, size));
     await new Promise(r => setTimeout(r, 300));
     const sim = window.sim;
     clearInterval(sim.loopId);
@@ -56,7 +58,7 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
             rotSec: 0, dmgRot: 0, exposedRot: 0, circSec: 0,
             mats: [0, 0, 0, 0, 0, 0, 0, 0], matsN: [0, 0, 0, 0, 0, 0, 0, 0],
             noMatsSec: 0, noMatsHitSec: 0, finished: 0, winOvr: [], stormPh: [0, 0, 0, 0, 0, 0, 0, 0],
-            acts: {},
+            acts: {}, stormGoal: {}, surgeKills: 0, killerGoal: {}, victimGoal: {}, deathPh: [], phAlive: [], phAliveN: [], phPoor: [], phPoorN: [], surgePh: [], surgeN: [],
         },
     });
     return 'listo';
@@ -65,15 +67,22 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
 function classifyDeath(p, T, match) {
     const m = S.m;
     m.deaths++;
+    { const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.deathPh[ph] = (m.deathPh[ph] || 0) + 1; }
     const killed = p.lastAttacker && p.lastAttacker !== p && (p.lastAttackerTime || 0) > Date.now() - 5500;
     if (killed) {
         m.fight++;
         const k = p.lastAttacker, g = (k.ovr || 0) - (p.ovr || 0);
         if (g > 0) m.killsBetter++; else m.killsWorse++;
         if (g <= -30) m.upsets30++;
+        // Qué hacían el que mata y el que muere (para ver de dónde salen las muertes)
+        const kg = (k.brain && k.brain.goal && k.brain.goal.type) || '?', vg = (T && T.goal) || '?';
+        m.killerGoal[kg] = (m.killerGoal[kg] || 0) + 1;
+        m.victimGoal[vg] = (m.victimGoal[vg] || 0) + 1;
         if (T && (T.goal === 'ROTATE' || T.goal === 'STORM')) { m.deathRot++; if (T.mats < 100) m.deathRotNoMats++; }
     } else if (Date.now() - (p.lastStormDamageTime || 0) < 2500) {
         m.storm++; const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.stormPh[ph]++;
+        const sg = (T && T.goal) || '?'; m.stormGoal[sg] = (m.stormGoal[sg] || 0) + 1;
+        if (match.stormSurge && match.stormSurge.status === 'ACTIVE' && p.surgeStatus === 'BELOW') m.surgeKills++;
     } else m.bleed++;                                   // (derribado que se desangra, etc.)
 }
 
@@ -93,6 +102,17 @@ function sample(sim) {
             for (const w of alive) m.winOvr.push(w.ovr || 0);
         }
         if (match.phaseIndex < 0) continue;
+        // Surges: vivos al empezar cada fase y en qué fases se activa
+        const B = match._bench || (match._bench = { ph: -2, surge: new Set() });
+        const ph = Math.max(0, Math.min(7, match.phaseIndex));
+        if (B.ph !== match.phaseIndex) {
+            B.ph = match.phaseIndex;
+            m.phAlive[ph] = (m.phAlive[ph] || 0) + match.alivePlayers.length; m.phAliveN[ph] = (m.phAliveN[ph] || 0) + 1;
+            for (const p of match.alivePlayers) { m.phPoorN[ph] = (m.phPoorN[ph] || 0) + 1; if ((p.totalMaterials || 0) < 100) m.phPoor[ph] = (m.phPoor[ph] || 0) + 1; }
+            const lim = match.STORM_CONFIG[match.phaseIndex] && match.STORM_CONFIG[match.phaseIndex].surge;
+            if (lim < match.participants.length) m.surgeN[ph] = (m.surgeN[ph] || 0) + 1;   // (fase con surge posible)
+        }
+        if (match.stormSurge && match.stormSurge.status === 'ACTIVE' && !B.surge.has(ph)) { B.surge.add(ph); m.surgePh[ph] = (m.surgePh[ph] || 0) + 1; }
         for (const p of match.alivePlayers) {
             if (p.isHuman || p.inBus || p.isFlying || !p.brain) continue;
             m.botSec += dt;
@@ -179,6 +199,14 @@ export function report() {
         pctDandoVueltas: pct(m.circSec, m.botSec),
         muertesPorMinBot: perMin(m.deaths),
         ovrGanadores: m.winOvr.length ? Math.round(m.winOvr.reduce((a, b) => a + b, 0) / m.winOvr.length) : null,
+        pctMenos100MatsAlEmpezarFase: m.phPoorN.map((v, i) => v ? Math.round((m.phPoor[i] || 0) / v * 100) : null),
+        vivosAlEmpezarFase: m.phAlive.map((v, i) => v == null ? null : +(v / m.phAliveN[i]).toFixed(1)),
+        muertesPorFase: m.deathPh,
+        tormentaHaciendo: m.stormGoal,
+        muertesPorSurge: m.surgeKills,
+        queHaciaElQueMata: m.killerGoal,
+        queHaciaElQueMuere: m.victimGoal,
+        pctSurgePorFase: m.surgeN.map((n, i) => n ? Math.round((m.surgePh[i] || 0) / n * 100) : null),
         construye: Object.fromEntries(Object.entries(m.acts).sort((a, b) => b[1] - a[1]).slice(0, 45)),
     };
 }

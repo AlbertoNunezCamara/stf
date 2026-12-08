@@ -30,6 +30,7 @@ import * as Danger from './Danger.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
+import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 
 // ---------- utilidades ----------
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -300,6 +301,27 @@ export function stormEdgeTime(match, x, y, now) {
     return Infinity;
 }
 
+// Importancia del torneo 0..1: un open, poca; las finales, rondas y heats (lobby cerrado), bastante;
+// una Grand Final (lo que más puntos de ranking da) con un lobby de mucho nivel, el máximo.
+function stakesOf(match) {
+    if (match._stakes != null) return match._stakes;
+    const sim = typeof window !== 'undefined' ? window.sim : null;
+    const closed = match.lobbyType === 'closed';
+    const preset = sim && sim.presetId ? TOURNAMENT_PRESETS[sim.presetId] : null;
+    const pr = preset ? (preset.prMultiplier || 0) : (closed ? 2 : 1);
+    const ovrs = match.participants.map(q => q.ovr || 60);
+    const avg = ovrs.reduce((a, v) => a + v, 0) / Math.max(1, ovrs.length);
+    const k = (closed ? 0.45 : 0.1) + clamp(Math.log(1 + pr) / Math.log(11)) * 0.4 + clamp((avg - 70) / 20) * 0.25;
+    return (match._stakes = clamp(k));
+}
+
+// Cuidado que pone en esta partida: lo importante que es (para todos: nadie quiere tirar una
+// final) y algo más los que sobreviven y eligen bien las peleas. 0 = open, ~1 = Grand Final
+export function caution(match, p) {
+    const k = stakesOf(match);
+    return k ? clamp(k * (0.75 + st(p, 'survival') * 0.15 + st(p, 'fightPick') * 0.1)) : 0;
+}
+
 // Qué partida quiere jugar según el torneo. En un lobby cerrado (final) todos tienen nivel y un
 // mal pelea te saca de la partida: se juega a colocación y la partida llega muy stacked al
 // final (salvo kills fáciles). En un open el nivel es muy desigual: el que es claramente mejor
@@ -385,6 +407,10 @@ function planRotation(match, p, b) {
     }
     // Entra por "su" lado (el más corto); los malos rotando entran por cualquier sitio
     let ang = Math.atan2(p.y - zy, p.x - zx) + (b.seedA - 0.5) * (1.7 - rotS * 1.4);
+    // Zona que se mueve: todo el lobby llega por el mismo lado (de donde estaba la anterior) y,
+    // si todos van al mismo punto, se pegan unos a otros por el camino y acaban a tiros. Cada uno
+    // se abre hacia su lado del borde (en una final, más)
+    if (moving) ang += (b.seedA - 0.5) * 2.2 * (0.5 + caution(match, p) * 0.5);
     const styleDepth = { wkey: 0.85, fragger: 0.75, smartAggro: 0.6, balanced: 0.55, rotator: 0.3, passive: 0.5 }[p.style] ?? 0.55;
     let depth = clamp(styleDepth - (pos - 0.5) * 0.35 + (b.seedB - 0.5) * 0.2, 0.08, 0.9);
     // En las últimas zonas (mucho daño por segundo) nadie se queda en el borde
@@ -561,7 +587,14 @@ function fightValue(match, p, b, m, c, now) {
     if (careV > 0 && !LowHp.finishable(e)) v -= careV * 0.75;
     // Sin materiales contra uno que construye: no se acepta la pelea (una kill fácil, sí)
     v -= NoMats.fightPenalty(p, e, easy, d);
-    v += c.ptsBias * 0.22 + Math.max(0, c.surge) * 0.35 - Math.max(0, -c.surge) * 0.2;
+    // Torneo importante: solo se cogen las peleas regaladas (derribado, casi muerto, desprevenido
+    // de cerca, tocado por otro); el resto, no (y menos cuanto más avanzada la partida)
+    const cau = caution(match, p);
+    const free = e.isKnocked || hisHp < 60 || (busyWith && hisHp < 100) || (memVisible(m, now) && d < 6 && unawareOf(e, p, now));
+    if (cau && !free) v -= cau * (0.45 + Math.max(0, match.phaseIndex - 1) * 0.08);
+    if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
+    // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
+    v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
     // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
     v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
     if (c.inStorm) v -= 0.55 * (0.6 + surv * 0.7);
@@ -740,6 +773,7 @@ export function think(match, p, now) {
         let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
         if (b.mind.type === 'closed' && !there) sc += 0.1; // en una final se rota antes y por dentro
+        if (!there) sc += caution(match, p) * (phase >= 3 ? 0.2 : 0.08);   // (y cuanto más importante, antes)
         // Si hay tiempo de sobra (>20s) y el bot no ha notado la zona o está ocupado farmeando/looteando, no cortar abruptamente
         if (!there && !inStorm && rawSlack > 20000 && (b.goal && (b.goal.type === 'FARM' || b.goal.type === 'LOOT'))) {
             sc *= 0.55;
@@ -750,7 +784,7 @@ export function think(match, p, now) {
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
         const holdSafe = stormEdgeTime(match, rot.x, rot.y, now) > 6000 + (phase >= 5 ? 4000 : 0);
-        if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0), { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
+        if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
@@ -795,8 +829,13 @@ export function think(match, p, now) {
         // (máximo 500 de cada: 1.500. En early se ponen casi a full; luego se rellenan siempre que pueden)
         const target = Math.min(1480, [1050, 1250, 1350, 1400, 1450, 1450, 1450][Math.max(0, Math.min(6, phase))] * (0.75 + res * 0.35));
         c.matTarget = target;
+        // Reserva para el final: desde la zona 4 no gasta por debajo de esto salvo que le disparen
+        // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
+        // necesitaba). En un torneo importante, más
+        p._matReserve = phase >= 4 ? Math.round(120 + caution(match, p) * 200) : 0;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
-        if (want && !inStorm && now >= (b.farmBlock || 0)) {
+        const farmFoe = nearest && memVisible(nearest, now) && nd < farmAbortD(p);
+        if (want && !inStorm && now >= (b.farmBlock || 0) && !farmFoe) {
             let need = clamp((target - mats) / target) * (0.6 + res * 0.6) + (mats < 100 ? 0.35 : mats < 200 ? 0.2 : mats < 400 && phase >= 2 ? 0.12 : 0);
             // Algo que picar justo al lado (árbol, roca, coche...): aprovecha aunque vaya de camino
             // (yendo escaso, también rotando si la tormenta no aprieta)
@@ -804,7 +843,8 @@ export function think(match, p, now) {
             if (World.ready && rotUrgency < (lowM ? 0.55 : 0.35) && World.nearestResource(p.x, p.y, lowM ? 1.6 : 1.2)) need += 0.18 + res * 0.12;
             // Al final se pica menos, pero se pica: con poco material no se juega una zona final (y
             // nada si la tormenta está al llegar)
-            const lateFarm = (phase >= 5 ? (mats < 400 ? 0.02 : 0.15) : phase >= 4 ? (mats < 400 ? 0 : 0.06) : 0) + (tCatch < 20000 ? 0.45 : 0);
+            let lateFarm = phase >= 5 ? (mats < 400 ? 0 : 0.1) : phase >= 4 ? (mats < 400 ? 0 : 0.04) : 0;
+            const stormSoon = tCatch < 20000 ? 0.45 : 0;
             // Con un rival cerca se lo piensa (con materiales para taparse mientras pica, algo menos)
             const coverOk = mats >= 40;
             let nearPen = (mats < 40 && !(nearest && nd < 5) ? 0.6 : 1) * ((nearest && nd < 8 ? 0.4 : 0) + (nearest && nd < 12 && now - nearest.t < 4000 ? (coverOk ? 0.15 : 0.25) + LowHp.care(p) * 0.4 : 0));
@@ -819,7 +859,19 @@ export function think(match, p, now) {
             let wantMat = hard < 150 && phase >= 2 ? (m.stone <= m.metal ? 'stone' : 'metal') : null;
             if (!wantMat && full('wood')) wantMat = m.stone <= m.metal ? 'stone' : 'metal';
             if (wantMat && full(wantMat)) wantMat = ['stone', 'metal', 'wood'].find(k => !full(k)) || null;
-            add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
+            // Mid y late game: se pica mucho más. Lo que se gasta en peleas y rotaciones hay que
+            // reponerlo, y sin materiales no se sobrevive a una zona final (caja, capas, tarps).
+            // En un torneo importante, aún más; y con poco, aunque haya gente cerca: pica tapado
+            const cauM = caution(match, p);
+            if (phase >= 2) {
+                const short = clamp((target - mats) / target * 2);
+                need += short * (0.15 + cauM * (phase <= 4 ? 0.3 : 0.2));
+                if (mats < 400) nearPen *= 1 - (0.3 + cauM * 0.3) * (mats < 150 ? 1 : 0.6);
+                // (con materiales para taparse mientras pica, la gente a lo lejos no le para: en las
+                // zonas 3-4 de una final siempre hay alguien a 60-100 m)
+                else if (cauM && nd > 4) nearPen *= 1 - cauM * 0.55;
+            }
+            add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
 
@@ -884,13 +936,14 @@ export function think(match, p, now) {
             if (!m.faceSince) m.faceSince = now;
             const em = m.ref.brain && m.ref.brain.mem.get(p.id);
             const mutual = em && memVisible(em, now);
-            f.v += Math.min(1, (now - m.faceSince) / 2500) * (0.3 + st(p, 'aggression') * 0.25) + (mutual ? 0.12 : 0) + (1 - f.d / 5.5) * 0.2;
+            // (en una final, verse de cerca no obliga a pelear: se tapa y se separa)
+            f.v += (Math.min(1, (now - m.faceSince) / 2500) * (0.3 + st(p, 'aggression') * 0.25) + (mutual ? 0.12 : 0) + (1 - f.d / 5.5) * 0.2) * (1 - caution(match, p) * 0.75);
         } else m.faceSince = 0;
         // Ya en la pelea o le están disparando: devolver fuego (salir corriendo cuesta)
         const engaged = (b.goal && b.goal.target === m.ref && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD')) || (p.lastThreat === m.ref && now - (p.lastThreatTime || 0) < 2500);
         // Le acaba de meter una ráfaga fuerte: seguir pegándose con él a pecho descubierto sale caro
         const burstV = p.lastThreat === m.ref && Edits.tooHurtToPeek(p, m.ref, now) ? 0.35 + st(p, 'fightPick') * 0.25 - st(p, 'aggression') * 0.15 : 0;
-        const v = f.v + (engaged ? 0.3 : 0) + (board(match, p, m.ref) ? 0.2 : 0) - burstV;
+        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.2 : 0) - burstV;
         if (!bestFight || v > bestFight.v) bestFight = { m, v, f, engaged };
     }
     if (bestFight) {
@@ -900,7 +953,8 @@ export function think(match, p, now) {
             : f.punish ? `${m.ref.nombre} está recargando: empuja`
             : f.numbers > 0 ? `Van 2 contra 1 contra ${m.ref.nombre}: empujan`
             : bestFight.engaged ? `${m.ref.nombre} le está disparando` : f.adv > 0.08 ? `Cree que tiene ventaja sobre ${m.ref.nombre}` : (st(p, 'aggression') > 0.65 ? `Va a por ${m.ref.nombre} (estilo agresivo)` : `Pelea con ${m.ref.nombre}`);
-        add(type, type === 'CHASE' ? v - (b.mind.highKill ? 0.08 : 0.2) : v, { target: m.ref, x: m.x, y: m.y, why: b.mind.highKill && !f.third && !bestFight.engaged ? `Busca la high kill win: va a por ${m.ref.nombre}` : why });
+        const cauF = caution(match, p);
+        add(type, type === 'CHASE' ? v - (b.mind.highKill ? 0.08 : 0.2) - cauF * 0.35 : v, { target: m.ref, x: m.x, y: m.y, why: b.mind.highKill && !f.third && !bestFight.engaged ? `Busca la high kill win: va a por ${m.ref.nombre}` : why });
         // Retirarse si la pelea pinta mal y le están dando
         const pk = st(p, 'fightPick');
         const losing = -f.adv * (0.4 + pk * 0.8) + (hpT < 80 ? 0.35 : 0) + (bestFight.engaged ? 0.1 : -0.4)
@@ -908,11 +962,13 @@ export function think(match, p, now) {
         const dWhy = f.nearMe >= 1 ? `Tiene ${f.nearMe + 1} rivales encima: sale de ahí`
             : f.numbers < 0 ? `Están 1 contra 2: se retira` : `La pelea con ${m.ref.nombre} pinta mal (${Math.round(hpT)} de vida)`;
         const aliveD = clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4));
-        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12)
+        add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12) + cauF * 0.25
             + NoMats.level(p) * ((m.ref.totalMaterials || 0) >= 100 ? 0.3 : 0.1) * NoMats.sense(p), { target: m.ref, why: NoMats.level(p) > 0.5 && (m.ref.totalMaterials || 0) >= 100 ? `Sin materiales contra ${m.ref.nombre}: se retira de cobertura en cobertura` : dWhy });
         // Surge: dar alguna bala sin comprometerse
         if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
-            add('TAG', c.surge * 0.95 + 0.1 - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
+            // (en un torneo importante, tagear es cosa del que está por debajo del corte: el que va
+            // salvado no regala su posición)
+            add('TAG', c.surge * 0.95 + 0.1 + cauF * (p.surgeStatus === 'BELOW' ? 0.25 : -0.2) - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
         }
     }
 
@@ -1203,9 +1259,30 @@ function lowCover(match, p, b, now, move) {
     }
     return p.isHealing ? null : move;
 }
+// Disciplina de tiro en el final de un torneo importante: no dispara a cualquiera que vea (regala
+// su posición, gasta materiales y se mete en peleas que no necesita, que es lo que vaciaba las
+// zonas finales). Solo a quien le provoca, al que tiene pegado, si el surge le pide daño, o si
+// decide abrir a por uno que pasa (openOnPasser). Las peleas que ha elegido (ya pesadas con la cautela) y
+// el tageo por el surge no se tocan
+function fireDiscipline(match, p, b, now) {
+    const e = p.shootTarget;
+    if (!e || match.phaseIndex < 4 || p.shootMode === 'commit') return;
+    const cau = caution(match, p);
+    if (cau < 0.3) return;
+    const g = b.goal;
+    if (g && (g.type === 'FIGHT' || g.type === 'THIRD' || g.type === 'TAG')) return;
+    if (provoked(p, e, now) || p.surgeStatus === 'BELOW') return;
+    const d = hyp(p.x, p.y, e.x, e.y);
+    if (d < 1 + (1 - cau) * 1.5) return;
+    // Al que pasa sin ir a por él: lo mismo que desde la caja (de espaldas, vida, agresividad...)
+    if (openOnPasser(match, p, b, e, d, now)) return;
+    p.shootTarget = null; p.shootMode = null;
+}
+
 function actCore(match, p, now) {
     const move = actInner(match, p, now);
     const b = brainOf(p);
+    fireDiscipline(match, p, b, now);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
     if (p.shootTarget && Edits.tooHurtToPeek(p, p.shootTarget, now) && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 1.5) {
@@ -1434,10 +1511,17 @@ function actInner(match, p, now) {
         const att = p.lastThreat;
         // (a) quien le está disparando; (b) alguien pegado que va a por él (o, si es agresivo, cualquiera muy cerca)
         // (c) se están viendo los dos a media distancia: nadie se queda mirando
+        // (en una final no se para a cambiar balas con cualquiera que vea: rotando, se tapa y sigue,
+        // y solo responde de cerca o si el surge le pide daño)
+        // (y en el final de una partida importante, aún menos: solo de muy cerca, para rematar o
+        // por el surge)
+        const cau = caution(match, p) * (match.phaseIndex >= 3 ? 1 : 0.7);
         const em = threat && threat.brain && threat.brain.mem.get(p.id);
-        const mutual = em && memVisible(em, now) && td < 4.5;
-        const close = threat && (td < 0.9 + st(p, 'aggression') * 0.9 || (threat.shootTarget === p && td < 3) || mutual) ? threat : null;
-        const cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) ? att : close;
+        const mutual = em && memVisible(em, now) && td < 4.5 * (1 - cau * 0.75);
+        const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
+        const moving = g.type === 'ROTATE' || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
+        const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(att));
+        const cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
     if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
@@ -1501,7 +1585,7 @@ function actInner(match, p, now) {
         }
         case 'FARM': {
             // Un rival a la vista y cerca: deja de picar y lo vuelve a pensar
-            if (threat && td < 5) { g.done = true; p.isFarming = false; selfDefense(); return null; }
+            if (threat && td < farmAbortD(p)) { g.done = true; p.isFarming = false; b.farmBlock = now + 2500; selfDefense(); return null; }
             return farmMove(match, p, b, g, now, inZone);
         }
         case 'HEAL': return healMove(match, p, b, threat, td, now, inZone);
@@ -1634,6 +1718,13 @@ function underFire(match, p, b, now, threat) {
     // (caja solo si le da para cerrarla, o ya tiene casi todas las paredes; con 10-30 materiales
     // quedarse "en caja" es quedarse quieto a pecho descubierto)
     const encW = Builds.enclosure(match, p).walls;
+    // La zona se le echa encima (final, cerrándose o moviéndose) y va rotando: encajarse ahí es
+    // quedarse en la tormenta; sigue rotando y se tapa sobre la marcha (rotCover / túnel)
+    const s0 = match.storm, dE = hyp(p.x, p.y, s0.x, s0.y) - s0.radius;
+    if (match.phaseIndex >= 4 && match.phaseState === 'CLOSING' && dE > -0.9 && b.goal && (b.goal.type === 'ROTATE' || b.goal.type === 'STORM')) {
+        if (p.isBoxed && !p.isHealing) { p.isBoxed = false; p.boxTimer = 0; b.coverUntil = 0; }
+        return null;
+    }
     if ((mats >= 40 || (mats >= 10 && encW >= 2)) && !p.inStorm) {
         if (covered && encW >= 3) return null;
         // Lee mal de dónde vino: Builds tapa primero hacia lo que cree (su recuerdo del tirador)
@@ -1727,23 +1818,67 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
         const cx = (Builds.tileOf(p.x) + 0.5) * Builds.TILE, cy = (Builds.tileOf(p.y) + 0.5) * Builds.TILE;
         if (hyp(p.x, p.y, cx, cy) > 0.07) { move = { x: cx, y: cy }; p._centerBox = now + 400; }
     }
-    if (p.shootTarget) return move;
-    // Alguien se le echa encima: le recibe a tiros
-    if (threat && td < 3.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; return move; }
-    // A tiro: ráfaga corta (más larga si es agresivo o el rival va tocado) y vuelta a la caja
-    if (threat && td < rangeOf('RIFLE') && p.inventory.rifle) {
-        let h = b.holdShot;
-        if (!h || h.id !== threat.id || now > h.next) {
-            const agr = st(p, 'aggression');
-            const easy = threat.hp + threat.shield < 100;
-            const yes = rnd() < (closed ? 0.4 : 0.5) + agr * 0.4 + (easy ? 0.25 : 0);
-            const burst = yes ? 1200 + rnd() * 1500 + agr * 1500 : 0;
-            h = b.holdShot = { id: threat.id, until: now + burst, next: now + burst + (2000 + rnd() * 3000) * (1.3 - agr) };
-        }
-        if (now < h.until) { p.shootTarget = threat; p.shootMode = 'tag'; }
-    }
+    // (selfDefense le habrá puesto a tiro al que ve cerca: si ese no va a por él ni lo tiene encima,
+    // decide si abre o no, igual que con cualquiera que pase)
+    const t0 = p.shootTarget;
+    if (t0 && box && !provoked(p, t0, now) && hyp(p.x, p.y, t0.x, t0.y) > 1 && !openOnPasser(match, p, b, t0, hyp(p.x, p.y, t0.x, t0.y), now)) { p.shootTarget = null; p.shootMode = null; }
+    if (p.shootTarget || !threat || !hasGun(p)) return move;
+    // Viene a por él (le apunta, le busca, le acaba de dar) o está derribado: le recibe a tiros
+    if (provoked(p, threat, now) && td < 3.5) { p.shootTarget = threat; p.shootMode = 'defend'; return move; }
+    // Uno que pasa al descubierto: ¿abre para dispararle? (de espaldas, vida, agresividad, distancia...)
+    if (td <= rangeOf('RIFLE') && openOnPasser(match, p, b, threat, td, now)) { p.shootTarget = threat; p.shootMode = td < 3 ? 'defend' : 'tag'; }
     return move;
 }
+
+// Le está provocando: le apunta, va a por él, le acaba de dar, o está derribado (rematar)
+function provoked(p, e, now) {
+    return e.shootTarget === p || e.isKnocked || (p.lastThreat === e && now - (p.lastThreatTime || 0) < 2500)
+        || !!(e.brain && e.brain.goal && e.brain.goal.target === p);
+}
+
+// Se aleja de él (le da la espalda)
+function movingAway(e, p) {
+    const v = Math.hypot(e.vx || 0, e.vy || 0), d = hyp(p.x, p.y, e.x, e.y) || 1;
+    return v > 0.004 && ((p.x - e.x) * e.vx + (p.y - e.y) * e.vy) / (v * d) < -0.3;
+}
+
+// Encerrado en su caja (o tapado) y pasa uno al descubierto que no va a por él: ¿abre para
+// dispararle? Depende del jugador y de la situación:
+//  · De espaldas (no le ha visto, o se aleja): abre. Si mira hacia su caja, lo normal es no abrir
+//  · Con poca vida no arriesga, salvo que el otro vaya tocado (una baja es un refill de vida y
+//    materiales)
+//  · Cuanto más agresivo, más abre; de cerca el daño es fácil, de lejos menos
+//  · Si el surge le pide daño, abre más; salvado del surge en el final de un torneo importante, menos
+//  · Uno que va tapado no es un regalo: no se abre por él
+// La decisión vale para ese cruce unos segundos; si el otro se da la vuelta o le bajan la vida, la revisa
+function openOnPasser(match, p, b, e, d, now) {
+    const back = unawareOf(e, p, now) || movingAway(e, p);
+    const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
+    const k = b.peek;
+    if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt) return k.yes;
+    const myHp = p.hp + (p.shield || 0);
+    const agr = st(p, 'aggression');
+    const sg = clamp((b.ctx && b.ctx.surge) || 0);
+    const cau = caution(match, p) * (match.phaseIndex >= 3 ? 1 : 0.6);
+    let w = -0.05 + agr * 0.5 + (back ? 0.5 : -0.3);
+    if (hurt) w += 0.3;
+    if (myHp < 110) w -= hurt ? 0.05 : 0.5;
+    w += sg * 0.6 - cau * 0.2 * (1 - sg);
+    w -= clamp((d - 2.5) / 6) * 0.3;
+    if (e.isBoxed) w -= 0.5;
+    const yes = d <= rangeOf('RIFLE') && rnd() < clamp(w);
+    b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, yes };
+    if (yes && (!b.peekSaid || now - b.peekSaid > 8000)) {
+        b.peekSaid = now;
+        b.history.unshift({ t: now, text: back ? `${e.nombre} pasa de espaldas: abre y le dispara` : hurt ? `${e.nombre} va tocado: abre a por el refill` : `Abre para darle a ${e.nombre}` });
+        if (b.history.length > 6) b.history.length = 6;
+    }
+    return yes;
+}
+
+// A qué distancia de un rival a la vista deja de picar: con materiales para taparse (pica con una
+// pared delante, farmCover) solo si lo tiene encima
+function farmAbortD(p) { return (p.totalMaterials || 0) >= 60 ? 3 : 5; }
 
 function farmMove(match, p, b, g, now, inZone) {
     let f = b.farm;
@@ -1758,7 +1893,7 @@ function farmMove(match, p, b, g, now, inZone) {
         let r = World.nearestResource(p.x, p.y, rad, g.want);
         // (lo que ya tiene lleno no se pica)
         if (r && (m[r.mat] || 0) >= p.maxMaterials - 15) r = null;
-        if (!r || !inZone(r.x, r.y)) { g.done = true; return null; }
+        if (!r || !inZone(r.x, r.y)) { g.done = true; b.farmBlock = now + 6000; return null; }
         // Los que gestionan bien los recursos pican más y mejor (cogen lo que necesitan)
         const res = st(p, 'resources');
         // Pica algo concreto (árbol, roca, coche, pared de casa...) hasta romperlo (ai/Breaks.js)
@@ -1769,6 +1904,12 @@ function farmMove(match, p, b, g, now, inZone) {
     }
     p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
     p._farm = f;
+    // Va hacia lo que quiere picar y no se acerca (algo en medio): busca otra cosa
+    if (!p.isFarming) {
+        const d = hyp(f.x, f.y, p.x, p.y);
+        if (f.bestD == null || d < f.bestD - 0.05) { f.bestD = d; f.bestT = now; }
+        else if (now - f.bestT > 2500) { b.farm = null; g.done = true; b.farmBlock = now + 2000; return null; }
+    }
     if (p.isFarming) farmCover(match, p, b, now);
     return p.isFarming ? null : { x: f.x, y: f.y };
 }
@@ -1876,7 +2017,8 @@ function healMove(match, p, b, threat, td, now, inZone) {
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
             p.isBoxed = true; p.boxTimer = 2500;
             if (!b.boxSince) b.boxSince = now;
-            if (Builds.enclosure(match, p).walls >= 2 || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
+            // (en una final se cura con la caja entera)
+            if (Builds.enclosure(match, p).walls >= 2 + Math.round(caution(match, p)) || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
             // No consigue taparse (no cabe, le rompen las paredes...): deja de intentarlo un rato
             else if (now - b.boxSince > 2000) { b.boxSince = 0; b.boxFail = now + 5000; }
             return null;

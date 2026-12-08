@@ -64,7 +64,8 @@ export function tick(match, p, b, now, move) {
         const d = Math.hypot(m.x - p.x, m.y - p.y);
         if (d < nd) { nd = d; near = m.ref; }
     }
-    if (up > 5 && mats >= 30 && (near || match.phaseIndex >= 4) && now >= (p._hSafeAt || 0) && !p.isHealing) {
+    const shotH = p.lastThreat && now - (p.lastThreatTime || 0) < 2000;
+    if (up > 5 && mats >= 30 && (shotH || mats > (p._matReserve || 0)) && (near || match.phaseIndex >= 4) && now >= (p._hSafeAt || 0) && !p.isHealing) {
         p._hSafeAt = now + 250 + (1 - bs) * 900 + rnd() * 200;
         if (rnd() < 0.35 + bs * 0.6) {
             const L = Builds.feetLvl(pz, B);
@@ -91,7 +92,9 @@ export function tick(match, p, b, now, move) {
         if (Lm > 0.3) {
             const ax = p.x + dx / Lm * 0.4, ay = p.y + dy / Lm * 0.4;
             const drop = pz - surfaceAhead(match, ax, ay, pz);
-            if (drop <= 3.5) p._edgeSince = 0;
+            // (una caída que no hace daño, sin nadie encima: se tira y se ahorra los materiales)
+            const freeDrop = drop <= 9 && !(near && nd < 5);
+            if (drop <= 3.5 || freeDrop) p._edgeSince = 0;
             else {
                 const dir = dirOf(dx, dy), [sx, sy] = Builds.DIRS[dir];
                 // (la casilla a la que va a pisar: la de delante en el sentido de la marcha, también en diagonal)

@@ -215,7 +215,7 @@ function tunnel(match, p, now, S) {
     p._tunTile = key;
     // (cada pieza son 10 de material: solo con materiales de sobra para el final y cuando de
     // verdad le pueden dar, no "por si acaso")
-    if (sumMats(p) < 200) return false;
+    if (sumMats(p) < Math.max(200, (p._matReserve || 0) + 80)) return false;
     if (rnd() > 0.05 + pro(p, 'positioning') * 0.5 + pro(p, 'build') * 0.45) return false;
     const foes = Danger.threats(p, p.brain, now);
     if (!foes.length) return false;

@@ -816,7 +816,10 @@ export class MatchPlayer {
         const blocked = nowMs - this._blockSince;
         // En la tormenta (zonas finales llenas de construcciones) no hay tiempo: su pared la quita
         // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
-        const rush = this.inStorm && !this.isHuman;
+        // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
+        const s = match.storm;
+        const edgeNear = s && match.phaseIndex >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - 0.7;
+        const rush = (this.inStorm || edgeNear) && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
             // Si la puerta no le sale (lleva un rato), la quita del todo: editada entera
@@ -1460,7 +1463,9 @@ export class MatchPlayer {
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
                 // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
-                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.2, stone: 0.8, metal: 0.6 }[mat]);   // (el doble que antes)
+                // Punto débil: el que lo acierta (buena gestión de recursos) saca más de cada golpe
+                const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.4;
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.2, stone: 0.8, metal: 0.6 }[mat] * weak);   // (el doble que antes)
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             } else {
                 this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);
