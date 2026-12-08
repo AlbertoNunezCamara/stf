@@ -14,7 +14,8 @@ import { createNormalTexture } from './SplatMaterial.js';
 const SUN_ELEVATION = 42;   // grados
 const SUN_AZIMUTH = 135;    // grados
 const FOG_COLOR = '#b4d6ee';
-const WATER_LEVEL = -0.4;
+import { SEA_LEVEL } from './Terrain3D.js';
+const WATER_LEVEL = SEA_LEVEL;
 
 // Color grading ligero sobre la imagen final (sRGB, después del tone mapping ACES): algo más de
 // contraste y saturación, sombras un poco frías, luces un poco cálidas y una viñeta suave.
@@ -137,15 +138,20 @@ export class Atmosphere {
 
     // Agua con olas (normales animadas), color según profundidad, espuma en la orilla y reflejo del sol
     createWater(terrainInfo) {
-        const { heights, NV, HALF } = terrainInfo;
-        // Profundidad del agua codificada en una textura (0 = orilla, 1 = 10 m o más)
-        const data = new Uint8Array(NV * NV);
-        for (let k = 0; k < NV * NV; k++) data[k] = Math.max(0, Math.min(255, ((WATER_LEVEL - heights[k]) / 10) * 255));
-        const depthTex = new THREE.DataTexture(data, NV, NV, THREE.RedFormat, THREE.UnsignedByteType);
-        depthTex.minFilter = depthTex.magFilter = THREE.LinearFilter;
-        depthTex.needsUpdate = true;
-
-        depthTex.unpackAlignment = 1; // NV es impar: filas de 1 byte sin relleno
+        const { heights, NV, HALF, waterSurf } = terrainInfo;
+        const inland = waterSurf && waterSurf.inland;
+        // Profundidad del agua codificada en una textura (0 = orilla, 1 = 10 m o más). Donde hay río o
+        // lago de interior el mar no se ve (profundidad 0): ahí va su propia superficie (más abajo)
+        const depthTexOf = (fn) => {
+            const data = new Uint8Array(NV * NV);
+            for (let k = 0; k < NV * NV; k++) data[k] = Math.max(0, Math.min(255, (fn(k) / 10) * 255));
+            const tex = new THREE.DataTexture(data, NV, NV, THREE.RedFormat, THREE.UnsignedByteType);
+            tex.minFilter = tex.magFilter = THREE.LinearFilter;
+            tex.unpackAlignment = 1; // NV es impar: filas de 1 byte sin relleno
+            tex.needsUpdate = true;
+            return tex;
+        };
+        const depthTex = depthTexOf((k) => inland && inland[k] ? 0 : WATER_LEVEL - heights[k]);
 
         const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
             uTime: { value: 0 },
@@ -238,7 +244,41 @@ export class Atmosphere {
         water.position.y = WATER_LEVEL;
         water.renderOrder = 1;
         this.scene.add(water);
+        if (waterSurf) this.createInlandWater(terrainInfo, mat, depthTexOf((k) => waterSurf[k] === waterSurf[k] ? (waterSurf[k] - heights[k]) * 1.5 : 0));   // (x1,5: algo más de color, es poco hondo)
         return water;
+    }
+
+    // Ríos y lagos de tierra adentro: una malla que sigue su superficie (con pendiente, ver
+    // Terrain3D.buildWaterSurface), con el mismo material que el mar y su propia profundidad
+    createInlandWater({ waterSurf, NV, HALF }, seaMat, depthTex) {
+        const has = (i, j) => waterSurf[j * NV + i] === waterSurf[j * NV + i];
+        const idx = new Int32Array(NV * NV).fill(-1), pos = [], tris = [];
+        const step = (2 * HALF) / (NV - 1);
+        const vert = (i, j) => {
+            const k = j * NV + i;
+            if (idx[k] < 0) { idx[k] = pos.length / 3; pos.push(-HALF + i * step, waterSurf[k], -HALF + j * step); }
+            return idx[k];
+        };
+        for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) {
+            if (!has(i, j) || !has(i + 1, j) || !has(i, j + 1) || !has(i + 1, j + 1)) continue;
+            const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
+            tris.push(a, c, b, b, c, d);
+        }
+        if (!tris.length) return null;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(tris);
+        geo.computeBoundingSphere();
+        // Mismos uniformes que el mar (el tiempo de las olas avanza a la vez) salvo la profundidad
+        const mat = new THREE.ShaderMaterial({
+            uniforms: { ...seaMat.uniforms, uDepth: { value: depthTex } },
+            vertexShader: seaMat.vertexShader, fragmentShader: seaMat.fragmentShader,
+            transparent: true, depthWrite: false, fog: true,
+        });
+        const mesh = this.inlandWater = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = 1;
+        this.scene.add(mesh);
+        return mesh;
     }
 
     initPost(width, height) {
