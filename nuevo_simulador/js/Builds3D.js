@@ -1,7 +1,7 @@
 // Dibujo 3D de las construcciones de los jugadores (match.builds, ver Builds.js).
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
 // placas de metal), más una capa azul de "plano" mientras la pieza se construye: el material va
-// apareciendo a trozos repartidos y deja huecos fijos en madera y ladrillo (ver withFill).
+// apareciendo a trozos repartidos (ver withFill).
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
@@ -237,34 +237,22 @@ function patternGeometry(key) {
 // Mientras una pieza se construye se ve como plano azul y el material va apareciendo a trozos,
 // repartidos: ladrillos (8 filas de 4, alternadas), tablones (4 filas de 4 trozos) o placas de
 // metal (3 x 3). Los trozos salen de la posición en la pieza (no de la textura), así que coinciden
-// por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z).
-// Huecos fijos de cada pieza: ladrillos que faltan y, en la madera, rendijas entre tablones y
-// algún trozo roto (más que en el ladrillo). El metal, sin huecos. Solo se ven: la pieza sigue
-// parando balas y cuerpos entera.
+// por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z). Terminada,
+// la pieza queda entera (sin huecos).
 // Cada instancia lleva aFill = (avance 0–1, semilla de la pieza); terminada, avance 2.
 const FILL_DONE = 2;
 const FILL_GLSL = `
 varying vec2 vFill;
 varying vec3 vFillPos;
 float fillHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-// Trozo (bloque) de la pieza en el punto st (0–1) y si ahí hay un hueco fijo
-vec2 fillCell(vec2 st, out float hole) {
-    hole = 0.0;
-    bool inner = st.x > 0.06 && st.x < 0.94 && st.y > 0.06 && st.y < 0.94;
+// Trozo (bloque) de la pieza en el punto st (0–1)
+vec2 fillCell(vec2 st) {
 #if FILL_MAT == 0
     float row = floor((1.0 - st.y) * 4.0);
-    float sx = st.x * 4.0 + mod(row, 2.0) * 0.5;
-    vec2 cell = vec2(floor(sx), row);
-    float fy = fract((1.0 - st.y) * 4.0), fx = fract(sx);
-    // rendija bajo el tablón y algún trozo roto
-    if (inner && fy > 0.9 && fillHash(cell + vFill.y + 7.3) < 0.6) hole = 1.0;
-    if (inner && fillHash(cell + vFill.y + 3.1) < 0.2 && fx > 0.5 && fx < 0.95 && fy > 0.2 && fy < 0.75) hole = 1.0;
-    return cell;
+    return vec2(floor(st.x * 4.0 + mod(row, 2.0) * 0.5), row);
 #elif FILL_MAT == 1
     float row = floor((1.0 - st.y) * 8.0);
-    vec2 cell = vec2(floor((st.x - mod(row, 2.0) * 0.125) * 4.0), row);
-    if (inner && fillHash(cell + vFill.y + 5.7) < 0.09) hole = 1.0;
-    return cell;
+    return vec2(floor((st.x - mod(row, 2.0) * 0.125) * 4.0), row);
 #else
     return floor(st * 3.0);
 #endif
@@ -273,7 +261,7 @@ vec2 fillCell(vec2 st, out float hole) {
 function withFill(material, mat, wall, mode) {
     // mode: 'mat' (la pieza, con destello al salir cada trozo), 'plan' (lo que falta) o 'depth' (sombra)
     material.defines = Object.assign(material.defines || {}, { FILL_MAT: MATS.indexOf(mat), FILL_WALL: wall ? 1 : 0 });
-    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5 || fillHole > 0.5) discard;';
+    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5) discard;';
     material.onBeforeCompile = (sh) => {
         sh.vertexShader = 'attribute vec2 aFill;\nvarying vec2 vFill;\nvarying vec3 vFillPos;\n'
             + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
@@ -284,8 +272,7 @@ function withFill(material, mat, wall, mode) {
             '#else',
             `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, 0.5 - vFillPos.z / ${W.toFixed(1)});`,
             '#endif',
-            '    float fillHole;',
-            '    vec2 fillC = fillCell(fillSt, fillHole);',
+            '    vec2 fillC = fillCell(fillSt);',
             '    float fillR = fillHash(fillC + vFill.y);',
             '#if FILL_WALL == 1',
             '    fillR = mix(fillR, clamp(fillSt.y, 0.0, 1.0), 0.3);',   // algo más pronto abajo
@@ -302,7 +289,7 @@ function withFill(material, mat, wall, mode) {
     return material;
 }
 // Lo construido de la pieza b (aFill): sale con algunos trozos y se llena con el tiempo de su
-// material (lo mismo al reconstruirse tras editarla); la semilla da sus huecos
+// material (lo mismo al reconstruirse tras editarla); la semilla, el orden de los trozos
 function fillOf(b, now) {
     const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
     if (b.done) return [FILL_DONE, seed];
