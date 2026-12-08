@@ -131,7 +131,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     const def = BUILD_MATS[mat];
     q.max = def.hp;
     q.hp = def.hp * START_HP;
-    q.t0 = now;
+    q.t0 = q.born = now;      // born: al colocarla (t0 vuelve a empezar al editarla, ver rebuild)
     q.done = false;
     p.materials[mat] -= BUILD_COST;
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
@@ -689,10 +689,30 @@ export function applyEdit(match, q, sel, strokes) {
     q.editAt = Date.now();
     return '';
 }
-// Deshacer la edición: la pieza vuelve a estar entera
+// Deshacer la edición: la pieza vuelve a estar entera (y se reconstruye, ver rebuild)
 export function resetEdit(q) {
+    const had = !!(q.edit || q.rp);
     delete q.edit; delete q.rp;
     q.editAt = Date.now();
+    if (had) rebuild(q, q.editAt);
+}
+
+// Editar una pieza la vuelve a construir: la vida baja a la de recién colocada (o se queda en la
+// que tenga, si es menos) y sube otra vez en el tiempo de su material; también se ve construirse.
+export function rebuild(q, now = Date.now()) {
+    if (q.static || !BUILD_MATS[q.mat]) return;
+    q.hp = Math.min(q.hp, q.max * START_HP);
+    q.t0 = now;
+    q.done = false;
+}
+// Edición de verdad (applyEdit a secas también sirve para probar ediciones, como hacen los bots):
+// si la forma cambia, la pieza se reconstruye
+const shapeOf = (q) => JSON.stringify([q.edit || 0, q.rp || null, q.dir]);
+export function commitEdit(match, q, sel, strokes, now = Date.now()) {
+    const before = shapeOf(q);
+    const why = applyEdit(match, q, sel, strokes);
+    if (!why && shapeOf(q) !== before) rebuild(q, now);
+    return why;
 }
 
 // ¿Dónde corta el segmento A→B (con alturas az, bz en metros) a la pieza q? (t en 0..1 o null)

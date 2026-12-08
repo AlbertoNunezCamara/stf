@@ -126,7 +126,7 @@ function schedule(match, p, q, mode, c, now, retry = false) {
     return e;
 }
 function apply(match, p, e, now) {
-    if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
+    if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros al momento; los malos tardan, y a veces se lo dejan abierto
     const s = editSkill(p);
