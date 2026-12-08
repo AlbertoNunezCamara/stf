@@ -1142,7 +1142,8 @@ export class MatchPlayer {
                 }
                 if (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') {
                     const maxCap = info.maxCap || 100;
-                    effectiveShieldHeal = Math.max(0, Math.min(maxCap - this.shield, info.healAmount));
+                    // (el salpicón solo pone en escudo lo que no ha ido a vida)
+                    effectiveShieldHeal = Math.max(0, Math.min(maxCap - this.shield, info.healAmount - effectiveHpHeal));
                 }
                 
                 const totalEffectiveHeal = effectiveHpHeal + effectiveShieldHeal;
@@ -1205,56 +1206,60 @@ export class MatchPlayer {
                     // Con el rival encima (sin caja, o a 4 casillas aunque esté encajado: le puede
                     // entrar editando): lo más rápido primero (un botiquín son 4 s parado)
                     if (info.key === 'CHUG_SPLASH') score = 240;
-                    else if (info.key === 'BANDAGE' && hp < 75) score = 230;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 220;
+                    else if (info.key === 'BANDAGE' && hp < 100) score = 230;
+                    else if (info.key === 'MINI_SHIELD' && shield < 100) score = 220;
                     else if (info.key === 'BIG_SHIELD' && shield < 100) score = 150;
                     else if (info.key === 'MEDKIT') score = 100;
                 } else if (panic) {
                     if (info.key === 'CHUG_SPLASH') score = 240;
                     else if (info.key === 'MEDKIT') score = 220;
-                    else if (info.key === 'BANDAGE' && hp < 75) score = 180;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 150;
+                    else if (info.key === 'BANDAGE' && hp < 100) score = 180;
+                    else if (info.key === 'MINI_SHIELD' && shield < 100) score = 150;
                     else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 100 : 140;
                 } else if (enemyWithin4) {
                     // Rival muy cerca y sin estar en las últimas: solo curas rápidas
                     if (info.key === 'CHUG_SPLASH') score = 200;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 190;
-                    else if (info.key === 'BANDAGE' && hp < 75) score = 170;
+                    else if (info.key === 'MINI_SHIELD' && shield < 100) score = 190;
+                    else if (info.key === 'BANDAGE' && hp < 100) score = 170;
                 } else if (shieldCritical && !enemyWithin7) {
                     if (info.key === 'MINI_SHIELD') score = 200;
                     else if (info.key === 'CHUG_SPLASH') score = 180;
                     else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 110 : 170;
                 } else if (shieldOptimal) {
-                    if (info.key === 'MINI_SHIELD' && shield < 50) score = 195;
+                    if (info.key === 'MINI_SHIELD' && shield < 100) score = 195;
                     else if (info.key === 'BIG_SHIELD') score = hasMinis && shield < 50 ? 120 : 185;
                 } else if (combatHPTopup) {
                     // After fights: reach 100 HP if possible.
-                    if (info.key === 'BANDAGE' && hp < 75) score = 170;
+                    if (info.key === 'BANDAGE' && hp < 100) score = 170;
                     else if (info.key === 'MEDKIT' && missingHP > 0) score = 160;
                     else if (info.key === 'CHUG_SPLASH' && missingHP > 0) score = 175;
                 } else if (needsBasic || postCombatWindow) {
                     // Medium danger: prefer fast items first; minis antes de big si shield < 50
                     if (info.key === 'CHUG_SPLASH' && (missingHP >= 10 || missingShield >= 10)) score = 170;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 160;
+                    else if (info.key === 'MINI_SHIELD' && shield < 100) score = 160;
                     else if (info.key === 'BIG_SHIELD' && shield < 100) score = hasMinis && shield < 50 ? 110 : 150;
-                    else if (info.key === 'BANDAGE' && hp < 75 && missingHP > 0) score = 145;
+                    else if (info.key === 'BANDAGE' && hp < 100 && missingHP > 0) score = 145;
                     else if (info.key === 'MEDKIT' && missingHP > 20) score = 110;
                 } else {
                     // Normal top-up behavior: minis primero hasta 50, luego big shield hasta 100
                     if (info.key === 'CHUG_SPLASH' && (missingHP >= 15 || missingShield >= 15)) score = 125;
-                    else if (info.key === 'MINI_SHIELD' && shield < 50) score = 105;
+                    else if (info.key === 'MINI_SHIELD' && shield < 100) score = 105;
                     else if (info.key === 'BIG_SHIELD' && missingShield > 20) score = hasMinis && shield < 50 ? 70 : 100;
-                    else if (info.key === 'BANDAGE' && missingHP > 10 && hp < 75) score = 70;
+                    else if (info.key === 'BANDAGE' && missingHP > 10 && hp < 100) score = 70;
                     else if (info.key === 'MEDKIT' && missingHP > 35) score = 75;
                 }
             }
+
+            // Los minis llegan hasta 100 (las vendas, hasta 100 de vida), pero por encima de 50 de
+            // escudo cura más rápido el escudo grande: si lo tiene, ese primero
+            if (info.key === 'MINI_SHIELD' && shield >= 50 && inv('BIG_SHIELD')) score *= 0.5;
 
             // No desperdiciar: si casi no le cura (mini con 45 de escudo, venda con 70 de vida...),
             // mejor otra cosa. Los que gestionan bien los recursos lo miran más
             if (score > 0 && !panic) {
                 const cap = info.maxCap || 100;
                 const effHp = (info.type === 'HEAL_HP' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - hp, info.healAmount)) : 0;
-                const effSh = (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - shield, info.healAmount)) : 0;
+                const effSh = (info.type === 'HEAL_SHIELD' || info.type === 'HEAL_BOTH') ? Math.max(0, Math.min(cap - shield, info.healAmount - effHp)) : 0;
                 const eff = (effHp + effSh) / info.healAmount;
                 const res = Builds.stat(this, 'resources');
                 if (eff <= 0) score = 0;
@@ -1327,10 +1332,14 @@ export class MatchPlayer {
 
             if (item && item.key === info.key) { // Verify item still there (using .key)
                 // Apply Effect
-                if (info.type === "HEAL_SHIELD" || info.type === "HEAL_BOTH") {
+                if (info.type === "HEAL_BOTH") {
+                    // Salpicón: cura healAmount en total, primero vida y lo que sobre, escudo
+                    const toHp = Math.max(0, Math.min(info.maxCap - this.hp, info.healAmount));
+                    this.hp += toHp;
+                    this.shield = Math.min(info.maxCap, this.shield + (info.healAmount - toHp));
+                } else if (info.type === "HEAL_SHIELD") {
                     this.shield = Math.min(info.maxCap, this.shield + info.healAmount);
-                }
-                if (info.type === "HEAL_HP" || info.type === "HEAL_BOTH") {
+                } else if (info.type === "HEAL_HP") {
                     this.hp = Math.min(info.maxCap, this.hp + info.healAmount);
                 }
                 item.count--;
@@ -1465,7 +1474,7 @@ export class MatchPlayer {
                 // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
                 // Punto débil: el que lo acierta (buena gestión de recursos) saca más de cada golpe
                 const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.4;
-                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.2, stone: 0.8, metal: 0.6 }[mat] * weak);   // (el doble que antes)
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.8, stone: 1.2, metal: 0.9 }[mat] * weak);   // (×2 y luego ×1,5 respecto al original)
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             } else {
                 this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);

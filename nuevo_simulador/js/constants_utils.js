@@ -219,8 +219,8 @@ export const ITEMS = {
         key: "MINI_SHIELD",
         name: "Mini Escudo",
         type: "HEAL_SHIELD",
-        healAmount: 25,
-        maxCap: 50,
+        healAmount: 20,
+        maxCap: 100,
         maxStack: 6,
         timeToUse: 1000
     },
@@ -247,14 +247,14 @@ export const ITEMS = {
         name: "Vendaje",
         type: "HEAL_HP",
         healAmount: 15,
-        maxCap: 75,
+        maxCap: 100,
         maxStack: 15,
         timeToUse: 500
     },
     CHUG_SPLASH: {
         key: "CHUG_SPLASH",
         name: "Salpicón Saludable",
-        type: "HEAL_BOTH",
+        type: "HEAL_BOTH",            // 20 en total: primero vida y lo que sobre, escudo
         healAmount: 20,
         maxCap: 100,
         maxStack: 6,
