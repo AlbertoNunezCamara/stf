@@ -4403,5 +4403,6 @@ window.__resolveCareerCheckpoint = function (eventId, simulation) {
 export {
     Career, startNewCareer, getActiveCareer, setActiveCareer, renderCareerUI,
     hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer,
-    exportCareerToFile, parseCareerFile, importCareerData, describeCareerData
+    exportCareerToFile, parseCareerFile, importCareerData, describeCareerData,
+    saveCareerCheckpoint   // (Carrera online: play/net/tourney.js)
 };

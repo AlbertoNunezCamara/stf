@@ -63,7 +63,7 @@ function spotQuality() {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const ovrOfPlayer = (p) => p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
-const isHumanPlayer = (p) => p.id === HUMAN_ID || p.isHuman;
+const isHumanPlayer = (p) => p.id === HUMAN_ID || p.id === 999998 || p.isHuman;   // (999998: invitado de la Carrera online)
 export const aggressionOf = (p) => (p.stats && typeof p.stats.aggression === 'number') ? p.stats.aggression : 50;
 const validSpot = (s) => !!(s && CITY_AREAS[s]);
 
