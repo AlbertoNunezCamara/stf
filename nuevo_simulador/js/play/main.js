@@ -9,29 +9,33 @@ import { PlayView } from './PlayView.js';
 import * as Human from './Human.js';
 import { fillSpotSelect, chosenSpot } from './spot.js';
 import * as Controls from './controls.js';
+import { initOnline } from './net/online.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;
 const $ = (id) => document.getElementById(id);
 
 let match = null, human = null, view = null, loop = null, ended = false;
+// Partida online de 2 (js/play/net/): net.host = este navegador ejecuta la partida y la manda;
+// net.guest = este navegador solo la recibe y dibuja (no llama a match.update)
+const net = { host: null, guest: null };
 
 // La partida usa el objeto global del torneo para registrar bajas: aquí basta con un sustituto
 window.sim = {
     logGlobal(msg) {
         const text = String(msg).replace(/\s*\(Partida #\d+\)\s*$/, '');
-        if (view && /eliminó|derribó|noqueó|mató|eliminad/i.test(text)) view.pushFeed(text);
+        if (view && /eliminó|derribó|noqueó|mató|eliminad/i.test(text)) { view.pushFeed(text); if (net.host) net.host.feed(text); }
     },
     maxGames: 1, maxTime: 0, startTime: Date.now(), isPaused: false,
     lobbyType: 'open', deathHeatmap: [], killLog: [], allPlayers: []
 };
 
-function pickBots() {
+// Datos de los bots (registros del roster: con ellos el invitado crea los mismos jugadores)
+function pickBots(n = BOTS) {
     let roster = [];
     try { roster = jugadoresDb.getJugadores() || []; } catch (e) { roster = []; }
     if (!roster.length) roster = JUGADORES;
-    const pool = [...roster].sort(() => Math.random() - 0.5).slice(0, BOTS);
-    return pool.map(j => new Player(j));
+    return [...roster].sort(() => Math.random() - 0.5).slice(0, n);
 }
 
 function setStatus(t) { $('status').textContent = t; }
@@ -47,21 +51,29 @@ async function boot() {
 }
 
 function startMatch() {
+    if (net.guest) return;   // en una sala como invitado, la partida la empieza el anfitrión
     const name = ($('name').value || '').trim().slice(0, 18) || 'Tú';
     try { localStorage.setItem('stf_play_name', name); } catch (e) { /* sin almacenamiento */ }
     // Con spot elegido salta y cae solo, como los bots; si no, salta con Espacio
-    const me = new Player({ id: HUMAN_ID, nombre: name, microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() });
-    const players = [...pickBots(), me];
+    const meData = { id: HUMAN_ID, nombre: name, microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() };
+    const guestData = net.host && net.host.guest ? [net.host.guestPlayerData()] : [];
+    const records = [...pickBots(BOTS - guestData.length), meData, ...guestData];
+    const players = records.map(j => new Player(j));
     window.sim.allPlayers = players;
     window.sim.startTime = Date.now();
     const scoring = getPresetConfig('CASH_CUP_OPEN').scoring;
     match = new Match(1, players, players, scoring, () => { }, false, null);
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
+    if (net.host && net.host.guest) net.host.begin(match, { hostId: HUMAN_ID, records });
     // La cámara empieza mirando en la dirección del dirigible
     const b = match.bus;
     view.look.yaw = Math.atan2(-(b.endX - b.startX), -(b.endY - b.startY));
     view.look.pitch = -0.35;
+    beginPlay();
+}
+
+function beginPlay() {
     ended = false;
     $('menu').style.display = 'none';
     $('end').style.display = 'none';
@@ -70,9 +82,23 @@ function startMatch() {
     loop = setInterval(tick, 50);
 }
 
+// Invitado: la partida (copia local) ya está montada con el estado del anfitrión (net/Guest.js)
+function enterGuestMatch(m, me) {
+    match = m;
+    human = me;
+    const b = match.bus;
+    view.look.yaw = Math.atan2(-(b.endX - b.startX), -(b.endY - b.startY));
+    view.look.pitch = -0.35;
+    $('again').textContent = '↻ Volver al menú';
+    beginPlay();
+}
+
 function tick() {
     if (!match) return;
-    try { match.update(); } catch (e) { console.error(e); }
+    if (!net.guest) {
+        try { match.update(); } catch (e) { console.error(e); }
+        if (net.host) net.host.tick();
+    }
     if (ended) return;
     if (!human.alive) {
         ended = true;
@@ -117,5 +143,13 @@ renderKeys();
 Controls.onChange(renderKeys);
 $('controls').addEventListener('click', () => Controls.openControls());
 // Acceso desde la consola (depuración)
-window.__play = { get match() { return match; }, get human() { return human; }, get view() { return view; } };
+window.__play = { get match() { return match; }, get human() { return human; }, get view() { return view; }, net };
+initOnline(net, {
+    match: () => match,
+    name: () => ($('name').value || '').trim().slice(0, 18) || 'Invitado',
+    spot: () => chosenSpot(),
+    feed: (t) => view && view.pushFeed(t),
+    enterGuest: enterGuestMatch,
+    guestLost: () => { if (!ended) { ended = true; showEnd('—', 'Se ha cortado la conexión con el anfitrión', false); } },
+});
 boot();

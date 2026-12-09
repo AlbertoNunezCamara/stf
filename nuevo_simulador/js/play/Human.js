@@ -520,6 +520,9 @@ function mantleStep(p, now) {
 }
 
 // ---------- Acciones (las llama la vista con el ratón y el teclado) ----------
+// Partida en red (js/play/net/): en el navegador del invitado su jugador lleva p.netSend y estas
+// acciones no se aplican aquí, se mandan al anfitrión, que ejecuta la partida (moverse, mirar,
+// cambiar de arma o de material sí son locales y viajan con su estado).
 export function selectSlot(p, slot) {
     if (!SLOTS.includes(slot) || p.held === slot) return;
     if (slot !== 'PICKAXE' && slot !== 'rifle' && slot !== 'shotgun' && !p.inventory[slot]) return;
@@ -541,6 +544,7 @@ export function cycleSlot(p, step) {
 export const heldWeapon = (p) => (p.held === 'rifle' || p.held === 'shotgun') ? p.inventory[p.held] : null;
 
 export function reload(p, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('reload', []);   // invitado en red
     const w = heldWeapon(p);
     if (!w) return;
     const t = w.type;
@@ -562,6 +566,7 @@ function cancelHeal(p) {
 const paused = () => typeof window !== 'undefined' && window.sim && window.sim.isPaused;
 
 export function primary(match, p, ray, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('primary', [ray]);   // invitado en red
     if (paused()) return;
     if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest || p.isShockwaving) return;
     if (now - (p._switchAt || 0) < 150 || p.buildMode) return;
@@ -826,11 +831,15 @@ function useItem(match, p, slot, ray, now) {
     p._healTotal = info.timeToUse;
 }
 
-export function cancelUse(p) { if (p.isHealing) cancelHeal(p); }
+export function cancelUse(p) {
+    if (p && p.netSend) return p.netSend('cancelUse', []);   // invitado en red
+    if (p.isHealing) cancelHeal(p);
+}
 
 // E: coger lo que tenga más cerca (objeto del suelo) o abrir un cofre
 // (el cofre lo abre Match.js en 0,5 s)
 export function interact(match, p) {
+    if (p && p.netSend) return p.netSend('interact', []);   // invitado en red
     if (paused()) return;
     if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest) return;
     const t = nearestInteract(match, p);
@@ -961,6 +970,7 @@ function autoPickup(match, p) {
 
 // Tirar al suelo lo que hay en una ranura (desde el inventario)
 export function dropSlot(match, p, s) {
+    if (p && p.netSend) return p.netSend('dropSlot', [s]);   // invitado en red
     const it = p.inventory[s];
     if (!it || !p.alive || p.inBus || p.isFlying) return;
     const z = footZ(p);
@@ -979,6 +989,7 @@ export function dropSlot(match, p, s) {
 
 // Tirar munición de reserva (la mitad, o toda si queda poca)
 export function dropAmmo(match, p, t) {
+    if (p && p.netSend) return p.netSend('dropAmmo', [t]);   // invitado en red
     const res = Loot.ammoOf(p);
     const n = res[t] > 20 ? Math.ceil(res[t] / 2) : res[t];
     if (!n || !p.alive || p.inBus || p.isFlying) return;
@@ -989,6 +1000,7 @@ export function dropAmmo(match, p, t) {
 
 // Reordenar la barra: lleva la posición i a la j (intercambia)
 export function moveSlot(p, i, j) {
+    if (p && p.netSend) return p.netSend('moveSlot', [i, j]);   // invitado en red
     const o = order(p);
     if (i === j || i < 0 || j < 0 || i >= o.length || j >= o.length) return;
     [o[i], o[j]] = [o[j], o[i]];
@@ -1092,6 +1104,7 @@ export const canBuild = (p) => p.alive && !p.inBus && !p.isFlying && !p.isShockw
 // el ritmo lo limita BUILD_GAP (construcción continua al moverse).
 const BUILD_GAP = 60;
 export function build(match, p, kind, yaw, pitch, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('build', [kind, yaw, pitch]);   // invitado en red
     if (!canBuild(p) || paused()) return false;
     if (now - (p._buildAt || 0) < BUILD_GAP) return false;
     const mat = buildMat(p);
@@ -1163,6 +1176,7 @@ export function editTarget(match, p, ray, now = Date.now()) {
 }
 
 export function editFront(match, p, ray, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('editFront', [ray]);   // invitado en red
     if (paused()) return false;
     if (p.editing) return confirmEdit(match, p, now);
     if (!canBuild(p) || !match.builds || !match.builds.length) return false;
@@ -1195,6 +1209,7 @@ function confirmEdit(match, p, now) {
 // Salir de la edición al cambiar de arma o de pieza: se queda lo marcado (si es una edición que
 // vale; si no, la pieza queda como estaba)
 export function leaveEdit(match, p, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('leaveEdit', []);   // invitado en red
     if (!p.editing) return false;
     if (!match || !confirmEdit(match, p, now)) endEdit(p);
     return true;
@@ -1209,6 +1224,7 @@ export function endEdit(p) {
 
 // Recargar en edición: la pieza vuelve a estar entera
 export function editReset(match, p, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('editReset', []);   // invitado en red
     if (!p.editing) return false;
     if (match.builds.includes(p.editing.piece)) Builds.resetEdit(p.editing.piece);
     endEdit(p);
@@ -1218,6 +1234,7 @@ export function editReset(match, p, now = Date.now()) {
 
 // Cada frame en edición: casilla bajo la mira y, con el botón pulsado, marcar / desmarcar
 export function editAim(match, p, ray, firing, now = Date.now()) {
+    if (p && p.netSend) return p.netSend('editAim', [ray, firing]);   // invitado en red
     const E = p.editing;
     if (!E) return;
     const q = E.piece, c = Builds.pieceCenter(q);

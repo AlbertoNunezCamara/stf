@@ -8,6 +8,7 @@ import { duosDb, jugadoresDb } from './localdb.js';
 import { initWorld, World } from './World.js';
 import { PlayerCard } from './PlayerCard.js';
 import * as TournamentPlay from './play/tournament.js';
+import { initOnlineTourney } from './play/net/tourney.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
 import { writeJson, readJson } from './storage.js';
 
@@ -811,6 +812,7 @@ function init() {
     initTheme();
     window.launchTournament = launchTournament;
     TournamentPlay.init(); // modo Jugar dentro del torneo (casilla "Participar yo", Listo, vista jugable)
+    initOnlineTourney();   // menú ONLINE: torneo y carrera con un amigo (play/net/tourney.js)
 
     if (modalTotalCount) modalTotalCount.textContent = allPlayersData.length;
     renderPlayerSelection();
@@ -1495,6 +1497,8 @@ function launchTournament(playerDataList, config) {
     // Modo Jugar: "Participar yo" (solo torneos individuales sueltos, no Carrera ni Dúos)
     const joinData = (!config.isDuos && !config.careerEvent) ? TournamentPlay.joinData() : null;
     if (joinData && !playerDataList.some(d => d.id === joinData.id)) playerDataList = [...playerDataList, joinData];
+    // Torneo / Carrera online: el invitado de la sala entra como un jugador más (play/net/tourney.js)
+    if (typeof window.__netTournamentPlayers === 'function') playerDataList = window.__netTournamentPlayers(playerDataList, config);
     const players = playerDataList.map(d => new Player(d));
 
     cutoffConfig.enabled = config.cutoff?.enabled || false;
