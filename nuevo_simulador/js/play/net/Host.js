@@ -31,8 +31,11 @@ const STATE_FIELDS = ['x', 'y', 'z', 'airZ', 'isFlying', 'glider', 'airborne', '
 const MAX_BUFFER = 512 * 1024;   // si el canal va atascado, se salta instantáneas (las diferencias se acumulan)
 
 export class HostSession {
-    constructor(link, { onHello = () => { }, onLeave = () => { } } = {}) {
+    // pid: id del jugador que lleva esta conexión (GUEST_ID; con anfitrión dedicado, también el del
+    // propio anfitrión, HUMAN_ID, que lo juega alguien desde otro ordenador)
+    constructor(link, { onHello = () => { }, onLeave = () => { }, pid = GUEST_ID } = {}) {
         this.link = link;
+        this.pid = pid;
         this.guest = null;          // { name, spot }
         this.match = null;
         this.gp = null;             // el MatchPlayer del invitado
@@ -64,14 +67,14 @@ export class HostSession {
     // Datos del jugador del invitado para crear la partida (main.js lo añade a la lista)
     guestPlayerData() {
         const g = this.guest || { name: 'Invitado', spot: null };
-        return { id: GUEST_ID, nombre: g.name, microGame: 80, macroGame: 80, gameSens: 80, spot: g.spot };
+        return { id: this.pid, nombre: g.name, microGame: 80, macroGame: 80, gameSens: 80, spot: g.spot };
     }
 
     // Empieza la partida: el invitado la monta igual (mismos jugadores) y recibe el estado completo.
     // En un torneo se llama en cada partida del invitado (roster: lo saca de los participantes).
     begin(match, roster = null) {
         this.match = match;
-        this.gp = match.participants.find(p => p.id === GUEST_ID) || null;
+        this.gp = match.participants.find(p => p.id === this.pid) || null;
         // Vuelve a una partida en la que ya jugaba (se cortó y la llevaba la IA): sigue con lo que tenía
         // (makeHuman le vaciaría los cargadores y la munición y arreglaría todo el mapa)
         if (this.gp && !this.gp.isHuman) {
@@ -93,7 +96,7 @@ export class HostSession {
         this.oDiff = new KeyedDiff();
         this.aliveKey = '';
         this.send({
-            t: 'start', now: Date.now(), guestId: GUEST_ID, matchId: match.id,
+            t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
             roster: records, scoring: match.scoring, snap: this.snapshot(),
         });
     }
