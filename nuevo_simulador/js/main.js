@@ -1523,8 +1523,10 @@ function launchTournament(playerDataList, config) {
         )).filter(t => t.player1 && t.player2)
         : [];
 
-    sim = new Simulation(players, config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
+    // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
+    sim = new Simulation(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
     sim.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
+    if (config.elimination) sim.elimination = { ...config.elimination };
     window.sim = sim;
 
     // Finish button
@@ -1687,6 +1689,8 @@ function buildTournamentCheckpointJson() {
             finishedPlayers: sim.finishedPlayers.map(p => p.id),
             maxGames: sim.maxGames,
             lobbyType: sim.lobbyType,
+            elimination: sim.elimination || null,
+            elimFinalMatchId: sim.elimFinalMatchId,
             scoring: sim.scoring,
             playersPerMatch: sim.playersPerMatch,
             rebootMode: sim.rebootMode,
@@ -1835,6 +1839,8 @@ function restoreTournament(saved) {
 
     sim = new Simulation(players, state.maxGames, { ...state.scoring }, state.playersPerMatch, state.rebootMode);
     sim.lobbyType = state.lobbyType || 'open';
+    sim.elimination = state.elimination || null;
+    sim.elimFinalMatchId = state.elimFinalMatchId ?? null;
     sim.matchesStartedCount = state.matchesStartedCount || 0;
     sim.matchIdCounter = state.matchIdCounter || 0;
     sim.globalFeed = state.globalFeed || [];
