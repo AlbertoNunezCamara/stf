@@ -13,7 +13,7 @@ export const BUILD_MATS = {
     stone: { hp: 300, time: 4000, label: 'ladrillo' },
     metal: { hp: 500, time: 6000, label: 'metal' },
 };
-const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
+export const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
 const MAX_PIECES = 450;         // por partida (se retiran las más antiguas)
 // Direcciones: 0 = -y (norte), 1 = +x (este), 2 = +y (sur), 3 = -x (oeste)
 export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
