@@ -32,7 +32,8 @@ export class GuestSession {
         this.closed = false;
         this.last = {};
         this.onStart = onStart; this.onFeed = onFeed; this.onStatus = onStatus;
-        link.onMessage((m) => this.onMessage(m));
+        link.onMessage((m) => { this.lastAt = Date.now(); this.onMessage(m); });
+        this.lastAt = Date.now();   // último mensaje del anfitrión (contesta al ping cada segundo)
         link.onClose(() => { this.closed = true; this.stopLoops(); onClose(); });
         this.pingT = setInterval(() => this.send({ t: 'ping', c: Date.now() }), 1000);
         this.send({ t: 'ping', c: Date.now() });

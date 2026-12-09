@@ -23,6 +23,34 @@ const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;
 const KILL = /eliminó|derribó|noqueó|mató|eliminad/i;
 const MODES = { torneo: 'Torneo online', carrera: 'Carrera online' };
 
+// Para volver si te sales sin querer: la sala se recuerda en esta pestaña (al recargar se vuelve
+// sola) y en el navegador (al abrir la página otra vez sale "Volver a la sala"), durante 3 horas
+const AUTO = 'stf_net_auto', LAST = 'stf_net_last', TOKEN = 'stf_net_token', KEEP_MS = 3 * 3600e3;
+const HEARTBEAT_MS = 10000;   // sin noticias del otro en este tiempo: conexión perdida
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function remember() {
+    const o = JSON.stringify({ role: S.role, code: S.code, mode: S.mode, at: Date.now() });
+    try { sessionStorage.setItem(AUTO, o); localStorage.setItem(LAST, o); } catch (e) { /* sin almacenamiento */ }
+}
+function forget() {
+    try { sessionStorage.removeItem(AUTO); localStorage.removeItem(LAST); } catch (e) { /* nada */ }
+}
+function recall(store, key) {
+    try {
+        const o = JSON.parse(store.getItem(key));
+        return o && o.code && (o.role === 'host' || o.role === 'guest') && Date.now() - o.at < KEEP_MS ? o : null;
+    } catch (e) { return null; }
+}
+// Identifica al invitado: si vuelve a entrar (recarga, corte), el anfitrión sabe que es el mismo
+function myToken() {
+    try {
+        let t = localStorage.getItem(TOKEN);
+        if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(TOKEN, t); }
+        return t;
+    } catch (e) { return S.tmpToken || (S.tmpToken = Math.random().toString(36).slice(2)); }
+}
+
 const S = {
     role: null,         // 'host' | 'guest'
     mode: 'torneo',
@@ -43,6 +71,11 @@ export function initOnlineTourney() {
     $('net-t-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
     if (localMode()) status('Modo de prueba local (?net=local): solo entre pestañas de este navegador');
 
+    // ¿Se había salido de una sala? Recargando la pestaña se vuelve solo; si no, botón para volver
+    const auto = recall(sessionStorage, AUTO);
+    if (auto) setTimeout(() => resume(auto), 300);
+    else showResume(recall(localStorage, LAST));
+
     // Simulation.createMatch avisa de cada partida nueva con el invitado dentro
     globalThis.onGuestMatch = (match) => hostGuestMatch(match);
     // main.js (launchTournament): añade al invitado a la lista de jugadores
@@ -51,24 +84,49 @@ export function initOnlineTourney() {
     window.__netOnline = { S, get view() { return view; }, get match() { return gMatch; }, get me() { return gMe; } };
 }
 
+function resume(o) {
+    const r = $('net-t-resume');
+    if (r) r.remove();
+    if (o.role === 'host') createRoom(o.mode, o.code);
+    else { $('net-t-code').value = o.code; join(o.code, true); }
+}
+
+function showResume(o) {
+    if (!o || $('net-t-resume')) return;
+    const box = document.createElement('div');
+    box.id = 'net-t-resume';
+    box.className = 'net-online-box net-resume';
+    box.innerHTML = `<h3>🔄 Te saliste de una sala</h3>
+        <p>${esc(MODES[o.mode] || 'Online')} · sala <b class="net-code">${esc(o.code)}</b> · ${o.role === 'host' ? 'eras el anfitrión' : 'eras el invitado'}</p>
+        <div class="net-online-row"><button type="button" class="net-btn main" data-net-resume>Volver a la sala</button>
+        <button type="button" class="net-btn" data-net-forget>Olvidar</button></div>`;
+    $('net-panel').prepend(box);
+    box.querySelector('[data-net-resume]').addEventListener('click', () => resume(o));
+    box.querySelector('[data-net-forget]').addEventListener('click', () => { forget(); box.remove(); });
+}
+
 const status = (t, err = false) => { const el = $('net-t-status'); if (el) { el.textContent = t; el.classList.toggle('err', !!err); } };
 const playerName = () => ($('net-t-name').value || '').trim().slice(0, 18) || (S.role === 'host' ? 'Anfitrión' : 'Invitado');
 
 // ====================================================================================
 // Anfitrión
 // ====================================================================================
-async function createRoom(mode) {
+// code: reabrir una sala de antes con el mismo código (el invitado reintenta con ese)
+async function createRoom(mode, code = null) {
     if (S.role) return;
-    S.mode = mode;
+    S.mode = mode in MODES ? mode : 'torneo';
     setBusy(true);
-    status('Creando la sala…');
+    status(code ? `Recuperando la sala ${code}…` : 'Creando la sala…');
     try {
-        S.room = await openRoom({ onGuest: onGuestLink, onStatus: (t) => status(t, true) });
+        S.room = await openRoom({ onGuest: onGuestLink, onStatus: (t) => status(t, true), code, takeover: true });
     } catch (e) { setBusy(false); status(e.message || String(e), true); return; }
     S.role = 'host';
     S.code = S.room.code;
-    status(`Sala creada: ${S.code}. Pásale el código a tu amigo.`);
+    remember();
+    setInterval(remember, 30000);   // (las 3 horas cuentan desde la última vez que estuvo abierta)
     showBadge();
+    if (code && code === S.code) status(`Sala ${S.code} recuperada. Tu amigo volverá a entrar solo. Si había un torneo, sigue con «Continuar torneo».`);
+    else if (code) status(`No se pudo recuperar la sala ${code}: la nueva es ${S.code}. Pásale el código a tu amigo.`, true);
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
     // Al torneo o a la carrera, como siempre
@@ -79,6 +137,20 @@ async function createRoom(mode) {
 function onGuestLink(link) {
     const h = new HostSession(link, {
         onHello: (g) => {
+            if (S.pending === h) S.pending = null;
+            // Ya hay un invitado: si es el mismo que vuelve (recargó, se le cortó), la conexión
+            // nueva sustituye a la vieja; si es otro, la sala está llena
+            const old = S.host;
+            if (old && old !== h && !old.closed) {
+                if (!(old.guest && old.guest.token && old.guest.token === g.token)) {
+                    h.send({ t: 'full' });
+                    setTimeout(() => h.link.close(), 300);
+                    return;
+                }
+                S.host = h;
+                old.link.close();
+            }
+            S.host = h;
             S.lastUI = null;          // que le llegue la pantalla ya
             S.lastUIAt = 0;
             S.sentPause = S.sentPts = null;   // y la pausa y sus puntos
@@ -90,6 +162,8 @@ function onGuestLink(link) {
             if (m) h.begin(m);
         },
         onLeave: () => {
+            if (S.pending === h) S.pending = null;
+            if (S.host !== h) { showBadge(); return; }      // (sustituida por otra, o rechazada)
             if (h.gp && h.gp.alive) h.gp.isHuman = false;   // su jugador sigue, con la IA
             if (S.host === h) S.host = null;
             if (S.room && S.room.reopen) S.room.reopen();
@@ -99,7 +173,7 @@ function onGuestLink(link) {
     h.onExtra = (m) => {
         if (m.t === 'mv') { S.mirrorOn = !!m.on; if (m.on) S.lastUI = null; }
     };
-    S.host = h;
+    S.pending = h;   // (cuenta como invitado cuando diga hola)
     showBadge();
 }
 
@@ -135,7 +209,12 @@ function hostTick() {
     const badge = $('net-badge');
     if (badge) badge.classList.toggle('in-play', !!window.__playOpen);
     hookFeed();
+    // Sin noticias del invitado (cerró la pestaña, se fue la red): fuera, y la IA lleva su jugador
+    if (h && !h.closed && Date.now() - h.lastAt > HEARTBEAT_MS) { h.link.close(); return; }
     if (connected()) hostStatus();
+    // Su partida en marcha sin mandársela (ha vuelto a entrar, o el torneo se ha recuperado con
+    // «Continuar torneo»): se la manda y la vuelve a jugar él
+    if (connected() && !h.match) { const m = guestActiveMatch(); if (m) h.begin(m); }
     if (!h || h.closed || !h.match) return;
     h.tick();
     if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
@@ -197,7 +276,7 @@ function showBadge() {
         });
     }
     const g = S.host && S.host.guest;
-    const who = connected() ? `✅ ${esc(g.name)} conectado` : (S.host ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
+    const who = connected() ? `✅ ${esc(g.name)} conectado` : (S.pending ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
     b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${who}</span>`;
     status(connected() ? `${g.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
 }
@@ -207,27 +286,66 @@ function showBadge() {
 // ====================================================================================
 let view = null, gMatch = null, gMe = null, endShown = false, playOpen = false;
 
-async function join() {
-    if (S.role) return;
-    const code = cleanCode($('net-t-code').value);
+// again: vuelve a una sala de antes (el anfitrión puede estar recargando: lo intenta un rato)
+async function join(codeArg = null, again = false) {
+    if (S.role || S.joining) return;
+    const code = cleanCode(codeArg || $('net-t-code').value);
     if (!code) { status('Escribe el código que te ha pasado el anfitrión', true); return; }
+    S.joining = true;
     setBusy(true);
-    status('Conectando…');
-    let link;
-    try { link = await joinRoom(code); } catch (e) { setBusy(false); status(e.message || String(e), true); return; }
+    let link = null, err = null;
+    for (let i = 1; i <= (again ? 10 : 1) && !link; i++) {
+        status(again ? `Volviendo a la sala ${code}… (intento ${i})` : 'Conectando…');
+        try { link = await joinRoom(code); } catch (e) { err = e; if (again) await sleep(3000); }
+    }
+    S.joining = false;
+    if (!link) {
+        setBusy(false);
+        status((err && err.message) || String(err), true);
+        if (again) showResume({ role: 'guest', code, mode: S.mode, at: Date.now() });
+        return;
+    }
     S.role = 'guest';
     S.code = code;
+    remember();
+    setInterval(remember, 30000);
     initWorld();   // el mapa 3D, para cuando salga su primera partida
-    S.guest = new GuestSession(link, {
-        onStart: (match, me) => enterMatch(match, me),
-        onFeed: (t) => view && view.pushFeed(t),
-        onStatus: (t) => setBar(t),
-        onClose: () => { setBar('⚠️ Se ha cortado la conexión con el anfitrión'); S.guest = null; },
-    });
-    S.guest.onExtra = (m) => onGuestExtra(m);
-    S.guest.hello(playerName(), chosenSpot());
+    attachGuest(link);
     enterMirror();
     setInterval(guestWatch, 250);
+}
+
+function attachGuest(link) {
+    const g = new GuestSession(link, {
+        onStart: (match, me) => enterMatch(match, me),
+        onFeed: (t) => view && view.pushFeed(t),
+        onStatus: (t) => { if (/dos jugadores/.test(t)) S.full = true; setBar(t); },
+        onClose: () => {
+            if (S.guest !== g) return;
+            S.guest = null;
+            if (S.full) setBar('⛔ La sala ya tiene otro invitado');
+            else if (!S.leaving) reconnect();
+        },
+    });
+    g.onExtra = (m) => onGuestExtra(m);
+    g.send({ t: 'hello', name: playerName(), spot: chosenSpot(), token: myToken() });
+    S.guest = g;
+}
+
+// Se ha cortado: vuelve a entrar solo (la partida, si estaba en una, la retoma donde vaya; mientras
+// tanto su jugador lo lleva la IA en el ordenador del anfitrión)
+async function reconnect() {
+    if (S.reconnecting) return;
+    S.reconnecting = true;
+    for (let i = 1; !S.leaving && !S.guest; i++) {
+        setBar(`⚠️ Conexión perdida con el anfitrión. Reconectando… (intento ${i})`);
+        try { attachGuest(await joinRoom(S.code)); } catch (e) { await sleep(3000); }
+    }
+    S.reconnecting = false;
+    if (S.guest) {
+        setBar('✅ Reconectado');
+        setTimeout(() => { if (S.barNote === '✅ Reconectado') setBar(''); }, 4000);
+    }
 }
 
 // En el invitado no corre ningún torneo: window.sim es un sustituto con lo que miran Human.js y
@@ -250,7 +368,7 @@ function enterMirror() {
         const a = e.target.closest('[data-net-act]');
         if (!a) return;
         if (a.dataset.netAct === 'play') openPlay();
-        if (a.dataset.netAct === 'leave') { if (S.guest) S.guest.close(); location.reload(); }
+        if (a.dataset.netAct === 'leave') { S.leaving = true; forget(); if (S.guest) S.guest.close(); location.reload(); }
     });
     const mirror = document.createElement('div');
     mirror.id = 'net-mirror';
@@ -359,6 +477,8 @@ function closePlay() {
 
 function guestWatch() {
     setBar();
+    // Sin noticias del anfitrión (contesta al ping cada segundo): conexión perdida, a reconectar
+    if (S.guest && !S.guest.closed && Date.now() - S.guest.lastAt > HEARTBEAT_MS) S.guest.close();
     if (!view || !gMatch || !gMe || endShown) return;
     const won = gMe.alive && gMatch.phaseIndex === -1;
     if (gMe.alive && !won) return;
@@ -393,6 +513,7 @@ function injectStyle() {
     .net-btn { padding: 9px 14px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; cursor: pointer; font: inherit; font-weight: 700; }
     .net-btn.ok, .net-btn.main { background: #f97316; border-color: #f97316; color: #111; }
     .net-btn:disabled { opacity: 0.45; cursor: wait; }
+    .net-resume { border-color: #f97316; background: rgba(249,115,22,0.1); }
     #net-t-status { margin-top: 12px; font-size: 0.9rem; color: #fbbf24; min-height: 1.2em; }
     #net-t-status.err { color: #fca5a5; }
     .net-badge { position: fixed; right: 14px; bottom: 14px; z-index: 9000; padding: 9px 13px; border-radius: 10px; background: rgba(15,23,42,0.92); border: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }

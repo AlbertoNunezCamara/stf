@@ -38,7 +38,8 @@ export class HostSession {
         this.gp = null;             // el MatchPlayer del invitado
         this.closed = false;
         this.stats = { bytes: 0, msgs: 0, since: Date.now() };
-        link.onMessage((m) => this.onMessage(m, onHello));
+        this.lastAt = Date.now();   // último mensaje del invitado (manda un ping cada segundo)
+        link.onMessage((m) => { this.lastAt = Date.now(); this.onMessage(m, onHello); });
         link.onClose(() => {
             this.closed = true;
             if (this.gp && this.gp.input) { this.gp.input.dx = this.gp.input.dy = 0; this.gp.input.sprint = false; }
@@ -53,7 +54,7 @@ export class HostSession {
 
     onMessage(m, onHello) {
         if (!m || typeof m !== 'object') return;
-        if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null }; onHello(this.guest); return; }
+        if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null, token: m.token || null }; onHello(this.guest); return; }
         if (m.t === 'ping') { this.send({ t: 'pong', c: m.c, h: Date.now() }); return; }
         if (m.t === 'st') { this.applyState(m); return; }
         if (m.t === 'c') { this.command(m); return; }

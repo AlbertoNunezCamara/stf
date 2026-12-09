@@ -93,25 +93,34 @@ function localLink(code, me, other) {
         close() { if (closed) return; ch.postMessage({ to: other, bye: true }); closed = true; close.forEach(f => f()); ch.close(); },
         bufferedAmount: 0,
     };
+    // (como en WebRTC: al cerrar o recargar la pestaña el otro se entera)
+    addEventListener('pagehide', () => { if (!closed) ch.postMessage({ to: other, bye: true }); });
 }
 
-// Anfitrión: abre la sala y avisa con onGuest(link) cuando entra alguien (solo uno a la vez)
-export async function openRoom({ onGuest, onStatus = () => { } }) {
+// Anfitrión: abre la sala y avisa con onGuest(link) cuando entra alguien (solo uno a la vez).
+// code: reabrir la sala con el mismo código (la página se ha recargado: el invitado reintenta con
+// ese). takeover: una conexión nueva no se rechaza aunque ya haya otra (quien llama decide si es el
+// mismo invitado que vuelve, p. ej. tras recargar su página, y cierra la vieja).
+export async function openRoom({ onGuest, onStatus = () => { }, code: wanted = null, takeover = false }) {
     if (localMode()) {
-        const code = newCode();
+        const code = wanted || newCode();
         const ch = new BroadcastChannel('stf-net-' + code);
         let taken = false;
         ch.onmessage = (e) => {
-            if (!e.data || e.data.to !== 'host' || !e.data.knock || taken) return;
+            if (!e.data || e.data.to !== 'host' || !e.data.knock || (taken && !takeover)) return;
             taken = true;
-            ch.postMessage({ to: 'guest', welcome: true });
-            onGuest(localLink(code, 'host', 'guest'));
+            // (cada conexión con su nombre: si el invitado vuelve a entrar, cerrar la vieja no corta la nueva)
+            const cid = e.data.cid || 'guest';
+            ch.postMessage({ to: cid, welcome: true });
+            onGuest(localLink(code, 'h-' + cid, cid));
         };
         return { code, close() { ch.close(); }, reopen() { taken = false; } };
     }
     const Peer = await loadPeerJs();
-    for (let tries = 0; tries < 4; tries++) {
-        const code = newCode();
+    // El código de antes puede tardar unos segundos en quedar libre en el servidor de salas
+    for (let tries = 0; tries < (wanted ? 12 : 4); tries++) {
+        const code = wanted && tries < 10 ? wanted : newCode();
+        if (wanted && tries > 0 && tries < 10) { onStatus(`Recuperando la sala ${wanted}…`); await new Promise(r => setTimeout(r, 2500)); }
         const peer = new Peer(PREFIX + code, { debug: 1 });
         const ok = await new Promise((resolve, reject) => {
             peer.on('open', () => resolve(true));
@@ -123,7 +132,7 @@ export async function openRoom({ onGuest, onStatus = () => { } }) {
         if (!ok) { peer.destroy(); continue; }
         let current = null;
         peer.on('connection', (conn) => {
-            if (current) { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); return; }
+            if (current && !takeover) { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); return; }
             current = conn;
             conn.on('open', () => onGuest(wrapPeerConn(conn, null)));
             conn.on('close', () => { if (current === conn) current = null; });
@@ -142,12 +151,13 @@ export async function joinRoom(code) {
         const ch = new BroadcastChannel('stf-net-' + code);
         return await new Promise((resolve, reject) => {
             const timer = setTimeout(() => { ch.close(); reject(new Error('No hay ninguna sala con ese código')); }, 3000);
+            const cid = 'g-' + Math.random().toString(36).slice(2, 9);
             ch.onmessage = (e) => {
-                if (!e.data || e.data.to !== 'guest' || !e.data.welcome) return;
+                if (!e.data || e.data.to !== cid || !e.data.welcome) return;
                 clearTimeout(timer); ch.close();
-                resolve(localLink(code, 'guest', 'host'));
+                resolve(localLink(code, cid, 'h-' + cid));
             };
-            ch.postMessage({ to: 'host', knock: true });
+            ch.postMessage({ to: 'host', knock: true, cid });
         });
     }
     const Peer = await loadPeerJs();
