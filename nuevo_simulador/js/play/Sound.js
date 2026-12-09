@@ -14,7 +14,11 @@ export function unlock() {
         ctx = new AC();
         master = ctx.createGain();
         master.gain.value = muted ? 0 : 0.35;
-        master.connect(ctx.destination);
+        // Limitador al final: con las muestras más subidas (GAIN) varios disparos a la vez no saturan
+        const lim = ctx.createDynamicsCompressor();
+        lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12;
+        lim.attack.value = 0.002; lim.release.value = 0.15;
+        master.connect(lim); lim.connect(ctx.destination);
         noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -64,6 +68,16 @@ const LIB = {
     explosion: kn('sci-fi-sounds', 'explosionCrunch', 5), bus: kn('sci-fi-sounds', 'spaceEngineLow', 5),
 };
 LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney/ui-audio/click3.ogg', 'kenney/ui-audio/click4.ogg', 'kenney/ui-audio/click5.ogg'];
+// Ganancia propia de cada muestra: los ficheros vienen grabados a niveles muy distintos (la
+// carabina, unos 22 dB por debajo de la escopeta; la venda o desenfundar, casi inaudibles). Medido
+// con el RMS de los 100 ms más fuertes, para que suenen parejos con escopeta, cabeza o baja.
+const GAIN = {
+    rifle: 9, rifleFar: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3,
+    bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
+    pick_wood: 1.5, pick_metal: 1.5, pick_air: 1.6, build_stone: 1.4, build_metal: 1.8,
+};
+// Lo mismo para los bucles (viento, río, tormenta, caída y cofre cerca)
+const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2 };
 const bufs = {};      // nombre -> [AudioBuffer]
 let loading = false;
 function loadSamples() {
@@ -92,7 +106,7 @@ function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lo
         f.type = 'lowpass'; f.frequency.value = lowpass;
         src.connect(f); node = f;
     }
-    node.connect(out(vol, pan));
+    node.connect(out(vol * (GAIN[name] || 1), pan));
     src.start(ctx.currentTime + delay);
     return true;
 }
@@ -119,7 +133,7 @@ export function setLoop(name, vol) {
         L.gain.connect(master);
     }
     startLoop(name);
-    L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol), ctx.currentTime, 0.25);
+    L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol) * (LOOP_GAIN[name] || 1), ctx.currentTime, 0.25);
 }
 export function stopLoops() { for (const name in loops) setLoop(name, 0); }
 
