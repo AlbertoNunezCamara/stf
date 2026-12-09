@@ -81,6 +81,8 @@ function onGuestLink(link) {
         onHello: (g) => {
             S.lastUI = null;          // que le llegue la pantalla ya
             S.lastUIAt = 0;
+            S.sentPause = S.sentPts = null;   // y la pausa y sus puntos
+            S.mirrorOn = true;
             showBadge();
             link.send({ t: 'room', mode: S.mode, code: S.code, host: hostName() });
             // Si vuelve a entrar con una partida suya en marcha, la retoma
@@ -94,6 +96,9 @@ function onGuestLink(link) {
             showBadge();
         },
     });
+    h.onExtra = (m) => {
+        if (m.t === 'mv') { S.mirrorOn = !!m.on; if (m.on) S.lastUI = null; }
+    };
     S.host = h;
     showBadge();
 }
@@ -127,9 +132,24 @@ function hostGuestMatch(match) {
 function hostTick() {
     const h = S.host;
     hookFeed();
+    if (connected()) hostStatus();
     if (!h || h.closed || !h.match) return;
     h.tick();
     if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
+}
+
+// Pausa del torneo y puntos del invitado (total y puesto en la clasificación), cuando cambian
+function hostStatus() {
+    const s = window.sim;
+    const paused = !!(s && s.isRunning && s.isPaused);
+    if (paused !== S.sentPause) { S.sentPause = paused; S.host.send({ t: 'pause', on: paused }); }
+    const all = (s && s.allPlayers) || [];
+    const g = all.find(p => p.id === GUEST_ID);
+    if (!g) return;
+    const total = g.totalPoints || 0;
+    const rank = 1 + all.filter(p => (p.totalPoints || 0) > total).length;
+    const key = `${total}|${rank}|${all.length}`;
+    if (key !== S.sentPts) { S.sentPts = key; S.host.send({ t: 'pts', total, rank, of: all.length }); }
 }
 
 // Bajas de la partida del invitado, a su HUD
@@ -149,10 +169,10 @@ function hookFeed() {
 
 // Pantalla del anfitrión para el invitado (si ha cambiado; como mucho una vez por segundo)
 async function hostUI() {
-    if (!connected() || S.uiBusy) return;
+    if (!connected() || S.uiBusy || S.mirrorOn === false) return;   // (jugando su partida no la mira)
     S.uiBusy = true;
     try {
-        const { html, meta } = captureUI();
+        const { html, meta } = await captureUI();
         const key = html + JSON.stringify(meta);
         if (key !== S.lastUI) {
             S.lastUI = key;
@@ -207,7 +227,17 @@ async function join() {
     setInterval(guestWatch, 250);
 }
 
+// En el invitado no corre ningún torneo: window.sim es un sustituto con lo que miran Human.js y
+// PlayView (isPaused, y human = su jugador, para los puntos del torneo en el HUD)
+function guestSim() {
+    if (window.sim && window.sim.netGuest) return window.sim;
+    if (window.sim && window.sim.isRunning && typeof window.sim.pause === 'function') window.sim.pause();
+    window.sim = { netGuest: true, isPaused: false, isRunning: false, human: null, allPlayers: [], lobbyType: 'open', logGlobal() { } };
+    return window.sim;
+}
+
 function enterMirror() {
+    guestSim();
     document.body.classList.add('net-guest');
     const bar = document.createElement('div');
     bar.id = 'net-bar';
@@ -230,6 +260,19 @@ function enterMirror() {
 
 async function onGuestExtra(m) {
     if (m.t === 'room') { S.mode = m.mode in MODES ? m.mode : 'torneo'; S.hostName = m.host; setBar(); return; }
+    if (m.t === 'pause') {
+        guestSim().isPaused = !!m.on;
+        if (m.on && view) { view.firing = false; view.keys.clear(); }
+        setBar();
+        return;
+    }
+    if (m.t === 'pts') {
+        S.pts = m;
+        const h = guestSim().human;
+        if (h) h.totalPoints = m.total;
+        setBar();
+        return;
+    }
     if (m.t === 'ui') {
         const seq = (S.uiSeq = (S.uiSeq || 0) + 1);
         try {
@@ -246,15 +289,22 @@ function setBar(note) {
     if (note !== undefined) S.barNote = note;
     const live = gMatch && gMe && gMe.alive && gMatch.phaseIndex !== -1;
     const btn = live && !playOpen ? `<button class="net-btn ok" data-net-act="play">🎮 Volver a mi partida</button>` : '';
-    const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''}`
-        + ` · <i>Ves la pantalla del anfitrión (él controla el torneo y la carrera)</i>${S.barNote ? ` · ${esc(S.barNote)}` : ''}</span>`
+    const pts = S.pts ? ` · 🏆 <b>${S.pts.total} pts</b> (${S.pts.rank}º de ${S.pts.of})` : '';
+    const pause = window.sim && window.sim.netGuest && window.sim.isPaused ? ' · <b>⏸ Torneo en pausa</b>' : '';
+    const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''}${pts}${pause}`
+        + `${S.barNote ? ` · ${esc(S.barNote)}` : ''} · <i>ves la pantalla del anfitrión (él controla el torneo y la carrera)</i></span>`
         + `${btn}<button class="net-btn" data-net-act="leave">Salir</button>`;
     if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
+    const mirror = $('net-mirror');
+    if (mirror && bar.offsetHeight && mirror._top !== bar.offsetHeight) { mirror._top = bar.offsetHeight; mirror.style.top = bar.offsetHeight + 'px'; }
 }
 
 // Le sale partida: a pantalla completa
 function enterMatch(match, me) {
     gMatch = match; gMe = me; endShown = false;
+    const sim = guestSim();
+    sim.human = me.globalPlayer || null;   // puntos del torneo en el HUD (PlayView.updatePoints)
+    if (sim.human && S.pts) sim.human.totalPoints = S.pts.total;
     S.barNote = '';
     ensurePlay();
     openPlay();
@@ -288,6 +338,7 @@ function openPlay() {
     if (!view) return;
     $('net-play').style.display = 'block';
     playOpen = true;
+    if (S.guest) S.guest.send({ t: 'mv', on: false });   // jugando no hace falta la copia de la pantalla
     window.__playOpen = true;
     view.start();
     setBar();
@@ -296,6 +347,7 @@ function openPlay() {
 function closePlay() {
     $('net-play').style.display = 'none';
     playOpen = false;
+    if (S.guest) S.guest.send({ t: 'mv', on: true });
     window.__playOpen = false;
     document.exitPointerLock?.();
     if (view) { view.firing = false; view.keys.clear(); view.stop(); }
@@ -344,10 +396,11 @@ function injectStyle() {
     .net-code { font-family: monospace; font-weight: 900; letter-spacing: 0.12em; color: #fdba74; cursor: copy; }
     body.net-guest > *:not(.net-keep):not(.ctl-modal) { display: none !important; }
     .net-bar { position: fixed; left: 0; right: 0; top: 0; z-index: 9500; display: flex; gap: 10px; align-items: center; padding: 7px 14px; background: rgba(15,23,42,0.96); border-bottom: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; }
-    .net-bar > span { flex: 1; min-width: 0; }
+    .net-bar > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .net-bar .net-btn { padding: 5px 11px; }
     .net-mirror { position: fixed; inset: 38px 0 0 0; overflow: auto; z-index: 1; transform: translateZ(0); }   /* (los position:fixed de la copia quedan dentro) */
     .net-mirror * { cursor: default !important; }
+    .net-mirror *, .net-mirror *::before, .net-mirror *::after { animation: none !important; transition: none !important; }   /* (se repinta cada segundo: sin parpadeos) */
     .net-wait { padding: 60px; text-align: center; color: #94a3b8; font: 16px Inter, sans-serif; }
     .net-play { position: fixed; inset: 0; z-index: 9800; display: none; background: #0b1020; }
     .net-game { position: absolute; inset: 0; }
