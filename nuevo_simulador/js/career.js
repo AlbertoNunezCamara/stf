@@ -340,13 +340,15 @@ function sortEvents(events) {
     });
 }
 
-// Orden de las 6 cups de cada temporada (martes/miércoles, todas con lobbies de 20)
-const CUP_SLOTS = ['SOLO', 'ELIMINATION', 'DUOS', 'KILL_RACE', 'SOLO', 'DUOS'];
+// Copas especiales (PR x0,5): martes de las semanas de FNCS. En la temporada 1: Elimination 20 ene y
+// 17 feb, Kill Race 3 feb y 10 mar. [tipo, semana de la temporada]
+const SPECIAL_CUPS = [['ELIMINATION', 3], ['KILL_RACE', 5], ['ELIMINATION', 7], ['KILL_RACE', 10]];
+const SPECIAL_PR = 0.5;
 
-// Eventos de una cup: Elimination y Kill Race son un solo día; Solo y Duos, Open (martes) + Final (miércoles)
+// Eventos de una cup: Elimination y Kill Race son un solo día; las Cash Cup, Open (martes) + Final (miércoles)
 function cupEvents(kind, n, tueDate, wedDate) {
-    if (kind === 'ELIMINATION') return [new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, 1)];
-    if (kind === 'KILL_RACE') return [new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, 1)];
+    if (kind === 'ELIMINATION') return [new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, SPECIAL_PR)];
+    if (kind === 'KILL_RACE') return [new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, SPECIAL_PR)];
     const isDuos = kind === 'DUOS';
     const label = isDuos ? 'Duos Cash Cup' : 'Solo Cash Cup';
     const open = new CalendarEvent(tueDate, isDuos ? 'DUOS_CASH_CUP_OPEN' : 'SOLO_CASH_CUP_OPEN', `${label} Open #${n}`, 1);
@@ -357,28 +359,32 @@ function cupEvents(kind, n, tueDate, wedDate) {
     return [open, final];
 }
 
-// Carreras guardadas con el calendario antiguo (Cash Cup de 16): las Cash Cup aún por jugar (de mañana en
-// adelante) pasan a la cup que toca en su hueco. Las ya jugadas (o de hoy) se quedan como estaban.
-function migrateOldCashCups(career) {
+// Todos los torneos que han ido ocupando los huecos de cups (formatos antiguos incluidos)
+const CUP_PRESETS = new Set(['CASH_CUP_OPEN', 'CASH_CUP_FINAL', 'SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL',
+    'DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS', 'ELIMINATION_CUP', 'KILL_RACE']);
+
+// Carreras guardadas con un calendario de cups anterior: las cups aún por jugar (de mañana en adelante)
+// se cambian por las del calendario actual. Lo ya jugado (o de hoy) se queda como estaba, igual que una
+// final cuyo Open ya se jugó.
+function migrateCupCalendar(career) {
     const key = (d) => d.year * 10000 + d.month * 100 + d.day;
+    const sig = (list) => list.map(e => `${e.presetId}@${key(e.date)}`).sort().join(',');
     const today = key(career.currentDate || { year: 0, month: 0, day: 0 });
-    const opens = career.calendar.filter(e => e.presetId === 'CASH_CUP_OPEN').sort((a, b) => key(a.date) - key(b.date));
-    if (!opens.length) return 0;
-    const count = { SOLO: 0, ELIMINATION: 0, DUOS: 0, KILL_RACE: 0 };
-    let changed = 0;
-    opens.forEach((open, idx) => {
-        const kind = CUP_SLOTS[idx % CUP_SLOTS.length];
-        const n = ++count[kind];
-        if (open.status !== 'SCHEDULED' || key(open.date) <= today) return;
-        const final = career.calendar.find(e => e.qualifiesFrom === open.id);
-        if (final && final.status !== 'SCHEDULED') return;
-        const wed = final ? final.date : addDays(open.date, 1);
-        career.calendar = career.calendar.filter(e => e !== open && e !== final);
-        career.calendar.push(...cupEvents(kind, n, { ...open.date }, { ...wed }));
-        changed++;
-    });
-    if (changed) sortEvents(career.calendar);
-    return changed;
+    const cur = career.calendar.filter(e => CUP_PRESETS.has(e.presetId));
+    const parentDone = (e) => e.qualifiesFrom && career.calendar.find(x => x.id === e.qualifiesFrom)?.status === 'COMPLETED';
+    const kept = cur.filter(e => e.status !== 'SCHEDULED' || key(e.date) <= today || parentDone(e));
+    const keptDays = new Set(kept.map(e => key(e.date)));
+    const add = [];
+    for (const e of generateSeasonCalendar(career.absoluteSeason, career.lobbySize)) {
+        if (!CUP_PRESETS.has(e.presetId) || key(e.date) <= today || keptDays.has(key(e.date))) continue;
+        if (e.qualifiesFrom && !add.some(x => x.id === e.qualifiesFrom)) continue; // final sin su Open
+        add.push(e);
+    }
+    const target = [...kept, ...add];
+    if (sig(target) === sig(cur)) return 0;
+    career.calendar = [...career.calendar.filter(e => !CUP_PRESETS.has(e.presetId)), ...target];
+    sortEvents(career.calendar);
+    return add.length;
 }
 
 function generateSeasonCalendar(absoluteSeason, lobby = 16) {
@@ -399,19 +405,21 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
     const evalCup = new CalendarEvent(evalDate, 'EVALUATION_CUP', 'Evaluation Cup', 0.5);
     events.push(evalCup);
 
-    // --- 6 CUPS POR TEMPORADA (martes/miércoles, todas con lobbies de 20) ---
-    // Orden: Solo Cash Cup (Open+Final), Elimination Cup, Duos Cash Cup (Open+Final), Kill Race, Solo, Duos.
+    // --- 6 DUOS CASH CUPS POR TEMPORADA (Open martes + Final miércoles, lobbies de 20) ---
     const excludedCashCupWeeks = [1, 3, 5, 7, 10, 12];
     const cupWeeks = [];
     for (let week = 1; week <= 12; week++) if (!excludedCashCupWeeks.includes(week)) cupWeeks.push(week);
-    const cupCount = { SOLO: 0, ELIMINATION: 0, DUOS: 0, KILL_RACE: 0 };
     cupWeeks.forEach((week, idx) => {
-        const kind = CUP_SLOTS[idx];
         const weekOffset = (week - 1) * 7;
-        const tueDate = addDays(baseMonday, weekOffset + 1); // Martes
-        const wedDate = addDays(baseMonday, weekOffset + 2); // Miércoles
-        events.push(...cupEvents(kind, ++cupCount[kind], tueDate, wedDate));
+        events.push(...cupEvents('DUOS', idx + 1, addDays(baseMonday, weekOffset + 1), addDays(baseMonday, weekOffset + 2)));
     });
+
+    // --- COPAS ESPECIALES (martes de semanas de FNCS, PR x0,5) ---
+    const specialCount = { ELIMINATION: 0, KILL_RACE: 0 };
+    for (const [kind, week] of SPECIAL_CUPS) {
+        const tue = addDays(baseMonday, (week - 1) * 7 + 1);
+        events.push(...cupEvents(kind, ++specialCount[kind], tue, tue));
+    }
 
     // --- FNCS: 3 weeks of qualifiers + semi-finals + grand finals ---
     // Qualifier weeks: weeks 3, 5, 7 of the season
@@ -2133,8 +2141,8 @@ class Career {
         }));
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize === 20 ? 20 : 16;
-        const migrated = migrateOldCashCups(c); // calendario antiguo → cups nuevas
-        if (migrated) console.log(`Carrera: ${migrated} Cash Cup pendientes pasan al formato nuevo de cups`);
+        const migrated = migrateCupCalendar(c); // calendario de cups anterior → el actual (sin tocar lo jugado)
+        if (migrated) console.log(`Carrera: calendario de cups actualizado (${migrated} eventos nuevos)`);
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
@@ -2642,7 +2650,7 @@ function _getFormatDescriptions(F) {
                             <div class="format-phase-text">Los ${F.ccFinal} clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
                         </div>
                     </div>
-                    <div class="format-note"><i class="fas fa-info-circle"></i> Seis cups por temporada, todas con lobbies de 20: Solo Cash Cup, Duos Cash Cup, Elimination Cup y Kill Race.</div>
+                    <div class="format-note"><i class="fas fa-info-circle"></i> Seis Duos Cash Cup por temporada (lobbies de 20). Además, copas especiales con PR x0,5: Elimination Cup y Kill Race.</div>
                 </div>
             `
         },

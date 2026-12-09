@@ -467,7 +467,7 @@ export const TOURNAMENT_PRESETS = {
             placements: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, 0])),
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
-        prMultiplier: 1
+        prMultiplier: 0.5 // copa especial
     },
 
     ELIMINATION_CUP: {
@@ -488,7 +488,7 @@ export const TOURNAMENT_PRESETS = {
             placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
-        prMultiplier: 1,
+        prMultiplier: 0.5, // copa especial
         elimination: { perGame: 4, finalSize: 20 }
     },
 
