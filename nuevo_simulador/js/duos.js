@@ -189,6 +189,9 @@ export function dailyDuoMoves(career) {
     duo.teams = duo.teams.filter(t => byId.has(t.a) && byId.has(t.b));
 
     if (!created) {
+        // Jugadores reales: respuestas a sus peticiones y peticiones que le llegan
+        processRequests(career, s, byId, locked, news);
+
         // Cabreos al azar (menos entre pros, menos con mucha química)
         for (const t of [...duo.teams]) {
             if (locked.has(t.a)) continue;
@@ -209,7 +212,7 @@ export function dailyDuoMoves(career) {
                 if (locked.has(t.a)) continue;
                 for (const [qid, mid] of [[t.a, t.b], [t.b, t.a]]) {
                     const q = byId.get(qid), mate = byId.get(mid);
-                    if (recentSplit(career, f.id, q.id)) continue;
+                    if (isHuman(q) || recentSplit(career, f.id, q.id)) continue; // el jugador real decide él (peticiones)
                     const g = wantOf(career, s, q, f) - wantOf(career, s, q, mate) - t.events * 0.4; // cuesta dejar un dúo asentado
                     if (g > gain && wantOf(career, s, f, q) > s(f) - 10) { gain = g; best = { t, q, mate }; }
                 }
@@ -286,4 +289,140 @@ export function afterDuoEvent(career, event, results) {
         if (Math.random() < p) split(career, t, trial ? 'prueba' : 'resultados', news, { eventName: event.name });
     });
     if (news.length) career.addBulletin({ type: 'duos', kind: 'evento', eventName: event.name, items: news });
+}
+
+// ---------------------------------------------------------------- Jugadores reales
+// A un jugador real (el del usuario) no se le asigna pareja: la elige él con peticiones, a jugadores con dúo
+// o sin él, que contestan al día siguiente. Y los bots a los que les interesa también le escriben a él.
+const REQ_EXPIRE_DAYS = 7;          // días que dura sin contestar una petición que le llega
+const REQ_INCOMING_CHANCE = 0.04;   // probabilidad diaria de que un bot interesado le escriba
+const MAX_INCOMING = 3;             // peticiones pendientes como mucho a la vez
+
+const requestsOf = (career) => (career.duo.requests = career.duo.requests || []);
+const mateOf = (career, t, id) => career.players.find(p => p.id === (t.a === id ? t.b : t.a));
+
+export function duoRequestsFor(career, id) {
+    const reqs = career.duo?.requests || [];
+    return {
+        incoming: reqs.filter(r => r.to === id && r.status === 'pending'),
+        outgoing: reqs.filter(r => r.from === id && r.status === 'pending')
+    };
+}
+
+// Junta a pa y pb: si alguno tenía dúo, lo deja (ya lo tenían hablado)
+function join(career, pa, pb, news) {
+    for (const [p, other] of [[pa, pb], [pb, pa]]) {
+        const t = teamOf(career, p.id);
+        if (t) split(career, t, 'fichaje', news, { leaver: { id: p.id, nombre: p.nombre }, to: { id: other.id, nombre: other.nombre } });
+    }
+    form(career, pa, pb, news, 'peticion');
+    // Las demás peticiones pendientes de los dos ya no tienen sentido
+    for (const r of requestsOf(career)) if (r.status === 'pending' && [r.from, r.to].some(id => id === pa.id || id === pb.id)) r.status = 'cancelled';
+}
+
+const newRequest = (career, from, to) => {
+    career.duo.reqSeq = (career.duo.reqSeq || 0) + 1;
+    const r = { id: career.duo.reqSeq, from, to, day: career.spotDay || 0, status: 'pending' };
+    requestsOf(career).push(r);
+    return r;
+};
+
+export function sendDuoRequest(career, fromId, toId) {
+    const news = [];
+    ensureDuos(career, news);
+    const from = career.players.find(p => p.id === fromId), to = career.players.find(p => p.id === toId);
+    if (!from || !to || from === to) return { ok: false, error: 'Jugador no válido' };
+    const t = teamOf(career, fromId);
+    if (t && (t.a === toId || t.b === toId)) return { ok: false, error: 'Ya jugáis juntos' };
+    if (requestsOf(career).some(r => r.status === 'pending' && r.from === fromId && r.to === toId)) return { ok: false, error: 'Ya le has enviado una petición' };
+    // Si él ya te la había pedido, enviársela es aceptarla
+    const theirs = requestsOf(career).find(r => r.status === 'pending' && r.from === toId && r.to === fromId);
+    if (theirs) return answerDuoRequest(career, theirs.id, true);
+    newRequest(career, fromId, toId);
+    return { ok: true };
+}
+
+export function answerDuoRequest(career, reqId, accept) {
+    const r = requestsOf(career).find(x => x.id === reqId && x.status === 'pending');
+    if (!r) return { ok: false, error: 'La petición ya no está disponible' };
+    const from = career.players.find(p => p.id === r.from), to = career.players.find(p => p.id === r.to);
+    if (!from || !to) { r.status = 'cancelled'; return { ok: false, error: 'Jugador no válido' }; }
+    const news = [];
+    if (accept) {
+        const locked = lockedIds(career);
+        if (locked.has(from.id) || locked.has(to.id)) return { ok: false, error: 'Uno de los dos tiene pendiente una final de Duos con su dúo actual' };
+        r.status = 'accepted';
+        news.push({ kind: 'answer', a: { id: to.id, nombre: to.nombre }, b: { id: from.id, nombre: from.nombre }, accepted: true });
+        join(career, from, to, news);
+    } else {
+        r.status = 'rejected';
+        news.push({ kind: 'answer', a: { id: to.id, nombre: to.nombre }, b: { id: from.id, nombre: from.nombre }, accepted: false });
+    }
+    career.addBulletin({ type: 'duos', kind: 'peticion', items: news });
+    return { ok: true };
+}
+
+export function leaveDuo(career, playerId) {
+    const t = teamOf(career, playerId);
+    if (!t) return { ok: false, error: 'No tiene dúo' };
+    if (lockedIds(career).has(playerId)) return { ok: false, error: 'Tenéis pendiente una final de Duos' };
+    const news = [];
+    const me = career.players.find(p => p.id === playerId);
+    split(career, t, 'decision', news, { leaver: { id: playerId, nombre: me?.nombre || '' } });
+    career.addBulletin({ type: 'duos', kind: 'peticion', items: news });
+    return { ok: true };
+}
+
+// Día a día: los bots contestan a las peticiones de los jugadores reales y les envían las suyas
+function processRequests(career, s, byId, locked, news) {
+    const humans = career.players.filter(isHuman);
+    if (!humans.length) return;
+    const today = career.spotDay || 0;
+    const isFree = (p) => !teamOf(career, p.id);
+    // ¿Le compensa a este bot jugar con h? (con dúo: que mejore claramente; libre: que no tenga algo mucho mejor)
+    const botWants = (bot, h, noise) => {
+        if (locked.has(bot.id) || recentSplit(career, bot.id, h.id)) return false;
+        const t = teamOf(career, bot.id);
+        if (t) return wantOf(career, s, bot, h, noise) - wantOf(career, s, bot, mateOf(career, t, bot.id)) - t.events * 0.4 > 3;
+        let alt = -Infinity;
+        for (const q of career.players) if (q !== bot && !isHuman(q) && isFree(q) && !recentSplit(career, bot.id, q.id)) alt = Math.max(alt, wantOf(career, s, bot, q));
+        return wantOf(career, s, bot, h, noise) >= alt - 4;
+    };
+    const ref = (p) => ({ id: p.id, nombre: p.nombre });
+
+    for (const r of [...requestsOf(career)]) {
+        if (r.status !== 'pending') continue;
+        const from = byId.get(r.from), to = byId.get(r.to);
+        if (!from || !to) { r.status = 'cancelled'; continue; }
+        if (isHuman(from) && !isHuman(to) && r.day < today) {
+            // El bot contesta al día siguiente
+            if (botWants(to, from, gauss() * 3) && !locked.has(from.id)) {
+                r.status = 'accepted';
+                news.push({ kind: 'answer', a: ref(to), b: ref(from), accepted: true });
+                join(career, from, to, news);
+            } else {
+                r.status = 'rejected';
+                news.push({ kind: 'answer', a: ref(to), b: ref(from), accepted: false });
+            }
+        } else if (isHuman(to) && today - r.day >= REQ_EXPIRE_DAYS) {
+            r.status = 'expired';
+        }
+    }
+
+    for (const h of humans) {
+        let pending = requestsOf(career).filter(r => r.status === 'pending' && r.to === h.id).length;
+        for (const bot of career.players) {
+            if (pending >= MAX_INCOMING) break;
+            if (isHuman(bot) || Math.random() > REQ_INCOMING_CHANCE) continue;
+            const t = teamOf(career, bot.id);
+            if (t && (t.a === h.id || t.b === h.id)) continue;
+            if (requestsOf(career).some(r => r.status === 'pending' && ((r.from === bot.id && r.to === h.id) || (r.from === h.id && r.to === bot.id)))) continue;
+            if (!botWants(bot, h, gauss() * 2)) continue;
+            newRequest(career, bot.id, h.id);
+            news.push({ kind: 'request', a: ref(bot), b: ref(h) });
+            pending++;
+        }
+    }
+    // Las cerradas hace más de un mes ya no hacen falta
+    career.duo.requests = requestsOf(career).filter(r => r.status === 'pending' || today - r.day < 30);
 }

@@ -6,7 +6,7 @@ import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
 import { jugadoresDb } from './localdb.js';
-import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX } from './duos.js';
+import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo } from './duos.js';
 
 // --- CONSTANTS ---
 
@@ -329,6 +329,15 @@ const TOURNAMENT_IMG = {
     SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL'
 };
 const tournamentImg = (presetId) => `img/torneos/${TOURNAMENT_IMG[presetId] || presetId}.png`;
+
+// Para la línea "tu jugador": con quién juega Duos y si tiene peticiones de dúo por contestar
+function _youDuoHtml(career, human) {
+    if (!career.duo) return '';
+    const t = teamOf(career, human.id);
+    const mate = t ? career.players.find(p => p.id === (t.a === human.id ? t.b : t.a)) : null;
+    const n = duoRequestsFor(career, human.id).incoming.length;
+    return ` · <i class="fas fa-user-group"></i> ${mate ? escapeHtmlCareer(mate.nombre) : 'sin dúo'}${n ? ` · <b style="color:#fbbf24">${n} petición${n === 1 ? '' : 'es'} de dúo</b>` : ''}`;
+}
 
 // --- SEASON CALENDAR GENERATION ---
 
@@ -2753,7 +2762,7 @@ ${_fncsBracketHtml(F)}
 // --- CAREER UI ---
 
 function youLineHtml(career, human, rank) {
-    return `<i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${rank} PR (${human.prPoints}) · <i class="fas fa-map-pin"></i> ${escapeHtmlCareer(spotLabel(human.spot))}`;
+    return `<i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${rank} PR (${human.prPoints}) · <i class="fas fa-map-pin"></i> ${escapeHtmlCareer(spotLabel(human.spot))}${_youDuoHtml(career, human)}`;
 }
 
 function renderCareerUI(career) {
@@ -3245,7 +3254,11 @@ function _bulletinHeadline(e) {
     if (e.type === 'duos') {
         const items = e.items || [];
         const nNew = items.filter(i => i.kind === 'new').length, nSplit = items.filter(i => i.kind === 'split').length;
+        const nReq = items.filter(i => i.kind === 'request').length;
         if (e.kind === 'inicio') return `${nNew} dúos formados`;
+        if (!nNew && !nSplit && nReq) return nReq === 1 ? `${items.find(i => i.kind === 'request').a.nombre} te pide jugar juntos` : `${nReq} peticiones de dúo`;
+        const ans = items.find(i => i.kind === 'answer');
+        if (!nNew && !nSplit && ans) return `${ans.a.nombre} ${ans.accepted ? 'acepta' : 'rechaza'} jugar con ${ans.b.nombre}`;
         if (items.length === 1) {
             const i = items[0];
             return i.kind === 'new' ? `Nuevo dúo: ${i.a.nombre} y ${i.b.nombre}` : `Split: ${i.a.nombre} y ${i.b.nombre}`;
@@ -3295,13 +3308,16 @@ function _openBulletinModal(career, filter = 'all') {
         if (e.type === 'duos') {
             const why = { prueba: 'no cuajó en su periodo de prueba', resultados: 'no dan el resultado esperado', cabreo: 'se han cabreado', fichaje: '' };
             const list = (e.items || []).map(i => {
-                if (i.kind === 'new') return `<div class="career-bulletin-move"><i class="fas fa-handshake" style="color:#34d399"></i> ${nameHtml(i.a)} y ${nameHtml(i.b)} · química ${'★'.repeat(Math.round(i.chem || 0))}${'☆'.repeat(Math.max(0, 6 - Math.round(i.chem || 0)))}${i.spot ? ` · <b>${sp(i.spot)}</b>` : ''}${i.reason === 'fichaje' ? ' <small>(ya lo tenían hablado)</small>' : ''}</div>`;
+                if (i.kind === 'request') return `<div class="career-bulletin-move"><i class="fas fa-envelope" style="color:#fbbf24"></i> ${nameHtml(i.a)} le pide jugar juntos a ${nameHtml(i.b)} <small>(contéstale desde tu ficha)</small></div>`;
+                if (i.kind === 'answer') return `<div class="career-bulletin-move"><i class="fas fa-${i.accepted ? 'check' : 'xmark'}" style="color:${i.accepted ? '#34d399' : '#f87171'}"></i> ${nameHtml(i.a)} ${i.accepted ? 'acepta' : 'rechaza'} la petición de ${nameHtml(i.b)}</div>`;
+                if (i.kind === 'split' && i.reason === 'decision') return `<div class="career-bulletin-move"><i class="fas fa-heart-crack" style="color:#f87171"></i> Split: ${nameHtml(i.a)} y ${nameHtml(i.b)} · ${escapeHtmlCareer(i.leaver?.nombre || '')} decide separarse</div>`;
+                if (i.kind === 'new') return `<div class="career-bulletin-move"><i class="fas fa-handshake" style="color:#34d399"></i> ${nameHtml(i.a)} y ${nameHtml(i.b)} · química ${'★'.repeat(Math.round(i.chem || 0))}${'☆'.repeat(Math.max(0, 6 - Math.round(i.chem || 0)))}${i.spot ? ` · <b>${sp(i.spot)}</b>` : ''}${i.reason === 'fichaje' ? ' <small>(ya lo tenían hablado)</small>' : i.reason === 'peticion' ? ' <small>(por petición)</small>' : ''}</div>`;
                 const reason = i.reason === 'fichaje' && i.leaver && i.to
                     ? `${escapeHtmlCareer(i.leaver.nombre)} se va con ${escapeHtmlCareer(i.to.nombre)}`
                     : (why[i.reason] || '');
                 return `<div class="career-bulletin-move"><i class="fas fa-heart-crack" style="color:#f87171"></i> Split: ${nameHtml(i.a)} y ${nameHtml(i.b)}${i.events ? ` <span>tras ${i.events} torneo${i.events === 1 ? '' : 's'}</span>` : ''}${reason ? ` · ${reason}` : ''}</div>`;
             }).join('');
-            const sub = e.kind === 'inicio' ? 'Primeros dúos de la carrera' : e.kind === 'evento' ? `Tras ${escapeHtmlCareer(e.eventName || 'el torneo')}` : 'Durante la temporada';
+            const sub = e.kind === 'inicio' ? 'Primeros dúos de la carrera' : e.kind === 'peticion' ? 'Decisión de un jugador' : e.kind === 'evento' ? `Tras ${escapeHtmlCareer(e.eventName || 'el torneo')}` : 'Durante la temporada';
             return `<div class="career-bulletin-item">
                 <div class="career-bulletin-icon" style="color:#a78bfa;"><i class="fas fa-user-group"></i></div>
                 <div class="career-bulletin-main">
@@ -3990,9 +4006,28 @@ function _openPlayerDetailModal(career, playerId) {
                 ${(() => {
                     const t = teamOf(career, player.id);
                     const mate = t ? career.players.find(p => p.id === (t.a === player.id ? t.b : t.a)) : null;
-                    if (!mate) return `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja${player.duoSpot ? ` · spot de dúo ${escapeHtmlCareer(player.duoSpot)}` : ''}</div>`;
-                    const ch = Math.round(chemistryOf(career, player, mate));
-                    return `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
+                    let html;
+                    if (!mate) html = `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja${player.duoSpot ? ` · spot de dúo ${escapeHtmlCareer(player.duoSpot)}` : ''}</div>`;
+                    else {
+                        const ch = Math.round(chemistryOf(career, player, mate));
+                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
+                    }
+                    // Jugador real: elige su pareja con peticiones (y contesta las que le llegan)
+                    const me = career.human;
+                    if (!me) return html;
+                    const btn = (act, label, extra = '') => `<button class="career-bulletin-btn" data-duo="${act}" ${extra}>${label}</button>`;
+                    const { incoming, outgoing } = duoRequestsFor(career, me.id);
+                    const nameOf = (id) => escapeHtmlCareer(career.players.find(p => p.id === id)?.nombre || '');
+                    if (player.id === me.id) {
+                        const rows = incoming.map(r => `<div class="player-detail-spot-moves"><i class="fas fa-envelope"></i> <b>${nameOf(r.from)}</b> (OVR ${getOvr(career.players.find(p => p.id === r.from) || {})}) quiere jugar contigo ${btn('accept', 'Aceptar', `data-req="${r.id}"`)} ${btn('reject', 'Rechazar', `data-req="${r.id}"`)}</div>`).join('')
+                            + outgoing.map(r => `<div class="player-detail-spot-moves"><i class="fas fa-paper-plane"></i> Esperando respuesta de <b>${nameOf(r.to)}</b></div>`).join('');
+                        return html + rows + `<div class="player-detail-spot-moves">${t ? btn('leave', 'Separarse') + ' · ' : ''}Para pedirle dúo a alguien, abre su ficha.</div>`;
+                    }
+                    if (mate && mate.id === me.id) return html + '<div class="player-detail-spot-moves">Es tu pareja.</div>';
+                    const theirs = incoming.find(r => r.from === player.id);
+                    if (theirs) return html + `<div class="player-detail-spot-moves">Te ha pedido jugar juntos ${btn('accept', 'Aceptar', `data-req="${theirs.id}"`)} ${btn('reject', 'Rechazar', `data-req="${theirs.id}"`)}</div>`;
+                    if (outgoing.some(r => r.to === player.id)) return html + '<div class="player-detail-spot-moves"><i class="fas fa-paper-plane"></i> Petición enviada: contestará mañana.</div>';
+                    return html + `<div class="player-detail-spot-moves">${btn('ask', '<i class="fas fa-handshake"></i> Pedirle dúo')}${mate ? ' <small>(tendría que dejar a su pareja)</small>' : ''}</div>`;
                 })()}
                 ${(() => {
                     const others = Object.entries(player.prestige || {}).filter(([k, v]) => k !== player.spot && v >= 0.5).sort((a, b) => b[1] - a[1]);
@@ -4001,6 +4036,22 @@ function _openPlayerDetailModal(career, playerId) {
                 ${player.joinedDateString ? `<div class="player-detail-spot-moves"><i class="fas fa-user-plus"></i> Se unió a la carrera el ${escapeHtmlCareer(player.joinedDateString)} (Temporada ${player.joinedSeason ?? '-'}): los eventos anteriores cuentan como no jugados</div>` : ''}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
+
+    // Dúos del jugador real: pedir, aceptar, rechazar, separarse
+    body.onclick = (e) => {
+        const b = e.target.closest('[data-duo]');
+        if (!b || !career.human) return;
+        const act = b.dataset.duo, req = Number(b.dataset.req);
+        const res = act === 'ask' ? sendDuoRequest(career, career.human.id, player.id)
+            : act === 'accept' ? answerDuoRequest(career, req, true)
+            : act === 'reject' ? answerDuoRequest(career, req, false)
+            : act === 'leave' ? leaveDuo(career, career.human.id) : null;
+        if (res && !res.ok) { window.alert(res.error); return; }
+        saveCareerCheckpoint(career);
+        _openPlayerDetailModal(career, playerId);
+        const you = document.getElementById('career-you-line');
+        if (you) you.innerHTML = youLineHtml(career, career.human, career.prLeaderboard.indexOf(career.human) + 1);
+    };
 
     // Cambio manual de spot (tu jugador, o cualquiera si solo observas)
     body.onchange = (e) => {
