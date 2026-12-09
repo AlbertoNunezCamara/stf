@@ -15,7 +15,8 @@ import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
 import { HUMAN_ID } from '../Human.js';
-import { fillSpotSelect, chosenSpot } from '../spot.js';
+import { fillSpotSelect, chosenSpot, spotNames } from '../spot.js';
+import { generateSubStats } from '../../Stats.js';
 import { initWorld } from '../../World.js';
 import { makeDataSender, applyData, dropData, lockGuest, lockCareerSettings, toast } from './shared.js';
 
@@ -72,9 +73,10 @@ export function initOnlineTourney() {
     $('net-t-join').addEventListener('click', () => join());
     $('net-t-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
     // Dentro de la sala, el invitado puede cambiar su nombre y su spot cuando quiera
-    const sendMe = () => { if (S.role === 'guest' && S.guest) { S.guest.send({ t: 'me', name: playerName(), spot: chosenSpot() }); toast('✅ Guardado: ' + playerName()); } };
-    $('net-t-name').addEventListener('change', sendMe);
-    $('net-t-spot').addEventListener('change', sendMe);
+    // (el spot solo viaja cuando cambia el spot: "aleatorio" sortea uno nuevo cada vez)
+    const sendMe = (spot) => { if (S.role === 'guest' && S.guest) { S.guest.send({ t: 'me', name: playerName(), ...(spot ? { spot: chosenSpot() } : {}) }); toast('✅ Guardado: ' + playerName()); } };
+    $('net-t-name').addEventListener('change', () => sendMe(false));
+    $('net-t-spot').addEventListener('change', () => sendMe(true));
     // Carrera online: los ajustes del torneo en directo no los cambia nadie
     lockCareerSettings(() => S.role === 'host' && S.mode === 'carrera');
     document.body.classList.remove('net-lock-career');
@@ -114,6 +116,12 @@ function showResume(o) {
     box.querySelector('[data-net-forget]').addEventListener('click', () => { forget(); box.remove(); });
 }
 
+let careerMod = null;
+import('../../career.js').then(m => { careerMod = m; }).catch(() => { });
+const activeCareer = () => (careerMod && careerMod.getActiveCareer()) || null;
+const NEW_PLAYER_BASE = 60;   // como "Jugador nuevo" al empezar una carrera (menu.js)
+const careerSpot = (s) => { const names = spotNames(); return s && names.includes(s) ? s : names[Math.floor(Math.random() * names.length)]; };
+
 const status = (t, err = false) => { const el = $('net-t-status'); if (el) { el.textContent = t; el.classList.toggle('err', !!err); } };
 const playerName = () => ($('net-t-name').value || '').trim().slice(0, 18) || (S.role === 'host' ? 'Anfitrión' : 'Invitado');
 
@@ -139,6 +147,7 @@ async function createRoom(mode, code = null) {
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
     setInterval(hostData, 2000);
+    setInterval(hostCareer, 1000);
     document.body.classList.toggle('net-lock-career', S.mode === 'carrera');
     setRoomPanel();
     // Al torneo o a la carrera, como siempre
@@ -207,7 +216,11 @@ function guestActiveMatch() {
 function addGuestTo(list, config) {
     if (S.role !== 'host' || !connected() || config.isDuos) return list;
     if (list.some(d => d.id === GUEST_ID)) return list;
-    if (config.careerEvent && !list.some(d => d.id === HUMAN_ID)) return list;
+    if (config.careerEvent) {
+        const c = activeCareer();
+        if (c && c.players.some(p => p.id === GUEST_ID)) return list;   // es de la carrera: juega si le toca
+        if (!list.some(d => d.id === HUMAN_ID)) return list;
+    }
     return [...list, { ...S.host.guestPlayerData(), isHuman: true }];
 }
 
@@ -236,6 +249,27 @@ function hostTick() {
     if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
 }
 
+// Carrera online: el invitado es un jugador más de la carrera (entra con la fecha de hoy, como
+// "Jugadores" de la carrera, con OVR 60 como un jugador nuevo, y juega los eventos que le toquen)
+function hostCareer() {
+    if (S.mode !== 'carrera' || !connected()) return;
+    const c = activeCareer();
+    if (!c || !['IDLE', 'EVENT_PENDING'].includes(c.state) || c.players.some(p => p.id === GUEST_ID)) return;
+    const g = S.host.guest;
+    const b = NEW_PLAYER_BASE;
+    const added = c.addPlayers([{ id: GUEST_ID, nombre: g.name, microGame: b, macroGame: b, gameSens: b, stats: generateSubStats(b, b, b, g.name), spot: careerSpot(g.spot) }]);
+    if (!added.length) return;
+    saveCareer(c);
+    toast(`🎮 ${g.name} se ha unido a la carrera`);
+}
+
+function saveCareer(c) {
+    try { careerMod.saveCareerCheckpoint(c); } catch (e) { console.warn('[red] guardar la carrera', e); }
+    const ui = $('career-ui');
+    const modalOpen = !!document.querySelector('.menu-modal-overlay.active');
+    if (ui && ui.style.display !== 'none' && !modalOpen && activeCareer() === c) c.showCareerScreen();
+}
+
 // Datos compartidos que han cambiado (cada 2 s)
 function hostData(full = false) {
     if (!connected()) return;
@@ -246,12 +280,19 @@ function hostData(full = false) {
 // El invitado cambia su nombre o su spot: en la sala y en el torneo en curso
 function renameGuest(m) {
     const g = S.host.guest;
-    const name = String(m.name || '').trim().slice(0, 18) || g.name;
+    const name = (m.name != null && String(m.name).trim().slice(0, 18)) || g.name;   // (solo spot: el nombre no cambia)
     g.name = name;
     if (m.spot !== undefined) g.spot = m.spot || null;
     const s = window.sim;
     for (const p of (s && s.allPlayers) || []) if (p.id === GUEST_ID) { p.nombre = name; if (m.spot !== undefined) p.spot = g.spot; }
     for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === GUEST_ID) p.nombre = name;
+    const c = activeCareer();
+    const cp = c && c.players.find(p => p.id === GUEST_ID);
+    if (cp && (cp.nombre !== name || (m.spot !== undefined && m.spot !== cp.spot))) {
+        cp.nombre = name;
+        if (m.spot !== undefined && m.spot !== cp.spot) cp.spot = careerSpot(m.spot);
+        saveCareer(c);
+    }
     showBadge();
 }
 
@@ -401,6 +442,18 @@ function guestSim() {
 function enterGuestUI() {
     guestSim();
     lockGuest();
+    import('../../career.js').then(C => {
+        const orig = C.Career.deserialize;
+        C.Career.deserialize = function (data) {
+            const c = orig.call(this, data);
+            const me = c.players.find(p => p.id === GUEST_ID);
+            if (me) c.players.forEach(p => { p.isHuman = p === me; });
+            return c;
+        };
+    });
+    document.addEventListener('change', (e) => {
+        if (e.target.id === 'career-player-spot' && S.guest) S.guest.send({ t: 'me', spot: e.target.value });
+    }, true);
     document.body.classList.add('net-guest-ui');
     setRoomPanel();
     const bar = document.createElement('div');
