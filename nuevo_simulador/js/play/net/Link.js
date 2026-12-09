@@ -36,18 +36,40 @@ function loadPeerJs() {
     return peerJs;
 }
 
+// PeerJS no deja mandar mensajes JSON de más de ~16 KB (en bytes: una ñ o un emoji ocupan 2-4): los
+// grandes (el estado inicial de la partida, instantáneas con mucho cambio) van troceados y se juntan
+// al llegar
+const CHUNK = 5000;   // caracteres (≤ 15 KB aunque todos fueran de 3 bytes)
 function wrapPeerConn(conn, peer) {
     const msg = [], close = [];
-    let closed = false;
+    let closed = false, seq = 0;
+    const parts = new Map();
     const fireClose = () => { if (closed) return; closed = true; close.forEach(f => f()); };
-    conn.on('data', (d) => { for (const f of msg) f(d); });
+    const deliver = (d) => { for (const f of msg) f(d); };
+    conn.on('data', (d) => {
+        if (d && d.t === '#') {
+            let p = parts.get(d.id);
+            if (!p) parts.set(d.id, p = []);
+            p[d.i] = d.s;
+            if (p.filter(x => x !== undefined).length === d.n) { parts.delete(d.id); deliver(JSON.parse(p.join(''))); }
+            return;
+        }
+        deliver(d);
+    });
     conn.on('close', fireClose);
-    conn.on('error', fireClose);
+    conn.on('error', (e) => console.warn('[red] error en la conexión', e));   // (la conexión sigue: si se corta llega 'close')
     return {
-        send(o) { if (!closed && conn.open) conn.send(o); },
+        send(o) {
+            if (closed || !conn.open) return;
+            const s = JSON.stringify(o);
+            if (s.length <= CHUNK) { conn.send(o); return; }
+            const id = ++seq, n = Math.ceil(s.length / CHUNK);
+            for (let i = 0; i < n; i++) conn.send({ t: '#', id, i, n, s: s.slice(i * CHUNK, (i + 1) * CHUNK) });
+        },
         onMessage(f) { msg.push(f); },
         onClose(f) { close.push(f); },
         close() { try { conn.close(); } catch (e) { /* nada */ } if (peer) try { peer.destroy(); } catch (e) { /* nada */ } fireClose(); },
+        conn,   // (depuración)
         get bufferedAmount() { return conn.dataChannel ? conn.dataChannel.bufferedAmount : 0; },
     };
 }
