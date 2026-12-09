@@ -9,7 +9,7 @@
 // instantáneas.
 import { Player } from '../../Player.js';
 import { Match } from '../../Match.js';
-import { World } from '../../World.js';
+import { World, initWorld } from '../../World.js';
 import * as Builds from '../../Builds.js';
 import * as Human from '../Human.js';
 import { applyFields, mapKey } from './Sync.js';
@@ -46,10 +46,30 @@ export class GuestSession {
     onMessage(m) {
         if (!m || typeof m !== 'object') return;
         if (m.t === 'pong') return this.pong(m);
-        if (m.t === 'start') return this.build(m);
-        if (m.t === 's') return this.match && this.apply(m);
+        if (m.t === 'start') return this.startWhenReady(m);
+        if (m.t === 's') {
+            if (this.pending) this.pending.buf.push(m);   // (mapa aún generándose: se aplican al montar)
+            else if (this.match) this.apply(m);
+            return;
+        }
         if (m.t === 'feed') return this.onFeed(m.text);
         if (m.t === 'full') return this.onStatus('La sala ya tiene dos jugadores');
+        if (this.onExtra) this.onExtra(m);
+    }
+
+    // Hace falta el mapa generado (World) para montar la partida: mientras tanto se guardan las
+    // instantáneas que lleguen (son diferencias: no se puede perder ninguna)
+    startWhenReady(m) {
+        if (World.ready) {
+            const buf = this.pending ? this.pending.buf : [];
+            this.pending = null;
+            this.build(m);
+            for (const s of buf) this.apply(s);
+            return;
+        }
+        if (!this.pending || this.pending.msg !== m) this.pending = { msg: m, buf: [] };
+        initWorld();
+        setTimeout(() => { if (this.pending && this.pending.msg === m) this.startWhenReady(m); }, 300);
     }
 
     // Diferencia de relojes: la muestra con menos retardo de las últimas 10
@@ -69,6 +89,7 @@ export class GuestSession {
         if (window.sim) window.sim.allPlayers = players;
         const match = new Match(1, players, players, msg.scoring, () => { }, false, null);
         this.byId = new Map(match.participants.map(p => [String(p.id), p]));
+        this.matchId = msg.matchId ?? null;
         const me = this.byId.get(String(msg.guestId));
         Human.makeHuman(me);
         me.netSend = (n, a) => this.cmd(n, a);

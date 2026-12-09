@@ -57,6 +57,7 @@ export class HostSession {
         if (m.t === 'ping') { this.send({ t: 'pong', c: m.c, h: Date.now() }); return; }
         if (m.t === 'st') { this.applyState(m); return; }
         if (m.t === 'c') { this.command(m); return; }
+        if (this.onExtra) this.onExtra(m);
     }
 
     // Datos del jugador del invitado para crear la partida (main.js lo añade a la lista)
@@ -65,11 +66,15 @@ export class HostSession {
         return { id: GUEST_ID, nombre: g.name, microGame: 80, macroGame: 80, gameSens: 80, spot: g.spot };
     }
 
-    // Empieza la partida: el invitado la monta igual (mismos jugadores) y recibe el estado completo
-    begin(match, roster) {
+    // Empieza la partida: el invitado la monta igual (mismos jugadores) y recibe el estado completo.
+    // En un torneo se llama en cada partida del invitado (roster: lo saca de los participantes).
+    begin(match, roster = null) {
         this.match = match;
         this.gp = match.participants.find(p => p.id === GUEST_ID) || null;
-        if (this.gp) Human.makeHuman(this.gp);
+        if (this.gp && !this.gp.isHuman) Human.makeHuman(this.gp);
+        const records = roster ? roster.records : match.participants.map(p => ({
+            id: p.id, nombre: p.nombre, microGame: p.microGame, macroGame: p.macroGame, gameSens: p.gameSens, spot: p.spot || null,
+        }));
         this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints });
         this.mDiff = new KeyedDiff();
         this.bDiff = new KeyedDiff();
@@ -78,8 +83,8 @@ export class HostSession {
         this.wDiff = new KeyedDiff();
         this.aliveKey = '';
         this.send({
-            t: 'start', now: Date.now(), hostId: roster.hostId, guestId: GUEST_ID,
-            roster: roster.records, scoring: match.scoring, snap: this.snapshot(),
+            t: 'start', now: Date.now(), guestId: GUEST_ID, matchId: match.id,
+            roster: records, scoring: match.scoring, snap: this.snapshot(),
         });
     }
 
