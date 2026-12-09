@@ -85,22 +85,27 @@ export function dropData() { try { sessionStorage.removeItem(DATA_CACHE); } catc
 // ------------------------------------------------------------------------------------
 // Bloqueos
 // ------------------------------------------------------------------------------------
+// act: con anfitrión dedicado, ese botón no se bloquea: se le pide al anfitrión (tourney.js hostDo)
 const GUEST_RULES = [
-    { sel: '#career-btn-advance, #cal-skip-go', msg: 'Solo el anfitrión puede avanzar de día' },
+    { sel: '#career-btn-advance', act: 'advance', msg: 'Solo el anfitrión puede avanzar de día' },
+    { sel: '#cal-skip-go', act: 'skip', msg: 'Solo el anfitrión puede avanzar de día' },
+    { sel: '#cal-skip-cancel', act: 'skip-stop', msg: 'Solo el anfitrión puede avanzar de día' },
     { sel: '#career-btn-add-players, #menu-btn-add-jugador, .jugador-btn-edit, .jugador-btn-delete', msg: 'Solo el anfitrión puede añadir o cambiar jugadores' },
-    { sel: '#career-btn-play', msg: 'Solo el anfitrión puede darle a jugar el evento' },
-    { sel: '#career-btn-fastsim, #menu-btn-nuevo-torneo, #menu-btn-cargar-torneo, #menu-btn-personalizar, #preset-players-confirm, #duo-tournament-confirm, #btn-init-tournament', msg: 'Solo el anfitrión puede simular o empezar torneos' },
+    { sel: '#career-btn-play', act: 'play', msg: 'Solo el anfitrión puede darle a jugar el evento' },
+    { sel: '#career-btn-fastsim', act: 'fastsim', msg: 'Solo el anfitrión puede simular o empezar torneos' },
+    { sel: '#menu-btn-cargar-torneo', act: 'resume-tour', msg: 'Solo el anfitrión puede simular o empezar torneos' },
+    { sel: '#menu-btn-nuevo-torneo, #menu-btn-personalizar, #preset-players-confirm, #duo-tournament-confirm, #btn-init-tournament', msg: 'Solo el anfitrión puede simular o empezar torneos' },
     { sel: '#menu-btn-nueva-carrera, #menu-btn-importar-carrera', msg: 'Solo el anfitrión puede empezar o cargar otra carrera' },
     { sel: '#card-settings', msg: 'Solo el anfitrión puede cambiar los ajustes' },
-    { sel: '#btn-pause-resume', msg: 'Solo el anfitrión puede pausar el torneo' },
-    { sel: '#btn-finish-tournament', msg: 'Solo el anfitrión puede finalizar el torneo' },
+    { sel: '#btn-pause-resume', act: 'pause', msg: 'Solo el anfitrión puede pausar el torneo' },
+    { sel: '#btn-finish-tournament', act: 'finish', msg: 'Solo el anfitrión puede finalizar el torneo' },
     { sel: 'a[href="jugar.html"]', msg: 'Para jugar una partida suelta, sal antes de la sala' },
 ];
 const CAREER_RULES = [
     { sel: '#card-settings', msg: 'En la carrera online nadie puede cambiar los ajustes' },
 ];
 
-function installRules(rules, cls, active = () => true) {
+function installRules(rules, cls, active = () => true, forward = null) {
     const all = rules.map(r => r.sel).join(', ');
     document.addEventListener('click', (e) => {
         if (!active() || !e.target.closest) return;
@@ -109,16 +114,21 @@ function installRules(rules, cls, active = () => true) {
         const rule = rules.find(r => el.matches(r.sel));
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (rule.act && forward && forward(rule.act, el)) return;
         toast('🔒 ' + rule.msg);
     }, true);
     const st = document.createElement('style');
-    st.textContent = `body.${cls} :is(${all}) { opacity: 0.45 !important; filter: grayscale(0.7); cursor: not-allowed !important; }`;
+    const fwd = rules.filter(r => r.act).map(r => r.sel).join(', ');
+    const locked = rules.filter(r => !r.act).map(r => r.sel).join(', ');
+    const dim = 'opacity: 0.45 !important; filter: grayscale(0.7); cursor: not-allowed !important;';
+    st.textContent = `body.${cls} :is(${locked}) { ${dim} }` + (fwd ? ` body.${cls}:not(.net-ctrl) :is(${fwd}) { ${dim} }` : '');
     document.head.appendChild(st);
     document.body.classList.add(cls);
 }
 
-export function lockGuest() {
-    installRules(GUEST_RULES, 'net-lock-guest');
+// forward(act, el): con anfitrión dedicado, manda la orden y devuelve true
+export function lockGuest(forward = null) {
+    installRules(GUEST_RULES, 'net-lock-guest', () => true, forward);
     // (por si algo intenta empezar un torneo por otro camino)
     window.launchTournament = () => toast('🔒 Solo el anfitrión puede simular o empezar torneos');
 }

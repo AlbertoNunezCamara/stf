@@ -1,5 +1,10 @@
 // Torneo y Carrera online (index.html): dos personas, cada una en su ordenador.
 //
+// Anfitrión dedicado (casilla al crear la sala): el ordenador del anfitrión solo ejecuta el torneo o
+// la carrera y no juega; entran dos invitados desde otros ordenadores, uno con el jugador del
+// anfitrión (HUMAN_ID, el suyo de la carrera) y otro con el de invitado. Los dos pueden avanzar de
+// día, jugar el evento, pausar... desde su pantalla (se lo piden al anfitrión: 'do').
+//
 // Anfitrión: crea la sala desde el menú ONLINE y luego monta el torneo o lleva su carrera como
 // siempre. Mientras el invitado esté conectado, cada torneo que lance (suelto, o de su carrera si él
 // juega ese evento) lleva también al invitado como un jugador más de la cola: según el sorteo de
@@ -34,7 +39,7 @@ const HEARTBEAT_MS = 10000;   // sin noticias del otro en este tiempo: conexión
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function remember() {
-    const o = JSON.stringify({ role: S.role, code: S.code, mode: S.mode, at: Date.now() });
+    const o = JSON.stringify({ role: S.role, code: S.code, mode: S.mode, ded: !!S.dedicated, at: Date.now() });
     try { sessionStorage.setItem(AUTO, o); localStorage.setItem(LAST, o); } catch (e) { /* sin almacenamiento */ }
 }
 function forget() {
@@ -49,8 +54,9 @@ function recall(store, key) {
 // Identifica al invitado: si vuelve a entrar (recarga, corte), el anfitrión sabe que es el mismo
 function myToken() {
     try {
-        let t = localStorage.getItem(TOKEN);
-        if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(TOKEN, t); }
+        const store = localMode() ? sessionStorage : localStorage;   // (prueba local: cada pestaña es una persona)
+        let t = store.getItem(TOKEN);
+        if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); store.setItem(TOKEN, t); }
         return t;
     } catch (e) { return S.tmpToken || (S.tmpToken = Math.random().toString(36).slice(2)); }
 }
@@ -59,9 +65,12 @@ const S = {
     role: null,         // 'host' | 'guest'
     mode: 'torneo',
     room: null,         // anfitrión: sala abierta (Link.openRoom)
-    data: makeDataSender(),   // anfitrión: datos compartidos ya enviados
-    host: null,         // anfitrión: HostSession del invitado conectado
+    dedicated: false,   // anfitrión: este ordenador no juega (dos invitados)
+    sessions: [],       // anfitrión: HostSession de cada invitado (cada una con su pid, su estado .st y sus datos .data)
+    pending: new Set(), // anfitrión: conexiones que aún no han dicho hola
+    slotOf: {},         // anfitrión: token del invitado -> id de su jugador
     guest: null,        // invitado: GuestSession
+    myId: GUEST_ID,     // invitado: id de su jugador (con anfitrión dedicado puede ser HUMAN_ID)
     code: '',
 };
 
@@ -100,7 +109,7 @@ export function initOnlineTourney() {
 function resume(o) {
     const r = $('net-t-resume');
     if (r) r.remove();
-    if (o.role === 'host') createRoom(o.mode, o.code);
+    if (o.role === 'host') createRoom(o.mode, o.code, !!o.ded);
     else { $('net-t-code').value = o.code; join(o.code, true); }
 }
 
@@ -110,7 +119,7 @@ function showResume(o) {
     box.id = 'net-t-resume';
     box.className = 'net-online-box net-resume';
     box.innerHTML = `<h3>🔄 Te saliste de una sala</h3>
-        <p>${esc(MODES[o.mode] || 'Online')} · sala <b class="net-code">${esc(o.code)}</b> · ${o.role === 'host' ? 'eras el anfitrión' : 'eras el invitado'}</p>
+        <p>${esc(MODES[o.mode] || 'Online')} · sala <b class="net-code">${esc(o.code)}</b> · ${o.role === 'host' ? (o.ded ? 'eras el anfitrión dedicado' : 'eras el anfitrión') : 'eras el invitado'}</p>
         <div class="net-online-row"><button type="button" class="net-btn main" data-net-resume>Volver a la sala</button>
         <button type="button" class="net-btn" data-net-forget>Olvidar</button></div>`;
     $('net-panel').prepend(box);
@@ -130,10 +139,27 @@ const playerName = () => ($('net-t-name').value || '').trim().slice(0, 18) || (S
 // ====================================================================================
 // Anfitrión
 // ====================================================================================
-// code: reabrir una sala de antes con el mismo código (el invitado reintenta con ese)
-async function createRoom(mode, code = null) {
+// Cada invitado lleva un jugador (pid). Sala normal: uno, GUEST_ID. Con anfitrión dedicado (este
+// ordenador no juega, solo ejecuta el torneo): dos, el jugador del propio anfitrión (HUMAN_ID: el
+// suyo de la carrera, o el de «Participar yo») y GUEST_ID. Cada invitado vuelve siempre a su mismo
+// jugador (se le reconoce por su token, guardado con el código de la sala).
+const SLOTS = 'stf_net_slots';
+const slots = () => S.dedicated ? [HUMAN_ID, GUEST_ID] : [GUEST_ID];
+const live = () => S.sessions.filter(h => h.guest && !h.closed);
+const bySlot = (pid, not = null) => live().find(h => h.pid === pid && h !== not) || null;
+const connected = (pid = null) => pid == null ? live().length > 0 : !!bySlot(pid);
+const slotLabel = (pid) => pid === HUMAN_ID ? 'jugador del anfitrión' : 'invitado';
+
+function loadSlots() {
+    try { const o = JSON.parse(localStorage.getItem(SLOTS)); return o && o.code === S.code ? o.map || {} : {}; } catch (e) { return {}; }
+}
+function saveSlots() { try { localStorage.setItem(SLOTS, JSON.stringify({ code: S.code, map: S.slotOf })); } catch (e) { /* nada */ } }
+
+// code: reabrir una sala de antes con el mismo código (los invitados reintentan con ese)
+async function createRoom(mode, code = null, dedicated = null) {
     if (S.role) return;
     S.mode = mode in MODES ? mode : 'torneo';
+    S.dedicated = dedicated ?? !!($('net-t-dedicated') && $('net-t-dedicated').checked);
     setBusy(true);
     status(code ? `Recuperando la sala ${code}…` : 'Creando la sala…');
     try {
@@ -141,11 +167,13 @@ async function createRoom(mode, code = null) {
     } catch (e) { setBusy(false); status(e.message || String(e), true); return; }
     S.role = 'host';
     S.code = S.room.code;
+    S.slotOf = loadSlots();
     remember();
     setInterval(remember, 30000);   // (las 3 horas cuentan desde la última vez que estuvo abierta)
+    if (S.dedicated) startDedicated();
     showBadge();
-    if (code && code === S.code) status(`Sala ${S.code} recuperada. Tu amigo volverá a entrar solo. Si había un torneo, sigue con «Continuar torneo».`);
-    else if (code) status(`No se pudo recuperar la sala ${code}: la nueva es ${S.code}. Pásale el código a tu amigo.`, true);
+    if (code && code === S.code) status(`Sala ${S.code} recuperada. Los invitados volverán a entrar solos. Si había un torneo, sigue con «Continuar torneo».`);
+    else if (code) status(`No se pudo recuperar la sala ${code}: la nueva es ${S.code}. Pasad el código otra vez.`, true);
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
     setInterval(hostTour, 250);
@@ -161,78 +189,96 @@ async function createRoom(mode, code = null) {
 
 function onGuestLink(link) {
     const h = new HostSession(link, {
+        pid: null,
         onHello: (g) => {
-            if (S.pending === h) S.pending = null;
-            // Ya hay un invitado: si es el mismo que vuelve (recargó, se le cortó), la conexión
-            // nueva sustituye a la vieja; si es otro, la sala está llena
-            const old = S.host;
-            if (old && old !== h && !old.closed) {
-                if (!(old.guest && old.guest.token && old.guest.token === g.token)) {
-                    h.send({ t: 'full' });
-                    setTimeout(() => h.link.close(), 300);
-                    return;
-                }
-                S.host = h;
-                old.link.close();
+            S.pending.delete(h);
+            // Su jugador: el de la otra vez (mismo token) o uno libre (antes los que no son de nadie)
+            let pid = S.slotOf[g.token];
+            const holder = pid != null ? bySlot(pid, h) : null;
+            if (pid == null || !slots().includes(pid) || (holder && holder.guest.token !== g.token)) {
+                const free = slots().filter(id => !bySlot(id, h));
+                const mine = new Set(Object.values(S.slotOf));
+                pid = free.find(id => !mine.has(id)) ?? free[0] ?? null;
             }
-            S.host = h;
-            S.lastUI = null;          // que le llegue la pantalla ya (si la mira)
-            S.lastUIAt = 0;
-            S.sentPause = S.sentPts = S.sentLive = null;   // y la pausa, sus puntos y si hay torneo en directo
-            S.mirrorOn = false;
-            S.tv = null;              // (dirá si está mirando el torneo)
-            S.tourLast = null;
-            showBadge();
-            link.send({ t: 'room', mode: S.mode, code: S.code, host: hostName() });
+            if (pid == null) {   // sala llena
+                h.send({ t: 'full' });
+                setTimeout(() => h.link.close(), 300);
+                return;
+            }
+            // Si es el mismo que vuelve (recargó, se le cortó), la conexión nueva sustituye a la vieja
+            const old = bySlot(pid, h);
+            if (old) { S.sessions = S.sessions.filter(x => x !== old); old.link.close(); }
+            if (g.token) {
+                for (const t in S.slotOf) if (S.slotOf[t] === pid) delete S.slotOf[t];
+                S.slotOf[g.token] = pid;
+                saveSlots();
+            }
+            h.pid = pid;
+            h.st = { mirrorOn: false, tv: null, tourLast: null };   // (lo que se le ha mandado)
+            h.data = makeDataSender();
+            S.sessions.push(h);
+            link.send({ t: 'room', mode: S.mode, code: S.code, host: S.dedicated ? '' : hostName(), pid, ctrl: !!S.dedicated });
             // Todos los datos compartidos (carrera, roster...): los menús del invitado son los tuyos
-            S.data.reset();
-            hostData(true);
+            sendData(h, true);
+            showBadge();
             // Si vuelve a entrar con una partida suya en marcha, la retoma
-            const m = guestActiveMatch();
+            const m = activeMatchFor(pid);
             if (m) h.begin(m);
         },
         onLeave: () => {
-            if (S.pending === h) S.pending = null;
-            if (S.host !== h) { showBadge(); return; }      // (sustituida por otra, o rechazada)
-            if (h.gp && h.gp.alive) h.gp.isHuman = false;   // su jugador sigue, con la IA
-            if (S.host === h) S.host = null;
+            S.pending.delete(h);
+            if (!S.sessions.includes(h)) { showBadge(); return; }      // (sustituida por otra, o rechazada)
+            if (h.gp && h.gp.alive) toAI(h.gp);   // su jugador sigue, con la IA
+            S.sessions = S.sessions.filter(x => x !== h);
             if (S.room && S.room.reopen) S.room.reopen();
             showBadge();
         },
     });
     h.onExtra = (m) => {
-        if (m.t === 'mv') { S.mirrorOn = !!m.on; if (m.on) S.lastUI = null; }
-        if (m.t === 'tv' && S.host === h) {
-            const was = S.tv && S.tv.on;
-            S.tv = { on: !!m.on, open: m.open ?? null };
-            if (m.on && !was) { S.tourAt = 0; if (!S.sentLive && S.tourLast === 'done') S.tourLast = 'live'; }   // (ya: también el último estado)
+        if (!S.sessions.includes(h)) return;
+        if (m.t === 'mv') { h.st.mirrorOn = !!m.on; if (m.on) h.st.lastUI = null; }
+        if (m.t === 'tv') {
+            const was = h.st.tv && h.st.tv.on;
+            h.st.tv = { on: !!m.on, open: m.open ?? null };
+            if (m.on && !was) { h.st.tourAt = 0; if (!h.st.sentLive && h.st.tourLast === 'done') h.st.tourLast = 'live'; }   // (ya: también el último estado)
         }
-        if (m.t === 'me' && S.host === h) renameGuest(m);
+        if (m.t === 'me') renameGuest(h, m);
+        if (m.t === 'do' && S.dedicated) hostDo(h, m);
     };
-    S.pending = h;   // (cuenta como invitado cuando diga hola)
+    S.pending.add(h);   // (cuenta como invitado cuando diga hola)
     showBadge();
 }
 
-const hostName = () => { const s = window.sim; const me = s && s.allPlayers && s.allPlayers.find(p => p.id === HUMAN_ID); return me ? me.nombre : playerName(); };
-const connected = () => !!(S.host && S.host.guest && !S.host.closed);
-
-function guestActiveMatch() {
-    const s = window.sim;
-    if (!s || !s.activeMatches) return null;
-    return s.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers.some(p => p.id === GUEST_ID)) || null;
+// Su jugador lo lleva la IA (sin spot, el humano no salta del autobús hasta que pulsa: la IA sí)
+function toAI(p) {
+    p.isHuman = false;
+    if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
 }
 
-// Lista de jugadores de un torneo que va a empezar: con el invitado (individual; en Carrera, solo
-// en los eventos que juega el anfitrión)
+const hostName = () => { const s = window.sim; const me = s && s.allPlayers && s.allPlayers.find(p => p.id === HUMAN_ID); return me ? me.nombre : playerName(); };
+
+function activeMatchFor(pid) {
+    const s = window.sim;
+    if (!s || !s.activeMatches) return null;
+    return s.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers.some(p => p.id === pid)) || null;
+}
+
+// Lista de jugadores de un torneo que va a empezar: con los invitados (individual). En Carrera, el
+// invitado que es de la carrera juega si le toca; si no, solo en los eventos que juega el anfitrión.
 function addGuestTo(list, config) {
-    if (S.role !== 'host' || !connected() || config.isDuos) return list;
-    if (list.some(d => d.id === GUEST_ID)) return list;
-    if (config.careerEvent) {
-        const c = activeCareer();
-        if (c && c.players.some(p => p.id === GUEST_ID)) return list;   // es de la carrera: juega si le toca
-        if (!list.some(d => d.id === HUMAN_ID)) return list;
+    if (S.role !== 'host' || config.isDuos) return list;
+    let out = list;
+    for (const h of live()) {
+        const pid = h.pid;
+        if (out.some(d => d.id === pid)) continue;
+        if (config.careerEvent) {
+            const c = activeCareer();
+            if (c && c.players.some(p => p.id === pid)) continue;
+            if (pid === HUMAN_ID || !out.some(d => d.id === HUMAN_ID)) continue;
+        }
+        out = [...out, { ...h.guestPlayerData(), isHuman: true }];
     }
-    return [...list, { ...S.host.guestPlayerData(), isHuman: true }];
+    return out;
 }
 
 // Partida nueva del torneo con el invitado: si está conectado, la juega él; si no, la IA
@@ -240,33 +286,100 @@ function hostGuestMatch(match) {
     const g = match.participants.find(p => p.id === GUEST_ID);
     if (!g) return;
     if (g.globalPlayer) g.globalPlayer.isHuman = true;   // (que no le cambien el spot: spotMoves.js)
-    if (S.role === 'host' && connected()) S.host.begin(match);
+    const h = S.role === 'host' && bySlot(GUEST_ID);
+    if (h) h.begin(match);
+}
+
+// ------------------------------------------------------------------------------------
+// Anfitrión dedicado: el jugador del anfitrión lo juega alguien desde otro ordenador (si no está
+// conectado, la IA); la pantalla no se apaga mientras la pestaña esté a la vista
+// ------------------------------------------------------------------------------------
+function startDedicated() {
+    document.body.classList.add('net-dedicated');
+    const orig = globalThis.onHumanMatch;
+    globalThis.onHumanMatch = (match, mp) => {
+        if (!S.dedicated) return orig && orig(match, mp);
+        const h = bySlot(HUMAN_ID);
+        if (h) h.begin(match);
+        else toAI(mp);   // nadie lo juega ahora: la IA (al conectarse, lo retoma él)
+    };
+    const lock = async () => {
+        if (document.visibilityState !== 'visible' || !navigator.wakeLock || S.wake) return;
+        try { S.wake = await navigator.wakeLock.request('screen'); S.wake.addEventListener('release', () => { S.wake = null; }); } catch (e) { /* sin permiso */ }
+    };
+    lock();
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') { lock(); if (S.hiddenAt && Date.now() - S.hiddenAt > 5000) toast('⚠️ Con la pestaña oculta el torneo va a trompicones: déjala a la vista'); S.hiddenAt = 0; }
+        else S.hiddenAt = Date.now();
+    });
+}
+
+// Órdenes de los jugadores al anfitrión dedicado (botones que en su pantalla no hacen nada por sí
+// solos: avanzar de día, jugar o simular el evento, pausar...). Se hacen aquí con los mismos botones.
+function hostDo(h, m) {
+    const s = window.sim;
+    const gameUi = $('game-ui');
+    const liveTour = !!(s && s.isRunning && gameUi && gameUi.style.display !== 'none');
+    const click = (id) => { const b = $(id); if (!b || b.disabled) return false; b.click(); return true; };
+    const who = h.guest.name;
+    const say = (t) => { toast(t); for (const x of live()) if (x !== h) x.send({ t: 'note', text: t }); };
+    switch (m.what) {
+        case 'pause':
+            if (liveTour && click('btn-pause-resume')) say(`${s.isPaused ? '⏸' : '▶️'} ${who} ha ${s.isPaused ? 'pausado' : 'reanudado'} el torneo`);
+            return;
+        case 'finish':
+            if (click('btn-finish-tournament')) say(`🏁 ${who} ha cerrado el torneo`);
+            return;
+        case 'resume-tour':
+            if (!liveTour && S.mode === 'torneo' && window.hasSavedTournament && window.hasSavedTournament()) { window.restoreTournamentFromStorage(); say(`▶️ ${who} ha continuado el torneo`); }
+            return;
+    }
+    // Carrera: con su pantalla a la vista en el anfitrión (los botones son los de esa pantalla)
+    const c = activeCareer();
+    if (S.mode !== 'carrera' || liveTour || !c) return;
+    const ui = $('career-ui');
+    if (!ui || ui.style.display === 'none') { const menu = $('menu-ui'); if (menu) menu.style.display = 'none'; c.showCareerScreen(); }
+    if (m.what === 'advance') {
+        const was = c.state;
+        if (click('career-btn-advance')) say(was === 'ADVANCING' ? `⏸ ${who} ha parado los días` : `⏩ ${who} avanza los días`);
+    }
+    if (m.what === 'play' && click('career-btn-play')) say(`🎮 ${who} ha empezado el evento`);
+    if (m.what === 'fastsim' && click('career-btn-fastsim')) say(`⚡ ${who} ha simulado el evento`);
+    if (m.what === 'skip') {
+        const n = Math.floor(Number(m.days));
+        if (n > 0 && c.startSkipTo(c.currentDay + n, { onEnd: () => { saveCareer(c); } })) say(`⏩ ${who} salta ${n} día${n === 1 ? '' : 's'}`);
+    }
+    if (m.what === 'skip-stop') c.cancelSkip();
 }
 
 function hostTick() {
-    const h = S.host;
     // Jugando su partida, el aviso de la sala va arriba en el centro (abajo a la derecha tapa el inventario)
     const badge = $('net-badge');
     if (badge) badge.classList.toggle('in-play', !!window.__playOpen);
     hookFeed();
-    // Sin noticias del invitado (cerró la pestaña, se fue la red): fuera, y la IA lleva su jugador
-    if (h && !h.closed && Date.now() - h.lastAt > HEARTBEAT_MS) { h.link.close(); return; }
-    if (connected()) hostStatus();
-    // Su partida en marcha sin mandársela (ha vuelto a entrar, o el torneo se ha recuperado con
-    // «Continuar torneo»): se la manda y la vuelve a jugar él
-    if (connected() && !h.match) { const m = guestActiveMatch(); if (m) h.begin(m); }
-    if (!h || h.closed || !h.match) return;
-    h.tick();
-    if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
+    for (const h of [...S.sessions, ...S.pending]) {
+        // Sin noticias del invitado (cerró la pestaña, se fue la red): fuera, y la IA lleva su jugador
+        if (!h.closed && Date.now() - h.lastAt > HEARTBEAT_MS) { h.link.close(); continue; }
+        if (!S.sessions.includes(h) || !h.guest || h.closed) continue;
+        hostStatus(h);
+        // Su partida en marcha sin mandársela (ha vuelto a entrar, o el torneo se ha recuperado con
+        // «Continuar torneo»): se la manda y la vuelve a jugar él
+        if (!h.match) { const m = activeMatchFor(h.pid); if (m) h.begin(m); }
+        if (!h.match) continue;
+        h.tick();
+        if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
+    }
 }
 
 // Carrera online: el invitado es un jugador más de la carrera (entra con la fecha de hoy, como
-// "Jugadores" de la carrera, con OVR 60 como un jugador nuevo, y juega los eventos que le toquen)
+// "Jugadores" de la carrera, con OVR 60 como un jugador nuevo, y juega los eventos que le toquen).
+// (El jugador del anfitrión ya es de la carrera: es el suyo.)
 function hostCareer() {
-    if (S.mode !== 'carrera' || !connected()) return;
+    const h = bySlot(GUEST_ID);
+    if (S.mode !== 'carrera' || !h) return;
     const c = activeCareer();
     if (!c || !['IDLE', 'EVENT_PENDING'].includes(c.state) || c.players.some(p => p.id === GUEST_ID)) return;
-    const g = S.host.guest;
+    const g = h.guest;
     const b = NEW_PLAYER_BASE;
     const added = c.addPlayers([{ id: GUEST_ID, nombre: g.name, microGame: b, macroGame: b, gameSens: b, stats: generateSubStats(b, b, b, g.name), spot: careerSpot(g.spot) }]);
     if (!added.length) return;
@@ -281,82 +394,110 @@ function saveCareer(c) {
     if (ui && ui.style.display !== 'none' && !modalOpen && activeCareer() === c) c.showCareerScreen();
 }
 
-// Datos compartidos que han cambiado (cada 2 s)
 // La conexión va atascada (lo que falta por salir): lo pesado espera
-const congested = () => !!(S.host && S.host.link && S.host.link.bufferedAmount > 256 * 1024);
+const congested = (h) => !!(h && h.link && h.link.bufferedAmount > 256 * 1024);
 
-function hostData(full = false) {
-    if (!connected() || (!full && congested())) return;
-    const m = S.data.next(full);
-    if (m) S.host.send(m);
+// Datos compartidos que han cambiado (cada 2 s)
+function hostData() { for (const h of live()) sendData(h, false); }
+function sendData(h, full) {
+    if (!full && congested(h)) return;
+    const m = h.data.next(full);
+    if (m) h.send(m);
 }
 
-// El invitado cambia su nombre o su spot: en la sala y en el torneo en curso
-function renameGuest(m) {
-    const g = S.host.guest;
+// Un invitado cambia su nombre o su spot: en la sala y en el torneo en curso
+function renameGuest(h, m) {
+    const g = h.guest, pid = h.pid;
     const name = (m.name != null && String(m.name).trim().slice(0, 18)) || g.name;   // (solo spot: el nombre no cambia)
     g.name = name;
     if (m.spot !== undefined) g.spot = m.spot || null;
+    showBadge();
+    // El jugador del anfitrión es el suyo de siempre (de la carrera, con su nombre): solo cambia el spot
+    if (pid === HUMAN_ID) {
+        if (m.spot === undefined) return;
+        const s = window.sim;
+        if (s && s.human) s.human.spot = g.spot;
+        if (S.mode === 'carrera' && typeof window.__careerSetHumanSpot === 'function') window.__careerSetHumanSpot(g.spot || '');
+        return;
+    }
     const s = window.sim;
-    for (const p of (s && s.allPlayers) || []) if (p.id === GUEST_ID) { p.nombre = name; if (m.spot !== undefined) p.spot = g.spot; }
-    for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === GUEST_ID) p.nombre = name;
+    for (const p of (s && s.allPlayers) || []) if (p.id === pid) { p.nombre = name; if (m.spot !== undefined) p.spot = g.spot; }
+    for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === pid) p.nombre = name;
     const c = activeCareer();
-    const cp = c && c.players.find(p => p.id === GUEST_ID);
+    const cp = c && c.players.find(p => p.id === pid);
     if (cp && (cp.nombre !== name || (m.spot !== undefined && m.spot !== cp.spot))) {
         cp.nombre = name;
         if (m.spot !== undefined && m.spot !== cp.spot) cp.spot = careerSpot(m.spot);
         saveCareer(c);
     }
-    showBadge();
 }
 
-// El torneo en directo para la pantalla de torneo del invitado, solo mientras la tiene delante:
+// El torneo en directo para la pantalla de torneo de cada invitado, solo mientras la tiene delante:
 // estado completo cada 1,5 s (al acabar, una última vez) y la partida que tenga abierta, entera, cada 0,5 s
 async function hostTour() {
-    if (!connected() || S.tourBusy || !S.tv || !S.tv.on || congested()) return;
-    const live = !!S.sentLive;
-    if (!live && S.tourLast !== 'live') return;
-    if (Date.now() - (S.tourAt || 0) < 1500) return;
+    if (S.tourBusy) return;
     const s = window.sim;
+    const due = live().filter(h => {
+        const st = h.st;
+        if (!st.tv || !st.tv.on || congested(h)) return false;
+        if (!st.sentLive && st.tourLast !== 'live') return false;
+        return Date.now() - (st.tourAt || 0) >= 1500;
+    });
+    if (!due.length) return;
     S.tourBusy = true;
     try {
         const json = typeof window.__netTournamentState === 'function' ? window.__netTournamentState() : null;
-        S.tourAt = Date.now();
-        S.tourLast = live ? 'live' : 'done';
-        if (!json) { S.host.send({ t: 'tour', none: true }); return; }   // (dúos: solo la pantalla del anfitrión)
-        S.host.send({ t: 'tour', ...(await pack(json)), at: Date.now(), paused: !!(s && s.isPaused), done: !live });
+        const packed = json ? await pack(json) : null;
+        for (const h of due) {
+            const live = !!h.st.sentLive;
+            h.st.tourAt = Date.now();
+            h.st.tourLast = live ? 'live' : 'done';
+            if (!packed) h.send({ t: 'tour', none: true });   // (dúos: solo la pantalla del anfitrión)
+            else h.send({ t: 'tour', ...packed, at: Date.now(), paused: !!(s && s.isPaused), done: !live });
+        }
     } catch (e) { console.warn('[red] torneo para el invitado', e); }
     finally { S.tourBusy = false; }
 }
 
 async function hostTourMatch() {
-    if (!connected() || S.tmBusy || !S.tv || !S.tv.on || S.tv.open == null || !S.sentLive || congested()) return;
-    const json = typeof window.__netTournamentMatch === 'function' ? window.__netTournamentMatch(S.tv.open) : null;
-    if (!json) return;
+    if (S.tmBusy) return;
+    const due = live().filter(h => h.st.tv && h.st.tv.on && h.st.tv.open != null && h.st.sentLive && !congested(h));
+    if (!due.length) return;
     S.tmBusy = true;
-    try { S.host.send({ t: 'tm', ...(await pack(json)), at: Date.now() }); }
-    catch (e) { console.warn('[red] partida para el invitado', e); }
+    try {
+        const packs = new Map();   // (los dos mirando la misma partida: se prepara una vez)
+        for (const h of due) {
+            const id = h.st.tv.open;
+            if (!packs.has(id)) {
+                const json = typeof window.__netTournamentMatch === 'function' ? window.__netTournamentMatch(id) : null;
+                packs.set(id, json ? await pack(json) : null);
+            }
+            const p = packs.get(id);
+            if (p) h.send({ t: 'tm', ...p, at: Date.now() });
+        }
+    } catch (e) { console.warn('[red] partida para el invitado', e); }
     finally { S.tmBusy = false; }
 }
 
 // Pausa del torneo y puntos del invitado (total y puesto en la clasificación), cuando cambian
-function hostStatus() {
+function hostStatus(h) {
+    const st = h.st;
     const s = window.sim;
     const gameUi = $('game-ui');
     const live = !!(s && s.isRunning && gameUi && gameUi.style.display !== 'none');
-    if (live !== S.sentLive) { S.sentLive = live; S.host.send({ t: 'live', on: live }); }
+    if (live !== st.sentLive) { st.sentLive = live; h.send({ t: 'live', on: live }); }
     const paused = !!(s && s.isRunning && s.isPaused);
-    if (paused !== S.sentPause) { S.sentPause = paused; S.host.send({ t: 'pause', on: paused }); }
+    if (paused !== st.sentPause) { st.sentPause = paused; h.send({ t: 'pause', on: paused }); }
     const all = (s && s.allPlayers) || [];
-    const g = all.find(p => p.id === GUEST_ID);
+    const g = all.find(p => p.id === h.pid);
     if (!g) return;
     const total = g.totalPoints || 0;
     const rank = 1 + all.filter(p => (p.totalPoints || 0) > total).length;
     const key = `${total}|${rank}|${all.length}`;
-    if (key !== S.sentPts) { S.sentPts = key; S.host.send({ t: 'pts', total, rank, of: all.length }); }
+    if (key !== st.sentPts) { st.sentPts = key; h.send({ t: 'pts', total, rank, of: all.length }); }
 }
 
-// Bajas de la partida del invitado, a su HUD
+// Bajas de la partida de cada invitado, a su HUD
 function hookFeed() {
     const s = window.sim;
     if (!s || s._netFeedHooked || typeof s.logGlobal !== 'function') return;
@@ -364,23 +505,26 @@ function hookFeed() {
     const orig = s.logGlobal.bind(s);
     s.logGlobal = (msg) => {
         orig(msg);
-        const h = S.host;
-        if (!h || !h.match) return;
         const m = String(msg).match(/^(.*)\s*\(Partida #(\d+)\)\s*$/);
-        if (m && Number(m[2]) === h.match.id && KILL.test(m[1])) h.feed(m[1].trim());
+        if (!m || !KILL.test(m[1])) return;
+        for (const h of live()) if (h.match && Number(m[2]) === h.match.id) h.feed(m[1].trim());
     };
 }
 
-// Pantalla del anfitrión para el invitado (si ha cambiado; como mucho una vez por segundo)
+// Pantalla del anfitrión para quien la mire (si ha cambiado; como mucho una vez por segundo)
 async function hostUI() {
-    if (!connected() || S.uiBusy || S.mirrorOn === false || congested()) return;   // (jugando su partida no la mira)
+    const want = live().filter(h => h.st.mirrorOn && !congested(h));   // (jugando su partida no la mira)
+    if (S.uiBusy || !want.length) return;
     S.uiBusy = true;
     try {
         const { html, meta } = await captureUI();
         const key = html + JSON.stringify(meta);
-        if (key !== S.lastUI) {
-            S.lastUI = key;
-            S.host.send({ t: 'ui', ...(await pack(html)), meta });
+        let packed = null;
+        for (const h of want) {
+            if (key === h.st.lastUI) continue;
+            h.st.lastUI = key;
+            packed = packed || await pack(html);
+            h.send({ t: 'ui', ...packed, meta });
         }
     } catch (e) { console.warn('[red] copia de la pantalla', e); }
     S.uiBusy = false;
@@ -395,12 +539,39 @@ function showBadge() {
         document.body.appendChild(b);
         b.addEventListener('click', (e) => {
             if (e.target.closest('[data-net-copy]')) navigator.clipboard?.writeText(S.code);
+            if (e.target.closest('[data-net-swap]')) swapSlots();
         });
     }
-    const g = S.host && S.host.guest;
-    const who = connected() ? `✅ ${esc(g.name)} conectado` : (S.pending ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
-    b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${who}</span>`;
-    status(connected() ? `${g.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
+    const who = (pid) => { const h = bySlot(pid); return h ? `✅ ${esc(h.guest.name)}` : '⏳ sin conectar (lo lleva la IA)'; };
+    if (S.dedicated) {
+        b.classList.add('ded');
+        b.innerHTML = `<b>🖥️ Anfitrión dedicado · ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span>`
+            + `<span class="nb-who">🎮 Jugador del anfitrión: ${who(HUMAN_ID)}</span><span class="nb-who">🎮 Invitado: ${who(GUEST_ID)}</span>`
+            + `<span class="nb-who nb-note">Este ordenador no juega: no cierres ni ocultes esta pestaña${S.pending.size ? ' · alguien se está uniendo…' : ''}</span>`
+            + (live().length === 2 ? `<button type="button" class="net-btn" data-net-swap title="Si cada uno ha entrado con el jugador del otro">⇄ Intercambiar jugadores</button>` : '');
+        status(`Sala ${S.code} abierta. Entrad desde vuestros ordenadores con «Unirse»: el primero juega con el jugador del anfitrión.`);
+    } else {
+        const h = bySlot(GUEST_ID);
+        const w = h ? `✅ ${esc(h.guest.name)} conectado` : (S.pending.size ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
+        b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${w}</span>`;
+        status(h ? `${h.guest.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
+    }
+    // Quién hay en la sala, a cada uno
+    const list = live().map(h => ({ pid: h.pid, name: h.guest.name }));
+    const key = JSON.stringify(list);
+    if (key !== S.whoKey) { S.whoKey = key; for (const h of live()) h.send({ t: 'who', list }); }
+}
+
+// Cada uno entró con el jugador del otro: se cambian (los dos vuelven a entrar solos en un momento)
+function swapSlots() {
+    const a = bySlot(HUMAN_ID), b = bySlot(GUEST_ID);
+    if (!a || !b || !a.guest.token || !b.guest.token) return;
+    S.slotOf[a.guest.token] = GUEST_ID;
+    S.slotOf[b.guest.token] = HUMAN_ID;
+    saveSlots();
+    for (const h of [a, b]) h.send({ t: 'note', text: '⇄ Cambio de jugador: vuelves a entrar en un momento' });
+    setTimeout(() => { a.link.close(); b.link.close(); }, 400);
+    toast('⇄ Jugadores intercambiados: vuelven a entrar solos');
 }
 
 // ====================================================================================
@@ -445,7 +616,7 @@ function attachGuest(link) {
         onClose: () => {
             if (S.guest !== g) return;
             S.guest = null;
-            if (S.full) setBar('⛔ La sala ya tiene otro invitado');
+            if (S.full) setBar('⛔ La sala está llena');
             else if (!S.leaving) reconnect();
         },
     });
@@ -484,12 +655,12 @@ function guestSim() {
 // anfitrión" enseña lo que ve él (el torneo en directo, que solo corre en su ordenador).
 function enterGuestUI() {
     guestSim();
-    lockGuest();
+    lockGuest(guestForward);
     import('../../career.js').then(C => {
         const orig = C.Career.deserialize;
         C.Career.deserialize = function (data) {
             const c = orig.call(this, data);
-            const me = c.players.find(p => p.id === GUEST_ID);
+            const me = c.players.find(p => p.id === S.myId);
             if (me) c.players.forEach(p => { p.isHuman = p === me; });
             return c;
         };
@@ -529,6 +700,21 @@ function enterGuestUI() {
     document.body.appendChild(mirror);
     makeReadOnly(mirror);
     setBar();
+}
+
+// Anfitrión dedicado: los botones de la carrera y del torneo se los pide al anfitrión
+function guestForward(act, el) {
+    if (!S.ctrl || !S.guest) return false;
+    const m = { t: 'do', what: act };
+    if (act === 'skip') {
+        const n = /\((\d+) d[ií]a/.exec(el.textContent || '');
+        if (!n) return false;
+        m.days = Number(n[1]);
+        $('career-calendar-modal')?.classList.remove('active');   // (verá los días pasar en su pantalla)
+    }
+    S.guest.send(m);
+    toast('📨 Enviado al anfitrión');
+    return true;
 }
 
 function openMirror() {
@@ -599,7 +785,17 @@ async function refreshGuestScreens() {
 }
 
 async function onGuestExtra(m) {
-    if (m.t === 'room') { S.mode = m.mode in MODES ? m.mode : 'torneo'; S.hostName = m.host; setBar(); return; }
+    if (m.t === 'room') {
+        S.mode = m.mode in MODES ? m.mode : 'torneo'; S.hostName = m.host;
+        const id = m.pid ?? GUEST_ID;
+        if (id !== S.myId) { S.myId = id; S.careerDirty = true; refreshGuestScreens(); }
+        S.ctrl = !!m.ctrl;   // anfitrión dedicado: sus botones de carrera y torneo se los pide al anfitrión
+        document.body.classList.toggle('net-ctrl', S.ctrl);
+        setBar();
+        return;
+    }
+    if (m.t === 'who') { S.who = m.list || []; setBar(); return; }
+    if (m.t === 'note') { toast(m.text); return; }
     if (m.t === 'data') { onGuestData(m); return; }
     if (m.t === 'live') {
         S.hostLive = !!m.on;
@@ -613,11 +809,14 @@ async function onGuestExtra(m) {
     if (m.t === 'tour') {
         if (m.none) { S.tourNone = true; setBar(); return; }
         S.tourNone = false;
+        S.tourDone = !!m.done;
         const seq = (S.tourSeq = (S.tourSeq || 0) + 1);
         try {
             const json = await unpack(m);
             if (seq !== S.tourSeq || !tv()) return;   // ya ha llegado otro más nuevo
             tv().apply(json, { paused: !!m.paused, done: !!m.done });
+            const fin = $('btn-finish-tournament');
+            if (fin && S.ctrl) fin.disabled = !m.done;   // (anfitrión dedicado: cerrar el torneo acabado)
             if (S.tourWant && !tv().shown() && !playOpen) tv().show();
         } catch (e) { console.warn('[red] torneo del anfitrión', e); }
         setBar();
@@ -669,7 +868,9 @@ function setBar(note) {
         ? `<button class="net-btn${S.mirrorOpen ? ' on' : ''}" data-net-act="mirror">${S.mirrorOpen ? '✕ Cerrar pantalla del anfitrión' : '📺 Pantalla del anfitrión'}</button>` : '';
     const pts = S.pts ? ` · 🏆 <b>${S.pts.total} pts</b> (${S.pts.rank}º de ${S.pts.of})` : '';
     const pause = window.sim && window.sim.netGuest && window.sim.isPaused ? ' · <b>⏸ Torneo en pausa</b>' : '';
-    const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''}${pts}${pause}`
+    const other = (S.who || []).find(x => x.pid !== S.myId);
+    const host = S.ctrl ? ' · 🖥️ anfitrión dedicado' + (other ? ` · con ${esc(other.name)}` : '') : (S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : '');
+    const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${host}${pts}${pause}`
         + `${S.barNote ? ` · ${esc(S.barNote)}` : ''}</span>`
         + `${btn}${tourBtn}${mirrorBtn}<button class="net-btn" data-net-act="leave">Salir</button>`;
     if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
@@ -826,7 +1027,13 @@ function injectStyle() {
     .net-end { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: rgba(5,8,20,0.6); }
     .net-endpanel { background: rgba(15,23,42,0.96); border: 1px solid #f97316; border-radius: 14px; padding: 24px 30px; text-align: center; color: #fff; font-family: Inter, sans-serif; max-width: 92vw; }
     .net-place { font: 800 3.6rem Outfit, Inter, sans-serif; color: #f97316; line-height: 1; }
-    .net-endbtns { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }`;
+    .net-endbtns { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }
+    .net-ded-row { display: flex; gap: 8px; align-items: flex-start; font-size: 0.82rem; opacity: 0.85; cursor: pointer; line-height: 1.4; }
+    .net-ded-row input { margin-top: 3px; accent-color: #f97316; }
+    .net-badge.ded { font-size: 14px; padding: 12px 16px; max-width: 420px; }
+    .net-badge.ded .nb-note { margin-top: 4px; font-size: 12px; color: #fbbf24; }
+    .net-badge.ded .net-btn { margin-top: 8px; padding: 5px 10px; font-size: 12px; }
+    body.net-dedicated #tp-widget { display: none !important; }   /* (su jugador lo juega otro ordenador) */`;
     const st = document.createElement('style');
     st.textContent = css;
     document.head.appendChild(st);
