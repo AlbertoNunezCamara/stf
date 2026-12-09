@@ -4,7 +4,7 @@
 // apareciendo a trozos repartidos (ver withFill).
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
-    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
+    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, START_HP } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
 const MAX = 500;
@@ -239,10 +239,13 @@ function patternGeometry(key) {
 // metal (3 x 3). Los trozos salen de la posición en la pieza (no de la textura), así que coinciden
 // por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z). Terminada,
 // la pieza queda entera (sin huecos).
-// Cada instancia lleva aFill = (avance 0–1, semilla de la pieza); terminada, avance 2.
+// Al dañarse va perdiendo trozos al azar (más cuanto más dañada) y los recupera al repararse.
+// Plano y pieza usan la misma geometría y matriz: lo que dibuja uno lo descarta el otro, sin
+// solaparse (con el plano un poco más grande, parpadeaban en los bordes de los trozos).
+// Cada instancia lleva aFill = (avance 0–1, semilla de la pieza, daño 0–1); terminada, avance 2.
 const FILL_DONE = 2;
 const FILL_GLSL = `
-varying vec2 vFill;
+varying vec3 vFill;
 varying vec3 vFillPos;
 float fillHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 // Trozo (bloque) de la pieza en el punto st (0–1)
@@ -261,9 +264,9 @@ vec2 fillCell(vec2 st) {
 function withFill(material, mat, wall, mode) {
     // mode: 'mat' (la pieza), 'plan' (lo que falta) o 'depth' (sombra)
     material.defines = Object.assign(material.defines || {}, { FILL_MAT: MATS.indexOf(mat), FILL_WALL: wall ? 1 : 0 });
-    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5) discard;';
+    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5 || fillLost > 0.5) discard;';
     material.onBeforeCompile = (sh) => {
-        sh.vertexShader = 'attribute vec2 aFill;\nvarying vec2 vFill;\nvarying vec3 vFillPos;\n'
+        sh.vertexShader = 'attribute vec3 aFill;\nvarying vec3 vFill;\nvarying vec3 vFillPos;\n'
             + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
         sh.fragmentShader = FILL_GLSL + sh.fragmentShader.replace('void main() {', [
             'void main() {',
@@ -278,6 +281,7 @@ function withFill(material, mat, wall, mode) {
             '    fillR = mix(fillR, clamp(fillSt.y, 0.0, 1.0), 0.3);',   // algo más pronto abajo
             '#endif',
             '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
+            '    float fillLost = fillHash(fillC + vFill.y + 41.7) < vFill.z ? 1.0 : 0.0;',   // trozo perdido por daño
             '    ' + cut, ''].join('\n'));
     };
     material.customProgramCacheKey = () => 'stf-fill-' + mode;
@@ -285,12 +289,16 @@ function withFill(material, mat, wall, mode) {
 }
 // Lo construido de la pieza b (aFill): sale con algunos trozos y se llena con el tiempo de su
 // material (lo mismo al reconstruirse tras editarla); la semilla, el orden de los trozos
+// Daño: lo que le falta de vida respecto a la que debería tener (construyéndose, la que lleva
+// ganada); con poco daño no pierde nada y casi rota, la mayor parte de los trozos
 function fillOf(b, now) {
     const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
-    if (b.done) return [FILL_DONE, seed];
     const def = BUILD_MATS[b.mat];
-    const k = Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
-    return [0.08 + 0.92 * k, seed];
+    const k = b.done ? 1 : Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
+    const should = (b.max || 1) * (b.done ? 1 : START_HP + (1 - START_HP) * k);
+    const dmg = Math.max(0, Math.min(1, 1 - (b.hp != null ? b.hp : should) / should));
+    const lost = dmg < 0.08 ? 0 : Math.min(0.85, (dmg - 0.08) * 1.05);
+    return [b.done ? FILL_DONE : 0.08 + 0.92 * k, seed, lost];
 }
 
 // Tecla dibujada como una tecla de teclado (para el aviso de editar)
@@ -407,8 +415,8 @@ export class BuildsView {
     // Copia de la geometría con su atributo de relleno por instancia (cada malla el suyo)
     fillGeometry(key, cap) {
         const g = this.geometry(key).clone();
-        const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
-        for (let i = 0; i < cap; i++) a.setXY(i, FILL_DONE, 0);
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        for (let i = 0; i < cap; i++) a.setXYZ(i, FILL_DONE, 0, 0);
         g.setAttribute('aFill', a);
         return g;
     }
@@ -462,8 +470,8 @@ export class BuildsView {
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
             if (see) { counts[mesh.uuid] = n + 1; continue; }
-            const [fk, fs] = fillOf(b, now);
-            mesh.geometry.attributes.aFill.setXY(n, fk, fs);
+            const [fk, fs, fd] = fillOf(b, now);
+            mesh.geometry.attributes.aFill.setXYZ(n, fk, fs, fd);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -474,10 +482,8 @@ export class BuildsView {
                 const bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k < bp.instanceMatrix.count) {
-                    s.multiplyScalar(1.01);
-                    m4.compose(p, q, s);
-                    bp.setMatrixAt(k, m4);
-                    bp.geometry.attributes.aFill.setXY(k, fk, fs);
+                    bp.setMatrixAt(k, m4);    // misma matriz que la pieza (ver withFill)
+                    bp.geometry.attributes.aFill.setXYZ(k, fk, fs, fd);
                     bpCounts[bp.uuid] = k + 1;
                 }
             }
