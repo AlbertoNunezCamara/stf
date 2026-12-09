@@ -323,6 +323,13 @@ class CalendarEvent {
     }
 }
 
+// Imagen de un torneo en el calendario. Las cups nuevas usan las de la Cash Cup hasta tener las suyas.
+const TOURNAMENT_IMG = {
+    SOLO_CASH_CUP_OPEN: 'CASH_CUP_OPEN', DUOS_CASH_CUP_OPEN: 'CASH_CUP_OPEN', ELIMINATION_CUP: 'CASH_CUP_OPEN', KILL_RACE: 'CASH_CUP_OPEN',
+    SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL'
+};
+const tournamentImg = (presetId) => `img/torneos/${TOURNAMENT_IMG[presetId] || presetId}.png`;
+
 // --- SEASON CALENDAR GENERATION ---
 
 function sortEvents(events) {
@@ -331,6 +338,47 @@ function sortEvents(events) {
         if (a.date.month !== b.date.month) return a.date.month - b.date.month;
         return a.date.day - b.date.day;
     });
+}
+
+// Orden de las 6 cups de cada temporada (martes/miércoles, todas con lobbies de 20)
+const CUP_SLOTS = ['SOLO', 'ELIMINATION', 'DUOS', 'KILL_RACE', 'SOLO', 'DUOS'];
+
+// Eventos de una cup: Elimination y Kill Race son un solo día; Solo y Duos, Open (martes) + Final (miércoles)
+function cupEvents(kind, n, tueDate, wedDate) {
+    if (kind === 'ELIMINATION') return [new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, 1)];
+    if (kind === 'KILL_RACE') return [new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, 1)];
+    const isDuos = kind === 'DUOS';
+    const label = isDuos ? 'Duos Cash Cup' : 'Solo Cash Cup';
+    const open = new CalendarEvent(tueDate, isDuos ? 'DUOS_CASH_CUP_OPEN' : 'SOLO_CASH_CUP_OPEN', `${label} Open #${n}`, 1);
+    const final = new CalendarEvent(wedDate, isDuos ? 'DUOS_CASH_CUP_FINALS' : 'SOLO_CASH_CUP_FINAL', `${label} Final #${n}`, 1.5, {
+        qualifiesFrom: open.id,
+        qualifyTop: isDuos ? 10 : 20 // duos: 10 equipos; solo: 20 jugadores
+    });
+    return [open, final];
+}
+
+// Carreras guardadas con el calendario antiguo (Cash Cup de 16): las Cash Cup aún por jugar (de mañana en
+// adelante) pasan a la cup que toca en su hueco. Las ya jugadas (o de hoy) se quedan como estaban.
+function migrateOldCashCups(career) {
+    const key = (d) => d.year * 10000 + d.month * 100 + d.day;
+    const today = key(career.currentDate || { year: 0, month: 0, day: 0 });
+    const opens = career.calendar.filter(e => e.presetId === 'CASH_CUP_OPEN').sort((a, b) => key(a.date) - key(b.date));
+    if (!opens.length) return 0;
+    const count = { SOLO: 0, ELIMINATION: 0, DUOS: 0, KILL_RACE: 0 };
+    let changed = 0;
+    opens.forEach((open, idx) => {
+        const kind = CUP_SLOTS[idx % CUP_SLOTS.length];
+        const n = ++count[kind];
+        if (open.status !== 'SCHEDULED' || key(open.date) <= today) return;
+        const final = career.calendar.find(e => e.qualifiesFrom === open.id);
+        if (final && final.status !== 'SCHEDULED') return;
+        const wed = final ? final.date : addDays(open.date, 1);
+        career.calendar = career.calendar.filter(e => e !== open && e !== final);
+        career.calendar.push(...cupEvents(kind, n, { ...open.date }, { ...wed }));
+        changed++;
+    });
+    if (changed) sortEvents(career.calendar);
+    return changed;
 }
 
 function generateSeasonCalendar(absoluteSeason, lobby = 16) {
@@ -353,7 +401,6 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
 
     // --- 6 CUPS POR TEMPORADA (martes/miércoles, todas con lobbies de 20) ---
     // Orden: Solo Cash Cup (Open+Final), Elimination Cup, Duos Cash Cup (Open+Final), Kill Race, Solo, Duos.
-    const CUP_SLOTS = ['SOLO', 'ELIMINATION', 'DUOS', 'KILL_RACE', 'SOLO', 'DUOS'];
     const excludedCashCupWeeks = [1, 3, 5, 7, 10, 12];
     const cupWeeks = [];
     for (let week = 1; week <= 12; week++) if (!excludedCashCupWeeks.includes(week)) cupWeeks.push(week);
@@ -363,17 +410,7 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
         const weekOffset = (week - 1) * 7;
         const tueDate = addDays(baseMonday, weekOffset + 1); // Martes
         const wedDate = addDays(baseMonday, weekOffset + 2); // Miércoles
-        const n = ++cupCount[kind];
-        if (kind === 'ELIMINATION') { events.push(new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, 1)); return; }
-        if (kind === 'KILL_RACE') { events.push(new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, 1)); return; }
-        const isDuos = kind === 'DUOS';
-        const label = isDuos ? 'Duos Cash Cup' : 'Solo Cash Cup';
-        const open = new CalendarEvent(tueDate, isDuos ? 'DUOS_CASH_CUP_OPEN' : 'SOLO_CASH_CUP_OPEN', `${label} Open #${n}`, 1);
-        events.push(open);
-        events.push(new CalendarEvent(wedDate, isDuos ? 'DUOS_CASH_CUP_FINALS' : 'SOLO_CASH_CUP_FINAL', `${label} Final #${n}`, 1.5, {
-            qualifiesFrom: open.id,
-            qualifyTop: isDuos ? 10 : 20 // duos: 10 equipos; solo: 20 jugadores
-        }));
+        events.push(...cupEvents(kind, ++cupCount[kind], tueDate, wedDate));
     });
 
     // --- FNCS: 3 weeks of qualifiers + semi-finals + grand finals ---
@@ -2096,6 +2133,8 @@ class Career {
         }));
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize === 20 ? 20 : 16;
+        const migrated = migrateOldCashCups(c); // calendario antiguo → cups nuevas
+        if (migrated) console.log(`Carrera: ${migrated} Cash Cup pendientes pasan al formato nuevo de cups`);
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
@@ -2496,7 +2535,7 @@ function _generateCalendarGrid(career, viewMonth, viewYear) {
                     const isDone = e.status === 'COMPLETED';
                     const isPast = isDone;
                     html += `<div class="cal-grid-event${isPast ? ' cal-grid-event-past' : ''}" data-event-id="${e.id}" style="--evt-color: ${color};">`;
-                    html += `<img src="img/torneos/${e.presetId}.png" class="cal-event-img" title="${e.name}" alt="${e.name}">`;
+                    html += `<img src="${tournamentImg(e.presetId)}" class="cal-event-img" title="${e.name}" alt="${e.name}">`;
                     if (isDone) html += '<div class="cal-event-done-overlay"><i class="fas fa-check"></i></div>';
                     html += '</div>';
                 });
