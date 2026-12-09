@@ -28,6 +28,7 @@ import * as NoMats from './NoMats.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
+import * as Duo from './Duo.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -53,9 +54,9 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero'
 };
-const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating' };
+const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -650,6 +651,7 @@ function fightValue(match, p, b, m, c, now) {
         const hisN = 1 + (up(e.teammate) && hyp(e.teammate.x, e.teammate.y, e.x, e.y) < 12 ? 1 : 0);
         numbers = mine - hisN;
         v += numbers * (0.12 + pick * 0.16);
+        v += Duo.fightAdjust(match, p, b, e, easy, pick);   // solo o con el compañero lejos: se lo piensa
     }
     return { v, adv, third: busyWith, d, nearMe, numbers, punish, reloading: !am.ready };
 }
@@ -762,7 +764,7 @@ export function think(match, p, now) {
     const mate = p.teammate;
     if (mate && mate.alive && mate.isKnocked) {
         const danger = nearest && nd < 6 && memVisible(nearest, now) ? 1 : 0;
-        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp), { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
+        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35), { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
         say(match, mate, 'knocked', 'Me han tumbado, ¡levántame!', now, 12000);
     } else if (mate && mate.globalPlayer && !mate.alive && !mate.isKnocked && match.rebootVans && match.rebootVans.length) {
         let van = b.van;
@@ -1024,7 +1026,9 @@ export function think(match, p, now) {
         const dm = hyp(p.x, p.y, mate.x, mate.y);
         if (dm > 7) add('REGROUP', 0.2 + Math.min(0.5, (dm - 7) / 25), { x: mate.x, y: mate.y, why: `Se ha separado de ${mate.nombre} (${Math.round(dm * 8)} m)` });
     }
+    Duo.goals(match, p, b, c, add, now);   // IGL, ayudar, cubrir, órdenes del jugador (ai/Duo.js)
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
+    Duo.filter(match, p, b, opts, c, now);
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
     const noise = (0.04 + (1 - gs) * 0.2) * (1 - gsP * 0.8) + b.tilt * 0.15;
@@ -1153,7 +1157,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD']);
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1297,6 +1301,7 @@ function actCore(match, p, now) {
     const move = actInner(match, p, now);
     const b = brainOf(p);
     opportunity(match, p, b, now);
+    Duo.tick(match, p, b, now);   // dúo: compartir y avisos
     fireDiscipline(match, p, b, now);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -1421,7 +1426,7 @@ function patchCover(match, p, b, now) {
 // (despacio, sin ruido de pasos, más difícil de ver y de acertar si está quieto); y en momentos
 // concretos se desliza (acelerón: entrar con escopeta, esquivar balas a campo abierto, bajar una
 // cuesta). Trepar lo hace MatchPlayer al encontrarse un obstáculo bajo. Todo según sus stats.
-const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT']);
+const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER']);
 function moveStyle(match, p, b, now, move) {
     const g = b.goal;
     const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
@@ -1580,6 +1585,8 @@ function actInner(match, p, now) {
             return { x: it.x, y: it.y };
         }
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
+        case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
+        case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
         case 'IDLE': {
             // Nada mejor que hacer: no plantado a campo abierto. A su sitio de la zona; ya allí,
             // encajado si tiene materiales o, si no, a un refugio cercano (árbol, roca, casa)
@@ -1659,7 +1666,11 @@ function actInner(match, p, now) {
             // Está fuera de la zona: no se queda parado a campo abierto; va al borde que da a él
             return waitAtEdge(toZone(m.x, m.y));
         }
-        case 'FIGHT': case 'THIRD': return fightMove(match, p, b, g, now, inZone, visibleFoe, toZone);
+        case 'FIGHT': case 'THIRD': {
+            const fl = Duo.flank(match, p, b, g, now, visibleFoe);   // dúo: uno rodea (ai/Duo.js)
+            if (fl) return fl;
+            return fightMove(match, p, b, g, now, inZone, visibleFoe, toZone);
+        }
     }
     return null;
 }
@@ -2381,3 +2392,5 @@ export function describe(p) {
         comms: bd ? bd.log.slice(0, 4) : [], history: b.history.slice(0, 4), ctx: b.ctx
     };
 }
+// Dúos (ai/Duo.js): le pasa las utilidades del cerebro
+Duo.init({ st, memVisible, say, boardOf });
