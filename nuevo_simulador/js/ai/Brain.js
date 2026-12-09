@@ -571,6 +571,8 @@ function fightValue(match, p, b, m, c, now) {
         contest += (rnd() - 0.5) * (1 - prep) * 0.4;
     }
     const surv = st(p, 'survival');
+    // Open: al que se encierra a campear (suele ser de los flojos) se le va a buscar
+    if (mind.type !== 'closed' && (e.isBoxed || (e.isHuman && Builds.enclosure(match, e).walls >= 3))) bonus += 0.1 + agr * 0.12 + (e.isHuman ? 0.08 : 0);
     let v = -0.45 + contest + agr * agrW + bonus + adv * (0.35 + pick * 0.9) + third - crowd * (0.06 + pick * 0.14) * crowdK - (d / 20) * 0.35 * distK;
     // Instinto de supervivencia: con mucha gente viva, una pelea que no hace falta es regalar
     // puestos (y más en un lobby cerrado, donde la colocación vale mucho). Los que sobreviven y
@@ -1294,6 +1296,7 @@ function fireDiscipline(match, p, b, now) {
 function actCore(match, p, now) {
     const move = actInner(match, p, now);
     const b = brainOf(p);
+    opportunity(match, p, b, now);
     fireDiscipline(match, p, b, now);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -1842,6 +1845,66 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     return move;
 }
 
+// Al descubierto para p: ni encajado ni con paredes alrededor, ni tras una construcción, un coche,
+// una roca... (a pecho descubierto en campo abierto)
+function exposed(match, p, e, now) {
+    if (e.isBoxed || e.isKnocked) return false;
+    if (World.bodyCovered(e, p)) return false;
+    if (Builds.enclosure(match, e).walls >= 2) return false;
+    const s = match.sightBetween(p, e, now);
+    return !!(s && s.visible && !s.piece);
+}
+
+// Ocasión de tiro contra el jugador humano (solo contra él: entre bots siguen con su cautela).
+// Rotando, aguantando, looteando o picando:
+//  · si va a pecho descubierto a tiro, según el jugador (openOnPasser: de espaldas, vida,
+//    agresividad, distancia, surge) le dispara aunque no le haya hecho nada, y si puede le mata;
+//  · si está metido en su caja: tocado de vida, le spamean la pared para que no se cure; y en un
+//    open, al que se encierra a campear se le pushea (suele ser de los flojos)
+const OPP_GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'LOOT', 'PICKUP', 'SURGE_POS', 'FARM', 'REGROUP']);
+function opportunity(match, p, b, now) {
+    if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) return;
+    let m = null;
+    for (const o of b.mem.values()) if (o.ref && o.ref.isHuman) { m = o; break; }
+    if (!m || !memVisible(m, now)) return;
+    const e = m.ref;
+    if (!e.alive || e.isKnocked || !isFoe(p, e)) return;
+    const d = hyp(p.x, p.y, e.x, e.y);
+    if (d > rangeOf('RIFLE')) return;
+    if (e.isBoxed || Builds.enclosure(match, e).walls >= 2) {
+        if (!spamBox(match, p, b, m, d, now)) return;
+        if (p.isFarming) { p.isFarming = false; b.farm = null; }
+        p.shootTarget = e; p.shootMode = 'commit';   // (commit: también dispara a las paredes)
+        return;
+    }
+    if (!exposed(match, p, e, now) || !openOnPasser(match, p, b, e, d, now)) return;
+    if (p.isFarming) { p.isFarming = false; b.farm = null; }
+    p.shootTarget = e; p.shootMode = d < 3 ? 'defend' : 'tag';
+}
+
+// ¿Le spamea la caja? Tocado (sabe que va low: se lo ha visto u oye curarse) → no le deja curarse;
+// en un open, además, se le pushea aunque esté entero. Según agresividad, su propia vida y distancia
+function spamBox(match, p, b, m, d, now) {
+    const e = m.ref;
+    const k = b.spam;
+    if (k && now < k.until) return k.yes;
+    const hisHp = m.hpEst != null ? m.hpEst : e.hp + (e.shield || 0);
+    const myHp = p.hp + (p.shield || 0);
+    const agr = clamp(st(p, 'aggression') + b.tilt * 0.3);
+    const open = !b.mind || b.mind.type !== 'closed';
+    let w = -0.35 + agr * 0.5 + st(p, 'gameSense') * 0.15;
+    if (hisHp < 100) w += 0.55; else if (hisHp < 150) w += 0.3;
+    if (e.isHealing || m.by === 'ruido de curarse') w += 0.3;
+    if (open) w += 0.35;
+    if (myHp < 80) w -= 0.45; else if (myHp < 130) w -= 0.15;
+    w -= clamp((d - 4) / 10) * 0.35;
+    if (p.surgeStatus === 'BELOW') w += 0.2;
+    const yes = rnd() < clamp(0.5 + w);
+    b.spam = { until: now + 3000 + rnd() * 2000, yes };
+    if (yes) say(match, p, 'spam', open && hisHp >= 150 ? `${e.nombre} se ha encerrado a campear: le pushea` : `${e.nombre} va tocado en su caja: le spamea la pared para que no se cure`, now);
+    return yes;
+}
+
 // Le está provocando: le apunta, va a por él, le acaba de dar, o está derribado (rematar)
 function provoked(p, e, now) {
     return e.shootTarget === p || e.isKnocked || (p.lastThreat === e && now - (p.lastThreatTime || 0) < 2500)
@@ -1866,8 +1929,9 @@ function movingAway(e, p) {
 function openOnPasser(match, p, b, e, d, now) {
     const back = unawareOf(e, p, now) || movingAway(e, p);
     const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
+    const exp = !!e.isHuman && exposed(match, p, e, now);   // (entre bots, como antes)
     const k = b.peek;
-    if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt) return k.yes;
+    if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt && k.exp === exp) return k.yes;
     const myHp = p.hp + (p.shield || 0);
     const agr = st(p, 'aggression');
     const sg = clamp((b.ctx && b.ctx.surge) || 0);
@@ -1875,12 +1939,15 @@ function openOnPasser(match, p, b, e, d, now) {
     let w = -0.05 + agr * 0.5 + (back ? 0.5 : -0.3);
     if (hurt) w += 0.3;
     if (myHp < 110) w -= hurt ? 0.05 : 0.5;
-    w += sg * 0.6 - cau * 0.2 * (1 - sg);
+    // Al descubierto (sin construir ni cobertura): daño gratis, nadie le deja pasar tranquilo
+    // (y más si él mismo está tapado)
+    if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0);
+    w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1);
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;
     w -= Lessons.amount(b, 'peek');   // (abrió así en otras partidas y le salió mal)
     const yes = d <= rangeOf('RIFLE') && rnd() < clamp(w);
-    b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, yes };
+    b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, exp, yes };
     if (yes && (!b.peekSaid || now - b.peekSaid > 8000)) {
         b.peekSaid = now;
         b.history.unshift({ t: now, text: back ? `${e.nombre} pasa de espaldas: abre y le dispara` : hurt ? `${e.nombre} va tocado: abre a por el refill` : `Abre para darle a ${e.nombre}` });
@@ -2273,7 +2340,7 @@ export function motionAim(a, b, dist, now) {
     const along = vx * ux + vy * uy;
     const lat = Math.hypot(vx - along * ux, vy - along * uy);
     const ang = lat / Math.max(0.6, dist);                     // rad/s
-    k *= 1 - clamp(ang / 0.7) * 0.42 * (1 - tr * 0.6);
+    k *= 1 - clamp(ang / 0.7) * (b.isHuman ? 0.3 : 0.42) * (1 - tr * 0.6);
     // Cambios de dirección: se guarda en el blanco (lo comparten todos los que le disparan)
     const J = b._jig || (b._jig = { vx, vy, t: now, flip: 0 });
     if (now - J.t > 120) {
