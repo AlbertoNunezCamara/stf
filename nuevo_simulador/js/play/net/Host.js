@@ -82,6 +82,7 @@ export class HostSession {
         this.lDiff = new KeyedDiff();
         this.cDiff = new KeyedDiff();
         this.wDiff = new KeyedDiff();
+        this.oDiff = new KeyedDiff();
         this.aliveKey = '';
         this.send({
             t: 'start', now: Date.now(), guestId: GUEST_ID, matchId: match.id,
@@ -117,6 +118,7 @@ export class HostSession {
         put('L', this.lDiff.diff(m.floorLoot || [], it => it.id));
         put('C', this.cDiff.diff(m.chests || [], c => c.id));
         put('W', this.wDiff.diff(mapDamage(), d => d.k));
+        put('O', this.oDiff.diff(objDamage(), d => d.k));
         if (s.P || s.B) s.now = Date.now();
         if (any) this.stats.bytes += JSON.stringify(s).length;
         return any ? s : null;
@@ -159,6 +161,17 @@ export class HostSession {
 
     feed(text) { this.send({ t: 'feed', text }); }
     close() { this.link.close(); }
+}
+
+// Objetos del mapa (árboles, rocas, coches...) dañados (hp) o rotos (-1). Su id es el mismo en los dos
+// navegadores (el mapa se genera igual)
+function objDamage() {
+    const out = [];
+    for (const ob of World.objects || []) {
+        if (!ob.alive) out.push({ k: ob.id, hp: -1 });
+        else if (ob.hp < ob.maxHp) out.push({ k: ob.id, hp: Math.round(ob.hp) });
+    }
+    return out;
 }
 
 // Piezas de los edificios del mapa dañadas (hp) o rotas (-1)
