@@ -638,54 +638,14 @@ export class PlayView extends Viewer3D {
         if (p._slideAt && p._slideAt !== this._slideSnd) { this._slideSnd = p._slideAt; Sound.slide(); }
     }
 
-    // Nombre del compañero de dúo encima de su personaje (azul; rojo si está derribado)
-    drawMateTag(a, mate) {
-        if (!a.mateTag) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 256; canvas.height = 40;
-            const tex = new THREE.CanvasTexture(canvas);
-            tex.colorSpace = THREE.SRGBColorSpace;
-            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
-            sprite.scale.set(0.22, 0.22 * 40 / 256, 1);
-            sprite.renderOrder = 10;
-            sprite.center.set(0.5, 0);
-            sprite.position.y = 3.3;
-            a.group.add(sprite);
-            a.mateTag = { sprite, canvas, tex, key: '' };
-        }
-        const t = a.mateTag, knocked = !!mate.isKnocked;
-        t.sprite.visible = true;
-        const key = `${mate.nombre}|${knocked}`;
-        if (t.key === key) return;
-        t.key = key;
-        const c = t.canvas.getContext('2d');
-        c.clearRect(0, 0, 256, 40);
-        c.font = '800 28px Inter, sans-serif';
-        c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
-        const text = (knocked ? '▼ ' : '') + mate.nombre;
-        c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.9)';
-        c.strokeText(text, 128, 21);
-        c.fillStyle = knocked ? '#fca5a5' : '#7dd3fc';
-        c.fillText(text, 128, 21);
-        t.tex.needsUpdate = true;
-    }
-
-    disposeActor(a) {
-        super.disposeActor(a);
-        if (a.mateTag) { a.mateTag.tex.dispose(); a.mateTag.sprite.material.dispose(); }
-    }
-
     updateActors(match, dt, now) {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         super.updateActors(match, dt, now);
-        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales);
-        // espectando, sí
-        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating;
-        // En dúos, tu compañero lleva su nombre encima (solo el nombre)
-        const mate = p && p.teammate, ma = mate && this.actors.get(mate.id);
-        for (const act of this.actors.values()) if (act.mateTag) act.mateTag.sprite.visible = false;
-        if (ma && !this.spectating && ma.group.visible) this.drawMateTag(ma, mate);
+        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
+        // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
+        const mate = p && p.teammate;
+        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating || (!!mate && act.p === mate);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
