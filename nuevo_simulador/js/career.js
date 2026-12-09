@@ -323,9 +323,9 @@ class CalendarEvent {
     }
 }
 
-// Imagen de un torneo en el calendario. Las cups nuevas usan las de la Cash Cup hasta tener las suyas.
+// Imagen de un torneo en el calendario. Las Cash Cup Solo/Duos usan las de la Cash Cup; Kill Race usa la suya (KILL_RACE.png).
 const TOURNAMENT_IMG = {
-    SOLO_CASH_CUP_OPEN: 'CASH_CUP_OPEN', DUOS_CASH_CUP_OPEN: 'CASH_CUP_OPEN', ELIMINATION_CUP: 'CASH_CUP_OPEN', KILL_RACE: 'CASH_CUP_OPEN',
+    SOLO_CASH_CUP_OPEN: 'CASH_CUP_OPEN', DUOS_CASH_CUP_OPEN: 'CASH_CUP_OPEN', ELIMINATION_CUP: 'ELIMINATION',
     SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL'
 };
 const tournamentImg = (presetId) => `img/torneos/${TOURNAMENT_IMG[presetId] || presetId}.png`;
@@ -2866,7 +2866,7 @@ function renderCareerUI(career) {
         <div class="career-panel-main">
             ${nextUpcoming ? `
             <div class="career-next-event-panel panel">
-                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('img/torneos/${nextUpcoming.presetId.startsWith('FNCS') ? 'FNCS' : (nextUpcoming.presetId.includes('CASH_CUP') || ['ELIMINATION_CUP', 'KILL_RACE'].includes(nextUpcoming.presetId)) ? 'CASH_CUP' : nextUpcoming.presetId.startsWith('DREAMHACK') ? 'DREAMHACK' : nextUpcoming.presetId}_bg.png'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
+                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('img/torneos/${nextUpcoming.presetId.startsWith('FNCS') ? 'FNCS' : nextUpcoming.presetId.includes('CASH_CUP') ? 'CASH_CUP' : nextUpcoming.presetId === 'ELIMINATION_CUP' ? 'ELIMINATION' : nextUpcoming.presetId.startsWith('DREAMHACK') ? 'DREAMHACK' : nextUpcoming.presetId}_bg.png'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
                     <div class="career-event-main-info">
                         <div class="career-event-label">PROXIMO EVENTO</div>
                         <div class="career-event-name-big">${nextUpcoming.name}</div>
