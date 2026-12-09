@@ -311,6 +311,8 @@ export class Simulation {
             this.humanState = 'playing';
             if (typeof globalThis.onHumanMatch === 'function') globalThis.onHumanMatch(match, me);
         }
+        // Torneo online: el invitado (si está en este lobby) la juega desde su ordenador (play/net/tourney.js)
+        if (typeof globalThis.onGuestMatch === 'function') globalThis.onGuestMatch(match);
         // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
         this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
         this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);

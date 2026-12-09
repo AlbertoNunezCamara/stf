@@ -165,6 +165,14 @@
                     </div>
                     <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
                 </div>
+                <div class="menu-nav-item" data-section="online">
+                    <div class="menu-nav-icon"><i class="fas fa-globe"></i></div>
+                    <div class="menu-nav-text">
+                        <span class="menu-nav-label">ONLINE</span>
+                        <span class="menu-nav-desc">Torneo o carrera con un amigo</span>
+                    </div>
+                    <div class="menu-nav-arrow"><i class="fas fa-chevron-right"></i></div>
+                </div>
                 <a class="menu-nav-item menu-nav-link" href="jugar.html" style="text-decoration:none;color:inherit;">
                     <div class="menu-nav-icon"><i class="fas fa-gamepad"></i></div>
                     <div class="menu-nav-text">
@@ -244,6 +252,38 @@
                             <div class="menu-option-arrow"><i class="fas fa-chevron-right"></i></div>
                         </div>
                     </div>
+                </div>
+
+                <!-- ONLINE PANEL (js/play/net/tourney.js) -->
+                <div id="menu-panel-online" class="menu-panel">
+                    <div class="menu-panel-header">
+                        <h2><i class="fas fa-globe"></i> ONLINE</h2>
+                        <p>Torneo o carrera con un amigo, cada uno en su ordenador (prototipo)</p>
+                    </div>
+                    <div id="net-panel" class="net-online-grid">
+                        <div class="net-online-box">
+                            <h3>Tú</h3>
+                            <div class="net-online-row"><input id="net-t-name" maxlength="18" placeholder="Tu nombre"></div>
+                            <div class="net-online-row"><select id="net-t-spot" title="Spot de caída en tus partidas"></select></div>
+                        </div>
+                        <div class="net-online-box">
+                            <h3>Crear</h3>
+                            <p>Tú eres el anfitrión: montas el torneo o llevas la carrera, y lo puedes parar. Tu amigo juega sus partidas y ve tus menús.</p>
+                            <div class="net-online-row">
+                                <button type="button" class="net-btn main" data-net-create="torneo"><i class="fas fa-trophy"></i> Torneo online</button>
+                                <button type="button" class="net-btn main" data-net-create="carrera"><i class="fas fa-road"></i> Carrera online</button>
+                            </div>
+                        </div>
+                        <div class="net-online-box">
+                            <h3>Unirse</h3>
+                            <p>Escribe el código de la sala que te ha pasado el anfitrión.</p>
+                            <div class="net-online-row">
+                                <input id="net-t-code" maxlength="8" placeholder="Código" autocomplete="off" spellcheck="false">
+                                <button type="button" id="net-t-join" class="net-btn main">Unirse</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="net-t-status"></div>
                 </div>
 
                 <!-- JUGADORES PANEL -->
