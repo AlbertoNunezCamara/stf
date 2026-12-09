@@ -347,7 +347,7 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
     for (const p of players) {
         p._restless = (p._restless || 0) * REST_DECAY;
         // Memoria: en los spots que ya no son el suyo pierde una estrella por semana hasta olvidarlos
-        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
+        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot && k !== p.duoSpot) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
         if (isHumanPlayer(p) || !validSpot(p.spot)) continue;
         let chance = DAILY_CHANCE * timeBoost * (1 + p._restless);
         if (closedSet && closedSet.has(p)) chance *= 2;
@@ -405,6 +405,22 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
 
 // Tras un evento: datos reales por spot (rendimiento frente a lo esperable), prestigio del spot y descontento.
 // participants: CareerPlayer[] · results: [{ id, rank }]
+// Spot de un dúo (duos.js): como el cambio diario de solos, pero para el líder del equipo y frente a los
+// spots de dúo de los demás equipos. Devuelve { to, reason } o null si se queda.
+export function pickDuoSpot(career, leader, leaders, restless = 0) {
+    const proxy = { ...leader, spot: leader.duoSpot };
+    const pool = leaders.filter(o => o !== leader && o.duoSpot).map(o => ({ ...o, spot: o.duoSpot }));
+    const meet = () => Math.min(1, 10 / Math.max(10, pool.length + 1)); // lobbies de 10 equipos
+    const pressure = pressureFor(proxy, pool, meet, null);
+    const score = makeScorer(proxy, pressure, spotQuality(), career.spotMeta);
+    const cur = score(proxy.spot);
+    const tooPoor = !spotAllowedFor(proxy, proxy.spot);
+    const best = pickAmongTop(rankedAlternatives(proxy.spot, score, andAllowed(proxy)));
+    const margin = DAILY_MARGIN - Math.min(4, restless * 3);
+    if (!best || (!tooPoor && best.score > cur - margin)) return null;
+    return { to: best.s, reason: tooPoor ? 'loot' : null };
+}
+
 export function recordEventSpotData(career, participants, results, multiplier = 1) {
     if (!participants || participants.length < 4) return;
     career.spotMeta = career.spotMeta || {};
