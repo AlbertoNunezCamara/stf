@@ -1423,16 +1423,31 @@ function startTournament() {
         const allDuos = duosDb.getDuos();
         const chosenDuos = allDuos.filter(d => customSelectedDuoIds.has(d.id));
 
-        if (chosenDuos.length < teamsPerMatch) {
-            alert(`Mínimo ${teamsPerMatch} dúos.`);
-            return;
-        }
-
         const allPlayersRoster = jugadoresDb.getJugadores();
         const involvedIds = new Set();
         chosenDuos.forEach(d => { involvedIds.add(d.player1Id); involvedIds.add(d.player2Id); });
         const playerDataList = allPlayersRoster.filter(p => involvedIds.has(p.id));
         const duoPairs = chosenDuos.map(d => ({ player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot }));
+
+        // "Participar yo" y/o el invitado de un torneo online: juegan como un dúo más (cuenta para el
+        // mínimo). Juntos si están los dos; si solo hay uno, su compañero es un bot del roster.
+        const me = TournamentPlay.joinData();
+        const guest = typeof window.__netDuoGuest === 'function' ? window.__netDuoGuest() : null;
+        const humans = [me, guest].filter(Boolean);
+        if (humans.length) {
+            if (humans.length === 1) {
+                const free = allPlayersRoster.filter(p => !involvedIds.has(p.id));
+                if (!free.length) { alert('No queda ningún jugador libre en el roster para ser tu compañero de dúo.'); return; }
+                humans.push(free[Math.floor(Math.random() * free.length)]);
+            }
+            humans.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
+            duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: humans[0].spot || humans[1].spot || null });
+        }
+
+        if (duoPairs.length < teamsPerMatch) {
+            alert(`Mínimo ${teamsPerMatch} dúos${humans.length ? ' (contando el tuyo)' : ''}.`);
+            return;
+        }
 
         launchTournament(playerDataList, {
             playersPerMatch: playersPerMatchConfig,

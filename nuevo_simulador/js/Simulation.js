@@ -22,8 +22,9 @@ export class Simulation {
         this.isDuos = isDuos;
         this.teams = teams; // Array of Team (vacío/ignorado fuera de Duos)
         this.matchesStartedCount = 0;
+        // (el dúo del jugador humano no entra aquí: lo mete attachHuman, el primero de la cola)
         this.queue = isDuos
-            ? teams.filter(t => (t.gamesPlayed || 0) < maxGames).sort(() => 0.5 - Math.random())
+            ? teams.filter(t => (t.gamesPlayed || 0) < maxGames && !Simulation.hasHuman(t)).sort(() => 0.5 - Math.random())
             : players.filter(p => (p.gamesPlayed || 0) < maxGames && p.id !== HUMAN_ID).sort(() => 0.5 - Math.random());
         this.activeMatches = [];
         this.finishedPlayers = [];
@@ -61,22 +62,35 @@ export class Simulation {
     // espera HUMAN_REJOIN_MS antes de volver a la cola) · 'queued' · 'playing' · 'done'
     // first: entra el primero de la cola (al crear el torneo, para que juegue la primera partida)
     attachHuman(first = false) {
-        this.human = this.isDuos ? null : (this.allPlayers.find(p => p.id === HUMAN_ID) || null);
+        this.human = this.allPlayers.find(p => p.id === HUMAN_ID) || null;
+        // Dúos: el humano juega con su dúo; en la cola va el equipo entero (humanEntry)
+        this.humanTeam = this.isDuos && this.human ? (this.teams || []).find(t => Simulation.hasHuman(t)) || null : null;
+        if (this.isDuos && !this.humanTeam) this.human = null;
         if (!this.human) return;
         this.human.isHuman = true;
-        const inMatch = this.humanMatch();
+        const inMatch = this.humanMatch(true);
         if (inMatch) {
             const mp = inMatch.participants.find(p => p.id === HUMAN_ID);
             if (mp && !mp.isHuman) makeHuman(mp);
             this.humanState = 'playing';
-        } else if (this.queue.includes(this.human)) this.humanState = 'queued';
+        } else if (this.queue.includes(this.humanEntry())) this.humanState = 'queued';
         else this.humanState = this.finishedPlayers.includes(this.human) ? 'done' : 'idle';
         if (this.humanState === 'idle') this.humanReady(first);
     }
 
-    // La partida en curso en la que sigue vivo el humano (o null)
-    humanMatch() {
-        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => p.id === HUMAN_ID)) || null;
+    static hasHuman(team) {
+        return !!team && ((team.player1 && team.player1.id === HUMAN_ID) || (team.player2 && team.player2.id === HUMAN_ID));
+    }
+
+    // Lo que va a la cola por el humano: él mismo (individual) o su dúo
+    humanEntry() { return this.humanTeam || this.human; }
+
+    // La partida en curso en la que sigue vivo el humano (o null). En dúos, con anyAlive, también
+    // la partida en la que ya ha caído pero su compañero sigue vivo (el dúo aún no ha vuelto a la cola)
+    humanMatch(anyAlive = false) {
+        const t = this.humanTeam;
+        const ids = anyAlive && t ? [t.player1.id, t.player2.id] : [HUMAN_ID];
+        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => ids.includes(p.id))) || null;
     }
 
     // Tras caer en una partida, el humano espera unos segundos antes de volver a la cola
@@ -103,8 +117,9 @@ export class Simulation {
 
     humanReady(first = false) {
         if (!this.human || this.humanState !== 'idle' || this.timeUp() || this._completed) return false;
-        if ((this.human.gamesPlayed || 0) >= this.maxGames) { this.humanState = 'done'; return false; }
-        if (first) this.queue.unshift(this.human); else this.queue.push(this.human);
+        if ((this.humanEntry().gamesPlayed || 0) >= this.maxGames) { this.humanState = 'done'; return false; }
+        const entry = this.humanEntry();
+        if (first) this.queue.unshift(entry); else this.queue.push(entry);
         this.humanState = 'queued';
         this.logGlobal(`${this.human.nombre} está listo para jugar.`);
         return true;
@@ -112,7 +127,8 @@ export class Simulation {
 
     humanUnready() {
         if (!this.human || this.humanState !== 'queued') return;
-        this.queue = this.queue.filter(p => p !== this.human);
+        const entry = this.humanEntry();
+        this.queue = this.queue.filter(p => p !== entry);
         this.humanState = 'idle';
     }
 
@@ -205,7 +221,9 @@ export class Simulation {
         // 3. Completion detection
         if (!this._completed) {
             // Con jugador humano: si ya no está en partida ni en cola, no hace falta esperarle
-            const humanOut = this.human && !this.finishedPlayers.includes(this.human) && this.humanState === 'idle' ? 1 : 0;
+            // (en dúos, los dos del equipo)
+            const humanOut = this.human && !this.finishedPlayers.includes(this.human) && this.humanState === 'idle'
+                ? (this.humanTeam ? [this.humanTeam.player1, this.humanTeam.player2].filter(p => !this.finishedPlayers.includes(p)).length : 1) : 0;
             const allDone = this.finishedPlayers.length + humanOut === this.allPlayers.length;
             const timeUp = this.maxTime > 0 && elapsed >= this.maxTime;
             const noActive = this.activeMatches.filter(m => m.phaseIndex !== -1).length === 0;
@@ -295,6 +313,7 @@ export class Simulation {
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
             const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode, lobbyTeams);
             this.activeMatches.push(match);
+            this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
             this.logGlobal(`Partida #${match.id} creada con ${count} equipos (${lobbyPlayers.length} jugadores).`);
             return;
@@ -305,17 +324,22 @@ export class Simulation {
         const lobbyPlayers = this.queue.splice(0, count);
         const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode);
         this.activeMatches.push(match);
+        this.startHumanMatch(match);
+        // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
+        this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
+        this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);
+    }
+
+    // Partida nueva: si en el lobby está el humano, la juega él (PlayView); si está el invitado
+    // de un torneo online, desde su ordenador (play/net/tourney.js)
+    startHumanMatch(match) {
         const me = match.participants.find(p => p.id === HUMAN_ID);
         if (me) {
             makeHuman(me);
             this.humanState = 'playing';
             if (typeof globalThis.onHumanMatch === 'function') globalThis.onHumanMatch(match, me);
         }
-        // Torneo online: el invitado (si está en este lobby) la juega desde su ordenador (play/net/tourney.js)
         if (typeof globalThis.onGuestMatch === 'function') globalThis.onGuestMatch(match);
-        // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
-        this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
-        this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);
     }
 
     returnToQueue(entity) {
@@ -323,6 +347,16 @@ export class Simulation {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
             const team = entity;
             team.gamesPlayed = (team.gamesPlayed || 0) + 1;
+            if (team === this.humanTeam) {
+                // El dúo del humano vuelve a la cola tras HUMAN_REJOIN_MS, como el humano en individual
+                if (team.gamesPlayed < this.maxGames) this.humanCooldown();
+                else {
+                    this.humanState = 'done';
+                    [team.player1, team.player2].forEach(pl => { if (pl && !this.finishedPlayers.includes(pl)) this.finishedPlayers.push(pl); });
+                    this.logGlobal(`Equipo de ${team.player1?.nombre} y ${team.player2?.nombre} completó sus ${this.maxGames} partidas.`);
+                }
+                return;
+            }
             if (team.gamesPlayed < this.maxGames) {
                 this.queue.push(team);
             } else {

@@ -102,6 +102,8 @@ export function initOnlineTourney() {
     globalThis.onGuestMatch = (match) => hostGuestMatch(match);
     // main.js (launchTournament): añade al invitado a la lista de jugadores
     window.__netTournamentPlayers = (list, config) => addGuestTo(list, config);
+    // Torneo personalizado de dúos (main.js startTournament): el invitado conectado juega en el dúo del anfitrión
+    window.__netDuoGuest = () => (S.role === 'host' && connected()) ? { ...S.host.guestPlayerData(), isHuman: true } : null;
     // Depuración desde la consola
     window.__netOnline = { S, get view() { return view; }, get match() { return gMatch; }, get me() { return gMe; } };
 }
