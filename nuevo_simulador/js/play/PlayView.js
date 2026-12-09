@@ -642,9 +642,10 @@ export class PlayView extends Viewer3D {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         super.updateActors(match, dt, now);
-        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales);
-        // espectando, sí
-        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating;
+        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
+        // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
+        const mate = p && p.teammate;
+        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating || (!!mate && act.p === mate);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
