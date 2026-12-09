@@ -10,14 +10,13 @@ import * as Loot from '../Loot.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
-export const BUS_ALT = 140;
+export const BUS_ALT = 250;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const RANGE_M = { RIFLE: 120, SHOTGUN: 22, PICKAXE: 2.8 };
 const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
-const BOT_FLY_SPEED = 5;                                  // = MatchPlayer (speed al saltar del autobús)
-const GLIDER_AT = 55;                                     // metros sobre el suelo: se abre el planeador
+const GLIDER_AT = 60;                                     // metros sobre el suelo: se abre el planeador
 const SWING_MS = 420;
 const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
@@ -120,7 +119,7 @@ export function tick(p, match, dt, now, storm, bus) {
             inp.jump = false;
             p.inBus = false;
             p.isFlying = true;
-            p.airZ = BUS_ALT;
+            p.airZ = BUS_ALT; p._airV = null;
             // Si el dirigible le echa al final del trayecto (fuera del mapa), cae en el borde
             p.x = Math.max(1, Math.min(99, p.x));
             p.y = Math.max(1, Math.min(99, p.y));
@@ -185,24 +184,65 @@ export function tick(p, match, dt, now, storm, bus) {
     if (!viewDriven) groundStep(p, match, inp, dt, now);
 }
 
-// Caída libre (más rápida si empuja hacia delante) y, cerca del suelo, planeador
-function fly(p, inp, dt) {
-    const g = World.heightAt(p.x, p.y);
+// ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
+// En m y m/s. Caída libre: hasta 24 m/s en horizontal bajando a 17 m/s; sin moverse, 22 m/s; picando
+// (adelante mirando abajo) 34 m/s. A GLIDER_AT m del suelo se abre solo el planeador: 14 m/s en
+// horizontal y 6,5 m/s hacia abajo. La velocidad cambia poco a poco (inercia).
+const SKY_H = 24, SKY_V = 17, SKY_V_IDLE = 22, SKY_V_DIVE = 34, DIVE_H = 12;
+const GLIDE_H = 14, GLIDE_V = 6.5;
+const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
+const GLIDE_REACH = GLIDER_AT / GLIDE_V * GLIDE_H;        // m que se recorren con el planeador
+// Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
+const dropReach = (h) => Math.max(0, h - GLIDER_AT) / SKY_V * SKY_H + Math.min(h, GLIDER_AT) / GLIDE_V * GLIDE_H;
+
+// Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
+// finalTarget): en recto si está lejos y picando si le sobra altura. Devuelve true al tocar suelo.
+export function dropStep(p, dt, inp = null) {
+    const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
+    if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
+    const v = p._airV || (p._airV = { x: 0, y: 0, z: -6 });
+    const h = p.airZ - ground(p.x, p.y);
+    p.glider = h < GLIDER_AT;
+    let hx = 0, hy = 0, hv = 0, vz;
+    const tgt = p._drop || (typeof p.finalTargetX === 'number' ? { x: p.finalTargetX, y: p.finalTargetY } : null);
+    if ((!inp || (p._drop && !p._manualFly)) && tgt) {
+        const dx = (tgt.x - p.x) * S, dy = (tgt.y - p.y) * S, D = Math.hypot(dx, dy);
+        if (D > 0.3) { hx = dx / D; hy = dy / D; }
+        if (p.glider) { hv = Math.min(GLIDE_H, D * 0.7); vz = GLIDE_V; }
+        else if (D > dropReach(h) * 0.8) { hv = SKY_H; vz = SKY_V; }                 // lejos: plano, a recorrer
+        else {                                                                       // le sobra altura: picar
+            const t = Math.max(0.5, (h - GLIDER_AT) / SKY_V_DIVE);
+            hv = Math.min(SKY_H, Math.max(0, D - GLIDE_REACH * 0.5) / t); vz = SKY_V_DIVE;
+        }
+    } else if (inp) {
+        const len = Math.hypot(inp.dx || 0, inp.dy || 0);
+        if (len > 0.01) { hx = inp.dx / len; hy = inp.dy / len; }
+        const yaw = p.lookYaw;
+        const fwd = len > 0.01 && typeof yaw === 'number' && hx * -Math.sin(yaw) + hy * -Math.cos(yaw) > 0.5;
+        if (p.glider) { hv = len > 0.01 ? GLIDE_H : 0; vz = GLIDE_V; }
+        else if (fwd && (p.lookPitch ?? 0) < -0.6) { hv = DIVE_H; vz = SKY_V_DIVE; }   // picar
+        else if (len > 0.01) { hv = SKY_H; vz = SKY_V; }
+        else vz = SKY_V_IDLE;
+    } else vz = SKY_V_IDLE;
+    const k = 1 - Math.exp(-AIR_ACCEL * dt);
+    const kz = 1 - Math.exp(-(p.glider ? 2.5 : AIR_ACCEL) * dt);   // el planeador frena rápido al abrirse
+    v.x += (hx * hv - v.x) * k; v.y += (hy * hv - v.y) * k; v.z += (-vz - v.z) * kz;
+    p.x = Math.max(0.5, Math.min(99.5, p.x + v.x * dt / S));
+    p.y = Math.max(0.5, Math.min(99.5, p.y + v.y * dt / S));
+    p.airZ += v.z * dt;
+    const g = ground(p.x, p.y);
     p.glider = p.airZ - g < GLIDER_AT;
-    const hs = p.glider ? 1.3 : 2.1, vs = p.glider ? 6 : 17;
+    if (p.airZ > g + 0.2) return false;
+    p.airZ = g; p._airV = null; p.glider = false;
+    return true;
+}
+
+function fly(p, inp, dt) {
     if (p._drop && !p._manualFly && Math.hypot(inp.dx || 0, inp.dy || 0) > 0.01) p._manualFly = true;
-    if (p._drop && !p._manualFly) {
-        // Piloto automático: cae igual que los bots (MatchPlayer: 5 u/s en línea recta al spot, con
-        // la altura que les da la vista, min(GLIDE_MAX_ALT, distancia + 1 m))
-        const dx = p._drop.x - p.x, dy = p._drop.y - p.y, d = Math.hypot(dx, dy);
-        if (d > 0.02) { const st = Math.min(d, BOT_FLY_SPEED * dt); p.x += dx / d * st; p.y += dy / d * st; }
-        const left = Math.hypot(p._drop.x - p.x, p._drop.y - p.y);
-        p.airZ = Math.min(p.airZ - vs * dt, World.heightAt(p.x, p.y) + left * S + 1);
-        p.glider = p.airZ - World.heightAt(p.x, p.y) < GLIDER_AT;
-    } else { moveFree(p, inp, hs * dt); p.airZ -= vs * dt; }
+    const landed = dropStep(p, dt, inp);
     p.finalTargetX = p.x; p.finalTargetY = p.y;
     inp.jump = false; inp.jumpAt = 0;
-    if (p.airZ <= g + 0.2) {
+    if (landed) {
         p.isFlying = false;
         p.vz = 0; p.airborne = false;
         p.glider = false;
@@ -315,13 +355,6 @@ function vertical(p, match, inp, dt, now) {
         const w = World.nearestWalkable(p.x, p.y, 4);
         if (w) { p.x = w.x; p.y = w.y; }
     }
-}
-
-function moveFree(p, inp, step) {
-    const len = Math.hypot(inp.dx || 0, inp.dy || 0);
-    if (len < 0.01) return;
-    p.x = Math.max(0.5, Math.min(99.5, p.x + inp.dx / len * step));
-    p.y = Math.max(0.5, Math.min(99.5, p.y + inp.dy / len * step));
 }
 
 function moveGround(p, match, inp, dt, now) {

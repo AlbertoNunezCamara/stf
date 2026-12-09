@@ -631,6 +631,7 @@ export class PlayView extends Viewer3D {
         }
         // Salto mantenido: vuelve a saltar en cuanto toca el suelo
         if (p.input && k.has(Controls.bindOf('jump')) && !p.inBus) p.input.jumpAt = now;
+        p.lookPitch = this.look.pitch;                  // caída libre: adelante mirando abajo = picar
         p.lookYaw = yaw;                                // la IA sabe hacia dónde miras (ver Human.awareOf); esprintar solo hacia delante
         p.ads = this.aiming && !this.buildKind;
         Human.frame(p, match, dt, now);
