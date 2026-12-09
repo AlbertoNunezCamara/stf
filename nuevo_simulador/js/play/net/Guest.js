@@ -100,6 +100,7 @@ export class GuestSession {
         this.loot = new Map();
         this.chests = new Map();
         this.mapPieces = null;
+        World.restoreObjects();     // (los rotos de antes: la primera instantánea trae los que hay rotos ahora)
         this.adopt = true;          // la primera instantánea lo pone todo (también su posición)
         // Cofres: el estado completo antes de que la vista los vea (ChestsView se crea una vez)
         match.chests = [];
@@ -134,8 +135,24 @@ export class GuestSession {
             if (this.chests.size !== before && match.chests.length) match.chests = [...this.chests.values()];
         }
         if (s.W) this.applyMap(s.W);
+        if (s.O) this.applyObjects(s.O);
         // Se le acabó lo que tenía en la mano (lo decide el anfitrión): a la piqueta
         if (me.held !== 'PICKAXE' && me.inventory && !me.inventory[me.held] && !me.isHealing) me.held = 'PICKAXE';
+    }
+
+    // Golpes y roturas de los objetos del mapa (árboles, rocas...): con World.damageObject, para que
+    // tiemblen, salga la vida que les queda (Builds.damagedNear) y al romperse desaparezcan
+    applyObjects(O) {
+        const objs = World.objects;
+        if (!objs) return;
+        for (const k in O.ch) {
+            const ob = objs[k], c = O.ch[k];
+            if (!ob || typeof c.hp !== 'number' || !ob.alive) continue;
+            if (c.hp < 0) World.damageObject(ob, 1e9);
+            else if (c.hp < ob.hp) World.damageObject(ob, ob.hp - c.hp);
+            else ob.hp = c.hp;
+        }
+        for (const k of O.gone) { const ob = objs[k]; if (ob && ob.alive) ob.hp = ob.maxHp; }
     }
 
     // Daños y roturas de los edificios del mapa
