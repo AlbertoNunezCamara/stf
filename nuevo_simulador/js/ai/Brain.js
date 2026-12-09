@@ -27,6 +27,7 @@ import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
+import * as Lessons from './Lessons.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -66,8 +67,14 @@ export function brainOf(p) {
         lastHpT: p.hp + p.shield, lastShotSeen: 0,
         rot: null, tagShots: 0, tagUntil: 0, tagCd: 0,
         seedA: seed, seedB: (seed * 7.13) % 1, seedC: (seed * 3.77) % 1,
-        saidAt: {}, history: []
+        saidAt: {}, history: [],
+        lessons: Lessons.recall(p)   // lo que recuerda de otras partidas (ai/Lessons.js)
     };
+    const L = p.brain.lessons;
+    if (L.length) {
+        const txt = { area: (l) => `no pasar por ${l.name || 'donde le mataron rotando'}`, late: () => 'rotar antes', mats: () => 'picar más', heal: () => 'cerrar la caja antes de curarse', peek: () => 'no abrir por cualquiera', fight: () => 'elegir mejor las peleas' };
+        p.brain.history.unshift({ t: Date.now(), text: 'Recuerda de otras partidas: ' + [...new Set(L.map(l => txt[l.k](l)))].join(', ') });
+    }
     return p.brain;
 }
 
@@ -453,6 +460,7 @@ function planRotation(match, p, b) {
     // Zonas finales: el borde está lleno de construcciones (hay que romper o rodear para entrar):
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
+    margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
@@ -592,6 +600,7 @@ function fightValue(match, p, b, m, c, now) {
     const cau = caution(match, p);
     const free = e.isKnocked || hisHp < 60 || (busyWith && hisHp < 100) || (memVisible(m, now) && d < 6 && unawareOf(e, p, now));
     if (cau && !free) v -= cau * (0.45 + Math.max(0, match.phaseIndex - 1) * 0.08);
+    if (!free) v -= Lessons.amount(b, 'fight');   // (perdió peleas así en otras partidas)
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
     v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
@@ -827,7 +836,7 @@ export function think(match, p, now) {
         // Cuánto quiere llevar: más según avanza la partida (el final se juega con muchos
         // materiales) y según lo bien que gestiona los recursos
         // (máximo 500 de cada: 1.500. En early se ponen casi a full; luego se rellenan siempre que pueden)
-        const target = Math.min(1480, [1050, 1250, 1350, 1400, 1450, 1450, 1450][Math.max(0, Math.min(6, phase))] * (0.75 + res * 0.35));
+        const target = Math.min(1480, [1050, 1250, 1350, 1400, 1450, 1450, 1450][Math.max(0, Math.min(6, phase))] * (0.75 + res * 0.35) * (1 + Lessons.amount(b, 'mats')));
         c.matTarget = target;
         // Reserva para el final: desde la zona 4 no gasta por debajo de esto salvo que le disparen
         // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
@@ -1127,6 +1136,9 @@ function setGoal(match, p, b, g, now) {
 export function act(match, p, now) {
     // Altura (ai/Height.js): tope de torre, asegurarse arriba y no tirarse al vacío
     const b = brainOf(p);
+    // Lecciones (ai/Lessons.js): qué está haciendo (por si muere) y qué aprenden los que han caído
+    Lessons.snapshot(match, p, b, now);
+    Lessons.sweep(match, now);
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
@@ -1866,6 +1878,7 @@ function openOnPasser(match, p, b, e, d, now) {
     w += sg * 0.6 - cau * 0.2 * (1 - sg);
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;
+    w -= Lessons.amount(b, 'peek');   // (abrió así en otras partidas y le salió mal)
     const yes = d <= rangeOf('RIFLE') && rnd() < clamp(w);
     b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, yes };
     if (yes && (!b.peekSaid || now - b.peekSaid > 8000)) {
@@ -2018,7 +2031,7 @@ function healMove(match, p, b, threat, td, now, inZone) {
             p.isBoxed = true; p.boxTimer = 2500;
             if (!b.boxSince) b.boxSince = now;
             // (en una final se cura con la caja entera)
-            if (Builds.enclosure(match, p).walls >= 2 + Math.round(caution(match, p)) || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
+            if (Builds.enclosure(match, p).walls >= Math.min(4, 2 + Math.round(caution(match, p)) + (Lessons.has(b, 'heal') ? 1 : 0)) || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
             // No consigue taparse (no cabe, le rompen las paredes...): deja de intentarlo un rato
             else if (now - b.boxSince > 2000) { b.boxSince = 0; b.boxFail = now + 5000; }
             return null;
