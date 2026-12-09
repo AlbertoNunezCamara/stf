@@ -12,6 +12,8 @@
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/play.css">
     <!-- Three.js para el visor 3D de partidas (se carga solo al abrir "Ver en 3D") -->
+    <!-- Torneo / Carrera online: el invitado arranca con los datos del anfitrión (antes que la app) -->
+    <script src="js/play/net/boot.js"></script>
     <script type="importmap">
     {
         "imports": {
@@ -261,12 +263,12 @@
                         <p>Torneo o carrera con un amigo, cada uno en su ordenador (prototipo)</p>
                     </div>
                     <div id="net-panel" class="net-online-grid">
-                        <div class="net-online-box">
-                            <h3>Tú</h3>
+                        <div class="net-online-box net-box-me">
+                            <h3 class="net-me-title">Tú</h3>
                             <div class="net-online-row"><input id="net-t-name" maxlength="18" placeholder="Tu nombre"></div>
                             <div class="net-online-row"><select id="net-t-spot" title="Spot de caída en tus partidas"></select></div>
                         </div>
-                        <div class="net-online-box">
+                        <div class="net-online-box net-box-create">
                             <h3>Crear</h3>
                             <p>Tú eres el anfitrión: montas el torneo o llevas la carrera, y lo puedes parar. Tu amigo juega sus partidas y ve tus menús.</p>
                             <div class="net-online-row">
@@ -274,7 +276,7 @@
                                 <button type="button" class="net-btn main" data-net-create="carrera"><i class="fas fa-road"></i> Carrera online</button>
                             </div>
                         </div>
-                        <div class="net-online-box">
+                        <div class="net-online-box net-box-join">
                             <h3>Unirse</h3>
                             <p>Escribe el código de la sala que te ha pasado el anfitrión.</p>
                             <div class="net-online-row">

@@ -17,6 +17,7 @@ import { PlayView } from '../PlayView.js';
 import { HUMAN_ID } from '../Human.js';
 import { fillSpotSelect, chosenSpot } from '../spot.js';
 import { initWorld } from '../../World.js';
+import { makeDataSender, applyData, dropData, lockGuest, lockCareerSettings, toast } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -55,6 +56,7 @@ const S = {
     role: null,         // 'host' | 'guest'
     mode: 'torneo',
     room: null,         // anfitrión: sala abierta (Link.openRoom)
+    data: makeDataSender(),   // anfitrión: datos compartidos ya enviados
     host: null,         // anfitrión: HostSession del invitado conectado
     guest: null,        // invitado: GuestSession
     code: '',
@@ -69,6 +71,13 @@ export function initOnlineTourney() {
     for (const b of document.querySelectorAll('[data-net-create]')) b.addEventListener('click', () => createRoom(b.dataset.netCreate));
     $('net-t-join').addEventListener('click', () => join());
     $('net-t-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+    // Dentro de la sala, el invitado puede cambiar su nombre y su spot cuando quiera
+    const sendMe = () => { if (S.role === 'guest' && S.guest) { S.guest.send({ t: 'me', name: playerName(), spot: chosenSpot() }); toast('✅ Guardado: ' + playerName()); } };
+    $('net-t-name').addEventListener('change', sendMe);
+    $('net-t-spot').addEventListener('change', sendMe);
+    // Carrera online: los ajustes del torneo en directo no los cambia nadie
+    lockCareerSettings(() => S.role === 'host' && S.mode === 'carrera');
+    document.body.classList.remove('net-lock-career');
     if (localMode()) status('Modo de prueba local (?net=local): solo entre pestañas de este navegador');
 
     // ¿Se había salido de una sala? Recargando la pestaña se vuelve solo; si no, botón para volver
@@ -129,6 +138,9 @@ async function createRoom(mode, code = null) {
     else if (code) status(`No se pudo recuperar la sala ${code}: la nueva es ${S.code}. Pásale el código a tu amigo.`, true);
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
+    setInterval(hostData, 2000);
+    document.body.classList.toggle('net-lock-career', S.mode === 'carrera');
+    setRoomPanel();
     // Al torneo o a la carrera, como siempre
     const nav = document.querySelector(`.menu-nav-item[data-section="${mode}"]`);
     if (nav) nav.click();
@@ -151,12 +163,15 @@ function onGuestLink(link) {
                 old.link.close();
             }
             S.host = h;
-            S.lastUI = null;          // que le llegue la pantalla ya
+            S.lastUI = null;          // que le llegue la pantalla ya (si la mira)
             S.lastUIAt = 0;
-            S.sentPause = S.sentPts = null;   // y la pausa y sus puntos
-            S.mirrorOn = true;
+            S.sentPause = S.sentPts = S.sentLive = null;   // y la pausa, sus puntos y si hay torneo en directo
+            S.mirrorOn = false;
             showBadge();
             link.send({ t: 'room', mode: S.mode, code: S.code, host: hostName() });
+            // Todos los datos compartidos (carrera, roster...): los menús del invitado son los tuyos
+            S.data.reset();
+            hostData(true);
             // Si vuelve a entrar con una partida suya en marcha, la retoma
             const m = guestActiveMatch();
             if (m) h.begin(m);
@@ -172,6 +187,7 @@ function onGuestLink(link) {
     });
     h.onExtra = (m) => {
         if (m.t === 'mv') { S.mirrorOn = !!m.on; if (m.on) S.lastUI = null; }
+        if (m.t === 'me' && S.host === h) renameGuest(m);
     };
     S.pending = h;   // (cuenta como invitado cuando diga hola)
     showBadge();
@@ -220,9 +236,31 @@ function hostTick() {
     if (h.match.phaseIndex === -1) h.match = null;   // (la última instantánea ya lleva el final)
 }
 
+// Datos compartidos que han cambiado (cada 2 s)
+function hostData(full = false) {
+    if (!connected()) return;
+    const m = S.data.next(full);
+    if (m) S.host.send(m);
+}
+
+// El invitado cambia su nombre o su spot: en la sala y en el torneo en curso
+function renameGuest(m) {
+    const g = S.host.guest;
+    const name = String(m.name || '').trim().slice(0, 18) || g.name;
+    g.name = name;
+    if (m.spot !== undefined) g.spot = m.spot || null;
+    const s = window.sim;
+    for (const p of (s && s.allPlayers) || []) if (p.id === GUEST_ID) { p.nombre = name; if (m.spot !== undefined) p.spot = g.spot; }
+    for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === GUEST_ID) p.nombre = name;
+    showBadge();
+}
+
 // Pausa del torneo y puntos del invitado (total y puesto en la clasificación), cuando cambian
 function hostStatus() {
     const s = window.sim;
+    const gameUi = $('game-ui');
+    const live = !!(s && s.isRunning && gameUi && gameUi.style.display !== 'none');
+    if (live !== S.sentLive) { S.sentLive = live; S.host.send({ t: 'live', on: live }); }
     const paused = !!(s && s.isRunning && s.isPaused);
     if (paused !== S.sentPause) { S.sentPause = paused; S.host.send({ t: 'pause', on: paused }); }
     const all = (s && s.allPlayers) || [];
@@ -311,7 +349,7 @@ async function join(codeArg = null, again = false) {
     setInterval(remember, 30000);
     initWorld();   // el mapa 3D, para cuando salga su primera partida
     attachGuest(link);
-    enterMirror();
+    enterGuestUI();
     setInterval(guestWatch, 250);
 }
 
@@ -357,9 +395,14 @@ function guestSim() {
     return window.sim;
 }
 
-function enterMirror() {
+// El invitado usa los menús como siempre (con los datos del anfitrión: boot.js / shared.js), con
+// lo que cambia el torneo o la carrera bloqueado. Abajo, una barra con la sala; "Pantalla del
+// anfitrión" enseña lo que ve él (el torneo en directo, que solo corre en su ordenador).
+function enterGuestUI() {
     guestSim();
-    document.body.classList.add('net-guest');
+    lockGuest();
+    document.body.classList.add('net-guest-ui');
+    setRoomPanel();
     const bar = document.createElement('div');
     bar.id = 'net-bar';
     bar.className = 'net-bar net-keep';
@@ -368,19 +411,95 @@ function enterMirror() {
         const a = e.target.closest('[data-net-act]');
         if (!a) return;
         if (a.dataset.netAct === 'play') openPlay();
-        if (a.dataset.netAct === 'leave') { S.leaving = true; forget(); if (S.guest) S.guest.close(); location.reload(); }
+        if (a.dataset.netAct === 'mirror') { if (S.mirrorOpen) closeMirror(); else openMirror(); }
+        if (a.dataset.netAct === 'leave') { S.leaving = true; forget(); dropData(); if (S.guest) S.guest.close(); location.reload(); }
     });
     const mirror = document.createElement('div');
     mirror.id = 'net-mirror';
     mirror.className = 'net-mirror net-keep';
-    mirror.innerHTML = '<div class="net-wait">Conectado. Esperando la pantalla del anfitrión…</div>';
+    mirror.innerHTML = '<div class="net-wait">Esperando la pantalla del anfitrión…</div>';
     document.body.appendChild(mirror);
     makeReadOnly(mirror);
     setBar();
 }
 
+function openMirror() {
+    S.mirrorOpen = true;
+    $('net-mirror').style.display = 'block';
+    if (S.guest) S.guest.send({ t: 'mv', on: true });
+    setBar();
+}
+
+function closeMirror() {
+    S.mirrorOpen = false;
+    $('net-mirror').style.display = 'none';
+    if (S.guest) S.guest.send({ t: 'mv', on: false });
+    setBar();
+}
+
+// Panel ONLINE ya dentro de una sala: sin "Crear" ni "Unirse"; el nombre y el spot se pueden cambiar
+function setRoomPanel() {
+    const p = $('net-panel');
+    if (!p) return;
+    p.classList.add('in-room');
+    const t = p.querySelector('.net-me-title');
+    if (t) t.textContent = S.role === 'guest' ? 'Tú (puedes cambiar tu nombre y tu spot cuando quieras)' : 'Tú';
+}
+
+// Datos del anfitrión: la primera vez la página se recarga para arrancar con ellos; luego la
+// pantalla de carrera se rehace sola (si no hay una ventana abierta: entonces al cerrarla)
+function onGuestData(m) {
+    const r = applyData(m, S.code);
+    if (r === 'error') { setBar('⚠️ Los datos del anfitrión no caben en este navegador: solo verás su pantalla'); return; }
+    if (r === 'reload') {
+        let n = 0;
+        try { n = Number(sessionStorage.getItem('stf_net_reloads') || 0); sessionStorage.setItem('stf_net_reloads', String(n + 1)); } catch (e) { /* nada */ }
+        if (n > 3) { setBar('⚠️ No se pudieron cargar los datos del anfitrión'); return; }
+        S.leaving = true;
+        if (S.guest) S.guest.close();
+        location.reload();
+        return;
+    }
+    try { sessionStorage.removeItem('stf_net_reloads'); } catch (e) { /* nada */ }
+    if (r.includes('stf_last_career')) S.careerDirty = true;
+    if (r.includes('stf_jugadores')) S.rosterDirty = true;
+    refreshGuestScreens();
+}
+
+async function refreshGuestScreens() {
+    const modalOpen = !!document.querySelector('.menu-modal-overlay.active, .modal-overlay.active');
+    if (S.careerDirty && !modalOpen) {
+        S.careerDirty = false;
+        const ui = $('career-ui');
+        if (ui && ui.style.display !== 'none') {
+            const C = await import('../../career.js');
+            const saved = C.getSavedCareerInfo();
+            if (saved) {
+                const scroll = [...ui.querySelectorAll('*')].filter(el => el.id && el.scrollTop > 0).map(el => [el.id, el.scrollTop]);
+                const c = C.Career.deserialize(saved.data);
+                C.setActiveCareer(c);
+                c.showCareerScreen();
+                for (const [id, top] of scroll) { const el = $(id); if (el) el.scrollTop = top; }
+            }
+        }
+    }
+    if (S.rosterDirty && !modalOpen) {
+        S.rosterDirty = false;
+        const panel = $('menu-panel-jugadores');
+        if (panel && panel.classList.contains('active')) document.querySelector('.menu-nav-item[data-section="jugadores"]')?.click();
+    }
+}
+
 async function onGuestExtra(m) {
     if (m.t === 'room') { S.mode = m.mode in MODES ? m.mode : 'torneo'; S.hostName = m.host; setBar(); return; }
+    if (m.t === 'data') { onGuestData(m); return; }
+    if (m.t === 'live') {
+        S.hostLive = !!m.on;
+        if (m.on && !S.hostLiveSeen && !playOpen) toast('🔴 El anfitrión ha empezado un torneo: míralo con «Pantalla del anfitrión»');
+        S.hostLiveSeen = !!m.on;
+        setBar();
+        return;
+    }
     if (m.t === 'pause') {
         guestSim().isPaused = !!m.on;
         if (m.on && view) { view.firing = false; view.keys.clear(); }
@@ -410,14 +529,20 @@ function setBar(note) {
     if (note !== undefined) S.barNote = note;
     const live = gMatch && gMe && gMe.alive && gMatch.phaseIndex !== -1;
     const btn = live && !playOpen ? `<button class="net-btn ok" data-net-act="play">🎮 Volver a mi partida</button>` : '';
+    const mirrorBtn = `<button class="net-btn${S.mirrorOpen ? ' on' : ''}" data-net-act="mirror">${S.mirrorOpen ? '✕ Cerrar pantalla del anfitrión' : (S.hostLive ? '🔴 Torneo en directo' : '📺 Pantalla del anfitrión')}</button>`;
     const pts = S.pts ? ` · 🏆 <b>${S.pts.total} pts</b> (${S.pts.rank}º de ${S.pts.of})` : '';
     const pause = window.sim && window.sim.netGuest && window.sim.isPaused ? ' · <b>⏸ Torneo en pausa</b>' : '';
     const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''}${pts}${pause}`
-        + `${S.barNote ? ` · ${esc(S.barNote)}` : ''} · <i>ves la pantalla del anfitrión (él controla el torneo y la carrera)</i></span>`
-        + `${btn}<button class="net-btn" data-net-act="leave">Salir</button>`;
+        + `${S.barNote ? ` · ${esc(S.barNote)}` : ''}</span>`
+        + `${btn}${mirrorBtn}<button class="net-btn" data-net-act="leave">Salir</button>`;
     if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
-    const mirror = $('net-mirror');
-    if (mirror && bar.offsetHeight && mirror._top !== bar.offsetHeight) { mirror._top = bar.offsetHeight; mirror.style.top = bar.offsetHeight + 'px'; }
+    const h = bar.offsetHeight;
+    if (h && S.barH !== h) {
+        S.barH = h;
+        document.body.style.paddingBottom = h + 'px';
+        const mirror = $('net-mirror');
+        if (mirror) mirror.style.bottom = h + 'px';
+    }
 }
 
 // Le sale partida: a pantalla completa
@@ -468,7 +593,7 @@ function openPlay() {
 function closePlay() {
     $('net-play').style.display = 'none';
     playOpen = false;
-    if (S.guest) S.guest.send({ t: 'mv', on: true });
+    if (S.guest) S.guest.send({ t: 'mv', on: !!S.mirrorOpen });
     window.__playOpen = false;
     document.exitPointerLock?.();
     if (view) { view.firing = false; view.keys.clear(); view.stop(); }
@@ -477,6 +602,7 @@ function closePlay() {
 
 function guestWatch() {
     setBar();
+    if (S.careerDirty || S.rosterDirty) refreshGuestScreens();
     // Sin noticias del anfitrión (contesta al ping cada segundo): conexión perdida, a reconectar
     if (S.guest && !S.guest.closed && Date.now() - S.guest.lastAt > HEARTBEAT_MS) S.guest.close();
     if (!view || !gMatch || !gMe || endShown) return;
@@ -521,11 +647,12 @@ function injectStyle() {
     .net-badge.in-play { right: auto; bottom: auto; top: 10px; left: 50%; transform: translateX(-50%); padding: 4px 11px; font-size: 12px; white-space: nowrap; opacity: 0.9; }
     .net-badge.in-play .nb-who { display: inline; margin-left: 8px; }
     .net-code { font-family: monospace; font-weight: 900; letter-spacing: 0.12em; color: #fdba74; cursor: copy; }
-    body.net-guest > *:not(.net-keep):not(.ctl-modal) { display: none !important; }
-    .net-bar { position: fixed; left: 0; right: 0; top: 0; z-index: 9500; display: flex; gap: 10px; align-items: center; padding: 7px 14px; background: rgba(15,23,42,0.96); border-bottom: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; }
+    .net-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9500; display: flex; gap: 10px; align-items: center; padding: 6px 14px; background: rgba(15,23,42,0.96); border-top: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; }
+    .net-bar .net-btn.on { border-color: #f97316; }
+    #net-panel.in-room .net-box-create, #net-panel.in-room .net-box-join { display: none; }
     .net-bar > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .net-bar .net-btn { padding: 5px 11px; }
-    .net-mirror { position: fixed; inset: 38px 0 0 0; overflow: auto; z-index: 1; transform: translateZ(0); }   /* (los position:fixed de la copia quedan dentro) */
+    .net-mirror { display: none; position: fixed; inset: 0 0 40px 0; overflow: auto; z-index: 9400; transform: translateZ(0); background: #0b1020; }   /* (los position:fixed de la copia quedan dentro) */
     .net-mirror * { cursor: default !important; }
     .net-mirror *, .net-mirror *::before, .net-mirror *::after { animation: none !important; transition: none !important; }   /* (se repinta cada segundo: sin parpadeos) */
     .net-wait { padding: 60px; text-align: center; color: #94a3b8; font: 16px Inter, sans-serif; }

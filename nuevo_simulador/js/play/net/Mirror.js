@@ -7,7 +7,7 @@
 // webp reducida.
 
 // Lo que nunca se copia: la propia capa de red, la vista jugable del torneo y scripts
-const EXCLUDE = '#net-mirror, #net-play, #net-bar, #net-badge, #tp-overlay, #tp-widget, script, noscript, iframe, object, embed';
+const EXCLUDE = '#net-mirror, #net-play, #net-bar, #net-badge, #net-toast, #tp-overlay, #tp-widget, script, noscript, iframe, object, embed';
 
 const hidden = (el) => el.getClientRects().length === 0 && getComputedStyle(el).display !== 'contents';
 
