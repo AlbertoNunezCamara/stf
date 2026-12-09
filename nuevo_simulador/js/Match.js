@@ -1083,13 +1083,13 @@ export class Match {
         let hit, dmgMult = 1;
         if (w.type === 'SHOTGUN') {
             // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
-            hit = 0.1 + micro * 0.8;
+            hit = 0.2 + micro * 0.75;
             dmgMult = Math.max(0.3, 1.1 - r * 0.75);
         } else {
-            hit = (0.04 + micro * 0.68) * (1 - 0.55 * Math.pow(r, 1.2));
+            hit = (0.1 + micro * 0.8) * (1 - 0.45 * Math.pow(r, 1.3));
             // Dispersión al vaciar el cargador seguido (el bueno dispara a ráfagas cortas)
             a._spray = now - (a.lastShotTime || 0) < 450 ? (a._spray || 0) + 1 : 0;
-            hit *= Math.max(0.55, 1 - a._spray * 0.06 * (1.2 - micro));
+            hit *= Math.max(0.65, 1 - a._spray * 0.045 * (1.2 - micro));
         }
         if (unaware) hit *= 1.25;                                    // blanco confiado (no esquiva)
         hit *= Brain.motionAim(a, b, dist, now);                     // movimiento real de los dos (ai/Brain.js)

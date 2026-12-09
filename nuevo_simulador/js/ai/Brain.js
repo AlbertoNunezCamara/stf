@@ -1294,6 +1294,7 @@ function fireDiscipline(match, p, b, now) {
 function actCore(match, p, now) {
     const move = actInner(match, p, now);
     const b = brainOf(p);
+    opportunity(match, p, b, now);
     fireDiscipline(match, p, b, now);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -1842,6 +1843,33 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     return move;
 }
 
+// Al descubierto para p: ni encajado ni con paredes alrededor, ni tras una construcción, un coche,
+// una roca... (a pecho descubierto en campo abierto)
+function exposed(match, p, e, now) {
+    if (e.isBoxed || e.isKnocked) return false;
+    if (World.bodyCovered(e, p)) return false;
+    if (Builds.enclosure(match, e).walls >= 2) return false;
+    const s = match.sightBetween(p, e, now);
+    return !!(s && s.visible && !s.piece);
+}
+
+// Ocasión de tiro: uno al descubierto a tiro mientras rota, aguanta, lootea o pica. Nadie deja
+// pasar a alguien a pecho descubierto aunque no le haya hecho nada: según el jugador
+// (openOnPasser: de espaldas, vida, agresividad, distancia, surge) le dispara, y si puede le mata
+const OPP_GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'LOOT', 'PICKUP', 'SURGE_POS', 'FARM', 'REGROUP']);
+function opportunity(match, p, b, now) {
+    if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) return;
+    let e = null, d = rangeOf('RIFLE');
+    for (const m of b.mem.values()) {
+        if (!memVisible(m, now) || !m.ref.alive || m.ref.isKnocked || !isFoe(p, m.ref)) continue;
+        const dd = hyp(p.x, p.y, m.ref.x, m.ref.y);
+        if (dd < d) { d = dd; e = m.ref; }
+    }
+    if (!e || !exposed(match, p, e, now) || !openOnPasser(match, p, b, e, d, now)) return;
+    if (p.isFarming) { p.isFarming = false; b.farm = null; }
+    p.shootTarget = e; p.shootMode = d < 3 ? 'defend' : 'tag';
+}
+
 // Le está provocando: le apunta, va a por él, le acaba de dar, o está derribado (rematar)
 function provoked(p, e, now) {
     return e.shootTarget === p || e.isKnocked || (p.lastThreat === e && now - (p.lastThreatTime || 0) < 2500)
@@ -1866,8 +1894,9 @@ function movingAway(e, p) {
 function openOnPasser(match, p, b, e, d, now) {
     const back = unawareOf(e, p, now) || movingAway(e, p);
     const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
+    const exp = exposed(match, p, e, now);
     const k = b.peek;
-    if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt) return k.yes;
+    if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt && k.exp === exp) return k.yes;
     const myHp = p.hp + (p.shield || 0);
     const agr = st(p, 'aggression');
     const sg = clamp((b.ctx && b.ctx.surge) || 0);
@@ -1875,12 +1904,15 @@ function openOnPasser(match, p, b, e, d, now) {
     let w = -0.05 + agr * 0.5 + (back ? 0.5 : -0.3);
     if (hurt) w += 0.3;
     if (myHp < 110) w -= hurt ? 0.05 : 0.5;
-    w += sg * 0.6 - cau * 0.2 * (1 - sg);
+    // Al descubierto (sin construir ni cobertura): daño gratis, nadie le deja pasar tranquilo
+    // (y más si él mismo está tapado)
+    if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0);
+    w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1);
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;
     w -= Lessons.amount(b, 'peek');   // (abrió así en otras partidas y le salió mal)
     const yes = d <= rangeOf('RIFLE') && rnd() < clamp(w);
-    b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, yes };
+    b.peek = { id: e.id, until: now + 4000 + rnd() * 2000, back, hurt, exp, yes };
     if (yes && (!b.peekSaid || now - b.peekSaid > 8000)) {
         b.peekSaid = now;
         b.history.unshift({ t: now, text: back ? `${e.nombre} pasa de espaldas: abre y le dispara` : hurt ? `${e.nombre} va tocado: abre a por el refill` : `Abre para darle a ${e.nombre}` });
@@ -2273,7 +2305,7 @@ export function motionAim(a, b, dist, now) {
     const along = vx * ux + vy * uy;
     const lat = Math.hypot(vx - along * ux, vy - along * uy);
     const ang = lat / Math.max(0.6, dist);                     // rad/s
-    k *= 1 - clamp(ang / 0.7) * 0.42 * (1 - tr * 0.6);
+    k *= 1 - clamp(ang / 0.7) * 0.3 * (1 - tr * 0.6);
     // Cambios de dirección: se guarda en el blanco (lo comparten todos los que le disparan)
     const J = b._jig || (b._jig = { vx, vy, t: now, flip: 0 });
     if (now - J.t > 120) {
