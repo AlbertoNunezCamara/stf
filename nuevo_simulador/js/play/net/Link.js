@@ -81,6 +81,8 @@ function localLink(code, me, other) {
     const ch = new BroadcastChannel('stf-net-' + code);
     const msg = [], close = [];
     let closed = false;
+    // (como en WebRTC: al cerrar o recargar la pestaña el otro se entera)
+    addEventListener('pagehide', () => { if (!closed) ch.postMessage({ to: other, bye: true }); });
     ch.onmessage = (e) => {
         const d = e.data;
         if (!d || d.to !== me) return;
@@ -95,8 +97,6 @@ function localLink(code, me, other) {
         close() { if (closed) return; ch.postMessage({ to: other, bye: true }); closed = true; close.forEach(f => f()); ch.close(); },
         bufferedAmount: 0,
     };
-    // (como en WebRTC: al cerrar o recargar la pestaña el otro se entera)
-    addEventListener('pagehide', () => { if (!closed) ch.postMessage({ to: other, bye: true }); });
 }
 
 // Anfitrión: abre la sala y avisa con onGuest(link) cuando entra alguien (solo uno a la vez).

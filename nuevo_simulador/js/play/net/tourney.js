@@ -540,6 +540,7 @@ function showBadge() {
         b.addEventListener('click', (e) => {
             if (e.target.closest('[data-net-copy]')) navigator.clipboard?.writeText(S.code);
             if (e.target.closest('[data-net-swap]')) swapSlots();
+            if (e.target.closest('[data-net-close]')) closeRoom();
         });
     }
     const who = (pid) => { const h = bySlot(pid); return h ? `✅ ${esc(h.guest.name)}` : '⏳ sin conectar (lo lleva la IA)'; };
@@ -548,18 +549,37 @@ function showBadge() {
         b.innerHTML = `<b>🖥️ Anfitrión dedicado · ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span>`
             + `<span class="nb-who">🎮 Jugador del anfitrión: ${who(HUMAN_ID)}</span><span class="nb-who">🎮 Invitado: ${who(GUEST_ID)}</span>`
             + `<span class="nb-who nb-note">Este ordenador no juega: no cierres ni ocultes esta pestaña${S.pending.size ? ' · alguien se está uniendo…' : ''}</span>`
-            + (live().length === 2 ? `<button type="button" class="net-btn" data-net-swap title="Si cada uno ha entrado con el jugador del otro">⇄ Intercambiar jugadores</button>` : '');
+            + (live().length === 2 ? `<button type="button" class="net-btn" data-net-swap title="Si cada uno ha entrado con el jugador del otro">⇄ Intercambiar jugadores</button>` : '')
+            + CLOSE_BTN;
         status(`Sala ${S.code} abierta. Entrad desde vuestros ordenadores con «Unirse»: el primero juega con el jugador del anfitrión.`);
     } else {
         const h = bySlot(GUEST_ID);
         const w = h ? `✅ ${esc(h.guest.name)} conectado` : (S.pending.size ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
-        b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${w}</span>`;
+        b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${w}</span>${CLOSE_BTN}`;
         status(h ? `${h.guest.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
     }
     // Quién hay en la sala, a cada uno
     const list = live().map(h => ({ pid: h.pid, name: h.guest.name }));
     const key = JSON.stringify(list);
     if (key !== S.whoKey) { S.whoKey = key; for (const h of live()) h.send({ t: 'who', list }); }
+}
+
+const CLOSE_BTN = `<button type="button" class="net-btn nb-close" data-net-close title="Cerrar la sala y volver al menú (el torneo o la carrera quedan guardados)">✕ Cerrar sala</button>`;
+
+// El anfitrión cierra la sala: avisa a los invitados, la olvida y recarga la página (al recargar se
+// guarda el torneo en curso: se sigue con «Continuar torneo»; los jugadores de los invitados, la IA)
+function closeRoom() {
+    const n = live().length;
+    if (!confirm(`¿Cerrar la sala ${S.code}?${n ? ` ${n === 1 ? 'El invitado saldrá' : 'Los invitados saldrán'} de la sala.` : ''} El torneo o la carrera quedan guardados.`)) return;
+    S.leaving = true;
+    forget();
+    try { localStorage.removeItem(SLOTS); } catch (e) { /* nada */ }
+    for (const h of live()) h.send({ t: 'closed' });
+    setTimeout(() => {
+        for (const h of [...S.sessions, ...S.pending]) try { h.link.close(); } catch (e) { /* nada */ }
+        try { S.room && S.room.close(); } catch (e) { /* nada */ }
+        location.reload();
+    }, 500);
 }
 
 // Cada uno entró con el jugador del otro: se cambian (los dos vuelven a entrar solos en un momento)
@@ -796,6 +816,16 @@ async function onGuestExtra(m) {
     }
     if (m.t === 'who') { S.who = m.list || []; setBar(); return; }
     if (m.t === 'note') { toast(m.text); return; }
+    if (m.t === 'closed') {   // el anfitrión ha cerrado la sala: fuera (sin intentar reconectar)
+        S.leaving = true;
+        forget();
+        dropData();
+        setBar('🚪 El anfitrión ha cerrado la sala');
+        toast('🚪 El anfitrión ha cerrado la sala');
+        if (S.guest) S.guest.close();
+        setTimeout(() => location.reload(), 2500);
+        return;
+    }
     if (m.t === 'data') { onGuestData(m); return; }
     if (m.t === 'live') {
         S.hostLive = !!m.on;
@@ -1033,6 +1063,9 @@ function injectStyle() {
     .net-badge.ded { font-size: 14px; padding: 12px 16px; max-width: 420px; }
     .net-badge.ded .nb-note { margin-top: 4px; font-size: 12px; color: #fbbf24; }
     .net-badge.ded .net-btn { margin-top: 8px; padding: 5px 10px; font-size: 12px; }
+    .net-badge .nb-close { display: block; margin-top: 7px; padding: 4px 10px; font-size: 12px; }
+    .net-badge.ded .nb-close { display: inline-block; margin-left: 6px; }
+    .net-badge.in-play .nb-close { display: none; }
     body.net-dedicated #tp-widget { display: none !important; }   /* (su jugador lo juega otro ordenador) */`;
     const st = document.createElement('style');
     st.textContent = css;
