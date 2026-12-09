@@ -1515,12 +1515,12 @@ function launchTournament(playerDataList, config) {
     // partir de los Player recién creados (mismos ids que en el roster/duosDb).
     const isDuos = !!config.isDuos;
     const teams = isDuos
-        ? (config.duoPairs || []).map((pair, idx) => new Team(
+        ? (config.duoPairs || []).map((pair, idx) => Object.assign(new Team(
             idx + 1,
             players.find(p => p.id === pair.player1Id),
             players.find(p => p.id === pair.player2Id),
             pair.spot
-        )).filter(t => t.player1 && t.player2)
+        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
         : [];
 
     // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
