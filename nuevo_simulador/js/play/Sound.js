@@ -52,6 +52,11 @@ const LIB = {
     freefall: ['ia/15_viento_caida_loop.mp3'], glider: ['ia/16_abrir_planeador.mp3'], land: ['ia/17_aterrizaje.mp3'],
     wind: ['ia/18_viento_ambiente_loop.mp3'], river: ['ia/19_rio_loop.mp3'], storm: ['ia/20_tormenta_loop.mp3'],
     splash: ['ia/21_chapoteo.mp3'],
+    horn: ['ia/22_bocina.mp3'], countdown: ['ia/23_cuenta_atras.mp3'], victory: ['ia/24_victoria.mp3'], defeat: ['ia/25_derrota.mp3'],
+    bulletHit: ['ia/26_bala_pared.mp3'], knocked: ['ia/27_derribado.mp3'], revive: ['ia/28_reanimar.mp3'],
+    shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
+    surgeZap: ['ia/32_surge_rayo.mp3'], stormIn: ['ia/33_entrar_tormenta.mp3'], stormOut: ['ia/34_salir_tormenta.mp3'],
+    cloth: kr('cloth', [1, 2, 3, 4]), clothBelt: ['kenney/rpg-audio/clothBelt.ogg', 'kenney/rpg-audio/clothBelt2.ogg'],
     step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
     step_wood: kn('impact-sounds', 'footstep_wood', 5), step_snow: kn('impact-sounds', 'footstep_snow', 5),
     step_carpet: kn('impact-sounds', 'footstep_carpet', 5),
@@ -239,6 +244,7 @@ export function hurt(pan = 0) {
 // Deslizarse: roce largo que se apaga
 export function slide() {
     if (!ready()) return;
+    if (sample('slide', 0.6)) return;
     const t = ctx.currentTime, d = out(0.55, 0);
     noise(d, t, 0.55, 520, 0.6, 0.7);
     noise(d, t, 0.25, 1500, 1.5, 0.25);
@@ -287,7 +293,7 @@ export function surgeActive() {
 // Te toca la descarga de 25 de vida del surge (cada 5 s mientras estás por debajo del umbral)
 export function surgeHit() {
     if (!ready()) return;
-    if (sample('surge', 0.55, 0)) return;
+    if (sample('surgeZap', 0.65, 0) || sample('surge', 0.55, 0)) return;
     const t = ctx.currentTime, d = out(0.6, 0);
     tone(d, t, 0.22, 700, 180, 'sawtooth', 0.5);
     noise(d, t, 0.18, 350, 1, 0.5);
@@ -321,4 +327,23 @@ export function land(hard) { if (ready()) sample(hard ? 'fall' : 'land', hard ? 
 export function explosion(vol = 1, pan = 0) {
     if (!ready() || vol < 0.02) return;
     if (!sample('explosion', vol, pan, { rate: 0.8 })) { const d = out(vol, pan); noise(d, ctx.currentTime, 0.6, 200, 0.7, 1); tone(d, ctx.currentTime, 0.5, 90, 35, 'sine', 0.9); }
+}
+
+export function horn() { if (ready()) sample('horn', 0.6, 0, { jitter: 0 }); }
+export function countdown() { if (ready()) sample('countdown', 0.5, 0, { jitter: 0 }); }
+export function victory() { if (ready()) sample('victory', 0.7, 0, { jitter: 0 }); }
+export function defeat() { if (ready()) sample('defeat', 0.6, 0, { jitter: 0 }); }
+export function bulletHit(vol = 0.3, pan = 0) { if (ready() && vol > 0.02) sample('bulletHit', vol, pan, { jitter: 0.12 }); }
+export function knocked() { if (ready()) sample('knocked', 0.7, 0, { jitter: 0.02 }); }
+export function revive() { if (ready()) sample('revive', 0.55, 0, { jitter: 0.02 }); }
+export function shieldHit(vol = 0.5) { if (ready()) sample('shieldHit', vol, 0, { jitter: 0.1 }); }
+export function jump() { if (ready()) sample('jump', 0.35, 0, { jitter: 0.08 }); }
+export function mantle() { if (ready()) sample('clothBelt', 0.45, 0, { jitter: 0.1 }); }
+export function crouch() { if (ready()) sample('cloth', 0.2, 0, { jitter: 0.1 }); }
+export function stormEnter() { if (ready()) sample('stormIn', 0.6, 0, { jitter: 0 }); }
+export function stormExit() { if (ready()) sample('stormOut', 0.5, 0, { jitter: 0 }); }
+export function shockwave() {
+    if (!ready()) return;
+    explosion(0.6, 0);
+    sample('zone', 0.45, 0, { rate: 1.3 });
 }

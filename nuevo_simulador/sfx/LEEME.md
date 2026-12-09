@@ -1,6 +1,6 @@
 # Sonidos del juego
 
-Todavía no están enganchados al código (los sonidos actuales se sintetizan en `js/play/Sound.js`).
+Se cargan en `js/play/Sound.js` (si alguno no carga, suena la versión sintetizada).
 
 ## `kenney/` — packs de Kenney (kenney.nl), licencia CC0 (ver `License.txt` de cada pack)
 
@@ -27,5 +27,13 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 15_viento_caida_loop / 16_abrir_planeador / 17_aterrizaje | caída desde el autobús |
 | 18_viento_ambiente_loop / 19_rio_loop / 20_tormenta_loop | ambientes en bucle |
 | 21_chapoteo | andar por el agua |
+| 22_bocina / 23_cuenta_atras | autobús: llega a la isla / empieza la partida |
+| 24_victoria / 25_derrota | final de la partida |
+| 26_bala_pared | tus balas dan en una pared o en el suelo |
+| 27_derribado / 28_reanimar | quedar derribado / reanimar |
+| 29_escudo_golpe | te dan en el escudo (sin romperlo) |
+| 30_salto / 31_deslizar | movimiento |
+| 32_surge_rayo | descarga del storm surge |
+| 33_entrar_tormenta / 34_salir_tormenta | cruzar el borde de la tormenta |
 
 Los `_loop` están generados para repetirse sin corte.
