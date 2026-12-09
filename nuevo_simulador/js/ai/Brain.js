@@ -764,7 +764,7 @@ export function think(match, p, now) {
     const mate = p.teammate;
     if (mate && mate.alive && mate.isKnocked) {
         const danger = nearest && nd < 6 && memVisible(nearest, now) ? 1 : 0;
-        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35), { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
+        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35) + (Duo.chem(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
         say(match, mate, 'knocked', 'Me han tumbado, ¡levántame!', now, 12000);
     } else if (mate && mate.globalPlayer && !mate.alive && !mate.isKnocked && match.rebootVans && match.rebootVans.length) {
         let van = b.van;
@@ -956,7 +956,7 @@ export function think(match, p, now) {
         const engaged = (b.goal && b.goal.target === m.ref && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD')) || (p.lastThreat === m.ref && now - (p.lastThreatTime || 0) < 2500);
         // Le acaba de meter una ráfaga fuerte: seguir pegándose con él a pecho descubierto sale caro
         const burstV = p.lastThreat === m.ref && Edits.tooHurtToPeek(p, m.ref, now) ? 0.35 + st(p, 'fightPick') * 0.25 - st(p, 'aggression') * 0.15 : 0;
-        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.2 : 0) - burstV;
+        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.08 + Duo.chem(p) * 0.25 : 0) - burstV;
         if (!bestFight || v > bestFight.v) bestFight = { m, v, f, engaged };
     }
     if (bestFight) {

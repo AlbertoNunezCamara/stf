@@ -21,6 +21,14 @@ const rnd = Math.random;
 export const up = (q) => !!(q && q.alive && !q.isKnocked && !q.pendingDeath);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 
+// Química del dúo (Carrera: team.chemistry 0-6; 0-2 nuevo, 3-4 normal, 5-6 muy compenetrado).
+// Sin dato (torneo normal o modo Jugar): normal. Devuelve 0..1. Con más química van más juntos, se
+// cubren y reaniman antes, se pasan mejor el loot y el foco de disparo; con poca, descoordinados
+export function chem(p) {
+    const c = p && p.teamRef ? p.teamRef.chemistry : null;
+    return typeof c === 'number' ? clamp(c / 6) : 0.55;
+}
+
 // Utilidades del cerebro (Brain.js las pasa al cargar: así no hay import circular)
 let H = null;
 export function init(helpers) { H = helpers; }
@@ -110,7 +118,7 @@ export function fightAdjust(match, p, b, e, easy, pick) {
     const closed = b.mind && b.mind.type === 'closed';
     if (!up(mate)) return -(0.06 + H.st(p, 'survival') * 0.1 + (closed ? 0.08 : 0));
     if (easy) return 0;
-    if (hyp(mate.x, mate.y, p.x, p.y) >= 12) return -(0.08 + pick * 0.12) * (closed ? 1.3 : 1);
+    if (hyp(mate.x, mate.y, p.x, p.y) >= 9 + chem(p) * 5) return -(0.08 + pick * 0.12) * (closed ? 1.3 : 1);
     return 0;
 }
 
@@ -136,6 +144,7 @@ export function goals(match, p, b, c, add, now) {
     const closed = b.mind && b.mind.type === 'closed';
     const agr = H.st(p, 'aggression');
     const o = humanLead ? activeOrder(match, p, now) : null;
+    const k = chem(p), kk = k - 0.5;   // química: -0,5 (descoordinados) .. +0,5 (compenetrados)
 
     // Órdenes del jugador
     if (o) {
@@ -150,8 +159,8 @@ export function goals(match, p, b, c, add, now) {
 
     // Seguir al IGL (a 10-20 m; al jugador, más pegado)
     if (L && L !== p) {
-        const far = humanLead ? 1.8 : 2.8;
-        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.3) + Math.min(0.6, (dm - far) / (humanLead ? 5 : 14)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
+        const far = humanLead ? 1.8 : 2.8 - kk * 2.4;   // (con química, más pegados)
+        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.3 + kk * 0.2) + Math.min(0.6, (dm - far) / (humanLead ? 5 : 14)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
     }
 
     // Le están dando al compañero: a por el que le da
@@ -163,7 +172,7 @@ export function goals(match, p, b, c, add, now) {
             const m = b.mem.get(att.id);
             const seen = m && H.memVisible(m, now);
             const low = mate.hp + (mate.shield || 0) < 100;
-            add(seen || d < 4 ? 'FIGHT' : 'CHASE', 0.6 + agr * 0.2 + (mate.isHuman ? 0.3 : 0) + (low ? 0.15 : 0) - (c.hpT < 80 ? 0.3 : 0), { target: att, x: att.x, y: att.y, why: `Le están dando a ${mate.nombre}: va a quitarle a ${att.nombre} de encima` });
+            add(seen || d < 4 ? 'FIGHT' : 'CHASE', 0.6 + agr * 0.2 + (mate.isHuman ? 0.3 : 0) + (low ? 0.15 : 0) - (c.hpT < 80 ? 0.3 : 0) + kk * 0.35, { target: att, x: att.x, y: att.y, why: `Le están dando a ${mate.nombre}: va a quitarle a ${att.nombre} de encima` });
         }
     }
 
@@ -171,10 +180,13 @@ export function goals(match, p, b, c, add, now) {
     let mt = null;
     if (mate.isHuman) mt = humanTarget(match, mate, now);
     else if (mate.brain && mate.brain.goal && (mate.brain.goal.type === 'FIGHT' || mate.brain.goal.type === 'THIRD')) mt = mate.brain.goal.target;
+    // (con poca química, a veces ni se entera de que su compañero se está pegando)
+    if (mt && !mate.isHuman && k < 0.5 && (b.mateFightMiss || 0) !== mt.id && rnd() < (0.5 - k) * 0.6) b.mateFightMiss = mt.id;
+    if (mt && b.mateFightMiss === mt.id) mt = null;
     if (mt && up(mt) && isFoe(p, mt) && hyp(p.x, p.y, mt.x, mt.y) < 16) {
         const m = b.mem.get(mt.id);
         const seen = m && H.memVisible(m, now);
-        add(seen || hyp(p.x, p.y, mt.x, mt.y) < 4 ? 'FIGHT' : 'CHASE', 0.5 + (mate.isHuman ? 0.45 : 0.1) + agr * 0.1 - (c.hpT < 80 ? 0.25 : 0), { target: mt, x: mt.x, y: mt.y, why: mate.isHuman ? `Dispara a quien dispara su IGL (${mt.nombre})` : `${mate.nombre} se pega con ${mt.nombre}: entra con él` });
+        add(seen || hyp(p.x, p.y, mt.x, mt.y) < 4 ? 'FIGHT' : 'CHASE', 0.5 + (mate.isHuman ? 0.45 : 0.1) + agr * 0.1 - (c.hpT < 80 ? 0.25 : 0) + kk * 0.3, { target: mt, x: mt.x, y: mt.y, why: mate.isHuman ? `Dispara a quien dispara su IGL (${mt.nombre})` : `${mate.nombre} se pega con ${mt.nombre}: entra con él` });
     }
 
     // Cubrir al compañero que se cura con rivales cerca
@@ -182,7 +194,7 @@ export function goals(match, p, b, c, add, now) {
     if (healing && !c.inStorm) {
         let foe = null, fd = 11;
         for (const m of b.mem.values()) if (up(m.ref) && now - m.t < 4000 && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
-        if (foe) add('COVER', 0.7 + H.st(p, 'composure') * 0.2 + (mate.isHuman ? 0.15 : 0) - (c.hpT < 70 ? 0.3 : 0), { x: mate.x, y: mate.y, target: foe, why: `Cubre a ${mate.nombre} mientras se cura (${foe.nombre} cerca)` });
+        if (foe) add('COVER', 0.7 + H.st(p, 'composure') * 0.2 + (mate.isHuman ? 0.15 : 0) - (c.hpT < 70 ? 0.3 : 0) + kk * 0.4, { x: mate.x, y: mate.y, target: foe, why: `Cubre a ${mate.nombre} mientras se cura (${foe.nombre} cerca)` });
     }
 }
 
@@ -247,7 +259,8 @@ export function coverMove(match, p, b, g, now, visibleFoe) {
 // Flanqueo: los dos contra el mismo y la pelea se alarga → uno rodea (devuelve el punto o null)
 export function flank(match, p, b, g, now, visibleFoe) {
     const mate = p.teammate, e = g.target;
-    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 || p.hp + (p.shield || 0) < 90) return null;
+    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 - chem(p) * 1500 || p.hp + (p.shield || 0) < 90) return null;
+    if (!mate.isHuman && chem(p) < 0.34) return null;   // un dúo que no se entiende no se coordina para rodear
     const mateOn = mate.isHuman ? humanTarget(match, mate, now) === e
         : !!(mate.brain && mate.brain.goal && mate.brain.goal.target === e && (mate.brain.goal.type === 'FIGHT' || mate.brain.goal.type === 'THIRD'));
     if (!mateOn) return null;
@@ -288,7 +301,8 @@ export function tick(match, p, b, now) {
     // Materiales
     if (p.materials && mate.materials) {
         const his = mate.totalMaterials || 0, mine = p.totalMaterials || 0;
-        if (give || (his < 150 && mine > 350)) {
+        const k = chem(p);
+        if (give || (his < 100 + k * 120 && mine > 450 - k * 200)) {
             let n = 0;
             for (const t of ['wood', 'stone', 'metal']) {
                 const k = Math.floor(((p.materials[t] || 0) - (mate.materials[t] || 0)) / 2);
@@ -303,11 +317,11 @@ export function tick(match, p, b, now) {
     // Munición
     const A = Loot.ammoOf(p), M = Loot.ammoOf(mate);
     for (const t of ['RIFLE', 'SHOTGUN']) {
-        if ((M[t] || 0) < 15 && (A[t] || 0) > 60) { const g = Math.floor((A[t] - (M[t] || 0)) / 2); A[t] -= g; M[t] = (M[t] || 0) + g; said.push(`${g} balas de ${t === 'RIFLE' ? 'fusil' : 'escopeta'}`); }
+        if ((M[t] || 0) < 10 + chem(p) * 15 && (A[t] || 0) > 80 - chem(p) * 40) { const g = Math.floor((A[t] - (M[t] || 0)) / 2); A[t] -= g; M[t] = (M[t] || 0) + g; said.push(`${g} balas de ${t === 'RIFLE' ? 'fusil' : 'escopeta'}`); }
     }
     // Curas: si él no tiene ninguna, va tocado y yo tengo un montón
     const heals = (q) => SLOTS.filter(s => q.inventory && q.inventory[s] && q.inventory[s].count > 0 && ITEMS[q.inventory[s].key] && HEAL_TYPES.has(ITEMS[q.inventory[s].key].type));
-    if (mate.inventory && !heals(mate).length && mate.hp + (mate.shield || 0) < 150) {
+    if (mate.inventory && !heals(mate).length && mate.hp + (mate.shield || 0) < 110 + chem(p) * 70) {
         const s = heals(p).find(s => p.inventory[s].count >= 2);
         const free = SLOTS.find(s2 => !mate.inventory[s2]);
         if (s && free) {
