@@ -1322,7 +1322,7 @@ function actCore(match, p, now) {
 // ¿Qué partes del cuerpo le ve "att" desde sus ojos? Mismos obstáculos que los disparos: el
 // terreno, sus construcciones y las del mapa. Puntos: pies, rodillas, pecho, hombros, cabeza (más
 // bajos si está agachado), en el centro y a los lados del cuerpo.
-const BODY_H = [0.25, 0.8, 1.4, 1.95, 2.4], BODY_H_CROUCH = [0.25, 0.7, 1.05, 1.3, 1.6];
+const BODY_H = [0.2, 0.7, 1.2, 1.65, 2.04], BODY_H_CROUCH = [0.2, 0.6, 0.9, 1.1, 1.36];   // (jugadores al 85 %)
 function exposure(match, p, att, now) {
     const gp = World.heightAt(p.x, p.y), ga = World.heightAt(att.x, att.y);
     const pz = typeof p.z === 'number' ? p.z : gp, az = typeof att.z === 'number' ? att.z : ga;

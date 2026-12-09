@@ -177,8 +177,12 @@ export function poseUpper(a, st, now) {
 }
 
 // ---------- Personaje low-poly ----------
+// Tamaño de los jugadores (el muñeco se modela a 1 y se escala entero). Si cambia, cambian
+// también las alturas de impacto, ojos y cuerpo (Human.js, Builds.BODY_H, Brain.exposure)
+export const CHAR_SCALE = 0.85;
 function makeCharacter(color, skin) {
     const g = new THREE.Group();
+    g.scale.setScalar(CHAR_SCALE);
     const shirt = new THREE.MeshStandardMaterial({ color });
     const pants = new THREE.MeshStandardMaterial({ color: '#334155' });
     const skinMat = new THREE.MeshStandardMaterial({ color: skin });
@@ -668,6 +672,7 @@ export class Viewer3D {
             const label = makeLabel();
             ch.group.add(label.sprite);
             label.sprite.position.y = 3.3;
+            label.sprite.scale.multiplyScalar(1 / CHAR_SCALE);   // el nombre no encoge
             this.scene.add(ch.group, ch.box, ch.healRing);
             this.actors.set(p.id, { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false });
         });
