@@ -1,4 +1,4 @@
-// Modo Jugar dentro de un torneo del simulador (solo individual):
+// Modo Jugar dentro de un torneo del simulador (individual y dúos personalizados):
 //  · Casilla "Participar yo" en el menú de Torneo: añade al jugador humano a la lista.
 //  · Cuenta como un jugador más del lobby y empieza ya en la cola. Durante el torneo, un recuadro
 //    con su estado. Al caer en una partida vuelve solo a la cola (Simulation.returnToQueue).
@@ -151,11 +151,12 @@ function hookFeed() {
 
 function statusText(s) {
     const h = s.human;
-    const games = `${h.gamesPlayed || 0}/${s.maxGames} partidas`;
+    const entry = s.humanTeam || h;   // (dúos: en la cola va el equipo)
+    const games = `${entry.gamesPlayed || 0}/${s.maxGames} partidas`;
     if (s._completed) return `🏁 Torneo terminado · ${games}`;
     switch (s.humanState) {
         case 'queued': {
-            const pos = s.queue.indexOf(h) + 1;
+            const pos = s.queue.indexOf(entry) + 1;
             return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
         }
         case 'cooldown': return `⏳ Vuelves a la cola en ${Math.ceil(s.humanRejoinLeft() / 1000)} s · ${games}`;
