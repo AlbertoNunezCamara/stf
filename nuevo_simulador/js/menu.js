@@ -764,8 +764,10 @@ function confirmDuoTournament() {
     if (!selectedPreset) return;
 
     const minTeams = Math.max(1, Math.floor(selectedPreset.playersPerMatch / 2));
-    if (duoTournamentSelected.size < minTeams) {
-        alert(`Necesitas al menos ${minTeams} equipos.`);
+    // (con "Participar yo" o invitado online, su dúo cuenta como uno más: main.js addHumanDuo)
+    const mine = typeof window.humanDuoCount === 'function' ? window.humanDuoCount() : 0;
+    if (duoTournamentSelected.size + mine < minTeams) {
+        alert(`Necesitas al menos ${minTeams} equipos${mine ? ' (contando el tuyo)' : ''}.`);
         return;
     }
 
