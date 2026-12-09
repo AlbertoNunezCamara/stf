@@ -51,6 +51,10 @@ export class Simulation {
         this.killLog = []; // { killerId, victimId, matchId } — Nemesis/Víctima favorita/1v1 más repetidos
         this.matchParticipants = []; // { matchId, playerIds } — Rival más frecuente (coincidencia en lobby)
 
+        // Elimination Cup (null en el resto de torneos): { perGame, finalSize }. Ver _elimReturn.
+        this.elimination = null;
+        this.elimFinalMatchId = null; // id de la partida final (los que quedan), una vez creada
+
         // Jugador humano (modo Jugar): al empezar el torneo ya está en la cola (el primero, para que
         // juegue la primera partida); al caer en cada partida vuelve solo a la cola, como los bots.
         // Al restaurar un torneo guardado, restoreTournament repone la cola y vuelve a llamar a attachHuman.
@@ -246,6 +250,16 @@ export class Simulation {
             return; // Time limit reached
         }
 
+        if (this.elimination && this.elimFinalMatchId === null && this.allPlayers.length - this.finishedPlayers.length <= this.elimination.finalSize) {
+            // Quedan los de la final: se juega cuando estén todos en cola (ninguno en otra partida)
+            if (this.queue.length >= this.elimination.finalSize && this.activeMatches.every(m => m.phaseIndex === -1)) {
+                this.createMatch();
+                this.elimFinalMatchId = this.matchIdCounter;
+                this.logGlobal(`Partida final: los ${this.elimination.finalSize} que quedan.`);
+            }
+            return;
+        }
+
         let threshold = this.isDuos ? Math.max(1, Math.floor(this.playersPerMatch / 2)) : this.playersPerMatch;
         if (this.rebootMode) {
             // Threshold decreases by 1 for every match ALREADY PLAYED
@@ -342,7 +356,7 @@ export class Simulation {
         if (typeof globalThis.onGuestMatch === 'function') globalThis.onGuestMatch(match);
     }
 
-    returnToQueue(entity) {
+    returnToQueue(entity, info = null) {
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
             const team = entity;
@@ -369,6 +383,7 @@ export class Simulation {
         }
 
         const player = entity;
+        if (this.elimination && this._elimReturn(player, info)) return;
         // In reboot mode, players who reached 1000 pts are done for the tournament
         if (this.rebootMode && player.totalPoints >= 1000) {
             if (!this.finishedPlayers.includes(player)) {
@@ -397,6 +412,28 @@ export class Simulation {
                 this.logGlobal(`${player.nombre} completó sus ${this.maxGames} partidas.`);
             }
         }
+    }
+
+    // Elimination Cup. info = { rank, lobbySize } cuando el jugador cae en una partida (null si gana).
+    // Sale del torneo si cae entre los últimos `perGame` de su partida y aún hay más de `finalSize`
+    // vivos. Cuando ya se juega la final, todos los que vuelven terminan ahí. Devuelve true si ya
+    // lo ha resuelto (el jugador no vuelve a la cola).
+    _elimReturn(player, info) {
+        const { perGame, finalSize } = this.elimination;
+        if (this.finishedPlayers.includes(player)) return true;
+        if (this.elimFinalMatchId !== null) { this._finishPlayer(player); return true; }
+        const alive = this.allPlayers.length - this.finishedPlayers.length;
+        if (info && info.rank && info.lobbySize && info.rank > info.lobbySize - perGame && alive > finalSize) {
+            this.logGlobal(`${player.nombre} queda eliminado (${info.rank}º de ${info.lobbySize}).`);
+            this._finishPlayer(player);
+            return true;
+        }
+        return false;
+    }
+
+    _finishPlayer(player) {
+        if (player.id === HUMAN_ID) this.humanState = 'done';
+        if (!this.finishedPlayers.includes(player)) this.finishedPlayers.push(player);
     }
 
     logGlobal(msg) {

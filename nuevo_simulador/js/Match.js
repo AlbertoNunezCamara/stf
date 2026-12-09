@@ -402,7 +402,7 @@ export class Match {
                 timestamp: Date.now(),
                 timeAlive: loser.timeAlive || 0
             });
-            this.returnToQueueCallback(loser.globalPlayer);
+            this.returnToQueueCallback(loser.globalPlayer, { rank, lobbySize: this.participants.length });
             return;
         }
 
