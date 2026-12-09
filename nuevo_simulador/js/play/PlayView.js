@@ -1155,8 +1155,14 @@ export class PlayView extends Viewer3D {
                 this.flash.scale.setScalar(sg ? 1.6 : 1);
                 this.flashUntil = now + (sg ? 70 : 45);
             }
+            let wallHit = false;
             for (const i of p._impacts || []) {
                 if (i.at !== p.lastShotTime) continue;
+                if ((i.kind === 'build' || i.kind === 'ground') && !wallHit) {
+                    wallHit = true;
+                    const dd = Math.hypot(i.p[0] / S - p.x, i.p[2] / S - p.y);
+                    Sound.bulletHit(Math.min(0.45, 0.6 / (1 + dd * 0.8)));
+                }
                 const pos = new THREE.Vector3(i.p[0] - HALF, i.p[1], i.p[2] - HALF);
                 if (i.kind === 'player') this.spawnSparks(pos, i.head ? '#facc15' : (i.shield ? '#38bdf8' : '#f87171'), 4, 5);
                 else if (i.kind === 'build') this.spawnSparks(pos, i.mat === 'metal' ? '#cbd5e1' : i.mat === 'stone' ? '#94a3b8' : '#c08a4e', sg ? 1 : 3, 4);
@@ -1204,6 +1210,35 @@ export class PlayView extends Viewer3D {
         ev.glide = glide;
         if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
         ev.landAt = p._landedAt || 0;
+        // Autobús: cuenta atrás al empezar y bocina al llegar sobre la isla (ya se puede saltar)
+        const bus = match.bus || {};
+        const overMap = bus.x > 1 && bus.x < 99 && bus.y > 1 && bus.y < 99;
+        if (p.inBus && !ev.countdown) { ev.countdown = true; Sound.countdown(); }
+        if (p.inBus && overMap && !ev.horn) { ev.horn = true; Sound.horn(); }
+        // Derribado, reanimar, golpes al escudo, salto, trepar, agacharse, tormenta y shockwave
+        if (p.isKnocked && !ev.knocked) Sound.knocked();
+        ev.knocked = !!p.isKnocked;
+        if (p.reviveTimer > 0 && !ev.revive) Sound.revive();
+        ev.revive = p.reviveTimer > 0;
+        if (p.shield > 0 && p.shield < (ev.shieldHit ?? p.shield) - 0.5 && now - (p.lastStormDamageTime || 0) > 200) Sound.shieldHit();
+        ev.shieldHit = p.shield;
+        if (p.airborne && !ev.air && p.vz > 0 && !p.isFlying) Sound.jump();
+        ev.air = !!p.airborne;
+        if (p._mantle && !ev.mantle) Sound.mantle();
+        ev.mantle = !!p._mantle;
+        if (!!p.crouched !== !!ev.crouch && !p.sliding && ev.crouch !== undefined) Sound.crouch();
+        ev.crouch = !!p.crouched;
+        if (p.alive && !p.inBus && !this.spectating && ev.storm !== undefined && !!p.inStorm !== ev.storm) {
+            if (p.inStorm) Sound.stormEnter(); else Sound.stormExit();
+        }
+        ev.storm = !!p.inStorm;
+        if (p.isShockwaving && !ev.shock) Sound.shockwave();
+        ev.shock = !!p.isShockwaving;
+        // Final de la partida
+        if (!ev.end && !this.spectating) {
+            if (!p.alive) { ev.end = true; Sound.defeat(); }
+            else if (match.alivePlayers.length === 1 || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
+        }
         this.updateAmbience(match, p, now);
 
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
@@ -1354,6 +1389,7 @@ export class PlayView extends Viewer3D {
                 if (d < 2.5) chest = Math.max(chest, 1 - d / 2.5);
             }
             Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
+            Sound.setLoop('bus', alive && p.inBus ? 0.3 : 0);
             Sound.setLoop('freefall', alive && p.isFlying ? (p.glider ? 0.25 : 0.55) : 0);
             Sound.setLoop('river', water * 0.5);
             Sound.setLoop('storm', storm * 0.45);
