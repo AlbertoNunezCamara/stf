@@ -131,6 +131,9 @@ function hostGuestMatch(match) {
 
 function hostTick() {
     const h = S.host;
+    // Jugando su partida, el aviso de la sala va arriba en el centro (abajo a la derecha tapa el inventario)
+    const badge = $('net-badge');
+    if (badge) badge.classList.toggle('in-play', !!window.__playOpen);
     hookFeed();
     if (connected()) hostStatus();
     if (!h || h.closed || !h.match) return;
@@ -195,7 +198,7 @@ function showBadge() {
     }
     const g = S.host && S.host.guest;
     const who = connected() ? `✅ ${esc(g.name)} conectado` : (S.host ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
-    b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><br><span>${who}</span>`;
+    b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${who}</span>`;
     status(connected() ? `${g.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
 }
 
@@ -393,6 +396,9 @@ function injectStyle() {
     #net-t-status { margin-top: 12px; font-size: 0.9rem; color: #fbbf24; min-height: 1.2em; }
     #net-t-status.err { color: #fca5a5; }
     .net-badge { position: fixed; right: 14px; bottom: 14px; z-index: 9000; padding: 9px 13px; border-radius: 10px; background: rgba(15,23,42,0.92); border: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    .net-badge .nb-who { display: block; }
+    .net-badge.in-play { right: auto; bottom: auto; top: 10px; left: 50%; transform: translateX(-50%); padding: 4px 11px; font-size: 12px; white-space: nowrap; opacity: 0.9; }
+    .net-badge.in-play .nb-who { display: inline; margin-left: 8px; }
     .net-code { font-family: monospace; font-weight: 900; letter-spacing: 0.12em; color: #fdba74; cursor: copy; }
     body.net-guest > *:not(.net-keep):not(.ctl-modal) { display: none !important; }
     .net-bar { position: fixed; left: 0; right: 0; top: 0; z-index: 9500; display: flex; gap: 10px; align-items: center; padding: 7px 14px; background: rgba(15,23,42,0.96); border-bottom: 1px solid #f97316; color: #fff; font: 13px Inter, sans-serif; }
