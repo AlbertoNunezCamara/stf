@@ -149,7 +149,7 @@ async function createRoom(mode, code = null) {
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
     setInterval(hostTour, 250);
-    setInterval(hostTourMatch, 300);
+    setInterval(hostTourMatch, 500);
     setInterval(hostData, 2000);
     setInterval(hostCareer, 1000);
     document.body.classList.toggle('net-lock-career', S.mode === 'carrera');
@@ -282,8 +282,11 @@ function saveCareer(c) {
 }
 
 // Datos compartidos que han cambiado (cada 2 s)
+// La conexión va atascada (lo que falta por salir): lo pesado espera
+const congested = () => !!(S.host && S.host.link && S.host.link.bufferedAmount > 256 * 1024);
+
 function hostData(full = false) {
-    if (!connected()) return;
+    if (!connected() || (!full && congested())) return;
     const m = S.data.next(full);
     if (m) S.host.send(m);
 }
@@ -308,9 +311,9 @@ function renameGuest(m) {
 }
 
 // El torneo en directo para la pantalla de torneo del invitado, solo mientras la tiene delante:
-// estado completo cada 1,5 s (al acabar, una última vez) y la partida que tenga abierta, entera, cada 0,3 s
+// estado completo cada 1,5 s (al acabar, una última vez) y la partida que tenga abierta, entera, cada 0,5 s
 async function hostTour() {
-    if (!connected() || S.tourBusy || !S.tv || !S.tv.on) return;
+    if (!connected() || S.tourBusy || !S.tv || !S.tv.on || congested()) return;
     const live = !!S.sentLive;
     if (!live && S.tourLast !== 'live') return;
     if (Date.now() - (S.tourAt || 0) < 1500) return;
@@ -327,7 +330,7 @@ async function hostTour() {
 }
 
 async function hostTourMatch() {
-    if (!connected() || S.tmBusy || !S.tv || !S.tv.on || S.tv.open == null || !S.sentLive) return;
+    if (!connected() || S.tmBusy || !S.tv || !S.tv.on || S.tv.open == null || !S.sentLive || congested()) return;
     const json = typeof window.__netTournamentMatch === 'function' ? window.__netTournamentMatch(S.tv.open) : null;
     if (!json) return;
     S.tmBusy = true;
@@ -370,7 +373,7 @@ function hookFeed() {
 
 // Pantalla del anfitrión para el invitado (si ha cambiado; como mucho una vez por segundo)
 async function hostUI() {
-    if (!connected() || S.uiBusy || S.mirrorOn === false) return;   // (jugando su partida no la mira)
+    if (!connected() || S.uiBusy || S.mirrorOn === false || congested()) return;   // (jugando su partida no la mira)
     S.uiBusy = true;
     try {
         const { html, meta } = await captureUI();

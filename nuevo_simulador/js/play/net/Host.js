@@ -72,7 +72,15 @@ export class HostSession {
     begin(match, roster = null) {
         this.match = match;
         this.gp = match.participants.find(p => p.id === GUEST_ID) || null;
-        if (this.gp && !this.gp.isHuman) Human.makeHuman(this.gp);
+        // Vuelve a una partida en la que ya jugaba (se cortó y la llevaba la IA): sigue con lo que tenía
+        // (makeHuman le vaciaría los cargadores y la munición y arreglaría todo el mapa)
+        if (this.gp && !this.gp.isHuman) {
+            if (this.gp._ammo && this.gp.ammoReserve) {
+                this.gp.isHuman = true;
+                this.gp.input = { dx: 0, dy: 0, sprint: false, jump: false };
+                this.gp.shootTarget = null;
+            } else Human.makeHuman(this.gp);
+        }
         const records = roster ? roster.records : match.participants.map(p => ({
             id: p.id, nombre: p.nombre, microGame: p.microGame, macroGame: p.macroGame, gameSens: p.gameSens, spot: p.spot || null,
         }));
