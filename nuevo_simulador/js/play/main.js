@@ -10,6 +10,8 @@ import * as Human from './Human.js';
 import { fillSpotSelect, chosenSpot } from './spot.js';
 import * as Controls from './controls.js';
 import { initOnline } from './net/online.js';
+import { Team } from '../Team.js';
+import * as Orders from './Orders.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;
@@ -59,10 +61,20 @@ function startMatch() {
     const guestData = net.host && net.host.guest ? [net.host.guestPlayerData()] : [];
     const records = [...pickBots(BOTS - guestData.length), meData, ...guestData];
     const players = records.map(j => new Player(j));
+    const me = players.find(p => p.id === HUMAN_ID);
+    const bots = players.filter(p => p !== me);
     window.sim.allPlayers = players;
     window.sim.startTime = Date.now();
     const scoring = getPresetConfig('CASH_CUP_OPEN').scoring;
-    match = new Match(1, players, players, scoring, () => { }, false, null);
+    // Dúo: el primer bot es tu compañero (tú eres el IGL: te sigue, ai/Duo.js); el resto, por parejas
+    const duo = !!($('duo') && $('duo').checked);
+    try { localStorage.setItem('stf_play_duo', duo ? '1' : ''); } catch (e) { /* nada */ }
+    let teams = null;
+    if (duo) {
+        teams = [new Team(1, me, bots[0], me.spot || null)];
+        for (let i = 1; i + 1 < bots.length; i += 2) teams.push(new Team(teams.length + 1, bots[i], bots[i + 1], bots[i].spot || null));
+    }
+    match = new Match(1, players, players, scoring, () => { }, false, teams);
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
     if (net.host && net.host.guest) net.host.begin(match, { hostId: HUMAN_ID, records });
@@ -105,7 +117,7 @@ function tick() {
         const place = match.alivePlayers.length + 1;
         const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
         showEnd(`#${place}`, killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', true);
-    } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1) {
+    } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1 || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
         ended = true;
         showEnd('#1', '¡Último en pie!', false);
     }
@@ -129,7 +141,8 @@ window.addEventListener('beforeunload', (e) => {
 $('play').addEventListener('click', startMatch);
 $('again').addEventListener('click', () => { clearInterval(loop); location.reload(); });
 $('spectate').addEventListener('click', () => { $('end').style.display = 'none'; view.spectate(); });
-try { $('name').value = localStorage.getItem('stf_play_name') || ''; } catch (e) { /* nada */ }
+try { $('name').value = localStorage.getItem('stf_play_name') || ''; if ($('duo')) $('duo').checked = localStorage.getItem('stf_play_duo') === '1'; } catch (e) { /* nada */ }
+Orders.install(() => match, () => human, () => view);
 fillSpotSelect($('spot'));
 
 // Resumen de los controles (configurables y guardados en el navegador: js/play/controls.js)
