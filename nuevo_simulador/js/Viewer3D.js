@@ -9,7 +9,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { BuildsView } from './Builds3D.js';
 
-const BUS_ALT = 250;   // = play/Human.js BUS_ALT
+const BUS_ALT = 420;   // = play/Human.js BUS_ALT
 const GLIDE_MAX_ALT = 110;
 const FREE_CAM_MIN_SPEED = 18;  // m/s cerca del suelo; más alto, más rápido (Shift = ×3)
 const FREE_CAM_LOOK = 0.0035;    // rad por píxel de ratón

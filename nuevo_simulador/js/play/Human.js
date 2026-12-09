@@ -10,7 +10,7 @@ import * as Loot from '../Loot.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
-export const BUS_ALT = 250;                // m: altura del dirigible (Viewer3D la dibuja igual)
+export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
@@ -185,11 +185,11 @@ export function tick(p, match, dt, now, storm, bus) {
 }
 
 // ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
-// En m y m/s. Caída libre: hasta 24 m/s en horizontal bajando a 17 m/s; sin moverse, 22 m/s; picando
-// (adelante mirando abajo) 34 m/s. A GLIDER_AT m del suelo se abre solo el planeador: 14 m/s en
+// En m y m/s. Caída libre: hasta 30 m/s en horizontal bajando a 14 m/s; sin moverse, 22 m/s; picando
+// (adelante mirando abajo) 38 m/s. A GLIDER_AT m del suelo se abre solo el planeador: 16 m/s en
 // horizontal y 6,5 m/s hacia abajo. La velocidad cambia poco a poco (inercia).
-const SKY_H = 24, SKY_V = 17, SKY_V_IDLE = 22, SKY_V_DIVE = 34, DIVE_H = 12;
-const GLIDE_H = 14, GLIDE_V = 6.5;
+const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
+const GLIDE_H = 16, GLIDE_V = 6.5;
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
 const GLIDE_REACH = GLIDER_AT / GLIDE_V * GLIDE_H;        // m que se recorren con el planeador
 // Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
