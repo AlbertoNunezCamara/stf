@@ -6,10 +6,30 @@
 // actualiza sola. Bloqueos: avanzar de día, añadir o cambiar jugadores, simular o empezar torneos,
 // jugar el evento y los ajustes (en la carrera online, los ajustes tampoco los cambia el anfitrión).
 
+import { readJson } from '../../storage.js';
+
 export const SHARED_KEYS = ['stf_last_career', 'stf_last_tournament', 'stf_jugadores', 'stf_jugadores_seed_added', 'stf_duos', 'stf_career_lobby', 'stf_career_me_mode'];
 const DATA_CACHE = 'stf_net_data';
-const SLOW_KEYS = { stf_last_tournament: 10000 };   // el torneo en curso se guarda a menudo y es grande: como mucho cada 10 s
+const SLOW_KEYS = { stf_last_tournament: 10000 };   // el torneo en curso se guarda a menudo: se mira como mucho cada 10 s
 const $ = (id) => document.getElementById(id);
+
+// Del torneo guardado (varios MB) solo viaja lo que miran los menús del invitado: si hay uno y de qué
+// evento de la carrera es ("Continuar torneo"). El torneo en sí lo ve con su copia (__netTournamentView).
+// Mandarlo entero cada 10 s llenaba la conexión y la memoria del anfitrión hasta cerrarle la pestaña.
+function tournamentStub() {
+    let raw = null;
+    try { raw = localStorage.getItem('stf_last_tournament'); } catch (e) { /* nada */ }
+    if (raw == null) return null;
+    const m = /^\{"savedAt":(\d+),"state":\{"careerEventId":(null|"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?)/.exec(raw.slice(0, 300));
+    let savedAt, ev;
+    if (m) { savedAt = Number(m[1]); ev = JSON.parse(m[2]); }
+    else {   // (guardado comprimido: hay que leerlo entero)
+        const o = readJson('stf_last_tournament');
+        if (!o) return null;
+        savedAt = o.savedAt; ev = o.state ? o.state.careerEventId ?? null : null;
+    }
+    return JSON.stringify({ savedAt, state: { careerEventId: ev }, netStub: true });
+}
 
 // ------------------------------------------------------------------------------------
 // Anfitrión: cambios de los datos compartidos desde el último envío (full: todos)
@@ -18,16 +38,19 @@ export function makeDataSender() {
     let sent = {}, sentAt = {};
     return {
         reset() { sent = {}; sentAt = {}; },
+        // (lo de la partida/torneo va antes: con la conexión atascada, los datos esperan)
         next(full = false) {
             const set = {}, del = [];
             let any = false;
             const now = Date.now();
             for (const k of SHARED_KEYS) {
-                let v = null;
-                try { v = localStorage.getItem(k); } catch (e) { /* nada */ }
-                if (!full && v === sent[k]) continue;
                 if (!full && SLOW_KEYS[k] && now - (sentAt[k] || 0) < SLOW_KEYS[k]) continue;
-                sent[k] = v; sentAt[k] = now; any = true;
+                if (SLOW_KEYS[k]) sentAt[k] = now;
+                let v = null;
+                if (k === 'stf_last_tournament') v = tournamentStub();
+                else try { v = localStorage.getItem(k); } catch (e) { /* nada */ }
+                if (!full && v === sent[k]) continue;
+                sent[k] = v; any = true;
                 if (v == null) del.push(k); else set[k] = v;
             }
             return any || full ? { t: 'data', full, set, del } : null;

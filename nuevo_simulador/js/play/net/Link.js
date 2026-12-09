@@ -70,7 +70,9 @@ function wrapPeerConn(conn, peer) {
         onClose(f) { close.push(f); },
         close() { try { conn.close(); } catch (e) { /* nada */ } if (peer) try { peer.destroy(); } catch (e) { /* nada */ } fireClose(); },
         conn,   // (depuración)
-        get bufferedAmount() { return conn.dataChannel ? conn.dataChannel.bufferedAmount : 0; },
+        // Lo que queda por salir: en el canal y en la cola de PeerJS (cuando el canal va lleno, PeerJS
+        // guarda los mensajes en memoria sin límite; bufferSize = mensajes en esa cola)
+        get bufferedAmount() { return (conn.dataChannel ? conn.dataChannel.bufferedAmount : 0) + (conn.bufferSize || 0) * CHUNK; },
     };
 }
 
