@@ -407,6 +407,91 @@ export const TOURNAMENT_PRESETS = {
         prMultiplier: 1.5
     },
 
+    SOLO_CASH_CUP_OPEN: {
+        id: 'SOLO_CASH_CUP_OPEN',
+        name: 'Solo Cash Cup Open',
+        shortName: 'Solo CC Open',
+        description: 'Cash Cup en solitario, abierta a todos. 10 partidas en lobbies de 20. Los 20 mejores pasan a la Final.',
+        icon: 'fas fa-coins',
+        color: '#10b981',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 10,
+        maxTime: 25,
+        rebootMode: false,
+        cutoff: { enabled: true, top: 20 },
+        scoring: {
+            kill: 2,
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1
+    },
+
+    SOLO_CASH_CUP_FINAL: {
+        id: 'SOLO_CASH_CUP_FINAL',
+        name: 'Solo Cash Cup Final',
+        shortName: 'Solo CC Final',
+        description: 'Final de la Solo Cash Cup. Los 20 mejores del Open, 6 partidas en lobbies de 20.',
+        icon: 'fas fa-medal',
+        color: '#f59e0b',
+        lobbyType: 'closed',
+        playersPerMatch: 20,
+        maxGames: 6,
+        maxTime: 90,
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 2,
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1.5
+    },
+
+    KILL_RACE: {
+        id: 'KILL_RACE',
+        name: 'Kill Race',
+        shortName: 'Kill Race',
+        description: 'En solitario, 1 punto por kill y ningún punto por puesto. 6 partidas en lobbies de 20.',
+        icon: 'fas fa-crosshairs',
+        color: '#ef4444',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 6,
+        maxTime: 25,
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 1,
+            placements: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, 0])),
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1
+    },
+
+    ELIMINATION_CUP: {
+        id: 'ELIMINATION_CUP',
+        name: 'Elimination Cup',
+        shortName: 'Elim Cup',
+        description: 'Lobbies de 20. Tras cada partida salen los 4 últimos de cada lobby hasta quedar 20; esos 20 juegan la última partida.',
+        icon: 'fas fa-skull',
+        color: '#8b5cf6',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 10,
+        maxTime: 25,
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 2,
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1,
+        elimination: { perGame: 4, finalSize: 20 }
+    },
+
     DUOS_DREAMHACK: {
         id: 'DUOS_DREAMHACK',
         name: 'Duos DreamHack',
@@ -537,7 +622,9 @@ export function getPresetConfig(presetId, lobby = 16) {
         maxTime: preset.maxTime,
         rebootMode: preset.rebootMode,
         cutoff: { ...preset.cutoff },
-        scoring: JSON.parse(JSON.stringify(preset.scoring))
+        scoring: JSON.parse(JSON.stringify(preset.scoring)),
+        isDuos: !!preset.isDuos,
+        elimination: preset.elimination ? { ...preset.elimination } : null
     };
     if (lobby !== 16 && preset.playersPerMatch === 16 && !String(presetId).startsWith('DUOS_')) {
         const f = getFormat(lobby);
