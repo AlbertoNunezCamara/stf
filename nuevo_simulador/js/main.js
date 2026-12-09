@@ -1429,23 +1429,12 @@ function startTournament() {
         const playerDataList = allPlayersRoster.filter(p => involvedIds.has(p.id));
         const duoPairs = chosenDuos.map(d => ({ player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot }));
 
-        // "Participar yo" y/o el invitado de un torneo online: juegan como un dúo más (cuenta para el
-        // mínimo). Juntos si están los dos; si solo hay uno, su compañero es un bot del roster.
-        const me = TournamentPlay.joinData();
-        const guest = typeof window.__netDuoGuest === 'function' ? window.__netDuoGuest() : null;
-        const humans = [me, guest].filter(Boolean);
-        if (humans.length) {
-            if (humans.length === 1) {
-                const free = allPlayersRoster.filter(p => !involvedIds.has(p.id));
-                if (!free.length) { alert('No queda ningún jugador libre en el roster para ser tu compañero de dúo.'); return; }
-                humans.push(free[Math.floor(Math.random() * free.length)]);
-            }
-            humans.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
-            duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: humans[0].spot || humans[1].spot || null });
-        }
+        // "Participar yo" y/o el invitado online: su dúo cuenta para el mínimo (ver addHumanDuo)
+        const mine = humanDuoCount();
+        if (mine && !addHumanDuo(playerDataList, duoPairs)) return;
 
         if (duoPairs.length < teamsPerMatch) {
-            alert(`Mínimo ${teamsPerMatch} dúos${humans.length ? ' (contando el tuyo)' : ''}.`);
+            alert(`Mínimo ${teamsPerMatch} dúos${mine ? ' (contando el tuyo)' : ''}.`);
             return;
         }
 
@@ -1500,7 +1489,43 @@ function startTournament() {
     });
 }
 
+// Dúos (personalizados y formatos de "Nuevo Torneo", no Carrera): "Participar yo" y/o el invitado
+// de un torneo online juegan como un dúo más. Juntos si están los dos; si solo hay uno, su compañero
+// es un bot libre del roster.
+function duoHumans() {
+    const me = TournamentPlay.joinData();
+    const guest = typeof window.__netDuoGuest === 'function' ? window.__netDuoGuest() : null;
+    return [me, guest].filter(Boolean);
+}
+// 1 si al lanzar un torneo de dúos se añadirá el dúo del jugador (para contarlo en el mínimo)
+function humanDuoCount() { return duoHumans().length ? 1 : 0; }
+window.humanDuoCount = humanDuoCount;
+
+// Añade el dúo del jugador a playerDataList/duoPairs (no hace nada si ya está). false si no se pudo.
+function addHumanDuo(playerDataList, duoPairs) {
+    const humans = duoHumans();
+    if (!humans.length) return true;
+    const humanIds = new Set(humans.map(h => h.id));
+    if (duoPairs.some(d => humanIds.has(d.player1Id) || humanIds.has(d.player2Id))) return true;
+    if (humans.length === 1) {
+        const used = new Set(duoPairs.flatMap(d => [d.player1Id, d.player2Id]));
+        const free = jugadoresDb.getJugadores().filter(p => !used.has(p.id));
+        if (!free.length) { alert('No queda ningún jugador libre en el roster para ser tu compañero de dúo.'); return false; }
+        const mate = free[Math.floor(Math.random() * free.length)];
+        humans.push({ id: mate.id, nombre: mate.nombre, microGame: mate.microGame, macroGame: mate.macroGame, gameSens: mate.gameSens, stats: mate.stats ? { ...mate.stats } : null, spot: mate.spot });
+    }
+    humans.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
+    duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: humans[0].spot || humans[1].spot || null });
+    return true;
+}
+
 function launchTournament(playerDataList, config) {
+    // Formatos de dúos de "Nuevo Torneo" (menu.js): añade aquí el dúo del jugador (los personalizados ya lo traen)
+    if (config.isDuos && !config.careerEvent) {
+        playerDataList = [...playerDataList];
+        config = { ...config, duoPairs: [...(config.duoPairs || [])] };
+        if (!addHumanDuo(playerDataList, config.duoPairs)) { document.getElementById('menu-ui').style.display = ''; return; }
+    }
     // config.careerEvent = { id } cuando el torneo es un evento de Carrera; si no está
     // presente, es un torneo "suelto" que vuelve al menú principal al terminar/volver.
     currentCareerEventId = config.careerEvent?.id || null;
