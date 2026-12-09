@@ -1,0 +1,173 @@
+// Partida en red, lado del invitado: no ejecuta la partida. Monta una copia (los mismos jugadores,
+// creada con Match para que la vista 3D y el HUD funcionen igual) y la mantiene al día con las
+// instantáneas del anfitrión, sin llamar nunca a match.update().
+//
+// Su propio jugador sí se mueve aquí (Human.frame, cada frame de la vista): predicción completa de
+// su movimiento, sin esperar a la red. Lo demás (disparos, construcción, daño, loot, tormenta, bots)
+// lo decide el anfitrión: las acciones de su jugador salen por p.netSend (ver Human.js).
+// Los demás jugadores se dibujan con el suavizado de la vista (Viewer3D), que interpola entre
+// instantáneas.
+import { Player } from '../../Player.js';
+import { Match } from '../../Match.js';
+import { World } from '../../World.js';
+import * as Builds from '../../Builds.js';
+import * as Human from '../Human.js';
+import { applyFields, mapKey } from './Sync.js';
+
+// Campos de su jugador que son suyos (física local): las instantáneas no los pisan
+const OWN = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', '_vel', 'airZ', 'airborne', 'crouched', 'sliding', 'sprinting', 'glider',
+    'isFlying', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
+    '_slideAt', 'finalTargetX', 'finalTargetY', 'rotation', 'input', 'lookYaw', 'ads', 'held', '_switchAt', 'buildMat',
+    'rampRot', 'buildMode', '_aimRay', 'jump', 'jumpAt', 'netSend']);
+const THROTTLE = { primary: 40, build: 40, editAim: 45 };   // ms: estas se llaman cada frame mientras pulsas
+
+export class GuestSession {
+    constructor(link, { onStart = () => { }, onFeed = () => { }, onClose = () => { }, onStatus = () => { } } = {}) {
+        this.link = link;
+        this.match = null;
+        this.me = null;
+        this.off = 0;               // ms: reloj del invitado - reloj del anfitrión
+        this.rtt = null;
+        this.samples = [];
+        this.closed = false;
+        this.last = {};
+        this.onStart = onStart; this.onFeed = onFeed; this.onStatus = onStatus;
+        link.onMessage((m) => this.onMessage(m));
+        link.onClose(() => { this.closed = true; this.stopLoops(); onClose(); });
+        this.pingT = setInterval(() => this.send({ t: 'ping', c: Date.now() }), 1000);
+        this.send({ t: 'ping', c: Date.now() });
+    }
+
+    send(o) { if (!this.closed) this.link.send(o); }
+    hello(name, spot) { this.send({ t: 'hello', name, spot }); }
+    stopLoops() { clearInterval(this.pingT); clearInterval(this.stT); }
+    close() { this.stopLoops(); this.link.close(); }
+
+    onMessage(m) {
+        if (!m || typeof m !== 'object') return;
+        if (m.t === 'pong') return this.pong(m);
+        if (m.t === 'start') return this.build(m);
+        if (m.t === 's') return this.match && this.apply(m);
+        if (m.t === 'feed') return this.onFeed(m.text);
+        if (m.t === 'full') return this.onStatus('La sala ya tiene dos jugadores');
+    }
+
+    // Diferencia de relojes: la muestra con menos retardo de las últimas 10
+    pong(m) {
+        const now = Date.now(), rtt = now - m.c;
+        this.samples.push({ rtt, off: m.c + rtt / 2 - m.h });
+        if (this.samples.length > 10) this.samples.shift();
+        const best = this.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+        this.off = best.off;
+        this.rtt = rtt;
+    }
+
+    // La partida empieza: copia local con los mismos jugadores y el estado completo
+    build(msg) {
+        if (!this.samples.length) this.off = Date.now() - msg.now;
+        const players = msg.roster.map(j => new Player(j));
+        if (window.sim) window.sim.allPlayers = players;
+        const match = new Match(1, players, players, msg.scoring, () => { }, false, null);
+        this.byId = new Map(match.participants.map(p => [String(p.id), p]));
+        const me = this.byId.get(String(msg.guestId));
+        Human.makeHuman(me);
+        me.netSend = (n, a) => this.cmd(n, a);
+        this.match = match;
+        this.me = me;
+        this.builds = new Map();
+        this.loot = new Map();
+        this.chests = new Map();
+        this.mapPieces = null;
+        this.adopt = true;          // la primera instantánea lo pone todo (también su posición)
+        // Cofres: el estado completo antes de que la vista los vea (ChestsView se crea una vez)
+        match.chests = [];
+        this.apply(msg.snap);
+        match.chests = [...this.chests.values()];
+        clearInterval(this.stT);
+        this.stT = setInterval(() => this.sendState(), 50);
+        this.onStart(match, me);
+    }
+
+    ctx() { return { off: this.off, player: (id) => this.byId.get(String(id)) }; }
+
+    apply(s) {
+        const match = this.match, me = this.me, ctx = this.ctx();
+        // En el dirigible (y al saltar) manda el anfitrión; luego su movimiento es suyo
+        const adopt = this.adopt || me.inBus;
+        this.adopt = false;
+        if (s.P) {
+            for (const k in s.P.ch) {
+                const p = this.byId.get(k);
+                if (!p) continue;
+                applyFields(p, s.P.ch[k], ctx, p === me ? (f => adopt ? (f === 'input' || f === 'netSend' || f === '_frameAt') : OWN.has(f)) : null);
+            }
+        }
+        if (s.m) applyFields(match, s.m, ctx);
+        if (s.alive) match.alivePlayers = s.alive.map(id => this.byId.get(String(id))).filter(Boolean);
+        if (s.B) { applyColl(this.builds, s.B, ctx); match.builds = [...this.builds.values()]; }   // array nuevo: Builds reindexa
+        if (s.L) { applyColl(this.loot, s.L, ctx); match.floorLoot = [...this.loot.values()]; }
+        if (s.C) {
+            const before = this.chests.size;
+            applyColl(this.chests, s.C, ctx);
+            if (this.chests.size !== before && match.chests.length) match.chests = [...this.chests.values()];
+        }
+        if (s.W) this.applyMap(s.W);
+        // Se le acabó lo que tenía en la mano (lo decide el anfitrión): a la piqueta
+        if (me.held !== 'PICKAXE' && me.inventory && !me.inventory[me.held] && !me.isHealing) me.held = 'PICKAXE';
+    }
+
+    // Daños y roturas de los edificios del mapa
+    applyMap(W) {
+        const M = World.mapMatch;
+        if (!M || !M.builds) return;
+        if (!this.mapPieces) {
+            this.mapPieces = new Map();
+            for (const q of [...M.builds, ...(M.broken || [])]) this.mapPieces.set(mapKey(q), q);
+        }
+        for (const k in W.ch) {
+            const q = this.mapPieces.get(k), c = W.ch[k];
+            if (!q || typeof c.hp !== 'number') continue;
+            if (c.hp < 0) { if (M.builds.includes(q)) Builds.damageMap(q, 1e9); }
+            else q.hp = c.hp;
+        }
+        for (const k of W.gone) {
+            const q = this.mapPieces.get(k);
+            if (q && M.builds.includes(q)) q.hp = q.max;
+        }
+    }
+
+    // Su estado, 20 veces por segundo (posición, mirada, arma, material...)
+    sendState() {
+        const p = this.me;
+        if (!p || this.closed) return;
+        if (p.input && p.input.jump) { p.input.jump = false; this.cmd('jump', []); }
+        const inp = p.input || {};
+        this.send({
+            t: 'st', inBus: !!p.inBus, x: p.x, y: p.y, z: p.z, airZ: p.airZ, isFlying: !!p.isFlying, glider: !!p.glider,
+            airborne: !!p.airborne, vz: p.vz || 0, crouched: !!p.crouched, sliding: !!p.sliding, sprinting: !!p.sprinting,
+            _vel: p._vel || [0, 0], lookYaw: p.lookYaw || 0, ads: !!p.ads, held: p.held, buildMat: p.buildMat,
+            rampRot: p.rampRot || 0, buildMode: !!p.buildMode, _aimRay: p._aimRay || null,
+            finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY,
+            dx: inp.dx || 0, dy: inp.dy || 0, sprint: !!inp.sprint,
+        });
+    }
+
+    // Una acción de su jugador (Human.js -> p.netSend): al anfitrión
+    cmd(n, a) {
+        const now = Date.now(), th = THROTTLE[n];
+        if (th && now - (this.last[n] || 0) < th) return;
+        this.last[n] = now;
+        this.send({ t: 'c', n, a, aim: this.me && this.me._aimRay ? this.me._aimRay : null });
+    }
+}
+
+// Colección con clave (construcciones, loot del suelo, cofres): crea, actualiza o quita
+function applyColl(map, d, ctx) {
+    for (const k in d.ch) {
+        let o = map.get(k);
+        if (!o) map.set(k, o = {});
+        applyFields(o, d.ch[k], ctx);
+    }
+    for (const k of d.gone) map.delete(k);
+}
+
