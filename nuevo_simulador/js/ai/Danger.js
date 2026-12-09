@@ -13,6 +13,7 @@ import * as Builds from '../Builds.js';
 import * as Hunch from './Hunch.js';
 import * as NoMats from './NoMats.js';
 import { rangeOf } from './Range.js';
+import * as Lessons from './Lessons.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -47,7 +48,7 @@ export function at(x, y, foes) {
 }
 
 // Peligro acumulado por un tramo (muestras cada ~1,2 unidades, solo los primeros `maxLen`)
-function segDanger(ax, ay, bx, by, foes, maxLen) {
+function segDanger(ax, ay, bx, by, foes, maxLen, avoid = []) {
     const L = hyp(ax, ay, bx, by);
     const len = Math.min(L, maxLen);
     if (len < 0.3) return { sum: 0, len: L };
@@ -55,7 +56,8 @@ function segDanger(ax, ay, bx, by, foes, maxLen) {
     let sum = 0;
     for (let i = 1; i <= n; i++) {
         const t = (i / n) * (len / L);
-        sum += at(ax + (bx - ax) * t, ay + (by - ay) * t, foes) * (len / n);
+        const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+        sum += (at(x, y, foes) + (avoid.length ? Lessons.areaAt(x, y, avoid) : 0)) * (len / n);
     }
     return { sum, len: L };
 }
@@ -84,25 +86,28 @@ export function route(match, p, b, r, now, urgency, inZone) {
     const L = hyp(p.x, p.y, r.x, r.y);
     if (L < 2.5 || urgency > 0.92) return null;
     const foes = threats(p, b, now);
-    if (!foes.length) return null;
-    if (Math.random() > 0.45 + pos * 0.55 + NoMats.level(p) * 0.3) return null;
+    // (y los sitios donde le mataron rotando en otras partidas: ai/Lessons.js)
+    const avoid = Lessons.areas(b);
+    if (!foes.length && !avoid.length) return null;
+    if (!avoid.length && Math.random() > 0.45 + pos * 0.55 + NoMats.level(p) * 0.3) return null;
     const k = care(p, urgency);
     const ux = (r.x - p.x) / L, uy = (r.y - p.y) / L;
     const look = 14;                                    // solo cuenta el tramo cercano (luego sabrá más)
-    const direct = segDanger(p.x, p.y, r.x, r.y, foes, look);
+    const direct = segDanger(p.x, p.y, r.x, r.y, foes, look, avoid);
+    const remembered = avoid.length ? segDanger(p.x, p.y, r.x, r.y, [], look, avoid).sum : 0;
     let best = { cost: L + direct.sum * k, wp: null, dsum: direct.sum };
     if (direct.sum < 0.05) return null;                 // recto ya es seguro
     const along = Math.min(L * 0.55, 6);
     for (const side of [-1, 1]) {
-        for (const off of [2.5, 4.5, 7]) {
+        for (const off of avoid.length ? [2.5, 4.5, 7, 10] : [2.5, 4.5, 7]) {
             let wx = p.x + ux * along - uy * off * side, wy = p.y + uy * along + ux * off * side;
             const w = World.nearestWalkable(wx, wy, 1.5);
             if (!w) continue;
             wx = w.x; wy = w.y;
             if (inZone && !inZone(wx, wy)) continue;
-            const a = segDanger(p.x, p.y, wx, wy, foes, look);
+            const a = segDanger(p.x, p.y, wx, wy, foes, look, avoid);
             const rest = Math.max(0, look - a.len);
-            const c2 = segDanger(wx, wy, r.x, r.y, foes, rest);
+            const c2 = segDanger(wx, wy, r.x, r.y, foes, rest, avoid);
             const dsum = a.sum + c2.sum;
             const cost = a.len + c2.len + dsum * k;
             if (cost < best.cost - 0.3) best = { cost, wp: { x: wx, y: wy }, dsum };
@@ -113,7 +118,8 @@ export function route(match, p, b, r, now, urgency, inZone) {
     b.dRoute.until = now + every + 2500;
     if (!b.dSaid || now - b.dSaid > 8000) {
         b.dSaid = now;
-        b.history.unshift({ t: now, text: NoMats.level(p) > 0.5 ? 'Sin materiales: rota por donde no le pueden ver' : 'Rota por donde no le ven (evita las líneas de tiro)' });
+        const memo = remembered > direct.sum * 0.5 && avoid[0];
+        b.history.unshift({ t: now, text: memo ? `Recuerda que le mataron rotando por ${avoid.find(l => l.name) ? avoid.find(l => l.name).name : 'ahí'}: lo bordea` : NoMats.level(p) > 0.5 ? 'Sin materiales: rota por donde no le pueden ver' : 'Rota por donde no le ven (evita las líneas de tiro)' });
         if (b.history.length > 6) b.history.length = 6;
     }
     return best.wp;
