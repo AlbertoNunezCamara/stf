@@ -134,10 +134,28 @@ export class GuestSession {
             applyColl(this.chests, s.C, ctx);
             if (this.chests.size !== before && match.chests.length) match.chests = [...this.chests.values()];
         }
+        if (me.isShockwaving && me.sw) this.flySelf();
         if (s.W) this.applyMap(s.W);
         if (s.O) this.applyObjects(s.O);
         // Se le acabó lo que tenía en la mano (lo decide el anfitrión): a la piqueta
         if (me.held !== 'PICKAXE' && me.inventory && !me.inventory[me.held] && !me.isHealing) me.held = 'PICKAXE';
+    }
+
+    // Granada de impulso de su jugador: el lanzamiento lo decide el anfitrión (llegan sw e isShockwaving),
+    // pero el vuelo es suyo, como el resto de su movimiento (Human.frame no lo mueve mientras vuela y la
+    // posición de las instantáneas no se la pisa): aquí, cada frame, con la misma parábola (sw.t0 ya va
+    // en su reloj). Así también le manda al anfitrión su posición en el aire y no lo devuelve al sitio.
+    flySelf() {
+        if (this._swRaf) return;
+        const step = () => {
+            const me = this.me;
+            if (!me || this.closed || !me.isShockwaving || !me.sw) { this._swRaf = 0; return; }
+            me.tickShockwave(Date.now());
+            if (typeof me._swZ === 'number') me.z = me._swZ;
+            me.vz = 0; me.airborne = false; me._fallFrom = null;
+            this._swRaf = requestAnimationFrame(step);
+        };
+        this._swRaf = requestAnimationFrame(step);
     }
 
     // Golpes y roturas de los objetos del mapa (árboles, rocas...): con World.damageObject, para que
