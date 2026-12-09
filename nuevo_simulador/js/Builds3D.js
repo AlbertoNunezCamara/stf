@@ -259,13 +259,13 @@ vec2 fillCell(vec2 st) {
 }
 `;
 function withFill(material, mat, wall, mode) {
-    // mode: 'mat' (la pieza, con destello al salir cada trozo), 'plan' (lo que falta) o 'depth' (sombra)
+    // mode: 'mat' (la pieza), 'plan' (lo que falta) o 'depth' (sombra)
     material.defines = Object.assign(material.defines || {}, { FILL_MAT: MATS.indexOf(mat), FILL_WALL: wall ? 1 : 0 });
     const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5) discard;';
     material.onBeforeCompile = (sh) => {
         sh.vertexShader = 'attribute vec2 aFill;\nvarying vec2 vFill;\nvarying vec3 vFillPos;\n'
             + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
-        let f = FILL_GLSL + sh.fragmentShader.replace('void main() {', [
+        sh.fragmentShader = FILL_GLSL + sh.fragmentShader.replace('void main() {', [
             'void main() {',
             '#if FILL_WALL == 1',
             `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, vFillPos.y / ${LEVEL_H.toFixed(1)});`,
@@ -279,11 +279,6 @@ function withFill(material, mat, wall, mode) {
             '#endif',
             '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
             '    ' + cut, ''].join('\n'));
-        if (mode === 'mat') {
-            f = f.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n'
-                + '    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.96, 0.86), (1.0 - clamp((vFill.x - fillR) / 0.07, 0.0, 1.0)) * 0.6);');
-        }
-        sh.fragmentShader = f;
     };
     material.customProgramCacheKey = () => 'stf-fill-' + mode;
     return material;
