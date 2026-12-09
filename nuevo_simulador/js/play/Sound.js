@@ -1,6 +1,7 @@
-// Sonidos del modo Jugar, sintetizados con Web Audio (sin archivos): disparos (propios y de los
-// rivales, con volumen por distancia y panorámica según de dónde vienen), impactos, bajas,
-// construcción, piqueta, cofres y daño recibido. M silencia.
+// Sonidos del modo Jugar: muestras de sfx/ (Kenney CC0 + efectos generados con IA, ver sfx/LEEME.md)
+// con respaldo sintetizado con Web Audio mientras cargan: disparos (propios y de los rivales, con
+// volumen por distancia y panorámica según de dónde vienen), impactos, bajas, construcción, piqueta,
+// cofres, daño, recargas, curas, pasos según el suelo y ambientes en bucle. M silencia.
 let ctx = null, master = null, noiseBuf = null;
 let muted = false;
 try { muted = localStorage.getItem('stf_play_mute') === '1'; } catch (e) { /* sin almacenamiento */ }
@@ -19,6 +20,7 @@ export function unlock() {
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
     if (ctx.state === 'suspended') ctx.resume();
+    loadSamples();
 }
 
 export function toggleMute() {
@@ -30,6 +32,96 @@ export function toggleMute() {
 export const isMuted = () => muted;
 
 const ready = () => ctx && ctx.state === 'running' && !muted;
+
+// ---------- Muestras de audio (sfx/): packs CC0 de Kenney y efectos generados con IA ----------
+// Se cargan tras el primer gesto; mientras no estén (o si falla alguna) suena la versión sintética.
+// Cada sonido puede tener variantes: se elige una al azar y se varía un poco el tono.
+const SFX = new URL('../../sfx/', import.meta.url).href;
+const kn = (pack, name, n, pad = 3, sep = '_') => Array.from({ length: n }, (_, i) => `kenney/${pack}/${name}${sep}${String(i).padStart(pad, '0')}.ogg`);
+const kr = (name, ids) => ids.map(i => `kenney/rpg-audio/${name}${i}.ogg`);
+const LIB = {
+    rifle: ['ia/01_rifle.mp3'], rifleFar: ['ia/02_rifle_lejos.mp3'], shotgun: ['ia/03_escopeta.mp3'],
+    reloadRIFLE: ['ia/04_recarga_rifle.mp3'], reloadSHOTGUN: ['ia/05_recarga_escopeta.mp3'], dry: ['ia/06_sin_balas.mp3'],
+    bandage: ['ia/07_venda.mp3'], potion: ['ia/08_pocion_escudo.mp3'], shieldBreak: ['ia/09_escudo_roto.mp3'],
+    hit: ['ia/10_impacto.mp3'], head: ['ia/11_impacto_cabeza.mp3'], kill: ['ia/12_baja.mp3'],
+    chest: ['ia/13_abrir_cofre.mp3'], chestHum: ['ia/14_cofre_zumbido_loop.mp3'],
+    freefall: ['ia/15_viento_caida_loop.mp3'], glider: ['ia/16_abrir_planeador.mp3'], land: ['ia/17_aterrizaje.mp3'],
+    wind: ['ia/18_viento_ambiente_loop.mp3'], river: ['ia/19_rio_loop.mp3'], storm: ['ia/20_tormenta_loop.mp3'],
+    splash: ['ia/21_chapoteo.mp3'],
+    step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
+    step_wood: kn('impact-sounds', 'footstep_wood', 5), step_snow: kn('impact-sounds', 'footstep_snow', 5),
+    step_carpet: kn('impact-sounds', 'footstep_carpet', 5),
+    pick_wood: kn('impact-sounds', 'impactWood_medium', 5), pick_stone: kn('impact-sounds', 'impactMining', 5),
+    pick_metal: kn('impact-sounds', 'impactMetal_medium', 5), pick_air: kn('impact-sounds', 'impactGeneric_light', 5),
+    break_wood: kn('impact-sounds', 'impactWood_heavy', 5), break_stone: kn('impact-sounds', 'impactPlate_heavy', 5),
+    break_metal: kn('impact-sounds', 'impactMetal_heavy', 5), break_glass: kn('impact-sounds', 'impactGlass_heavy', 5),
+    build_wood: kn('impact-sounds', 'impactPlank_medium', 5), build_stone: kn('impact-sounds', 'impactPlate_medium', 5),
+    build_metal: kn('impact-sounds', 'impactTin_medium', 5),
+    hurt: kn('impact-sounds', 'impactPunch_medium', 5), fall: kn('impact-sounds', 'impactSoft_heavy', 5),
+    swap: kr('drawKnife', [1, 2, 3]), swapClick: ['kenney/rpg-audio/metalClick.ogg', 'kenney/rpg-audio/metalLatch.ogg'],
+    pickup: kr('cloth', [1, 2, 3, 4]).concat(['kenney/rpg-audio/handleSmallLeather.ogg', 'kenney/rpg-audio/handleSmallLeather2.ogg']),
+    zone: kn('sci-fi-sounds', 'forceField', 5), surge: kn('sci-fi-sounds', 'lowFrequency_explosion', 2),
+    explosion: kn('sci-fi-sounds', 'explosionCrunch', 5), bus: kn('sci-fi-sounds', 'spaceEngineLow', 5),
+};
+LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney/ui-audio/click3.ogg', 'kenney/ui-audio/click4.ogg', 'kenney/ui-audio/click5.ogg'];
+const bufs = {};      // nombre -> [AudioBuffer]
+let loading = false;
+function loadSamples() {
+    if (loading || !ctx) return;
+    loading = true;
+    for (const [name, urls] of Object.entries(LIB)) {
+        bufs[name] = [];
+        for (const u of urls) {
+            fetch(SFX + u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
+                .then(a => ctx.decodeAudioData(a))
+                .then(b => { bufs[name].push(b); refreshLoops(); })
+                .catch(() => { /* se queda la versión sintética */ });
+        }
+    }
+}
+// Reproduce una muestra; devuelve false si aún no está cargada (y entonces se sintetiza)
+function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lowpass = 0 } = {}) {
+    const list = bufs[name];
+    if (!list || !list.length) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = list[Math.floor(Math.random() * list.length)];
+    src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * jitter);
+    let node = src;
+    if (lowpass) {
+        const f = ctx.createBiquadFilter();
+        f.type = 'lowpass'; f.frequency.value = lowpass;
+        src.connect(f); node = f;
+    }
+    node.connect(out(vol, pan));
+    src.start(ctx.currentTime + delay);
+    return true;
+}
+
+// Sonidos en bucle (viento, río, tormenta, caída, cofre cerca): setLoop(nombre, volumen) cada frame
+const loops = {};
+function refreshLoops() { for (const name in loops) startLoop(name); }
+function startLoop(name) {
+    const L = loops[name];
+    if (!L || L.src || !ctx || !bufs[name] || !bufs[name].length) return;
+    L.src = ctx.createBufferSource();
+    L.src.buffer = bufs[name][0];
+    L.src.loop = true;
+    L.src.connect(L.gain);
+    L.src.start(ctx.currentTime, Math.random() * L.src.buffer.duration);
+}
+export function setLoop(name, vol) {
+    if (!ctx) return;
+    let L = loops[name];
+    if (!L) {
+        if (vol <= 0.001) return;
+        L = loops[name] = { gain: ctx.createGain(), src: null };
+        L.gain.gain.value = 0;
+        L.gain.connect(master);
+    }
+    startLoop(name);
+    L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol), ctx.currentTime, 0.25);
+}
+export function stopLoops() { for (const name in loops) setLoop(name, 0); }
 
 function out(vol, pan) {
     const g = ctx.createGain();
@@ -71,6 +163,8 @@ export function shot(type, vol = 1, pan = 0) {
     if (!ready() || vol < 0.02) return;
     const t = ctx.currentTime, d = out(vol, pan);
     const far = vol < 0.4;
+    if (type === 'SHOTGUN' ? sample('shotgun', Math.min(1, vol * 1.1), pan, { lowpass: far ? 1400 : 0 })
+        : sample(far && vol < 0.25 ? 'rifleFar' : 'rifle', far && vol < 0.25 ? Math.min(1, vol * 2.2) : vol, pan, { lowpass: far ? 2200 : 0 })) return;
     if (type === 'SHOTGUN') {
         noise(d, t, 0.28, far ? 500 : 900, 0.7, 1.0);
         tone(d, t, 0.22, 140, 45, 'sine', 0.9);
@@ -82,6 +176,7 @@ export function shot(type, vol = 1, pan = 0) {
 
 export function hit(head) {
     if (!ready()) return;
+    if (sample(head ? 'head' : 'hit', head ? 0.6 : 0.45, 0, { jitter: 0.03 })) return;
     const t = ctx.currentTime, d = out(0.5, 0);
     tone(d, t, 0.06, head ? 1800 : 1250, head ? 1800 : 1250, 'square', 0.25);
     if (head) tone(d, t + 0.05, 0.18, 2400, 2400, 'sine', 0.35);
@@ -89,20 +184,24 @@ export function hit(head) {
 
 export function kill() {
     if (!ready()) return;
+    if (sample('kill', 0.7, 0, { jitter: 0 })) return;
     const t = ctx.currentTime, d = out(0.6, 0);
     tone(d, t, 0.12, 660, 660, 'triangle', 0.5);
     tone(d, t + 0.1, 0.25, 990, 990, 'triangle', 0.5);
 }
 
-export function build() {
+export function build(mat = 'wood') {
     if (!ready()) return;
+    if (sample('build_' + (mat in { wood: 1, stone: 1, metal: 1 } ? mat : 'wood'), 0.5)) return;
     const t = ctx.currentTime, d = out(0.45, 0);
     tone(d, t, 0.12, 170, 90, 'sine', 0.8);
     noise(d, t, 0.06, 1200, 1.5, 0.4);
 }
 
-export function pick(hitSomething) {
+// mat: material de lo golpeado ('wood' | 'stone' | 'metal') o nada si se golpea el aire
+export function pick(hitSomething, mat) {
     if (!ready()) return;
+    if (sample(hitSomething ? 'pick_' + (mat in { wood: 1, stone: 1, metal: 1 } ? mat : 'wood') : 'pick_air', hitSomething ? 0.55 : 0.2)) return;
     const t = ctx.currentTime, d = out(0.35, 0);
     noise(d, t, 0.05, hitSomething ? 2500 : 3500, 2, hitSomething ? 0.8 : 0.3);
     if (hitSomething) tone(d, t, 0.08, 420, 260, 'triangle', 0.4);
@@ -110,12 +209,14 @@ export function pick(hitSomething) {
 
 export function chest() {
     if (!ready()) return;
+    if (sample('chest', 0.6, 0, { jitter: 0.02 })) return;
     const t = ctx.currentTime, d = out(0.4, 0);
     [523, 659, 784, 1046].forEach((f, i) => tone(d, t + i * 0.07, 0.25, f, f, 'sine', 0.4));
 }
 
 export function hurt(pan = 0) {
     if (!ready()) return;
+    if (sample('hurt', 0.6, pan)) return;
     const t = ctx.currentTime, d = out(0.6, pan);
     tone(d, t, 0.18, 120, 60, 'sine', 0.9);
     noise(d, t, 0.1, 400, 1, 0.5);
@@ -129,9 +230,10 @@ export function slide() {
     noise(d, t, 0.25, 1500, 1.5, 0.25);
 }
 
-// Paso: golpe sordo y corto (lowpass)
-export function step(vol = 0.3, pan = 0) {
+// Paso: según el suelo ('grass' | 'concrete' | 'wood' | 'snow' | 'carpet' | 'water'); si no, golpe sordo
+export function step(vol = 0.3, pan = 0, surface = 'grass') {
     if (!ready() || vol < 0.02) return;
+    if (surface === 'water' ? sample('splash', vol * 0.8, pan, { jitter: 0.12 }) : sample('step_' + surface, vol * 1.6, pan)) return;
     const t = ctx.currentTime, d = out(vol, pan);
     noise(d, t, 0.07, 260 + Math.random() * 120, 1.2, 0.9);
     tone(d, t, 0.06, 90, 60, 'sine', 0.4);
@@ -140,6 +242,7 @@ export function step(vol = 0.3, pan = 0) {
 // Tormenta: la zona empieza a cerrarse (aviso grave que sube) y cuando termina de cerrarse (golpe seco)
 export function zoneClosing() {
     if (!ready()) return;
+    if (sample('zone', 0.5, 0, { rate: 0.8, jitter: 0 })) return;
     const t = ctx.currentTime, d = out(0.55, 0);
     tone(d, t, 0.9, 90, 170, 'sawtooth', 0.22);
     tone(d, t + 0.05, 0.8, 90.5, 170.5, 'sawtooth', 0.16);
@@ -170,6 +273,7 @@ export function surgeActive() {
 // Te toca la descarga de 25 de vida del surge (cada 5 s mientras estás por debajo del umbral)
 export function surgeHit() {
     if (!ready()) return;
+    if (sample('surge', 0.55, 0)) return;
     const t = ctx.currentTime, d = out(0.6, 0);
     tone(d, t, 0.22, 700, 180, 'sawtooth', 0.5);
     noise(d, t, 0.18, 350, 1, 0.5);
@@ -177,6 +281,30 @@ export function surgeHit() {
 
 export function click() {
     if (!ready()) return;
+    if (sample('click', 0.5, 0, { jitter: 0.03 })) return;
     const t = ctx.currentTime, d = out(0.3, 0);
     tone(d, t, 0.04, 900, 900, 'square', 0.2);
+}
+
+// ---------- Eventos que antes no sonaban ----------
+export function reload(type) { if (ready()) sample('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), 0.55, 0, { jitter: 0.02 }); }
+export function dryFire() {
+    if (!ready()) return;
+    if (!sample('dry', 0.5)) tone(out(0.3, 0), ctx.currentTime, 0.03, 1400, 1400, 'square', 0.2);
+}
+export function swapWeapon() { if (ready()) sample(Math.random() < 0.5 ? 'swap' : 'swapClick', 0.35, 0, { jitter: 0.1 }); }
+// Cura: 'shield' (poción) o 'hp' (venda/botiquín)
+export function heal(kind) { if (ready()) sample(kind === 'shield' ? 'potion' : 'bandage', 0.5, 0, { jitter: 0.03 }); }
+export function shieldBreak() { if (ready()) sample('shieldBreak', 0.65, 0, { jitter: 0.03 }); }
+export function pickup() { if (ready()) sample('pickup', 0.4, 0, { jitter: 0.1 }); }
+// Romper un objeto o pieza (material: wood | stone | metal | glass)
+export function breakObject(mat = 'wood', vol = 0.7, pan = 0) {
+    if (!ready() || vol < 0.02) return;
+    if (!sample('break_' + (mat in { wood: 1, stone: 1, metal: 1, glass: 1 } ? mat : 'wood'), vol, pan, { rate: 0.85 })) noise(out(vol, pan), ctx.currentTime, 0.3, 500, 0.8, 0.8);
+}
+export function gliderOpen() { if (ready()) sample('glider', 0.6, 0, { jitter: 0.04 }); }
+export function land(hard) { if (ready()) sample(hard ? 'fall' : 'land', hard ? 0.8 : 0.6, 0, { jitter: 0.05 }); }
+export function explosion(vol = 1, pan = 0) {
+    if (!ready() || vol < 0.02) return;
+    if (!sample('explosion', vol, pan, { rate: 0.8 })) { const d = out(vol, pan); noise(d, ctx.currentTime, 0.6, 200, 0.7, 1); tone(d, ctx.currentTime, 0.5, 90, 35, 'sine', 0.9); }
 }
