@@ -1183,7 +1183,7 @@ World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 export const BODY_R = 0.105;
 // Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
 // que se le meten por arriba
-export const BODY_H = 2.85;
+export const BODY_H = 2.45;   // (jugadores al 85 %)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
 export const PIECE_TH = 0.2;
 const RAMP_UNDER = PIECE_TH * Math.SQRT2;   // grosor en vertical de una rampa de 45°
@@ -1205,7 +1205,7 @@ function pieceSpan(q, u, v) {
 // tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
 const BODY_PTS = (() => {
     const pts = [[0, 0, 0.75, BODY_H]];
-    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 2.05]]) {
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.75]]) {
         for (let i = 0; i < 8; i++) {
             const a = i * Math.PI / 4;
             pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);

@@ -9,7 +9,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { BuildsView } from './Builds3D.js';
 
-const BUS_ALT = 140;
+const BUS_ALT = 420;   // = play/Human.js BUS_ALT
 const GLIDE_MAX_ALT = 110;
 const FREE_CAM_MIN_SPEED = 18;  // m/s cerca del suelo; más alto, más rápido (Shift = ×3)
 const FREE_CAM_LOOK = 0.0035;    // rad por píxel de ratón
@@ -177,8 +177,12 @@ export function poseUpper(a, st, now) {
 }
 
 // ---------- Personaje low-poly ----------
+// Tamaño de los jugadores (el muñeco se modela a 1 y se escala entero). Si cambia, cambian
+// también las alturas de impacto, ojos y cuerpo (Human.js, Builds.BODY_H, Brain.exposure)
+export const CHAR_SCALE = 0.85;
 function makeCharacter(color, skin) {
     const g = new THREE.Group();
+    g.scale.setScalar(CHAR_SCALE);
     const shirt = new THREE.MeshStandardMaterial({ color });
     const pants = new THREE.MeshStandardMaterial({ color: '#334155' });
     const skinMat = new THREE.MeshStandardMaterial({ color: skin });
@@ -668,6 +672,7 @@ export class Viewer3D {
             const label = makeLabel();
             ch.group.add(label.sprite);
             label.sprite.position.y = 3.3;
+            label.sprite.scale.multiplyScalar(1 / CHAR_SCALE);   // el nombre no encoge
             this.scene.add(ch.group, ch.box, ch.healRing);
             this.actors.set(p.id, { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false });
         });
@@ -847,8 +852,9 @@ export class Viewer3D {
             const ground = groundAt(p.x, p.y);
             let y = typeof p.z === 'number' ? p.z : ground; // sobre rampas/suelos construidos
             if (p.isFlying) {
+                // Altura real de la caída (Human.dropStep); si no la hay, la de antes
                 const d = Math.hypot((p.finalTargetX ?? p.x) - p.x, (p.finalTargetY ?? p.y) - p.y);
-                y = ground + Math.min(GLIDE_MAX_ALT, d * S + 1);
+                y = typeof p.airZ === 'number' ? p.airZ : ground + Math.min(GLIDE_MAX_ALT, d * S + 1);
             }
             target.set(toWorldX(p.x), y, toWorldZ(p.y));
 
@@ -875,7 +881,7 @@ export class Viewer3D {
             a.healRing.position.set(a.pos.x, a.pos.y + 0.05, a.pos.z);
 
             // Animación: caminar / planear / derribado
-            a.glider.visible = !!p.isFlying;
+            a.glider.visible = !!p.isFlying && p.glider !== false;   // en caída libre, sin planeador
             const speed = move / Math.max(dt, 1e-4);
             a.body.rotation.y = 0;
             if (p.isKnocked) {
@@ -885,9 +891,14 @@ export class Viewer3D {
                 a.legL.rotation.x = Math.sin(a.walk) * 0.3;
                 a.legR.rotation.x = -Math.sin(a.walk) * 0.3;
             } else {
-                a.body.rotation.x = 0;
+                const skydive = p.isFlying && p.glider === false;
+                a.body.rotation.x = skydive ? 1.3 : 0;     // caída libre: tumbado boca abajo, cabeza delante
                 a.body.position.y = 0;
-                if (p.isFlying) {
+                a.body.position.z = skydive ? -1.15 : 0;
+                if (skydive) {
+                    a.legL.rotation.x = 0.25; a.legR.rotation.x = -0.1;
+                    a.armL.rotation.z = 1.6; a.armR.rotation.z = -1.6;
+                } else if (p.isFlying) {
                     a.legL.rotation.x = a.legR.rotation.x = 0.2;
                     a.armL.rotation.z = 2.6; a.armR.rotation.z = -2.6;
                 } else if (p.isShockwaving) {

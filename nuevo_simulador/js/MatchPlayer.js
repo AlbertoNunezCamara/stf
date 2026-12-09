@@ -360,7 +360,7 @@ export class MatchPlayer {
             if (bus.progress >= this.jumpProgress) {
                 this.inBus = false;
                 this.isFlying = true;
-                this.speed = 5;
+                this.airZ = Human.BUS_ALT; this._airV = null;   // cae de verdad (Human.dropStep)
                 this._prepLanding(match);
             }
             return;
@@ -370,17 +370,16 @@ export class MatchPlayer {
         if (this.isFlying) {
             this.intent = 'Flying';
             this.lastDecision = 'Cayendo a su spot';
-            const d = Math.sqrt((this.finalTargetX - this.x) ** 2 + (this.finalTargetY - this.y) ** 2);
-            if (d < 1) {
+            // Caída libre y planeador hacia su spot, igual que el humano con piloto automático
+            if (Human.dropStep(this, dtSec)) {
                 this.isFlying = false;
                 this.speed = this.normalSpeed;
-                this.x = this.finalTargetX;
-                this.y = this.finalTargetY;
-                return;
+                if (World.ready) {
+                    const w = World.nearestWalkable(this.x, this.y, 4);
+                    if (w) { this.x = w.x; this.y = w.y; }
+                    this.z = World.heightAt(this.x, this.y);
+                }
             }
-            const angle = Math.atan2(this.finalTargetY - this.y, this.finalTargetX - this.x);
-            this.x += Math.cos(angle) * this.speed * dtSec;
-            this.y += Math.sin(angle) * this.speed * dtSec;
             return;
         }
 
