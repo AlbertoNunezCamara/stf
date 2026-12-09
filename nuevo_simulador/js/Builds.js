@@ -260,6 +260,8 @@ export function damage(match, q, amount) {
     if (i >= 0) match.builds.splice(i, 1);
     unregister(I, q);
     const gone = [q, ...settle(match)];
+    // (para el sonido de romper: ver PlayView.updateAmbience)
+    if (World.breaks) { const c = pieceCenter(q); World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, at: performance.now() }); }
     if (q.static) for (const g of gone) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);

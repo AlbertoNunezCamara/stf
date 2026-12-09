@@ -2,7 +2,7 @@
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
-import { S, HALF, groundAt, toWorldX, toWorldZ } from '../Terrain3D.js';
+import { S, HALF, groundAt, toWorldX, toWorldZ, terrainAt, biomeAt, roadAt, BIOME, waterSurfaceAt } from '../Terrain3D.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
@@ -1180,13 +1180,31 @@ export class PlayView extends Viewer3D {
         this.updateSteps(match, p, now);
         if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
         if (p._lastKill && p._lastKill.at !== ev.kill) { ev.kill = p._lastKill.at; Sound.kill(); }
-        if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(); }
+        if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(Human.buildMat(p)); }
         if ((p._swingAt || 0) !== ev.swing) {
             ev.swing = p._swingAt;
-            Sound.pick(!!(p._lastFarm && p._lastFarm.at === p._swingAt) || !!(p._lastHit && p._lastHit.at === p._swingAt));
+            const farm = p._lastFarm && p._lastFarm.at === p._swingAt;
+            Sound.pick(!!farm || !!(p._lastHit && p._lastHit.at === p._swingAt), farm ? p._lastFarm.mat : 'metal');
         }
         if (p.isOpeningChest && !ev.chest) Sound.chest();
         ev.chest = !!p.isOpeningChest;
+        // Recarga, sin munición, cambio de arma, curas, escudo roto, planeador y aterrizaje
+        const rl = p._reloadUntil || {};
+        for (const t of ['RIFLE', 'SHOTGUN']) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
+        if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
+        ev.dry = p._dryAt || 0;
+        if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();
+        ev.swap = p._switchAt || 0;
+        if (p.isHealing && !ev.heal) Sound.heal(p.activeHealItem && p.activeHealItem.info && p.activeHealItem.info.type === 'HEAL_SHIELD' ? 'shield' : 'hp');
+        ev.heal = !!p.isHealing;
+        if ((ev.shieldNow || 0) > 0 && p.shield <= 0 && p.alive) Sound.shieldBreak();
+        ev.shieldNow = p.shield;
+        const glide = !!(p.isFlying && p.glider);
+        if (glide && !ev.glide) Sound.gliderOpen();
+        ev.glide = glide;
+        if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
+        ev.landAt = p._landedAt || 0;
+        this.updateAmbience(match, p, now);
 
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
         const yaw = this.look.yaw;
@@ -1247,12 +1265,14 @@ export class PlayView extends Viewer3D {
         if (old && p.alive) {
             const add = (text, col, icon = '') => { this.picks.push({ text, col, icon, at: now }); if (this.picks.length > 4) this.picks.shift(); };
             for (const s of ['rifle', 'shotgun']) if (sig[s] && sig[s] !== old[s]) {
+                Sound.pickup();
                 const it = inv[s], r = RARITY[it.rarity] || RARITY.COMUN;
                 const pos = (p.slotOrder || []).indexOf(s);
                 add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(it.type, 'pk-img'));
             }
             for (const key of Object.keys(sig)) if (key.startsWith('i:') && sig[key] > (old[key] || 0)) {
                 const k = key.slice(2);
+                Sound.pickup();
                 add(`${ITEM_NAMES[k] || k} +${sig[key] - (old[key] || 0)}`, '#e2e8f0', itemIconHtml(k, 'pk-img'));
             }
             for (const t of ['RIFLE', 'SHOTGUN']) {
@@ -1288,9 +1308,71 @@ export class PlayView extends Viewer3D {
             if (now < next) { n++; continue; }
             st.set(e.id, now + (sp > 0.042 ? 290 : 360));
             n++;
-            if (mine) Sound.step(0.12, 0);
-            else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+            const surf = this.surfaceAt(e);
+            if (mine) Sound.step(0.12, 0, surf);
+            else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0, surf);
         }
+    }
+
+    // Suelo que pisa alguien (para el sonido de los pasos)
+    surfaceAt(e) {
+        const ws = waterSurfaceAt(e.x, e.y);
+        if ((ws === ws || terrainAt(e.x, e.y) < -0.5) && (typeof e.z !== 'number' || e.z < (ws === ws ? ws : 0) + 0.3)) return 'water';
+        if (World.isIndoor(e.x, e.y)) return 'wood';
+        if (typeof e.z === 'number' && e.z > World.heightAt(e.x, e.y) + 0.6) return 'wood';   // construcciones, tejados
+        if (roadAt(e.x, e.y)) return 'concrete';
+        const b = biomeAt(e.x, e.y);
+        return b === BIOME.SNOW ? 'snow' : b === BIOME.PAVED ? 'concrete' : 'grass';
+    }
+
+    // Ambiente en bucle (viento, río, tormenta, caída, cofres cerca) y cosas que se rompen cerca
+    updateAmbience(match, p, now) {
+        if (now - (this._ambAt || 0) > 200) {
+            this._ambAt = now;
+            const alive = p.alive && !this.spectating;
+            const air = p.inBus || p.isFlying;
+            // Río o lago cerca: busca agua de interior en un radio de ~25 m
+            let water = 0;
+            if (alive && !air) for (let r = 0.5; r <= 3; r += 0.75) {
+                for (let a = 0; a < 8; a++) {
+                    const x = p.x + Math.cos(a * Math.PI / 4) * r, y = p.y + Math.sin(a * Math.PI / 4) * r, ws = waterSurfaceAt(x, y);
+                    if (ws === ws) { water = Math.max(water, 1 - r / 3.4); }
+                }
+            }
+            // Tormenta: más fuerte cuanto más cerca del borde (y dentro)
+            let storm = 0;
+            const z = match.zone || match.storm;
+            if (alive && z && typeof z.x === 'number' && typeof z.radius === 'number') {
+                const dd = Math.hypot(p.x - z.x, p.y - z.y) - z.radius;
+                storm = dd > 0 ? 1 : Math.max(0, 1 + dd / 6);
+            }
+            // Cofres cerrados cerca
+            let chest = 0;
+            if (alive && !air) for (const c of match.chests || []) {
+                if (c.opened || c.isOpen) continue;
+                const d = Math.hypot(c.x - p.x, c.y - p.y);
+                if (d < 2.5) chest = Math.max(chest, 1 - d / 2.5);
+            }
+            Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
+            Sound.setLoop('freefall', alive && p.isFlying ? (p.glider ? 0.25 : 0.55) : 0);
+            Sound.setLoop('river', water * 0.5);
+            Sound.setLoop('storm', storm * 0.45);
+            Sound.setLoop('chestHum', chest * 0.35);
+        }
+        // Lo que se rompe cerca (árboles, coches, rocas, paredes...)
+        const brk = World.breaks || [];
+        const last = this._breakAt ?? (brk.length ? brk[brk.length - 1].at : 0);
+        let heard = 0;
+        for (const b of brk) {
+            if (b.at <= last) continue;
+            const d = Math.hypot(b.x - p.x, b.y - p.y);
+            if (d > 12 || heard++ > 2) continue;
+            const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
+            const mat = /car|van|bus/i.test(b.kind || '') ? 'metal' : b.mat;
+            Sound.breakObject(mat, Math.min(0.8, 1.2 / (1 + d)), d > 0.01 ? (rx * (b.x - p.x) + ry * (b.y - p.y)) / d : 0);
+        }
+        if (brk.length) this._breakAt = Math.max(last, brk[brk.length - 1].at);
+        else this._breakAt = last;
     }
 
     // Vida de lo dañado que tienes cerca (construcciones, edificios, árboles, rocas...): "150/200"
