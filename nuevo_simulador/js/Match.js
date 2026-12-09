@@ -828,21 +828,21 @@ export class Match {
                         return a - b;
                     });
                     const safeTeamCount = sortedTeamIds.length - teamsToDie;
-                    this.stormSurge.threshold = safeTeamCount > 0 ? teamDamage.get(sortedTeamIds[safeTeamCount - 1]) : -30;
+                    // Corte: el daño del primer equipo que no cabe. Para estar a salvo hay que
+                    // SUPERARLO: los empatados en el corte están todos por debajo (sin sorteo; si
+                    // nadie ha hecho daño, todos siguen en -30 y todos están por debajo)
                     const firstBelowTeamId = sortedTeamIds[safeTeamCount];
-                    const firstBelowDamage = firstBelowTeamId !== undefined ? teamDamage.get(firstBelowTeamId) : -30;
+                    const cut = firstBelowTeamId !== undefined ? teamDamage.get(firstBelowTeamId) : -Infinity;
+                    this.stormSurge.threshold = Number.isFinite(cut) ? cut : -30;
 
                     this.alivePlayers.forEach(p => {
                         const dmg = teamDamage.get(p.team) || 0;
-                        const teamRank = sortedTeamIds.indexOf(p.team);
-                        if (teamRank < safeTeamCount) {
+                        if (dmg > cut) {
                             p.surgeStatus = 'SAFE';
-                            let diff = Math.floor(dmg - firstBelowDamage);
-                            p.surgeDiff = diff === 0 ? 1 : diff;
+                            p.surgeDiff = Number.isFinite(cut) ? Math.max(1, Math.floor(dmg - cut)) : 1;
                         } else {
                             p.surgeStatus = 'BELOW';
-                            let diff = Math.floor(dmg - this.stormSurge.threshold);
-                            p.surgeDiff = diff === 0 ? -1 : diff;
+                            p.surgeDiff = Math.min(-1, Math.floor(dmg - cut) - 1);   // lo que le falta para pasar el corte
                         }
                     });
                 } else {
@@ -852,19 +852,21 @@ export class Match {
                         return this.participants.indexOf(a) - this.participants.indexOf(b);
                     });
 
-                    this.stormSurge.threshold = sortedByDmg[currentEnforcedLimit - 1].damageDealt;
+                    // Corte: el daño del primero que no cabe. Para estar a salvo hay que SUPERARLO:
+                    // los empatados en el corte están todos por debajo (antes se desempataba por
+                    // orden de lista y a uno le tocaba +1 y a otro -1). Todos empiezan en -30, así
+                    // que si nadie ha hecho daño, todos están por debajo.
                     const firstBelow = sortedByDmg[currentEnforcedLimit];
+                    const cut = firstBelow ? firstBelow.damageDealt : -Infinity;
+                    this.stormSurge.threshold = firstBelow ? cut : -30;
 
                     this.alivePlayers.forEach(p => {
-                        const rank = sortedByDmg.indexOf(p);
-                        if (rank < currentEnforcedLimit) {
+                        if (p.damageDealt > cut) {
                             p.surgeStatus = 'SAFE';
-                            let diff = Math.floor(p.damageDealt - (firstBelow ? firstBelow.damageDealt : -30));
-                            p.surgeDiff = diff === 0 ? 1 : diff;
+                            p.surgeDiff = firstBelow ? Math.max(1, Math.floor(p.damageDealt - cut)) : 1;
                         } else {
                             p.surgeStatus = 'BELOW';
-                            let diff = Math.floor(p.damageDealt - this.stormSurge.threshold);
-                            p.surgeDiff = diff === 0 ? -1 : diff;
+                            p.surgeDiff = Math.min(-1, Math.floor(p.damageDealt - cut) - 1);   // lo que le falta para pasar el corte
                         }
                     });
                 }
