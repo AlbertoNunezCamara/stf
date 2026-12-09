@@ -69,6 +69,8 @@ const GUEST_RULES = [
     { sel: '#career-btn-fastsim, #menu-btn-nuevo-torneo, #menu-btn-cargar-torneo, #menu-btn-personalizar, #preset-players-confirm, #duo-tournament-confirm, #btn-init-tournament', msg: 'Solo el anfitrión puede simular o empezar torneos' },
     { sel: '#menu-btn-nueva-carrera, #menu-btn-importar-carrera', msg: 'Solo el anfitrión puede empezar o cargar otra carrera' },
     { sel: '#card-settings', msg: 'Solo el anfitrión puede cambiar los ajustes' },
+    { sel: '#btn-pause-resume', msg: 'Solo el anfitrión puede pausar el torneo' },
+    { sel: '#btn-finish-tournament', msg: 'Solo el anfitrión puede finalizar el torneo' },
     { sel: 'a[href="jugar.html"]', msg: 'Para jugar una partida suelta, sal antes de la sala' },
 ];
 const CAREER_RULES = [

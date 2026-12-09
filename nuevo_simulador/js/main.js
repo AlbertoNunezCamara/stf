@@ -1585,7 +1585,8 @@ function matchCheckpointReplacer(key, value) {
     if (key === 'globalPlayer' || key === 'allPlayersInTournament' || key === 'returnToQueueCallback') return undefined;
     if (key === 'lastAttacker') return value ? value.id : null;
     // Estado táctico temporal de la IA 3D (referencias a otros jugadores, caminos): se recalcula solo
-    if (key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
+    // (_coverShot: lleva al rival entero dentro, que lleva el suyo... era la mitad del checkpoint)
+    if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
     // Cerebro de la IA (memoria con referencias a otros jugadores, pizarra del dúo): se rehace solo
     if (key === 'brain' || key === 'shootTarget' || key === '_aimAt' || key === '_moveGoal' || key === '_byId' || key === '_boards') return undefined;
     // alivePlayers/deadPlayers son los mismos MatchPlayer que participants: se guardan solo sus ids
@@ -1602,23 +1603,33 @@ function matchCheckpointReplacer(key, value) {
 // Serializa las partidas en curso (activeMatches) a texto JSON para que "Volver" + "Continuar
 // Torneo" las reanude tal cual estaban. Se mete tal cual en el JSON del checkpoint (sin el
 // JSON.parse(JSON.stringify()) de antes, que serializaba cada partida dos veces).
+const _endedMatchJson = new WeakMap();
 function serializeActiveMatchesJson(matches) {
-    return '[' + matches.map(m => JSON.stringify(m, matchCheckpointReplacer)).join(',') + ']';
+    return '[' + matches.map(m => {
+        if (m.phaseIndex !== -1) return JSON.stringify(m, matchCheckpointReplacer);
+        let j = _endedMatchJson.get(m);
+        if (j === undefined) _endedMatchJson.set(m, j = JSON.stringify(m, matchCheckpointReplacer));
+        return j;
+    }).join(',') + ']';
 }
 
 // Reconstruye una Match (y sus MatchPlayer) a partir del JSON guardado: reasigna el
 // prototipo (Object.create se salta el constructor, que reiniciaría todo el estado) y
 // vuelve a enlazar las referencias que se quitaron al serializar.
-function rehydrateMatch(raw, sim, playersById) {
-    const match = Object.create(Match.prototype);
-    Object.assign(match, raw);
+// reuse = la misma partida ya montada (copia del invitado online): se actualizan sus objetos en vez de
+// crear otros, para que el visor 3D y la ficha del jugador sigan con los mismos.
+function rehydrateMatch(raw, sim, playersById, reuse = null) {
+    const fill = (o, r) => { for (const k of Object.keys(o)) if (!(k in r)) delete o[k]; return Object.assign(o, r); };
+    const old = reuse ? new Map(reuse.participants.map(p => [p.id, p])) : null;
+    const match = reuse ? fill(reuse, raw) : Object.create(Match.prototype);
+    if (!reuse) Object.assign(match, raw);
     match.allPlayersInTournament = sim.allPlayers;
     match.returnToQueueCallback = (p) => sim.returnToQueue(p);
 
     const byId = new Map();
     const rehydratePlayer = (rawP) => {
-        const mp = Object.create(MatchPlayer.prototype);
-        Object.assign(mp, rawP);
+        const prev = old && old.get(rawP.id);
+        const mp = prev ? fill(prev, rawP) : Object.assign(Object.create(MatchPlayer.prototype), rawP);
         mp.globalPlayer = playersById.get(rawP.id) || null;
         byId.set(mp.id, mp);
         return mp;
@@ -1665,7 +1676,7 @@ function getCheckpointWorker() {
 }
 
 // Texto JSON del checkpoint ({ savedAt, state }), o null si no hay torneo que guardar.
-function buildTournamentCheckpointJson() {
+function buildTournamentCheckpointJson(matchesJson = null) {
     // Duos (básico): sin soporte de Continuar Torneo por ahora — no se auto-guarda checkpoint.
     if (!sim || sim.isDuos) return null;
     {
@@ -1718,7 +1729,7 @@ function buildTournamentCheckpointJson() {
         const json = JSON.stringify({ savedAt: Date.now(), state });
         const slot = JSON.stringify(CK_MATCHES_SLOT);
         const at = json.indexOf(slot);
-        return json.slice(0, at) + serializeActiveMatchesJson(sim.activeMatches) + json.slice(at + slot.length);
+        return json.slice(0, at) + (matchesJson ?? serializeActiveMatchesJson(sim.activeMatches)) + json.slice(at + slot.length);
     }
 }
 const CK_MATCHES_SLOT = '\u0000activeMatches\u0000';
@@ -1797,7 +1808,8 @@ function clearTournamentCheckpoint() {
     try { localStorage.removeItem(TOURNAMENT_STORAGE_KEY); } catch (e) { /* ignore */ }
 }
 
-function restoreTournament(saved) {
+// Monta la Simulation de un checkpoint (sin arrancarla): Continuar Torneo y la copia del invitado online
+function checkpointToSim(saved) {
     const state = saved.state;
     currentCareerEventId = state.careerEventId || null;
     isStandaloneTournament = !currentCareerEventId;
@@ -1839,7 +1851,7 @@ function restoreTournament(saved) {
     isTimerCountdown = !!state.isTimerCountdown;
     scoringSystem = JSON.parse(JSON.stringify(state.scoring));
 
-    sim = new Simulation(players, state.maxGames, { ...state.scoring }, state.playersPerMatch, state.rebootMode);
+    const sim = new Simulation(players, state.maxGames, { ...state.scoring }, state.playersPerMatch, state.rebootMode);
     sim.lobbyType = state.lobbyType || 'open';
     sim.presetId = state.presetId || null;
     sim.matchesStartedCount = state.matchesStartedCount || 0;
@@ -1871,6 +1883,12 @@ function restoreTournament(saved) {
     }
     sim.isWaitingForMatch = state.isWaitingForMatch || false;
     sim.nextMatchTimer = state.nextMatchTimer || 0;
+    return sim;
+}
+
+function restoreTournament(saved) {
+    const state = saved.state;
+    sim = checkpointToSim(saved);
     sim.attachHuman(); // jugador humano (si participaba): vuelve a su partida o a esperar el "Listo"
 
     window.sim = sim;
@@ -1912,6 +1930,126 @@ function restoreTournament(saved) {
     updateUI();
 }
 
+// --- Torneo / Carrera online (play/net/tourney.js) ---------------------------------------------
+// Anfitrión: el torneo en directo para el invitado. Las partidas van resumidas (lo que pinta la lista)
+// y la que tiene abierta el invitado va entera aparte (__netTournamentMatch), más a menudo.
+window.__netTournamentState = function () {
+    if (!sim || sim.isDuos || sim._netView) return null;
+    const light = '[' + sim.activeMatches.map(m => JSON.stringify({
+        id: m.id, phaseIndex: m.phaseIndex, phaseState: m.phaseState, _light: true,
+        participants: m.participants.map(p => ({ id: p.id, nombre: p.nombre, alive: p.alive, kills: p.kills })),
+        alivePlayers: (m.alivePlayers || []).map(p => p.id), deadPlayers: []
+    })).join(',') + ']';
+    return buildTournamentCheckpointJson(light);
+};
+window.__netTournamentMatch = function (id) {
+    const m = sim && !sim._netView && sim.activeMatches.find(x => x.id === id);
+    return m ? JSON.stringify(m, matchCheckpointReplacer) : null;
+};
+
+// Invitado: copia del torneo que no se simula (se rehace con cada estado del anfitrión) y la misma
+// pantalla de torneo que el anfitrión, para mirar partidas, clasificación y estadísticas a su aire.
+let netPendingOpen = null, netShown = false, netPrev = null, netTimer = null, netLastModal = 0;
+const netElapsed = () => sim ? (sim.isPaused ? sim.pauseStartTime : Date.now()) - sim.startTime : 0;
+let baseOpenMatch = null;   // (window.openMatch se define más abajo: se envuelve al usarlo)
+function netWrapOpen() {
+    if (baseOpenMatch) return;
+    baseOpenMatch = window.openMatch;
+    window.openMatch = function (id) {
+        const m = sim && sim._netView && sim.activeMatches.find(x => x.id === id);
+        if (m && m._light) { netPendingOpen = id; return; }   // se abre al llegar la partida entera
+        return baseOpenMatch(id);
+    };
+}
+window.__netTournamentView = {
+    // opts: { paused, done }
+    apply(json, opts = {}) {
+        netWrapOpen();
+        const saved = JSON.parse(json);
+        if (!saved || !saved.state) return;
+        const prev = sim && sim._netView ? sim : null;
+        if (sim && !prev) return;   // (no pisar un torneo de verdad)
+        const open = prev && currentOpenMatchId && modal.style.display === 'flex'
+            ? prev.activeMatches.find(m => m.id === currentOpenMatchId && !m._light) : null;
+        const v = checkpointToSim(saved);
+        v._netView = true;
+        v.isRunning = !opts.done;
+        v._completed = !!opts.done;
+        v.maxTime = saved.state.maxTime || 0;
+        v.startTime = Date.now() - (saved.state.elapsedTime || 0);
+        if (opts.paused) { v.isPaused = true; v.pauseStartTime = Date.now(); }
+        if (open) {
+            const i = v.activeMatches.findIndex(m => m.id === open.id);
+            const byId = new Map(v.allPlayers.map(p => [p.id, p]));
+            open.allPlayersInTournament = v.allPlayers;
+            open.participants.forEach(p => { p.globalPlayer = byId.get(p.id) || null; });
+            if (i >= 0) v.activeMatches[i] = open;
+        }
+        sim = v;
+        updateCutoffWidgetState();
+        updateCutoffSummaryTexts();
+        if (netShown) { updateUI(); globalThis.updateTimerUI(netElapsed(), sim.maxTime); }
+    },
+    // Partida entera (la que tiene abierta); shift = ms del reloj del anfitrión al suyo
+    match(json, shift = 0) {
+        if (!sim || !sim._netView) return;
+        const raw = JSON.parse(json);
+        const i = sim.activeMatches.findIndex(m => m.id === raw.id);
+        const old = i >= 0 && !sim.activeMatches[i]._light ? sim.activeMatches[i] : null;
+        const m = rehydrateMatch(raw, sim, new Map(sim.allPlayers.map(p => [p.id, p])), old);
+        m.returnToQueueCallback = () => { };
+        if (shift > 0) m.shiftTime(shift);
+        if (i >= 0) sim.activeMatches[i] = m; else sim.activeMatches.push(m);
+        if (netPendingOpen === m.id) { netPendingOpen = null; if (netShown) baseOpenMatch(m.id); return; }
+        if (currentOpenMatchId === m.id && modal.style.display === 'flex') {
+            renderMatchMap(m);
+            if (Date.now() - netLastModal > 500) { netLastModal = Date.now(); renderModalHTML(m); }
+        }
+    },
+    // Partida que quiere ver entera (la abierta o la que acaba de pedir)
+    wanted() { return netPendingOpen ?? (currentOpenMatchId && modal.style.display === 'flex' ? currentOpenMatchId : null); },
+    has() { return !!(sim && sim._netView); },
+    shown() { return netShown; },
+    show() {
+        if (!sim || !sim._netView) return false;
+        if (!netShown) {
+            const ids = ['menu-ui', 'career-ui'];
+            netPrev = ids.filter(id => { const el = document.getElementById(id); return el && el.style.display !== 'none' && getComputedStyle(el).display !== 'none'; });
+            ids.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+        }
+        netShown = true;
+        document.getElementById('header-setup-stats').style.display = 'none';
+        document.getElementById('header-tournament-stats').style.display = 'flex';
+        document.getElementById('header-status-text').textContent = 'LIVE SIMULATION';
+        document.getElementById('header-status-dot').classList.add('active');
+        const timer = document.getElementById('tournament-timer-container');
+        if (timer) timer.style.display = 'flex';
+        setupUI.style.display = 'none';
+        gameUI.style.display = 'flex';
+        document.querySelector('.main-header').style.display = '';
+        updateUI();
+        clearInterval(netTimer);
+        netTimer = setInterval(() => { if (sim && sim._netView) globalThis.updateTimerUI(netElapsed(), sim.maxTime); }, 500);
+        return true;
+    },
+    hide() {
+        if (!netShown) return;
+        netShown = false;
+        netPendingOpen = null;
+        clearInterval(netTimer);
+        if (match3DViewer) match3DViewer.stop();
+        modal.style.display = 'none';
+        currentOpenMatchId = null;
+        window.currentOpenMatchId = null;
+        if (fullLeaderboardModal) fullLeaderboardModal.style.display = 'none';
+        if (statsModal) statsModal.style.display = 'none';
+        gameUI.style.display = 'none';
+        document.querySelector('.main-header').style.display = 'none';
+        const back = netPrev && netPrev.length ? netPrev : ['menu-ui'];
+        back.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = id === 'career-ui' ? 'flex' : ''; });
+    }
+};
+
 // Puente para career.js (no se importan entre sí para evitar dependencias circulares): usa
 // los mismos criterios de desempate de la clasificación al cerrar un evento de Carrera.
 window.comparePlayersByRank = comparePlayersByRank;
@@ -1940,7 +2078,7 @@ window.hasResumableCareerTournament = function (eventId) {
 // Si el torneo ya se cerró (Volver/Finalizar) la pantalla de juego está oculta y no se guarda nada.
 function saveTournamentNow() {
     try {
-        if (sim && !sim.isDuos && gameUI && gameUI.style.display !== 'none') saveTournamentCheckpoint();
+        if (sim && !sim.isDuos && !sim._netView && gameUI && gameUI.style.display !== 'none') saveTournamentCheckpoint();
     } catch (e) { /* ignore */ }
 }
 window.addEventListener('pagehide', saveTournamentNow);
@@ -1989,7 +2127,9 @@ function updateUI() {
     // cada 2 s y, con la compresión en el hilo principal, congelaba la pantalla en torneos grandes.
     const ckSig = sim.matchesStartedCount + '|' + sim.finishedPlayers.length + '|' + sim.activeMatches.map(m => m.id + (m.phaseIndex === -1 ? 'e' : '')).join(',');
     const sinceCk = Date.now() - _lastCheckpointSave;
-    if ((ckSig !== _lastCheckpointSig && sinceCk > CHECKPOINT_MIN_GAP) || sinceCk > CHECKPOINT_EVERY) {
+    // (jugando su partida, el guardado congela un momento la pantalla: solo cada CHECKPOINT_EVERY)
+    const ckGap = window.__playOpen ? CHECKPOINT_EVERY : CHECKPOINT_MIN_GAP;
+    if (!sim._netView && ((ckSig !== _lastCheckpointSig && sinceCk > ckGap) || sinceCk > CHECKPOINT_EVERY)) {
         _lastCheckpointSave = Date.now();
         _lastCheckpointSig = ckSig;
         saveTournamentCheckpoint({ immediate: false });

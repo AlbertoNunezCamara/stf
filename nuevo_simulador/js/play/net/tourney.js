@@ -7,8 +7,10 @@
 // ejecutan en el navegador del anfitrión; la del invitado se le manda como en el modo Jugar online
 // (Host.js / Guest.js). Si el invitado no está conectado, su jugador lo lleva la IA.
 //
-// Invitado: no puede tocar nada del torneo ni de la carrera; ve los menús del anfitrión (Mirror.js)
-// y, cuando le sale partida, la juega a pantalla completa.
+// Invitado: usa los menús con los datos del anfitrión (sin poder avanzar días, simular...). Cuando el
+// anfitrión empieza un torneo entra en su pantalla de torneo, con una copia que le manda el anfitrión
+// (partidas, clasificación, estadísticas: main.js __netTournamentView), y cuando le sale partida la
+// juega a pantalla completa.
 import { openRoom, joinRoom, cleanCode, localMode } from './Link.js';
 import { HostSession, GUEST_ID } from './Host.js';
 import { GuestSession } from './Guest.js';
@@ -146,6 +148,8 @@ async function createRoom(mode, code = null) {
     else if (code) status(`No se pudo recuperar la sala ${code}: la nueva es ${S.code}. Pásale el código a tu amigo.`, true);
     setInterval(hostTick, 50);
     setInterval(hostUI, 1000);
+    setInterval(hostTour, 250);
+    setInterval(hostTourMatch, 300);
     setInterval(hostData, 2000);
     setInterval(hostCareer, 1000);
     document.body.classList.toggle('net-lock-career', S.mode === 'carrera');
@@ -176,6 +180,8 @@ function onGuestLink(link) {
             S.lastUIAt = 0;
             S.sentPause = S.sentPts = S.sentLive = null;   // y la pausa, sus puntos y si hay torneo en directo
             S.mirrorOn = false;
+            S.tv = null;              // (dirá si está mirando el torneo)
+            S.tourLast = null;
             showBadge();
             link.send({ t: 'room', mode: S.mode, code: S.code, host: hostName() });
             // Todos los datos compartidos (carrera, roster...): los menús del invitado son los tuyos
@@ -196,6 +202,11 @@ function onGuestLink(link) {
     });
     h.onExtra = (m) => {
         if (m.t === 'mv') { S.mirrorOn = !!m.on; if (m.on) S.lastUI = null; }
+        if (m.t === 'tv' && S.host === h) {
+            const was = S.tv && S.tv.on;
+            S.tv = { on: !!m.on, open: m.open ?? null };
+            if (m.on && !was) { S.tourAt = 0; if (!S.sentLive && S.tourLast === 'done') S.tourLast = 'live'; }   // (ya: también el último estado)
+        }
         if (m.t === 'me' && S.host === h) renameGuest(m);
     };
     S.pending = h;   // (cuenta como invitado cuando diga hola)
@@ -294,6 +305,35 @@ function renameGuest(m) {
         saveCareer(c);
     }
     showBadge();
+}
+
+// El torneo en directo para la pantalla de torneo del invitado, solo mientras la tiene delante:
+// estado completo cada 1,5 s (al acabar, una última vez) y la partida que tenga abierta, entera, cada 0,3 s
+async function hostTour() {
+    if (!connected() || S.tourBusy || !S.tv || !S.tv.on) return;
+    const live = !!S.sentLive;
+    if (!live && S.tourLast !== 'live') return;
+    if (Date.now() - (S.tourAt || 0) < 1500) return;
+    const s = window.sim;
+    S.tourBusy = true;
+    try {
+        const json = typeof window.__netTournamentState === 'function' ? window.__netTournamentState() : null;
+        S.tourAt = Date.now();
+        S.tourLast = live ? 'live' : 'done';
+        if (!json) { S.host.send({ t: 'tour', none: true }); return; }   // (dúos: solo la pantalla del anfitrión)
+        S.host.send({ t: 'tour', ...(await pack(json)), at: Date.now(), paused: !!(s && s.isPaused), done: !live });
+    } catch (e) { console.warn('[red] torneo para el invitado', e); }
+    finally { S.tourBusy = false; }
+}
+
+async function hostTourMatch() {
+    if (!connected() || S.tmBusy || !S.tv || !S.tv.on || S.tv.open == null || !S.sentLive) return;
+    const json = typeof window.__netTournamentMatch === 'function' ? window.__netTournamentMatch(S.tv.open) : null;
+    if (!json) return;
+    S.tmBusy = true;
+    try { S.host.send({ t: 'tm', ...(await pack(json)), at: Date.now() }); }
+    catch (e) { console.warn('[red] partida para el invitado', e); }
+    finally { S.tmBusy = false; }
 }
 
 // Pausa del torneo y puntos del invitado (total y puesto en la clasificación), cuando cambian
@@ -454,6 +494,17 @@ function enterGuestUI() {
     document.addEventListener('change', (e) => {
         if (e.target.id === 'career-player-spot' && S.guest) S.guest.send({ t: 'me', spot: e.target.value });
     }, true);
+    // "Volver" en la pantalla del torneo: a sus menús (el torneo sigue; vuelve con «Ver el torneo»)
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest || !e.target.closest('#btn-back-tournament') || !tv() || !tv().shown()) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        S.tourWant = false;
+        tv().hide();
+        S.careerDirty = true;
+        refreshGuestScreens();
+        setBar();
+    }, true);
     document.body.classList.add('net-guest-ui');
     setRoomPanel();
     const bar = document.createElement('div');
@@ -465,6 +516,7 @@ function enterGuestUI() {
         if (!a) return;
         if (a.dataset.netAct === 'play') openPlay();
         if (a.dataset.netAct === 'mirror') { if (S.mirrorOpen) closeMirror(); else openMirror(); }
+        if (a.dataset.netAct === 'tour') openTour();
         if (a.dataset.netAct === 'leave') { S.leaving = true; forget(); dropData(); if (S.guest) S.guest.close(); location.reload(); }
     });
     const mirror = document.createElement('div');
@@ -548,9 +600,32 @@ async function onGuestExtra(m) {
     if (m.t === 'data') { onGuestData(m); return; }
     if (m.t === 'live') {
         S.hostLive = !!m.on;
-        if (m.on && !S.hostLiveSeen && !playOpen) toast('🔴 El anfitrión ha empezado un torneo: míralo con «Pantalla del anfitrión»');
+        // Empieza un torneo: a su pantalla de torneo (la partida, cuando le toque, se abre encima)
+        if (m.on && !S.hostLiveSeen) { toast('🔴 Empieza el torneo'); openTour(); }
+        if (!m.on && S.hostLiveSeen) toast('🏁 El torneo se ha parado o ha terminado');
         S.hostLiveSeen = !!m.on;
         setBar();
+        return;
+    }
+    if (m.t === 'tour') {
+        if (m.none) { S.tourNone = true; setBar(); return; }
+        S.tourNone = false;
+        const seq = (S.tourSeq = (S.tourSeq || 0) + 1);
+        try {
+            const json = await unpack(m);
+            if (seq !== S.tourSeq || !tv()) return;   // ya ha llegado otro más nuevo
+            tv().apply(json, { paused: !!m.paused, done: !!m.done });
+            if (S.tourWant && !tv().shown() && !playOpen) tv().show();
+        } catch (e) { console.warn('[red] torneo del anfitrión', e); }
+        setBar();
+        return;
+    }
+    if (m.t === 'tm') {
+        const seq = (S.tmSeq = (S.tmSeq || 0) + 1);
+        try {
+            const json = await unpack(m);
+            if (seq === S.tmSeq && tv()) tv().match(json, Date.now() - m.at);
+        } catch (e) { console.warn('[red] partida del torneo', e); }
         return;
     }
     if (m.t === 'pause') {
@@ -582,12 +657,18 @@ function setBar(note) {
     if (note !== undefined) S.barNote = note;
     const live = gMatch && gMe && gMe.alive && gMatch.phaseIndex !== -1;
     const btn = live && !playOpen ? `<button class="net-btn ok" data-net-act="play">🎮 Volver a mi partida</button>` : '';
-    const mirrorBtn = `<button class="net-btn${S.mirrorOpen ? ' on' : ''}" data-net-act="mirror">${S.mirrorOpen ? '✕ Cerrar pantalla del anfitrión' : (S.hostLive ? '🔴 Torneo en directo' : '📺 Pantalla del anfitrión')}</button>`;
+    // Su pantalla de torneo (copia del torneo del anfitrión); la pantalla del anfitrión solo si el
+    // torneo no se puede copiar (dúos)
+    const tvShown = tv() && tv().shown();
+    const tourBtn = !tvShown && (S.hostLive || (tv() && tv().has())) && !S.tourNone
+        ? `<button class="net-btn${S.hostLive ? ' ok' : ''}" data-net-act="tour">${S.hostLive ? '🏆 Ver el torneo' : '🏆 Último torneo'}</button>` : '';
+    const mirrorBtn = (S.tourNone && S.hostLive) || S.mirrorOpen
+        ? `<button class="net-btn${S.mirrorOpen ? ' on' : ''}" data-net-act="mirror">${S.mirrorOpen ? '✕ Cerrar pantalla del anfitrión' : '📺 Pantalla del anfitrión'}</button>` : '';
     const pts = S.pts ? ` · 🏆 <b>${S.pts.total} pts</b> (${S.pts.rank}º de ${S.pts.of})` : '';
     const pause = window.sim && window.sim.netGuest && window.sim.isPaused ? ' · <b>⏸ Torneo en pausa</b>' : '';
     const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''}${pts}${pause}`
         + `${S.barNote ? ` · ${esc(S.barNote)}` : ''}</span>`
-        + `${btn}${mirrorBtn}<button class="net-btn" data-net-act="leave">Salir</button>`;
+        + `${btn}${tourBtn}${mirrorBtn}<button class="net-btn" data-net-act="leave">Salir</button>`;
     if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
     const h = bar.offsetHeight;
     if (h && S.barH !== h) {
@@ -653,8 +734,35 @@ function closePlay() {
     setBar();
 }
 
-function guestWatch() {
+const tv = () => window.__netTournamentView || null;
+
+function openTour() {
+    S.tourWant = true;
+    if (S.mirrorOpen) closeMirror();
+    if (playOpen && !(gMe && gMe.alive && gMatch && gMatch.phaseIndex !== -1)) closePlay();
+    if (tv() && tv().has() && !playOpen) tv().show();
+    sendTv();
     setBar();
+}
+
+// Le dice al anfitrión si está mirando el torneo (y qué partida tiene abierta): solo entonces se lo manda
+function sendTv() {
+    const t = tv();
+    if (!S.guest || !t) return;
+    const on = !!((t.shown() || S.tourWant) && !playOpen && document.visibilityState !== 'hidden');
+    const open = on ? t.wanted() : null;
+    const key = `${on}|${open}`;
+    if (S.guest._tv === key) return;
+    S.guest._tv = key;
+    S.guest.send({ t: 'tv', on, open });
+}
+
+function guestWatch() {
+    // Quiere ver el torneo y ya tiene la copia (al cerrar su partida, o al llegar la primera): a la pantalla
+    const t = tv();
+    if (S.tourWant && t && t.has() && !t.shown() && !playOpen) t.show();
+    setBar();
+    sendTv();
     if (S.careerDirty || S.rosterDirty) refreshGuestScreens();
     // Sin noticias del anfitrión (contesta al ping cada segundo): conexión perdida, a reconectar
     if (S.guest && !S.guest.closed && Date.now() - S.guest.lastAt > HEARTBEAT_MS) S.guest.close();
