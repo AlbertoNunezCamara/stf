@@ -282,7 +282,7 @@ export function afterDuoEvent(career, event, results) {
         else if (delta > 0.1) t.strikes = Math.max(0, t.strikes - 1);
         if (locked.has(x.a) || !t.strikes) return;
         // Probabilidad de separarse: más a prueba, sin química y entre jugadores flojos
-        const trial = t.events <= TRIAL_EVENTS;
+        const trial = !t.established && t.events <= TRIAL_EVENTS;
         const chem = chemistryOf(career, x.pa, x.pb);
         const pro = (s(x.pa) + s(x.pb)) / 2 >= 80;
         const p = clamp(t.strikes * (trial ? 0.28 : 0.1) * (1.4 - chem / CHEM_MAX) * (pro ? 0.6 : 1), 0, 0.85);
@@ -425,4 +425,32 @@ function processRequests(career, s, byId, locked, news) {
     }
     // Las cerradas hace más de un mes ya no hacen falta
     career.duo.requests = requestsOf(career).filter(r => r.status === 'pending' || today - r.day < 30);
+}
+
+// ---------------------------------------------------------------- Inicio de carrera
+// Los dúos del roster (Jugadores → Duos) son las parejas con las que empieza la carrera: ya están
+// asentadas (sin periodo de prueba, algo de química de partida) y juegan desde su spot de dúo.
+// Los que no tienen dúo en el roster se emparejan como siempre. El jugador real no recibe pareja
+// (la elige él con peticiones). rosterDuos: [{ player1Id, player2Id, spot }] con ids del roster.
+const ROSTER_CHEM = 2;
+
+export function seedRosterDuos(career, rosterDuos = []) {
+    career.duo = { teams: [], learned: {} };
+    const news = [];
+    // Ids del roster → jugador de la carrera (el humano lleva HUMAN_ID y guarda su rosterId)
+    const byRoster = new Map(career.players.map(p => [p.rosterId ?? p.id, p]));
+    const used = new Set();
+    for (const d of rosterDuos) {
+        const pa = byRoster.get(d.player1Id), pb = byRoster.get(d.player2Id);
+        if (!pa || !pb || pa === pb || isHuman(pa) || isHuman(pb) || used.has(pa.id) || used.has(pb.id)) continue;
+        used.add(pa.id); used.add(pb.id);
+        const k = duoKey(pa.id, pb.id);
+        career.duo.learned[k] = Math.min(CHEM_MAX - innateChem(pa, pb), ROSTER_CHEM);
+        const t = form(career, pa, pb, news, 'roster');
+        t.established = true;
+        if (d.spot) { pa.duoSpot = d.spot; pb.duoSpot = d.spot; news[news.length - 1].spot = d.spot; }
+    }
+    pairFree(career, strengthMap(career.players), news, true);
+    if (news.length) career.addBulletin({ type: 'duos', kind: 'inicio', items: news });
+    return news.length;
 }

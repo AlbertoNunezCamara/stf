@@ -6,7 +6,7 @@ import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
 import { jugadoresDb } from './localdb.js';
-import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo } from './duos.js';
+import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
 
 // --- CONSTANTS ---
 
@@ -3334,7 +3334,7 @@ function _openBulletinModal(career, filter = 'all') {
                 if (i.kind === 'request') return `<div class="career-bulletin-move"><i class="fas fa-envelope" style="color:#fbbf24"></i> ${nameHtml(i.a)} le pide jugar juntos a ${nameHtml(i.b)} <small>(contéstale desde tu ficha)</small></div>`;
                 if (i.kind === 'answer') return `<div class="career-bulletin-move"><i class="fas fa-${i.accepted ? 'check' : 'xmark'}" style="color:${i.accepted ? '#34d399' : '#f87171'}"></i> ${nameHtml(i.a)} ${i.accepted ? 'acepta' : 'rechaza'} la petición de ${nameHtml(i.b)}</div>`;
                 if (i.kind === 'split' && i.reason === 'decision') return `<div class="career-bulletin-move"><i class="fas fa-heart-crack" style="color:#f87171"></i> Split: ${nameHtml(i.a)} y ${nameHtml(i.b)} · ${escapeHtmlCareer(i.leaver?.nombre || '')} decide separarse</div>`;
-                if (i.kind === 'new') return `<div class="career-bulletin-move"><i class="fas fa-handshake" style="color:#34d399"></i> ${nameHtml(i.a)} y ${nameHtml(i.b)} · química ${'★'.repeat(Math.round(i.chem || 0))}${'☆'.repeat(Math.max(0, 6 - Math.round(i.chem || 0)))}${i.spot ? ` · <b>${sp(i.spot)}</b>` : ''}${i.reason === 'fichaje' ? ' <small>(ya lo tenían hablado)</small>' : i.reason === 'peticion' ? ' <small>(por petición)</small>' : ''}</div>`;
+                if (i.kind === 'new') return `<div class="career-bulletin-move"><i class="fas fa-handshake" style="color:#34d399"></i> ${nameHtml(i.a)} y ${nameHtml(i.b)} · química ${'★'.repeat(Math.round(i.chem || 0))}${'☆'.repeat(Math.max(0, 6 - Math.round(i.chem || 0)))}${i.spot ? ` · <b>${sp(i.spot)}</b>` : ''}${i.reason === 'fichaje' ? ' <small>(ya lo tenían hablado)</small>' : i.reason === 'peticion' ? ' <small>(por petición)</small>' : i.reason === 'roster' ? ' <small>(dúo del roster)</small>' : ''}</div>`;
                 const reason = i.reason === 'fichaje' && i.leaver && i.to
                     ? `${escapeHtmlCareer(i.leaver.nombre)} se va con ${escapeHtmlCareer(i.to.nombre)}`
                     : (why[i.reason] || '');
@@ -4035,7 +4035,7 @@ function _openPlayerDetailModal(career, playerId) {
                     if (!mate) html = `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja${player.duoSpot ? ` · spot de dúo ${escapeHtmlCareer(player.duoSpot)}` : ''}</div>`;
                     else {
                         const ch = Math.round(chemistryOf(career, player, mate));
-                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
+                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.established ? ' (dúo del roster)' : t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
                     }
                     // Jugador real: elige su pareja con peticiones (y contesta las que le llegan)
                     const me = career.human;
@@ -4661,6 +4661,7 @@ let activeCareer = null;
 
 function startNewCareer(playerDataList, opts = {}) {
     activeCareer = new Career(playerDataList, opts);
+    if (Array.isArray(opts.rosterDuos)) seedRosterDuos(activeCareer, opts.rosterDuos); // parejas iniciales = dúos del roster
     activeCareer.showCareerScreen();
     return activeCareer;
 }

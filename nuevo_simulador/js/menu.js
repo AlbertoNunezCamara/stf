@@ -1,4 +1,4 @@
-import { jugadoresDb, duosDb } from './localdb.js';
+import { jugadoresDb, duosDb, exportRosterData, parseRosterFile, importRosterData } from './localdb.js';
 import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, generateSubStats } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
@@ -315,6 +315,9 @@ export function initMenu(onStartTournamentSetup) {
 
     // --- Modo Duos ---
     document.getElementById('menu-btn-toggle-duos').addEventListener('click', toggleDuosMode);
+    document.getElementById('menu-btn-export-roster').addEventListener('click', exportRosterToFile);
+    document.getElementById('menu-btn-import-roster').addEventListener('click', () => document.getElementById('menu-import-roster-file').click());
+    document.getElementById('menu-import-roster-file').addEventListener('change', importRosterFromFile);
     document.getElementById('menu-duo-picking-cancel').addEventListener('click', cancelDuoPicking);
     document.getElementById('menu-duo-picking-confirm').addEventListener('click', confirmDuoPicking);
     document.getElementById('btn-close-duo-spot-map').addEventListener('click', closeDuoSpotMapModal);
@@ -351,6 +354,34 @@ export function initMenu(onStartTournamentSetup) {
 }
 
 // --- JUGADORES MANAGEMENT ---
+
+// --- Exportar / importar el roster (jugadores + dúos) ---
+function exportRosterToFile() {
+    const data = exportRosterData();
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `roster-STF-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importRosterFromFile(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const parsed = parseRosterFile(await file.text());
+    if (!parsed.ok) { alert(`No se pudo importar: ${parsed.error}`); return; }
+    const { jugadores, duos } = parsed.data;
+    if (!confirm(`Se sustituirá tu roster actual por el del archivo: ${jugadores.length} jugadores y ${duos.length} dúos.\n\nLas carreras y torneos guardados no cambian. ¿Continuar?`)) return;
+    const res = importRosterData(parsed.data);
+    await loadJugadores();
+    if (duosModeActive) renderDuosGrid();
+    alert(`Roster importado: ${res.jugadores} jugadores y ${res.duos} dúos.`);
+}
 
 async function loadJugadores() {
     menuJugadores = jugadoresDb.getJugadores();
@@ -848,7 +879,8 @@ function confirmPresetTournament() {
                 microGame: CAREER_NEW_PLAYER_BASE, macroGame: CAREER_NEW_PLAYER_BASE, gameSens: CAREER_NEW_PLAYER_BASE
             });
         }
-        startNewCareer(playerDataList, { lobbySize: careerLobby });
+        // Los dúos del roster son las parejas con las que empieza la carrera
+        startNewCareer(playerDataList, { lobbySize: careerLobby, rosterDuos: duosDb.getDuos() });
         return;
     }
 

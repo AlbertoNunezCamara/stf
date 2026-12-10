@@ -180,3 +180,36 @@ export const duosDb = {
         return true;
     }
 };
+
+// --- EXPORTAR / IMPORTAR ROSTER (jugadores + dúos) ---
+// Archivo: { format: 'stf-roster', version: 1, exportedAt, jugadores: [...], duos: [...] }
+export const ROSTER_FORMAT = 'stf-roster';
+
+export function exportRosterData() {
+    return { format: ROSTER_FORMAT, version: 1, exportedAt: new Date().toISOString(), jugadores: loadAll(), duos: loadAllDuos() };
+}
+
+// Valida un archivo de roster (texto JSON). Devuelve { ok, data, error }.
+export function parseRosterFile(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { return { ok: false, error: 'El archivo no es un JSON válido' }; }
+    if (!data || data.format !== ROSTER_FORMAT || !Array.isArray(data.jugadores)) return { ok: false, error: 'No es un archivo de roster de STF' };
+    const ids = new Set();
+    for (const j of data.jugadores) {
+        if (!j || typeof j.nombre !== 'string' || !Number.isFinite(j.id) || ids.has(j.id)) return { ok: false, error: 'Hay jugadores sin nombre o con id repetido' };
+        ids.add(j.id);
+    }
+    const duos = (Array.isArray(data.duos) ? data.duos : []).filter(d => d && ids.has(d.player1Id) && ids.has(d.player2Id) && d.player1Id !== d.player2Id);
+    return { ok: true, data: { jugadores: data.jugadores, duos } };
+}
+
+// Sustituye el roster y los dúos guardados por los del archivo (ya validado con parseRosterFile)
+export function importRosterData(data) {
+    const jugadores = JSON.parse(JSON.stringify(data.jugadores));
+    jugadores.forEach(j => normalizePlayerStats(j));
+    saveAll(jugadores);
+    saveAllDuos(data.duos.map((d, i) => ({ id: Number.isFinite(d.id) ? d.id : i + 1, player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot || null })));
+    // Los jugadores de ejemplo que falten se borraron a propósito: que no vuelvan a añadirse
+    try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
+    return { jugadores: jugadores.length, duos: data.duos.length };
+}
