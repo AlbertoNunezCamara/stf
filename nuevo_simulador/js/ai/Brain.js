@@ -370,18 +370,29 @@ function pointsBias(match, p) {
 
 // Storm surge: ¿le toca dar daño? (+1 muy por debajo, 0 tranquilo, <0 bien por encima)
 function surgeNeed(match, p) {
+    const v = surgeNeed0(match, p);
+    // Dúos: el que está mejor para dar daño tira más; el otro, menos (ai/Duo.js)
+    return v > 0 && match.teamsInMatch && p.teammate ? clamp(v * Duo.surgeRole(match, p)) : v;
+}
+function surgeNeed0(match, p) {
     const ss = match.stormSurge;
     const alive = match.alivePlayers.length;
+    const duo = !!(match.teamsInMatch && p.teammate);
     if (ss && ss.status !== 'INACTIVE') {
-        if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / 150));
-        return clamp(0.45 - (p.surgeDiff || 0) / 120, -0.5, 0.45);
+        // (en dúos surgeDiff ya es el del equipo: daño de los dos sumado)
+        if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / (duo ? 220 : 150)));
+        return clamp(0.45 - (p.surgeDiff || 0) / (duo ? 170 : 120), -0.5, 0.45);
     }
     // Previsión: si la siguiente fase va a tener surge, ir dando alguna bala antes
     const next = match.STORM_CONFIG[match.phaseIndex + 1];
     if (!next || alive <= (next.surge || 100)) return 0;
-    const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
-    const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
-    const margin = p.damageDealt - cutDmg;
+    let margin;
+    if (duo) margin = Duo.surgeForecast(match, p, next.surge || 100) / 1.5;   // (daño de equipo: dos jugadores)
+    else {
+        const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
+        const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
+        margin = p.damageDealt - cutDmg;
+    }
     const soon = clamp(1 - Math.max(0, (match.STORM_CONFIG[match.phaseIndex].wait || 0) - (Date.now() - match.lastPhaseChange)) / 40000);
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);
 }

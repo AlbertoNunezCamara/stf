@@ -235,6 +235,18 @@ export function goals(match, p, b, c, add, now) {
         if (t) add('PAIRBOX', 0.95 + k * 0.3 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
     } else b.pairDec = null;
 
+    // Surge: el compañero sube a lo alto a dar balas → él se hace su torre al lado (torres juntas)
+    const ms = !mate.isHuman && mate.brain && mate.brain.goal;
+    if (ms && ms.type === 'SURGE_POS' && c.surge > 0.15 && !c.inStorm && (p.totalMaterials || 0) >= 80 && c.hpT >= 80) {
+        const ang = Math.atan2(p.y - ms.y, p.x - ms.x);
+        for (const da of [0, 0.8, -0.8, 1.6, -1.6]) {
+            const t = { x: ms.x + Math.cos(ang + da) * 0.5, y: ms.y + Math.sin(ang + da) * 0.5 };
+            if (!H.walkable(t.x, t.y)) continue;
+            add('SURGE_POS', c.surge * 0.7 + 0.25 + k * 0.35, { x: t.x, y: t.y, why: `Sube con ${mate.nombre}: torres juntas para dar balas por el surge` });
+            break;
+        }
+    }
+
     // El compañero lootea (un cofre, lo que ha soltado una baja) con rivales por la zona hace poco:
     // uno coge y el otro vigila (los compenetrados casi siempre)
     const mg = !mate.isHuman && mate.brain && mate.brain.goal;
@@ -342,6 +354,16 @@ export function filter(match, p, b, opts, c, now) {
     if (mg && mg.x != null && (mg.type === 'LOOT' || mg.type === 'PICKUP')) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
+    }
+    // Surge: dar balas mejor a los que están peleando con otros (no van a contestar)
+    if (c.surge > 0.3) {
+        const k = sync(p);
+        for (const op of opts) {
+            const t = op.target;
+            if (op.type === 'TAG' && t && t.shootTarget && t.shootTarget.team !== p.team) op.score += 0.1 + k * 0.1;
+            // (el compañero ya da las balas y yo voy tocado: me curo yo mientras)
+            if (op.type === 'HEAL' && up(mate) && mate.brain && mate.brain.goal && mate.brain.goal.type === 'TAG' && c.hpT < 150) op.score += 0.1 + k * 0.15;
+        }
     }
     // Loot del suelo: lo que el compañero necesita más (no tiene arma de ese tipo, no tiene curas) se
     // lo deja a él; y al jugador no le quita lo que tiene al lado
@@ -503,7 +525,7 @@ export function tick(match, p, b, now) {
     lootTick(match, p, b, mate, k, now);
     if (now < (b.shareAt || 0)) return;
     b.shareAt = now + 1500;
-    if (mate.isHuman) callouts(match, p, b, now);
+    if (mate.isHuman) { callouts(match, p, b, now); surgeCalls(match, p, b, now); }
     share(match, p, b, mate, k, now);
 }
 
@@ -529,6 +551,46 @@ function wallFor(match, p, b, mate, foe, now, text) {
 }
 
 // Lo que suelta el jugador junto a su compañero bot: para él
+// ---------- Surge en dúo ----------
+// En dúos el surge va por EQUIPO: cuenta el daño de los dos sumado (Match.js)
+export function teamDamage(match, team) {
+    let d = 0;
+    for (const q of match.participants) if (q.team === team) d += q.damageDealt || 0;
+    return d;
+}
+// Previsión: margen del equipo sobre el corte que tendría el siguiente surge (limit jugadores)
+export function surgeForecast(match, p, limit) {
+    const alive = match.alivePlayers;
+    const teams = [...new Set(alive.map(q => q.team))];
+    const dmg = teams.map(t => teamDamage(match, t)).sort((a, b) => b - a);
+    const toDie = Math.min(teams.length, Math.ceil((alive.length - limit) / 2));
+    const cut = dmg[Math.max(0, Math.min(dmg.length - 1, teams.length - toDie))];
+    return teamDamage(match, p.team) - (cut ?? 0);
+}
+// Reparto de papeles: el que está mejor para dar daño (fusil mejor, puntería, vida) es el que
+// tira; el otro le cubre y se cura. Multiplica las ganas de dar balas (los compenetrados se
+// reparten más). Sin compañero en pie, todo el daño es cosa suya
+const RAR = Object.keys(RARITIES);
+export function surgeRole(match, p) {
+    const mate = p.teammate;
+    if (!mate) return 1;
+    if (!up(mate) || mate.isKnocked) return 1.15;
+    const k = sync(p);
+    const score = (q) => (q.inventory && q.inventory.rifle ? 1 + Math.max(0, RAR.indexOf(q.inventory.rifle.rarity)) * 0.15 : 0)
+        + H.st(q, 'aim') * 0.8 + Math.min(1, (q.hp + (q.shield || 0)) / 200) * 0.6;
+    const diff = Math.max(-1, Math.min(1, score(p) - score(mate)));
+    return 1 + diff * 0.35 * (0.3 + k * 0.7);
+}
+function surgeCalls(match, p, b, now) {
+    const ss = match.stormSurge;
+    if (!ss || ss.status === 'INACTIVE' || p.surgeStatus == null) { b.surgeSaid = null; return; }
+    const st = p.surgeStatus, d = p.surgeDiff || 0;
+    if (st === 'BELOW') H.say(match, p, 'surge', `Vamos por debajo del surge: nos faltan ${-d} de daño`, now, 15000);
+    else if (b.surgeSaid === 'BELOW') H.say(match, p, 'surgeok', `Ya estamos salvados del surge (+${d})`, now, 8000);
+    else if (d < 40) H.say(match, p, 'surge', `Vamos justos en el surge (+${d})`, now, 20000);
+    b.surgeSaid = st;
+}
+
 // ---------- Lootear en dúo ----------
 // Cofre que va a abrir: lo "pide" (el compañero no va al mismo). Lo que sale de un cofre o de una
 // baja que a él no le sirve pero a su compañero sí (un arma mejor, curas, escudos): se lo deja y se
