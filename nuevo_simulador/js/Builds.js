@@ -1467,6 +1467,7 @@ export function think(match, p, now) {
             let nWalls = shotRecently || dD < 3.5 || holding ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
+                if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
                 if (!has(match, 'wall', gx, gy, lvl, dir, B)) {
                     // Si no cabe (choca con algo), prueba la siguiente en vez de atascarse en esta
                     if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }

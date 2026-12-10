@@ -54,7 +54,7 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero'
 };
 const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
@@ -263,12 +263,17 @@ export function perceive(match, p, now) {
     if (board) {
         for (const [id, m] of b.mem) if (m.by === 'vista' || m.by === 'disparo') {
             const bm = board.mem.get(id);
-            if (!bm || bm.t < m.t) board.mem.set(id, { ref: m.ref, x: m.x, y: m.y, t: m.t, from: p.id });
+            if (!bm || bm.t < m.t) board.mem.set(id, { ref: m.ref, x: m.x, y: m.y, t: m.t, from: p.id, lost: null });
         }
+        // (los compenetrados se lo cantan al momento y bien; los demás, tarde, peor o ni se lo dicen)
+        const sy = Duo.sync(p), lag = 300 + (1 - sy) * 1500, cerr = 0.3 + (1 - sy) * 1.4;
         for (const [id, bm] of board.mem) {
-            if (bm.from === p.id || now - bm.t < 400 || !isFoe(p, bm.ref)) continue;
+            if (bm.from === p.id || now - bm.t < lag || !isFoe(p, bm.ref)) continue;
             const m = b.mem.get(id);
-            if (!m || m.t < bm.t) remember(b, bm.ref, bm.x, bm.y, bm.t, 'compañero', 0.5, false);
+            if (m && m.t >= bm.t) continue;
+            if (bm.lost == null) bm.lost = rnd() < (1 - sy) * 0.35;
+            if (bm.lost) continue;
+            remember(b, bm.ref, bm.x + gauss() * cerr * 0.5, bm.y + gauss() * cerr * 0.5, bm.t, 'compañero', cerr, false);
         }
     }
 
@@ -764,7 +769,7 @@ export function think(match, p, now) {
     const mate = p.teammate;
     if (mate && mate.alive && mate.isKnocked) {
         const danger = nearest && nd < 6 && memVisible(nearest, now) ? 1 : 0;
-        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35) + (Duo.chem(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
+        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35) + (Duo.sync(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
         say(match, mate, 'knocked', 'Me han tumbado, ¡levántame!', now, 12000);
     } else if (mate && mate.globalPlayer && !mate.alive && !mate.isKnocked && match.rebootVans && match.rebootVans.length) {
         let van = b.van;
@@ -956,7 +961,7 @@ export function think(match, p, now) {
         const engaged = (b.goal && b.goal.target === m.ref && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD')) || (p.lastThreat === m.ref && now - (p.lastThreatTime || 0) < 2500);
         // Le acaba de meter una ráfaga fuerte: seguir pegándose con él a pecho descubierto sale caro
         const burstV = p.lastThreat === m.ref && Edits.tooHurtToPeek(p, m.ref, now) ? 0.35 + st(p, 'fightPick') * 0.25 - st(p, 'aggression') * 0.15 : 0;
-        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.08 + Duo.chem(p) * 0.25 : 0) - burstV;
+        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.08 + Duo.sync(p) * 0.25 : 0) - burstV;
         if (!bestFight || v > bestFight.v) bestFight = { m, v, f, engaged };
     }
     if (bestFight) {
@@ -1157,7 +1162,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER']);
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1587,6 +1592,7 @@ function actInner(match, p, now) {
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
+        case 'PAIRBOX': return Duo.pairMove(match, p, b, g, now);
         case 'IDLE': {
             // Nada mejor que hacer: no plantado a campo abierto. A su sitio de la zona; ya allí,
             // encajado si tiene materiales o, si no, a un refugio cercano (árbol, roca, casa)
@@ -2045,7 +2051,7 @@ function farmCover(match, p, b, now) {
 // hacia el que le da en la casilla que pisa (y techo si está más alto). Solo entonces: tapar cada
 // casilla "por si acaso" le vaciaba los materiales. Los buenos casi siempre; los malos, a veces.
 function rotCover(match, p, b, now) {
-    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready) return;
+    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
     const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : null;
     if (!att) return;
     b.rotCoverAt = now + 250;
@@ -2393,4 +2399,4 @@ export function describe(p) {
     };
 }
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
-Duo.init({ st, memVisible, say, boardOf });
+Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });

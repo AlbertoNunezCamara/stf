@@ -859,7 +859,7 @@ export function nearestInteract(match, p) {
         const d = hyp(ref.x, ref.y, p.x, p.y);
         if (d < maxD && facing(p, ref.x, ref.y, d) && (!best || d < best.d)) best = { kind, ref, d };
     };
-    for (const it of match.floorLoot || []) if (Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
+    for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
     return best;
@@ -933,10 +933,15 @@ function autoPickup(match, p) {
     const z = footZ(p);
     for (let i = fl.length - 1; i >= 0; i--) {
         const it = fl[i], l = it.loot;
-        if (l.type !== 'AMMO' && l.type !== 'ITEM') continue;
+        if (l.type !== 'AMMO' && l.type !== 'ITEM' && l.type !== 'MATS') continue;
         const d = hyp(it.x, it.y, p.x, p.y);
         if (it.noAuto === p.id) { if (d > AUTO_R * 2) it.noAuto = null; continue; }
         if (d > AUTO_R || Math.abs((it.z ?? z) - z) > 2.5) continue;
+        if (l.type === 'MATS') {   // materiales que te suelta tu compañero de dúo
+            const left = Loot.addMats(p, l);
+            if (!left.length) fl.splice(i, 1); else l.count = left[0].count;
+            continue;
+        }
         if (l.type === 'AMMO') {
             const left = Loot.addAmmo(p, l.ammo, l.count);
             if (left === l.count) continue;

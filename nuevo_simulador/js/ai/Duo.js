@@ -29,6 +29,19 @@ export function chem(p) {
     return typeof c === 'number' ? clamp(c / 6) : 0.55;
 }
 
+// Compenetración del dúo (0..1): sobre todo el nivel de los dos (cabeza, posicionamiento y
+// construcción; tira del más flojo) y algo la química. Un dúo top sin química (~0,65) se entiende
+// mucho mejor que uno malo con la mejor química (~0,3); a igual nivel, la química se nota (±0,12)
+const raw = (q, k) => ((q.stats && q.stats[k] != null ? q.stats[k] : 50) / 100);
+const lvl = (q) => raw(q, 'gameSense') * 0.4 + raw(q, 'positioning') * 0.3 + raw(q, 'build') * 0.3;
+export function sync(p) {
+    if (!p) return 0.5;
+    if (p._sync != null) return p._sync;
+    const m = p.teammate;
+    const L = m && !m.isHuman ? Math.min(lvl(p), lvl(m)) * 0.6 + (lvl(p) + lvl(m)) / 2 * 0.4 : lvl(p);
+    return (p._sync = clamp(0.1 + (L - 0.2) * 0.95 + (chem(p) - 0.5) * 0.25));
+}
+
 // Utilidades del cerebro (Brain.js las pasa al cargar: así no hay import circular)
 let H = null;
 export function init(helpers) { H = helpers; }
@@ -46,7 +59,14 @@ export function leaderOf(match, p) {
         const L = bd.leaderId === p.id ? p : m;
         H.say(match, L, 'igl', `Llevo yo las rotaciones (IGL)`, Date.now(), 600000);
     }
-    return bd.leaderId === p.id ? p : m;
+    // Relevo: el que tira delante construye; si se queda sin materiales, pasa delante el otro
+    const L0 = bd.leaderId === p.id ? p : m, O = L0 === p ? m : p;
+    if ((L0.totalMaterials || 0) < 80 && (O.totalMaterials || 0) > 250 && Date.now() >= (bd.swapAt || 0)) {
+        bd.leaderId = O.id; bd.swapAt = Date.now() + 20000;
+        H.say(match, L0, 'swap', `Me quedo sin materiales: tira tú delante`, Date.now(), 20000);
+        return O;
+    }
+    return L0;
 }
 
 // ---------- órdenes del jugador (play/Orders.js) ----------
@@ -118,7 +138,7 @@ export function fightAdjust(match, p, b, e, easy, pick) {
     const closed = b.mind && b.mind.type === 'closed';
     if (!up(mate)) return -(0.06 + H.st(p, 'survival') * 0.1 + (closed ? 0.08 : 0));
     if (easy) return 0;
-    if (hyp(mate.x, mate.y, p.x, p.y) >= 9 + chem(p) * 5) return -(0.08 + pick * 0.12) * (closed ? 1.3 : 1);
+    if (hyp(mate.x, mate.y, p.x, p.y) >= 9 + sync(p) * 5) return -(0.08 + pick * 0.12) * (closed ? 1.3 : 1);
     return 0;
 }
 
@@ -129,6 +149,7 @@ export function goals(match, p, b, c, add, now) {
     if (!mate || !up(p) || !up(mate) || mate.inBus || mate.isFlying) {
         // Derribado el compañero: el que le tumbó (o el que está encima) primero
         if (mate && mate.alive && mate.isKnocked && up(p)) {
+            tradeOption(match, p, b, c, add, now);
             const risk = reviveRisk(match, p, b, now);
             if (risk === 0.5 && c.hpT >= 100) {
                 let foe = null, fd = 7;
@@ -144,7 +165,7 @@ export function goals(match, p, b, c, add, now) {
     const closed = b.mind && b.mind.type === 'closed';
     const agr = H.st(p, 'aggression');
     const o = humanLead ? activeOrder(match, p, now) : null;
-    const k = chem(p), kk = k - 0.5;   // química: -0,5 (descoordinados) .. +0,5 (compenetrados)
+    const k = sync(p), kk = k - 0.5;   // compenetración: -0,5 (descoordinados) .. +0,5 (muy compenetrados)
 
     // Órdenes del jugador
     if (o) {
@@ -159,8 +180,11 @@ export function goals(match, p, b, c, add, now) {
 
     // Seguir al IGL (a 10-20 m; al jugador, más pegado)
     if (L && L !== p) {
-        const far = humanLead ? 1.8 : 2.8 - kk * 2.4;   // (con química, más pegados)
-        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.3 + kk * 0.2) + Math.min(0.6, (dm - far) / (humanLead ? 5 : 14)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
+        // Formación según la fase: al principio repartidos por el spot (loot), en mid a 10-20 m y al
+        // final pegados; los compenetrados, más juntos
+        const phaseFar = match.phaseIndex <= 0 ? 5 : (match.phaseIndex >= 4 || match.alivePlayers.length <= 14) ? 1.1 : 2.6;
+        const far = humanLead ? 1.8 : phaseFar * (1.45 - k * 0.9);
+        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.3 + kk * 0.2) + Math.min(0.6, (dm - far) / (humanLead ? 5 : 14)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
     }
 
     // Le están dando al compañero: a por el que le da
@@ -196,12 +220,101 @@ export function goals(match, p, b, c, add, now) {
         for (const m of b.mem.values()) if (up(m.ref) && now - m.t < 4000 && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
         if (foe) add('COVER', 0.7 + H.st(p, 'composure') * 0.2 + (mate.isHuman ? 0.15 : 0) - (c.hpT < 70 ? 0.3 : 0) + kk * 0.4, { x: mate.x, y: mate.y, target: foe, why: `Cubre a ${mate.nombre} mientras se cura (${foe.nombre} cerca)` });
     }
+
+    // Misma caja: el compañero se encaja (curarse, aguantar, surge...) → se mete en la casilla de
+    // al lado y hacen una caja doble sin pared en medio (los compenetrados casi siempre)
+    const boxed = boxedStill(match, mate);
+    if (boxed && !c.inStorm && dm < 4.5 && (p.totalMaterials || 0) >= 40) {
+        if (!b.pairDec || now > b.pairDec.until) b.pairDec = { until: now + 6000, yes: rnd() < 0.2 + k * 0.8 };
+        const t = b.pairDec.yes && pairTile(match, p, mate);
+        if (t) add('PAIRBOX', 0.8 + k * 0.35 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
+    } else b.pairDec = null;
+
+    // Lo que le ha soltado el compañero: ir a cogerlo (a veces ni se entera y se queda ahí)
+    for (const it of match.floorLoot || []) {
+        if (it.forMate !== p.id || !it.willPick || now - it.at > 30000) continue;
+        const d = hyp(p.x, p.y, it.x, it.y);
+        if (d < 7 && Loot.botWants(p, it.loot)) { add('PICKUP', 0.8 + k * 0.25 - (c.hpT < 60 ? 0.2 : 0), { x: it.x, y: it.y, item: it, why: `Coge lo que le ha dejado ${mate.nombre}` }); break; }
+    }
+}
+
+// Tradeo: le acaban de tumbar al compañero → a por el que le ha tumbado ya (en goals, rama del derribado)
+function tradeOption(match, p, b, c, add, now) {
+    const mate = p.teammate, e = mate.lastAttacker;
+    if (!e || !up(e) || !isFoe(p, e) || c.hpT < 80 || now - (mate.lastAttackerTime || 0) > 4000) return;
+    const m = b.mem.get(e.id);
+    if (!m || !H.memVisible(m, now) || hyp(p.x, p.y, e.x, e.y) > 14) return;
+    const k = sync(p);
+    if (rnd() > 0.35 + k * 0.65) return;   // (los descoordinados se quedan dudando)
+    add('FIGHT', 1.0 + k * 0.3, { target: e, x: e.x, y: e.y, why: `Han tumbado a ${mate.nombre}: tradea a ${e.nombre}` });
+}
+
+// El compañero está metido en su caja de verdad: quieto y con paredes puestas
+function boxedStill(match, m) {
+    if (Math.hypot(m.vx || 0, m.vy || 0) * 20 > 0.15) return false;
+    if (!m.isHuman && !m.isBoxed && !m.isHealing) return false;
+    return Builds.enclosure(match, m).walls >= (m.isHuman ? 3 : 2);
+}
+
+// Casilla de al lado de la del compañero (la del lado en que está), andable
+const TILE = Builds.TILE;
+function pairTile(match, p, mate) {
+    const mgx = Builds.tileOf(mate.x), mgy = Builds.tileOf(mate.y);
+    const dx = p.x - mate.x, dy = p.y - mate.y;
+    const pref = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+    for (const dir of [pref, (pref + 1) % 4, (pref + 3) % 4, (pref + 2) % 4]) {
+        const gx = mgx + (dir === 1 ? 1 : dir === 3 ? -1 : 0), gy = mgy + (dir === 2 ? 1 : dir === 0 ? -1 : 0);
+        const x = (gx + 0.5) * TILE, y = (gy + 0.5) * TILE;
+        if (H.walkable && !H.walkable(x, y)) continue;
+        return { x, y, gx, gy, dir: (dir + 2) % 4 };   // dir: de mi casilla hacia la suya
+    }
+    return null;
+}
+// La pared que separa dos casillas contiguas (si es del equipo), para quitarla
+const edgeOf = (gx, gy, dir) => dir === 0 ? ['h', gx, gy] : dir === 2 ? ['h', gx, gy + 1] : dir === 1 ? ['v', gx + 1, gy] : ['v', gx, gy];
+function wallBetween(match, p, gx, gy, dir) {
+    const E = edgeOf(gx, gy, dir).join();
+    return (match.builds || []).find(q => q.kind === 'wall' && !q.static && q.team === p.team && edgeOf(q.gx, q.gy, q.dir).join() === E && Math.abs((q.lvl || 0) - Builds.bodyLvl(typeof p.z === 'number' ? p.z : 0, q.base || 0)) < 1);
+}
+// PAIRBOX: a la casilla de al lado, encajarse sin la pared del medio
+export function pairMove(match, p, b, g, now) {
+    const mate = p.teammate;
+    const boxed = mate && up(mate) && boxedStill(match, mate);
+    if (!boxed) { g.done = true; p._duoDir = null; if (mate) mate._duoDir = null; return null; }
+    const t = pairTile(match, p, mate);
+    if (!t) { g.done = true; return null; }
+    const dT = hyp(p.x, p.y, t.x, t.y);
+    if (dT > 0.55) { p._duoDir = null; return { x: t.x, y: t.y }; }
+    if (dT > 0.1) {
+        // Últimos pasos hasta el centro de la casilla (el movimiento normal da por llegado antes)
+        const k = Math.min(1, 0.045 / dT), nx = p.x + (t.x - p.x) * k, ny = p.y + (t.y - p.y) * k;
+        if (!Builds.moveBlocked(match, p, p.x, p.y, nx, ny)) { p.x = nx; p.y = ny; }
+        else if (now - (b.pairStuck || (b.pairStuck = now)) > 2500) { b.pairStuck = 0; g.done = true; return null; }
+        if (dT > 0.2) return null;
+    }
+    b.pairStuck = 0;
+    p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 2500); b.coverUntil = now + 2500;
+    p._duoDir = t.dir;                       // Builds no pone la pared hacia el compañero
+    if (!mate.isHuman) mate._duoDir = (t.dir + 2) % 4;
+    // Si ya había pared en medio (la de su caja), los compenetrados la quitan
+    if (now >= (b.midWallAt || 0)) {
+        b.midWallAt = now + 1500;
+        const q = wallBetween(match, p, Builds.tileOf(p.x), Builds.tileOf(p.y), t.dir);
+        if (q && rnd() < sync(p)) { Builds.damage(match, q, 99999); H.say(match, p, 'pairbox', 'Caja doble, quito la del medio', now, 15000); }
+    }
+    return null;
 }
 
 // Compañero del jugador: no se va por su cuenta (lootear lejos, rotar solo, perseguir a uno lejos)
 const FREE = new Set(['STORM', 'REVIVE', 'REBOOT', 'HEAL', 'FOLLOW', 'COVER', 'DISENGAGE']);
 export function filter(match, p, b, opts, c, now) {
     const L = leaderOf(match, p);
+    // Repartirse el loot: no ir los dos al mismo cofre u objeto
+    const mate = p.teammate, mg = mate && mate.brain && mate.brain.goal;
+    if (mg && mg.x != null && (mg.type === 'LOOT' || mg.type === 'PICKUP')) {
+        const k = sync(p);
+        for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
+    }
     if (!L || L === p || !L.isHuman || c.inStorm) return;
     const o = activeOrder(match, p, now);
     for (const op of opts) {
@@ -224,9 +337,22 @@ export function followMove(match, p, b, g, now, threat, td) {
         return null;
     }
     if (!mate || !mate.alive) { g.done = true; return null; }
-    const near = g.tight ? 0.9 : mate.isHuman ? 1.3 : 2;
+    const near = g.tight ? 0.9 : mate.isHuman ? 1.3 : Math.max(0.7, Math.min(2, (g.far || 2.8) * 0.7));
     const d = hyp(p.x, p.y, mate.x, mate.y);
+    p._duoRide = false;
     if (d <= near) return null;
+    // Rotando detrás del IGL: por donde ha pasado él (sus rampas, su túnel), no por su cuenta
+    const tr = mate.brain && mate.brain.trail;
+    if (!mate.isHuman && tr && tr.length > 2 && d < 4 && rnd() < 0.4 + sync(p) * 0.6) {
+        for (let i = tr.length - 1; i >= 0; i--) {
+            const q = tr[i];
+            if (hyp(q.x, q.y, mate.x, mate.y) >= 0.7) {
+                if (hyp(p.x, p.y, q.x, q.y) < 0.25) break;
+                p._duoRide = true;
+                return { x: q.x, y: q.y };
+            }
+        }
+    }
     // A su lado, no justo detrás (en su línea de tiro): un poco desplazado hacia donde ya está
     const ux = (p.x - mate.x) / (d || 1), uy = (p.y - mate.y) / (d || 1);
     return { x: mate.x + (ux - uy * 0.5) * near * 0.8, y: mate.y + (uy + ux * 0.5) * near * 0.8 };
@@ -259,8 +385,8 @@ export function coverMove(match, p, b, g, now, visibleFoe) {
 // Flanqueo: los dos contra el mismo y la pelea se alarga → uno rodea (devuelve el punto o null)
 export function flank(match, p, b, g, now, visibleFoe) {
     const mate = p.teammate, e = g.target;
-    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 - chem(p) * 1500 || p.hp + (p.shield || 0) < 90) return null;
-    if (!mate.isHuman && chem(p) < 0.34) return null;   // un dúo que no se entiende no se coordina para rodear
+    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 - sync(p) * 1500 || p.hp + (p.shield || 0) < 90) return null;
+    if (!mate.isHuman && sync(p) < 0.34) return null;   // un dúo que no se entiende no se coordina para rodear
     const mateOn = mate.isHuman ? humanTarget(match, mate, now) === e
         : !!(mate.brain && mate.brain.goal && mate.brain.goal.target === e && (mate.brain.goal.type === 'FIGHT' || mate.brain.goal.type === 'THIRD'));
     if (!mateOn) return null;
@@ -284,31 +410,104 @@ export function flank(match, p, b, g, now, visibleFoe) {
     return pt;
 }
 
-// ---------- cada tick: compartir y avisos ----------
+// ---------- cada tick ----------
 const HEAL_TYPES = new Set(['HEAL_HP', 'HEAL_SHIELD', 'HEAL_BOTH']);
 const SLOTS = ['slot3', 'slot4', 'slot5'];
 export function tick(match, p, b, now) {
     const mate = p.teammate;
-    if (!mate || !up(p) || !up(mate) || p.inBus || p.isFlying || now < (b.shareAt || 0)) return;
+    if (!mate || !up(p) || p.inBus || p.isFlying) return;
+    // Rastro por el que pasa (el compañero lo sigue: mismas rampas y túneles)
+    if (now >= (b.trailAt || 0)) {
+        b.trailAt = now + 250;
+        const tr = b.trail || (b.trail = []);
+        tr.push({ x: p.x, y: p.y });
+        if (tr.length > 16) tr.shift();
+    }
+    if (!up(mate)) {
+        p._duoDir = null; p._duoRide = false;
+        if (mate.alive && mate.isKnocked && p.isReviving) reviveWall(match, p, b, now);
+        return;
+    }
+    if (p._duoDir != null && (!p.isBoxed || hyp(p.x, p.y, mate.x, mate.y) > 0.8)) p._duoDir = null;
+    const k = sync(p), g = b.goal;
+    // Asomarse a la vez: el compañero dispara al mismo → él también (si le ve)
+    if (g && (g.type === 'FIGHT' || g.type === 'THIRD') && g.target && !p.shootTarget) {
+        const on = mate.isHuman ? humanTarget(match, mate, now) === g.target : mate.shootTarget === g.target;
+        if (on && now - (mate.lastShotTime || 0) < 400 && rnd() < 0.25 + k * 0.6) {
+            const m = b.mem.get(g.target.id);
+            if (m && H.memVisible(m, now)) { p.shootTarget = g.target; p.shootMode = 'tag'; }
+        }
+    }
+    // Rotando detrás del IGL que construye: le cubre disparando al que le está dando
+    if (g && g.type === 'FOLLOW' && !g.hold && !p.shootTarget && now >= (b.coverShotAt || 0)) {
+        b.coverShotAt = now + 500;
+        const t = mate.lastThreat && now - (mate.lastThreatTime || 0) < 2500 ? mate.lastThreat : null;
+        const m = t && b.mem.get(t.id);
+        if (t && up(t) && m && H.memVisible(m, now) && hyp(p.x, p.y, t.x, t.y) < rangeOf('RIFLE') && rnd() < 0.3 + k * 0.7) { p.shootTarget = t; p.shootMode = 'tag'; }
+    }
+    if (mate.isHuman) tagHumanDrops(match, p, b, mate, now);
+    if (now < (b.shareAt || 0)) return;
     b.shareAt = now + 1500;
-    const humanLead = mate.isHuman;
-    if (humanLead) callouts(match, p, b, now);
+    if (mate.isHuman) callouts(match, p, b, now);
+    share(match, p, b, mate, k, now);
+}
+
+// Reanimando con rivales cerca: pared en la casilla del derribado hacia el rival
+function reviveWall(match, p, b, now) {
+    const mate = p.teammate;
+    let foe = null, fd = 9;
+    for (const m of b.mem.values()) if (H.memVisible(m, now) && up(m.ref) && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
+    if (foe && rnd() < 0.3 + sync(p) * 0.7) wallFor(match, p, b, mate, foe, now, 'Te tapo mientras te levanto');
+}
+
+// Pared en la casilla del compañero, del lado del rival
+function wallFor(match, p, b, mate, foe, now, text) {
+    if (now < (b.coverWallAt || 0) || (p.totalMaterials || 0) < 20) return;
+    b.coverWallAt = now + 900;
+    const d = hyp(mate.x, mate.y, foe.x, foe.y) || 1, ux = (foe.x - mate.x) / d, uy = (foe.y - mate.y) / d;
+    const mz = typeof mate.z === 'number' ? mate.z : 0;
+    const B = Builds.gridBase(match, mate.x, mate.y, mz);
+    const gx = Builds.tileOf(mate.x), gy = Builds.tileOf(mate.y), lvl = Builds.bodyLvl(mz, B);
+    const dir = Math.abs(ux) > Math.abs(uy) ? (ux > 0 ? 1 : 3) : (uy > 0 ? 2 : 0);
+    const mat = Builds.pickMat(p, 'box', match.phaseIndex);
+    if (mat && !Builds.has(match, 'wall', gx, gy, lvl, dir, B) && Builds.place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) H.say(match, p, 'coverwall', text, now, 8000);
+}
+
+// Lo que suelta el jugador junto a su compañero bot: para él
+function tagHumanDrops(match, p, b, h, now) {
+    const since = b.dropSeen || 0;
+    b.dropSeen = now;
+    for (const it of match.floorLoot || []) {
+        if (it.at <= since || it.by != null || hyp(it.x, it.y, h.x, h.y) > 0.7) continue;
+        it.by = h.id; it.forMate = p.id; it.willPick = true;
+    }
+}
+
+// Soltar al compañero lo que le falta (él lo coge después; a veces no lo coge y se queda ahí)
+function giveDrop(match, p, mate, loot, k) {
     const d = hyp(p.x, p.y, mate.x, mate.y);
-    if (d > 1.6 || (p.lastThreat && now - (p.lastThreatTime || 0) < 3000)) return;
+    const it = Loot.drop(match, p.x, p.y, p.z, loot, Math.min(0.35, d * 0.5), Math.atan2(mate.y - p.y, mate.x - p.x));
+    if (!it) return null;
+    it.by = p.id; it.forMate = mate.id; it.noAuto = p.id;
+    it.willPick = mate.isHuman ? true : rnd() < 0.45 + k * 0.55;
+    return it;
+}
+function share(match, p, b, mate, k, now) {
+    const d = hyp(p.x, p.y, mate.x, mate.y);
+    if (d > 1.6 || (p.lastThreat && now - (p.lastThreatTime || 0) < 3000) || p.isHealing) return;
     const bd = H.boardOf(match, p);
-    const give = humanLead && bd.order && bd.order.type === 'give';
+    const give = mate.isHuman && bd.order && bd.order.type === 'give';
     const said = [];
     // Materiales
     if (p.materials && mate.materials) {
         const his = mate.totalMaterials || 0, mine = p.totalMaterials || 0;
-        const k = chem(p);
         if (give || (his < 100 + k * 120 && mine > 450 - k * 200)) {
             let n = 0;
             for (const t of ['wood', 'stone', 'metal']) {
-                const k = Math.floor(((p.materials[t] || 0) - (mate.materials[t] || 0)) / 2);
+                const q = Math.floor(((p.materials[t] || 0) - (mate.materials[t] || 0)) / 2);
                 const cap = (mate.maxMaterials || 999) - (mate.materials[t] || 0);
-                const g = Math.max(0, Math.min(k, cap));
-                if (g >= 10) { p.materials[t] -= g; mate.materials[t] = (mate.materials[t] || 0) + g; n += g; }
+                const g = Math.max(0, Math.min(q, cap));
+                if (g >= 10 && giveDrop(match, p, mate, { type: 'MATS', mat: t, count: g }, k)) { p.materials[t] -= g; n += g; }
             }
             if (n) said.push(`${n} de materiales`);
             if (give) bd.order = null;
@@ -317,21 +516,28 @@ export function tick(match, p, b, now) {
     // Munición
     const A = Loot.ammoOf(p), M = Loot.ammoOf(mate);
     for (const t of ['RIFLE', 'SHOTGUN']) {
-        if ((M[t] || 0) < 10 + chem(p) * 15 && (A[t] || 0) > 80 - chem(p) * 40) { const g = Math.floor((A[t] - (M[t] || 0)) / 2); A[t] -= g; M[t] = (M[t] || 0) + g; said.push(`${g} balas de ${t === 'RIFLE' ? 'fusil' : 'escopeta'}`); }
+        if ((M[t] || 0) < 10 + k * 15 && (A[t] || 0) > 80 - k * 40) {
+            const g = Math.floor((A[t] - (M[t] || 0)) / 2);
+            if (giveDrop(match, p, mate, { type: 'AMMO', ammo: t, count: g }, k)) { A[t] -= g; said.push(`${g} balas de ${t === 'RIFLE' ? 'fusil' : 'escopeta'}`); }
+        }
     }
     // Curas: si él no tiene ninguna, va tocado y yo tengo un montón
     const heals = (q) => SLOTS.filter(s => q.inventory && q.inventory[s] && q.inventory[s].count > 0 && ITEMS[q.inventory[s].key] && HEAL_TYPES.has(ITEMS[q.inventory[s].key].type));
-    if (mate.inventory && !heals(mate).length && mate.hp + (mate.shield || 0) < 110 + chem(p) * 70) {
+    if (mate.inventory && !heals(mate).length && mate.hp + (mate.shield || 0) < 110 + k * 70) {
         const s = heals(p).find(s => p.inventory[s].count >= 2);
-        const free = SLOTS.find(s2 => !mate.inventory[s2]);
-        if (s && free) {
+        if (s) {
             const it = p.inventory[s], g = Math.floor(it.count / 2);
-            it.count -= g;
-            mate.inventory[free] = { ...it, count: g };
-            said.push(`${g} ${(ITEMS[it.key].name || it.key).toLowerCase()}`);
+            if (giveDrop(match, p, mate, { type: 'ITEM', name: it.key, count: g }, k)) { it.count -= g; said.push(`${g} ${(ITEMS[it.key].name || it.key).toLowerCase()}`); }
         }
     }
-    if (said.length) H.say(match, p, 'share', `Te paso ${said.join(', ')}`, now, 4000);
+    // Armas: si él va sin ninguna y yo llevo las dos, le dejo una
+    const inv = p.inventory, mi = mate.inventory;
+    if (inv && mi && !mi.rifle && !mi.shotgun && inv.rifle && inv.shotgun) {
+        const s = p.isBetterRarity && p.isBetterRarity(inv.rifle.rarity, inv.shotgun.rarity) ? 'shotgun' : 'rifle';
+        const w = inv[s];
+        if (giveDrop(match, p, mate, { type: w.type, rarity: w.rarity, mag: (p._ammo && p._ammo[w.type]) ?? Loot.MAG_SIZE[w.type] }, k)) { inv[s] = null; said.push(`mi ${s === 'rifle' ? 'fusil' : 'escopeta'}`); }
+    }
+    if (said.length) H.say(match, p, 'share', `Te dejo ${said.join(', ')} aquí`, now, 4000);
 }
 
 // Avisos al jugador: rivales que ve él (dirección y distancia desde el jugador)
