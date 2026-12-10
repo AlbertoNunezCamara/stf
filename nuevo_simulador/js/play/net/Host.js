@@ -87,7 +87,9 @@ export class HostSession {
         const records = roster ? roster.records : match.participants.map(p => ({
             id: p.id, nombre: p.nombre, microGame: p.microGame, macroGame: p.macroGame, gameSens: p.gameSens, spot: p.spot || null,
         }));
-        this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints });
+        // El equipo (Team) es una clase y no viaja: va su resumen, para los puntos del dúo en el HUD
+        const team = (t) => t && { id: t.id, totalPoints: t.totalPoints, matchId: match.id, matchHistory: t.matchHistory.filter(h => h.matchId === match.id) };
+        this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints, teamRef: team });
         this.mDiff = new KeyedDiff();
         this.bDiff = new KeyedDiff();
         this.lDiff = new KeyedDiff();

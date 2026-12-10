@@ -19,6 +19,8 @@
 .ph-feed { position: absolute; top: 12px; right: 210px; text-align: right; font-size: 0.85rem; display: flex; flex-direction: column; gap: 3px; }
 .ph-feed div { background: rgba(0,0,0,0.45); padding: 2px 8px; border-radius: 4px; }
 /* Tarjeta del compañero de dúo; el feed de bajas baja para dejarle sitio */
+/* Caído en dúos, mirando al compañero: quedan su tarjeta, los puntos y las bajas */
+.play-hud.mate-cam [data-el="play"] > :not(.ph-mate):not(.ph-pts):not(.ph-ptsfeed):not(.ph-feed):not(.ph-stormwarn) { display: none !important; }
 .ph-mate { position: absolute; top: 12px; right: 208px; width: 190px; }
 .ph-mate:not(:empty) ~ .ph-feed { top: 100px; }
 .mt-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 8px; background: rgba(8,12,24,0.65); border: 1px solid rgba(255,255,255,0.18); }

@@ -112,14 +112,17 @@ function tick() {
         if (net.host) net.host.tick();
     }
     if (ended) return;
-    if (!human.alive) {
+    // En dúos la partida acaba para ti cuando caéis los dos (mientras, la vista sigue a tu compañero)
+    const duo = human.team != null, mate = duo ? human.teammate : null;
+    if (!human.alive && !(mate && mate.alive)) {
         ended = true;
-        const place = match.alivePlayers.length + 1;
+        // (en la copia del invitado no hay lista de equipos: se cuentan aquí)
+        const place = (duo ? new Set(match.alivePlayers.map(p => p.team)).size : match.alivePlayers.length) + 1;
         const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
-        showEnd(`#${place}`, killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', true);
+        showEnd(`#${place}`, duo ? 'Tu dúo ha sido eliminado' : killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', match.phaseIndex !== -1);
     } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1 || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
         ended = true;
-        showEnd('#1', '¡Último en pie!', false);
+        showEnd('#1', duo ? '¡Habéis ganado!' : '¡Último en pie!', false);
     }
 }
 
@@ -127,7 +130,9 @@ function showEnd(place, title, canSpectate) {
     document.exitPointerLock?.();
     $('end-place').textContent = place;
     $('end-title').textContent = title;
-    $('end-stats').textContent = `${human.kills} bajas · ${Math.round(human.matchDamageDealt || 0)} de daño`;
+    const mate = human.team != null ? human.teammate : null;
+    const kills = human.kills + ((mate && mate.kills) || 0), damage = (human.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
+    $('end-stats').textContent = `${kills} bajas${mate ? ' del dúo' : ''} · ${Math.round(damage)} de daño`;
     $('spectate').style.display = canSpectate ? '' : 'none';
     $('end').style.display = 'flex';
 }

@@ -515,10 +515,13 @@ function hostStatus(h) {
     const all = (s && s.allPlayers) || [];
     const g = all.find(p => p.id === h.pid);
     if (!g) return;
-    const total = g.totalPoints || 0;
-    const rank = 1 + all.filter(p => (p.totalPoints || 0) > total).length;
-    const key = `${total}|${rank}|${all.length}`;
-    if (key !== st.sentPts) { st.sentPts = key; h.send({ t: 'pts', total, rank, of: all.length }); }
+    // En dúos puntúa el equipo: su total y su puesto entre dúos (main.js)
+    const duo = s.isDuos && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
+    const total = duo ? duo.points : g.totalPoints || 0;
+    const rank = duo ? duo.rank : 1 + all.filter(p => (p.totalPoints || 0) > total).length;
+    const of = duo ? duo.total : all.length;
+    const key = `${total}|${rank}|${of}`;
+    if (key !== st.sentPts) { st.sentPts = key; h.send({ t: 'pts', total, rank, of }); }
 }
 
 // Bajas de la partida de cada invitado, a su HUD
@@ -922,7 +925,7 @@ function setBar(note) {
     const bar = $('net-bar');
     if (!bar) return;
     if (note !== undefined) S.barNote = note;
-    const live = gMatch && gMe && gMe.alive && gMatch.phaseIndex !== -1;
+    const live = gMatch && teamStanding() && gMatch.phaseIndex !== -1;
     const btn = live && !playOpen ? `<button class="net-btn ok" data-net-act="play">🎮 Volver a mi partida</button>` : '';
     // Su pantalla de torneo (copia del torneo del anfitrión); la pantalla del anfitrión solo si el
     // torneo no se puede copiar (dúos)
@@ -1010,11 +1013,14 @@ const tv = () => window.__netTournamentView || null;
 function openTour() {
     S.tourWant = true;
     if (S.mirrorOpen) closeMirror();
-    if (playOpen && !(gMe && gMe.alive && gMatch && gMatch.phaseIndex !== -1)) closePlay();
+    if (playOpen && !(teamStanding() && gMatch && gMatch.phaseIndex !== -1)) closePlay();
     if (tv() && tv().has() && !playOpen) tv().show();
     sendTv();
     setBar();
 }
+
+// Su jugador o, en dúos, su compañero siguen en pie
+const teamStanding = () => !!(gMe && (gMe.alive || (gMe.teammate && gMe.teammate.alive)));
 
 // Le dice al anfitrión si está mirando el torneo (y qué partida tiene abierta): solo entonces se lo manda
 function sendTv() {
@@ -1038,18 +1044,26 @@ function guestWatch() {
     // Sin noticias del anfitrión (contesta al ping cada segundo): conexión perdida, a reconectar
     if (S.guest && !S.guest.closed && Date.now() - S.guest.lastAt > HEARTBEAT_MS) S.guest.close();
     if (!view || !gMatch || !gMe || endShown) return;
-    const won = gMe.alive && gMatch.phaseIndex === -1;
-    if (gMe.alive && !won) return;
+    // En dúos, cuando caen los dos (mientras tanto la vista se queda con el compañero), con el
+    // puesto del equipo
+    const duo = !!gMe.team, mate = duo ? gMe.teammate : null;
+    const won = teamStanding() && gMatch.phaseIndex === -1;
+    if (teamStanding() && !won) return;
     endShown = true;
-    const place = won ? 1 : gMatch.alivePlayers.length + 1;
+    const hist = duo && gMe.teamRef && (gMe.teamRef.matchHistory || []).find(x => x.matchId === gMe.teamRef.matchId);
+    const left = duo ? new Set(gMatch.alivePlayers.map(q => q.team)).size : gMatch.alivePlayers.length;
+    const place = hist ? hist.rank : won ? 1 : left + 1;
+    const kills = (gMe.kills || 0) + ((mate && mate.kills) || 0);
+    const damage = (gMe.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
     const killer = gMe.lastAttacker && gMe.lastAttacker.nombre;
     setBar(won ? `🏆 ¡Has ganado tu partida! Esperando la siguiente…` : `💀 Has caído (#${place}${killer ? `, ${killer}` : ''}). Tu siguiente partida se abrirá sola`);
     if (!playOpen) return;
     document.exitPointerLock?.();
     view.firing = false;
     $('net-end-place').textContent = `#${place}`;
-    $('net-end-title').textContent = won ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
-    $('net-end-stats').textContent = `${gMe.kills || 0} bajas · ${Math.round(gMe.matchDamageDealt || 0)} de daño · la siguiente partida se abre sola cuando te toque`;
+    $('net-end-title').textContent = duo ? (place === 1 ? '¡Habéis ganado!' : 'Tu dúo ha sido eliminado')
+        : won ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
+    $('net-end-stats').textContent = `${kills} bajas${duo ? ' del dúo' : ''} · ${Math.round(damage)} de daño · la siguiente partida se abre sola cuando te toque`;
     $('net-play-end').style.display = 'flex';
 }
 

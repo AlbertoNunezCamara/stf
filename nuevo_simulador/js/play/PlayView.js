@@ -452,7 +452,7 @@ export class PlayView extends Viewer3D {
     }
 
     setCameraMode(mode) {
-        if (!this.spectating) return; // jugando, la cámara es siempre la del jugador
+        if (!this.spectating || this.mateCam) return; // jugando (o mirando a tu dúo), la cámara está fija
         this.cameraMode = mode;
         this.controls.enabled = mode !== 'free';
     }
@@ -469,6 +469,7 @@ export class PlayView extends Viewer3D {
 
     // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
     playMatch() {
+        this.setMateCam(false);
         this.spectating = false;
         this.cameraMode = 'free';
         this.controls.enabled = false;
@@ -487,6 +488,34 @@ export class PlayView extends Viewer3D {
         const m = this.getMatch();
         if (m && m.bus) this.look.yaw = Math.atan2(-(m.bus.endX - m.bus.startX), -(m.bus.endY - m.bus.startY));
         this.look.pitch = -0.35;
+    }
+
+    // Dúos: has caído pero tu compañero sigue en pie -> la cámara se queda con él hasta que caiga
+    // también (o te reviva en una furgoneta, y vuelves a jugar). Siguen su tarjeta y los puntos.
+    updateMateCam(p) {
+        const mate = p && p.teammate, want = !!(mate && !p.alive && mate.alive);
+        if (want && !this.mateCam && !this.spectating) {
+            this.toggleInventory(false);
+            this.setBuild(null);
+            this.firing = this.aiming = false;
+            this.spectate();
+            this.setMateCam(true);
+        } else if (!want && this.mateCam) {
+            this.setMateCam(false);
+            if (p && p.alive) {           // reanimado: otra vez a los mandos
+                this.spectating = false;
+                this.cameraMode = 'free';
+                this.controls.enabled = false;
+            } else this.spectate();       // el dúo ha caído: espectador normal
+        }
+    }
+
+    setMateCam(on) {
+        this.mateCam = on;
+        this.hud.classList.toggle('mate-cam', on);
+        this._cam = this._mateYaw = null;
+        if (on) { this.hudPlay.style.display = ''; this.cameraMode = 'free'; this.controls.enabled = false; }
+        else this.hudPlay.style.display = this.spectating ? 'none' : '';
     }
 
     spectate() {
@@ -511,19 +540,22 @@ export class PlayView extends Viewer3D {
 
     // ---------- Cámara en tercera persona + entrada continua (se llama cada frame) ----------
     updateFreeMove(dt) {
-        if (this.spectating) return super.updateFreeMove(dt); // espectando: cámara de dron normal
-        const p = this.human();
+        // Caído en dúos: la misma cámara en tercera persona, pero detrás de tu compañero
+        const watch = this.mateCam && this.human() && this.human().teammate;
+        if (this.spectating && !watch) return super.updateFreeMove(dt); // espectando: cámara de dron normal
+        const p = watch || this.human();
         if (!p) return;
-        const { yaw, pitch } = this.look;
+        let { yaw, pitch } = this.look;
+        if (watch) { yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
         this.updateFx(dt, Date.now());
         this.updateOwnTracers(dt);
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
         this.kick *= rec; this.kickYaw *= rec;
-        p.ads = this.aiming && !this.buildKind;         // apuntando: más precisión
+        if (!watch) p.ads = this.aiming && !this.buildKind;   // apuntando: más precisión
         if (!p.alive && this.buildKind) this.setBuild(null);
-        if (p.editing && this.match) Human.editAim(this.match, p, this.ray(), this.firing);
-        if (this.firing && this.match && p.alive && !p.editing) {
+        if (!watch && p.editing && this.match) Human.editAim(this.match, p, this.ray(), this.firing);
+        if (!watch && this.firing && this.match && p.alive && !p.editing) {
             if (this.buildKind) Human.build(this.match, p, this.buildKind, yaw, pitch); // construcción continua
             else Human.primary(this.match, p, this.ray());
         }
@@ -605,10 +637,20 @@ export class PlayView extends Viewer3D {
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
+        if (watch) return;        // a tu compañero solo se le mira
         p._aimRay = this.ray();   // la mira: construir donde apunta (Builds.aimTargets)
         this.updateGhost();
         // Tecla de editar en el centro de tu pieza a la que apuntas (la que se editaría)
         if (this.buildsView) this.buildsView.setEditHint(this.match && !this.spectating ? Human.editTarget(this.match, p, p._aimRay) : null, Controls.keyOf('edit'));
+    }
+
+    // Hacia dónde mira tu compañero (si es otro jugador, su cámara; si es un bot, su cuerpo), sin tirones
+    mateYaw(mate, dt) {
+        const a = this.actors.get(mate.id);
+        const to = mate.isHuman && typeof mate.lookYaw === 'number' ? mate.lookYaw : (a ? a.heading + Math.PI : 0);
+        if (this._mateYaw == null) this._mateYaw = to;
+        this._mateYaw += Math.atan2(Math.sin(to - this._mateYaw), Math.cos(to - this._mateYaw)) * (1 - Math.exp(-dt * 6));
+        return this._mateYaw;
     }
 
     // ---------- Actores: el humano mira hacia donde apunta la cámara y cae a su altura real ----------
@@ -641,11 +683,12 @@ export class PlayView extends Viewer3D {
     updateActors(match, dt, now) {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
+        this.updateMateCam(p);
         super.updateActors(match, dt, now);
         // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
         // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
         const mate = p && p.teammate;
-        for (const act of this.actors.values()) act.label.sprite.visible = this.spectating || (!!mate && act.p === mate);
+        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam) || (!!mate && act.p === mate);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
@@ -863,7 +906,8 @@ export class PlayView extends Viewer3D {
         if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
         const sc = match.scoring, place = sc.placements || {};
         const team = p.team ? p.teamRef : null, mate = team && p.teammate;
-        const rank = team ? match.aliveTeamsUnits() : match.alivePlayers.length;
+        // (equipos vivos contados aquí: la copia del invitado online no tiene la lista de equipos)
+        const rank = team ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
         const alive = p.alive || !!(mate && mate.alive);
         const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
         const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
@@ -1870,6 +1914,7 @@ export class PlayView extends Viewer3D {
         let cx = 50, cy = 50, span = 100;
         if (p && p.alive && !p.inBus) { cx = p.x; cy = p.y; span = p.isFlying ? SPAN * 1.6 : SPAN; }
         else if (p && p.inBus && match.bus) { cx = match.bus.x; cy = match.bus.y; span = SPAN * 2.2; }
+        else if (this.mateCam && p.teammate) { cx = p.teammate.x; cy = p.teammate.y; span = SPAN; }
         this.paintMap(this.mapCtx, W, cx - span / 2, cy - span / 2, span, match, p, false);
         const me = p && p.alive && !p.inBus;
         const place = me ? placeAt(p.x, p.y) : null;

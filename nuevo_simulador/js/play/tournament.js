@@ -183,7 +183,8 @@ function watch() {
     const st = window.getTournamentStanding ? window.getTournamentStanding(HUMAN_ID) : null;
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
-    const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
+    const mateAlive = !!(me && me.teammate && me.teammate.alive);   // (dúos: la partida sigue siendo tuya)
+    const back = s.humanState === 'playing' && current && me && (me.alive || mateAlive) ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
     // El selector de spot solo entre partidas, y se sincroniza una vez por torneo
     const sel = $('tp-spot'), lab = $('tp-spotlabel');
     if (sel && lab) {
@@ -205,31 +206,39 @@ function watch() {
         clock.textContent = left > 0 ? `⏱ ${txt}${s.isPaused ? ' · en pausa' : ''}` : '⏱ Tiempo agotado';
     }
 
-    // Fin de su partida: muerto o ganador
+    // Fin de su partida: eliminado o ganador. En dúos, cuando caen los dos (mientras tanto la vista
+    // se queda con el compañero) y con el puesto y los puntos del equipo
     if (me && current && !endShown) {
-        const won = me.alive && current.phaseIndex === -1;
-        if (!me.alive || won) {
+        const duo = !!me.team, mate = duo ? me.teammate : null;
+        const standing = me.alive || !!(mate && mate.alive);
+        const won = standing && current.phaseIndex === -1;
+        if (!standing || won) {
             endShown = true;
             document.exitPointerLock?.();
             view.firing = false;
-            const hist = (s.human.matchHistory || []).find(x => x.matchId === current.id);
-            const place = hist ? hist.rank : (won ? 1 : current.alivePlayers.length + 1);
+            const team = duo ? me.teamRef || s.humanTeam : null;
+            const hist = ((team || s.human).matchHistory || []).find(x => x.matchId === current.id);
+            const left = duo ? new Set(current.alivePlayers.map(q => q.team)).size : current.alivePlayers.length;
+            const place = hist ? hist.rank : (won ? 1 : left + 1);
+            const kills = me.kills + ((mate && mate.kills) || 0);
+            const damage = (me.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
             const killer = me.lastAttacker && me.lastAttacker.nombre;
             $('tp-end-place').textContent = `#${place}`;
-            $('tp-end-title').textContent = won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
-            $('tp-end-stats').textContent = `${me.kills} bajas · ${Math.round(me.matchDamageDealt || 0)} de daño` + (hist ? ` · +${hist.points} pts` : '');
+            $('tp-end-title').textContent = duo ? (place === 1 ? '¡Habéis ganado!' : 'Tu dúo ha sido eliminado')
+                : won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
+            $('tp-end-stats').textContent = `${kills} bajas${duo ? ' del dúo' : ''} · ${Math.round(damage)} de daño` + (hist ? ` · +${hist.points} pts` : '');
             $('tp-end').style.display = 'flex';
         }
     }
     if (endShown) {
         $('tp-end-standing').textContent = (st ? `Torneo: #${st.rank} de ${st.total} · ${st.points} pts · ` : '') + statusText(s);
-        const spec = view.spectating ? '' : `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>`;
+        const spec = current && current.phaseIndex !== -1 ? `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>` : '';
         setHtml($('tp-end-btns'), `${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
     }
 
     // Barra mientras espectas: estado y salir
     const sb = $('tp-spec');
-    if (view.spectating) {
+    if (view.spectating && !view.mateCam) {   // (mirando a tu dúo sigues en tu partida: sin barra)
         sb.style.display = 'flex';
         setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span><button class="tp-btn" data-act="close">← Salir</button>`);
     } else sb.style.display = 'none';
