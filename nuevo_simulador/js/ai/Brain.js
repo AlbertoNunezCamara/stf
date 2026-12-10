@@ -30,6 +30,7 @@ import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Heal from './Heal.js';
+import * as Shock from './Shock.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -1068,8 +1069,12 @@ function maybeShockwave(match, p, b, now) {
     const res = st(p, 'resources'), agr = clamp(st(p, 'aggression') + b.tilt * 0.3), rotS = st(p, 'positioning');
     const inSafe = (x, y, k = 1) => hyp(x, y, s.x, s.y) <= s.radius * k - 0.3;
     const enemyNear = (x, y, r, except) => { for (const m of b.mem.values()) if (m.ref !== except && m.by !== 'intuición' && hyp(m.x, m.y, x, y) < r) return true; return false; };
-    let to = null, why = '', check = null;
-    if (g.type === 'STORM') {
+    let to = null, why = '', check = null, mode = 'escape', spread = 40;
+    // Casos de dúo y de pelea con cabeza (ai/Shock.js): seguir al compañero, sacar al derribado,
+    // separar a un rival de su compañero, romper una caja
+    const sp = Shock.special(match, p, b, c, now, enemyNear, inSafe);
+    if (sp) ({ to, why, check, mode, spread } = sp);
+    else if (g.type === 'STORM') {
         // ¿Llega andando? daño por segundo × segundos hasta el borde seguro
         const dEdge = hyp(p.x, p.y, s.x, s.y) - s.radius;
         const dmgWalking = dEdge / WALK * (s.dmgConfig || 1);
@@ -1104,13 +1109,18 @@ function maybeShockwave(match, p, b, now) {
         const e = g.target, d = hyp(p.x, p.y, e.x, e.y);
         if (d > 3.5 && d < 7.5 && p.inventory.shotgun) {
             to = { x: e.x + (p.x - e.x) / d * 1.4, y: e.y + (p.y - e.y) / d * 1.4 };
-            why = g.type === 'THIRD' ? 'entrar a tercear' : 'echarse encima del rival';
+            why = g.type === 'THIRD' ? 'entrar a tercear' : 'echarse encima del rival'; mode = 'push';
             check = (l) => inSafe(l.x, l.y) && !enemyNear(l.x, l.y, 3, e);
         }
     }
-    if (!to) { b.swCd = now + 1200; return; }
-    const land = p.shockwaveLanding(to.x, to.y);
-    if (!land || (check && !check(land))) { b.swCd = now + 1500; return; }
+    if (!to) { b.swCd = now + (b.swPos ? 200 : 1200); return; }
+    // Aterrizaje con el camino libre (pasado el tramo que rompe, una pared le para)
+    const land = mode === 'escape' ? Shock.aimWithMate(match, p, to, check, spread) : Shock.aim(match, p, to, check, spread);
+    if (!land) { b.swCd = now + 1500; return; }
+    // ¿A quién se lleva? compañero delante, ningún rival delante si huye... (puede esperar)
+    const verdict = Shock.gate(match, p, b, land, mode, now, (t) => say(match, p, 'swwait', t, now, 6000));
+    if (verdict === 'wait') { b.swCd = now + 250; return; }
+    if (verdict === 'no') { b.swCd = now + 2500; return; }
     if (p.launchShockwave(land, why, match)) {
         b.swCd = now + 3500;
         b.history.unshift({ t: now, text: 'Onda de choque: ' + why });
@@ -1309,7 +1319,8 @@ function fireDiscipline(match, p, b, now) {
 }
 
 function actCore(match, p, now) {
-    const move = actInner(match, p, now);
+    // (colocarse para salir con la onda del compañero, o detrás del compañero derribado: ai/Shock.js)
+    const move = Shock.joinMove(match, p, brainOf(p), now) || actInner(match, p, now);
     const b = brainOf(p);
     opportunity(match, p, b, now);
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
