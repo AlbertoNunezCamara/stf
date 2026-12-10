@@ -1,13 +1,13 @@
 // Nombres e iconos propios del modo Jugar (no son los del simulador ni los de ningún juego real)
 export const ITEM_NAMES = {
     PICKAXE: 'Piqueta',
-    RIFLE: 'Carabina',
-    SHOTGUN: 'Escopeta',
-    MINI_SHIELD: 'Vial de escudo',
-    BIG_SHIELD: 'Batería de escudo',
+    RIFLE: 'Fusil de asalto',
+    SHOTGUN: 'Escopeta de corredera',
+    MINI_SHIELD: 'Mini escudo',
+    BIG_SHIELD: 'Escudo grande',
     MEDKIT: 'Botiquín',
     BANDAGE: 'Vendas',
-    CHUG_SPLASH: 'Frasco de bruma',
+    CHUG_SPLASH: 'Salpicón saludable',
     SHOCKWAVE: 'Granada de impulso',
 };
 
@@ -20,7 +20,7 @@ export const ITEM_ICONS = {
 const ITEM_IMG = {
     RIFLE: 'rifle', SHOTGUN: 'shotgun', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
-    // Munición (carabina / escopeta) y materiales
+    // Munición (fusil / escopeta) y materiales
     AMMO_RIFLE: 'municion_mediana', AMMO_SHOTGUN: 'cartuchos', wood: 'madera', stone: 'piedra', metal: 'metal',
 };
 // HTML del icono de un objeto: <img> si tiene dibujo, si no el emoji

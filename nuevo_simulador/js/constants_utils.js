@@ -200,7 +200,7 @@ export const WEAPONS = {
         }
     },
     SHOTGUN: {
-        name: "Escopeta",
+        name: "Escopeta de corredera",
         type: "SHOTGUN",
         range: 2,
         fireRate: 0.8,

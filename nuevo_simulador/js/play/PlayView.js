@@ -20,7 +20,7 @@ const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
-const AMMO_NAMES = { RIFLE: 'Munición de carabina', SHOTGUN: 'Munición de escopeta' };
+const AMMO_NAMES = { RIFLE: 'Munición de fusil', SHOTGUN: 'Munición de escopeta' };
 const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
 const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
@@ -1076,7 +1076,7 @@ export class PlayView extends Viewer3D {
                 <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
                 <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div></div>`;
         const ammo = ['RIFLE', 'SHOTGUN'].map(t =>
-            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Carabina' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
+            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil de asalto' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
         const mats = ['wood', 'stone', 'metal'].map(m =>
             card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
@@ -1198,7 +1198,7 @@ export class PlayView extends Viewer3D {
         this.setHtml('note', esc(note));
     }
 
-    // Punto de mira: cruz (carabina) o círculo (escopeta) del tamaño de la dispersión REAL del
+    // Punto de mira: cruz (fusil) o círculo (escopeta) del tamaño de la dispersión REAL del
     // próximo disparo; punto con la piqueta u objetos; marca de impacto (X), recarga y munición.
     updateCrosshair(match, p, now) {
         const w = Human.heldWeapon(p);

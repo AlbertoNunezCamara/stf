@@ -11,7 +11,7 @@ import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
-const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
+const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
 
 // Storm surge: los caps por fase de cada preset están pensados para un lobby concreto (su primer
 // valor = tamaño del lobby: 16, 20 o 100). Se adaptan a los jugadores REALES de la partida

@@ -12,9 +12,9 @@ import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 const S = 8;
 export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
-export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 4200 } };
+export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
-const RANGE_M = { RIFLE: 120, SHOTGUN: 22, PICKAXE: 2.8 };
+const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
 const GLIDER_AT = 60;                                     // metros sobre el suelo: se abre el planeador
 const SWING_MS = 420;
@@ -71,7 +71,7 @@ export function bloomOf(p, now = Date.now()) {
 }
 
 // Dispersión (grados, radio del cono) del PRÓXIMO disparo: la usa el disparo y la dibuja el
-// punto de mira. Apuntando (clic derecho) y quieto, el primer tiro de la carabina va casi recto.
+// punto de mira. Apuntando (clic derecho) y quieto, el primer tiro del fusil va casi recto.
 export function spreadOf(p, w, now = Date.now()) {
     if (!w) return 0;
     const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
@@ -171,7 +171,7 @@ export function tick(p, match, dt, now, storm, bus) {
     // Recarga
     for (const t of ['RIFLE', 'SHOTGUN']) {
         if (p._reloadUntil && p._reloadUntil[t] && now >= p._reloadUntil[t]) {
-            // La recarga sale de la reserva (Loot.js: tope de 500 de carabina y 100 de escopeta)
+            // La recarga sale de la reserva (Loot.js: tope de 500 de fusil y 100 de escopeta)
             const res = Loot.ammoOf(p), k = Math.min(MAGS[t].size - p._ammo[t], res[t] || 0);
             p._ammo[t] += k; res[t] -= k;
             p._reloadUntil[t] = 0;
@@ -583,7 +583,7 @@ export function reload(p, now = Date.now()) {
     const t = w.type;
     p._reloadUntil = p._reloadUntil || {};
     if (p._reloadUntil[t] || p._ammo[t] >= MAGS[t].size) return;
-    if (!(Loot.ammoOf(p)[t] > 0)) return note(p, t === 'RIFLE' ? 'Sin munición de carabina' : 'Sin munición de escopeta');
+    if (!(Loot.ammoOf(p)[t] > 0)) return note(p, t === 'RIFLE' ? 'Sin munición de fusil' : 'Sin munición de escopeta');
     p._reloadUntil[t] = now + MAGS[t].reload;
 }
 
