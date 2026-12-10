@@ -32,7 +32,7 @@ const REUNITE_DAYS = 45;          // días sin volver a juntarse tras separarse
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const ovrOf = (p) => p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
 const stat = (p, k) => ((p.stats && typeof p.stats[k] === 'number') ? p.stats[k] : 50) / 100;
-const isHuman = (p) => p.id === HUMAN_ID || p.isHuman;
+const isHuman = (p) => p.id === HUMAN_ID || p.id === 999998 || p.isHuman;   // (999998: invitado de la Carrera online)
 export const duoKey = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 // Hash estable de dos ids (0..1): la parte "de carácter" de la química natural no cambia entre partidas
