@@ -54,7 +54,7 @@ const LIB = {
     splash: ['ia/21_chapoteo.mp3'],
     horn: ['ia/22_bocina.mp3'], countdown: ['ia/23_cuenta_atras.mp3'], victory: ['ia/24_victoria.mp3'], defeat: ['ia/25_derrota.mp3'],
     bulletHit: ['ia/26_bala_pared.mp3'], knocked: ['ia/27_derribado.mp3'], revive: ['ia/28_reanimar.mp3'],
-    shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
+    reboot: ['ia/35_reboot.mp3'], shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
     surgeZap: ['ia/32_surge_rayo.mp3'], stormIn: ['ia/33_entrar_tormenta.mp3'], stormOut: ['ia/34_salir_tormenta.mp3'],
     cloth: kr('cloth', [1, 2, 3, 4]), clothBelt: ['kenney/rpg-audio/clothBelt.ogg', 'kenney/rpg-audio/clothBelt2.ogg'],
     step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
@@ -335,6 +335,26 @@ export function victory() { if (ready()) sample('victory', 0.7, 0, { jitter: 0 }
 export function defeat() { if (ready()) sample('defeat', 0.6, 0, { jitter: 0 }); }
 export function bulletHit(vol = 0.3, pan = 0) { if (ready() && vol > 0.02) sample('bulletHit', vol, pan, { jitter: 0.12 }); }
 export function knocked() { if (ready()) sample('knocked', 0.7, 0, { jitter: 0.02 }); }
+// Reboot Van: 10 s de carga y el golpe de «rebooteado» al final (sfx/ia/35_reboot.mp3; mientras no
+// exista, sintético). at = segundos que ya lleva. Devuelve { volume(v), stop() }.
+export function reboot(vol = 1, at = 0) {
+    if (!ready()) return null;
+    const g = ctx.createGain(), t = ctx.currentTime;
+    g.gain.value = vol;
+    g.connect(master);
+    const buf = bufs.reboot && bufs.reboot[0];
+    if (buf) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(g);
+        src.start(t, Math.min(at, buf.duration));
+    } else {
+        for (let s = Math.ceil(at); s < 10; s++) tone(g, t + s - at, 0.45, 220 + s * 55, 330 + s * 75, 'sawtooth', 0.5);
+        const end = t + Math.max(0, 10 - at);
+        for (const f of [523, 659, 784, 1047]) tone(g, end, 1.2, f, f, 'triangle', 0.5);
+    }
+    return { volume: (v) => g.gain.setTargetAtTime(v, ctx.currentTime, 0.1), stop: () => g.disconnect() };
+}
 export function revive() { if (ready()) sample('revive', 0.55, 0, { jitter: 0.02 }); }
 export function shieldHit(vol = 0.5) { if (ready()) sample('shieldHit', vol, 0, { jitter: 0.1 }); }
 export function jump() { if (ready()) sample('jump', 0.35, 0, { jitter: 0.08 }); }

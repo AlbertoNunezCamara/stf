@@ -8,6 +8,7 @@ import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
+import * as Orders from './Orders.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
@@ -74,6 +75,9 @@ export class PlayView extends Viewer3D {
         this.lastBuildKind = 'wall';
         this.makeGhost();
         this.makeFx();
+        // Órdenes al compañero y E para reanimarle / rebootearle: en toda vista jugable (partida suelta,
+        // torneo, carrera y online), no solo en jugar.html
+        Orders.install(getMatch, getHuman, this);
         this.kick = 0; this.kickYaw = 0;   // retroceso (rad), se recupera solo
         this.dmgNums = [];
         this.sens = loadNum('stf_play_sens', 1);       // sensibilidad del ratón
@@ -460,6 +464,7 @@ export class PlayView extends Viewer3D {
     // Al dejar de dibujar (salir al torneo, perder el foco...): que no siga corriendo ni disparando
     stop() {
         super.stop();
+        this.stopRebootSounds();
         this.firing = this.aiming = false;
         const p = this.getHuman && this.getHuman();
         if (p && p.input) { p.input.dx = p.input.dy = 0; p.input.sprint = false; p.input.jump = false; p.input.jumpAt = 0; }
@@ -471,8 +476,8 @@ export class PlayView extends Viewer3D {
     playMatch() {
         this.setMateCam(false);
         this.spectating = false;
-        this.waitingReboot = false; this._deadAt = 0;
-        if (this.rebootEl) this.rebootEl.style.display = 'none';
+        this.stopRebootSounds();
+        this._ev = null;
         this.cameraMode = 'free';
         this.controls.enabled = false;
         this.hudPlay.style.display = '';
@@ -512,7 +517,26 @@ export class PlayView extends Viewer3D {
         }
     }
 
+    // De quién es el HUD: el tuyo o, si has caído en dúos, el de tu compañero (su pantalla). Es una
+    // copia de lectura: a los bots se les deduce lo que no llevan (arma en la mano)
+    viewed() {
+        const own = this.human();
+        if (!this.mateCam || !own || !own.teammate) return own;
+        const mate = own.teammate, v = Object.create(mate);
+        if (!mate.isHuman) {
+            const a = this.actors.get(mate.id), kind = a && a.heldKind, inv = mate.inventory || {};
+            const slot = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'].find(s => inv[s] && (inv[s].type || inv[s].key) === kind);
+            v.held = slot || 'PICKAXE';
+        }
+        if (!v.materials) v.materials = {};
+        v._ammo = { ...mate._ammo };       // (los bots no tienen cargador hasta que disparan)
+        for (const w of [mate.inventory?.rifle, mate.inventory?.shotgun]) if (w && v._ammo[w.type] == null) v._ammo[w.type] = w.mag ?? Human.MAGS[w.type].size;
+        if (!v.inventory) v.inventory = {};
+        return v;
+    }
+
     setMateCam(on) {
+        this._ev = null;      // (otro jugador: sin sonidos ni avisos arrastrados del anterior)
         this.mateCam = on;
         this.hud.classList.toggle('mate-cam', on);
         this._cam = this._mateYaw = null;
@@ -528,35 +552,6 @@ export class PlayView extends Viewer3D {
         this.directorTimer = 0;
         this.controls.enabled = true;
         this.hudPlay.style.display = 'none';
-    }
-
-    // Muerto con tu compañero vivo: espectas hasta que te devuelva en una Reboot Van
-    syncReboot(match, p, now) {
-        const waiting = !!p && Human.canBeRebooted(match, p);
-        if (waiting) {
-            if (!this._deadAt) this._deadAt = now;
-            else if (!this.spectating && now - this._deadAt > 1500) { this.spectate(); this.waitingReboot = true; }
-        } else {
-            this._deadAt = 0;
-            if (this.waitingReboot && p && p.alive) {      // reapareces: vuelves a jugar
-                this.waitingReboot = false;
-                this.spectating = false;
-                this.cameraMode = 'free';
-                this.controls.enabled = false;
-                this.hudPlay.style.display = '';
-                this._hudCache = {};
-            }
-        }
-        const show = waiting && this.spectating;
-        if (show && !this.rebootEl) {
-            const el = this.rebootEl = document.createElement('div');
-            el.style.cssText = 'position:absolute;top:70px;left:50%;transform:translateX(-50%);z-index:20;padding:8px 16px;border-radius:8px;background:rgba(8,12,24,0.85);color:#67e8f9;font-weight:700;pointer-events:none;white-space:nowrap';
-            this.container.appendChild(el);
-        }
-        if (this.rebootEl) {
-            this.rebootEl.style.display = show ? 'block' : 'none';
-            if (show) this.rebootEl.textContent = `🚐 ${p.teammate.nombre} puede devolverte en una Reboot Van${p.teammate.isRebooting ? ' · te está reanimando…' : ''}`;
-        }
     }
 
     human() { return this.getHuman ? this.getHuman() : null; }
@@ -577,7 +572,7 @@ export class PlayView extends Viewer3D {
         const p = watch || this.human();
         if (!p) return;
         let { yaw, pitch } = this.look;
-        if (watch) { yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
+        if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
         this.updateFx(dt, Date.now());
         this.updateOwnTracers(dt);
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
@@ -713,14 +708,13 @@ export class PlayView extends Viewer3D {
 
     updateActors(match, dt, now) {
         const p = this.human();
-        this.syncReboot(match, p, now);
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         this.updateMateCam(p);
         super.updateActors(match, dt, now);
         // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
         // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
         const mate = p && p.teammate;
-        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam) || (!!mate && act.p === mate);
+        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam) || (!!mate && act.p === mate && !this.mateCam);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
@@ -839,6 +833,8 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
                 <div class="ph-mate" data-el="mate"></div>
+                <div class="ph-watch" data-el="watch"></div>
+                <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
                 <div class="ph-bars">
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
@@ -866,7 +862,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -966,6 +962,51 @@ export class PlayView extends Viewer3D {
         this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
         this.setHtml('ptsfeed', this.ptsFeed.map(x =>
             `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+    }
+
+    // «Espectando a X» (caído en dúos) y, si hay furgonetas, que puede devolverte
+    updateWatching(match, own) {
+        let html = '';
+        const mate = this.mateCam && own && own.teammate;
+        if (mate) {
+            const van = Human.canBeRebooted(match, own) && !mate.isRebooting ? `<small>🚐 Puede devolverte en una Reboot Van</small>` : '';
+            html = `<div>👁️ Espectando a <b>${esc(mate.nombre)}</b>${van}</div>`;
+        }
+        this.setHtml('watch', html);
+    }
+
+    // Reboot: temporizador (si rebooteas o te están rebooteando) y su sonido, que oye quien esté cerca
+    updateReboot(match, own, ref) {
+        const total = match.REBOOT_DURATION_MS || 10000;
+        const mate = own && own.teammate;
+        const doer = own && own.alive && own.isRebooting ? own : own && !own.alive && mate && mate.isRebooting ? mate : null;
+        let html = '';
+        if (doer) {
+            const left = doer.rebootTimer > 0 ? doer.rebootTimer : total;
+            const who = doer === own ? `Rebooteando a ${esc(mate ? mate.nombre : 'tu compañero')}` : `${esc(doer.nombre)} te está rebooteando`;
+            html = `<div class="rb-ring" style="--k:${((1 - left / total) * 360).toFixed(0)}deg"><b>${Math.ceil(left / 1000)}</b></div><span>${who}</span>`;
+        }
+        this.setHtml('reboot', html);
+
+        const playing = this._rbSounds || (this._rbSounds = new Map());
+        for (const q of match.participants) {
+            let snd = playing.get(q.id);
+            if (q.alive && q.isRebooting) {
+                const d = ref ? Math.hypot(q.x - ref.x, q.y - ref.y) : 0;
+                const vol = q === own || q === ref ? 1 : d < 60 ? 1 / (1 + d / 12) : 0;
+                if (!snd && vol > 0) playing.set(q.id, snd = Sound.reboot(vol, (total - (q.rebootTimer > 0 ? q.rebootTimer : total)) / 1000));
+                else if (snd) snd.volume(vol);
+            } else if (snd) {
+                // Completado: se le deja acabar (el golpe de «rebooteado» cae a los 10 s); cortado: fuera
+                if (!(q.teammate && q.teammate.alive && q.alive)) snd.stop();
+                playing.delete(q.id);
+            }
+        }
+    }
+
+    stopRebootSounds() {
+        for (const s of (this._rbSounds || new Map()).values()) if (s) s.stop();
+        this._rbSounds = new Map();
     }
 
     // Compañero de dúo (arriba, a la izquierda del minimapa): nombre, bajas, escudo y vida.
@@ -1193,9 +1234,11 @@ export class PlayView extends Viewer3D {
 
     updateHud(match) {
         const now = Date.now();
-        const p = this.human();
+        const own = this.human(), p = this.viewed();
         const alive = match.alivePlayers.length;
-        this.updatePoints(match, p, now);
+        this.updatePoints(match, own, now);
+        this.updateWatching(match, own);
+        this.updateReboot(match, own, p);
         // Debajo del minimapa: tiempo de zona, vivos y bajas
         const cfg = match.STORM_CONFIG[match.phaseIndex];
         let zone = '–:––', closing = false;
@@ -1219,12 +1262,12 @@ export class PlayView extends Viewer3D {
         this.drawMap(match, p);
         if (this.mapOpen) this.drawBigMap();
         this.updatePin(p);
-        if (!p || this.spectating) return;
+        if (!p || (this.spectating && !this.mateCam)) return;
         this.updateEvents(match, p, now);
 
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
         else if (this.invOpen && now - (this._invDrawAt || 0) > 250) { this._invDrawAt = now; this.renderInventory(); }
-        this.el.lock.style.display = document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen || this.mapOpen ? 'none' : 'block';
+        this.el.lock.style.display = this.mateCam || document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen || this.mapOpen ? 'none' : 'block';
 
         // Vida y escudo
         this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;
@@ -1258,7 +1301,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo[k]} · ${Loot.ammoOf(p)[k] || 0}`;
+                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo ? p._ammo[k] ?? '–' : '–'} · ${Loot.ammoOf(p)[k] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -1273,7 +1316,7 @@ export class PlayView extends Viewer3D {
         if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
         else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s` : 'Derribado · espera a que tu compañero te reanime';
         else if (p.isReviving && mate) prompt = `Reanimando a ${esc(mate.nombre)}… ${secs(p)} s`;
-        else if (p.isRebooting && mate) prompt = `Devolviendo a ${esc(mate.nombre)}… ${Math.ceil((p.rebootTimer > 0 ? p.rebootTimer : this.match?.REBOOT_DURATION_MS || 10000) / 1000)} s`;
+        else if (p.isRebooting || this.mateCam) prompt = '';   // (el reboot lleva su temporizador)
         else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
         else if (Human.rebootTarget(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para devolver a ${esc(mate.nombre)} en la Reboot Van`;
         else if (p.inBus) prompt = p.autoDrop
@@ -1333,7 +1376,7 @@ export class PlayView extends Viewer3D {
             if (Human.isReloading(p, t)) {
                 const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / mag.reload));
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
-            } else {
+            } else if (p._ammo && p._ammo[t] != null) {
                 const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
                 const res = Loot.ammoOf(p)[t] || 0;
                 ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
