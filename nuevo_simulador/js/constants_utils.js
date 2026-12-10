@@ -265,6 +265,8 @@ export const ITEMS = {
         key: "SHOCKWAVE",
         name: "Granada de Choque",
         type: "UTILITY",
+        radius: 5,                    // m: también impulsa a todo el que esté dentro
+        breakDist: 7,                 // m de vuelo en los que rompe lo que cruza; después choca
         maxStack: 6,
         timeToUse: 200
     }
