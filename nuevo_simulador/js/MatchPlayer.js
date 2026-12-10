@@ -6,6 +6,7 @@ import * as Human from './play/Human.js';
 import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
+import * as Heal from './ai/Heal.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 
@@ -390,7 +391,8 @@ export class MatchPlayer {
         const healthTotalNow = this.hp + this.shield;
         const tookDamageThisTick = healthTotalNow < (this._lastHealthTotal || healthTotalNow);
         const wasStormDamage = (now - (this.lastStormDamageTime || 0)) < 100;
-        if (this.isHealing && tookDamageThisTick && !wasStormDamage) {
+        // (bots: deciden si la dejan o la acaban — ai/Heal.js; el jugador, siempre se corta)
+        if (this.isHealing && tookDamageThisTick && !wasStormDamage && (this.isHuman || Heal.cancelOnHit(this, now, (this._lastHealthTotal || healthTotalNow) - healthTotalNow))) {
             this.isHealing = false;
             this.activeHealItem = null;
             this.waitTime = 0;
@@ -1184,10 +1186,12 @@ export class MatchPlayer {
             this.waitTime = chosenInfo.timeToUse;
             this.activeHealItem = { slot: bestSlot, info: chosenInfo };
             this.isHealing = true;
+            Heal.started(this, now);
             this.lastDecision = "Healing (Storm Math)";
             return true;
         }
 
+        const healCands = [];
         for (const s of slots) {
             const item = this.inventory[s];
             if (!item || item.count <= 0) continue;
@@ -1267,6 +1271,9 @@ export class MatchPlayer {
 
             // Small bonus if already boxed or in building tile
             if (score > 0 && (this.isBoxed || getMapChar(this.x, this.y) === '3')) score += 10;
+            // Según el momento y lo bien que gestiona las curas (ai/Heal.js)
+            score = Heal.adjust(this, item.key, info, score, panic);
+            if (score > 0) healCands.push(s);
 
             if (score > bestScore) {
                 bestScore = score;
@@ -1275,6 +1282,8 @@ export class MatchPlayer {
         }
 
         if (!bestSlot || bestScore <= 0) return false;
+        // (los que gestionan mal, a veces cogen otra de las que valen)
+        if (!panic) { const alt = Heal.misPick(this, healCands); if (alt) bestSlot = alt; }
 
         const chosen = this.inventory[bestSlot];
         const chosenInfo = ITEMS[chosen.key];
@@ -1294,6 +1303,7 @@ export class MatchPlayer {
         this.waitTime = chosenInfo.timeToUse;
         this.activeHealItem = { slot: bestSlot, info: chosenInfo };
         this.isHealing = true;
+        Heal.started(this, now);
         this.lastDecision = inStorm ? "Healing (Storm)" : (panic ? "Healing (Panic)" : (postCombatWindow ? "Healing (Post-Combat)" : "Healing"));
         return true;
     }

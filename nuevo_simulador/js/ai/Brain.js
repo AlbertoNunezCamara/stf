@@ -29,6 +29,7 @@ import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
+import * as Heal from './Heal.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -834,7 +835,9 @@ export function think(match, p, now) {
             // (en early, con buen loot ya y pocos materiales, prefiere picar a abrir otro cofre;
             // con loot flojo sigue buscándolo)
             const goodLoot = hasGun(p) && lootQ >= 0.6 && mats < 700;
-            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (early ? (goodLoot ? 0.02 : 0.25) : 0) - (goodLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
+            // (sin curas y tocado: un cofre vale bastante más)
+            const noHeals = heals === 0 && hpT < maxHP - 50 ? 0.18 + Heal.iq(p) * 0.2 : 0;
+            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + noHeals + (early ? (goodLoot ? 0.02 : 0.25) : 0) - (goodLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
 
@@ -915,7 +918,9 @@ export function think(match, p, now) {
         // En la tormenta no se cura (salvo que no llegue: eso lo decide el caso STORM); y con la
         // tormenta a punto de pillarle, primero rotar y luego curarse dentro
         const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
-        add('HEAL', sc + reset + chain - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
+        const ht = Heal.timing(match, p, b, { inStorm, hpT, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
+        add('HEAL', sc + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -932,7 +937,7 @@ export function think(match, p, now) {
             const l = it.loot;
             let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
-                : (hpT < maxHP - 30 || heals < 2 ? 0.5 : 0.3);
+                : (hpT < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
             val -= d * 0.05;
             if (val > bv) { bv = val; bestIt = it; }
         }
@@ -1034,6 +1039,7 @@ export function think(match, p, now) {
     Duo.goals(match, p, b, c, add, now);   // IGL, ayudar, cubrir, órdenes del jugador (ai/Duo.js)
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     Duo.filter(match, p, b, opts, c, now);
+    Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
     const noise = (0.04 + (1 - gs) * 0.2) * (1 - gsP * 0.8) + b.tilt * 0.15;
@@ -1307,6 +1313,7 @@ function actCore(match, p, now) {
     const b = brainOf(p);
     opportunity(match, p, b, now);
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
+    healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -2094,6 +2101,16 @@ function coverFilter(p, b, now, inZone) {
     return bad.length ? (x, y) => inZone(x, y) && !bad.some(q => hyp(q.x, q.y, x, y) < 0.35) : inZone;
 }
 
+function healTick(match, p, b, now) {
+    if (!p.isHealing && now < (b.healTickAt || 0)) return;
+    b.healTickAt = now + 300;
+    const foes = [];
+    for (const m of b.mem.values()) if (memVisible(m, now) && !m.ref.isKnocked && m.ref.alive && hyp(p.x, p.y, m.ref.x, m.ref.y) < 12) foes.push(m.ref);
+    const note = (text) => { if (!b.healSaid || now - b.healSaid > 4000) { b.healSaid = now; b.history.unshift({ t: now, text }); if (b.history.length > 6) b.history.length = 6; } };
+    if (p.isHealing) Heal.watch(match, p, b, now, foes, note); else b.healWalls = null;
+    Heal.splash(match, p, b, now, foes.some(f => hyp(p.x, p.y, f.x, f.y) < 10));
+}
+
 function healMove(match, p, b, threat, td, now, inZone) {
     const g = b.goal;
     if (p.isHealing) return null;
@@ -2109,13 +2126,14 @@ function healMove(match, p, b, threat, td, now, inZone) {
     }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
+    p._healCtx = { at: now, phase: match.phaseIndex, danger: !!(threat && td < 7), walls: threat && td < 12 ? Builds.enclosure(match, p).walls : 4 };
     if (threat && td < (lowC > 0.3 ? rangeOf('RIFLE') : 10)) {
         const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25 + lowC * 0.4;
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
             p.isBoxed = true; p.boxTimer = 2500;
             if (!b.boxSince) b.boxSince = now;
             // (en una final se cura con la caja entera)
-            if (Builds.enclosure(match, p).walls >= Math.min(4, 2 + Math.round(caution(match, p)) + (Lessons.has(b, 'heal') ? 1 : 0)) || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
+            if (Builds.enclosure(match, p).walls >= Heal.wallsNeeded(p, 2 + Math.round(caution(match, p)) + (Lessons.has(b, 'heal') ? 1 : 0)) || p.totalMaterials < 60) { b.boxSince = 0; p.useHeal(false, match.storm, known); }
             // No consigue taparse (no cabe, le rompen las paredes...): deja de intentarlo un rato
             else if (now - b.boxSince > 2000) { b.boxSince = 0; b.boxFail = now + 5000; }
             return null;
