@@ -896,7 +896,7 @@ export class PlayView extends Viewer3D {
     // Derribado, la barra es su vida de derribado; eliminado, la tarjeta queda atenuada.
     updateMate(p) {
         const mate = p && p.teammate;
-        if (!mate) { this.setHtml('mate', ''); return; }
+        if (!mate || this.mapOpen) { this.setHtml('mate', ''); return; }  // con el mapa abierto estorba
         const state = !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
         const bar = (cls, v, icon) => `<div class="ph-bar ${cls}"><div style="width:${Math.min(100, v)}%"></div><span>${icon} ${Math.ceil(v)}</span></div>`;
         const bars = state === 'dead' ? '<div class="mt-state">Eliminado</div>'
@@ -1743,6 +1743,7 @@ export class PlayView extends Viewer3D {
             }
             this.paintPin(ctx, px, py, big ? 1.4 : 1);
         }
+        this.paintMate(ctx, W, X, Y, p, big);                       // debajo de tu flecha, para no taparte
         if (me) {                                                    // tú: cono de visión y flecha según la cámara
             const x = X(p.x), y = Y(p.y), yaw = this.look.yaw, s = big ? 1.4 : 1.15;
             const fx = -Math.sin(yaw), fy = -Math.cos(yaw), a = Math.atan2(fy, fx), R = big ? 46 : 38;
@@ -1750,14 +1751,7 @@ export class PlayView extends Viewer3D {
             cone.addColorStop(0, 'rgba(255,255,255,0.38)'); cone.addColorStop(1, 'rgba(255,255,255,0)');
             ctx.fillStyle = cone;
             ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, a - 0.62, a + 0.62); ctx.closePath(); ctx.fill();
-            ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
-            ctx.beginPath();
-            ctx.moveTo(x + fx * 8 * s, y + fy * 8 * s);
-            ctx.lineTo(x - fx * 5 * s + fy * 5 * s, y - fy * 5 * s - fx * 5 * s);
-            ctx.lineTo(x - fx * 2 * s, y - fy * 2 * s);
-            ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
-            ctx.closePath(); ctx.fill(); ctx.stroke();
-            ctx.lineJoin = 'miter';
+            this.paintArrow(ctx, x, y, fx, fy, s, '#facc15');
         }
         if (big) {                                                   // letras y números de la cuadrícula
             ctx.font = '800 12px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1775,6 +1769,34 @@ export class PlayView extends Viewer3D {
             ctx.fillStyle = '#fca5a5'; ctx.fillText('N', W / 2, 9.5);
             ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
         }
+    }
+
+    // Flecha de posición apuntando hacia (fx, fy)
+    paintArrow(ctx, x, y, fx, fy, s, color) {
+        ctx.fillStyle = color; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + fx * 8 * s, y + fy * 8 * s);
+        ctx.lineTo(x - fx * 5 * s + fy * 5 * s, y - fy * 5 * s - fx * 5 * s);
+        ctx.lineTo(x - fx * 2 * s, y - fy * 2 * s);
+        ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.lineJoin = 'miter';
+    }
+
+    // Flecha del compañero de dúo, hacia donde mira (roja si está derribado). En el minimapa,
+    // pegada al borde si queda fuera.
+    paintMate(ctx, W, X, Y, p, big) {
+        const mate = p && p.teammate;
+        if (!mate || !mate.alive || mate.inBus) return;
+        let h = 0;
+        for (const act of this.actors.values()) if (act.p === mate) { h = act.heading || 0; break; }
+        let x = X(mate.x), y = Y(mate.y);
+        const m = 9;
+        if (!big && (x < m || y < m || x > W - m || y > W - m)) {
+            const c = W / 2, k = (c - m) / Math.max(Math.abs(x - c), Math.abs(y - c));
+            x = c + (x - c) * k; y = c + (y - c) * k;
+        }
+        this.paintArrow(ctx, x, y, Math.sin(h), Math.cos(h), big ? 1.4 : 1.15, mate.isKnocked ? '#ef4444' : '#38bdf8');
     }
 
     // Nombres de los sitios con contorno oscuro; el sitio donde estás, resaltado
