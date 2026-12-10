@@ -5,7 +5,7 @@
 //  · Cuando sale su partida se abre la vista jugable (PlayView) a pantalla completa. Al morir
 //    puede espectar o volver al torneo; la siguiente partida se abre sola cuando le toque.
 import { PlayView } from './PlayView.js';
-import { HUMAN_ID } from './Human.js';
+import { HUMAN_ID, canBeRebooted } from './Human.js';
 import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 

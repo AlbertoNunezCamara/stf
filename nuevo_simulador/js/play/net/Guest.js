@@ -104,6 +104,7 @@ export class GuestSession {
         this.adopt = true;          // la primera instantánea lo pone todo (también su posición)
         // Cofres: el estado completo antes de que la vista los vea (ChestsView se crea una vez)
         match.chests = [];
+        match.rebootVans = msg.vans || [];   // (la copia se monta sin equipos: no las crea)
         this.apply(msg.snap);
         match.chests = [...this.chests.values()];
         clearInterval(this.stT);
@@ -116,7 +117,7 @@ export class GuestSession {
     apply(s) {
         const match = this.match, me = this.me, ctx = this.ctx();
         // En el dirigible (y al saltar) manda el anfitrión; luego su movimiento es suyo
-        const adopt = this.adopt || me.inBus;
+        const adopt = this.adopt || me.inBus || !me.alive;   // (al reaparecer en una van, también)
         this.adopt = false;
         if (s.P) {
             for (const k in s.P.ch) {
@@ -200,7 +201,7 @@ export class GuestSession {
         if (p.input && p.input.jump) { p.input.jump = false; this.cmd('jump', []); }
         const inp = p.input || {};
         this.send({
-            t: 'st', inBus: !!p.inBus, x: p.x, y: p.y, z: p.z, airZ: p.airZ, isFlying: !!p.isFlying, glider: !!p.glider,
+            t: 'st', inBus: !!p.inBus, dead: !p.alive, x: p.x, y: p.y, z: p.z, airZ: p.airZ, isFlying: !!p.isFlying, glider: !!p.glider,
             airborne: !!p.airborne, vz: p.vz || 0, crouched: !!p.crouched, sliding: !!p.sliding, sprinting: !!p.sprinting,
             _vel: p._vel || [0, 0], lookYaw: p.lookYaw || 0, ads: !!p.ads, held: p.held, buildMat: p.buildMat,
             rampRot: p.rampRot || 0, buildMode: !!p.buildMode, _aimRay: p._aimRay || null,

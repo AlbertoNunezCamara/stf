@@ -21,7 +21,7 @@ import { HostSession, GUEST_ID } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
-import { HUMAN_ID } from '../Human.js';
+import { HUMAN_ID, canBeRebooted } from '../Human.js';
 import { fillSpotSelect, chosenSpot, spotNames } from '../spot.js';
 import { generateSubStats } from '../../Stats.js';
 import { initWorld } from '../../World.js';

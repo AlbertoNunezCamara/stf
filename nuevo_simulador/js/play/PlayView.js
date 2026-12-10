@@ -471,6 +471,8 @@ export class PlayView extends Viewer3D {
     playMatch() {
         this.setMateCam(false);
         this.spectating = false;
+        this.waitingReboot = false; this._deadAt = 0;
+        if (this.rebootEl) this.rebootEl.style.display = 'none';
         this.cameraMode = 'free';
         this.controls.enabled = false;
         this.hudPlay.style.display = '';
@@ -526,6 +528,35 @@ export class PlayView extends Viewer3D {
         this.directorTimer = 0;
         this.controls.enabled = true;
         this.hudPlay.style.display = 'none';
+    }
+
+    // Muerto con tu compañero vivo: espectas hasta que te devuelva en una Reboot Van
+    syncReboot(match, p, now) {
+        const waiting = !!p && Human.canBeRebooted(match, p);
+        if (waiting) {
+            if (!this._deadAt) this._deadAt = now;
+            else if (!this.spectating && now - this._deadAt > 1500) { this.spectate(); this.waitingReboot = true; }
+        } else {
+            this._deadAt = 0;
+            if (this.waitingReboot && p && p.alive) {      // reapareces: vuelves a jugar
+                this.waitingReboot = false;
+                this.spectating = false;
+                this.cameraMode = 'free';
+                this.controls.enabled = false;
+                this.hudPlay.style.display = '';
+                this._hudCache = {};
+            }
+        }
+        const show = waiting && this.spectating;
+        if (show && !this.rebootEl) {
+            const el = this.rebootEl = document.createElement('div');
+            el.style.cssText = 'position:absolute;top:70px;left:50%;transform:translateX(-50%);z-index:20;padding:8px 16px;border-radius:8px;background:rgba(8,12,24,0.85);color:#67e8f9;font-weight:700;pointer-events:none;white-space:nowrap';
+            this.container.appendChild(el);
+        }
+        if (this.rebootEl) {
+            this.rebootEl.style.display = show ? 'block' : 'none';
+            if (show) this.rebootEl.textContent = `🚐 ${p.teammate.nombre} puede devolverte en una Reboot Van${p.teammate.isRebooting ? ' · te está reanimando…' : ''}`;
+        }
     }
 
     human() { return this.getHuman ? this.getHuman() : null; }
@@ -682,6 +713,7 @@ export class PlayView extends Viewer3D {
 
     updateActors(match, dt, now) {
         const p = this.human();
+        this.syncReboot(match, p, now);
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         this.updateMateCam(p);
         super.updateActors(match, dt, now);
@@ -1241,7 +1273,9 @@ export class PlayView extends Viewer3D {
         if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
         else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s` : 'Derribado · espera a que tu compañero te reanime';
         else if (p.isReviving && mate) prompt = `Reanimando a ${esc(mate.nombre)}… ${secs(p)} s`;
-        else if (Human.reviveTarget(p)) prompt = `Mantén <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
+        else if (p.isRebooting && mate) prompt = `Devolviendo a ${esc(mate.nombre)}… ${Math.ceil((p.rebootTimer > 0 ? p.rebootTimer : this.match?.REBOOT_DURATION_MS || 10000) / 1000)} s`;
+        else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
+        else if (Human.rebootTarget(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para devolver a ${esc(mate.nombre)} en la Reboot Van`;
         else if (p.inBus) prompt = p.autoDrop
             ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
             : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;
@@ -1753,6 +1787,7 @@ export class PlayView extends Viewer3D {
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
         // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
+        this.paintVans(ctx, X, Y, match, big);
         this.paintNames(ctx, W, X, Y, sc, big, p);
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
@@ -1834,6 +1869,16 @@ export class PlayView extends Viewer3D {
         ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
         ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.lineJoin = 'miter';
+    }
+
+    // Reboot Vans (solo en dúos)
+    paintVans(ctx, X, Y, match, big) {
+        const vans = match && match.rebootVans;
+        if (!vans || !vans.length) return;
+        if (!this.vanImg) { this.vanImg = new Image(); this.vanImg.src = 'img/reboot_van.webp'; }
+        if (!this.vanImg.complete || !this.vanImg.naturalWidth) return;
+        const s = big ? 22 : 15;
+        for (const v of vans) ctx.drawImage(this.vanImg, X(v.x) - s / 2, Y(v.y) + 6, s, s);   // bajo el nombre del sitio
     }
 
     // Flecha del compañero de dúo, hacia donde mira (roja si está derribado). En el minimapa,

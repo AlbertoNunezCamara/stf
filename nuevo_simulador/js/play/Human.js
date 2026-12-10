@@ -684,8 +684,8 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
         if (tb <= tMin || tb >= best.t) continue;
         const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
-        const top = fz + (knocked ? 0.77 : e.crouch ? 1.19 : 1.74);
-        if (Math.hypot(px - c[0], pz - c[2]) < 0.53 && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
+        const top = fz + (knocked ? 0.85 : e.crouch ? 1.19 : 1.74);   // (tumbado: bajo pero largo)
+        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.95 : 0.53) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
     }
     // Construcciones (en coordenadas de mapa)
     const a = [o[0] + d[0] * tMin, o[1] + d[1] * tMin, o[2] + d[2] * tMin];
@@ -874,18 +874,33 @@ function useItem(match, p, slot, ray, now) {
     p._healTotal = info.timeToUse;
 }
 
-// ---------- Reanimar al compañero (E mantenida a su lado, ver play/Orders.js) ----------
+// ---------- Reanimar al compañero (E una vez, ver play/Orders.js) ----------
 const REVIVE_R = 1.2;   // en unidades de mapa, como los bots
 export function reviveTarget(p) {
     const m = p && p.teammate;
     return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
 }
-export function setReviving(p, on) {
+// Reboot Van: el compañero ha muerto del todo y tú estás junto a una
+const VAN_R = 1.5;
+export function rebootTarget(match, p) {
+    const m = p && p.teammate;
+    if (!match || !p || !p.alive || p.isKnocked || p.inBus || p.isFlying || !m || m.alive) return null;
+    return (match.rebootVans || []).find(v => hyp(v.x, v.y, p.x, p.y) < VAN_R) || null;
+}
+export const helpTarget = (match, p) => reviveTarget(p) || rebootTarget(match, p);
+// Has muerto, pero tu compañero sigue en pie y puede devolverte en una van
+export const canBeRebooted = (match, p) => !!(match && match.phaseIndex !== -1 && match.rebootVans && match.rebootVans.length
+    && p && !p.alive && p.teammate && p.teammate.alive);
+
+export function setReviving(match, p, on) {
     if (p.netSend) return p.netSend('revive', [!!on]);   // invitado en red: lo decide el anfitrión
-    const ok = !!on && !!reviveTarget(p);
-    if (ok && p.isHealing) cancelHeal(p);
-    if (!ok) p.reviveTimer = 0;
-    p.isReviving = ok;
+    const revive = !!on && !!reviveTarget(p);
+    const van = !!on && !revive ? rebootTarget(match, p) : null;
+    if ((revive || van) && p.isHealing) cancelHeal(p);
+    if (!revive) p.reviveTimer = 0;
+    if (!van) p.rebootTimer = 0; else p._rebootVanTarget = van;
+    p.isReviving = revive;
+    p.isRebooting = !!van;
 }
 
 export function cancelUse(p) {
@@ -899,7 +914,7 @@ export function interact(match, p) {
     if (p && p.netSend) return p.netSend('interact', []);   // invitado en red
     if (paused()) return;
     if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest) return;
-    if (reviveTarget(p)) return;   // junto al compañero derribado, E es para reanimarle
+    if (helpTarget(match, p)) return;   // junto al compañero derribado (o en la van), E es para reanimarle
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
