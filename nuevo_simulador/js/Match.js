@@ -66,7 +66,9 @@ export class Match {
         this.rebootVans = this.teamsInMatch
             ? REBOOT_VAN_SPOTS.map(spot => {
                 const coords = SPOT_COORDS[spot];
-                return coords ? { spot, x: coords.x, y: coords.y } : null;
+                // (en suelo libre: el centro del sitio puede caer dentro de un edificio)
+                const w = coords && World.ready && World.nearestWalkable(coords.x, coords.y, 4);
+                return coords ? { spot, x: w ? w.x : coords.x, y: w ? w.y : coords.y } : null;
             }).filter(Boolean)
             : [];
         if (this.teamsInMatch) {
@@ -637,6 +639,10 @@ export class Match {
                     mate.shield = 0;
                     mate.x = spawn.x;
                     mate.y = spawn.y;
+                    mate.z = World.ready ? World.heightAt(mate.x, mate.y) : 0;
+                    mate.inBus = mate.isFlying = mate.airborne = false;
+                    mate.vz = 0;
+                    if (mate.isHuman) mate.held = 'PICKAXE';
                     // USER REQUEST: vuelve con un fusil común y nada más.
                     mate.inventory = { rifle: { type: 'RIFLE', rarity: 'COMUN' }, shotgun: null, slot3: null, slot4: null, slot5: null };
                     mate.ammoReserve = { RIFLE: 60, SHOTGUN: 0 }; mate._lootDropped = false;

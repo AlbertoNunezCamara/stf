@@ -892,7 +892,8 @@ export class Viewer3D {
             a.body.rotation.y = 0;
             if (p.isKnocked) {
                 a.body.rotation.x = 1.2;
-                a.body.position.y = -0.6;
+                a.body.position.y = -0.1;
+                a.body.position.z = -0.9;   // tumbado y centrado en su sitio: es donde reciben los tiros
                 a.walk += dt * 3;
                 a.legL.rotation.x = Math.sin(a.walk) * 0.3;
                 a.legR.rotation.x = -Math.sin(a.walk) * 0.3;

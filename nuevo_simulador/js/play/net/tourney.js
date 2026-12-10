@@ -21,7 +21,7 @@ import { HostSession, GUEST_ID } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
-import { HUMAN_ID } from '../Human.js';
+import { HUMAN_ID, canBeRebooted } from '../Human.js';
 import { fillSpotSelect, chosenSpot, spotNames } from '../spot.js';
 import { generateSubStats } from '../../Stats.js';
 import { initWorld } from '../../World.js';
@@ -922,7 +922,7 @@ function setBar(note) {
     const bar = $('net-bar');
     if (!bar) return;
     if (note !== undefined) S.barNote = note;
-    const live = gMatch && gMe && gMe.alive && gMatch.phaseIndex !== -1;
+    const live = gMatch && gMe && (gMe.alive || canBeRebooted(gMatch, gMe)) && gMatch.phaseIndex !== -1;
     const btn = live && !playOpen ? `<button class="net-btn ok" data-net-act="play">🎮 Volver a mi partida</button>` : '';
     // Su pantalla de torneo (copia del torneo del anfitrión); la pantalla del anfitrión solo si el
     // torneo no se puede copiar (dúos)
@@ -1010,7 +1010,7 @@ const tv = () => window.__netTournamentView || null;
 function openTour() {
     S.tourWant = true;
     if (S.mirrorOpen) closeMirror();
-    if (playOpen && !(gMe && gMe.alive && gMatch && gMatch.phaseIndex !== -1)) closePlay();
+    if (playOpen && !(gMe && gMatch && (gMe.alive || canBeRebooted(gMatch, gMe)) && gMatch.phaseIndex !== -1)) closePlay();
     if (tv() && tv().has() && !playOpen) tv().show();
     sendTv();
     setBar();
@@ -1039,7 +1039,7 @@ function guestWatch() {
     if (S.guest && !S.guest.closed && Date.now() - S.guest.lastAt > HEARTBEAT_MS) S.guest.close();
     if (!view || !gMatch || !gMe || endShown) return;
     const won = gMe.alive && gMatch.phaseIndex === -1;
-    if (gMe.alive && !won) return;
+    if ((gMe.alive && !won) || canBeRebooted(gMatch, gMe)) return;
     endShown = true;
     const place = won ? 1 : gMatch.alivePlayers.length + 1;
     const killer = gMe.lastAttacker && gMe.lastAttacker.nombre;

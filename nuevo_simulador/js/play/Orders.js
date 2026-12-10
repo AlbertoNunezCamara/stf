@@ -44,7 +44,7 @@ export function install(getMatch, getHuman, view) {
     document.body.appendChild(el);
     const opts = [...el.querySelectorAll('.opt')], mid = el.querySelector('.mid'), cur = el.querySelector('.cur'), who = el.querySelector('.who');
 
-    let open = false, vx = 0, vy = 0, sel = -1, interactHeld = false;
+    let open = false, vx = 0, vy = 0, sel = -1;
     const mate = () => { const h = getHuman(); return h && h.teammate ? h.teammate : null; };
     const feed = (t) => { const v = typeof view === 'function' ? view() : view; if (v && v.pushFeed) v.pushFeed(t); };
 
@@ -94,7 +94,11 @@ export function install(getMatch, getHuman, view) {
     const isKey = (code, id) => code && Controls.bindOf(id) === code;
     window.addEventListener('keydown', (e) => {
         if (Controls.isOpen && Controls.isOpen()) return;
-        if (isKey(e.code, 'interact')) interactHeld = true;
+        // Reanimar: basta pulsar una vez; cualquier otra tecla lo corta
+        if (isKey(e.code, 'interact')) {
+            const h = getHuman();
+            if (!e.repeat && h && Human.helpTarget(getMatch(), h)) { reviving = true; syncRevive(); }
+        } else cancelRevive();
         if (open) {
             if (e.code === 'Escape') { sel = -1; close(false); }
             if (isKey(e.code, 'orders') || e.code === 'Escape') { e.stopPropagation(); e.preventDefault(); }
@@ -105,7 +109,6 @@ export function install(getMatch, getHuman, view) {
         }
     }, true);
     window.addEventListener('keyup', (e) => {
-        if (isKey(e.code, 'interact')) interactHeld = false;
         if (open && isKey(e.code, 'orders')) { e.stopPropagation(); close(true); }
     }, true);
     window.addEventListener('mousemove', (e) => {
@@ -116,15 +119,34 @@ export function install(getMatch, getHuman, view) {
         render();
         e.stopPropagation();
     }, true);
+    window.addEventListener('wheel', () => cancelRevive(), true);
     window.addEventListener('mousedown', (e) => {
+        cancelRevive();
         if (!open) return;
         if (e.button === 2) { sel = -1; close(false); }
         e.stopPropagation(); e.preventDefault();
     }, true);
-    window.addEventListener('blur', () => { interactHeld = false; close(false); });
+    window.addEventListener('blur', () => close(false));
 
-    // Reanimar al compañero (E mantenida a su lado) y lo que dice el compañero, al registro
-    let lastLog = Date.now(), reviveSaid = 0, reviving = false;
+    // Reanimar al compañero (a su lado, o en una Reboot Van si ha muerto): sigue solo hasta que
+    // termina o haces otra cosa
+    let reviving = false, sent = false, reviveSaid = 0;
+    function cancelRevive() { if (reviving) { reviving = false; syncRevive(); } }
+    function syncRevive() {
+        const match = getMatch(), h = getHuman();
+        if (!match || !h) { reviving = sent = false; return; }
+        const i = h.input || {};
+        if (reviving && (!Human.helpTarget(match, h) || i.dx || i.dy)) reviving = false;
+        // (el invitado en red solo avisa al cambiar: su isReviving lo devuelve el anfitrión)
+        if (reviving !== sent || (reviving && !h.netSend && !h.isReviving && !h.isRebooting)) {
+            sent = reviving;
+            Human.setReviving(match, h, reviving);
+            if (reviving && h.teammate && Date.now() - reviveSaid > 5000) { reviveSaid = Date.now(); feed(`Reanimando a ${h.teammate.nombre}…`); }
+        }
+    }
+
+    // Lo que dice el compañero, al registro
+    let lastLog = Date.now();
     setInterval(() => {
         const match = getMatch(), h = getHuman();
         if (!match || !h || h.team == null) return;
@@ -138,13 +160,7 @@ export function install(getMatch, getHuman, view) {
                 m.targetX = m.finalTargetX; m.targetY = m.finalTargetY; m._landingSnapped = true;
             }
         }
-        const want = !!(interactHeld && Human.reviveTarget(h));
-        // (el invitado en red solo avisa al cambiar: su isReviving lo devuelve el anfitrión)
-        if (want !== reviving || (want && !h.netSend && !h.isReviving)) {
-            reviving = want;
-            Human.setReviving(h, want);
-            if (want && Date.now() - reviveSaid > 5000) { reviveSaid = Date.now(); feed(`Reanimando a ${m.nombre}… (mantén ${Controls.keyOf('interact')})`); }
-        }
+        syncRevive();
         const bd = match._boards && match._boards[h.team];
         if (!bd) return;
         const fresh = bd.log.filter(l => l.t > lastLog && l.from !== h.nombre).reverse();

@@ -5,7 +5,7 @@
 //  · Cuando sale su partida se abre la vista jugable (PlayView) a pantalla completa. Al morir
 //    puede espectar o volver al torneo; la siguiente partida se abre sola cuando le toque.
 import { PlayView } from './PlayView.js';
-import { HUMAN_ID } from './Human.js';
+import { HUMAN_ID, canBeRebooted } from './Human.js';
 import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 
@@ -183,7 +183,7 @@ function watch() {
     const st = window.getTournamentStanding ? window.getTournamentStanding(HUMAN_ID) : null;
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
-    const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
+    const back = s.humanState === 'playing' && current && me && (me.alive || canBeRebooted(current, me)) ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
     // El selector de spot solo entre partidas, y se sincroniza una vez por torneo
     const sel = $('tp-spot'), lab = $('tp-spotlabel');
     if (sel && lab) {
@@ -208,7 +208,7 @@ function watch() {
     // Fin de su partida: muerto o ganador
     if (me && current && !endShown) {
         const won = me.alive && current.phaseIndex === -1;
-        if (!me.alive || won) {
+        if ((!me.alive && !canBeRebooted(current, me)) || won) {
             endShown = true;
             document.exitPointerLock?.();
             view.firing = false;

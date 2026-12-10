@@ -97,7 +97,7 @@ export class HostSession {
         this.aliveKey = '';
         this.send({
             t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
-            roster: records, scoring: match.scoring, snap: this.snapshot(),
+            roster: records, scoring: match.scoring, snap: this.snapshot(), vans: match.rebootVans,
         });
     }
 
@@ -139,7 +139,7 @@ export class HostSession {
         const p = this.gp;
         if (!p || !p.alive || !this.match) return;
         // En el dirigible manda el anfitrión (y lo que mandó el invitado antes de saber que ya saltó, no vale)
-        if (p.inBus || st.inBus) return;
+        if (p.inBus || st.inBus || st.dead) return;   // (dead: aún no sabe que ha reaparecido)
         for (const f of STATE_FIELDS) if (f in st) p[f] = st[f];
         if (p.input) { p.input.dx = +st.dx || 0; p.input.dy = +st.dy || 0; p.input.sprint = !!st.sprint; }
         p._frameAt = Date.now();    // su movimiento lo hace su navegador (Human.tick no lo mueve)
@@ -157,7 +157,7 @@ export class HostSession {
                 case 'primary': Human.primary(m, p, a[0]); break;
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
                 case 'interact': Human.interact(m, p); break;
-                case 'revive': Human.setReviving(p, !!a[0]); break;
+                case 'revive': Human.setReviving(m, p, !!a[0]); break;
                 case 'reload': Human.reload(p); break;
                 case 'cancelUse': Human.cancelUse(p); break;
                 case 'editAim': Human.editAim(m, p, a[0], !!a[1]); break;

@@ -112,12 +112,14 @@ function tick() {
         if (net.host) net.host.tick();
     }
     if (ended) return;
-    if (!human.alive) {
+    // Solo quedas tú (o tu equipo, aunque hayas muerto): victoria
+    const won = match.alivePlayers.length > 0 && match.alivePlayers.every(p => p === human || (human.team != null && p.team === human.team));
+    if (!human.alive && !won && !Human.canBeRebooted(match, human)) {   // (con van y compañero vivo, esperas)
         ended = true;
         const place = match.alivePlayers.length + 1;
         const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
         showEnd(`#${place}`, killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', true);
-    } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1 || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
+    } else if (won || (match.phaseIndex === -1 && human.alive)) {
         ended = true;
         showEnd('#1', '¡Último en pie!', false);
     }
