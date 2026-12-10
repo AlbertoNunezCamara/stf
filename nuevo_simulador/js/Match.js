@@ -610,6 +610,7 @@ export class Match {
                     mate.isKnocked = false;
                     mate.knockedHp = 100;
                     mate.hp = 60; // vuelve en pie con vida parcial, no al 100%
+                    this.clearPendingDeath(mate);
                     p.isReviving = false;
                     p.reviveTimer = 0;
                     this.log(`${p.nombre} reanima a ${mate.nombre}`, "success");
@@ -828,23 +829,12 @@ export class Match {
                         return a - b;
                     });
                     const safeTeamCount = sortedTeamIds.length - teamsToDie;
-                    // Corte: el daño del primer equipo que no cabe. Para estar a salvo hay que
-                    // SUPERARLO: los empatados en el corte están todos por debajo (sin sorteo; si
-                    // nadie ha hecho daño, todos siguen en -30 y todos están por debajo)
+                    // A salvo: puntuación POSITIVA (más de lo que se empieza debiendo) y además entrar
+                    // en las plazas, superando al primer equipo que no cabe (sin sorteo en empates)
                     const firstBelowTeamId = sortedTeamIds[safeTeamCount];
                     const cut = firstBelowTeamId !== undefined ? teamDamage.get(firstBelowTeamId) : -Infinity;
-                    this.stormSurge.threshold = Number.isFinite(cut) ? cut : -30;
-
-                    this.alivePlayers.forEach(p => {
-                        const dmg = teamDamage.get(p.team) || 0;
-                        if (dmg > cut) {
-                            p.surgeStatus = 'SAFE';
-                            p.surgeDiff = Number.isFinite(cut) ? Math.max(1, Math.floor(dmg - cut)) : 1;
-                        } else {
-                            p.surgeStatus = 'BELOW';
-                            p.surgeDiff = Math.min(-1, Math.floor(dmg - cut) - 1);   // lo que le falta para pasar el corte
-                        }
-                    });
+                    this.stormSurge.threshold = Math.max(0, cut);
+                    this.applySurgeStatus(p => teamDamage.get(p.team) || 0, cut);
                 } else {
                     // Solo (comportamiento original, intacto)
                     const sortedByDmg = [...this.alivePlayers].sort((a, b) => {
@@ -852,23 +842,13 @@ export class Match {
                         return this.participants.indexOf(a) - this.participants.indexOf(b);
                     });
 
-                    // Corte: el daño del primero que no cabe. Para estar a salvo hay que SUPERARLO:
-                    // los empatados en el corte están todos por debajo (antes se desempataba por
-                    // orden de lista y a uno le tocaba +1 y a otro -1). Todos empiezan en -30, así
-                    // que si nadie ha hecho daño, todos están por debajo.
+                    // A salvo: puntuación POSITIVA (más de 30 de daño, que todos empiezan en -30) y
+                    // además entrar en las plazas, superando al primero que no cabe (sin sorteo en
+                    // empates). Aunque queden plazas libres, en 0 o en negativo se está por debajo.
                     const firstBelow = sortedByDmg[currentEnforcedLimit];
                     const cut = firstBelow ? firstBelow.damageDealt : -Infinity;
-                    this.stormSurge.threshold = firstBelow ? cut : -30;
-
-                    this.alivePlayers.forEach(p => {
-                        if (p.damageDealt > cut) {
-                            p.surgeStatus = 'SAFE';
-                            p.surgeDiff = firstBelow ? Math.max(1, Math.floor(p.damageDealt - cut)) : 1;
-                        } else {
-                            p.surgeStatus = 'BELOW';
-                            p.surgeDiff = Math.min(-1, Math.floor(p.damageDealt - cut) - 1);   // lo que le falta para pasar el corte
-                        }
-                    });
+                    this.stormSurge.threshold = Math.max(0, cut);
+                    this.applySurgeStatus(p => p.damageDealt, cut);
                 }
 
                 // Apply Surge Damage (25 HP every 5 seconds) — por jugador, igual en Solo y Duos.
@@ -1171,6 +1151,11 @@ export class Match {
             const snap = this.snapshotDeathContext(victim);
             const stormRecent = !!(snap && snap.lastStormDamageTime && (now - snap.lastStormDamageTime) <= 1200);
             const attackerRecent = !!(snap && snap.lastAttacker && snap.lastAttacker.alive && snap.lastAttackerTime && (now - snap.lastAttackerTime) <= 5000);
+
+            if (this.canBeKnocked(victim)) {
+                this.knockPlayer(victim, !stormRecent && attackerRecent ? snap.lastAttacker : null);
+                continue;
+            }
 
             // Priority: prefer the real last damage source when we can infer it.
             // If there was no storm tick recently and a player hit within 5s => elimination.
@@ -1583,7 +1568,7 @@ export class Match {
             // Duos: si el compañero del defensor sigue en pie (vivo y no derribado), lo derriba
             // en vez de matarlo — le da opción a ser reanimado. Si no (compañero ya caído o
             // derribado, o modo Solo), es una eliminación normal.
-            if (defender.team && !defender.isKnocked && defender.teammate && defender.teammate.alive && !defender.teammate.isKnocked) {
+            if (this.canBeKnocked(defender)) {
                 this.knockPlayer(defender, attacker);
             } else {
                 this.processKill(attacker, defender, context);
@@ -1591,15 +1576,51 @@ export class Match {
         }
     }
 
-    knockPlayer(defender, attacker) {
+    // Estado y número del Storm Surge de cada vivo. score = puntuación (la del equipo, en dúos);
+    // cut = la del primero que no cabe en las plazas (-Infinity si caben todos). El número es la
+    // propia puntuación mientras el corte no sea positivo; con las plazas disputadas, los de
+    // arriba ven lo que le sacan al corte y los de abajo lo que les separa del último a salvo.
+    applySurgeStatus(score, cut) {
+        const full = cut > 0;
+        const safe = (p) => score(p) > Math.max(0, cut);
+        const safeScores = this.alivePlayers.filter(safe).map(score);
+        const lastSafe = safeScores.length ? Math.min(...safeScores) : cut + 1;
+        this.alivePlayers.forEach(p => {
+            if (safe(p)) {
+                p.surgeStatus = 'SAFE';
+                p.surgeDiff = Math.max(1, Math.floor(full ? score(p) - cut : score(p)));
+            } else {
+                p.surgeStatus = 'BELOW';
+                p.surgeDiff = Math.min(-1, Math.floor(full ? score(p) - lastSafe : score(p)));
+            }
+        });
+    }
+
+    // Duos: con el compañero en pie, nadie muere de golpe: cae derribado (da igual la causa)
+    canBeKnocked(p) {
+        return !!(p.team && !p.isKnocked && p.teammate && p.teammate.alive && !p.teammate.isKnocked);
+    }
+
+    // La muerte que tenía apuntada ya no vale: si se quedara, al reanimarle moriría al instante
+    clearPendingDeath(p) {
+        p.pendingDeath = false;
+        p.pendingDeathTime = 0;
+        p._deathSnapshot = null;
+    }
+
+    knockPlayer(defender, attacker) {   // attacker null: tormenta, surge o caída
         defender.isKnocked = true;
         defender.hp = 0;
         defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
-        defender.lastAttacker = attacker;
-        defender.lastAttackerTime = Date.now();
-        defender.hasHealedSinceDamage = false;
-        this.log(`${attacker.nombre} derriba a ${defender.nombre}`, "kill");
-        if (sim) sim.logGlobal(`${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})`);
+        this.clearPendingDeath(defender);
+        if (attacker) {
+            defender.lastAttacker = attacker;
+            defender.lastAttackerTime = Date.now();
+            defender.hasHealedSinceDamage = false;
+        }
+        const msg = attacker ? `derriba a ${defender.nombre}` : null;
+        this.log(attacker ? `${attacker.nombre} ${msg}` : `${defender.nombre} cae derribado`, "kill");
+        if (sim) sim.logGlobal(attacker ? `${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})` : `${defender.nombre} cayó derribado (Partida #${this.id})`);
     }
 
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
