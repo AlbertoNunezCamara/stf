@@ -5,6 +5,7 @@
 //    si se ha pulsado sin querer, se suelta con el cursor en el centro y no pasa nada.
 //  · Además: mantener la tecla de interactuar (E) junto al compañero derribado le reanima, y lo que
 //    dice el compañero (avisos de rivales, "te paso materiales"...) sale en el registro.
+import * as Human from './Human.js';
 import * as Controls from './controls.js';
 import * as Duo from '../ai/Duo.js';
 import { World } from '../World.js';
@@ -123,7 +124,7 @@ export function install(getMatch, getHuman, view) {
     window.addEventListener('blur', () => { interactHeld = false; close(false); });
 
     // Reanimar al compañero (E mantenida a su lado) y lo que dice el compañero, al registro
-    let lastLog = Date.now(), reviveSaid = 0;
+    let lastLog = Date.now(), reviveSaid = 0, reviving = false;
     setInterval(() => {
         const match = getMatch(), h = getHuman();
         if (!match || !h || h.team == null) return;
@@ -137,9 +138,13 @@ export function install(getMatch, getHuman, view) {
                 m.targetX = m.finalTargetX; m.targetY = m.finalTargetY; m._landingSnapped = true;
             }
         }
-        if (m && m.alive && m.isKnocked && !h.isKnocked && h.alive && interactHeld && Math.hypot(m.x - h.x, m.y - h.y) < 1.2) {
-            if (!h.isReviving) { h.isReviving = true; if (Date.now() - reviveSaid > 5000) { reviveSaid = Date.now(); feed(`Reanimando a ${m.nombre}… (mantén ${Controls.keyOf('interact')})`); } }
-        } else if (h.isReviving) { h.isReviving = false; h.reviveTimer = 0; }
+        const want = !!(interactHeld && Human.reviveTarget(h));
+        // (el invitado en red solo avisa al cambiar: su isReviving lo devuelve el anfitrión)
+        if (want !== reviving || (want && !h.netSend && !h.isReviving)) {
+            reviving = want;
+            Human.setReviving(h, want);
+            if (want && Date.now() - reviveSaid > 5000) { reviveSaid = Date.now(); feed(`Reanimando a ${m.nombre}… (mantén ${Controls.keyOf('interact')})`); }
+        }
         const bd = match._boards && match._boards[h.team];
         if (!bd) return;
         const fresh = bd.log.filter(l => l.t > lastLog && l.from !== h.nombre).reverse();

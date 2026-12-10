@@ -577,6 +577,7 @@ export function cycleSlot(p, step) {
 export const heldWeapon = (p) => (p.held === 'rifle' || p.held === 'shotgun') ? p.inventory[p.held] : null;
 
 export function reload(p, now = Date.now()) {
+    if (p && p.isKnocked) return;
     if (p && p.netSend) return p.netSend('reload', []);   // invitado en red
     const w = heldWeapon(p);
     if (!w) return;
@@ -601,7 +602,7 @@ const paused = () => typeof window !== 'undefined' && window.sim && window.sim.i
 export function primary(match, p, ray, now = Date.now()) {
     if (p && p.netSend) return p.netSend('primary', [ray]);   // invitado en red
     if (paused()) return;
-    if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest || p.isShockwaving) return;
+    if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest || p.isShockwaving) return;
     if (now - (p._switchAt || 0) < 150 || p.buildMode) return;
     if (p.held === 'PICKAXE') return swing(match, p, ray, now);
     const w = heldWeapon(p);
@@ -873,6 +874,20 @@ function useItem(match, p, slot, ray, now) {
     p._healTotal = info.timeToUse;
 }
 
+// ---------- Reanimar al compañero (E mantenida a su lado, ver play/Orders.js) ----------
+const REVIVE_R = 1.2;   // en unidades de mapa, como los bots
+export function reviveTarget(p) {
+    const m = p && p.teammate;
+    return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
+}
+export function setReviving(p, on) {
+    if (p.netSend) return p.netSend('revive', [!!on]);   // invitado en red: lo decide el anfitrión
+    const ok = !!on && !!reviveTarget(p);
+    if (ok && p.isHealing) cancelHeal(p);
+    if (!ok) p.reviveTimer = 0;
+    p.isReviving = ok;
+}
+
 export function cancelUse(p) {
     if (p && p.netSend) return p.netSend('cancelUse', []);   // invitado en red
     if (p.isHealing) cancelHeal(p);
@@ -883,7 +898,8 @@ export function cancelUse(p) {
 export function interact(match, p) {
     if (p && p.netSend) return p.netSend('interact', []);   // invitado en red
     if (paused()) return;
-    if (!p.alive || p.inBus || p.isFlying || p.isOpeningChest) return;
+    if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest) return;
+    if (reviveTarget(p)) return;   // junto al compañero derribado, E es para reanimarle
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
@@ -1024,6 +1040,7 @@ function autoPickup(match, p) {
 // Tirar al suelo lo que hay en una ranura (desde el inventario). `count`: unidades de un consumible
 // (sin él, toda la pila); un arma se tira entera
 export function dropSlot(match, p, s, count) {
+    if (p && p.isKnocked) return;
     if (p && p.netSend) return p.netSend('dropSlot', [s, count]);   // invitado en red
     const it = p.inventory[s];
     if (!it || !p.alive || p.inBus || p.isFlying) return;
@@ -1045,6 +1062,7 @@ export function dropSlot(match, p, s, count) {
 
 // Tirar munición de reserva: `count` balas (sin él, la mitad, o toda si queda poca)
 export function dropAmmo(match, p, t, count) {
+    if (p && p.isKnocked) return;
     if (p && p.netSend) return p.netSend('dropAmmo', [t, count]);   // invitado en red
     const res = Loot.ammoOf(p);
     const n = count > 0 ? Math.min(Math.floor(count), res[t] || 0) : res[t] > 20 ? Math.ceil(res[t] / 2) : res[t];
@@ -1056,6 +1074,7 @@ export function dropAmmo(match, p, t, count) {
 
 // Tirar materiales: `count` unidades de madera, piedra o acero
 export function dropMat(match, p, mat, count) {
+    if (p && p.isKnocked) return;
     if (p && p.netSend) return p.netSend('dropMat', [mat, count]);   // invitado en red
     const have = Math.floor((p.materials || {})[mat] || 0);
     const n = Math.min(Math.floor(count) || 0, have);

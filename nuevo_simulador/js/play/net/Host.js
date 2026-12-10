@@ -157,6 +157,7 @@ export class HostSession {
                 case 'primary': Human.primary(m, p, a[0]); break;
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
                 case 'interact': Human.interact(m, p); break;
+                case 'revive': Human.setReviving(p, !!a[0]); break;
                 case 'reload': Human.reload(p); break;
                 case 'cancelUse': Human.cancelUse(p); break;
                 case 'editAim': Human.editAim(m, p, a[0], !!a[1]); break;
