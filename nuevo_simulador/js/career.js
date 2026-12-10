@@ -1698,6 +1698,10 @@ class Career {
             if (!this._checkNextTodayEvent()) this.state = 'IDLE';
             saveCareerCheckpoint(this);
             this._notify();
+            // Sin pantalla de simulación: hay que repintar (si no, sigue saliendo el evento ya jugado
+            // con «Jugar» activo pero sin hacer nada) y enseñar los resultados
+            renderCareerUI(this);
+            showEventResults(event);
             return;
         }
 
