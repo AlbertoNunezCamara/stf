@@ -1111,7 +1111,7 @@ function maybeShockwave(match, p, b, now) {
     if (!to) { b.swCd = now + 1200; return; }
     const land = p.shockwaveLanding(to.x, to.y);
     if (!land || (check && !check(land))) { b.swCd = now + 1500; return; }
-    if (p.launchShockwave(land, why)) {
+    if (p.launchShockwave(land, why, match)) {
         b.swCd = now + 3500;
         b.history.unshift({ t: now, text: 'Onda de choque: ' + why });
         if (b.history.length > 6) b.history.length = 6;

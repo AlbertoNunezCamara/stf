@@ -345,6 +345,7 @@ export class MatchPlayer {
 
         // --- DUOS: DERRIBADO --- no actúa: espera a que lo rematen o lo reanimen (Match.js)
         if (this.isKnocked) {
+            if (this.isShockwaving) this.tickShockwave(now, match);   // (una granada también impulsa a los derribados)
             this.intent = 'Derribado';
             this.lastDecision = 'Esperando reanimación';
             this.shootTarget = null;
@@ -444,7 +445,7 @@ export class MatchPlayer {
         let goal = null;
         if (this.isShockwaving) {
             this.intent = 'Shockwave';
-            this.tickShockwave(now);
+            this.tickShockwave(now, match);
             return;
         }
         if (match && World.ready) {
@@ -1445,47 +1446,139 @@ export class MatchPlayer {
         return { x, y, D: Math.hypot(x - this.x, y - this.y) };
     }
 
-    launchShockwave(land, why = '') {
+    // Lanza la granada: sale volando quien la tira y también todo el que tenga a menos de "radius"
+    // m (compañeros y rivales). Todos en el eje de la mirada del que la tira: los que tiene delante,
+    // hacia donde mira; los que tiene detrás, hacia el lado contrario.
+    launchShockwave(land, why = '', match = null) {
         if (!land || this.isShockwaving || this.isHealing || this.isKnocked || !this.alive) return false;
         const slot = ['slot3', 'slot4', 'slot5'].find(k => this.inventory[k] && this.inventory[k].key === 'SHOCKWAVE' && this.inventory[k].count > 0);
         if (!slot) return false;
         const item = this.inventory[slot];
         item.count--;
         if (item.count <= 0) this.inventory[slot] = null;
+        const L = Math.hypot(land.x - this.x, land.y - this.y) || 1;
+        const lx = (land.x - this.x) / L, ly = (land.y - this.y) / L;
+        const near = this.splashTargets(match, ITEMS.SHOCKWAVE.radius).filter(o => !o.isShockwaving);   // (antes de moverme)
+        const ox = this.x, oy = this.y, t0 = Date.now();
+        this.startShockFlight(land, why, t0);
+        this.shockwavesUsed = (this.shockwavesUsed || 0) + 1;
+        for (const o of near) {
+            const side = (o.x - ox) * lx + (o.y - oy) * ly >= 0 ? 1 : -1;
+            let x = Math.max(1, Math.min(99, o.x + lx * side * land.D));
+            let y = Math.max(1, Math.min(99, o.y + ly * side * land.D));
+            if (World.ready) {
+                const w = World.nearestWalkable(x, y, 2);
+                if (w && !World.isWater(w.x, w.y)) { x = w.x; y = w.y; }
+            }
+            o.startShockFlight({ x, y, D: Math.hypot(x - o.x, y - o.y) }, 'me impulsa ' + this.nombre, t0);
+        }
+        return true;
+    }
+
+    startShockFlight(land, why, t0) {
         const g0 = World.ready ? World.heightAt(this.x, this.y) : 0;
         const z0 = typeof this.z === 'number' ? this.z : g0;
-        this.sw = { x0: this.x, y0: this.y, z0, x1: land.x, y1: land.y, t0: Date.now(), T: 1700 + land.D * 140, H: 11 + land.D * 1.3, why };
+        this.sw = { x0: this.x, y0: this.y, z0, x1: land.x, y1: land.y, t0, last: t0, T: 1700 + land.D * 140, H: 11 + land.D * 1.3, why, dist: 0, fall: false, vz: 0 };
         this.isShockwaving = true;
+        if (this.isHealing) { this.isHealing = false; this.activeHealItem = null; this.waitTime = 0; this.speed = this.normalSpeed; }
+        this.isOpeningChest = false;
         this.isBoxed = false;
         this.boxTimer = 0;
         this._buildGoal = null;
         this._push = null;
         this.isFarming = false;
+        this._mantle = null;
+        this.sliding = false; this._slide = null; this.crouched = false;
         this._swZ = z0;
         this.lastDecision = 'Onda de choque' + (why ? ': ' + why : '');
-        this.shockwavesUsed = (this.shockwavesUsed || 0) + 1;
-        return true;
     }
 
-    // Un tick de vuelo: posición en la parábola (Match.js usa _swZ como altura)
-    tickShockwave(now) {
+    // Lo primero que cruza el cuerpo al ir de a = [x, y, z] a b: una construcción (de jugador o de
+    // un edificio) o un objeto (árbol, roca, coche...). null si el camino está libre.
+    shockObstacle(match, a, b, now) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], h = Math.hypot(dx, dy) || 1;
+        const px = -dy / h * Builds.BODY_R * 0.8, py = dx / h * Builds.BODY_R * 0.8;   // a los lados (hombros)
+        for (const up of [0.15, 1.2, Builds.BODY_H - 0.15]) for (const side of [0, 1, -1]) {
+            const ax = a[0] + px * side, ay = a[1] + py * side, az = a[2] + up;
+            const bx = b[0] + px * side, by = b[1] + py * side, bz = b[2] + up;
+            const own = Builds.segmentHit(match, ax, ay, az, bx, by, bz, now);
+            if (own) return { piece: own.piece };
+            const map = Builds.mapHit(ax, ay, az, bx, by, bz);
+            if (map) return { piece: map.piece, map: true };
+            const vx = (bx - ax) * 8, vy = bz - az, vz = (by - ay) * 8, len = Math.hypot(vx, vy, vz);
+            if (len > 0.01) {
+                const ob = World.objectAlong([ax * 8, az, ay * 8], [vx / len, vy / len, vz / len], 0, len);
+                if (ob) return { obj: ob.obj };
+            }
+        }
+        return null;
+    }
+
+    // Un tick de vuelo (Match.js usa _swZ como altura). Los primeros SHOCKWAVE.breakDist m rompe lo
+    // que cruza; después choca: se queda donde está y cae a plomo. El terreno no se atraviesa nunca.
+    tickShockwave(now, match = null) {
         const s = this.sw;
         if (!s) { this.isShockwaving = false; return; }
+        const dt = Math.max(0, Math.min(0.1, (now - s.last) / 1000));
+        s.last = now;
         const f = Math.max(0, Math.min(1, (now - s.t0) / s.T));
-        const px = this.x, py = this.y;
-        this.x = s.x0 + (s.x1 - s.x0) * f;
-        this.y = s.y0 + (s.y1 - s.y0) * f;
-        const g1 = World.ready ? World.heightAt(s.x1, s.y1) : 0;
-        this._swZ = s.z0 + (g1 - s.z0) * f + 4 * s.H * f * (1 - f);
-        this.vx = this.x - px;
-        this.vy = this.y - py;
-        if (f >= 1) {
-            this.isShockwaving = false;
-            this.sw = null;
-            this.vx *= 0.3;
-            this.vy *= 0.3;
-            this._swLandedAt = now;
+        const px = this.x, py = this.y, pz = this._swZ;
+        let nx = px, ny = py, nz;
+        if (s.fall) { s.vz -= 22 * dt; nz = pz + s.vz * dt; }
+        else {
+            nx = s.x0 + (s.x1 - s.x0) * f;
+            ny = s.y0 + (s.y1 - s.y0) * f;
+            const g1 = World.ready ? World.heightAt(s.x1, s.y1) : 0;
+            nz = s.z0 + (g1 - s.z0) * f + 4 * s.H * f * (1 - f);
         }
+        if (!World.ready) {
+            this.x = nx; this.y = ny; this._swZ = nz;
+            this.vx = nx - px; this.vy = ny - py;
+            if (f >= 1) this.endShockwave(now, nz);
+            return;
+        }
+        if (!s.fall && match) {
+            for (let i = 0; i < 12; i++) {
+                const hit = this.shockObstacle(match, [px, py, pz], [nx, ny, nz], now);
+                if (!hit) break;
+                if (s.dist < ITEMS.SHOCKWAVE.breakDist) {   // todavía en el impulso: lo rompe y sigue
+                    if (hit.obj) World.damageObject(hit.obj, 1e6);
+                    else if (hit.map) Builds.damageMap(hit.piece, 1e6);
+                    else Builds.damage(match, hit.piece, 1e6);
+                    continue;
+                }
+                s.fall = true; s.vz = 0; nx = px; ny = py; nz = pz;   // choca: se queda y cae
+                break;
+            }
+        }
+        // Una ladera que se pone por delante más alta que él: no la atraviesa ni la sube de golpe
+        if (!s.fall && World.heightAt(nx, ny) > pz + 1.5) { s.fall = true; s.vz = 0; nx = px; ny = py; nz = pz; }
+        s.dist += Math.hypot((nx - px) * 8, (ny - py) * 8, nz - pz);
+        this.vx = nx - px;
+        this.vy = ny - py;
+        this.x = nx;
+        this.y = ny;
+        this._swZ = nz;
+        if (nz <= pz) {   // bajando: se posa en lo primero que haya debajo
+            let floor = World.heightAt(nx, ny);
+            floor = Math.max(floor, Builds.mapSurfaceAt(nx, ny, pz));
+            if (match) floor = Math.max(floor, Builds.surfaceAt(match, nx, ny, pz));
+            if (World.solidSurfaceAt) floor = Math.max(floor, World.solidSurfaceAt(nx, ny, pz));
+            if (nz <= floor + 0.05) { this.endShockwave(now, floor); return; }
+        } else if (World.heightAt(nx, ny) > nz) this._swZ = World.heightAt(nx, ny);
+        if (f >= 1 && !s.fall) { s.fall = true; s.vz = -8; }   // acaba la parábola en el aire: cae lo que quede
+        if (now - s.t0 > s.T + 8000) this.endShockwave(now, World.heightAt(nx, ny));
+    }
+
+    endShockwave(now, z) {
+        this.isShockwaving = false;
+        this.sw = null;
+        this._swZ = z;
+        this.z = z;
+        this.vz = 0; this.airborne = false; this._fallFrom = null; this._fall = null;
+        this.vx *= 0.3;
+        this.vy *= 0.3;
+        this._swLandedAt = now;
     }
 
     getLootName() {

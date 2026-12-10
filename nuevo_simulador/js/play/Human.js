@@ -144,7 +144,7 @@ export function tick(p, match, dt, now, storm, bus) {
         return;
     }
 
-    if (p.isShockwaving) { p.tickShockwave(now); p.vz = 0; p.airborne = false; p._fallFrom = null; return; }
+    if (p.isShockwaving) { p.tickShockwave(now, match); p.vz = 0; p.airborne = false; p._fallFrom = null; return; }
 
     // Tormenta
     p.inStorm = hyp(p.x, p.y, storm.x, storm.y) > storm.radius;
@@ -857,7 +857,7 @@ function useItem(match, p, slot, ray, now) {
         const { dir } = aimFrom(match, p, ray, now);
         const L = Math.hypot(dir[0], dir[2]) || 1;
         const land = p.shockwaveLanding(p.x + dir[0] / L * 6, p.y + dir[2] / L * 6);
-        if (land) p.launchShockwave(land, '');
+        if (land) p.launchShockwave(land, '', match);
         return;
     }
     const shieldFull = p.shield >= Math.min(100, info.maxCap);
