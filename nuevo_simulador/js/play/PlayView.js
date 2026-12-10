@@ -954,6 +954,7 @@ export class PlayView extends Viewer3D {
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
+        if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
         if (l.type === 'ITEM') {
             const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
             const held = p.inventory[p.held];
@@ -1002,7 +1003,8 @@ export class PlayView extends Viewer3D {
                     const a = act.dataset.act;
                     if (a === 'close') this.toggleInventory(false);
                     else if (a === 'drop') Human.dropSlot(this.match, hp, act.dataset.slot);
-                    else if (a === 'ammo') Human.dropAmmo(this.match, hp, act.dataset.t);
+                    else if (a === 'ammo') Human.dropAmmo(this.match, hp, act.dataset.t, +act.dataset.n);
+                    else if (a === 'mat') Human.dropMat(this.match, hp, act.dataset.t, +act.dataset.n);
                     this.renderInventory();
                     return;
                 }
@@ -1038,25 +1040,41 @@ export class PlayView extends Viewer3D {
         const res = Loot.ammoOf(p);
         const cells = POS_ACTS.map((a, i) => {
             const s = Human.slotAt(p, i), it = p.inventory[s];
-            let body = '<span class="nm">Vacía</span>', col = '#475569', drop = '';
+            let body = '<span class="nm empty">Vacía</span>', col = '#475569', drop = '';
             if (it && (it.type || it.key)) {
                 const k = it.type || it.key;
                 const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
-                if (r) col = r.color;
+                col = r ? r.color : '#94a3b8';
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
-                    + `<span class="sb">${r ? esc(r.name) + ` · ${p._ammo[k]}` : '×' + it.count}</span>`;
+                    + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
+                    + `<span class="qty">${r ? `${p._ammo[k]}<small>/${res[k] || 0}</small>` : '×' + it.count}</span>`;
                 drop = `<button data-act="drop" data-slot="${s}" title="Tirar al suelo">Tirar</button>`;
             }
-            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="true" data-pos="${i}" style="border-color:${col}">
+            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="true" data-pos="${i}" style="--rar:${col}">
                 <b>${esc(K(a))}</b>${body}${drop}</div>`;
         }).join('');
-        const ammo = ['RIFLE', 'SHOTGUN'].map(t => `<div class="ph-inv-ammo"><span>🧰 ${AMMO_NAMES[t]}</span><b>${res[t] || 0}</b><small>/ ${Loot.AMMO_CAP[t]}</small>`
-            + `<button data-act="ammo" data-t="${t}" ${res[t] ? '' : 'disabled'}>Tirar</button></div>`).join('');
+        // Tarjeta de munición o material: cuánto llevas y botones para tirar un puñado, la mitad o todo
+        const card = (act, t, icon, name, have, cap, step) => {
+            const btn = (label, n) => `<button data-act="${act}" data-t="${t}" data-n="${n}" ${have > 0 ? '' : 'disabled'}>${label}</button>`;
+            return `<div class="ph-inv-res ${have > 0 ? '' : 'none'}">
+                <div class="top"><span class="ic">${icon}</span><span class="nm">${name}</span></div>
+                <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
+                <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div>
+                <div class="btns">${btn(step, Math.min(step, have))}${btn('Mitad', Math.ceil(have / 2))}${btn('Todo', have)}</div></div>`;
+        };
+        const ammo = card('ammo', 'RIFLE', '▮▮▮', 'Carabina', res.RIFLE || 0, Loot.AMMO_CAP.RIFLE, 30)
+            + card('ammo', 'SHOTGUN', '▮▮', 'Escopeta', res.SHOTGUN || 0, Loot.AMMO_CAP.SHOTGUN, 5);
+        const mats = ['wood', 'stone', 'metal'].map(m =>
+            card('mat', m, MAT_ICONS[m], MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500, 50)).join('');
         const html = `<div class="ph-inv-box">
-            <div class="ph-inv-head"><span>🎒 Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-head"><span>Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-title">Objetos</div>
             <div class="ph-inv-row">${cells}</div>
+            <div class="ph-inv-cols">
+                <div><div class="ph-inv-title">Munición</div><div class="ph-inv-row">${ammo}</div></div>
+                <div><div class="ph-inv-title">Materiales</div><div class="ph-inv-row">${mats}</div></div>
+            </div>
             <div class="ph-inv-hint">Arrastra una ranura (o haz clic en dos) para cambiarlas de sitio · clic derecho: tirar · ${esc(K('inventory'))} cerrar</div>
-            ${ammo}
         </div>`;
         if (html !== this._invHtml) { this._invHtml = html; this.invEl.innerHTML = html; }   // (redibujar a medio arrastre lo cortaría)
     }

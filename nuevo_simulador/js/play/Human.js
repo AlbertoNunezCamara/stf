@@ -921,6 +921,13 @@ export function pickup(match, p, it) {
         p._pickAt = Date.now();
         return;
     }
+    if (l.type === 'MAT') {
+        const left = Loot.addMat(p, l.mat, l.count);
+        if (left === l.count) return note(p, 'Ya llevas el máximo de ese material');
+        if (left > 0) l.count = left; else Loot.removeFloor(match, it);
+        p._pickAt = Date.now();
+        return;
+    }
     if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
         const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
         const old = inv[s];
@@ -975,12 +982,12 @@ function autoPickup(match, p) {
     const z = footZ(p);
     for (let i = fl.length - 1; i >= 0; i--) {
         const it = fl[i], l = it.loot;
-        if (l.type !== 'AMMO' && l.type !== 'ITEM') continue;
+        if (l.type !== 'AMMO' && l.type !== 'ITEM' && l.type !== 'MAT') continue;
         const d = hyp(it.x, it.y, p.x, p.y);
         if (it.noAuto === p.id) { if (d > AUTO_R * 2) it.noAuto = null; continue; }
         if (d > AUTO_R || Math.abs((it.z ?? z) - z) > 2.5) continue;
-        if (l.type === 'AMMO') {
-            const left = Loot.addAmmo(p, l.ammo, l.count);
+        if (l.type === 'AMMO' || l.type === 'MAT') {
+            const left = l.type === 'MAT' ? Loot.addMat(p, l.mat, l.count) : Loot.addAmmo(p, l.ammo, l.count);
             if (left === l.count) continue;
             if (left > 0) l.count = left; else fl.splice(i, 1);
             continue;
@@ -1020,14 +1027,25 @@ export function dropSlot(match, p, s) {
     if (p.held === s) { p.held = 'PICKAXE'; p._switchAt = Date.now(); }
 }
 
-// Tirar munición de reserva (la mitad, o toda si queda poca)
-export function dropAmmo(match, p, t) {
-    if (p && p.netSend) return p.netSend('dropAmmo', [t]);   // invitado en red
+// Tirar munición de reserva: `count` balas (sin él, la mitad, o toda si queda poca)
+export function dropAmmo(match, p, t, count) {
+    if (p && p.netSend) return p.netSend('dropAmmo', [t, count]);   // invitado en red
     const res = Loot.ammoOf(p);
-    const n = res[t] > 20 ? Math.ceil(res[t] / 2) : res[t];
+    const n = count > 0 ? Math.min(Math.floor(count), res[t] || 0) : res[t] > 20 ? Math.ceil(res[t] / 2) : res[t];
     if (!n || !p.alive || p.inBus || p.isFlying) return;
     res[t] -= n;
     const d = Loot.drop(match, p.x, p.y, footZ(p), { type: 'AMMO', ammo: t, count: n }, 0.25);
+    if (d) d.noAuto = p.id;
+}
+
+// Tirar materiales: `count` unidades de madera, piedra o acero
+export function dropMat(match, p, mat, count) {
+    if (p && p.netSend) return p.netSend('dropMat', [mat, count]);   // invitado en red
+    const have = Math.floor((p.materials || {})[mat] || 0);
+    const n = Math.min(Math.floor(count) || 0, have);
+    if (n <= 0 || !p.alive || p.inBus || p.isFlying) return;
+    p.materials[mat] -= n;
+    const d = Loot.drop(match, p.x, p.y, footZ(p), { type: 'MAT', mat, count: n }, 0.25);
     if (d) d.noAuto = p.id;
 }
 

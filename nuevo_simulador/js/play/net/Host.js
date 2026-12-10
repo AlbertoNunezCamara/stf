@@ -165,7 +165,8 @@ export class HostSession {
                 case 'leaveEdit': Human.leaveEdit(m, p); break;
                 case 'moveSlot': Human.moveSlot(p, a[0], a[1]); break;
                 case 'dropSlot': Human.dropSlot(m, p, a[0]); break;
-                case 'dropAmmo': Human.dropAmmo(m, p, a[0]); break;
+                case 'dropAmmo': Human.dropAmmo(m, p, a[0], a[1]); break;
+                case 'dropMat': Human.dropMat(m, p, a[0], a[1]); break;
             }
         } catch (e) { console.error('[red] orden del invitado', c.n, e); }
     }
