@@ -339,6 +339,22 @@ function _youDuoHtml(career, human) {
     return ` · <i class="fas fa-user-group"></i> ${mate ? escapeHtmlCareer(mate.nombre) : 'sin dúo'}${n ? ` · <b style="color:#fbbf24">${n} petición${n === 1 ? '' : 'es'} de dúo</b>` : ''}`;
 }
 
+// ¿Es un torneo de Duos? (por preset; los eventos del historial guardan presetId o al menos el nombre)
+const isDuosEvent = (e) => !!(TOURNAMENT_PRESETS[e?.presetId]?.isDuos || /\bduos?\b/i.test(e?.name || ''));
+
+// Filas de una clasificación: en Duos, una por dúo (los dos jugadores comparten puesto y puntos) con
+// nombre "A / B" e ids de los dos; en solitario, una por jugador.
+function resultRows(event, results = event?.results || []) {
+    if (!isDuosEvent(event)) return results.map(r => ({ ...r, ids: [r.id] }));
+    const rows = [];
+    for (const r of results) {
+        const last = rows[rows.length - 1];
+        if (last && last.rank === r.rank && last.ids.length < 2) { last.ids.push(r.id); last.nombre += ` / ${r.nombre}`; continue; }
+        rows.push({ ...r, ids: [r.id] });
+    }
+    return rows;
+}
+
 // --- SEASON CALENDAR GENERATION ---
 
 function sortEvents(events) {
@@ -838,7 +854,7 @@ class Career {
     applyEventResults(event, results) {
         const preset = TOURNAMENT_PRESETS[event.presetId];
         const multiplier = event.prMultiplier || preset?.prMultiplier || 1;
-        const totalPlayers = results.length;
+        const totalPlayers = resultRows(event, results).length; // en Duos, número de dúos (los puestos son por dúo)
 
         results.forEach(r => {
             const cp = this.players.find(p => p.id === r.id);
@@ -999,7 +1015,8 @@ class Career {
             // lobbies de 10 equipos (= 20 jugadores)
             fastSimMatch(teams, config.scoring, config.playersPerMatch / 2, teamForm).forEach((v, id) => {
                 const a = acc.get(id);
-                a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
+                // Cada dúo eliminado son 2 jugadores: 2 kills (y sus puntos de kill)
+                a.points += v.points + v.kills * (config.scoring.kill || 0); a.kills += v.kills * 2; a.gamesPlayed++;
             });
         }
         const ranked = teams.map(t => ({ t, a: acc.get(t.id) }))
@@ -1084,7 +1101,7 @@ class Career {
             const mine = human ? results.find(r => r.id === human.id) : null;
             const entry = {
                 eventId: ev.id, name: ev.name, presetId: ev.presetId, dateString: dateToString(ev.date),
-                total: results.length, winner: results[0]?.nombre || '—', winnerId: results[0]?.id ?? null,
+                total: resultRows(ev, results).length, winner: resultRows(ev, results)[0]?.nombre || '—', winnerId: results[0]?.id ?? null,
                 human: !!human, myRank: mine ? mine.rank : null
             };
             this._skipFeed.push(entry);
@@ -1973,9 +1990,15 @@ class Career {
         const comparator = typeof window.comparePlayersByRank === 'function'
             ? window.comparePlayersByRank
             : (a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0);
-        const sorted = [...sim.allPlayers].sort(comparator);
-
-        const results = sorted.map((p, i) => ({
+        let results;
+        if (sim.isDuos && sim.teams?.length) {
+            // Duos: puntúa el dúo. Los dos comparten puesto, puntos y kills del equipo.
+            const teams = [...sim.teams].sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0) || (b.totalWins || 0) - (a.totalWins || 0));
+            results = [];
+            teams.forEach((t, i) => [t.player1, t.player2].forEach(p => {
+                if (p) results.push({ id: p.id, nombre: p.nombre, rank: i + 1, points: t.totalPoints || 0, kills: t.totalKills || 0 });
+            }));
+        } else results = [...sim.allPlayers].sort(comparator).map((p, i) => ({
             id: p.id,
             nombre: p.nombre,
             rank: i + 1,
@@ -3498,17 +3521,19 @@ function _calEventCardHtml(career, ev) {
     const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.maxGames} partidas · PR ×${mult}` : '';
     let who = '';
     if (info.participants === null) who = '<div class="cal-side-line cal-side-muted">Participantes por determinar (depende de rondas anteriores)</div>';
-    else who = `<div class="cal-side-line">${info.participants} participantes${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
+    else who = `<div class="cal-side-line">${info.participants} participantes${isDuosEvent(ev) ? ` (${Math.floor(info.participants / 2)} dúos)` : ''}${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
     const src = info.src ? `<div class="cal-side-line cal-side-muted">Clasifican los ${ev.qualifyTop} mejores de ${escapeHtmlCareer(info.src.name)}</div>` : '';
     let top5 = '';
     if (info.completed && ev.results && ev.results.length) {
         const cutTop = info.cut?.top || 0;
-        const rows = ev.results.slice(0, 5).map(r => `<tr class="${human && r.id === human.id ? 'cal-side-me' : ''}">
-            <td>${r.rank}</td><td>${escapeHtmlCareer(r.nombre)}${human && r.id === human.id ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
+        const evRows = resultRows(ev);
+        const isMe = (r) => human && r.ids.includes(human.id);
+        const rows = evRows.slice(0, 5).map(r => `<tr class="${isMe(r) ? 'cal-side-me' : ''}">
+            <td>${r.rank}</td><td>${escapeHtmlCareer(r.nombre)}${isMe(r) ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
             <td style="text-align:right">${r.points}</td><td style="text-align:right">${r.kills}</td></tr>`).join('');
         const mine = human ? ev.results.find(r => r.id === human.id) : null;
-        const mineRow = mine && mine.rank > 5 ? `<div class="cal-side-line"><b class="cal-side-you">Tu puesto: #${mine.rank}</b> de ${ev.results.length} · ${mine.points} pts</div>` : '';
-        top5 = `<table class="cal-side-top"><thead><tr><th>#</th><th>Jugador</th><th style="text-align:right">Pts</th><th style="text-align:right">K</th></tr></thead><tbody>${rows}</tbody></table>
+        const mineRow = mine && mine.rank > 5 ? `<div class="cal-side-line"><b class="cal-side-you">Tu puesto: #${mine.rank}</b> de ${evRows.length} · ${mine.points} pts</div>` : '';
+        top5 = `<table class="cal-side-top"><thead><tr><th>#</th><th>${isDuosEvent(ev) ? 'Dúo' : 'Jugador'}</th><th style="text-align:right">Pts</th><th style="text-align:right">K</th></tr></thead><tbody>${rows}</tbody></table>
             ${mineRow}
             ${cutTop ? `<div class="cal-side-line cal-side-muted">Corte: top ${cutTop}${info.cut.label ? ' → ' + escapeHtmlCareer(info.cut.label.replace(/^[↑↓]\s*/, '')) : ''}</div>` : ''}
             <button class="cal-side-btn" data-results="${ev.id}"><i class="fas fa-list-ol"></i> Clasificación completa</button>`;
@@ -3765,7 +3790,7 @@ function _openHistoryModal(career) {
                         <div style="font-size:0.68rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Temporada ${s.absoluteSeason} · ${e.dateString}</div>
                     </div>
                     <div style="font-size:0.75rem; color:var(--text-secondary);">
-                        🥇 ${escapeHtmlCareer(e.results[0]?.nombre || '-')}
+                        🥇 ${escapeHtmlCareer(resultRows(e)[0]?.nombre || '-')}
                     </div>
                 </div>`).join('')}
             </div>
@@ -4189,12 +4214,12 @@ function showEventResults(event) {
         <table style="width: 100%; border-collapse: collapse;">
             <thead><tr style="border-bottom: 2px solid var(--accent-color);">
                 <th style="padding: 0.5rem; text-align: left;">Pos</th>
-                <th style="padding: 0.5rem; text-align: left;">Jugador</th>
+                <th style="padding: 0.5rem; text-align: left;">${isDuosEvent(event) ? 'Dúo' : 'Jugador'}</th>
                 <th style="padding: 0.5rem; text-align: right;">Puntos</th>
                 <th style="padding: 0.5rem; text-align: right;">Kills</th>
             </tr></thead>
             <tbody>
-                ${event.results.map(r => `
+                ${resultRows(event).map(r => `
                 <tr class="hover-row" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
                     <td style="padding: 0.5rem; font-weight: 800; color: ${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
                     <td style="padding: 0.5rem; font-weight: 700;">${r.nombre}</td>
