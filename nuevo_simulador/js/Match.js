@@ -610,6 +610,7 @@ export class Match {
                     mate.isKnocked = false;
                     mate.knockedHp = 100;
                     mate.hp = 60; // vuelve en pie con vida parcial, no al 100%
+                    this.clearPendingDeath(mate);
                     p.isReviving = false;
                     p.reviveTimer = 0;
                     this.log(`${p.nombre} reanima a ${mate.nombre}`, "success");
@@ -1179,6 +1180,11 @@ export class Match {
             const stormRecent = !!(snap && snap.lastStormDamageTime && (now - snap.lastStormDamageTime) <= 1200);
             const attackerRecent = !!(snap && snap.lastAttacker && snap.lastAttacker.alive && snap.lastAttackerTime && (now - snap.lastAttackerTime) <= 5000);
 
+            if (this.canBeKnocked(victim)) {
+                this.knockPlayer(victim, !stormRecent && attackerRecent ? snap.lastAttacker : null);
+                continue;
+            }
+
             // Priority: prefer the real last damage source when we can infer it.
             // If there was no storm tick recently and a player hit within 5s => elimination.
             if (!stormRecent && attackerRecent) {
@@ -1590,7 +1596,7 @@ export class Match {
             // Duos: si el compañero del defensor sigue en pie (vivo y no derribado), lo derriba
             // en vez de matarlo — le da opción a ser reanimado. Si no (compañero ya caído o
             // derribado, o modo Solo), es una eliminación normal.
-            if (defender.team && !defender.isKnocked && defender.teammate && defender.teammate.alive && !defender.teammate.isKnocked) {
+            if (this.canBeKnocked(defender)) {
                 this.knockPlayer(defender, attacker);
             } else {
                 this.processKill(attacker, defender, context);
@@ -1598,15 +1604,31 @@ export class Match {
         }
     }
 
-    knockPlayer(defender, attacker) {
+    // Duos: con el compañero en pie, nadie muere de golpe: cae derribado (da igual la causa)
+    canBeKnocked(p) {
+        return !!(p.team && !p.isKnocked && p.teammate && p.teammate.alive && !p.teammate.isKnocked);
+    }
+
+    // La muerte que tenía apuntada ya no vale: si se quedara, al reanimarle moriría al instante
+    clearPendingDeath(p) {
+        p.pendingDeath = false;
+        p.pendingDeathTime = 0;
+        p._deathSnapshot = null;
+    }
+
+    knockPlayer(defender, attacker) {   // attacker null: tormenta, surge o caída
         defender.isKnocked = true;
         defender.hp = 0;
         defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
-        defender.lastAttacker = attacker;
-        defender.lastAttackerTime = Date.now();
-        defender.hasHealedSinceDamage = false;
-        this.log(`${attacker.nombre} derriba a ${defender.nombre}`, "kill");
-        if (sim) sim.logGlobal(`${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})`);
+        this.clearPendingDeath(defender);
+        if (attacker) {
+            defender.lastAttacker = attacker;
+            defender.lastAttackerTime = Date.now();
+            defender.hasHealedSinceDamage = false;
+        }
+        const msg = attacker ? `derriba a ${defender.nombre}` : null;
+        this.log(attacker ? `${attacker.nombre} ${msg}` : `${defender.nombre} cae derribado`, "kill");
+        if (sim) sim.logGlobal(attacker ? `${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})` : `${defender.nombre} cayó derribado (Partida #${this.id})`);
     }
 
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
