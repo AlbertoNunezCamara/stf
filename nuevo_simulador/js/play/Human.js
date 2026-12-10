@@ -163,7 +163,7 @@ export function tick(p, match, dt, now, storm, bus) {
     if (p.isHealing && total < (p._lastTotal ?? total) && now - (p.lastStormDamageTime || 0) > 100) cancelHeal(p);
     p._lastTotal = total;
     p.tickVisuals();
-    if (p.isHealing) p.tickHeal();
+    if (p.isHealing) p.tickHeal(match);
 
     // Se le acabó lo que tenía en la mano (última cura, última granada): vuelve a la piqueta
     if (p.held !== 'PICKAXE' && !p.inventory[p.held] && !p.isHealing) { p.held = 'PICKAXE'; p._switchAt = now; }
@@ -864,7 +864,8 @@ function useItem(match, p, slot, ray, now) {
     const hpFull = p.hp >= Math.min(100, info.maxCap);
     if (info.type === 'HEAL_SHIELD' && shieldFull) return note(p, 'El escudo ya está al máximo para eso');
     if (info.type === 'HEAL_HP' && hpFull) return note(p, 'La vida ya está al máximo para eso');
-    if (info.type === 'HEAL_BOTH' && shieldFull && hpFull) return note(p, 'No te falta nada');
+    // (lleno también se puede tirar si cura a alguien de al lado)
+    if (info.type === 'HEAL_BOTH' && shieldFull && hpFull && !p.splashTargets(match).some(o => o.hp < 100 || o.shield < 100)) return note(p, 'No te falta nada');
     p.isHealing = true;
     p.activeHealItem = { slot, info };
     p.waitTime = info.timeToUse;

@@ -842,6 +842,12 @@ export class Viewer3D {
                 this.spawnBurst(new THREE.Vector3(toWorldX(p.sw.x0), groundAt(p.sw.x0, p.sw.y0), toWorldZ(p.sw.y0)), '#a855f7');
             }
             a.wasAlive = p.alive;
+            // Salpicón: salpicadura azul del tamaño de su radio de cura
+            if (p._splash && a.splashT !== p._splash.t) {
+                a.splashT = p._splash.t;
+                const s = p._splash;
+                if (now - s.t < 1500) this.spawnSplash(new THREE.Vector3(toWorldX(s.x), typeof s.z === 'number' ? s.z : groundAt(s.x, s.y), toWorldZ(s.y)), s.r);
+            }
 
             a.group.visible = visible;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
@@ -1014,6 +1020,17 @@ export class Viewer3D {
         this.effects.push({ mesh, beam, t: 0, grow: true });
     }
 
+    // Anillo que se abre hasta "radius" m (lo que alcanza la cura) y una nube de gotas encima
+    spawnSplash(pos, radius) {
+        const mesh = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(pos.x, pos.y + 0.15, pos.z);
+        const beam = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: '#67e8f9', transparent: true, opacity: 0.4, depthWrite: false }));
+        beam.position.set(pos.x, pos.y + 0.8, pos.z);
+        this.scene.add(mesh, beam);
+        this.effects.push({ mesh, beam, t: 0, radius });
+    }
+
     spawnDeathEffect(pos) {
         const mesh = new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 32), new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));
         mesh.rotation.x = -Math.PI / 2;
@@ -1032,6 +1049,12 @@ export class Viewer3D {
             e.mesh.material.opacity = Math.max(0, 1 - k);
             e.beam.material.opacity = Math.max(0, 0.7 * (1 - k));
             if (e.grow) e.beam.scale.setScalar(1 + k * 2.5);
+            if (e.radius) {   // salpicón: llega a su radio enseguida y se apaga
+                const open = Math.min(1, k * 4);
+                e.mesh.scale.setScalar(e.radius * open);
+                e.beam.scale.set(e.radius * 0.6 * open, 1.2 * open, e.radius * 0.6 * open);
+                e.beam.material.opacity = Math.max(0, 0.4 * (1 - k * 2));
+            }
             if (k >= 1) {
                 this.scene.remove(e.mesh, e.beam);
                 e.mesh.geometry.dispose(); e.beam.geometry.dispose();

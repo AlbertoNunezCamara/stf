@@ -429,7 +429,7 @@ export class MatchPlayer {
         if (!this.isHealing && this.waitTime > 0) this.waitTime = Math.max(0, this.waitTime - dtSec * 1000);
 
         if (this.isHealing) {
-            this.tickHeal();
+            this.tickHeal(match);
         } else if (this.isBoxed && !this.isShockwaving) {
             this.boxTimer -= 50;
             if (this.boxTimer <= 0 || this.inStorm) {
@@ -1298,7 +1298,28 @@ export class MatchPlayer {
         return true;
     }
 
-    tickHeal() {
+    // A quién más alcanza mi salpicón: cualquiera (rival o compañero, bot o humano) en pie a
+    // menos de "radius" m, a mi altura (menos de un piso) y sin pared de por medio
+    splashTargets(match, radius = ITEMS.CHUG_SPLASH.radius) {
+        const zOf = (q) => typeof q.z === 'number' ? q.z : (World.ready ? World.heightAt(q.x, q.y) : 0);
+        const z = zOf(this), now = Date.now();
+        return ((match && match.alivePlayers) || []).filter(o => {
+            if (o === this || !o.alive || o.pendingDeath || o.isKnocked || o.inBus || o.isFlying) return false;
+            const oz = zOf(o);
+            if (Math.hypot(o.x - this.x, o.y - this.y) * 8 > radius || Math.abs(oz - z) > 3.5) return false;
+            return !Builds.segmentHit(match, this.x, this.y, z + 1, o.x, o.y, oz + 1, now)
+                && !(World.ready && Builds.mapHit(this.x, this.y, z + 1, o.x, o.y, oz + 1));
+        });
+    }
+
+    // Salpicón: cura healAmount en total, primero vida y lo que sobre, escudo
+    receiveSplash(info) {
+        const toHp = Math.max(0, Math.min(info.maxCap - this.hp, info.healAmount));
+        this.hp += toHp;
+        this.shield = Math.min(info.maxCap, this.shield + (info.healAmount - toHp));
+    }
+
+    tickHeal(match) {
         if (!this.alive) return;
         if (!this.isHealing || !this.activeHealItem) return;
 
@@ -1332,10 +1353,10 @@ export class MatchPlayer {
             if (item && item.key === info.key) { // Verify item still there (using .key)
                 // Apply Effect
                 if (info.type === "HEAL_BOTH") {
-                    // Salpicón: cura healAmount en total, primero vida y lo que sobre, escudo
-                    const toHp = Math.max(0, Math.min(info.maxCap - this.hp, info.healAmount));
-                    this.hp += toHp;
-                    this.shield = Math.min(info.maxCap, this.shield + (info.healAmount - toHp));
+                    this.receiveSplash(info);
+                    for (const o of this.splashTargets(match, info.radius)) o.receiveSplash(info);
+                    // (para dibujar la salpicadura: Viewer3D)
+                    this._splash = { t: Date.now(), x: this.x, y: this.y, z: this.z, r: info.radius };
                 } else if (info.type === "HEAL_SHIELD") {
                     this.shield = Math.min(info.maxCap, this.shield + info.healAmount);
                 } else if (info.type === "HEAL_HP") {
