@@ -344,10 +344,20 @@ export function reboot(vol = 1, at = 0) {
     g.connect(master);
     const buf = bufs.reboot && bufs.reboot[0];
     if (buf) {
+        // El fichero tiene el golpe final a los 6 s y luego se apaga: ralentizado a 0,6 el golpe cae
+        // justo a los 10 s; la cola muda se corta. La subida viene muy floja, así que se realza
+        const RATE = 0.6, END = 7.5, off = at * RATE;
+        const boost = [[0, 8], [6.7, 4], [10, 2.5]];     // [segundo del reboot, ganancia]
+        const env = ctx.createGain(), i = boost.findIndex(([s]) => s > at);
+        const [s0, v0] = boost[Math.max(0, (i < 0 ? boost.length : i) - 1)], [s1, v1] = boost[i < 0 ? boost.length - 1 : i];
+        env.gain.setValueAtTime(s1 > s0 ? v0 + (v1 - v0) * (at - s0) / (s1 - s0) : v1, t);
+        for (const [s, v] of boost) if (s > at) env.gain.linearRampToValueAtTime(v, t + s - at);
+        env.connect(g);
         const src = ctx.createBufferSource();
         src.buffer = buf;
-        src.connect(g);
-        src.start(t, Math.min(at, buf.duration));
+        src.playbackRate.value = RATE;
+        src.connect(env);
+        if (off < END) src.start(t, off, END - off);
     } else {
         for (let s = Math.ceil(at); s < 10; s++) tone(g, t + s - at, 0.45, 220 + s * 55, 330 + s * 75, 'sawtooth', 0.5);
         const end = t + Math.max(0, 10 - at);
