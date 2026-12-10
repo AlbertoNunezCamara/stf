@@ -1299,12 +1299,12 @@ export class MatchPlayer {
     }
 
     // A quién más alcanza mi salpicón: cualquiera (rival o compañero, bot o humano) en pie a
-    // menos de "radius" m, a mi altura (menos de un piso) y sin pared de por medio
+    // menos de "radius" m (derribados incluidos), a mi altura (menos de un piso) y sin pared de por medio
     splashTargets(match, radius = ITEMS.CHUG_SPLASH.radius) {
         const zOf = (q) => typeof q.z === 'number' ? q.z : (World.ready ? World.heightAt(q.x, q.y) : 0);
         const z = zOf(this), now = Date.now();
         return ((match && match.alivePlayers) || []).filter(o => {
-            if (o === this || !o.alive || o.pendingDeath || o.isKnocked || o.inBus || o.isFlying) return false;
+            if (o === this || !o.alive || o.pendingDeath || o.inBus || o.isFlying) return false;
             const oz = zOf(o);
             if (Math.hypot(o.x - this.x, o.y - this.y) * 8 > radius || Math.abs(oz - z) > 3.5) return false;
             return !Builds.segmentHit(match, this.x, this.y, z + 1, o.x, o.y, oz + 1, now)
@@ -1314,6 +1314,8 @@ export class MatchPlayer {
 
     // Salpicón: cura healAmount en total, primero vida y lo que sobre, escudo
     receiveSplash(info) {
+        // Derribado: rellena su "vida roja" (no le levanta: para eso sigue haciendo falta revivirle)
+        if (this.isKnocked) { this.knockedHp = Math.min(100, this.knockedHp + info.healAmount); return; }
         const toHp = Math.max(0, Math.min(info.maxCap - this.hp, info.healAmount));
         this.hp += toHp;
         this.shield = Math.min(info.maxCap, this.shield + (info.healAmount - toHp));

@@ -865,7 +865,7 @@ function useItem(match, p, slot, ray, now) {
     if (info.type === 'HEAL_SHIELD' && shieldFull) return note(p, 'El escudo ya está al máximo para eso');
     if (info.type === 'HEAL_HP' && hpFull) return note(p, 'La vida ya está al máximo para eso');
     // (lleno también se puede tirar si cura a alguien de al lado)
-    if (info.type === 'HEAL_BOTH' && shieldFull && hpFull && !p.splashTargets(match).some(o => o.hp < 100 || o.shield < 100)) return note(p, 'No te falta nada');
+    if (info.type === 'HEAL_BOTH' && shieldFull && hpFull && !p.splashTargets(match).some(o => o.isKnocked ? o.knockedHp < 100 : o.hp < 100 || o.shield < 100)) return note(p, 'No te falta nada');
     p.isHealing = true;
     p.activeHealItem = { slot, info };
     p.waitTime = info.timeToUse;
