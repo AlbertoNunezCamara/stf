@@ -189,7 +189,7 @@ export class FloorLootView {
     make(it) {
         const l = it.loot, g = new THREE.Group();
         let spin = null;
-        if (l.type === 'AMMO') {
+        if (l.type === 'AMMO' || l.type === 'MATS') {   // (MATS: materiales que se sueltan en dúo)
             const box = new THREE.Mesh(ammoBox(), AMMO_MATS[l.ammo] || AMMO_MATS.RIFLE);
             box.position.y = 0.16;
             g.add(box);
