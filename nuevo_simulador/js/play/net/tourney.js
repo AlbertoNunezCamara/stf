@@ -1000,6 +1000,8 @@ function closePlay() {
     window.__playOpen = false;
     document.exitPointerLock?.();
     if (view) { view.firing = false; view.keys.clear(); view.stop(); }
+    // Al salir de su partida, a la pantalla del torneo (clasificación, partidas...), no a la carrera
+    if (!S.mirrorOpen && !S.tourNone && (S.hostLive || (tv() && tv().has()))) openTour();
     setBar();
 }
 
