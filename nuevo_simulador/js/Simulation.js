@@ -325,7 +325,7 @@ export class Simulation {
             const count = Math.min(this.queue.length, teamsPerMatch);
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
-            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode, lobbyTeams);
+            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, lobbyTeams);
             this.activeMatches.push(match);
             this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
@@ -336,7 +336,7 @@ export class Simulation {
         // Take up to playersPerMatch from queue
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
-        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode);
+        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
         this.activeMatches.push(match);
         this.startHumanMatch(match);
         // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
