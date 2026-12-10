@@ -717,25 +717,6 @@ export class Match {
 
         });
 
-        // --- DUOS: REMATAR A DERRIBADOS ---
-        // USER REQUEST: rematar no es instantáneo — el enemigo tiene que dispararle de
-        // verdad (arma/alcance/cadencia reales, ver resolveFinishingShot), aunque con mucha
-        // más precisión que en un combate normal (un derribado no puede esquivar).
-        if (this.teamsInMatch) {
-            this.alivePlayers.filter(p => p.isKnocked).forEach(victim => {
-                if (!victim.alive || !victim.isKnocked) return; // pudo resolverse ya en este mismo tick
-                const finisher = this.alivePlayers.find(other =>
-                    other !== victim && other.alive && !other.isKnocked &&
-                    !(other.team && other.team === victim.team) &&
-                    !other.inBus && !other.isFlying &&
-                    Math.sqrt((other.x - victim.x) ** 2 + (other.y - victim.y) ** 2) < 8
-                );
-                if (finisher) {
-                    this.resolveFinishingShot(finisher, victim);
-                }
-            });
-        }
-
         // --- DISPAROS ---
         // Nada de "dados" de pelea por pareja: cada jugador dispara a quien su cerebro ha decidido
         // (ai/Brain.js), si le ve y lo tiene a tiro. Una construcción en medio se edita (si es
@@ -754,12 +735,18 @@ export class Match {
                 continue;
             }
             p._aimLostAt = 0;
-            if (!e.alive || e.pendingDeath || e.isKnocked || e.inBus || e.isFlying) continue;
+            // A un derribado no se le dispara solo: el jugador lo remata a clics (play/Human.js) y un
+            // bot, solo si su cerebro lo ha elegido como objetivo
+            if (!e.alive || e.pendingDeath || e.inBus || e.isFlying || (e.isKnocked && (p.isHuman || (p.team != null && e.team === p.team)))) continue;
             if (p._aimAt !== e) {
                 // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
                 p._aimAt = e;
                 const br = p.brain;
                 p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
+            }
+            if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
+                if (now >= (p._reactAt || 0)) this.resolveFinishingShot(p, e);
+                continue;
             }
             const dist = Math.hypot(p.x - e.x, p.y - e.y);
             if (dist > rangeOf('RIFLE')) continue;
