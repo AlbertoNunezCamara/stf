@@ -12,7 +12,7 @@
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
-import { ITEMS } from '../constants_utils.js';
+import { ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
@@ -178,13 +178,18 @@ export function goals(match, p, b, c, add, now) {
         }
     }
 
-    // Seguir al IGL (a 10-20 m; al jugador, más pegado)
+    // Formación: juntos casi siempre (a ~8-12 m; al final, pegados). Repartidos solo looteando su spot
+    // al principio sin rivales cerca. A ratos alguno se dispersa (más en los poco compenetrados)
+    const lootingSpot = match.phaseIndex <= 0 && p.spot && isWithinSpotArea(p.x, p.y, p.spot) && !(c.nearest && c.nearestD < 10);
+    if (!b.loner || now > b.loner.until) b.loner = { until: now + 40000 + rnd() * 30000, on: rnd() < (1 - k) * 0.5 };
+    const late = match.phaseIndex >= 4 || match.alivePlayers.length <= 14;
+    const far = humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
+    b.duoFar = lootingSpot || b.loner.on ? null : far;
     if (L && L !== p) {
-        // Formación según la fase: al principio repartidos por el spot (loot), en mid a 10-20 m y al
-        // final pegados; los compenetrados, más juntos
-        const phaseFar = match.phaseIndex <= 0 ? 5 : (match.phaseIndex >= 4 || match.alivePlayers.length <= 14) ? 1.1 : 2.6;
-        const far = humanLead ? 1.8 : phaseFar * (1.45 - k * 0.9);
-        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.3 + kk * 0.2) + Math.min(0.6, (dm - far) / (humanLead ? 5 : 14)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
+        if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.4 + k * 0.35) + Math.min(0.7, (dm - far) / (humanLead ? 5 : 6)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
+    } else if (L === p && !mate.isHuman && dm > far * 2.2) {
+        // El IGL tampoco se aleja: si su compañero se ha quedado atrás, va hacia él
+        add('FOLLOW', 0.35 + kk * 0.25 + Math.min(0.4, (dm - far * 2.2) / 10), { x: mate.x, y: mate.y, far, why: `Se ha separado de ${mate.nombre}: se junta con él` });
     }
 
     // Le están dando al compañero: a por el que le da
@@ -224,10 +229,10 @@ export function goals(match, p, b, c, add, now) {
     // Misma caja: el compañero se encaja (curarse, aguantar, surge...) → se mete en la casilla de
     // al lado y hacen una caja doble sin pared en medio (los compenetrados casi siempre)
     const boxed = boxedStill(match, mate);
-    if (boxed && !c.inStorm && dm < 4.5 && (p.totalMaterials || 0) >= 40) {
-        if (!b.pairDec || now > b.pairDec.until) b.pairDec = { until: now + 6000, yes: rnd() < 0.2 + k * 0.8 };
+    if (boxed && !c.inStorm && dm < 6 && (p.totalMaterials || 0) >= 30) {
+        if (!b.pairDec || now > b.pairDec.until) b.pairDec = { until: now + 6000, yes: rnd() < 0.35 + k * 0.65 };
         const t = b.pairDec.yes && pairTile(match, p, mate);
-        if (t) add('PAIRBOX', 0.8 + k * 0.35 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
+        if (t) add('PAIRBOX', 0.95 + k * 0.3 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
     } else b.pairDec = null;
 
     // Lo que le ha soltado el compañero: ir a cogerlo (a veces ni se entera y se queda ahí)
@@ -253,7 +258,7 @@ function tradeOption(match, p, b, c, add, now) {
 function boxedStill(match, m) {
     if (Math.hypot(m.vx || 0, m.vy || 0) * 20 > 0.15) return false;
     if (!m.isHuman && !m.isBoxed && !m.isHealing) return false;
-    return Builds.enclosure(match, m).walls >= (m.isHuman ? 3 : 2);
+    return Builds.enclosure(match, m).walls >= (m.isHuman ? 3 : 1);
 }
 
 // Casilla de al lado de la del compañero (la del lado en que está), andable
@@ -280,14 +285,28 @@ function wallBetween(match, p, gx, gy, dir) {
 export function pairMove(match, p, b, g, now) {
     const mate = p.teammate;
     const boxed = mate && up(mate) && boxedStill(match, mate);
-    if (!boxed) { g.done = true; p._duoDir = null; if (mate) mate._duoDir = null; return null; }
+    if (!boxed) { g.done = true; b.pairStart = 0; p._duoDir = null; if (mate) mate._duoDir = null; return null; }
     const t = pairTile(match, p, mate);
     if (!t) { g.done = true; return null; }
     const dT = hyp(p.x, p.y, t.x, t.y);
-    if (dT > 0.55) { p._duoDir = null; return { x: t.x, y: t.y }; }
+    // "Espérame en la caja": el compañero aguanta encajado mientras llega y un rato juntos
+    // (como mucho ~7 s si no hay peligro: luego cada uno sigue con lo suyo)
+    if (!b.pairStart) b.pairStart = now;
+    const hold = (danger) => { if (mate.isHuman || !mate.brain) return; mate.boxTimer = Math.max(mate.boxTimer || 0, 1500); mate.brain.coverUntil = Math.max(mate.brain.coverUntil || 0, now + 1500); };
+    const danger = p.lastThreat && now - (p.lastThreatTime || 0) < 4000;
+    if (now - b.pairStart < 7000 || danger) hold();
+    // Metido aún en su propia caja: abre la pared hacia su compañero para ir a juntarse
+    if (dT > 0.3 && now >= (b.openWallAt || 0) && Builds.enclosure(match, p).walls >= 2) {
+        b.openWallAt = now + 900;
+        const pgx = Builds.tileOf(p.x), pgy = Builds.tileOf(p.y), ddx = t.gx - pgx, ddy = t.gy - pgy;
+        const dir = Math.abs(ddx) >= Math.abs(ddy) ? (ddx > 0 ? 1 : 3) : (ddy > 0 ? 2 : 0);
+        const q = (ddx || ddy) && wallBetween(match, p, pgx, pgy, dir);
+        if (q) { Builds.damage(match, q, 99999); H.say(match, p, 'openbox', 'Abro y voy contigo', now, 12000); }
+    }
+    if (dT > 0.95) { p._duoDir = null; return { x: t.x, y: t.y }; }
     if (dT > 0.1) {
         // Últimos pasos hasta el centro de la casilla (el movimiento normal da por llegado antes)
-        const k = Math.min(1, 0.045 / dT), nx = p.x + (t.x - p.x) * k, ny = p.y + (t.y - p.y) * k;
+        const k = Math.min(1, 0.06 / dT), nx = p.x + (t.x - p.x) * k, ny = p.y + (t.y - p.y) * k;
         if (!Builds.moveBlocked(match, p, p.x, p.y, nx, ny)) { p.x = nx; p.y = ny; }
         else if (now - (b.pairStuck || (b.pairStuck = now)) > 2500) { b.pairStuck = 0; g.done = true; return null; }
         if (dT > 0.2) return null;
@@ -306,7 +325,7 @@ export function pairMove(match, p, b, g, now) {
 }
 
 // Compañero del jugador: no se va por su cuenta (lootear lejos, rotar solo, perseguir a uno lejos)
-const FREE = new Set(['STORM', 'REVIVE', 'REBOOT', 'HEAL', 'FOLLOW', 'COVER', 'DISENGAGE']);
+const FREE = new Set(['STORM', 'REVIVE', 'REBOOT', 'HEAL', 'FOLLOW', 'COVER', 'DISENGAGE', 'PAIRBOX']);
 export function filter(match, p, b, opts, c, now) {
     const L = leaderOf(match, p);
     // Repartirse el loot: no ir los dos al mismo cofre u objeto
@@ -314,6 +333,15 @@ export function filter(match, p, b, opts, c, now) {
     if (mg && mg.x != null && (mg.type === 'LOOT' || mg.type === 'PICKUP')) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
+    }
+    // Dúo de bots: lo que le aleja mucho de su compañero (lootear, picar, perseguir lejos) pesa menos
+    if (mate && !mate.isHuman && up(mate) && b.duoFar && !c.inStorm) {
+        const k = sync(p), lim = b.duoFar * 2.5;
+        for (const op of opts) {
+            if (FREE.has(op.type) || op.x == null || op.type === 'ROTATE') continue;
+            const dM = hyp(op.x, op.y, mate.x, mate.y);
+            if (dM > lim) op.score -= Math.min(0.5, (dM - lim) * 0.06) * (0.4 + k);
+        }
     }
     if (!L || L === p || !L.isHuman || c.inStorm) return;
     const o = activeOrder(match, p, now);
@@ -430,6 +458,7 @@ export function tick(match, p, b, now) {
     }
     if (p._duoDir != null && (!p.isBoxed || hyp(p.x, p.y, mate.x, mate.y) > 0.8)) p._duoDir = null;
     const k = sync(p), g = b.goal;
+    if (!g || g.type !== 'PAIRBOX') b.pairStart = 0;
     // Asomarse a la vez: el compañero dispara al mismo → él también (si le ve)
     if (g && (g.type === 'FIGHT' || g.type === 'THIRD') && g.target && !p.shootTarget) {
         const on = mate.isHuman ? humanTarget(match, mate, now) === g.target : mate.shootTarget === g.target;
