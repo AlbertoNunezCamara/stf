@@ -1641,6 +1641,7 @@ export class Match {
     cascadeFinalizeKnockedTeammate(mp, winner = null) {
         if (!mp || !mp.alive) return;
         this.grantKillMats(winner, mp);
+        Loot.dropAll(this, mp);   // derribado: su botín cae ahora, al quedar eliminado
         mp.isKnocked = false;
         mp.alive = false;
         mp.pendingDeath = false;
