@@ -371,6 +371,8 @@ const SPECIAL_CUPS = [['ELIMINATION', 3], ['KILL_RACE', 5], ['ELIMINATION', 7], 
 const SPECIAL_PR = 0.5;
 
 // Eventos de una cup: Elimination y Kill Race son un solo día; las Cash Cup, Open (martes) + Final (miércoles)
+const DUO_FINAL_TOP = 12; // dúos que pasan del Open a la Final (lobbies de 24 = 12 dúos)
+
 function cupEvents(kind, n, tueDate, wedDate) {
     if (kind === 'ELIMINATION') return [new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, SPECIAL_PR)];
     if (kind === 'KILL_RACE') return [new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, SPECIAL_PR)];
@@ -379,7 +381,7 @@ function cupEvents(kind, n, tueDate, wedDate) {
     const open = new CalendarEvent(tueDate, isDuos ? 'DUOS_CASH_CUP_OPEN' : 'SOLO_CASH_CUP_OPEN', `${label} Open #${n}`, 1);
     const final = new CalendarEvent(wedDate, isDuos ? 'DUOS_CASH_CUP_FINALS' : 'SOLO_CASH_CUP_FINAL', `${label} Final #${n}`, 1.5, {
         qualifiesFrom: open.id,
-        qualifyTop: isDuos ? 10 : 20 // duos: 10 equipos; solo: 20 jugadores
+        qualifyTop: isDuos ? DUO_FINAL_TOP : 20 // duos: 12 equipos (un lobby); solo: 20 jugadores
     });
     return [open, final];
 }
@@ -395,14 +397,24 @@ function migrateCupCalendar(career) {
     const key = (d) => d.year * 10000 + d.month * 100 + d.day;
     const sig = (list) => list.map(e => `${e.presetId}@${key(e.date)}`).sort().join(',');
     const today = key(career.currentDate || { year: 0, month: 0, day: 0 });
+    // Finales de dúos por jugar: ahora pasan DUO_FINAL_TOP dúos (antes 10)
+    career.calendar.forEach(e => { if (e.presetId === 'DUOS_CASH_CUP_FINALS' && e.status === 'SCHEDULED') e.qualifyTop = DUO_FINAL_TOP; });
     const cur = career.calendar.filter(e => CUP_PRESETS.has(e.presetId));
     const parentDone = (e) => e.qualifiesFrom && career.calendar.find(x => x.id === e.qualifiesFrom)?.status === 'COMPLETED';
     const kept = cur.filter(e => e.status !== 'SCHEDULED' || key(e.date) <= today || parentDone(e));
     const keptDays = new Set(kept.map(e => key(e.date)));
     const add = [];
-    for (const e of generateSeasonCalendar(career.absoluteSeason, career.lobbySize)) {
-        if (!CUP_PRESETS.has(e.presetId) || key(e.date) <= today || keptDays.has(key(e.date))) continue;
-        if (e.qualifiesFrom && !add.some(x => x.id === e.qualifiesFrom)) continue; // final sin su Open
+    const gen = generateSeasonCalendar(career.absoluteSeason, career.lobbySize);
+    for (const e of gen) {
+        if (!CUP_PRESETS.has(e.presetId) || keptDays.has(key(e.date))) continue;
+        if (e.qualifiesFrom && !add.some(x => x.id === e.qualifiesFrom)) {
+            // Su Open ya está en el calendario (es de hoy o ya se jugó): la final se engancha a ese Open.
+            // (Antes se descartaba y la carrera se quedaba sin la final de esa cup.)
+            const genOpen = gen.find(x => x.id === e.qualifiesFrom);
+            const keptOpen = genOpen && kept.find(x => x.presetId === genOpen.presetId && key(x.date) === key(genOpen.date));
+            if (!keptOpen || key(e.date) < today || kept.some(x => x.qualifiesFrom === keptOpen.id)) continue;
+            e.qualifiesFrom = keptOpen.id;
+        } else if (key(e.date) <= today) continue;
         add.push(e);
     }
     const target = [...kept, ...add];
@@ -430,7 +442,7 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
     const evalCup = new CalendarEvent(evalDate, 'EVALUATION_CUP', 'Evaluation Cup', 0.5);
     events.push(evalCup);
 
-    // --- 6 DUOS CASH CUPS POR TEMPORADA (Open martes + Final miércoles, lobbies de 20) ---
+    // --- 6 DUOS CASH CUPS POR TEMPORADA (Open martes + Final miércoles, lobbies de 24 = 12 dúos) ---
     const excludedCashCupWeeks = [1, 3, 5, 7, 10, 12];
     const cupWeeks = [];
     for (let week = 1; week <= 12; week++) if (!excludedCashCupWeeks.includes(week)) cupWeeks.push(week);
@@ -1012,7 +1024,7 @@ class Career {
         const teamForm = new Map(teams.map(t => [t.id, (form.get(t.members[0].id) + form.get(t.members[1].id)) / 2 + (t.chem - 2) * 1.0]));
         const acc = new Map(teams.map(t => [t.id, { points: 0, kills: 0, gamesPlayed: 0 }]));
         for (let g = 0; g < config.maxGames; g++) {
-            // lobbies de 10 equipos (= 20 jugadores)
+            // lobbies de 12 equipos (= 24 jugadores)
             fastSimMatch(teams, config.scoring, config.playersPerMatch / 2, teamForm).forEach((v, id) => {
                 const a = acc.get(id);
                 // Cada dúo eliminado son 2 jugadores: 2 kills (y sus puntos de kill)
@@ -2686,7 +2698,7 @@ function _getFormatDescriptions(F) {
                             <div class="format-phase-text">Los ${F.ccFinal} clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
                         </div>
                     </div>
-                    <div class="format-note"><i class="fas fa-info-circle"></i> Seis Duos Cash Cup por temporada (lobbies de 20). Además, copas especiales con PR x0,5: Elimination Cup y Kill Race.</div>
+                    <div class="format-note"><i class="fas fa-info-circle"></i> Seis Duos Cash Cup por temporada (lobbies de 24 = 12 dúos; los 12 mejores dúos del Open juegan la Final). Además, copas especiales con PR x0,5: Elimination Cup y Kill Race.</div>
                 </div>
             `
         },
