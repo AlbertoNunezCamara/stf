@@ -1626,8 +1626,22 @@ export class Match {
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
     // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (sin rematador),
     // usando sus propias kills/tiempo de vida acumulados hasta ahora.
-    cascadeFinalizeKnockedTeammate(mp) {
+    // Con construcciones: quien elimina recibe 100 de cada material más los que llevara el
+    // eliminado; lo que pase de su máximo queda en el suelo donde cayó este
+    grantKillMats(winner, loser) {
+        if (!World.ready || !winner || winner === loser || !winner.materials) return;
+        for (const m of ['wood', 'stone', 'metal']) {
+            const total = Math.floor(100 + ((loser.materials && loser.materials[m]) || 0));
+            const left = Loot.addMat(winner, m, total);
+            if (left > 0) Loot.drop(this, loser.x, loser.y, loser.z, { type: 'MAT', mat: m, count: left }, 0.4);
+            if (loser.materials) loser.materials[m] = 0;
+        }
+    }
+
+    cascadeFinalizeKnockedTeammate(mp, winner = null) {
         if (!mp || !mp.alive) return;
+        this.grantKillMats(winner, mp);
+        Loot.dropAll(this, mp);   // derribado: su botín cae ahora, al quedar eliminado
         mp.isKnocked = false;
         mp.alive = false;
         mp.pendingDeath = false;
@@ -1662,19 +1676,13 @@ export class Match {
         // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
         this.snapshotDeathContext(loser);
 
-        // Con construcciones: el ganador recoge los materiales del eliminado
-        if (World.ready && winner && winner.materials && loser.materials && winner !== loser) {
-            for (const m of ['wood', 'stone', 'metal']) {
-                winner.materials[m] = Math.min(winner.maxMaterials || 500, (winner.materials[m] || 0) + (loser.materials[m] || 0));
-                loser.materials[m] = 0;
-            }
-        }
+        this.grantKillMats(winner, loser);
 
         // Duos: si el compañero está derribado (no puede seguir jugando ni reanimarse a sí
         // mismo), el equipo queda eliminado ahora mismo con esta muerte — se le da por caído
         // también a él, en el mismo instante (nadie queda para reanimarlo).
         if (loser.team && loser.teammate && loser.teammate.isKnocked) {
-            this.cascadeFinalizeKnockedTeammate(loser.teammate);
+            this.cascadeFinalizeKnockedTeammate(loser.teammate, winner);
         }
 
         // LOG ANTES del cleanup (rank calculado antes de sacar al jugador de alivePlayers)

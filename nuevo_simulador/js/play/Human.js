@@ -921,6 +921,8 @@ const isItemSlot = (s) => s === 'slot3' || s === 'slot4' || s === 'slot5';
 
 // Coger un objeto del suelo. Nada se cambia solo: si no cabe, se cambia por lo que tengas en la
 // mano (del mismo tipo) y eso se queda en el suelo.
+export const canSwapWeapon = (p, slot) => p.held === slot && !p.buildMode;
+
 export function pickup(match, p, it) {
     const l = it.loot, inv = p.inventory;
     if (l.type === 'AMMO') {
@@ -940,6 +942,8 @@ export function pickup(match, p, it) {
     if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
         const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
         const old = inv[s];
+        // Cambiar un arma por otra: solo con esa en la mano (construyendo no la llevas)
+        if (old && !canSwapWeapon(p, s)) return note(p, `Ten ${s === 'rifle' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${s === 'rifle' ? 'lo' : 'la'}`);
         Loot.removeFloor(match, it);
         if (old) Loot.drop(match, p.x, p.y, footZ(p), { type: old.type, rarity: old.rarity, mag: p._ammo[old.type] || 0 }, 0.15);
         inv[s] = { type: l.type, rarity: l.rarity };

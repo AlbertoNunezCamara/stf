@@ -964,6 +964,8 @@ export class PlayView extends Viewer3D {
         const r = RARITY[l.rarity] || RARITY.COMUN;
         const cur = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
         const name = `<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`;
+        const slot = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
+        if (cur && !Human.canSwapWeapon(p, slot)) return `${name}: ten ${l.type === 'RIFLE' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${l.type === 'RIFLE' ? 'lo' : 'la'}`;
         return `Pulsa ${k} para coger ${name}` + (cur ? ` (sueltas la ${esc((RARITY[cur.rarity] || RARITY.COMUN).name.toLowerCase())})` : '');
     }
 
