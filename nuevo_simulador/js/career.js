@@ -4056,7 +4056,7 @@ function _openPlayerDetailModal(career, playerId) {
                     const theirs = incoming.find(r => r.from === player.id);
                     if (theirs) return html + `<div class="player-detail-spot-moves">Te ha pedido jugar juntos ${btn('accept', 'Aceptar', `data-req="${theirs.id}"`)} ${btn('reject', 'Rechazar', `data-req="${theirs.id}"`)}</div>`;
                     if (outgoing.some(r => r.to === player.id)) return html + '<div class="player-detail-spot-moves"><i class="fas fa-paper-plane"></i> Petición enviada: contestará mañana.</div>';
-                    return html + `<div class="player-detail-spot-moves">${btn('ask', '<i class="fas fa-handshake"></i> Pedirle dúo')}${mate ? ' <small>(tendría que dejar a su pareja)</small>' : ''}</div>`;
+                    return html + `<div class="player-detail-spot-moves">${btn('ask', '<i class="fas fa-handshake"></i> Pedirle dúo', `data-pid="${player.id}"`)}${mate ? ' <small>(tendría que dejar a su pareja)</small>' : ''}</div>`;
                 })()}
                 ${(() => {
                     const others = Object.entries(player.prestige || {}).filter(([k, v]) => k !== player.spot && v >= 0.5).sort((a, b) => b[1] - a[1]);

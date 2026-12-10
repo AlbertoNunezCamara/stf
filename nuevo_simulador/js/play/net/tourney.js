@@ -246,6 +246,7 @@ function onGuestLink(link) {
         }
         if (m.t === 'me') renameGuest(h, m);
         if (m.t === 'do' && S.dedicated) hostDo(h, m);
+        if (m.t === 'duo') hostDuo(h, m);
     };
     S.pending.add(h);   // (cuenta como invitado cuando diga hola)
     showBadge();
@@ -352,6 +353,27 @@ function hostDo(h, m) {
         if (n > 0 && c.startSkipTo(c.currentDay + n, { onEnd: () => { saveCareer(c); } })) say(`⏩ ${who} salta ${n} día${n === 1 ? '' : 's'}`);
     }
     if (m.what === 'skip-stop') c.cancelSkip();
+}
+
+// Peticiones de dúo de la carrera desde la ficha de un invitado: se hacen aquí, con su jugador
+async function hostDuo(h, m) {
+    const c = activeCareer();
+    if (S.mode !== 'carrera' || !c) return;
+    const D = await import('../../duos.js');
+    const req = Number(m.req);
+    const r = (c.duo && c.duo.requests || []).find(x => x.id === req);
+    const res = m.act === 'ask' ? D.sendDuoRequest(c, h.pid, Number(m.to))
+        : m.act === 'accept' || m.act === 'reject' ? (r && r.to === h.pid ? D.answerDuoRequest(c, req, m.act === 'accept') : { ok: false, error: 'La petición ya no está disponible' })
+        : m.act === 'leave' ? D.leaveDuo(c, h.pid) : null;
+    if (!res) return;
+    if (!res.ok) { h.send({ t: 'note', text: '⚠️ ' + res.error }); return; }
+    saveCareer(c);
+    const to = m.act === 'ask' ? c.players.find(p => p.id === Number(m.to)) : null;
+    const t = m.act === 'ask' ? `📨 ${h.guest.name} le ha pedido dúo a ${to ? to.nombre : 'un jugador'}`
+        : m.act === 'accept' ? `🤝 ${h.guest.name} ha aceptado una petición de dúo`
+        : m.act === 'reject' ? `✋ ${h.guest.name} ha rechazado una petición de dúo` : `👋 ${h.guest.name} ha dejado su dúo`;
+    toast(t);
+    for (const x of live()) if (x !== h) x.send({ t: 'note', text: t });
 }
 
 function hostTick() {
@@ -689,6 +711,17 @@ function enterGuestUI() {
     });
     document.addEventListener('change', (e) => {
         if (e.target.id === 'career-player-spot' && S.guest) S.guest.send({ t: 'me', spot: e.target.value });
+    }, true);
+    // Peticiones de dúo desde las fichas de la carrera: las hace el anfitrión (en esta copia no valdrían)
+    document.addEventListener('click', (e) => {
+        const b = e.target.closest && e.target.closest('[data-duo]');
+        if (!b || !S.guest || S.mode !== 'carrera') return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        S.guest.send({ t: 'duo', act: b.dataset.duo, req: b.dataset.req ? Number(b.dataset.req) : null, to: b.dataset.pid ? Number(b.dataset.pid) : null });
+        toast('📨 Enviado: se verá en tu carrera en un momento');
+        $('career-player-modal')?.classList.remove('active');   // (la ficha se rehace con los datos nuevos)
+        S.careerDirty = true;
     }, true);
     // "Volver" en la pantalla del torneo: a sus menús (el torneo sigue; vuelve con «Ver el torneo»)
     document.addEventListener('click', (e) => {
