@@ -1130,9 +1130,11 @@ export class PlayView extends Viewer3D {
 
         // Vida y escudo
         this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;
-        this.el.hp.style.width = `${Math.max(0, Math.min(100, p.hp))}%`;
+        const life = p.isKnocked ? (p.knockedHp || 0) : p.hp;   // derribado: la vida roja
+        this.el.hp.parentElement.classList.toggle('knocked', !!p.isKnocked);
+        this.el.hp.style.width = `${Math.max(0, Math.min(100, life))}%`;
         this.el.shtxt.textContent = `🛡️ ${Math.ceil(p.shield)}`;
-        this.el.hptxt.textContent = `❤️ ${Math.ceil(p.hp)}`;
+        this.el.hptxt.textContent = `${p.isKnocked ? '🩸' : '❤️'} ${Math.max(0, Math.ceil(life))}`;
 
         // Materiales
         const m = p.materials || {};
@@ -1168,7 +1170,12 @@ export class PlayView extends Viewer3D {
 
         // Aviso contextual
         let prompt = '';
+        const mate = p.teammate;
+        const secs = (q) => Math.ceil((q.reviveTimer > 0 ? q.reviveTimer : this.match?.REVIVE_DURATION_MS || 4000) / 1000);
         if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
+        else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s` : 'Derribado · espera a que tu compañero te reanime';
+        else if (p.isReviving && mate) prompt = `Reanimando a ${esc(mate.nombre)}… ${secs(p)} s`;
+        else if (Human.reviveTarget(p)) prompt = `Mantén <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
         else if (p.inBus) prompt = p.autoDrop
             ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
             : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;

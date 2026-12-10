@@ -48,6 +48,7 @@
 .ph-bar div { height: 100%; transition: width 0.15s; }
 .ph-bar.sh div { background: linear-gradient(90deg, #0ea5e9, #38bdf8); }
 .ph-bar.hp div { background: linear-gradient(90deg, #16a34a, #4ade80); }
+.ph-bar.hp.knocked div { background: linear-gradient(90deg, #991b1b, #ef4444); }
 .ph-bar span { position: absolute; left: 8px; top: 0; line-height: 20px; font-size: 0.8rem; font-weight: 900; }
 .ph-mats { position: absolute; right: 18px; bottom: 96px; display: flex; gap: 6px; }
 .ph-mats div { display: flex; align-items: center; gap: 5px; background: rgba(0,0,0,0.55); padding: 4px 9px; border-radius: 6px; font-weight: 700; font-size: 0.9rem; border: 2px solid transparent; }

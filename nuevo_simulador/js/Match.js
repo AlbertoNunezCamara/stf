@@ -1614,6 +1614,10 @@ export class Match {
         defender.hp = 0;
         defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
         this.clearPendingDeath(defender);
+        // Lo que estuviera haciendo se corta (si no, seguiría al reanimarle)
+        defender.isHealing = defender.isOpeningChest = defender.isReviving = defender.isRebooting = false;
+        defender.activeHealItem = null;
+        defender.waitTime = defender.reviveTimer = defender.rebootTimer = 0;
         if (attacker) {
             defender.lastAttacker = attacker;
             defender.lastAttackerTime = Date.now();
