@@ -244,7 +244,7 @@ export class Atmosphere {
         water.position.y = WATER_LEVEL;
         water.renderOrder = 1;
         this.scene.add(water);
-        if (waterSurf) this.createInlandWater(terrainInfo, mat, depthTexOf((k) => waterSurf[k] === waterSurf[k] ? (waterSurf[k] - heights[k]) * 1.5 : 0));   // (x1,5: algo más de color, es poco hondo)
+        if (waterSurf) this.createInlandWater(terrainInfo, mat, depthTexOf((k) => waterSurf[k] === waterSurf[k] ? (waterSurf[k] - heights[k]) * 2.6 : 0));   // (x2,6: color de agua aunque sea poco honda)
         return water;
     }
 

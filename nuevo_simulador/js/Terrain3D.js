@@ -118,11 +118,33 @@ function buildWaterSurface(h) {
     }
     let count = 0;
     for (let k = 0; k < NN; k++) if (wet[k] && !sea[k]) { inland[k] = 1; count++; }
+    // Hoyos sueltos del relieve (agua de interior sin río ni lago dibujado en el mapa): se rellenan
+    // hasta la orilla más baja que los rodea y dejan de ser agua
+    const nb4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const seen = new Uint8Array(NN);
+    for (let k0 = 0; k0 < NN; k0++) {
+        if (!inland[k0] || seen[k0]) continue;
+        const comp = [k0];
+        seen[k0] = 1;
+        let real = false, rim = Infinity;
+        for (let c = 0; c < comp.length; c++) {
+            const k = comp[c], i = k % N, j = (k - i) / N;
+            if (river(k) > 0.12 || biomeAt(i / K, j / K) === BIOME.WATER) real = true;
+            for (const [di, dj] of nb4) {
+                const a = i + di, b = j + dj;
+                if (a < 0 || b < 0 || a >= N || b >= N) continue;
+                const q = b * N + a;
+                if (inland[q]) { if (!seen[q]) { seen[q] = 1; comp.push(q); } } else if (!sea[q]) rim = Math.min(rim, h[q]);
+            }
+        }
+        if (real) continue;
+        const fill = Math.max(WL + 0.3, Number.isFinite(rim) ? rim + 0.05 : WL + 0.3);
+        for (const k of comp) { h[k] = Math.max(h[k], fill); inland[k] = 0; count--; }
+    }
     const out = new Float32Array(NN).fill(NaN);
     if (!count) return out;
     // Orilla: alturas de lo seco que toca el agua (el mar cuenta como orilla a su nivel)
     const bv = new Float32Array(NN), bm = new Float32Array(NN);
-    const nb4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (let k = 0; k < NN; k++) {
         if (inland[k]) continue;
         const i = k % N, j = (k - i) / N;
@@ -153,6 +175,19 @@ function buildWaterSurface(h) {
         if (n) F[k] = s / n;
     }
     for (let k = 0; k < NN; k++) if (inland[k]) out[k] = Math.max(WL, (isNaN(F[k]) ? WL + WATER_DROP : F[k]) - WATER_DROP);
+    // Fondo poco hondo: como mucho BED_RIVER m bajo el agua (BED_LAKE en los lagos del mapa), menos en
+    // la orilla. Antes los cauces se excavaban hasta -2,2 m aunque la orilla estuviera a 20 m (gargantas)
+    const BED_RIVER = 1.5, BED_LAKE = 2.2;
+    const inF = new Float32Array(NN);
+    for (let k = 0; k < NN; k++) inF[k] = inland[k];
+    const frac = boxBlur(inF, N, 2);
+    for (let k = 0; k < NN; k++) {
+        if (!inland[k]) continue;
+        const i = k % N, j = (k - i) / N;
+        const maxD = biomeAt(i / K, j / K) === BIOME.WATER ? BED_LAKE : BED_RIVER;
+        const t = Math.max(0, Math.min(1, (frac[k] - 0.45) / 0.5));
+        h[k] = Math.max(h[k], out[k] - (0.35 + (maxD - 0.35) * t));
+    }
     // Un anillo más (8 vecinos) para que la malla del agua se meta bajo la orilla; en el mar, a su nivel
     const ring = new Float32Array(NN).fill(NaN);
     for (let k = 0; k < NN; k++) {
@@ -211,7 +246,8 @@ const maskIdx = (mx, my) => {
     return j * MRES + i;
 };
 export const roadAt = (mx, my) => roadMask ? roadMask[maskIdx(mx, my)] : 0;
-export const isWaterAt = (mx, my) => terrainAt(mx, my) < -0.5;
+// Agua: el mar (fondo bajo -0,5) y los ríos y lagos con algo de fondo
+export const isWaterAt = (mx, my) => { const t = terrainAt(mx, my), ws = waterSurfaceAt(mx, my); return t < -0.5 || (ws === ws && ws - t > 0.6); };
 
 // ---------- Ruido determinista ----------
 export function hash(x, y) {
@@ -884,11 +920,70 @@ async function loadVegetation(isOccupied) {
     if (json) {
         const items = itemsFromJSON(json, VEG_ENV);
         for (const k of Object.keys(items)) items[k] = items[k].filter(it => vegAllowed(it[0], it[1]));
-        console.info(`[Vegetación] ${VEGETATION_URL}: ${Object.values(items).reduce((n, l) => n + l.length, 0)} ejemplares`);
+        addExtraVegetation(items, isOccupied);
+        console.info(`[Vegetación] ${VEGETATION_URL} + extra: ${Object.values(items).reduce((n, l) => n + l.length, 0)} ejemplares`);
         return items;
     }
     console.info(`[Vegetación] Sin ${VEGETATION_URL}: se genera la procedural (exportVegetationJSON() la guarda)`);
     return layoutVegetation(isOccupied);
+}
+
+// Más piedras (sobre todo) y árboles repartidos por el mapa, además de los del JSON: siempre los
+// mismos (semilla fija), lejos de los que ya hay, de pueblos, carreteras y agua
+function addExtraVegetation(items, isOccupied) {
+    const rand = mulberry32(90210);
+    const CELLG = 1, GN = 100 / CELLG, grid = new Map();
+    const key = (x, y) => Math.floor(x / CELLG) * 1000 + Math.floor(y / CELLG);
+    const addGrid = (x, y) => { const k = key(x, y); (grid.get(k) || grid.set(k, []).get(k)).push(x, y); };
+    for (const list of Object.values(items)) for (const it of list) addGrid(it[0], it[1]);
+    const free = (x, y, d) => {
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+            const l = grid.get(key(x + a * CELLG, y + b * CELLG));
+            if (l) for (let i = 0; i < l.length; i += 2) if (Math.hypot(l[i] - x, l[i + 1] - y) < d) return false;
+        }
+        return true;
+    };
+    const ok = (x, y) => {
+        if (x < 1 || y < 1 || x > 99 || y > 99) return false;
+        const b = biomeAt(x, y);
+        if (b === BIOME.WATER || b === BIOME.PAVED || isOccupied(x, y) || roadAt(x, y) || !vegAllowed(x, y)) return false;
+        const ws = waterSurfaceAt(x, y);
+        if (ws === ws || riverField[maskIdx(x, y)] > 0.05) return false;
+        return terrainAt(x, y) >= 0.4;
+    };
+    const put = (kind, x, y, s0, s1) => {
+        const sc = s0 + rand() * (s1 - s0);
+        items[kind].push([x, y, groundAt(x, y), sc, sc * (0.8 + rand() * 0.4), sc * (0.85 + rand() * 0.3), 0, rand() * Math.PI * 2, 0]);
+        addGrid(x, y);
+    };
+    let rocks = 0, trees = 0;
+    const STEP = 0.5;
+    for (let my = 0.5; my < 99.5; my += STEP) for (let mx = 0.5; mx < 99.5; mx += STEP) {
+        const x = mx + (rand() - 0.5) * STEP, y = my + (rand() - 0.5) * STEP;
+        const r = rand(), r2 = rand();
+        if (!ok(x, y)) continue;
+        const b = biomeAt(x, y), g = terrainAt(x, y);
+        // Piedras: más en montaña, nieve y secano; a veces en grupitos de 2-3
+        const pRock = 0.011 + (g > 12 ? 0.012 : 0) + (b === BIOME.DRY || b === BIOME.SNOW || b === BIOME.SAND ? 0.008 : 0);
+        if (r < pRock && free(x, y, 0.7)) {
+            put('rock', x, y, 0.6, 2.0); rocks++;
+            const extra = r2 < 0.35 ? 1 + Math.floor(rand() * 2) : 0;
+            for (let e = 0; e < extra; e++) {
+                const a = rand() * Math.PI * 2, d = 0.35 + rand() * 0.35, ex = x + Math.cos(a) * d, ey = y + Math.sin(a) * d;
+                if (ok(ex, ey) && free(ex, ey, 0.3)) { put('rock', ex, ey, 0.5, 1.2); rocks++; }
+            }
+            continue;
+        }
+        // Árboles: algunos más donde ya pega (bosque, pradera, nieve)
+        const clump = fbm(x * 0.4 + 11, y * 0.4);
+        const pTree = b === BIOME.FOREST ? 0.14 * clump : b === BIOME.SNOW ? 0.06 * clump : b === BIOME.GRASS || b === BIOME.DRY ? 0.03 * clump : 0;
+        if (r2 < pTree && free(x, y, 0.9)) {
+            if (b === BIOME.SNOW) put('snowPine', x, y, 0.9, 1.4);
+            else put(clump > 0.55 ? 'pine' : 'round', x, y, 0.85, 1.4);
+            trees++;
+        }
+    }
+    console.info(`[Vegetación] +${rocks} piedras y +${trees} árboles`);
 }
 
 // JSON de la vegetación actual (para guardarlo como data/vegetacion.json y editarlo a mano o con otra herramienta)
