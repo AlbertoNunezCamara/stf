@@ -255,6 +255,7 @@ export const ITEMS = {
         key: "CHUG_SPLASH",
         name: "Salpicón Saludable",
         type: "HEAL_BOTH",            // 20 en total: primero vida y lo que sobre, escudo
+        radius: 5,                    // m: cura igual a todo el que esté dentro, sea del equipo que sea
         healAmount: 20,
         maxCap: 100,
         maxStack: 6,
