@@ -835,6 +835,9 @@ export class Match {
                     const cut = firstBelowTeamId !== undefined ? teamDamage.get(firstBelowTeamId) : -Infinity;
                     this.stormSurge.threshold = Number.isFinite(cut) ? cut : -30;
 
+                    // Por debajo se enseña lo que te separa del último equipo que está a salvo
+                    const safeDmg = [...teamDamage.values()].filter(d => d > cut);
+                    const lastSafe = safeDmg.length ? Math.min(...safeDmg) : cut + 1;
                     this.alivePlayers.forEach(p => {
                         const dmg = teamDamage.get(p.team) || 0;
                         if (dmg > cut) {
@@ -842,7 +845,7 @@ export class Match {
                             p.surgeDiff = Number.isFinite(cut) ? Math.max(1, Math.floor(dmg - cut)) : 1;
                         } else {
                             p.surgeStatus = 'BELOW';
-                            p.surgeDiff = Math.min(-1, Math.floor(dmg - cut) - 1);   // lo que le falta para pasar el corte
+                            p.surgeDiff = Math.min(-1, Math.floor(dmg - lastSafe));
                         }
                     });
                 } else {
@@ -860,13 +863,17 @@ export class Match {
                     const cut = firstBelow ? firstBelow.damageDealt : -Infinity;
                     this.stormSurge.threshold = firstBelow ? cut : -30;
 
+                    // Por debajo se enseña lo que te separa del último que está a salvo (si no hay
+                    // nadie a salvo, todos empatados: -1)
+                    const safeDmg = this.alivePlayers.filter(p => p.damageDealt > cut).map(p => p.damageDealt);
+                    const lastSafe = safeDmg.length ? Math.min(...safeDmg) : cut + 1;
                     this.alivePlayers.forEach(p => {
                         if (p.damageDealt > cut) {
                             p.surgeStatus = 'SAFE';
                             p.surgeDiff = firstBelow ? Math.max(1, Math.floor(p.damageDealt - cut)) : 1;
                         } else {
                             p.surgeStatus = 'BELOW';
-                            p.surgeDiff = Math.min(-1, Math.floor(p.damageDealt - cut) - 1);   // lo que le falta para pasar el corte
+                            p.surgeDiff = Math.min(-1, Math.floor(p.damageDealt - lastSafe));
                         }
                     });
                 }
