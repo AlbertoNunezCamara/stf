@@ -416,7 +416,9 @@ function planRotation(match, p, b) {
     const board = boardOf(match, p);
     if (board && board.rot && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
         const r = board.rot;
-        b.rot = { ...r, x: clamp(r.x + (b.seedA - 0.5) * 1.2, 1, 99), y: clamp(r.y + (b.seedB - 0.5) * 1.2, 1, 99) };
+        // (al lado del IGL, en fuego cruzado hacia donde vendrán los rivales: ai/Duo.js)
+        const sp = Duo.pairSpot(match, p, r, b);
+        b.rot = { ...r, x: clamp(sp.x, 1, 99), y: clamp(sp.y, 1, 99) };
         return b.rot;
     }
     // Zona que se mueve: no va a donde está ahora sino a donde estará cuando llegue (y un poco
@@ -480,6 +482,7 @@ function planRotation(match, p, b) {
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
+    if (p.teammate) margin += Duo.teamMargin(match, p);   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;

@@ -355,6 +355,24 @@ export function filter(match, p, b, opts, c, now) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
     }
+    // Rotar juntos: el IGL no se va si su compañero está lejos o a medias (lootear, picar,
+    // curarse) mientras haya tiempo; y cuando el IGL rota, el otro deja lo que hace y va con él
+    if (up(mate) && !mate.isHuman && !mate.isKnocked && !c.inStorm) {
+        const k = sync(p), mgg = mate.brain && mate.brain.goal;
+        if (L === p && c.rotUrgency < 0.6) {
+            const busy = mgg && (mgg.type === 'LOOT' || mgg.type === 'FARM' || mgg.type === 'HEAL' || mgg.type === 'PICKUP');
+            if (busy || hyp(p.x, p.y, mate.x, mate.y) > 2.2) {
+                const w = (0.12 + k * 0.3) * (1 - c.rotUrgency / 0.6);
+                for (const op of opts) if (op.type === 'ROTATE') { op.score -= w; op.why = `Espera a ${mate.nombre} para rotar juntos`; }
+            }
+        }
+        if (L && L !== p && mgg && mgg.type === 'ROTATE') {
+            for (const op of opts) {
+                if (op.type === 'LOOT' || op.type === 'FARM' || op.type === 'PICKUP') op.score -= 0.12 + k * 0.33;
+                else if (op.type === 'FOLLOW' || op.type === 'ROTATE') op.score += 0.08 + k * 0.2;
+            }
+        }
+    }
     // Surge: dar balas mejor a los que están peleando con otros (no van a contestar)
     if (c.surge > 0.3) {
         const k = sync(p);
@@ -427,6 +445,13 @@ export function followMove(match, p, b, g, now, threat, td) {
                 return { x: q.x, y: q.y };
             }
         }
+    }
+    // Si el IGL va andando: detrás y a un lado (no en fila ni delante de él), del lado en que ya está
+    const lv = Math.hypot(mate.vx || 0, mate.vy || 0);
+    if (lv * 20 > 0.1 && rnd() < 0.5 + sync(p) * 0.5) {
+        const mx = mate.vx / lv, my = mate.vy / lv;
+        const side = (p.x - mate.x) * -my + (p.y - mate.y) * mx >= 0 ? 1 : -1;
+        return { x: mate.x - mx * near * 0.6 - my * side * near * 0.6, y: mate.y - my * near * 0.6 + mx * side * near * 0.6 };
     }
     // A su lado, no justo detrás (en su línea de tiro): un poco desplazado hacia donde ya está
     const ux = (p.x - mate.x) / (d || 1), uy = (p.y - mate.y) / (d || 1);
@@ -551,6 +576,44 @@ function wallFor(match, p, b, mate, foe, now, text) {
 }
 
 // Lo que suelta el jugador junto a su compañero bot: para él
+// ---------- Rotación y posición en dúo ----------
+// Sitio del que no lleva la rotación junto al del IGL: no en el mismo punto ni en la misma línea
+// hacia los rivales, sino al lado (fuego cruzado), más pegado en las zonas finales. Los poco
+// compenetrados se colocan a su aire (como antes: un punto cualquiera cerca)
+export function pairSpot(match, p, r, b) {
+    const k = sync(p), phase = match.phaseIndex, now = Date.now();
+    const rnd0 = { x: r.x + (b.seedA - 0.5) * 1.2, y: r.y + (b.seedB - 0.5) * 1.2 };
+    // ¿De dónde vendrá el peligro? rivales conocidos cerca del punto; si no, desde fuera de la zona
+    let fx = 0, fy = 0, n = 0;
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || !up(m.ref) || now - m.t > 30000 || hyp(m.x, m.y, r.x, r.y) > 15) continue;
+        fx += m.x; fy += m.y; n++;
+    }
+    let ux, uy;
+    if (n) { ux = fx / n - r.x; uy = fy / n - r.y; }
+    else { const s = match.storm; ux = r.x - s.targetX; uy = r.y - s.targetY; }
+    const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    const side = b.seedA < 0.5 ? 1 : -1, gap = phase >= 4 ? 0.5 : 0.85;
+    let best = null;
+    for (const sg of [side, -side]) {
+        const c = { x: r.x - uy * sg * gap, y: r.y + ux * sg * gap };
+        if (!H.walkable || H.walkable(c.x, c.y)) { best = c; break; }
+    }
+    if (!best) return rnd0;
+    return { x: rnd0.x + (best.x - rnd0.x) * k, y: rnd0.y + (best.y - rnd0.y) * k };
+}
+// Margen extra para salir a rotar: el dúo sale a la vez, así que manda el que va peor (pocos
+// materiales para taparse o tocado)
+export function teamMargin(match, p) {
+    const m = p.teammate;
+    if (!up(m) || m.isKnocked) return 0;
+    const k = sync(p);
+    let x = 0;
+    if ((m.totalMaterials || 0) < 100) x += 2500;
+    if (m.hp + (m.shield || 0) < 100) x += 1500;
+    return x * (0.4 + k * 0.6);
+}
+
 // ---------- Surge en dúo ----------
 // En dúos el surge va por EQUIPO: cuenta el daño de los dos sumado (Match.js)
 export function teamDamage(match, team) {
