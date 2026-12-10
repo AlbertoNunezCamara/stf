@@ -1963,7 +1963,7 @@ function restoreTournament(saved) {
     const timerContainer = document.getElementById('tournament-timer-container');
     if (timerContainer) timerContainer.style.display = 'flex';
 
-    const maxMinutes = state.maxTime ? state.maxTime / 60000 : 30;
+    const maxMinutes = state.maxTime != null ? state.maxTime / 60000 : 30; // 0 = sin límite (Elimination, un solo lobby)
     sim.start(maxMinutes);
     sim.startTime = Date.now() - (state.elapsedTime || 0); // conserva el tiempo transcurrido
 
