@@ -818,9 +818,10 @@ export class Match {
                     const aliveTeamIds = [...new Set(this.alivePlayers.map(p => p.team))];
                     const teamDamage = new Map();
                     aliveTeamIds.forEach(teamId => {
+                        // El dúo empieza en -30 como un jugador solo: cada uno aporta su daño (lleva su propio -30)
                         const dmg = this.participants
                             .filter(p => p.team === teamId)
-                            .reduce((sum, p) => sum + (p.damageDealt || 0), 0);
+                            .reduce((sum, p) => sum + p.damageDealt + 30, -30);
                         teamDamage.set(teamId, dmg);
                     });
                     const teamsToDie = Math.min(aliveTeamIds.length, Math.ceil(playersToDie / 2));
