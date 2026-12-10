@@ -12,7 +12,7 @@
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
-import { ITEMS, isWithinSpotArea } from '../constants_utils.js';
+import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
@@ -235,6 +235,15 @@ export function goals(match, p, b, c, add, now) {
         if (t) add('PAIRBOX', 0.95 + k * 0.3 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
     } else b.pairDec = null;
 
+    // El compañero lootea (un cofre, lo que ha soltado una baja) con rivales por la zona hace poco:
+    // uno coge y el otro vigila (los compenetrados casi siempre)
+    const mg = !mate.isHuman && mate.brain && mate.brain.goal;
+    if (mg && (mg.type === 'LOOT' || mg.type === 'PICKUP') && dm < 4 && !c.inStorm) {
+        let th = null, tt = 0;
+        for (const m of b.mem.values()) if (m.by !== 'intuición' && up(m.ref) && !m.ref.isKnocked && now - m.t < 15000 && m.t > tt && hyp(m.x, m.y, mate.x, mate.y) < 12) { tt = m.t; th = m; }
+        if (th) add('WATCH', 0.45 + k * 0.4, { x: mate.x, y: mate.y, threat: { ref: th.ref, lx: th.x, ly: th.y }, why: `Vigila mientras ${mate.nombre} lootea` });
+    }
+
     // Lo que le ha soltado el compañero: ir a cogerlo (a veces ni se entera y se queda ahí)
     for (const it of match.floorLoot || []) {
         if (it.forMate !== p.id || !it.willPick || now - it.at > 30000) continue;
@@ -333,6 +342,22 @@ export function filter(match, p, b, opts, c, now) {
     if (mg && mg.x != null && (mg.type === 'LOOT' || mg.type === 'PICKUP')) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
+    }
+    // Loot del suelo: lo que el compañero necesita más (no tiene arma de ese tipo, no tiene curas) se
+    // lo deja a él; y al jugador no le quita lo que tiene al lado
+    if (up(mate) && !mate.isKnocked && mate.inventory) {
+        const k = sync(p);
+        for (const op of opts) {
+            if (op.type !== 'PICKUP' || !op.item || op.item.forMate === p.id) continue;
+            const l = op.item.loot, mi = mate.inventory, inv = p.inventory;
+            const needs = ((l.type === 'RIFLE' && !mi.rifle && inv.rifle) || (l.type === 'SHOTGUN' && !mi.shotgun && inv.shotgun)
+                || (l.type === 'ITEM' && ITEMS[l.name] && HEAL_TYPES.has(ITEMS[l.name].type) && !SLOTS.some(s => mi[s] && ITEMS[mi[s].key] && HEAL_TYPES.has(ITEMS[mi[s].key].type)))) && Loot.botWants(mate, l);
+            if (needs && hyp(mate.x, mate.y, op.item.x, op.item.y) < 6 && rnd() < 0.3 + k * 0.7) {
+                op.score -= 0.25 + k * 0.4;
+                if (op.item.forMate == null) { op.item.forMate = mate.id; op.item.willPick = mate.isHuman ? true : rnd() < 0.4 + k * 0.6; }
+            }
+            if (mate.isHuman && hyp(mate.x, mate.y, op.item.x, op.item.y) < 0.8) op.score -= 0.3;
+        }
     }
     // Dúo de bots: lo que le aleja mucho de su compañero (lootear, picar, perseguir lejos) pesa menos
     if (mate && !mate.isHuman && up(mate) && b.duoFar && !c.inStorm) {
@@ -475,6 +500,7 @@ export function tick(match, p, b, now) {
         if (t && up(t) && m && H.memVisible(m, now) && hyp(p.x, p.y, t.x, t.y) < rangeOf('RIFLE') && rnd() < 0.3 + k * 0.7) { p.shootTarget = t; p.shootMode = 'tag'; }
     }
     if (mate.isHuman) tagHumanDrops(match, p, b, mate, now);
+    lootTick(match, p, b, mate, k, now);
     if (now < (b.shareAt || 0)) return;
     b.shareAt = now + 1500;
     if (mate.isHuman) callouts(match, p, b, now);
@@ -503,6 +529,55 @@ function wallFor(match, p, b, mate, foe, now, text) {
 }
 
 // Lo que suelta el jugador junto a su compañero bot: para él
+// ---------- Lootear en dúo ----------
+// Cofre que va a abrir: lo "pide" (el compañero no va al mismo). Lo que sale de un cofre o de una
+// baja que a él no le sirve pero a su compañero sí (un arma mejor, curas, escudos): se lo deja y se
+// lo dice; el compañero va a por ello (los poco compenetrados a veces ni se enteran)
+const lootName = (l) => l.type === 'RIFLE' || l.type === 'SHOTGUN'
+    ? `${l.type === 'RIFLE' ? 'un fusil' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
+    : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : null;
+function lootTick(match, p, b, mate, k, now) {
+    const bd = H.boardOf(match, p), g = b.goal;
+    if (g && g.type === 'LOOT' && g.chest) (bd.claims || (bd.claims = new Map())).set(g.chest, { id: p.id, until: now + 7000 });
+    if (now < (b.leftAt || 0)) return;
+    b.leftAt = now + 400;
+    const since = b.leftSeen || 0;
+    b.leftSeen = now;
+    if (!up(mate) || mate.isKnocked || hyp(p.x, p.y, mate.x, mate.y) > 6) return;
+    for (const it of match.floorLoot || []) {
+        if (it.at <= since || it.forMate != null || hyp(it.x, it.y, p.x, p.y) > 1.2) continue;
+        const l = it.loot, name = lootName(l);
+        if (!name || Loot.botWants(p, l) || !Loot.botWants(mate, l)) continue;
+        it.forMate = mate.id; it.by = p.id;
+        it.willPick = mate.isHuman ? true : rnd() < 0.4 + k * 0.6;
+        H.say(match, p, 'leftfor', mate.isHuman ? `Aquí hay ${name}, te sirve más a ti` : `${mate.nombre}, te dejo ${name} aquí`, now, 5000);
+    }
+}
+// Coste extra de un cofre en el loot del principio: los cofres más cerca del compañero son suyos
+// (se reparten el spot) y el que ha pedido él, no. Infinity = no ir
+export function chestCost(match, p, ch, now) {
+    const mate = p.teammate;
+    if (!mate || !up(mate) || mate.isKnocked || mate.inBus || mate.isFlying) return 0;
+    const k = sync(p), dMe = hyp(p.x, p.y, ch.x, ch.y), dMate = hyp(mate.x, mate.y, ch.x, ch.y);
+    const bd = H.boardOf(match, p), cl = bd.claims && bd.claims.get(ch);
+    if (cl && cl.id === mate.id && cl.until > now && (k > 0.25 || dMe > 1.2)) return Infinity;
+    // (el jugador no pide cofres: si va hacia uno o lo tiene al lado, es suyo)
+    if (mate.isHuman && dMate < 1.2 && dMate < dMe) return Infinity;
+    return dMate < dMe ? (dMe - dMate) * (0.3 + k * 0.7) : 0;
+}
+// Vigila mientras el compañero lootea (de cara a donde estaba el último rival)
+export function watchMove(match, p, b, g, now, visibleFoe) {
+    const mate = p.teammate, mg = mate && mate.brain && mate.brain.goal;
+    if (!up(mate) || !mg || (mg.type !== 'LOOT' && mg.type !== 'PICKUP') || now - g.since > 9000) { g.done = true; return null; }
+    const t = g.threat;
+    if (t && up(t) && visibleFoe(t) && hyp(p.x, p.y, t.x, t.y) < rangeOf('RIFLE')) { p.shootTarget = t; p.shootMode = 'tag'; }
+    let ux = 0, uy = 0;
+    if (t) { const d = hyp(mate.x, mate.y, t.lx, t.ly) || 1; ux = (t.lx - mate.x) / d; uy = (t.ly - mate.y) / d; }
+    const spot = { x: mate.x + ux * 0.6, y: mate.y + uy * 0.6 };
+    if (hyp(p.x, p.y, spot.x, spot.y) > 0.35) return spot;
+    return null;
+}
+
 function tagHumanDrops(match, p, b, h, now) {
     const since = b.dropSeen || 0;
     b.dropSeen = now;
