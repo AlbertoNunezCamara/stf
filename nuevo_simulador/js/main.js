@@ -1610,7 +1610,7 @@ function rehydrateMatch(raw, sim, playersById) {
     const match = Object.create(Match.prototype);
     Object.assign(match, raw);
     match.allPlayersInTournament = sim.allPlayers;
-    match.returnToQueueCallback = (p) => sim.returnToQueue(p);
+    match.returnToQueueCallback = (p, info) => sim.returnToQueue(p, info);
 
     const byId = new Map();
     const rehydratePlayer = (rawP) => {
