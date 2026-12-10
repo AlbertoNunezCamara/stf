@@ -363,24 +363,24 @@ export const TOURNAMENT_PRESETS = {
         prMultiplier: 2
     },
 
-    // Duos: cada lobby de 20 jugadores son 10 EQUIPOS — el ranking de una partida nunca baja
-    // de la posición 10, así que la tabla de puntos solo tiene 10 tops (no 20).
+    // Duos: cada lobby de 24 jugadores son 12 EQUIPOS — el ranking de una partida nunca baja
+    // de la posición 12, así que la tabla de puntos solo tiene 12 tops (no 24).
     DUOS_CASH_CUP_OPEN: {
         id: 'DUOS_CASH_CUP_OPEN',
         name: 'Duos Cash Cup Open',
         shortName: 'Duos CC Open',
-        description: 'Cash Cup de Duos, abierta a todos. 10 partidas en lobbies de 20 (10 equipos).',
+        description: 'Cash Cup de Duos, abierta a todos. 10 partidas en lobbies de 24 (12 equipos). Los 12 mejores dúos van a la final.',
         icon: 'fas fa-user-friends',
         color: '#10b981',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 10,
         maxTime: 25,
         rebootMode: false,
-        cutoff: { enabled: true, top: 10 },
+        cutoff: { enabled: true, top: 12 },
         scoring: {
             kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8 },
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8, 11: 6, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1
@@ -390,18 +390,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_CASH_CUP_FINALS',
         name: 'Duos Cash Cup Finals',
         shortName: 'Duos CC Finals',
-        description: 'Final de la Duos Cash Cup. 10 equipos, 6 partidas.',
+        description: 'Final de la Duos Cash Cup. 12 equipos, 6 partidas.',
         icon: 'fas fa-medal',
         color: '#f59e0b',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 6,
         maxTime: 90,
         rebootMode: false,
         cutoff: { enabled: false, top: 0 },
         scoring: {
             kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8 },
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8, 11: 6, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1.5
@@ -496,18 +496,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_DREAMHACK',
         name: 'Duos DreamHack',
         shortName: 'Duos DH',
-        description: 'DreamHack de Duos. Lobbies de 20 (10 equipos). Kills valen mucho.',
+        description: 'DreamHack de Duos. Lobbies de 24 (12 equipos). Kills valen mucho.',
         icon: 'fas fa-gamepad',
         color: '#ec4899',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 10,
         maxTime: 25,
         rebootMode: false,
-        cutoff: { enabled: true, top: 10 },
+        cutoff: { enabled: true, top: 12 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1.5
@@ -517,18 +517,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_DREAMHACK_HEAT1',
         name: 'Duos DreamHack Heat 1',
         shortName: 'Duos DH Heat 1',
-        description: 'Heat 1 del DreamHack de Duos. 10 equipos, top 5 a la final.',
+        description: 'Heat 1 del DreamHack de Duos. 12 equipos, top 6 a la final.',
         icon: 'fas fa-fire',
         color: '#f43f5e',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 6,
         maxTime: 60,
         rebootMode: false,
-        cutoff: { enabled: true, top: 5 },
+        cutoff: { enabled: true, top: 6 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 2
@@ -538,18 +538,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_DREAMHACK_FINAL',
         name: 'Duos DreamHack Final',
         shortName: 'Duos DH Final',
-        description: 'Final del DreamHack de Duos. 10 equipos. Kills valen mucho.',
+        description: 'Final del DreamHack de Duos. 12 equipos. Kills valen mucho.',
         icon: 'fas fa-star',
         color: '#e11d48',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 8,
         maxTime: 75,
         rebootMode: false,
         cutoff: { enabled: false, top: 0 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 3
