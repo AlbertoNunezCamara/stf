@@ -637,6 +637,14 @@ export function aimCheck(match, p, ray, now = Date.now()) {
     return { blocked: false };
 }
 
+// Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
+// no baja (llega a cualquier distancia, pero de lejos hace poco)
+function rifleFalloff(m) {
+    if (m <= 40) return 1;
+    if (m <= 120) return 1 - (m - 40) / 80 * 0.4;
+    return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
+}
+
 function spreadDir(d, deg) {
     if (deg <= 0) return d;
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * deg * Math.PI / 180;
@@ -742,7 +750,7 @@ function shoot(match, p, w, ray, now) {
         if (h.kind === 'player') {
             let dmg;
             if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);
-            else dmg = stats.dmg * (h.t < 40 ? 1 : Math.max(0.6, 1 - (h.t - 40) / 160));
+            else dmg = stats.dmg * rifleFalloff(h.t);
             if (h.head) { dmg *= stats.hs || 1.5; head = true; }
             if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo
             victim = h.target;
