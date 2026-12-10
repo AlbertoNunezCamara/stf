@@ -1008,9 +1008,10 @@ function autoPickup(match, p) {
     }
 }
 
-// Tirar al suelo lo que hay en una ranura (desde el inventario)
-export function dropSlot(match, p, s) {
-    if (p && p.netSend) return p.netSend('dropSlot', [s]);   // invitado en red
+// Tirar al suelo lo que hay en una ranura (desde el inventario). `count`: unidades de un consumible
+// (sin él, toda la pila); un arma se tira entera
+export function dropSlot(match, p, s, count) {
+    if (p && p.netSend) return p.netSend('dropSlot', [s, count]);   // invitado en red
     const it = p.inventory[s];
     if (!it || !p.alive || p.inBus || p.isFlying) return;
     const z = footZ(p);
@@ -1019,9 +1020,11 @@ export function dropSlot(match, p, s) {
         Loot.drop(match, p.x, p.y, z, { type: it.type, rarity: it.rarity, mag: p._ammo[it.type] || 0 }, 0.25);
         p._ammo[it.type] = 0;
     } else {
-        if (p.isHealing && p.activeHealItem && p.activeHealItem.slot === s) cancelHeal(p);
-        const d = Loot.drop(match, p.x, p.y, z, { type: 'ITEM', name: it.key, count: it.count }, 0.25);
+        const n = count > 0 ? Math.min(Math.floor(count), it.count) : it.count;
+        const d = Loot.drop(match, p.x, p.y, z, { type: 'ITEM', name: it.key, count: n }, 0.25);
         if (d) d.noAuto = p.id;
+        if (n < it.count) { it.count -= n; return; }               // queda parte de la pila en la ranura
+        if (p.isHealing && p.activeHealItem && p.activeHealItem.slot === s) cancelHeal(p);
     }
     p.inventory[s] = null;
     if (p.held === s) { p.held = 'PICKAXE'; p._switchAt = Date.now(); }
