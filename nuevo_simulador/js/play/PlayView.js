@@ -852,33 +852,39 @@ export class PlayView extends Viewer3D {
     // Abajo en el centro: puntos del torneo y lo ganado en esta partida. Las bajas suman al momento
     // (Match.js: scoring.kill) y la colocación se cobra al caer (scoring.placements[puesto]); mientras
     // sigues vivo se cuenta ya la del puesto asegurado (vivos que quedan), que es la que se te dará.
+    // En dúos todo es del EQUIPO (p.teamRef): puntos, bajas de los dos y puesto entre equipos, y el
+    // dúo sigue puntuando aunque hayas caído mientras tu compañero aguante.
     // Cada vez que sube, un aviso a la derecha: "Eliminación +2 pts", "Top 5 +3 pts".
     updatePoints(match, p, now) {
         const sim = window.sim;
         const gp = p && p.globalPlayer;
-        const on = !!(sim && sim.human && gp === sim.human && match.scoring && !p.team);
+        const on = !!(sim && sim.human && gp === sim.human && match.scoring);
         if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
         const sc = match.scoring, place = sc.placements || {};
-        const rank = match.alivePlayers.length;
-        const secured = p.alive ? (place[rank] || 0) : 0;       // muerto: ya está dentro de totalPoints
+        const team = p.team ? p.teamRef : null, mate = team && p.teammate;
+        const rank = team ? match.aliveTeamsUnits() : match.alivePlayers.length;
+        const alive = p.alive || !!(mate && mate.alive);
+        const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
+        const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
         if (this._ptsMatch !== match) {
-            this._ptsMatch = match; this._ptsKills = p.kills || 0; this._ptsPlace = secured; this._ptsRank = rank;
+            this._ptsMatch = match; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
             this.ptsFeed = [];
         }
         const add = (text, pts, col) => { this.ptsFeed.push({ text, pts, col, at: now }); if (this.ptsFeed.length > 5) this.ptsFeed.shift(); };
-        const kills = p.kills || 0;
         if (kills > this._ptsKills) {
             for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add('Eliminación', sc.kill, '#f87171');
             this._ptsKills = kills;
         }
-        if (p.alive && rank < this._ptsRank) {
+        if (alive && rank < this._ptsRank) {
             if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? '#fbbf24' : '#38bdf8');
             this._ptsRank = rank;
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
-        const total = (gp.totalPoints || 0) + secured;
-        const thisMatch = total - (p.tournamentPointsAtStart || 0);
-        this.setHtml('pts', `<span class="lbl">🏆 Torneo</span><b>${total}</b><span class="lbl">pts</span>`
+        const total = ((team || gp).totalPoints || 0) + secured;
+        // El equipo no guarda sus puntos al empezar: salen de su historial (ya eliminado) o de sus bajas
+        const done = team && team.matchHistory.find(h => h.matchId === match.id);
+        const thisMatch = !team ? total - (p.tournamentPointsAtStart || 0) : done ? done.points : kills * (sc.kill || 0) + secured;
+        this.setHtml('pts', `<span class="lbl">🏆 ${team ? 'Dúo' : 'Torneo'}</span><b>${total}</b><span class="lbl">pts</span>`
             + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
         this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
         this.setHtml('ptsfeed', this.ptsFeed.map(x =>
