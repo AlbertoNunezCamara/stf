@@ -103,11 +103,7 @@ export function install(matchOf, humanOf, view) {
     const isKey = (code, id) => code && Controls.bindOf(id) === code;
     window.addEventListener('keydown', (e) => {
         if (Controls.isOpen && Controls.isOpen()) return;
-        // Reanimar: basta pulsar una vez; cualquier otra tecla lo corta
-        if (isKey(e.code, 'interact')) {
-            const h = getHuman();
-            if (!e.repeat && h && Human.helpTarget(getMatch(), h)) { reviving = true; syncRevive(); }
-        } else cancelRevive();
+        reviveInput(e.code, e.repeat);
         if (open) {
             if (e.code === 'Escape') { sel = -1; close(false); }
             if (isKey(e.code, 'orders') || e.code === 'Escape') { e.stopPropagation(); e.preventDefault(); }
@@ -128,9 +124,11 @@ export function install(matchOf, humanOf, view) {
         render();
         e.stopPropagation();
     }, true);
-    window.addEventListener('wheel', () => cancelRevive(), true);
+    window.addEventListener('wheel', (e) => {
+        if (e.deltaY) reviveInput(e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
+    }, true);
     window.addEventListener('mousedown', (e) => {
-        cancelRevive();
+        if (!Controls.isOpen()) reviveInput('Mouse' + e.button);
         if (!open) return;
         if (e.button === 2) { sel = -1; close(false); }
         e.stopPropagation(); e.preventDefault();
@@ -140,6 +138,12 @@ export function install(matchOf, humanOf, view) {
     // Reanimar al compañero (a su lado, o en una Reboot Van si ha muerto): sigue solo hasta que
     // termina o haces otra cosa
     let reviving = false, sent = false, reviveSaid = 0;
+    // Tecla, botón del ratón o rueda: el de interactuar (el que tenga puesto) lo empieza; otro lo corta
+    function reviveInput(code, repeat = false) {
+        if (Controls.actionOf(code) !== 'interact') return cancelRevive();
+        const h = getHuman();
+        if (!repeat && h && Human.helpTarget(getMatch(), h)) { reviving = true; syncRevive(); }
+    }
     function cancelRevive() { if (reviving) { reviving = false; syncRevive(); } }
     function syncRevive() {
         const match = getMatch(), h = getHuman();
