@@ -649,7 +649,7 @@ function renderPresetGrid() {
             <div class="preset-card-desc">${p.description}</div>
             <div class="preset-card-stats">
                 <span class="preset-card-stat">${p.playersPerMatch} jug/lobby</span>
-                <span class="preset-card-stat">${p.maxGames} partidas</span>
+                <span class="preset-card-stat">${p.elimination ? 'Sin límite' : `${p.maxGames} partidas`}</span>
                 <span class="preset-card-stat">${p.scoring.kill} pts/kill</span>
                 ${p.cutoff.enabled ? `<span class="preset-card-stat" style="color: #fbbf24;">Top ${p.cutoff.top}</span>` : ''}
             </div>

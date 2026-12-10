@@ -1644,8 +1644,8 @@ class Career {
 
         if (typeof window.launchTournament === 'function') {
             const launchConfig = { ...config };
-            if (playerDataList.length <= config.playersPerMatch) {
-                launchConfig.maxTime = 0;
+            if (playerDataList.length <= config.playersPerMatch || config.elimination) {
+                launchConfig.maxTime = 0; // (Elimination: sin límite de tiempo)
             } else {
                 launchConfig.maxTime = (config.maxTime || 0) + CAREER_MULTI_LOBBY_EXTRA_MIN;
             }
@@ -2900,7 +2900,7 @@ function renderCareerUI(career) {
                         <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
                         <div class="career-event-stats">
                             <span>${career.presetConfig(nextUpcoming.presetId)?.playersPerMatch || 16} jug/lobby</span>
-                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas</span>
+                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.elimination ? 'Sin límite de partidas' : `${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas`}</span>
                         </div>
                         ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
                         ${human ? (humanInNext
@@ -3522,7 +3522,7 @@ function _calEventCardHtml(career, ev) {
     const human = career.human;
     const color = info.preset?.color || '#8b5cf6';
     const mult = ev.prMultiplier ?? info.preset?.prMultiplier ?? 1;
-    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.maxGames} partidas · PR ×${mult}` : '';
+    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.elimination ? 'sin límite de partidas' : `${info.cfg.maxGames} partidas`} · PR ×${mult}` : '';
     let who = '';
     if (info.participants === null) who = '<div class="cal-side-line cal-side-muted">Participantes por determinar (depende de rondas anteriores)</div>';
     else who = `<div class="cal-side-line">${info.participants} participantes${isDuosEvent(ev) ? ` (${Math.floor(info.participants / 2)} dúos)` : ''}${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
