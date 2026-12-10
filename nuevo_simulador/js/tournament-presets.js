@@ -379,8 +379,8 @@ export const TOURNAMENT_PRESETS = {
         rebootMode: false,
         cutoff: { enabled: true, top: 12 },
         scoring: {
-            kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8, 11: 6, 12: 4 },
+            kill: 1,
+            placements: { 1: 25, 2: 20, 3: 16, 4: 14, 5: 12, 6: 10, 7: 8, 8: 6, 9: 4, 10: 2, 11: 0, 12: 0 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1
@@ -400,8 +400,8 @@ export const TOURNAMENT_PRESETS = {
         rebootMode: false,
         cutoff: { enabled: false, top: 0 },
         scoring: {
-            kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8, 11: 6, 12: 4 },
+            kill: 1,
+            placements: { 1: 25, 2: 20, 3: 16, 4: 14, 5: 12, 6: 10, 7: 8, 8: 6, 9: 4, 10: 2, 11: 0, 12: 0 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1.5
