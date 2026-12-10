@@ -927,7 +927,7 @@ export function think(match, p, now) {
         for (const it of match.floorLoot) {
             const d = hyp(p.x, p.y, it.x, it.y);
             if (d > 5 || (pz != null && it.z != null && Math.abs(it.z - pz) > 3)) continue;
-            if (!Loot.botWants(p, it.loot)) continue;
+            if (it.loot.type === 'MAT' || !Loot.botWants(p, it.loot)) continue;
             if (phase >= 1 && hyp(it.x, it.y, s.x, s.y) > s.radius - 0.5) continue;
             const l = it.loot;
             let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)

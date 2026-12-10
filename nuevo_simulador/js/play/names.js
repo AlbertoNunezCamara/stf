@@ -20,6 +20,8 @@ export const ITEM_ICONS = {
 const ITEM_IMG = {
     RIFLE: 'rifle', SHOTGUN: 'shotgun', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
+    // Munición (carabina / escopeta) y materiales
+    AMMO_RIFLE: 'municion_mediana', AMMO_SHOTGUN: 'cartuchos', wood: 'madera', stone: 'piedra', metal: 'metal',
 };
 // HTML del icono de un objeto: <img> si tiene dibujo, si no el emoji
 export function itemIconHtml(k, cls = 'it-img') {

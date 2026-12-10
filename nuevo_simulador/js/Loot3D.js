@@ -151,6 +151,7 @@ function iconTex(key) {
     }
     return texCache.get(key);
 }
+const MAT_BOX = { wood: ['MADERA', '#7c4f24'], stone: ['PIEDRA', '#6b7280'], metal: ['ACERO', '#475f78'] };
 let AMMO_GEO = null, AMMO_MATS = null, BEAM_GEO = null, RING_GEO = null;
 const beamMats = new Map(), ringMats = new Map(), spriteMats = new Map();
 function ammoBox() {
@@ -165,6 +166,15 @@ function ammoBox() {
         const plain = new THREE.MeshStandardMaterial({ color: '#3f5f2a', roughness: 0.8 });
         const mk = (txt) => { const l = new THREE.MeshStandardMaterial({ map: lbl(txt), roughness: 0.8 }); return [plain, plain, plain, plain, l, l]; };
         AMMO_MATS = { RIFLE: mk('CARAB.'), SHOTGUN: mk('ESCOP.') };
+        for (const [mat, [txt, col]] of Object.entries(MAT_BOX)) {
+            const side = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
+            const front = new THREE.MeshStandardMaterial({ map: canvas(128, 64, (g, w, h) => {
+                g.fillStyle = col; g.fillRect(0, 0, w, h);
+                g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillText(txt, w / 2, h / 2 + 1);
+            }), roughness: 0.85 });
+            AMMO_MATS[mat] = [side, side, side, side, front, front];
+        }
     }
     return AMMO_GEO;
 }
@@ -189,8 +199,9 @@ export class FloorLootView {
     make(it) {
         const l = it.loot, g = new THREE.Group();
         let spin = null;
-        if (l.type === 'AMMO' || l.type === 'MATS') {   // (MATS: materiales que se sueltan en dúo)
-            const box = new THREE.Mesh(ammoBox(), AMMO_MATS[l.ammo] || AMMO_MATS.RIFLE);
+        if (l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS') {
+            const geo = ammoBox();
+            const box = new THREE.Mesh(geo, AMMO_MATS[l.ammo || l.mat] || AMMO_MATS.RIFLE);
             box.position.y = 0.16;
             g.add(box);
             spin = box;
@@ -213,7 +224,7 @@ export class FloorLootView {
         }
         g.position.set(toWorldX(it.x), (typeof it.z === 'number' ? it.z : groundAt(it.x, it.y)) + 0.05, toWorldZ(it.y));
         this.scene.add(g);
-        return { group: g, spin, phase: Math.random() * 6, ammo: l.type === 'AMMO' };
+        return { group: g, spin, phase: Math.random() * 6, ammo: l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS' };
     }
     update(match, now) {
         const list = match ? (match.floorLoot || []) : [];
@@ -240,7 +251,8 @@ export class FloorLootView {
 // partida. También empieza a cargar los iconos, que llegan en asíncrono.
 export function lootWarmGroup() {
     const g = new THREE.Group(), view = { scene: g };
-    const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' }];
+    const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' },
+        ...Object.keys(MAT_BOX).map(mat => ({ type: 'MAT', mat }))];
     for (const name of Object.keys(ITEM_IMG)) loots.push({ type: 'ITEM', name });
     for (const type of ['RIFLE', 'SHOTGUN']) for (const rarity of Object.keys(RARITY_COL)) loots.push({ type, rarity });
     loots.forEach((loot, k) => FloorLootView.prototype.make.call(view, { id: -1 - k, x: 50, y: 50, z: 0, loot }));

@@ -9,7 +9,7 @@ import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Sound from './Sound.js';
-import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, MAT_ICONS, itemIconHtml } from './names.js';
+import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
 
@@ -954,6 +954,7 @@ export class PlayView extends Viewer3D {
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
+        if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
         if (l.type === 'ITEM') {
             const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
             const held = p.inventory[p.held];
@@ -976,36 +977,38 @@ export class PlayView extends Viewer3D {
             const el = this.invEl = document.createElement('div');
             el.className = 'ph-inv';
             this.hudPlay.appendChild(el);
+            // Arrastrar: de una ranura a otra las intercambia; fuera del panel, se tira al suelo entero
+            const outside = (e) => !e.target.closest('.ph-inv-box');
             el.addEventListener('dragstart', (e) => {
-                const c = e.target.closest('[data-pos]');
+                const c = e.target.closest('[data-pos], [data-res]');
                 if (!c) return;
-                this._dragPos = +c.dataset.pos;
+                this._drag = c.dataset.pos != null ? { pos: +c.dataset.pos } : { res: c.dataset.res, t: c.dataset.t };
                 e.dataTransfer.effectAllowed = 'move';
-                try { e.dataTransfer.setData('text/plain', c.dataset.pos); } catch (er) { /* nada */ }
+                try { e.dataTransfer.setData('text/plain', 'inv'); } catch (er) { /* nada */ }
             });
-            el.addEventListener('dragover', (e) => { if (e.target.closest('[data-pos]')) e.preventDefault(); });
+            el.addEventListener('dragover', (e) => {
+                if (!this._drag) return;
+                const out = outside(e);
+                if (out || (this._drag.pos != null && e.target.closest('[data-pos]'))) e.preventDefault();
+                el.classList.toggle('dropping', out);
+            });
             el.addEventListener('drop', (e) => {
-                const c = e.target.closest('[data-pos]');
-                const hp = this.human();
-                if (!c || !hp || this._dragPos == null) return;
+                const d = this._drag, hp = this.human();
+                this._drag = null;
+                el.classList.remove('dropping');
+                if (!d || !hp) return;
                 e.preventDefault();
-                Human.moveSlot(hp, this._dragPos, +c.dataset.pos);
-                this._dragPos = null;
+                const c = e.target.closest('[data-pos]');
+                if (outside(e)) this.dropFromInventory(hp, d, false);
+                else if (c && d.pos != null) Human.moveSlot(hp, d.pos, +c.dataset.pos);
                 this.renderInventory();
             });
+            el.addEventListener('dragend', () => { this._drag = null; el.classList.remove('dropping'); });
             // Sin arrastrar: clic en una ranura y luego en otra las intercambia
             el.addEventListener('click', (e) => {
                 const hp = this.human();
                 if (!hp) return;
-                const act = e.target.closest('[data-act]');
-                if (act) {
-                    const a = act.dataset.act;
-                    if (a === 'close') this.toggleInventory(false);
-                    else if (a === 'drop') Human.dropSlot(this.match, hp, act.dataset.slot);
-                    else if (a === 'ammo') Human.dropAmmo(this.match, hp, act.dataset.t);
-                    this.renderInventory();
-                    return;
-                }
+                if (e.target.closest('[data-act="close"]')) { this.toggleInventory(false); return; }
                 const c = e.target.closest('[data-pos]');
                 if (!c) return;
                 const i = +c.dataset.pos;
@@ -1013,16 +1016,19 @@ export class PlayView extends Viewer3D {
                 else { Human.moveSlot(hp, this._pickPos, i); this._pickPos = null; }
                 this.renderInventory();
             });
+            // Clic derecho: tira la mitad (un arma, entera)
             el.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
-                const c = e.target.closest('[data-pos]');
+                const c = e.target.closest('[data-pos], [data-res]');
                 const hp = this.human();
                 if (!c || !hp) return;
-                Human.dropSlot(this.match, hp, Human.slotAt(hp, +c.dataset.pos));
+                this.dropFromInventory(hp, c.dataset.pos != null ? { pos: +c.dataset.pos } : { res: c.dataset.res, t: c.dataset.t }, true);
                 this.renderInventory();
             });
         }
         this._pickPos = null;
+        this._drag = null;
+        this.invEl.classList.remove('dropping');
         this.invEl.style.display = on ? 'flex' : 'none';
         if (on) {
             this.firing = this.aiming = false;
@@ -1031,32 +1037,57 @@ export class PlayView extends Viewer3D {
         }
     }
 
+    // Tira lo señalado en el inventario ({ pos } ranura, { res: 'ammo'|'mat', t }): todo, o la mitad
+    dropFromInventory(p, what, half) {
+        const cut = (n) => half ? Math.ceil(n / 2) : n;
+        if (what.pos != null) {
+            const s = Human.slotAt(p, what.pos), it = p.inventory[s];
+            if (it) Human.dropSlot(this.match, p, s, it.count ? cut(it.count) : undefined);
+            return;
+        }
+        const have = what.res === 'ammo' ? Loot.ammoOf(p)[what.t] || 0 : Math.floor((p.materials || {})[what.t] || 0);
+        if (!have) return;
+        (what.res === 'ammo' ? Human.dropAmmo : Human.dropMat)(this.match, p, what.t, cut(have));
+    }
+
     renderInventory() {
         const p = this.human();
-        if (!this.invEl || !this.invOpen || !p) return;
+        if (!this.invEl || !this.invOpen || !p || this._drag) return;   // (redibujar a medio arrastre lo cortaría)
         const K = Controls.keyOf;
         const res = Loot.ammoOf(p);
         const cells = POS_ACTS.map((a, i) => {
             const s = Human.slotAt(p, i), it = p.inventory[s];
-            let body = '<span class="nm">Vacía</span>', col = '#475569', drop = '';
+            let body = '<span class="nm empty">Vacía</span>', col = '#475569', full = false;
             if (it && (it.type || it.key)) {
                 const k = it.type || it.key;
                 const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
-                if (r) col = r.color;
+                col = r ? r.color : '#94a3b8';
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
-                    + `<span class="sb">${r ? esc(r.name) + ` · ${p._ammo[k]}` : '×' + it.count}</span>`;
-                drop = `<button data-act="drop" data-slot="${s}" title="Tirar al suelo">Tirar</button>`;
+                    + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
+                    + `<span class="qty">${r ? `${p._ammo[k]}<small>/${res[k] || 0}</small>` : '×' + it.count}</span>`;
+                full = true;
             }
-            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="true" data-pos="${i}" style="border-color:${col}">
-                <b>${esc(K(a))}</b>${body}${drop}</div>`;
+            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="${full}" data-pos="${i}" style="--rar:${col}">
+                <b>${esc(K(a))}</b>${body}</div>`;
         }).join('');
-        const ammo = ['RIFLE', 'SHOTGUN'].map(t => `<div class="ph-inv-ammo"><span>🧰 ${AMMO_NAMES[t]}</span><b>${res[t] || 0}</b><small>/ ${Loot.AMMO_CAP[t]}</small>`
-            + `<button data-act="ammo" data-t="${t}" ${res[t] ? '' : 'disabled'}>Tirar</button></div>`).join('');
+        // Tarjeta de munición o material: dibujo y cuánto llevas
+        const card = (kind, t, icon, name, have, cap) => `<div class="ph-inv-res ${have > 0 ? '' : 'none'}" draggable="${have > 0}" data-res="${kind}" data-t="${t}">
+                ${itemIconHtml(icon, 'res-img')}<span class="nm">${name}</span>
+                <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
+                <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div></div>`;
+        const ammo = ['RIFLE', 'SHOTGUN'].map(t =>
+            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Carabina' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
+        const mats = ['wood', 'stone', 'metal'].map(m =>
+            card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
-            <div class="ph-inv-head"><span>🎒 Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-head"><span>Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-title">Objetos</div>
             <div class="ph-inv-row">${cells}</div>
-            <div class="ph-inv-hint">Arrastra una ranura (o haz clic en dos) para cambiarlas de sitio · clic derecho: tirar · ${esc(K('inventory'))} cerrar</div>
-            ${ammo}
+            <div class="ph-inv-cols">
+                <div><div class="ph-inv-title">Munición</div><div class="ph-inv-row">${ammo}</div></div>
+                <div><div class="ph-inv-title">Materiales</div><div class="ph-inv-row">${mats}</div></div>
+            </div>
+            <div class="ph-inv-hint">Clic derecho: tirar la mitad (un arma, entera) · arrastrar fuera del panel: tirar todo · arrastrar a otra ranura: cambiarlas de sitio · ${esc(K('inventory'))} cerrar</div>
         </div>`;
         if (html !== this._invHtml) { this._invHtml = html; this.invEl.innerHTML = html; }   // (redibujar a medio arrastre lo cortaría)
     }
@@ -1104,14 +1135,14 @@ export class PlayView extends Viewer3D {
         // Materiales
         const m = p.materials || {};
         this.setHtml('mats', ['wood', 'stone', 'metal'].map(k =>
-            `<div class="${p.buildMat === k ? 'on' : ''}" title="${MAT_NAMES[k]}">${MAT_ICONS[k]} ${Math.floor(m[k] || 0)}</div>`).join(''));
+            `<div class="${p.buildMat === k ? 'on' : ''}" title="${MAT_NAMES[k]}">${itemIconHtml(k, 'mat-img')}${Math.floor(m[k] || 0)}</div>`).join(''));
 
         // Barra de objetos (en modo construcción, las cuatro piezas)
         const K = Controls.keyOf;
         const slots = [['PICKAXE', K('pickaxe')], ...POS_ACTS.map((a, i) => [Human.slotAt(p, i), K(a)])];
         const mat = Human.buildMat(p) || p.buildMat;
         if (this.buildKind) this.setHtml('hotbar', BUILD_ORDER.map(k => {
-            const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${MAT_ICONS[mat]}`;
+            const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${itemIconHtml(mat, 'cost-img')}`;
             return `<div class="ph-slot build ${this.buildKind === k ? 'on' : ''}"><b>${esc(K(k))}</b><span class="ic">${BUILD_ICONS[k]}</span><span class="nm">${BUILD_NAMES[k]}</span><span class="sb">${sub}</span></div>`;
         }).join('') + `<div class="ph-buildhint">${esc(K('build'))} salir · ${esc(K('fire'))} colocar · ${esc(K('reload'))} girar · ${esc(K('aim'))} material</div>`);
         else this.setHtml('hotbar', slots.map(([s, key]) => {
@@ -1390,7 +1421,7 @@ export class PlayView extends Viewer3D {
             }
             for (const t of ['RIFLE', 'SHOTGUN']) {
                 const d = sig['a:' + t] - (old['a:' + t] || 0);
-                if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', '🧰');
+                if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', itemIconHtml('AMMO_' + t, 'pk-img'));
             }
             // Materiales: lo que llega (cofres, bajas o picando). Picando seguido del mismo
             // material se suma al aviso que ya está en pantalla en vez de apilar otro.
@@ -1399,7 +1430,7 @@ export class PlayView extends Viewer3D {
                 if (d <= 0) continue;
                 const last = this.picks[this.picks.length - 1];
                 if (last && last.mat === m && now - last.at < 2000) { last.n += d; last.at = now; last.text = `${MAT_NAMES[m]} +${last.n}`; }
-                else { add(`${MAT_NAMES[m]} +${d}`, '#c08a4e', MAT_ICONS[m]); Object.assign(this.picks[this.picks.length - 1], { mat: m, n: d }); }
+                else { add(`${MAT_NAMES[m]} +${d}`, '#c08a4e', itemIconHtml(m, 'pk-img')); Object.assign(this.picks[this.picks.length - 1], { mat: m, n: d }); }
             }
         }
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
