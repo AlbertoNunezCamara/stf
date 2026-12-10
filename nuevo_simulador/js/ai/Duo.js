@@ -12,7 +12,7 @@
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
-import { ITEMS, isWithinSpotArea } from '../constants_utils.js';
+import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
@@ -235,6 +235,27 @@ export function goals(match, p, b, c, add, now) {
         if (t) add('PAIRBOX', 0.95 + k * 0.3 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
     } else b.pairDec = null;
 
+    // Surge: el compañero sube a lo alto a dar balas → él se hace su torre al lado (torres juntas)
+    const ms = !mate.isHuman && mate.brain && mate.brain.goal;
+    if (ms && ms.type === 'SURGE_POS' && c.surge > 0.15 && !c.inStorm && (p.totalMaterials || 0) >= 80 && c.hpT >= 80) {
+        const ang = Math.atan2(p.y - ms.y, p.x - ms.x);
+        for (const da of [0, 0.8, -0.8, 1.6, -1.6]) {
+            const t = { x: ms.x + Math.cos(ang + da) * 0.5, y: ms.y + Math.sin(ang + da) * 0.5 };
+            if (!H.walkable(t.x, t.y)) continue;
+            add('SURGE_POS', c.surge * 0.7 + 0.25 + k * 0.35, { x: t.x, y: t.y, why: `Sube con ${mate.nombre}: torres juntas para dar balas por el surge` });
+            break;
+        }
+    }
+
+    // El compañero lootea (un cofre, lo que ha soltado una baja) con rivales por la zona hace poco:
+    // uno coge y el otro vigila (los compenetrados casi siempre)
+    const mg = !mate.isHuman && mate.brain && mate.brain.goal;
+    if (mg && (mg.type === 'LOOT' || mg.type === 'PICKUP') && dm < 4 && !c.inStorm) {
+        let th = null, tt = 0;
+        for (const m of b.mem.values()) if (m.by !== 'intuición' && up(m.ref) && !m.ref.isKnocked && now - m.t < 15000 && m.t > tt && hyp(m.x, m.y, mate.x, mate.y) < 12) { tt = m.t; th = m; }
+        if (th) add('WATCH', 0.45 + k * 0.4, { x: mate.x, y: mate.y, threat: { ref: th.ref, lx: th.x, ly: th.y }, why: `Vigila mientras ${mate.nombre} lootea` });
+    }
+
     // Lo que le ha soltado el compañero: ir a cogerlo (a veces ni se entera y se queda ahí)
     for (const it of match.floorLoot || []) {
         if (it.forMate !== p.id || !it.willPick || now - it.at > 30000) continue;
@@ -334,6 +355,50 @@ export function filter(match, p, b, opts, c, now) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
     }
+    // Rotar juntos: el IGL no se va si su compañero está lejos o a medias (lootear, picar,
+    // curarse) mientras haya tiempo; y cuando el IGL rota, el otro deja lo que hace y va con él
+    if (up(mate) && !mate.isHuman && !mate.isKnocked && !c.inStorm) {
+        const k = sync(p), mgg = mate.brain && mate.brain.goal;
+        if (L === p && c.rotUrgency < 0.6) {
+            const busy = mgg && (mgg.type === 'LOOT' || mgg.type === 'FARM' || mgg.type === 'HEAL' || mgg.type === 'PICKUP');
+            if (busy || hyp(p.x, p.y, mate.x, mate.y) > 2.2) {
+                const w = (0.12 + k * 0.3) * (1 - c.rotUrgency / 0.6);
+                for (const op of opts) if (op.type === 'ROTATE') { op.score -= w; op.why = `Espera a ${mate.nombre} para rotar juntos`; }
+            }
+        }
+        if (L && L !== p && mgg && mgg.type === 'ROTATE') {
+            for (const op of opts) {
+                if (op.type === 'LOOT' || op.type === 'FARM' || op.type === 'PICKUP') op.score -= 0.12 + k * 0.33;
+                else if (op.type === 'FOLLOW' || op.type === 'ROTATE') op.score += 0.08 + k * 0.2;
+            }
+        }
+    }
+    // Surge: dar balas mejor a los que están peleando con otros (no van a contestar)
+    if (c.surge > 0.3) {
+        const k = sync(p);
+        for (const op of opts) {
+            const t = op.target;
+            if (op.type === 'TAG' && t && t.shootTarget && t.shootTarget.team !== p.team) op.score += 0.1 + k * 0.1;
+            // (el compañero ya da las balas y yo voy tocado: me curo yo mientras)
+            if (op.type === 'HEAL' && up(mate) && mate.brain && mate.brain.goal && mate.brain.goal.type === 'TAG' && c.hpT < 150) op.score += 0.1 + k * 0.15;
+        }
+    }
+    // Loot del suelo: lo que el compañero necesita más (no tiene arma de ese tipo, no tiene curas) se
+    // lo deja a él; y al jugador no le quita lo que tiene al lado
+    if (up(mate) && !mate.isKnocked && mate.inventory) {
+        const k = sync(p);
+        for (const op of opts) {
+            if (op.type !== 'PICKUP' || !op.item || op.item.forMate === p.id) continue;
+            const l = op.item.loot, mi = mate.inventory, inv = p.inventory;
+            const needs = ((l.type === 'RIFLE' && !mi.rifle && inv.rifle) || (l.type === 'SHOTGUN' && !mi.shotgun && inv.shotgun)
+                || (l.type === 'ITEM' && ITEMS[l.name] && HEAL_TYPES.has(ITEMS[l.name].type) && !SLOTS.some(s => mi[s] && ITEMS[mi[s].key] && HEAL_TYPES.has(ITEMS[mi[s].key].type)))) && Loot.botWants(mate, l);
+            if (needs && hyp(mate.x, mate.y, op.item.x, op.item.y) < 6 && rnd() < 0.3 + k * 0.7) {
+                op.score -= 0.25 + k * 0.4;
+                if (op.item.forMate == null) { op.item.forMate = mate.id; op.item.willPick = mate.isHuman ? true : rnd() < 0.4 + k * 0.6; }
+            }
+            if (mate.isHuman && hyp(mate.x, mate.y, op.item.x, op.item.y) < 0.8) op.score -= 0.3;
+        }
+    }
     // Dúo de bots: lo que le aleja mucho de su compañero (lootear, picar, perseguir lejos) pesa menos
     if (mate && !mate.isHuman && up(mate) && b.duoFar && !c.inStorm) {
         const k = sync(p), lim = b.duoFar * 2.5;
@@ -380,6 +445,13 @@ export function followMove(match, p, b, g, now, threat, td) {
                 return { x: q.x, y: q.y };
             }
         }
+    }
+    // Si el IGL va andando: detrás y a un lado (no en fila ni delante de él), del lado en que ya está
+    const lv = Math.hypot(mate.vx || 0, mate.vy || 0);
+    if (lv * 20 > 0.1 && rnd() < 0.5 + sync(p) * 0.5) {
+        const mx = mate.vx / lv, my = mate.vy / lv;
+        const side = (p.x - mate.x) * -my + (p.y - mate.y) * mx >= 0 ? 1 : -1;
+        return { x: mate.x - mx * near * 0.6 - my * side * near * 0.6, y: mate.y - my * near * 0.6 + mx * side * near * 0.6 };
     }
     // A su lado, no justo detrás (en su línea de tiro): un poco desplazado hacia donde ya está
     const ux = (p.x - mate.x) / (d || 1), uy = (p.y - mate.y) / (d || 1);
@@ -475,9 +547,10 @@ export function tick(match, p, b, now) {
         if (t && up(t) && m && H.memVisible(m, now) && hyp(p.x, p.y, t.x, t.y) < rangeOf('RIFLE') && rnd() < 0.3 + k * 0.7) { p.shootTarget = t; p.shootMode = 'tag'; }
     }
     if (mate.isHuman) tagHumanDrops(match, p, b, mate, now);
+    lootTick(match, p, b, mate, k, now);
     if (now < (b.shareAt || 0)) return;
     b.shareAt = now + 1500;
-    if (mate.isHuman) callouts(match, p, b, now);
+    if (mate.isHuman) { callouts(match, p, b, now); surgeCalls(match, p, b, now); }
     share(match, p, b, mate, k, now);
 }
 
@@ -503,6 +576,133 @@ function wallFor(match, p, b, mate, foe, now, text) {
 }
 
 // Lo que suelta el jugador junto a su compañero bot: para él
+// ---------- Rotación y posición en dúo ----------
+// Sitio del que no lleva la rotación junto al del IGL: no en el mismo punto ni en la misma línea
+// hacia los rivales, sino al lado (fuego cruzado), más pegado en las zonas finales. Los poco
+// compenetrados se colocan a su aire (como antes: un punto cualquiera cerca)
+export function pairSpot(match, p, r, b) {
+    const k = sync(p), phase = match.phaseIndex, now = Date.now();
+    const rnd0 = { x: r.x + (b.seedA - 0.5) * 1.2, y: r.y + (b.seedB - 0.5) * 1.2 };
+    // ¿De dónde vendrá el peligro? rivales conocidos cerca del punto; si no, desde fuera de la zona
+    let fx = 0, fy = 0, n = 0;
+    for (const m of b.mem.values()) {
+        if (m.by === 'intuición' || !up(m.ref) || now - m.t > 30000 || hyp(m.x, m.y, r.x, r.y) > 15) continue;
+        fx += m.x; fy += m.y; n++;
+    }
+    let ux, uy;
+    if (n) { ux = fx / n - r.x; uy = fy / n - r.y; }
+    else { const s = match.storm; ux = r.x - s.targetX; uy = r.y - s.targetY; }
+    const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    const side = b.seedA < 0.5 ? 1 : -1, gap = phase >= 4 ? 0.5 : 0.85;
+    let best = null;
+    for (const sg of [side, -side]) {
+        const c = { x: r.x - uy * sg * gap, y: r.y + ux * sg * gap };
+        if (!H.walkable || H.walkable(c.x, c.y)) { best = c; break; }
+    }
+    if (!best) return rnd0;
+    return { x: rnd0.x + (best.x - rnd0.x) * k, y: rnd0.y + (best.y - rnd0.y) * k };
+}
+// Margen extra para salir a rotar: el dúo sale a la vez, así que manda el que va peor (pocos
+// materiales para taparse o tocado)
+export function teamMargin(match, p) {
+    const m = p.teammate;
+    if (!up(m) || m.isKnocked) return 0;
+    const k = sync(p);
+    let x = 0;
+    if ((m.totalMaterials || 0) < 100) x += 2500;
+    if (m.hp + (m.shield || 0) < 100) x += 1500;
+    return x * (0.4 + k * 0.6);
+}
+
+// ---------- Surge en dúo ----------
+// En dúos el surge va por EQUIPO: cuenta el daño de los dos sumado (Match.js)
+export function teamDamage(match, team) {
+    let d = 0;
+    for (const q of match.participants) if (q.team === team) d += q.damageDealt || 0;
+    return d;
+}
+// Previsión: margen del equipo sobre el corte que tendría el siguiente surge (limit jugadores)
+export function surgeForecast(match, p, limit) {
+    const alive = match.alivePlayers;
+    const teams = [...new Set(alive.map(q => q.team))];
+    const dmg = teams.map(t => teamDamage(match, t)).sort((a, b) => b - a);
+    const toDie = Math.min(teams.length, Math.ceil((alive.length - limit) / 2));
+    const cut = dmg[Math.max(0, Math.min(dmg.length - 1, teams.length - toDie))];
+    return teamDamage(match, p.team) - (cut ?? 0);
+}
+// Reparto de papeles: el que está mejor para dar daño (fusil mejor, puntería, vida) es el que
+// tira; el otro le cubre y se cura. Multiplica las ganas de dar balas (los compenetrados se
+// reparten más). Sin compañero en pie, todo el daño es cosa suya
+const RAR = Object.keys(RARITIES);
+export function surgeRole(match, p) {
+    const mate = p.teammate;
+    if (!mate) return 1;
+    if (!up(mate) || mate.isKnocked) return 1.15;
+    const k = sync(p);
+    const score = (q) => (q.inventory && q.inventory.rifle ? 1 + Math.max(0, RAR.indexOf(q.inventory.rifle.rarity)) * 0.15 : 0)
+        + H.st(q, 'aim') * 0.8 + Math.min(1, (q.hp + (q.shield || 0)) / 200) * 0.6;
+    const diff = Math.max(-1, Math.min(1, score(p) - score(mate)));
+    return 1 + diff * 0.35 * (0.3 + k * 0.7);
+}
+function surgeCalls(match, p, b, now) {
+    const ss = match.stormSurge;
+    if (!ss || ss.status === 'INACTIVE' || p.surgeStatus == null) { b.surgeSaid = null; return; }
+    const st = p.surgeStatus, d = p.surgeDiff || 0;
+    if (st === 'BELOW') H.say(match, p, 'surge', `Vamos por debajo del surge: nos faltan ${-d} de daño`, now, 15000);
+    else if (b.surgeSaid === 'BELOW') H.say(match, p, 'surgeok', `Ya estamos salvados del surge (+${d})`, now, 8000);
+    else if (d < 40) H.say(match, p, 'surge', `Vamos justos en el surge (+${d})`, now, 20000);
+    b.surgeSaid = st;
+}
+
+// ---------- Lootear en dúo ----------
+// Cofre que va a abrir: lo "pide" (el compañero no va al mismo). Lo que sale de un cofre o de una
+// baja que a él no le sirve pero a su compañero sí (un arma mejor, curas, escudos): se lo deja y se
+// lo dice; el compañero va a por ello (los poco compenetrados a veces ni se enteran)
+const lootName = (l) => l.type === 'RIFLE' || l.type === 'SHOTGUN'
+    ? `${l.type === 'RIFLE' ? 'un fusil' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
+    : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : null;
+function lootTick(match, p, b, mate, k, now) {
+    const bd = H.boardOf(match, p), g = b.goal;
+    if (g && g.type === 'LOOT' && g.chest) (bd.claims || (bd.claims = new Map())).set(g.chest, { id: p.id, until: now + 7000 });
+    if (now < (b.leftAt || 0)) return;
+    b.leftAt = now + 400;
+    const since = b.leftSeen || 0;
+    b.leftSeen = now;
+    if (!up(mate) || mate.isKnocked || hyp(p.x, p.y, mate.x, mate.y) > 6) return;
+    for (const it of match.floorLoot || []) {
+        if (it.at <= since || it.forMate != null || hyp(it.x, it.y, p.x, p.y) > 1.2) continue;
+        const l = it.loot, name = lootName(l);
+        if (!name || Loot.botWants(p, l) || !Loot.botWants(mate, l)) continue;
+        it.forMate = mate.id; it.by = p.id;
+        it.willPick = mate.isHuman ? true : rnd() < 0.4 + k * 0.6;
+        H.say(match, p, 'leftfor', mate.isHuman ? `Aquí hay ${name}, te sirve más a ti` : `${mate.nombre}, te dejo ${name} aquí`, now, 5000);
+    }
+}
+// Coste extra de un cofre en el loot del principio: los cofres más cerca del compañero son suyos
+// (se reparten el spot) y el que ha pedido él, no. Infinity = no ir
+export function chestCost(match, p, ch, now) {
+    const mate = p.teammate;
+    if (!mate || !up(mate) || mate.isKnocked || mate.inBus || mate.isFlying) return 0;
+    const k = sync(p), dMe = hyp(p.x, p.y, ch.x, ch.y), dMate = hyp(mate.x, mate.y, ch.x, ch.y);
+    const bd = H.boardOf(match, p), cl = bd.claims && bd.claims.get(ch);
+    if (cl && cl.id === mate.id && cl.until > now && (k > 0.25 || dMe > 1.2)) return Infinity;
+    // (el jugador no pide cofres: si va hacia uno o lo tiene al lado, es suyo)
+    if (mate.isHuman && dMate < 1.2 && dMate < dMe) return Infinity;
+    return dMate < dMe ? (dMe - dMate) * (0.3 + k * 0.7) : 0;
+}
+// Vigila mientras el compañero lootea (de cara a donde estaba el último rival)
+export function watchMove(match, p, b, g, now, visibleFoe) {
+    const mate = p.teammate, mg = mate && mate.brain && mate.brain.goal;
+    if (!up(mate) || !mg || (mg.type !== 'LOOT' && mg.type !== 'PICKUP') || now - g.since > 9000) { g.done = true; return null; }
+    const t = g.threat;
+    if (t && up(t) && visibleFoe(t) && hyp(p.x, p.y, t.x, t.y) < rangeOf('RIFLE')) { p.shootTarget = t; p.shootMode = 'tag'; }
+    let ux = 0, uy = 0;
+    if (t) { const d = hyp(mate.x, mate.y, t.lx, t.ly) || 1; ux = (t.lx - mate.x) / d; uy = (t.ly - mate.y) / d; }
+    const spot = { x: mate.x + ux * 0.6, y: mate.y + uy * 0.6 };
+    if (hyp(p.x, p.y, spot.x, spot.y) > 0.35) return spot;
+    return null;
+}
+
 function tagHumanDrops(match, p, b, h, now) {
     const since = b.dropSeen || 0;
     b.dropSeen = now;

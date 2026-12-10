@@ -56,7 +56,7 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', WATCH: 'Vigila mientras su compañero lootea'
 };
 const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
@@ -370,18 +370,29 @@ function pointsBias(match, p) {
 
 // Storm surge: ¿le toca dar daño? (+1 muy por debajo, 0 tranquilo, <0 bien por encima)
 function surgeNeed(match, p) {
+    const v = surgeNeed0(match, p);
+    // Dúos: el que está mejor para dar daño tira más; el otro, menos (ai/Duo.js)
+    return v > 0 && match.teamsInMatch && p.teammate ? clamp(v * Duo.surgeRole(match, p)) : v;
+}
+function surgeNeed0(match, p) {
     const ss = match.stormSurge;
     const alive = match.alivePlayers.length;
+    const duo = !!(match.teamsInMatch && p.teammate);
     if (ss && ss.status !== 'INACTIVE') {
-        if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / 150));
-        return clamp(0.45 - (p.surgeDiff || 0) / 120, -0.5, 0.45);
+        // (en dúos surgeDiff ya es el del equipo: daño de los dos sumado)
+        if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / (duo ? 220 : 150)));
+        return clamp(0.45 - (p.surgeDiff || 0) / (duo ? 170 : 120), -0.5, 0.45);
     }
     // Previsión: si la siguiente fase va a tener surge, ir dando alguna bala antes
     const next = match.STORM_CONFIG[match.phaseIndex + 1];
     if (!next || alive <= (next.surge || 100)) return 0;
-    const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
-    const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
-    const margin = p.damageDealt - cutDmg;
+    let margin;
+    if (duo) margin = Duo.surgeForecast(match, p, next.surge || 100) / 1.5;   // (daño de equipo: dos jugadores)
+    else {
+        const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
+        const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
+        margin = p.damageDealt - cutDmg;
+    }
     const soon = clamp(1 - Math.max(0, (match.STORM_CONFIG[match.phaseIndex].wait || 0) - (Date.now() - match.lastPhaseChange)) / 40000);
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);
 }
@@ -405,7 +416,9 @@ function planRotation(match, p, b) {
     const board = boardOf(match, p);
     if (board && board.rot && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
         const r = board.rot;
-        b.rot = { ...r, x: clamp(r.x + (b.seedA - 0.5) * 1.2, 1, 99), y: clamp(r.y + (b.seedB - 0.5) * 1.2, 1, 99) };
+        // (al lado del IGL, en fuego cruzado hacia donde vendrán los rivales: ai/Duo.js)
+        const sp = Duo.pairSpot(match, p, r, b);
+        b.rot = { ...r, x: clamp(sp.x, 1, 99), y: clamp(sp.y, 1, 99) };
         return b.rot;
     }
     // Zona que se mueve: no va a donde está ahora sino a donde estará cuando llegue (y un poco
@@ -469,6 +482,7 @@ function planRotation(match, p, b) {
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
+    if (p.teammate) margin += Duo.teamMargin(match, p);   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
@@ -826,7 +840,10 @@ export function think(match, p, now) {
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
-            best = ch; bd = d;
+            // Dúo: repartirse el spot (los del lado del compañero son suyos) y no ir al que ha pedido él
+            const dc = d + Duo.chestCost(match, p, ch, now);
+            if (dc >= bd) continue;
+            best = ch; bd = dc;
         }
         if (best) {
             const greed = (1 - surv) * 0.25; // los que sobreviven mal arriesgan por loot
@@ -1178,7 +1195,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX']);
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1611,6 +1628,7 @@ function actInner(match, p, now) {
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
         case 'PAIRBOX': return Duo.pairMove(match, p, b, g, now);
+        case 'WATCH': return Duo.watchMove(match, p, b, g, now, visibleFoe);
         case 'IDLE': {
             // Nada mejor que hacer: no plantado a campo abierto. A su sitio de la zona; ya allí,
             // encajado si tiene materiales o, si no, a un refugio cercano (árbol, roca, casa)
