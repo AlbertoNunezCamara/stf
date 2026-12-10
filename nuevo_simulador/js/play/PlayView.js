@@ -763,6 +763,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pick" data-el="pick"></div>
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
+                <div class="ph-mate" data-el="mate"></div>
                 <div class="ph-feed" data-el="feed"></div>
                 <div class="ph-bars">
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
@@ -790,7 +791,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -889,6 +890,20 @@ export class PlayView extends Viewer3D {
         this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
         this.setHtml('ptsfeed', this.ptsFeed.map(x =>
             `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+    }
+
+    // Compañero de dúo (arriba, a la izquierda del minimapa): nombre, bajas, escudo y vida.
+    // Derribado, la barra es su vida de derribado; eliminado, la tarjeta queda atenuada.
+    updateMate(p) {
+        const mate = p && p.teammate;
+        if (!mate) { this.setHtml('mate', ''); return; }
+        const state = !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
+        const bar = (cls, v, icon) => `<div class="ph-bar ${cls}"><div style="width:${Math.min(100, v)}%"></div><span>${icon} ${Math.ceil(v)}</span></div>`;
+        const bars = state === 'dead' ? '<div class="mt-state">Eliminado</div>'
+            : state === 'knocked' ? '<div class="mt-state">Derribado</div>' + bar('ko', Math.max(0, mate.knockedHp || 0), '✚')
+                : bar('sh', Math.max(0, mate.shield || 0), '🛡') + bar('hp', Math.max(0, mate.hp || 0), '❤');
+        this.setHtml('mate', `<div class="mt-card ${state}"><div class="mt-head"><b>${esc(mate.nombre)}</b>`
+            + `<span title="Bajas de tu compañero">${HUD_SVG.target}${mate.kills || 0}</span></div>${bars}</div>`);
     }
 
     // Storm surge personal (debajo del minimapa): cuánto daño te sobra (POR ENCIMA, el número
@@ -1118,6 +1133,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
         this.updateStorm(match, p, now);
+        this.updateMate(p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));

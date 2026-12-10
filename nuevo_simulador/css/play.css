@@ -18,6 +18,21 @@
 .ph-note { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); font-weight: 700; color: #fde68a; }
 .ph-feed { position: absolute; top: 12px; right: 210px; text-align: right; font-size: 0.85rem; display: flex; flex-direction: column; gap: 3px; }
 .ph-feed div { background: rgba(0,0,0,0.45); padding: 2px 8px; border-radius: 4px; }
+/* Tarjeta del compañero de dúo; el feed de bajas baja para dejarle sitio */
+.ph-mate { position: absolute; top: 12px; right: 208px; width: 190px; }
+.ph-mate:not(:empty) ~ .ph-feed { top: 100px; }
+.mt-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 8px; background: rgba(8,12,24,0.65); border: 1px solid rgba(255,255,255,0.18); }
+.mt-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 800; font-size: 0.9rem; }
+.mt-head b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mt-head span { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.mt-head svg { width: 15px; height: 15px; }
+.mt-card .ph-bar { height: 15px; }
+.mt-card .ph-bar span { line-height: 15px; font-size: 0.7rem; }
+.mt-card .ph-bar.ko div { background: linear-gradient(90deg, #b91c1c, #ef4444); }
+.mt-card .mt-state { font-size: 0.72rem; font-weight: 900; text-transform: uppercase; color: #f87171; }
+.mt-card.dead { opacity: 0.6; }
+/* En pantallas estrechas no choca con el aviso de tormenta del centro */
+@media (max-width: 1000px) { .ph-mate { top: 64px; } .ph-mate:not(:empty) ~ .ph-feed { top: 152px; } }
 .ph-mapbox { position: absolute; top: 12px; right: 12px; width: 184px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .ph-map { display: block; width: 180px; height: 180px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.55); background: #1e293b; box-shadow: 0 4px 14px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(0,0,0,0.4); }
 .ph-mapzone { display: flex; align-items: center; gap: 6px; max-width: 184px; font-size: 0.8rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -2px; }
