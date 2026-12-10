@@ -627,6 +627,11 @@ export class Match {
             // aquí solo se gestiona el canal una vez que ya está junto a ella.
             if (p.isRebooting && p.teammate && !p.teammate.alive && !p.teammate.isKnocked) {
                 p.rebootTimer = (p.rebootTimer > 0 ? p.rebootTimer : this.REBOOT_DURATION_MS) - dtSec * 1000;
+                // El reboot suena muy fuerte: un ruido por segundo para quien lo oiga (ai/Brain.js)
+                if (!p._rebootNoiseAt || Date.now() - p._rebootNoiseAt >= 1000) {
+                    p._rebootNoiseAt = Date.now();
+                    this.noises.push({ x: p.x, y: p.y, t: p._rebootNoiseAt, id: p.id, team: p.team, kind: 'reboot' });
+                }
                 if (p.rebootTimer <= 0) {
                     const mate = p.teammate;
                     const spawn = p._rebootVanTarget || { x: p.x, y: p.y };
@@ -651,6 +656,8 @@ export class Match {
                     mate.lastAttacker = null;
                     p.isRebooting = false;
                     p.rebootTimer = 0;
+                    p._rebootNoiseAt = 0;
+                    this.noises.push({ x: p.x, y: p.y, t: Date.now(), id: p.id, team: p.team, kind: 'reboot', done: true });
                     this.log(`${p.nombre} reanima a ${mate.nombre} en la Reboot Van`, "success");
                     if (sim) sim.logGlobal(`${p.nombre} reanimó a ${mate.nombre} en la Reboot Van (Partida #${this.id})`);
                 }

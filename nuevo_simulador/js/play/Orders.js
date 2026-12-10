@@ -3,7 +3,8 @@
 //    el ratón mueve un cursor virtual (la cámara se queda quieta) y se marca la opción más cercana.
 //    Al soltar la tecla se da la orden. En el centro está "Cancelar" (o clic derecho / Esc):
 //    si se ha pulsado sin querer, se suelta con el cursor en el centro y no pasa nada.
-//  · Además: mantener la tecla de interactuar (E) junto al compañero derribado le reanima, y lo que
+//  · Además: la tecla de interactuar (E) junto al compañero derribado le reanima (o en una Reboot Van
+//    si ha muerto), y lo que
 //    dice el compañero (avisos de rivales, "te paso materiales"...) sale en el registro.
 import * as Human from './Human.js';
 import * as Controls from './controls.js';
@@ -21,7 +22,7 @@ const R = 120;          // radio del anillo (px)
 const DEAD = 42;        // dentro de este radio: cancelar
 
 const CSS = `
-#orders-wheel{position:fixed;left:50%;top:50%;width:${R * 2 + 140}px;height:${R * 2 + 140}px;margin:${-(R + 70)}px 0 0 ${-(R + 70)}px;pointer-events:none;z-index:60;display:none;font:600 13px system-ui,sans-serif;color:#fff}
+#orders-wheel{position:fixed;left:50%;top:50%;width:${R * 2 + 140}px;height:${R * 2 + 140}px;margin:${-(R + 70)}px 0 0 ${-(R + 70)}px;pointer-events:none;z-index:9900;display:none;font:600 13px system-ui,sans-serif;color:#fff}
 #orders-wheel .ring{position:absolute;left:70px;top:70px;width:${R * 2}px;height:${R * 2}px;border-radius:50%;background:radial-gradient(circle,rgba(10,14,24,.25) 30%,rgba(10,14,24,.6) 70%);border:2px solid rgba(255,255,255,.18)}
 #orders-wheel .opt{position:absolute;width:110px;margin-left:-55px;margin-top:-26px;text-align:center;padding:6px 4px;border-radius:10px;background:rgba(15,20,32,.75);border:2px solid rgba(255,255,255,.15);transition:transform .08s}
 #orders-wheel .opt b{display:block;font-size:20px;line-height:22px}
@@ -31,7 +32,15 @@ const CSS = `
 #orders-wheel .cur{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#fff;box-shadow:0 0 6px #000}
 #orders-wheel .who{position:absolute;left:0;right:0;top:22px;text-align:center;font-size:12px;opacity:.85;text-shadow:0 1px 2px #000}`;
 
-export function install(getMatch, getHuman, view) {
+// Puede haber más de una vista jugable en la misma página (torneo propio y online): los controles se
+// montan una vez y mandan sobre la que esté en marcha
+const sources = [];
+export function install(matchOf, humanOf, view) {
+    sources.push({ matchOf, humanOf, view });
+    if (sources.length > 1) return;
+    const viewOf = (s) => typeof s.view === 'function' ? s.view() : s.view;
+    const active = () => sources.find(s => viewOf(s)?.running) || sources[0];
+    const getMatch = () => active().matchOf(), getHuman = () => active().humanOf();
     const st = document.createElement('style');
     st.textContent = CSS;
     document.head.appendChild(st);
@@ -46,7 +55,7 @@ export function install(getMatch, getHuman, view) {
 
     let open = false, vx = 0, vy = 0, sel = -1;
     const mate = () => { const h = getHuman(); return h && h.teammate ? h.teammate : null; };
-    const feed = (t) => { const v = typeof view === 'function' ? view() : view; if (v && v.pushFeed) v.pushFeed(t); };
+    const feed = (t) => { const v = viewOf(active()); if (v && v.pushFeed) v.pushFeed(t); };
 
     function render() {
         const r = Math.hypot(vx, vy);

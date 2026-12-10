@@ -11,7 +11,6 @@ import { fillSpotSelect, chosenSpot } from './spot.js';
 import * as Controls from './controls.js';
 import { initOnline } from './net/online.js';
 import { Team } from '../Team.js';
-import * as Orders from './Orders.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;
@@ -147,7 +146,6 @@ $('play').addEventListener('click', startMatch);
 $('again').addEventListener('click', () => { clearInterval(loop); location.reload(); });
 $('spectate').addEventListener('click', () => { $('end').style.display = 'none'; view.spectate(); });
 try { $('name').value = localStorage.getItem('stf_play_name') || ''; if ($('duo')) $('duo').checked = localStorage.getItem('stf_play_duo') === '1'; } catch (e) { /* nada */ }
-Orders.install(() => match, () => human, () => view);
 fillSpotSelect($('spot'));
 
 // Resumen de los controles (configurables y guardados en el navegador: js/play/controls.js)

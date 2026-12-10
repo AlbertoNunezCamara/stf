@@ -248,14 +248,16 @@ export function perceive(match, p, now) {
     const hearMul = 0.75 + per * 0.5;
     for (const n of (match.noises || [])) {
         if (n.t <= b.heardUpTo || n.id === p.id || (p.team != null && n.team === p.team)) continue;
-        const hr = (n.kind === 'build' ? 11 : n.kind === 'chest' ? 6 : 22) * hearMul;
+        // (el reboot es una furgoneta a todo volumen: se oye desde mucho más lejos que un tiro)
+        const hr = (n.kind === 'build' ? 11 : n.kind === 'chest' ? 6 : n.kind === 'reboot' ? 45 : 22) * hearMul;
         const d = hyp(p.x, p.y, n.x, n.y);
         if (d > hr) continue;
         const ref = match._byId ? match._byId.get(n.id) : null;
         if (!ref || !isFoe(p, ref)) continue;
         const err = d * (0.22 - per * 0.16) * (1 - perP * 0.6);
-        remember(b, ref, n.x + gauss() * err, n.y + gauss() * err, now, n.kind === 'build' ? 'ruido de construir' : n.kind === 'chest' ? 'cofre' : 'disparos', err, false);
+        remember(b, ref, n.x + gauss() * err, n.y + gauss() * err, now, n.kind === 'build' ? 'ruido de construir' : n.kind === 'chest' ? 'cofre' : n.kind === 'reboot' ? 'reboot' : 'disparos', err, false);
         const m = b.mem.get(ref.id);
+        if (m && n.kind === 'reboot') heardReboot(match, p, b, m, n, d, now);
         if (m && n.kind === 'shot' && n.target && n.target !== p.id) m.heardFight = { t: now, other: n.target };
     }
     b.heardUpTo = now;
@@ -366,6 +368,26 @@ function pointsBias(match, p) {
     const progress = clamp(played / maxGames);
     const gap = (rank - cut) / Math.max(4, cut);               // >0 por debajo del corte
     return clamp(gap * (0.35 + progress * 0.9), -1, 1);
+}
+
+// Ha oído un reboot de otro equipo: lo recuerda (y quién vuelve, si acaba) y lo avisa a su dúo
+function heardReboot(match, p, b, m, n, d, now) {
+    const first = !m.reboot || now - m.reboot.t > 15000;
+    m.reboot = { t: now, done: !!n.done, x: n.x, y: n.y };
+    m.rebootUntil = now + 15000;
+    if (n.done) {
+        // (el compañero que vuelve está en el mismo sitio: también lo recuerda)
+        const mate = m.ref.teammate;
+        if (mate && mate.alive && isFoe(p, mate)) {
+            remember(b, mate, n.x + gauss() * 0.3, n.y + gauss() * 0.3, now, 'reboot', 0.4, false);
+            const mm = b.mem.get(mate.id);
+            if (mm) mm.reboot = { t: now, done: true, x: n.x, y: n.y };
+        }
+    }
+    if (first || n.done) {
+        const dir = compass(n.x - p.x, n.y - p.y), mts = Math.round(d * 8);
+        say(match, p, 'reboot' + m.ref.team, n.done ? `Han vuelto con el reboot al ${dir} (${mts} m): salen sin escudo` : `Están rebooteando al ${dir}, ${mts} m`, now, 10000);
+    }
 }
 
 // Storm surge: ¿le toca dar daño? (+1 muy por debajo, 0 tranquilo, <0 bien por encima)
@@ -635,6 +657,10 @@ function fightValue(match, p, b, m, c, now) {
     if (match.isStackedLobby) v -= 0.06 * pick;
     if (m.by === 'intuición') v -= 0.35;
     if (e.isKnocked) v += 0.3;
+    // Reboot oído: el que rebootea está quieto y el que vuelve sale sin escudo ni armas
+    // (cuanto más cerca y más lee la partida, más le vale ir; los prudentes se lo piensan)
+    const rb = m.reboot && now - m.reboot.t < (m.reboot.done ? 12000 : 5000) ? m.reboot : null;
+    if (rb) v += (0.15 + pick * 0.3 + agr * 0.15) * Math.max(0, 1 - d / 30) * (rb.done ? 1.15 : 1) * (1 - cau * 0.5);
     if (memVisible(m, now) && e.isHealing) v += 0.15 * pick;
     // Le pilla desprevenido (de espaldas, picando, abriendo un cofre...): disparos gratis
     if (memVisible(m, now) && d < 9 && !e.isKnocked && unawareOf(e, p, now)) {
@@ -990,7 +1016,9 @@ export function think(match, p, now) {
     if (bestFight) {
         const { m, v, f } = bestFight;
         const type = memVisible(m, now) || f.d < 4 ? (f.third ? 'THIRD' : 'FIGHT') : 'CHASE';
-        const why = f.third ? `${m.ref.nombre} está peleando con otro: oportunidad de tercear`
+        const rbW = m.reboot && now - m.reboot.t < 12000;
+        const why = rbW ? (m.reboot.done ? `Ha oído el reboot: ${m.ref.nombre} vuelve sin escudo, va a por ellos` : `Ha oído un reboot: ${m.ref.nombre} está quieto en la furgoneta`)
+            : f.third ? `${m.ref.nombre} está peleando con otro: oportunidad de tercear`
             : f.punish ? `${m.ref.nombre} está recargando: empuja`
             : f.numbers > 0 ? `Van 2 contra 1 contra ${m.ref.nombre}: empujan`
             : bestFight.engaged ? `${m.ref.nombre} le está disparando` : f.adv > 0.08 ? `Cree que tiene ventaja sobre ${m.ref.nombre}` : (st(p, 'aggression') > 0.65 ? `Va a por ${m.ref.nombre} (estilo agresivo)` : `Pelea con ${m.ref.nombre}`);
