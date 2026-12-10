@@ -515,10 +515,13 @@ function hostStatus(h) {
     const all = (s && s.allPlayers) || [];
     const g = all.find(p => p.id === h.pid);
     if (!g) return;
-    const total = g.totalPoints || 0;
-    const rank = 1 + all.filter(p => (p.totalPoints || 0) > total).length;
-    const key = `${total}|${rank}|${all.length}`;
-    if (key !== st.sentPts) { st.sentPts = key; h.send({ t: 'pts', total, rank, of: all.length }); }
+    // En dúos puntúa el equipo: su total y su puesto entre dúos (main.js)
+    const duo = s.isDuos && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
+    const total = duo ? duo.points : g.totalPoints || 0;
+    const rank = duo ? duo.rank : 1 + all.filter(p => (p.totalPoints || 0) > total).length;
+    const of = duo ? duo.total : all.length;
+    const key = `${total}|${rank}|${of}`;
+    if (key !== st.sentPts) { st.sentPts = key; h.send({ t: 'pts', total, rank, of }); }
 }
 
 // Bajas de la partida de cada invitado, a su HUD

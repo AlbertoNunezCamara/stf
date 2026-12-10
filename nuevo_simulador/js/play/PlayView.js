@@ -863,7 +863,8 @@ export class PlayView extends Viewer3D {
         if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
         const sc = match.scoring, place = sc.placements || {};
         const team = p.team ? p.teamRef : null, mate = team && p.teammate;
-        const rank = team ? match.aliveTeamsUnits() : match.alivePlayers.length;
+        // (equipos vivos contados aquí: la copia del invitado online no tiene la lista de equipos)
+        const rank = team ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
         const alive = p.alive || !!(mate && mate.alive);
         const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
         const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
