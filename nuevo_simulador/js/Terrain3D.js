@@ -11,6 +11,7 @@ import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON,
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
+import { loadWorldEdits, decodeRelief } from './WorldEdits.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -709,6 +710,7 @@ function dataTexture(data, n, srgb) {
 }
 
 // Splat map: R hierba, G roca, B nieve, A arena (suman 255)
+let splatCtx = null;   // (para repintar solo una zona desde el editor)
 function buildSplatMap() {
     const N = SPLAT_RES;
     // Pesos de nieve y arena por bioma, suavizados para transiciones graduales
@@ -721,10 +723,18 @@ function buildSplatMap() {
         return (arr[j * BRES + i] * (1 - fx) + arr[j * BRES + i + 1] * fx) * (1 - fy) + (arr[(j + 1) * BRES + i] * (1 - fx) + arr[(j + 1) * BRES + i + 1] * fx) * fy;
     };
     const out = new Uint8Array(N * N * 4);
+    splatCtx = { atB, snowW, sandW, out };
+    paintSplat(0, 0, N, N);
+    splatCtx.texture = dataTexture(out, N, false);
+    return splatCtx.texture;
+}
+
+function paintSplat(x0, y0, x1, y1) {
+    const N = SPLAT_RES, { atB, snowW, sandW, out } = splatCtx;
     const e = 0.3, run = 2 * e * S; // diferencias centradas a ±0,3 u. de mapa (2,4 m)
-    for (let y = 0; y < N; y++) {
+    for (let y = y0; y < y1; y++) {
         const my = (y + 0.5) * 100 / N;
-        for (let x = 0; x < N; x++) {
+        for (let x = x0; x < x1; x++) {
             const mx = (x + 0.5) * 100 / N;
             const h = heightAt(mx, my);
             const slope = Math.hypot(heightAt(mx + e, my) - heightAt(mx - e, my), heightAt(mx, my + e) - heightAt(mx, my - e)) / run;
@@ -739,7 +749,6 @@ function buildSplatMap() {
             out[o] = grass / sum * 255; out[o + 1] = rock / sum * 255; out[o + 2] = snow / sum * 255; out[o + 3] = sand / sum * 255;
         }
     }
-    return dataTexture(out, N, false);
 }
 
 // Tono por zona: RGB = color de la hierba del bioma, A = cuánto "desierto" hay (la roca se vuelve rojiza)
@@ -763,6 +772,7 @@ function buildTintMap() {
 
 // Oclusión ambiental del relieve (NV×NV, un texel por vértice): cuánto queda cada punto por debajo de
 // la altura media de su entorno a 3 escalas (valles, pies de laderas, hondonadas)
+let aoTexture = null;
 function buildTerrainAO() {
     const ao = new Float32Array(NV * NV).fill(1);
     for (const [r, k] of [[2, 0.06], [6, 0.035], [16, 0.02]]) {
@@ -774,7 +784,8 @@ function buildTerrainAO() {
         const o = ((NV - 1 - y) * NV + x) * 4, v = Math.round(ao[y * NV + x] * 255);
         out[o] = out[o + 1] = out[o + 2] = v; out[o + 3] = 255;
     }
-    return dataTexture(out, NV, false);
+    if (aoTexture) { aoTexture.image.data.set(out); aoTexture.needsUpdate = true; return aoTexture; }
+    return (aoTexture = dataTexture(out, NV, false));
 }
 
 // Capa superior con alfa: carreteras, explanadas, fondos de agua y el suelo de los pueblos. Las
@@ -859,13 +870,15 @@ function terrainChunkGeometry(i0, j0, sx, sz, step, normals) {
     return geo;
 }
 
+let terrainChunks = [], terrainNormals = null;
 function buildTerrainMesh(layers) {
+    terrainChunks = [];
     const full = new THREE.PlaneGeometry(100 * S, 100 * S, NV - 1, NV - 1);
     full.rotateX(-Math.PI / 2);
     const fpos = full.attributes.position;
     for (let k = 0; k < fpos.count; k++) fpos.setY(k, heights[k]);
     full.computeVertexNormals();
-    const fnrm = full.attributes.normal.array;
+    const fnrm = terrainNormals = full.attributes.normal.array;
 
     const mat = createSplatMaterial({
         splat: buildSplatMap(),
@@ -893,11 +906,48 @@ function buildTerrainMesh(layers) {
             mesh.position.copy(lod.position).negate();
             mesh.receiveShadow = true;
             lod.addLevel(mesh, dist);
+            terrainChunks.push({ i0, j0, sx, sz, step, mesh });
         }
         terrain.add(lod);
     }
     full.dispose();
     return terrain;
+}
+
+// ---------- Editor de mundo ----------
+// El editor cambia `heights` (el mismo array que usan groundAt y compañía) y luego llama a estas
+// funciones con la zona tocada, en índices de vértice [i0, i1] × [j0, j1].
+export function refreshTerrainShape(i0, j0, i1, j1) {
+    const cell = 100 * S / RES, n = terrainNormals;
+    const at = (i, j) => heights[Math.max(0, Math.min(RES, j)) * NV + Math.max(0, Math.min(RES, i))];
+    for (let j = Math.max(0, j0 - 1); j <= Math.min(RES, j1 + 1); j++) for (let i = Math.max(0, i0 - 1); i <= Math.min(RES, i1 + 1); i++) {
+        const x = (at(i - 1, j) - at(i + 1, j)) / (2 * cell), z = (at(i, j - 1) - at(i, j + 1)) / (2 * cell), l = Math.hypot(x, 1, z), g = (j * NV + i) * 3;
+        n[g] = x / l; n[g + 1] = 1 / l; n[g + 2] = z / l;
+    }
+    for (const c of terrainChunks) {
+        if (c.i0 > i1 + 1 || c.i0 + c.sx < i0 - 1 || c.j0 > j1 + 1 || c.j0 + c.sz < j0 - 1) continue;
+        const geo = terrainChunkGeometry(c.i0, c.j0, c.sx, c.sz, c.step, n), old = c.mesh.geometry;
+        c.mesh.geometry = geo;
+        old.dispose();
+    }
+}
+
+// Texturas (roca en las laderas, nieve en lo alto, sombra de los valles): al soltar el pincel
+export function refreshTerrainPaint(i0, j0, i1, j1) {
+    const k = (SPLAT_RES / RES), pad = 4 * k;
+    const clampS = (v) => Math.max(0, Math.min(SPLAT_RES, Math.round(v)));
+    paintSplat(clampS(i0 * k - pad), clampS(j0 * k - pad), clampS(i1 * k + pad), clampS(j1 * k + pad));
+    splatCtx.texture.needsUpdate = true;
+    buildTerrainAO();
+}
+
+// Cuánto se puede modificar cada vértice (0-1): nada dentro de los pueblos y bajo lo construido (se
+// quedaría flotando o enterrado), con una transición suave alrededor
+export function editableWeights(isOccupied) {
+    const prot = new Float32Array(NV * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) if (isOccupied(i / K, j / K)) prot[j * NV + i] = 1;
+    const grown = boxBlur(prot, NV, 3).map(v => v > 0.01 ? 1 : 0), soft = boxBlur(grown, NV, 4);
+    return Float32Array.from(soft, (v, k) => grown[k] ? 0 : Math.max(0, 1 - v * 1.6));
 }
 
 // ---------- Vegetación y rocas ----------
@@ -1026,6 +1076,8 @@ function layoutVegetation(isOccupied) {
     return items;
 }
 
+const copyItems = (items) => Object.fromEntries(Object.entries(items).map(([k, list]) => [k, list.map(it => it.slice(0, 9))]));
+
 // Datos del mundo (relieve, máscaras, distribución de pueblos y vegetación). Se generan una sola
 // vez y los comparten la vista 3D y la IA de la simulación (World.js).
 let worldData = null;
@@ -1036,9 +1088,20 @@ export function generateWorldData() {
             buildMasks(await loadMapPixels(MRES));
             heights = buildHeights(await loadCustomHeightmap());
             waterSurf = buildWaterSurface(heights);
+            // Los pueblos y la vegetación se colocan sobre el relieve base; los cambios del editor van
+            // después, así que editar el terreno nunca recoloca nada
             const towns = layoutTowns({ S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
-            const vegetation = await loadVegetation(towns.isOccupied);
-            return { heights, waterSurf, NV, HALF, S, towns, vegetation, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            let vegetation = await loadVegetation(towns.isOccupied);
+            const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
+            const edits = await loadWorldEdits();
+            try {
+                const delta = await decodeRelief(edits?.relief, NV);
+                if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];
+            } catch (e) { console.warn('[Mundo] Relieve editado ilegible:', e); }
+            if (edits?.vegetation) {
+                vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
+            } else if (edits?.relief) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
+            return { heights, baseHeights, baseVegetation, edits, waterSurf, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }
