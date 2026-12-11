@@ -48,7 +48,7 @@ si necesitas tocar un archivo de otro tema, que sea un cambio mínimo y dilo en 
 | HUD e interfaz del modo Jugar | HUD en `js/play/PlayView.js`, `css/play.css`, `jugar.html`, `js/play/names.js`, `img/items/` |
 | Construcción y edición | `js/Builds.js`, `js/Builds3D.js` |
 | IA de los bots | `js/ai/Brain.js`, `js/MatchPlayer.js` |
-| Mapa y gráficos 3D | `js/World.js`, `js/Towns3D.js`, `js/Viewer3D.js`, `js/Terrain3D.js`, `js/Vegetation3D.js`, `js/Atmosphere3D.js` |
+| Mapa y gráficos 3D | `js/World.js`, `js/Towns3D.js`, `js/Viewer3D.js`, `js/Terrain3D.js`, `js/Vegetation3D.js`, `js/Atmosphere3D.js`, editor de mundo (`editor.html`, `js/editor.js`, `js/WorldEdits.js`, `css/editor.css`, `data/mundo.json`) |
 | Simulador de torneos | `js/Simulation.js`, `js/Match.js`, parte de torneo de `js/main.js`, `js/tournament-presets.js`, `index.html` |
 | Torneo + jugador humano | `js/play/tournament.js` (y sus enganches en `Simulation.js` / `main.js`) |
 | Carrera, jugadores y menús | `js/career.js`, `js/menu.js`, `js/localdb.js`, `js/Player.js`, `js/PlayerCard.js`, `js/Stats.js`, `js/spotMoves.js` (cambios de spot; enganche de 1 línea en `Simulation.returnToQueue`) |

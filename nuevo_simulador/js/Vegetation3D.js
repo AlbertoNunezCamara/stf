@@ -223,6 +223,7 @@ export function loadDetailModels() {
 }
 
 // ---------- Sistema de vegetación ----------
+let sharedModels = null;
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);   // (instancia oculta: árbol o roca roto)
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(),
     _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
@@ -236,7 +237,7 @@ export class VegetationSystem {
         this.chunks = new Map();     // "cx,cz" -> { box, cullBox, groups: [{ cullDist, meshes }] }
         this.frustum = new THREE.Frustum();
         this.stats = { chunks: 0, visibleChunks: 0, instances: 0 };
-        const models = buildModels();
+        const models = sharedModels || (sharedModels = buildModels());
 
         for (const type of VEGETATION_TYPES) {
             const list = items[type] || [], model = models[type];
@@ -321,12 +322,22 @@ export class VegetationSystem {
         this.stats.chunks = this.chunks.size;
         scene.add(this.group);
 
-        // Recorte antes de cada render (también antes de la pasada de sombras, que así no paga lo oculto)
-        const prev = scene.onBeforeRender;
-        scene.onBeforeRender = (renderer, sc, camera, ...rest) => {
-            if (prev) prev.call(scene, renderer, sc, camera, ...rest);
-            this.update(camera);
-        };
+        // Recorte antes de cada render (también antes de la pasada de sombras, que así no paga lo oculto).
+        // El gancho se pone una vez y usa el sistema actual (el editor lo reconstruye)
+        const hooked = !!scene.userData.vegetation;
+        scene.userData.vegetation = this;
+        if (!hooked) {
+            const prev = scene.onBeforeRender;
+            scene.onBeforeRender = (renderer, sc, camera, ...rest) => {
+                if (prev) prev.call(scene, renderer, sc, camera, ...rest);
+                scene.userData.vegetation.update(camera);
+            };
+        }
+    }
+
+    dispose() {
+        this.group.removeFromParent();
+        for (const m of this.group.children) m.dispose();
     }
 
     chunk(key) {

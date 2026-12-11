@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STF · Editor de mundo</title>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <link rel="stylesheet" href="css/editor.css">
+</head>
+
+<body>
+    <div id="view"></div>
+    <aside id="panel">
+        <header>
+            <h1>Editor de <span>mundo</span></h1>
+            <a href="index.html">← Volver</a>
+        </header>
+        <section>
+            <h2>Relieve</h2>
+            <div class="tools">
+                <button data-tool="raise">⬆ Subir <kbd>1</kbd></button>
+                <button data-tool="lower">⬇ Bajar <kbd>2</kbd></button>
+                <button data-tool="flatten">▭ Aplanar <kbd>3</kbd></button>
+                <button data-tool="smooth">≈ Suavizar <kbd>4</kbd></button>
+            </div>
+        </section>
+        <section>
+            <h2>Árboles y rocas</h2>
+            <div class="tools">
+                <button data-tool="place">➕ Poner <kbd>5</kbd></button>
+                <button data-tool="erase">🧹 Borrar <kbd>6</kbd></button>
+                <button data-tool="select">✋ Mover <kbd>7</kbd></button>
+            </div>
+            <div class="types" data-for="place">
+                <button data-type="pine">Pino</button>
+                <button data-type="round">Árbol</button>
+                <button data-type="snowPine">Pino nevado</button>
+                <button data-type="cactus">Cactus</button>
+                <button data-type="rock">Roca</button>
+            </div>
+        </section>
+        <section id="options">
+            <label data-for="raise lower flatten smooth place erase">Tamaño del pincel <output></output><input id="radius" type="range" min="4" max="80" value="20"></label>
+            <label data-for="raise lower flatten smooth">Fuerza <output></output><input id="strength" type="range" min="1" max="10" value="4"></label>
+            <label data-for="place">Escala <output></output><input id="scale" type="range" min="0.4" max="3" step="0.1" value="1.1"></label>
+            <label data-for="place" class="check"><input id="random" type="checkbox" checked> Variar tamaño y giro</label>
+            <p data-for="select">Clic en un árbol o roca y arrástralo. <b>Q / E</b> giran, <b>+ / −</b> cambian el tamaño y <b>Supr</b> lo borra.</p>
+        </section>
+        <section>
+            <h2>Mundo</h2>
+            <div class="tools">
+                <button id="undo">↶ Deshacer <kbd>Ctrl Z</kbd></button>
+                <button id="redo">↷ Rehacer <kbd>Ctrl Y</kbd></button>
+                <button id="play">▶ Probar</button>
+                <button id="publish" class="main">💾 Publicar</button>
+                <button id="discard">Descartar borrador</button>
+                <button id="reset">Mapa original</button>
+            </div>
+            <p id="status">Generando mapa…</p>
+        </section>
+        <footer><b>Clic izq.</b> usar herramienta · <b>Clic dcho.</b> girar la cámara · <b>Rueda</b> acercar · <b>WASD</b> moverte (Shift, rápido). Dentro de los pueblos no se puede cambiar el relieve.</footer>
+    </aside>
+    <script type="module" src="js/editor.js"></script>
+</body>
+
+</html>
