@@ -150,80 +150,98 @@ function buildModels() {
 }
 
 // ---------- Modelos detallados ----------
-// Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba.
-// Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) de los simples,
-// así la colisión y los huecos para los ejemplares no cambian. `snow`: variantes para la zona nevada.
-// Por defecto, Ultimate Nature Pack (models/naturaleza2); con ?naturaleza=antes en la dirección, el
-// pack anterior (models/naturaleza, Stylized Nature MegaKit) para compararlos. Los dos de Quaternius, CC0.
-const OLD_PACK = typeof location !== 'undefined' && new URLSearchParams(location.search).get('naturaleza') === 'antes';
-const DETAIL_DIR = new URL(OLD_PACK ? '../models/naturaleza/' : '../models/naturaleza2/', import.meta.url).href;
-const glbs = (name, ...n) => n.map(i => `${name}_${i}.glb`);
-const DETAIL = OLD_PACK ? {
-    pine: { files: glbs('pino', 1, 2, 3), height: 9.6 },
-    snowPine: { files: glbs('pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
-    round: { files: glbs('arbol', 1, 2, 3), height: 7.6 },
-    rock: { files: glbs('roca', 1, 2, 3), width: 3.4, bright: 1.35 },
+// Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba (o,
+// en los abetos, un cartel con la foto del árbol). Cada ejemplar elige una variante al azar (fija). Se
+// escalan a la altura (o anchura) indicada, así la colisión y los huecos no cambian.
+// Packs (en la dirección, ?naturaleza=...):
+//   (nada)  abetos y rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME) + árboles y cactus del Ultimate Nature Pack
+//   pack2   Ultimate Nature Pack entero (naturaleza2, Quaternius, CC0)
+//   antes   Stylized Nature MegaKit (naturaleza, Quaternius, CC0)
+const PACK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('naturaleza') : null;
+export const NATURE_PACK = PACK === 'antes' || PACK === 'pack2' ? PACK : 'nuevo';
+const dir = (d) => new URL(`../models/${d}/`, import.meta.url).href;
+const glbs = (d, name, ...n) => n.map(i => ({ dir: d, file: `${name}_${i}.glb` }));
+// variante de un GLB con varios modelos: nodo de cerca (y de lejos), altura o anchura, nevada o no
+const nodes = (d, file, ...list) => list.map(([node, size, far]) => ({ dir: d, file, node: node + (far ? '_cerca' : ''), far: far && node + '_lejos', [far ? 'height' : 'width']: size }));
+const DETAIL = NATURE_PACK === 'antes' ? {
+    pine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6 },
+    snowPine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
+    round: { specs: glbs('naturaleza', 'arbol', 1, 2, 3), height: 7.6 },
+    rock: { specs: glbs('naturaleza', 'roca', 1, 2, 3), width: 3.4, bright: 1.35 },
 } : {
-    pine: { files: glbs('PineTree', 1, 2, 3, 4, 5), height: 9.6 },
-    snowPine: { files: glbs('PineTree_Snow', 1, 2, 3), height: 9.6 },
-    round: { files: [...glbs('CommonTree', 1, 2, 3, 4), ...glbs('BirchTree', 1, 3)], height: 7.4 },
-    cactus: { files: glbs('Cactus', 1, 2, 4), height: 3.6 },
-    rock: { files: [...glbs('Rock', 3, 4, 6), ...glbs('Rock_Moss', 3, 5)], snow: glbs('Rock_Snow', 3, 5, 6), width: 3.2 },   // (las achatadas)
+    pine: NATURE_PACK === 'pack2' ? { specs: glbs('naturaleza2', 'PineTree', 1, 2, 3, 4, 5), height: 9.6 }
+        : { specs: nodes('naturaleza3', 'abetos.glb', ['abeto_1', 9.8, 1], ['abeto_2', 9.8, 1], ['abeto_3', 9.4, 1], ['abeto_4', 8.6, 1]), bright: 1.6 },
+    snowPine: NATURE_PACK === 'pack2' ? { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 }
+        : { specs: nodes('naturaleza3', 'abetos.glb', ['abeto_1', 9.8, 1], ['abeto_2', 9.8, 1], ['abeto_3', 9.4, 1], ['abeto_4', 8.6, 1]), leafTint: '#dbe6ec', bright: 1.3 },
+    round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 },
+    cactus: { specs: glbs('naturaleza2', 'Cactus', 1, 2, 4), height: 3.6 },
+    rock: NATURE_PACK === 'pack2'
+        ? { specs: [...glbs('naturaleza2', 'Rock', 3, 4, 6), ...glbs('naturaleza2', 'Rock_Moss', 3, 5), ...glbs('naturaleza2', 'Rock_Snow', 3, 5, 6).map(s => ({ ...s, snow: true }))], width: 3.2 }
+        : { specs: nodes('naturaleza3', 'rocas.glb', ['roca_01', 2.6], ['roca_02', 2.8], ['roca_03', 4.2], ['roca_04', 3.6], ['roca_05', 3.0], ['roca_07', 2.6]) },
 };
 let detailPromise = null;
-// { tipo: [{ parts: [[geometría, material, null]], box }] } (o null si no se pudieron cargar)
+
+// Geometrías de un nodo (o de todo el GLB) con su transformación aplicada, una por material
+function nodeParts(gltf, name, d) {
+    const root = name ? gltf.scene.getObjectByName(name) : gltf.scene;
+    if (!root) return [];
+    gltf.scene.updateMatrixWorld(true);
+    const byMat = new Map();
+    root.traverse(o => {
+        if (!o.isMesh) return;
+        const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv && !g.attributes.color) return;
+        if (!byMat.has(o.material)) byMat.set(o.material, []);
+        byMat.get(o.material).push(g);
+    });
+    const parts = [];
+    for (const [mat, geos] of byMat) {
+        const geo = geos.length > 1 ? mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)) : geos[0];
+        if (!geo) continue;
+        const m = mat.clone();
+        m.vertexColors = !!geo.attributes.color;   // (sin color de vértice, vertexColors daría negro)
+        // Hojas: recorte por alfa (sin transparencia: no hay que ordenar miles de copas)
+        const leaf = m.transparent || m.alphaTest > 0 || m.alphaMode === 'BLEND' || /leaf|leaves/i.test(m.name);
+        if (leaf) {
+            m.transparent = false; m.alphaTest = m.alphaTest || 0.5; m.depthWrite = true; m.side = THREE.DoubleSide;
+            if (d.leafTint) m.color.set(d.leafTint);
+        }
+        m.roughness = Math.max(m.roughness ?? 0.9, 0.8); m.metalness = 0;
+        if (d.bright) m.color.multiplyScalar(d.bright);   // (la textura de las rocas es muy oscura)
+        parts.push([geo, m, null]);
+    }
+    return parts;
+}
+const unionBox = (parts) => { const b = new THREE.Box3(); for (const [geo] of parts) { geo.computeBoundingBox(); b.union(geo.boundingBox); } return b; };
+
+// { tipo: [{ parts, far, box, snow }] } (o null si no se pudieron cargar)
 export function loadDetailModels() {
     if (detailPromise) return detailPromise;
     detailPromise = (async () => {
         const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
         const loader = new GLTFLoader();
         const files = {};
-        await Promise.all([...new Set(Object.values(DETAIL).flatMap(d => d.files.concat(d.snow || [])))].map(async f => {
-            try { files[f] = await loader.loadAsync(DETAIL_DIR + f); } catch (e) { console.warn('[Vegetación] No se pudo cargar', f, e); }
+        const urls = new Set(Object.values(DETAIL).flatMap(d => d.specs.map(s => dir(s.dir) + s.file)));
+        await Promise.all([...urls].map(async u => {
+            try { files[u] = await loader.loadAsync(u); } catch (e) { console.warn('[Vegetación] No se pudo cargar', u, e); }
         }));
         const out = {};
         for (const [type, d] of Object.entries(DETAIL)) {
             const vars = [];
-            for (const f of d.files.concat(d.snow || [])) {
-                const gltf = files[f];
+            for (const sp of d.specs) {
+                const gltf = files[dir(sp.dir) + sp.file];
                 if (!gltf) continue;
-                // Junta las mallas por material (con su transformación) en una geometría por material
-                gltf.scene.updateMatrixWorld(true);
-                const byMat = new Map();
-                gltf.scene.traverse(o => {
-                    if (!o.isMesh) return;
-                    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
-                    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
-                    if (!g.attributes.uv && !g.attributes.color) return;
-                    if (!byMat.has(o.material)) byMat.set(o.material, []);
-                    byMat.get(o.material).push(g.index ? g : g);
-                });
-                const parts = [];
-                for (const [mat, geos] of byMat) {
-                    const geo = geos.length > 1 ? mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)) : geos[0];
-                    if (!geo) continue;
-                    const m = mat.clone();
-                    m.vertexColors = !!geo.attributes.color;   // (sin color de vértice, vertexColors daría negro)
-                    // Hojas: recorte por alfa (sin transparencia: no hay que ordenar miles de copas)
-                    if (m.transparent || m.alphaMode === 'BLEND' || /leaf|leaves/i.test(m.name)) {
-                        m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true; m.side = THREE.DoubleSide;
-                        if (d.leafTint) m.color.set(d.leafTint);
-                    }
-                    m.roughness = Math.max(m.roughness ?? 0.9, 0.8); m.metalness = 0;
-                    if (d.bright) m.color.multiplyScalar(d.bright);   // (la textura de las rocas es muy oscura)
-                    parts.push([geo, m, null]);
-                }
+                const parts = nodeParts(gltf, sp.node, d);
                 if (!parts.length) continue;
+                const far = sp.far ? nodeParts(gltf, sp.far, d) : null;
                 // Escala: a la altura (o anchura) de los modelos simples, con el pie en y = 0
-                const box = new THREE.Box3();
-                for (const [geo] of parts) { geo.computeBoundingBox(); box.union(geo.boundingBox); }
-                const size = box.getSize(new THREE.Vector3());
-                const k = d.height ? d.height / size.y : d.width / Math.max(size.x, size.z);
+                const box = unionBox(parts), size = box.getSize(new THREE.Vector3());
+                const h = sp.height || d.height, w = sp.width || d.width;
+                const k = h ? h / size.y : w / Math.max(size.x, size.z);
                 const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
-                for (const [geo] of parts) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
-                const nb = new THREE.Box3();
-                for (const [geo] of parts) nb.union(geo.boundingBox);
-                vars.push({ parts, box: nb, snow: !!d.snow?.includes(f) });
+                for (const [geo] of parts.concat(far || [])) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
+                vars.push({ parts, far, box: unionBox(parts), snow: !!(sp.snow || d.snow?.includes(sp.file)) });
             }
             if (vars.length) out[type] = vars;
         }
@@ -292,7 +310,7 @@ export class VegetationSystem {
                     const meshes = parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
                     // Lejos: con variantes, el modelo simple (sus propios colores, la matriz compartida);
                     // sin ellas, el LOD de pocos polígonos que comparte matrices y colores con la parte de origen
-                    const far = v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
+                    const far = v?.far ? v.far.map(([geo, mat]) => [geo, mat, -1]) : v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
                     const lod = far.map(([geo, mat, src]) => {
                         const m = make(geo, mat, `veg:${type}:${key}:lod`);
                         m.visible = false;
@@ -315,7 +333,7 @@ export class VegetationSystem {
                             if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
                         });
                         if (v) lod.forEach(({ m, src }) => {
-                            const color = model.parts[src][2];
+                            const color = src >= 0 && model.parts[src][2];
                             if (color) m.setColorAt(k, _c.set(color(i, src + 1)).multiplyScalar(0.85 + hash(i, src + 7) * 0.3));
                         });
                     });
