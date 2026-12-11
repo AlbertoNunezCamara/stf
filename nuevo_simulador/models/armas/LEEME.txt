@@ -1,0 +1,13 @@
+Armas del modo Jugar y del visor 3D
+===================================
+
+fusil.glb     <- AssaultRifle2_1
+escopeta.glb  <- Shotgun_3
+
+Del "Ultimate Gun Pack" (julio de 2019) de Quaternius (@Quaternius).
+Licencia: CC0 1.0 Universal (dominio público)
+https://creativecommons.org/publicdomain/zero/1.0/
+Se puede usar, modificar y redistribuir sin permiso ni atribución.
+
+Convertidos desde los OBJ del pack con nuevo_simulador/tools/armas2glb.py (cambia la escala y los
+ejes, aclara un poco los colores y separa el cargador y la corredera para animarlos).
