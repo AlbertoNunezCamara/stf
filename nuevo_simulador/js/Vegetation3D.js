@@ -149,16 +149,26 @@ function buildModels() {
     };
 }
 
-// ---------- Modelos detallados (models/naturaleza, Stylized Nature MegaKit de Quaternius, CC0) ----------
+// ---------- Modelos detallados ----------
 // Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba.
 // Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) de los simples,
-// así la colisión y los huecos para los ejemplares no cambian.
-const DETAIL_DIR = new URL('../models/naturaleza/', import.meta.url).href;
-const DETAIL = {
-    pine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6 },
-    snowPine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6, leafTint: '#cfdde4' },
-    round: { files: ['arbol_1.glb', 'arbol_2.glb', 'arbol_3.glb'], height: 7.6 },
-    rock: { files: ['roca_1.glb', 'roca_2.glb', 'roca_3.glb'], width: 3.4, bright: 1.35 },
+// así la colisión y los huecos para los ejemplares no cambian. `snow`: variantes para la zona nevada.
+// Por defecto, Ultimate Nature Pack (models/naturaleza2); con ?naturaleza=antes en la dirección, el
+// pack anterior (models/naturaleza, Stylized Nature MegaKit) para compararlos. Los dos de Quaternius, CC0.
+const OLD_PACK = typeof location !== 'undefined' && new URLSearchParams(location.search).get('naturaleza') === 'antes';
+const DETAIL_DIR = new URL(OLD_PACK ? '../models/naturaleza/' : '../models/naturaleza2/', import.meta.url).href;
+const glbs = (name, ...n) => n.map(i => `${name}_${i}.glb`);
+const DETAIL = OLD_PACK ? {
+    pine: { files: glbs('pino', 1, 2, 3), height: 9.6 },
+    snowPine: { files: glbs('pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
+    round: { files: glbs('arbol', 1, 2, 3), height: 7.6 },
+    rock: { files: glbs('roca', 1, 2, 3), width: 3.4, bright: 1.35 },
+} : {
+    pine: { files: glbs('PineTree', 1, 2, 3, 4, 5), height: 9.6 },
+    snowPine: { files: glbs('PineTree_Snow', 1, 2, 3), height: 9.6 },
+    round: { files: [...glbs('CommonTree', 1, 2, 3, 4), ...glbs('BirchTree', 1, 3)], height: 7.4 },
+    cactus: { files: glbs('Cactus', 1, 2, 4), height: 3.6 },
+    rock: { files: [...glbs('Rock', 3, 4, 6), ...glbs('Rock_Moss', 3, 5)], snow: glbs('Rock_Snow', 3, 5, 6), width: 3.2 },   // (las achatadas)
 };
 let detailPromise = null;
 // { tipo: [{ parts: [[geometría, material, null]], box }] } (o null si no se pudieron cargar)
@@ -168,13 +178,13 @@ export function loadDetailModels() {
         const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
         const loader = new GLTFLoader();
         const files = {};
-        await Promise.all([...new Set(Object.values(DETAIL).flatMap(d => d.files))].map(async f => {
+        await Promise.all([...new Set(Object.values(DETAIL).flatMap(d => d.files.concat(d.snow || [])))].map(async f => {
             try { files[f] = await loader.loadAsync(DETAIL_DIR + f); } catch (e) { console.warn('[Vegetación] No se pudo cargar', f, e); }
         }));
         const out = {};
         for (const [type, d] of Object.entries(DETAIL)) {
             const vars = [];
-            for (const f of d.files) {
+            for (const f of d.files.concat(d.snow || [])) {
                 const gltf = files[f];
                 if (!gltf) continue;
                 // Junta las mallas por material (con su transformación) en una geometría por material
@@ -184,7 +194,7 @@ export function loadDetailModels() {
                     if (!o.isMesh) return;
                     const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
                     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
-                    if (!g.attributes.uv) return;
+                    if (!g.attributes.uv && !g.attributes.color) return;
                     if (!byMat.has(o.material)) byMat.set(o.material, []);
                     byMat.get(o.material).push(g.index ? g : g);
                 });
@@ -213,7 +223,7 @@ export function loadDetailModels() {
                 for (const [geo] of parts) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
                 const nb = new THREE.Box3();
                 for (const [geo] of parts) nb.union(geo.boundingBox);
-                vars.push({ parts, box: nb });
+                vars.push({ parts, box: nb, snow: !!d.snow?.includes(f) });
             }
             if (vars.length) out[type] = vars;
         }
@@ -256,10 +266,20 @@ export class VegetationSystem {
             });
             for (const [key, idxAll] of byChunk) {
                 const chunk = this.chunk(key);
-                // Con modelos detallados: un grupo por variante (cada ejemplar, la suya siempre)
-                const sets = variants
-                    ? variants.map((v, vi) => ({ v, idx: idxAll.filter(i => Math.floor(hash(i, 99) * variants.length) === vi) })).filter(s => s.idx.length)
-                    : [{ v: null, idx: idxAll }];
+                // Con modelos detallados: un grupo por variante (cada ejemplar, la suya siempre; en la
+                // nieve, una nevada si el tipo las tiene)
+                let sets = [{ v: null, idx: idxAll }];
+                if (variants) {
+                    const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
+                    const byVariant = new Map();
+                    for (const i of idxAll) {
+                        const set = snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
+                        const v = set[Math.floor(hash(i, 99) * set.length)];
+                        if (!byVariant.has(v)) byVariant.set(v, []);
+                        byVariant.get(v).push(i);
+                    }
+                    sets = [...byVariant].map(([v, idx]) => ({ v, idx }));
+                }
                 for (const { v, idx } of sets) {
                     const make = (geo, mat, name) => {
                         const m = new THREE.InstancedMesh(geo, mat, idx.length);

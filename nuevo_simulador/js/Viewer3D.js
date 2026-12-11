@@ -7,6 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
+import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { BuildsView } from './Builds3D.js';
 
@@ -400,6 +401,7 @@ export class Viewer3D {
         this.worldPromise = Promise.all([buildWorld3D(scene), gunsReady]).then(([info]) => {
             for (const a of this.actors.values()) for (const k of ['RIFLE', 'SHOTGUN']) dressGun(a.held[k], k);
             this.atmosphere.createWater(info);
+            createDecor(scene, info);   // matas, flores, troncos... (solo decoración)
             this.buildsView = new BuildsView(scene);
             this.ready = true;
             if (this.match) this.buildChests(this.match); // re-asentar cofres/furgonetas sobre el terreno real
