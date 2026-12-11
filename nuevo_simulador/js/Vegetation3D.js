@@ -15,7 +15,7 @@
 //   ]
 // }
 //  - type: pine, snowPine, round, cactus o rock
-//  - position: pie del ejemplar (se entierra BURY m para que no flote en las pendientes)
+//  - position: pie del ejemplar (se apoya en lo más bajo de su base y se entierra un poco: footY)
 //  - rotation: radianes; un número gira sobre el eje Y, un array [x, y, z] es un Euler XYZ
 //  - scale: un número (uniforme) o [x, y, z]
 //
@@ -27,7 +27,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const VEGETATION_URL = 'data/vegetacion.json';
 export const CHUNK_SIZE = 128;          // metros por lado de cada chunk
 export const VEGETATION_TYPES = ['pine', 'snowPine', 'round', 'cactus', 'rock'];
-const BURY = 0.2;
+const BURY = 0.35;
+// Pie de cada ejemplar: el punto más bajo del terreno bajo su base (en las pendientes, el lado de abajo
+// no queda en el aire) y algo enterrado: los árboles BURY m y las rocas un cuarto de su altura.
+const FOOT = { pine: 0.9, snowPine: 0.9, round: 0.9, cactus: 0.5, rock: 1.5 };   // radio de la base (m, escala 1)
+function footY(env, type, mx, my, y, sx, sy, sz) {
+    if (!env.groundAt) return y - BURY;
+    const r = (FOOT[type] || 0.8) * Math.max(sx, sz) / (2 * env.half / 100);   // en unidades de mapa
+    let low = y;
+    for (let a = 0; a < 8; a++) low = Math.min(low, env.groundAt(mx + Math.cos(a * Math.PI / 4) * r, my + Math.sin(a * Math.PI / 4) * r));
+    return Math.max(low, y - 2.5) - (type === 'rock' ? 0.25 * 2.2 * sy : BURY);
+}
 const SHADOW_MARGIN = 12;               // las sombras salen del chunk: se amplía la caja al recortar
 export const LOD_DIST = 75;                   // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
 
@@ -269,7 +279,7 @@ export class VegetationSystem {
                     });
                     idx.forEach((i, k) => {
                         const [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0] = list[i];
-                        _p.set(env.toWorldX(mx), y - BURY, env.toWorldZ(my));
+                        _p.set(env.toWorldX(mx), footY(env, type, mx, my, y, sx, sy, sz), env.toWorldZ(my));
                         _q.setFromEuler(_e.set(rx, ry, rz));
                         _m4.compose(_p, _q, _s.set(sx, sy, sz));
                         chunk.box.union(_box.copy(box).applyMatrix4(_m4));
