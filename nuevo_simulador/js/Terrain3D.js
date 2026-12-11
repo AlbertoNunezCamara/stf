@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { layoutTowns, buildTownMeshes, getGroundPlan } from './Towns3D.js';
-import { VegetationSystem, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
+import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
@@ -1055,7 +1055,7 @@ export async function buildWorld3D(scene) {
     scene.add(seaFloor);
 
     buildTownMeshes(scene, data.towns);
-    const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV); // InstancedMesh + recorte por chunks de 128 m
+    const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };
 }

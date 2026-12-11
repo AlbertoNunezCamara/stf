@@ -139,14 +139,88 @@ function buildModels() {
     };
 }
 
+// ---------- Modelos detallados (models/naturaleza, Stylized Nature MegaKit de Quaternius, CC0) ----------
+// Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba.
+// Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) de los simples,
+// así la colisión y los huecos para los ejemplares no cambian.
+const DETAIL_DIR = new URL('../models/naturaleza/', import.meta.url).href;
+const DETAIL = {
+    pine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6 },
+    snowPine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6, leafTint: '#cfdde4' },
+    round: { files: ['arbol_1.glb', 'arbol_2.glb', 'arbol_3.glb'], height: 7.6 },
+    rock: { files: ['roca_1.glb', 'roca_2.glb', 'roca_3.glb'], width: 3.4, bright: 1.35 },
+};
+let detailPromise = null;
+// { tipo: [{ parts: [[geometría, material, null]], box }] } (o null si no se pudieron cargar)
+export function loadDetailModels() {
+    if (detailPromise) return detailPromise;
+    detailPromise = (async () => {
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const loader = new GLTFLoader();
+        const files = {};
+        await Promise.all([...new Set(Object.values(DETAIL).flatMap(d => d.files))].map(async f => {
+            try { files[f] = await loader.loadAsync(DETAIL_DIR + f); } catch (e) { console.warn('[Vegetación] No se pudo cargar', f, e); }
+        }));
+        const out = {};
+        for (const [type, d] of Object.entries(DETAIL)) {
+            const vars = [];
+            for (const f of d.files) {
+                const gltf = files[f];
+                if (!gltf) continue;
+                // Junta las mallas por material (con su transformación) en una geometría por material
+                gltf.scene.updateMatrixWorld(true);
+                const byMat = new Map();
+                gltf.scene.traverse(o => {
+                    if (!o.isMesh) return;
+                    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+                    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+                    if (!g.attributes.uv) return;
+                    if (!byMat.has(o.material)) byMat.set(o.material, []);
+                    byMat.get(o.material).push(g.index ? g : g);
+                });
+                const parts = [];
+                for (const [mat, geos] of byMat) {
+                    const geo = geos.length > 1 ? mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)) : geos[0];
+                    if (!geo) continue;
+                    const m = mat.clone();
+                    m.vertexColors = !!geo.attributes.color;   // (sin color de vértice, vertexColors daría negro)
+                    // Hojas: recorte por alfa (sin transparencia: no hay que ordenar miles de copas)
+                    if (m.transparent || m.alphaMode === 'BLEND' || /leaf|leaves/i.test(m.name)) {
+                        m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true; m.side = THREE.DoubleSide;
+                        if (d.leafTint) m.color.set(d.leafTint);
+                    }
+                    m.roughness = Math.max(m.roughness ?? 0.9, 0.8); m.metalness = 0;
+                    if (d.bright) m.color.multiplyScalar(d.bright);   // (la textura de las rocas es muy oscura)
+                    parts.push([geo, m, null]);
+                }
+                if (!parts.length) continue;
+                // Escala: a la altura (o anchura) de los modelos simples, con el pie en y = 0
+                const box = new THREE.Box3();
+                for (const [geo] of parts) { geo.computeBoundingBox(); box.union(geo.boundingBox); }
+                const size = box.getSize(new THREE.Vector3());
+                const k = d.height ? d.height / size.y : d.width / Math.max(size.x, size.z);
+                const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+                for (const [geo] of parts) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
+                const nb = new THREE.Box3();
+                for (const [geo] of parts) nb.union(geo.boundingBox);
+                vars.push({ parts, box: nb });
+            }
+            if (vars.length) out[type] = vars;
+        }
+        return Object.keys(out).length ? out : null;
+    })().catch(e => { console.warn('[Vegetación] Sin modelos detallados:', e); return null; });
+    return detailPromise;
+}
+
 // ---------- Sistema de vegetación ----------
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);   // (instancia oculta: árbol o roca roto)
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(),
     _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
 
 export class VegetationSystem {
-    // items: { tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz], ...] }; env: { toWorldX, toWorldZ, half }
-    constructor(scene, items, env) {
+    // items: { tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz], ...] }; env: { toWorldX, toWorldZ, half };
+    // detail: modelos detallados para de cerca (loadDetailModels) o null
+    constructor(scene, items, env, detail = null) {
         this.group = new THREE.Group();
         this.group.name = 'vegetation';
         this.chunks = new Map();     // "cx,cz" -> { box, cullBox, groups: [{ cullDist, meshes }] }
@@ -157,6 +231,7 @@ export class VegetationSystem {
         for (const type of VEGETATION_TYPES) {
             const list = items[type] || [], model = models[type];
             if (!list.length) continue;
+            const variants = detail && detail[type] ? detail[type] : null;
             // Caja del modelo (todas las partes) para la caja de cada chunk
             const modelBox = new THREE.Box3();
             for (const [geo] of model.parts) { geo.computeBoundingBox(); modelBox.union(geo.boundingBox); }
@@ -168,44 +243,62 @@ export class VegetationSystem {
                 if (!byChunk.has(key)) byChunk.set(key, []);
                 byChunk.get(key).push(i);
             });
-            for (const [key, idx] of byChunk) {
+            for (const [key, idxAll] of byChunk) {
                 const chunk = this.chunk(key);
-                const make = (geo, mat, name) => {
-                    const m = new THREE.InstancedMesh(geo, mat, idx.length);
-                    m.castShadow = m.receiveShadow = true;
-                    m.name = name;
-                    return m;
-                };
-                const meshes = model.parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
-                idx.forEach((i, k) => {
-                    const [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0] = list[i];
-                    _p.set(env.toWorldX(mx), y - BURY, env.toWorldZ(my));
-                    _q.setFromEuler(_e.set(rx, ry, rz));
-                    _m4.compose(_p, _q, _s.set(sx, sy, sz));
-                    chunk.box.union(_box.copy(modelBox).applyMatrix4(_m4));
-                    // Para romperlo (World.js): el LOD comparte instanceMatrix con estas mallas
-                    // (en todas las vistas que hay a la vez; si ya está roto, se crea oculto)
-                    const it = list[i], vs = meshes.map(m => [m, k]), dead = it._ob && !it._ob.alive;
-                    it.vis = (it.vis || []).filter(u => u[0].parent && !meshes.includes(u[0])).concat(vs);
-                    if (dead) vs.forEach(v => { v.orig = Float32Array.from(_m4.elements); });
-                    meshes.forEach((mesh, mi) => {
-                        mesh.setMatrixAt(k, dead ? _zero : _m4);
-                        const color = model.parts[mi][2];
-                        if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
+                // Con modelos detallados: un grupo por variante (cada ejemplar, la suya siempre)
+                const sets = variants
+                    ? variants.map((v, vi) => ({ v, idx: idxAll.filter(i => Math.floor(hash(i, 99) * variants.length) === vi) })).filter(s => s.idx.length)
+                    : [{ v: null, idx: idxAll }];
+                for (const { v, idx } of sets) {
+                    const make = (geo, mat, name) => {
+                        const m = new THREE.InstancedMesh(geo, mat, idx.length);
+                        m.castShadow = m.receiveShadow = true;
+                        m.name = name;
+                        return m;
+                    };
+                    const parts = v ? v.parts : model.parts;
+                    const box = v ? v.box.clone().union(modelBox) : modelBox;
+                    const meshes = parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
+                    // Lejos: con variantes, el modelo simple (sus propios colores, la matriz compartida);
+                    // sin ellas, el LOD de pocos polígonos que comparte matrices y colores con la parte de origen
+                    const far = v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
+                    const lod = far.map(([geo, mat, src]) => {
+                        const m = make(geo, mat, `veg:${type}:${key}:lod`);
+                        m.visible = false;
+                        return { m, src };
                     });
-                });
-                meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; this.group.add(m); });
-                // LOD: comparte matrices y colores (los mismos búferes en la GPU) con la parte de origen
-                const lod = (model.lod || []).map(([geo, mat, src]) => {
-                    const m = make(geo, mat, `veg:${type}:${key}:lod`);
-                    m.instanceMatrix = meshes[src].instanceMatrix;
-                    m.instanceColor = meshes[src].instanceColor;
-                    m.visible = false;
-                    this.group.add(m);
-                    return m;
-                });
-                chunk.groups.push({ cullDist: model.cullDist || 0, meshes, lod });
-                this.stats.instances += idx.length;
+                    idx.forEach((i, k) => {
+                        const [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0] = list[i];
+                        _p.set(env.toWorldX(mx), y - BURY, env.toWorldZ(my));
+                        _q.setFromEuler(_e.set(rx, ry, rz));
+                        _m4.compose(_p, _q, _s.set(sx, sy, sz));
+                        chunk.box.union(_box.copy(box).applyMatrix4(_m4));
+                        // Para romperlo (World.js): el LOD comparte instanceMatrix con estas mallas
+                        // (en todas las vistas que hay a la vez; si ya está roto, se crea oculto)
+                        const it = list[i], vs = meshes.map(m => [m, k]), dead = it._ob && !it._ob.alive;
+                        it.vis = (it.vis || []).filter(u => u[0].parent && !meshes.includes(u[0])).concat(vs);
+                        if (dead) vs.forEach(vv => { vv.orig = Float32Array.from(_m4.elements); });
+                        meshes.forEach((mesh, mi) => {
+                            mesh.setMatrixAt(k, dead ? _zero : _m4);
+                            const color = parts[mi][2];
+                            if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
+                        });
+                        if (v) lod.forEach(({ m, src }) => {
+                            const color = model.parts[src][2];
+                            if (color) m.setColorAt(k, _c.set(color(i, src + 1)).multiplyScalar(0.85 + hash(i, src + 7) * 0.3));
+                        });
+                    });
+                    meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; this.group.add(m); });
+                    const lodMeshes = lod.map(({ m, src }) => {
+                        m.instanceMatrix = meshes[v ? 0 : src].instanceMatrix;
+                        if (!v) m.instanceColor = meshes[src].instanceColor;
+                        else if (m.instanceColor) m.instanceColor.needsUpdate = true;
+                        this.group.add(m);
+                        return m;
+                    });
+                    chunk.groups.push({ cullDist: model.cullDist || 0, meshes, lod: lodMeshes });
+                    this.stats.instances += idx.length;
+                }
             }
         }
         // Three.js también recorta cada malla con la esfera de su chunk, y así la pasada de sombras solo
