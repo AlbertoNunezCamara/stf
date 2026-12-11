@@ -655,8 +655,9 @@ const SPLAT_RES = 1024;        // splat map (≈0,8 m/px)
 // el alfa se usa como relieve para la mezcla. tileMeters: metros que cubre una repetición de cada capa.
 // blendDepth: suavidad de las transiciones; heightBlend: cuánto se nota el relieve de la capa en ellas.
 export const TERRAIN_LAYERS = {
-    textures: { grass: null, rock: null, snow: null, sand: null, dirt: null },
-    tileMeters: [4, 5, 4, 4, 3],   // hierba, roca, nieve, arena, tierra
+    // Fotos de ambientCG (CC0, img/terreno/LEEME.md); si alguna no carga, esa capa se genera
+    textures: { grass: 'img/terreno/hierba.jpg', rock: 'img/terreno/roca.jpg', snow: 'img/terreno/nieve.jpg', sand: 'img/terreno/arena.jpg', dirt: 'img/terreno/tierra.jpg' },
+    tileMeters: [5, 9, 7, 7, 6],   // hierba, roca, nieve, arena, tierra
     blendDepth: 0.5,
     heightBlend: 0.35,
 };
