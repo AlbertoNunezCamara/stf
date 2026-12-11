@@ -15,7 +15,7 @@ import sys
 
 # archivo de salida: (modelo, escala, ensanche, empuñadura (x, y) en el OBJ, pieza móvil (nombre, x, material))
 ARMAS = {
-    'fusil': ('AssaultRifle2_1', 0.33, 1.4, (-0.06, 0.10), ('cargador', (0.65, 1.21), None, (-0.8, 0.40))),
+    'fusil': ('AssaultRifle2_1', 0.33, 1.4, (-0.06, 0.10), ('cargador', (0.6, 1.25), None, (-0.8, 0.40))),
     'escopeta': ('Shotgun_3', 0.29, 1.7, (0.05, -0.03), ('corredera', (1.6, 2.6), 'Wood', (-0.3, 0.2))),
 }
 BRILLO = 1.6   # los colores del pack son casi negros: se aclaran un poco para que se lean en el juego
