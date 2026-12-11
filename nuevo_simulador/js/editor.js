@@ -118,7 +118,7 @@ function sculpt(dt) {
             }
             v += (s / n - v) * Math.min(1, f * strength * 2 * dt);
         }
-        v = Math.max(MIN_H, Math.min(MAX_H, v));
+        v = Math.max(Math.min(MIN_H, h[k]), Math.min(Math.max(MAX_H, h[k]), v));   // (sin mover lo que ya está fuera)
         if (v === h[k]) continue;
         if (!stroke.before.has(k)) stroke.before.set(k, h[k]);
         h[k] = v;
