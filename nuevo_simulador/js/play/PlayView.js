@@ -2,6 +2,7 @@
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
+import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt } from '../Terrain3D.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
 import { World } from '../World.js';
@@ -99,13 +100,15 @@ export class PlayView extends Viewer3D {
         if (!this.running) return null;
         const a = this.actors.get(p.id);
         const kind = a && a.heldKind;
-        const g = kind && a.held[kind];
-        if (!g || !g.visible || (kind !== 'RIFLE' && kind !== 'SHOTGUN')) return null;
-        a.group.updateMatrixWorld(true);
-        const v = g.localToWorld(new THREE.Vector3(0, 0.03, kind === 'SHOTGUN' ? 1.0 : 1.25));
-        this._muzzle = v;
+        if (!isGun(kind) || !a.held[kind].visible) return null;
+        const own = p === this.human();
+        const v = aimedMuzzle(a, kind, own ? this.look.pitch : p.lookPitch, p.ads, new THREE.Vector3());
+        if (own) this._muzzle = v;
         return [v.x + HALF, v.y, v.z + HALF];
     }
+
+    // Tu muñeco (de pie y en el suelo) lo anima updateActors de aquí, no el visor
+    posedByView(p) { return !this.spectating && p === this.human(); }
 
     // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
     makeFx() {
@@ -750,16 +753,12 @@ export class PlayView extends Viewer3D {
                 // Brazos: arma a dos manos que sigue la mirada, retroceso, recarga y golpes de pico
                 const item = a.heldKind;
                 const w = item === 'RIFLE' || item === 'SHOTGUN' ? item : null;
-                const until = w && p._reloadUntil ? p._reloadUntil[w] : 0;
-                if (until && (!a._rl || a._rl.until !== until)) a._rl = { until, start: now };
-                if (!until) a._rl = null;
                 const swingAge = now - (p._swingAt || 0);
                 poseUpper(a, {
                     item, swing: sw, dt,
                     aim: (this.aiming && !this.buildKind) || this.firing || now - (p.lastShotTime || 0) < 600 ? 1 : 0,
                     ads: !!p.ads, pitch: this.look.pitch, shotAt: p.lastShotTime,
                     swingT: item === 'PICKAXE' && swingAge >= 0 && swingAge < SWING_MS ? swingAge / SWING_MS : null,
-                    reload: a._rl ? (now - a._rl.start) / Math.max(1, a._rl.until - a._rl.start) : null,
                     healing: !!p.isHealing,
                 }, now);
                 if (p.airborne && !w) { a.armL.rotation.z = 0.5; a.armR.rotation.z = Math.min(a.armR.rotation.z, -0.3); }
@@ -775,6 +774,10 @@ export class PlayView extends Viewer3D {
                 a.legL.rotation.x = -1.0 + sw * 0.35; a.legR.rotation.x = -1.0 - sw * 0.35;
             }
             if (p._mantle) { a.armL.rotation.set(-2.6, 0, 0.2); a.armR.rotation.set(-2.6, 0, -0.2); }
+            if (!this.spectating && !p.isFlying && !p.isShockwaving) poseWeapon(a, {
+                item: a.heldKind, dt, pitch: this.look.pitch, shotAt: p.lastShotTime, hide: !!p._mantle,
+                sprint: !!p.sprinting, reload: reloadProgress(a, p, a.heldKind, now),
+            }, now);
         }
     }
 
@@ -1410,7 +1413,7 @@ export class PlayView extends Viewer3D {
             const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
             this.kick += k;
             this.kickYaw += (Math.random() - 0.5) * k * 0.8;
-            if (this._muzzle) {
+            if (this.muzzleOf(p)) {   // (también para el invitado online, que no simula sus disparos)
                 this.flash.position.copy(this._muzzle);
                 this.flashLight.position.copy(this._muzzle);
                 this.flash.scale.setScalar(sg ? 1.6 : 1);

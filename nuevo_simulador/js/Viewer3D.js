@@ -7,6 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
+import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { BuildsView } from './Builds3D.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
@@ -123,7 +124,7 @@ const easeOut = (t) => 1 - (1 - t) * (1 - t);
 const easeIn = (t) => t * t * t;
 export const SWING_MS = 420;       // = Human.SWING_MS (duración de un golpe de pico)
 // st: { item, aim (objetivo 0..1: arma bajada / encarada), ads, pitch (rad, + arriba), shotAt,
-//       swingT (0..1 dentro de un golpe de pico o null), reload (0..1 o null), swing (paso), dt }
+//       swingT (0..1 dentro de un golpe de pico o null), swing (paso), dt }
 export function poseUpper(a, st, now) {
     const { armL, armR, body } = a;
     const sw = st.swing || 0;
@@ -132,29 +133,12 @@ export function poseUpper(a, st, now) {
     a.adsS = a.adsS == null ? 0 : a.adsS + ((st.ads ? 1 : 0) - a.adsS) * Math.min(1, (st.dt || 0.016) * 12);
     let rx = sw * 0.6, rz = 0, lx = -sw * 0.6, lz = 0, twist = 0, lean = 0;
     const item = st.item;
-    if (item === 'RIFLE' || item === 'SHOTGUN') {
-        // A dos manos: la derecha en la empuñadura, la izquierda en el guardamanos. Encarada sigue
-        // la inclinación de la mirada; apuntando (ADS) se la sube al hombro y se cierra hacia el centro.
-        const up = a.aimS, ads = a.adsS, pitch = Math.max(-1.1, Math.min(1.1, st.pitch || 0));
-        rx = lerp(-0.8 + sw * 0.12, -1.52 - pitch - 0.08 * ads, up);
-        rz = lerp(-0.22, -0.34 - 0.14 * ads, up);
-        lx = lerp(-1.0 + sw * 0.1, -1.4 - pitch - 0.06 * ads, up);
-        lz = lerp(0.62, 0.8 + 0.12 * ads, up);
-        twist = -0.1 * up - 0.06 * ads;
-        // Retroceso: el cañón sube y el cuerpo cede un poco; la escopeta además se bombea
-        const since = now - (st.shotAt || 0), sg = item === 'SHOTGUN', dur = sg ? 300 : 120;
-        if (since >= 0 && since < dur) {
-            const k = 1 - since / dur, kick = (sg ? 0.5 : 0.2) * k * k * (1 - 0.4 * ads);
-            rx -= kick; lx -= kick * 0.8; lean = -kick * 0.3;
-            if (sg && since > 90) lx += Math.sin((since - 90) / (dur - 90) * Math.PI) * 0.45;
-        }
-        // Recarga: baja el arma, la izquierda saca y mete el cargador
-        if (st.reload != null) {
-            const k = Math.sin(Math.max(0, Math.min(1, st.reload)) * Math.PI);
-            rx = lerp(rx, -0.55, k); rz = lerp(rz, -0.45, k);
-            lx = lerp(lx, -0.35 + Math.sin(st.reload * Math.PI * 3) * 0.3, k); lz = lerp(lz, 0.35, k);
-            twist = lerp(twist, 0.12, k);
-        }
+    if (isGun(item)) {
+        // El arma y los brazos los coloca poseWeapon (Weapons3D.js); aquí solo el gesto del cuerpo
+        const since = now - (st.shotAt || 0), dur = item === 'SHOTGUN' ? 300 : 120;
+        if (since >= 0 && since < 150) a.aimS = 1;     // al disparar se encara de golpe
+        twist = -0.1 * a.aimS - 0.06 * a.adsS;
+        if (since >= 0 && since < dur) lean = -(item === 'SHOTGUN' ? 0.13 : 0.04) * (1 - since / dur) ** 2;
     } else if (item === 'PICKAXE' && st.swingT != null) {
         // Golpe de pico: coger impulso (arriba y atrás) -> golpe rápido -> acompañar -> recuperar
         const t = st.swingT;
@@ -217,7 +201,10 @@ function makeCharacter(color, skin) {
 
     // Objetos que puede llevar en la mano derecha (solo uno visible a la vez)
     const held = makeHeldItems();
-    Object.values(held).forEach(it => armR.add(it));
+    // (el fusil y la escopeta cuelgan del cuerpo: ver Weapons3D.js)
+    Object.entries(held).forEach(([kind, it]) => {
+        if (isGun(kind)) { dressGun(it, kind); body.add(it); } else armR.add(it);
+    });
 
     // Planeador (solo visible al caer)
     const glider = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.6, 3), new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide }));
@@ -410,7 +397,8 @@ export class Viewer3D {
         this.ready = false;
 
         // Terreno, biomas, vegetación y edificios generados (ver Terrain3D.js)
-        this.worldPromise = buildWorld3D(scene).then((info) => {
+        this.worldPromise = Promise.all([buildWorld3D(scene), gunsReady]).then(([info]) => {
+            for (const a of this.actors.values()) for (const k of ['RIFLE', 'SHOTGUN']) dressGun(a.held[k], k);
             this.atmosphere.createWater(info);
             this.buildsView = new BuildsView(scene);
             this.ready = true;
@@ -481,6 +469,14 @@ export class Viewer3D {
         this.tracers.frustumCulled = false;
         this.tracers.renderOrder = 5;
         scene.add(this.tracers);
+
+        // Fogonazos de los demás jugadores (el tuyo lo pone PlayView, con luz): una sola llamada
+        this.flashes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6),
+            new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), 24);
+        this.flashes.frustumCulled = false;
+        this.flashes.count = 0;
+        scene.add(this.flashes);
+        this.muzzles = new WeakMap();   // bala -> punta del cañón de quien la disparó
 
         this.chestMesh = null;
         this.vanMeshes = [];
@@ -774,6 +770,7 @@ export class Viewer3D {
         this.updateBus(match);
         this.updateChests(match);
         this.updateActors(match, dt, now);
+        this.updateFlashes(now);
         if (this.buildsView) this.buildsView.update(match, now);
         this.updateTracers(match);
         this.updateEffects(dt);
@@ -849,11 +846,13 @@ export class Viewer3D {
                 if (now - s.t < 1500) this.spawnSplash(new THREE.Vector3(toWorldX(s.x), typeof s.z === 'number' ? s.z : groundAt(s.x, s.y), toWorldZ(s.y)), s.r);
             }
 
+            resetArms(a, p.isKnocked);
             a.group.visible = visible;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
             a.box.visible = visible && !!p.isBoxed && !World.ready;
             a.healRing.visible = visible && !!p.isHealing;
             if (!visible) continue;
+            this.updateHeldItem(a, p, now);   // antes de animar: la postura depende de lo que lleva
 
             const ground = groundAt(p.x, p.y);
             let y = typeof p.z === 'number' ? p.z : ground; // sobre rampas/suelos construidos
@@ -914,6 +913,7 @@ export class Viewer3D {
                     a.armL.rotation.x = a.armR.rotation.x = 0;
                     a.legL.rotation.x = -0.6; a.legR.rotation.x = 0.4;
                     a.body.rotation.x = 0.25;
+                    poseWeapon(a, { item: a.heldKind, hide: true }, now);
                 } else {
                     a.armL.rotation.z = a.armR.rotation.z = 0;
                     a.walk += dt * Math.min(14, speed * 2.2);
@@ -924,15 +924,16 @@ export class Viewer3D {
                     const item = a.heldKind;
                     const farming = item === 'PICKAXE' && (p.isFarming || p.buildAction === 'Rompiendo pared');
                     const period = SWING_MS * 1.25;
+                    const own = this.posedByView(p);   // tu muñeco lo anima PlayView
                     let pitch = 0;
                     if (aimTarget) {
                         const dist = Math.hypot(aimTarget.x - p.x, aimTarget.y - p.y) * S;
                         pitch = Math.atan2(groundAt(aimTarget.x, aimTarget.y) - ground, Math.max(1, dist));
                     }
-                    poseUpper(a, {
+                    if (!own) poseUpper(a, {
                         item, swing, dt, pitch,
-                        aim: aimTarget || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,
-                        shotAt: p.lastShotTime,
+                        aim: aimTarget || p.ads || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,
+                        ads: !!p.ads, shotAt: p.lastShotTime,
                         swingT: farming ? ((now + (a.phase || 0)) % period) / SWING_MS : null,
                         healing: !!p.isHealing,
                     }, now);
@@ -950,9 +951,13 @@ export class Viewer3D {
                         a.body.rotation.x = 0.18;                               // inclinado hacia delante
                         a.legL.rotation.x = swing * 1.35; a.legR.rotation.x = -swing * 1.35;
                     }
+                    if (!own) poseWeapon(a, {
+                        item, pitch, dt, shotAt: p.lastShotTime, hide: !!p._mantle,
+                        sprint: !!(p.sprint || p.sprinting) && speed > 0.3,
+                        reload: reloadProgress(a, p, item, now),
+                    }, now);
                 }
             }
-            this.updateHeldItem(a, p, now);
 
             drawLabel(a.label, p, p.id === this.followId, !!(match.stormSurge && match.stormSurge.status && match.stormSurge.status !== 'INACTIVE'));
         }
@@ -972,6 +977,43 @@ export class Viewer3D {
         }
     }
 
+    // ¿Lo dibuja otro con luz propia / lo anima la vista? (PlayView: tu jugador)
+    posedByView() { return false; }
+
+    // Fogonazo en la punta del cañón de quien acaba de disparar
+    updateFlashes(now) {
+        const m = this._flashM || (this._flashM = new THREE.Matrix4()), v = this._flashV || (this._flashV = new THREE.Vector3());
+        let n = 0;
+        for (const a of this.actors.values()) {
+            const t = a.p.lastShotTime;
+            if (t !== a.shotSeen) {
+                a.shotSeen = t;
+                if (t && now - t < 250) a.flashUntil = now + 60;
+            }
+            if (!(now < a.flashUntil) || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p) || n >= 24) continue;
+            drawnMuzzle(a, a.heldKind, v);
+            const s = a.heldKind === 'SHOTGUN' ? 1.6 : 1;
+            this.flashes.setMatrixAt(n++, m.makeScale(s, s, s).setPosition(v));
+        }
+        this.flashes.count = n;
+        this.flashes.instanceMatrix.needsUpdate = true;
+    }
+
+    // Punta del cañón del tirador de una bala (se calcula al verla por primera vez), o null
+    muzzleOfBullet(b, now) {
+        let m = this.muzzles.get(b);
+        if (m !== undefined) return m;
+        let shooter = null, bd = 0.35;
+        for (const a of this.actors.values()) {
+            if (!a.group.visible || !isGun(a.heldKind) || now - (a.p.lastShotTime || 0) > 400) continue;
+            const d = Math.hypot(b.x - a.p.x, b.y - a.p.y);
+            if (d < bd) { bd = d; shooter = a; }
+        }
+        m = shooter ? drawnMuzzle(shooter, shooter.heldKind, new THREE.Vector3()) : null;
+        this.muzzles.set(b, m);
+        return m;
+    }
+
     // Si el jugador ha disparado hace <400ms, busca a quién (la bala que sale de su posición)
     findAimTarget(match, p, now) {
         if (!p.lastShotTime || now - p.lastShotTime > 400) return null;
@@ -987,7 +1029,7 @@ export class Viewer3D {
         const posArr = this.tracers.geometry.attributes.position.array;
         const colArr = this.tracers.geometry.attributes.color.array;
         const n = Math.min(this.maxTracers, match.bullets.length);
-        const c = new THREE.Color();
+        const c = new THREE.Color(), now = Date.now();
         for (let k = 0; k < n; k++) {
             const b = match.bullets[k];
             const t1 = Math.min(1, b.progress + 0.15);
@@ -1000,6 +1042,12 @@ export class Viewer3D {
             const zb = (typeof b.zb === 'number' ? b.zb : groundAt(b.targetX, b.targetY)) + 1.3;
             posArr[o] = toWorldX(x0); posArr[o + 1] = za + (zb - za) * t0; posArr[o + 2] = toWorldZ(y0);
             posArr[o + 3] = toWorldX(x1); posArr[o + 4] = za + (zb - za) * t1; posArr[o + 5] = toWorldZ(y1);
+            const mz = this.muzzleOfBullet(b, now);
+            if (mz) {   // sale de la punta del cañón hacia el blanco
+                const tx = toWorldX(b.targetX), tz = toWorldZ(b.targetY);
+                posArr[o] = mz.x + (tx - mz.x) * t0; posArr[o + 1] = mz.y + (zb - mz.y) * t0; posArr[o + 2] = mz.z + (tz - mz.z) * t0;
+                posArr[o + 3] = mz.x + (tx - mz.x) * t1; posArr[o + 4] = mz.y + (zb - mz.y) * t1; posArr[o + 5] = mz.z + (tz - mz.z) * t1;
+            }
             c.set(b.type === 'SHOTGUN' ? '#ef4444' : '#fbbf24');
             if (!b.hit) c.multiplyScalar(0.45);
             colArr[o] = colArr[o + 3] = c.r;
