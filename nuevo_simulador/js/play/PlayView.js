@@ -1830,8 +1830,8 @@ export class PlayView extends Viewer3D {
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
         // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
-        this.paintVans(ctx, X, Y, match, big);
         this.paintNames(ctx, W, X, Y, sc, big, p);
+        this.paintVans(ctx, X, Y, match, big);       // (encima de los nombres: que no las tapen)
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
             ctx.lineCap = 'round';
@@ -1915,13 +1915,29 @@ export class PlayView extends Viewer3D {
     }
 
     // Reboot Vans (solo en dúos)
+    // Reboot Vans (dúos): chapa turquesa con una furgoneta blanca, para que no se confundan con los edificios
     paintVans(ctx, X, Y, match, big) {
         const vans = match && match.rebootVans;
         if (!vans || !vans.length) return;
-        if (!this.vanImg) { this.vanImg = new Image(); this.vanImg.src = 'img/reboot_van.webp'; }
-        if (!this.vanImg.complete || !this.vanImg.naturalWidth) return;
-        const s = big ? 22 : 15;
-        for (const v of vans) ctx.drawImage(this.vanImg, X(v.x) - s / 2, Y(v.y) + 6, s, s);   // bajo el nombre del sitio
+        const r = big ? 11 : 10;
+        for (const v of vans) {
+            ctx.save();
+            ctx.translate(X(v.x), Y(v.y) + (big ? 16 : 0));     // en el mapa grande, bajo el nombre del sitio
+            ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.fillStyle = '#06b6d4'; ctx.fill();
+            ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+            ctx.scale(r / 10, r / 10);
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();                                    // carrocería con el morro inclinado
+            ctx.moveTo(-6.5, -4); ctx.lineTo(2.5, -4); ctx.lineTo(6.5, 0); ctx.lineTo(6.5, 3); ctx.lineTo(-6.5, 3);
+            ctx.closePath(); ctx.fill();
+            ctx.fillStyle = '#0e7490';
+            ctx.fillRect(1.2, -2.6, 2.4, 2.4);                  // ventanilla
+            for (const x of [-3.5, 3.5]) {                      // ruedas
+                ctx.beginPath(); ctx.arc(x, 3.4, 2.1, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
+            }
+            ctx.restore();
+        }
     }
 
     // Flecha del compañero de dúo, hacia donde mira (roja si está derribado). En el minimapa,
