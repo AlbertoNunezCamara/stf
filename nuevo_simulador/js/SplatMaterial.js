@@ -125,16 +125,35 @@ export function createNormalTexture(res = 256, base = 4, strength = 2.5) {
 
 // Texturas de imagen (repetibles, sin costuras) para las capas indicadas; las que falten se generan.
 // El alfa de un PNG se usa como relieve para la mezcla.
+// Las fotos (JPG sin alfa) se ajustan al tono de la capa generada (la hierba del todo: el tono por bioma
+// la recolorea respecto a GRASS_REF; el resto a medias, conservando algo de su color) y el relieve para
+// la mezcla sale de su luminosidad.
+const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5 };
 export async function loadSplatLayers(urls = {}) {
-    const loader = new THREE.TextureLoader(), layers = createProceduralLayers();
+    const loader = new THREE.ImageLoader(), layers = createProceduralLayers();
+    const lin = (v) => Math.pow(v / 255, 2.2), srgb = (l) => Math.round(Math.pow(Math.max(0, Math.min(1, l)), 1 / 2.2) * 255);
+    const avgLin = (d) => { const a = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) a[c] += lin(d[i + c]); const n = d.length / 4; return a.map(v => v / n); };
     await Promise.all(TEXTURE_LAYERS.filter(n => urls[n]).map(async (name) => {
         try {
-            const t = await loader.loadAsync(urls[name]);
-            t.colorSpace = THREE.SRGBColorSpace;
-            t.wrapS = t.wrapT = THREE.RepeatWrapping;
-            t.anisotropy = 4;
+            const img = await loader.loadAsync(urls[name]);
+            const n = Math.min(1024, img.width), cv = document.createElement('canvas');
+            cv.width = cv.height = n;
+            const cx = cv.getContext('2d', { willReadFrequently: true });
+            cx.drawImage(img, 0, 0, n, n);
+            const data = new Uint8Array(cx.getImageData(0, 0, n, n).data.buffer);
+            const want = avgLin(layers[name].image.data), have = avgLin(data), k = MATCH_TONE[name] ?? 0.5;
+            const fac = want.map((w, c) => Math.pow(w / Math.max(1e-4, have[c]), k));
+            let lo = 1, hi = 0;
+            const L = new Float32Array(n * n);
+            for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+                const r = lin(data[i]) * fac[0], g = lin(data[i + 1]) * fac[1], b = lin(data[i + 2]) * fac[2];
+                data[i] = srgb(r); data[i + 1] = srgb(g); data[i + 2] = srgb(b);
+                L[p] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                lo = Math.min(lo, L[p]); hi = Math.max(hi, L[p]);
+            }
+            for (let p = 0; p < L.length; p++) data[p * 4 + 3] = Math.round((L[p] - lo) / Math.max(1e-4, hi - lo) * 255);
             layers[name].dispose();
-            layers[name] = t;
+            layers[name] = layerTexture(data, n);
         } catch (e) {
             console.warn(`[Terreno] No se pudo cargar la textura de ${name} (${urls[name]}), se usa la generada`, e);
         }

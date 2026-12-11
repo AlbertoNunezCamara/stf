@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { layoutTowns, buildTownMeshes, getGroundPlan } from './Towns3D.js';
-import { VegetationSystem, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
+import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
@@ -655,8 +655,9 @@ const SPLAT_RES = 1024;        // splat map (≈0,8 m/px)
 // el alfa se usa como relieve para la mezcla. tileMeters: metros que cubre una repetición de cada capa.
 // blendDepth: suavidad de las transiciones; heightBlend: cuánto se nota el relieve de la capa en ellas.
 export const TERRAIN_LAYERS = {
-    textures: { grass: null, rock: null, snow: null, sand: null, dirt: null },
-    tileMeters: [4, 5, 4, 4, 3],   // hierba, roca, nieve, arena, tierra
+    // Fotos de ambientCG (CC0, img/terreno/LEEME.md); si alguna no carga, esa capa se genera
+    textures: { grass: 'img/terreno/hierba.jpg', rock: 'img/terreno/roca.jpg', snow: 'img/terreno/nieve.jpg', sand: 'img/terreno/arena.jpg', dirt: 'img/terreno/tierra.jpg' },
+    tileMeters: [5, 9, 7, 7, 6],   // hierba, roca, nieve, arena, tierra
     blendDepth: 0.5,
     heightBlend: 0.35,
 };
@@ -1055,7 +1056,7 @@ export async function buildWorld3D(scene) {
     scene.add(seaFloor);
 
     buildTownMeshes(scene, data.towns);
-    const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV); // InstancedMesh + recorte por chunks de 128 m
+    const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };
 }
