@@ -508,11 +508,18 @@ function indoorNav(b, s) {
     };
     door(doorI, nz - 1, 1, L > 0.9 ? CELL + 0.8 : 1.0);   // con el suelo alto, al pie de la rampa de entrada
     if (backI >= 0 && s.LB <= 0.9) door(backI, 0, -1, 1.0);   // (escalón que se sube sin saltar)
+    // Casillas a las que se llega desde las puertas (en las torres de 2×2, en las plantas de en
+    // medio, la casilla de al lado del tramo queda encerrada entre el hueco y la escalera: sin cofre)
+    const reach = new Set(), adj = nodes.map(() => []);
+    for (const [a, c] of edges) { adj[a].push(c); adj[c].push(a); }
+    const stack = doors.map(d => d.node);
+    if (!stack.length) stack.push(N(doorI, nz - 1, 0) ?? 0);
+    while (stack.length) { const u = stack.pop(); if (u === undefined || reach.has(u)) continue; reach.add(u); stack.push(...adj[u]); }
     const slots = [];
     const doorT = new Set([key(doorI, nz - 1) + ',0', key(backI, 0) + ',0']);
     for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const k = key(i, j) + ',' + f;
-        if (!id.has(k) || stairT.has(k) || doorT.has(k)) continue;
+        if (!id.has(k) || !reach.has(id.get(k)) || stairT.has(k) || doorT.has(k)) continue;
         const [tx, tz] = tileC(i, j), off = CELL / 2 - 0.6;
         // Pegado a cada pared exterior de la casilla (en las esquinas, dos sitios; en medio de la
         // sala ninguno: estorbaría). Con mueble, solo la pared lateral de una esquina (el mueble va

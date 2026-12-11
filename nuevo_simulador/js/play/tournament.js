@@ -1,11 +1,11 @@
-// Modo Jugar dentro de un torneo del simulador (solo individual):
+// Modo Jugar dentro de un torneo del simulador (individual y dúos personalizados):
 //  · Casilla "Participar yo" en el menú de Torneo: añade al jugador humano a la lista.
 //  · Cuenta como un jugador más del lobby y empieza ya en la cola. Durante el torneo, un recuadro
 //    con su estado. Al caer en una partida vuelve solo a la cola (Simulation.returnToQueue).
 //  · Cuando sale su partida se abre la vista jugable (PlayView) a pantalla completa. Al morir
 //    puede espectar o volver al torneo; la siguiente partida se abre sola cuando le toque.
 import { PlayView } from './PlayView.js';
-import { HUMAN_ID } from './Human.js';
+import { HUMAN_ID, canBeRebooted } from './Human.js';
 import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 
@@ -86,6 +86,7 @@ function buildDom() {
     o.innerHTML = `
         <div id="tp-game" class="tp-game"></div>
         <button class="tp-back" data-act="close" title="Tu partida sigue en marcha">← Torneo</button>
+        <div id="tp-clock" class="tp-back" style="display:none;top:52px;cursor:default;font-variant-numeric:tabular-nums" title="Tiempo que queda de torneo"></div>
         <div id="tp-spec" class="tp-spec" style="display:none"></div>
         <div id="tp-end" class="tp-end" style="display:none">
             <div class="tp-panel">
@@ -150,13 +151,15 @@ function hookFeed() {
 
 function statusText(s) {
     const h = s.human;
-    const games = `${h.gamesPlayed || 0}/${s.maxGames} partidas`;
+    const entry = s.humanTeam || h;   // (dúos: en la cola va el equipo)
+    const games = `${entry.gamesPlayed || 0}/${s.maxGames} partidas`;
     if (s._completed) return `🏁 Torneo terminado · ${games}`;
     switch (s.humanState) {
         case 'queued': {
-            const pos = s.queue.indexOf(h) + 1;
+            const pos = s.queue.indexOf(entry) + 1;
             return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
         }
+        case 'cooldown': return `⏳ Vuelves a la cola en ${Math.ceil(s.humanRejoinLeft() / 1000)} s · ${games}`;
         case 'playing': return `🎮 En partida · ${games}`;
         case 'done': return s.rebootMode && h.totalPoints >= 1000 ? `🏆 Has llegado a 1000 pts · ¡fuera del torneo!` : `🏁 Has jugado todas tus partidas`;
         default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `⏳ Esperando partida · ${games}`;
@@ -180,7 +183,8 @@ function watch() {
     const st = window.getTournamentStanding ? window.getTournamentStanding(HUMAN_ID) : null;
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
-    const back = s.humanState === 'playing' && current && me && me.alive ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
+    const mateAlive = !!(me && me.teammate && me.teammate.alive);   // (dúos: la partida sigue siendo tuya)
+    const back = s.humanState === 'playing' && current && me && (me.alive || mateAlive) ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
     // El selector de spot solo entre partidas, y se sincroniza una vez por torneo
     const sel = $('tp-spot'), lab = $('tp-spotlabel');
     if (sel && lab) {
@@ -191,31 +195,50 @@ function watch() {
 
     if (!overlayOpen || !view) return;
 
-    // Fin de su partida: muerto o ganador
+    // Torneo con límite de tiempo: cuánto queda, bajo el botón de volver
+    const clock = $('tp-clock'), left = s.timeLeft();
+    if (left === null || s._completed) clock.style.display = 'none';
+    else {
+        const t = Math.ceil(left / 1000), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60;
+        const txt = (hh ? `${hh}:${String(mm).padStart(2, '0')}` : `${mm}`) + `:${String(ss).padStart(2, '0')}`;
+        clock.style.display = 'block';
+        clock.style.color = t <= 60 ? '#f87171' : '#fff';
+        clock.textContent = left > 0 ? `⏱ ${txt}${s.isPaused ? ' · en pausa' : ''}` : '⏱ Tiempo agotado';
+    }
+
+    // Fin de su partida: eliminado o ganador. En dúos, cuando caen los dos (mientras tanto la vista
+    // se queda con el compañero) y con el puesto y los puntos del equipo
     if (me && current && !endShown) {
-        const won = me.alive && current.phaseIndex === -1;
-        if (!me.alive || won) {
+        const duo = !!me.team, mate = duo ? me.teammate : null;
+        const standing = me.alive || !!(mate && mate.alive);
+        const won = standing && current.phaseIndex === -1;
+        if (!standing || won) {
             endShown = true;
             document.exitPointerLock?.();
             view.firing = false;
-            const hist = (s.human.matchHistory || []).find(x => x.matchId === current.id);
-            const place = hist ? hist.rank : (won ? 1 : current.alivePlayers.length + 1);
+            const team = duo ? me.teamRef || s.humanTeam : null;
+            const hist = ((team || s.human).matchHistory || []).find(x => x.matchId === current.id);
+            const left = duo ? new Set(current.alivePlayers.map(q => q.team)).size : current.alivePlayers.length;
+            const place = hist ? hist.rank : (won ? 1 : left + 1);
+            const kills = me.kills + ((mate && mate.kills) || 0);
+            const damage = (me.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
             const killer = me.lastAttacker && me.lastAttacker.nombre;
             $('tp-end-place').textContent = `#${place}`;
-            $('tp-end-title').textContent = won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
-            $('tp-end-stats').textContent = `${me.kills} bajas · ${Math.round(me.matchDamageDealt || 0)} de daño` + (hist ? ` · +${hist.points} pts` : '');
+            $('tp-end-title').textContent = duo ? (place === 1 ? '¡Habéis ganado!' : 'Tu dúo ha sido eliminado')
+                : won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
+            $('tp-end-stats').textContent = `${kills} bajas${duo ? ' del dúo' : ''} · ${Math.round(damage)} de daño` + (hist ? ` · +${hist.points} pts` : '');
             $('tp-end').style.display = 'flex';
         }
     }
     if (endShown) {
         $('tp-end-standing').textContent = (st ? `Torneo: #${st.rank} de ${st.total} · ${st.points} pts · ` : '') + statusText(s);
-        const spec = view.spectating ? '' : `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>`;
+        const spec = current && current.phaseIndex !== -1 ? `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>` : '';
         setHtml($('tp-end-btns'), `${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
     }
 
     // Barra mientras espectas: estado y salir
     const sb = $('tp-spec');
-    if (view.spectating) {
+    if (view.spectating && !view.mateCam) {   // (mirando a tu dúo sigues en tu partida: sin barra)
         sb.style.display = 'flex';
         setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span><button class="tp-btn" data-act="close">← Salir</button>`);
     } else sb.style.display = 'none';

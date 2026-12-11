@@ -38,6 +38,13 @@
         #status { color: #fbbf24; font-size: 0.9rem; margin-left: 10px; }
         .back { position: absolute; top: 14px; left: 14px; color: #94a3b8; text-decoration: none; font-size: 0.85rem; z-index: 11; }
         #end .panel { text-align: center; }
+        .net-box { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #334155; border-radius: 10px; background: rgba(2, 6, 23, 0.5); }
+        .net-box > b { display: block; margin-bottom: 8px; font-size: 0.92rem; }
+        .net-row { display: flex; gap: 8px; flex-wrap: wrap; }
+        .net-row input { flex: 1 1 120px; width: auto; margin: 0; text-transform: uppercase; letter-spacing: 0.12em; font-family: monospace; }
+        .panel .net-row button { padding: 8px 14px; font-size: 0.9rem; }
+        #net-status { margin-top: 8px; font-size: 0.85rem; color: #94a3b8; min-height: 1em; }
+        #net-status.err { color: #fca5a5; }
         #end-place { font-family: Outfit, sans-serif; font-size: 4rem; font-weight: 800; color: #f97316; line-height: 1; }
 
     </style>
@@ -55,8 +62,18 @@
             <label class="spot-pick">Spot de caída
                 <select id="spot" title="Con un spot elegido saltas y caes solo, como los bots"></select>
             </label>
+            <label class="spot-pick"><input type="checkbox" id="duo" style="width:auto;margin-right:6px">Jugar en dúo (un bot de compañero; tú eres el IGL)</label>
             <div class="keys" id="keys"></div>
             <button id="controls" type="button" class="ctl-open">⌨️ Cambiar controles</button>
+            <div id="net" class="net-box">
+                <b>🌐 Jugar online con un amigo (2 jugadores, prototipo)</b>
+                <div class="net-row">
+                    <button id="net-host" type="button" class="ghost">Crear sala</button>
+                    <input id="net-code" maxlength="8" placeholder="Código" autocomplete="off" spellcheck="false">
+                    <button id="net-join" type="button" class="ghost">Unirse</button>
+                </div>
+                <div id="net-status"></div>
+            </div>
             <button id="play" disabled>▶ Empezar partida</button><span id="status"></span>
         </div>
     </div>

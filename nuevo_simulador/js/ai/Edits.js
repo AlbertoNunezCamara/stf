@@ -7,6 +7,9 @@
 //    rampa) y, al acabar, la cierra.
 //  · Puerta: su pared le corta el paso → puerta en la columna por la que cruza.
 //  · Bajar: está sobre su suelo, alto, y tiene que irse → quita la casilla de debajo y cae.
+//  · Mirar a través: mientras edita (selecciona) su rampa o su cono, ve a través de la pieza
+//    (q.editBy = su id; Builds.seeThrough) y el otro no le ve a él. Lo usa para ver al que está
+//    dentro de un cubo sin asomarse: los que leen bien la pelea, más y durante más rato.
 //
 // Cómo lo hace depende de su skill (sub-stat build, algo de reflejos y el tilt):
 //  · Tiempo de seleccionar + confirmar: un pro ~0,1-0,15 s, un manco ~0,5-0,8 s (a veces confirma tarde).
@@ -18,12 +21,15 @@
 // Estado por jugador: p._edits = [{ q, mode, sel, strokes, readyAt, open, lastUse, closeDelay, closeAt, editAt }]
 
 import * as Builds from '../Builds.js';
+import * as LowHp from './LowHp.js';
 import { World } from '../World.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const MODE_TEXT = { peek: 'Editando para asomarse', door: 'Editando una puerta', drop: 'Editando el suelo para bajar' };
+const MODE_TEXT = { peek: 'Editando para asomarse', door: 'Editando una puerta', drop: 'Editando el suelo para bajar', look: 'Edita para mirar a través' };
+const seeKind = (q) => q.kind === 'ramp' || q.kind === 'cone';
+const release = (p, q) => { if (q && q.editBy === p.id) delete q.editBy; };
 // Alcance de edición, como el humano (play/Human.js, EDIT_REACH): del jugador al centro de la
 // pieza ≈ 9 m en planta y como mucho un piso por encima o por debajo. Nada de editar desde lejos.
 export const EDIT_REACH = 1.1;
@@ -43,9 +49,34 @@ export function editSkill(p) {
 export function editTime(p, cells = 1) {
     const s = editSkill(p);
     const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
-    return 95 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 + late;
+    // Cuanto mejor construye, más rápido edita (gradual): un 100, hasta ~65 ms menos
+    const sP = Math.pow(Builds.rawStat(p, 'build'), 3);   // (gradual, como Brain.pro)
+    return 95 - sP * 65 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 * (1 - sP * 0.5) + late;
 }
 const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
+// Daño recibido en los últimos ms (MatchPlayer._dmgLog)
+export function recentDamage(p, now, ms = 1500) {
+    let n = 0;
+    for (const d of p._dmgLog || []) if (now - d.t <= ms) n += d.a;
+    return n;
+}
+// ¿Le acaban de meter una ráfaga como para no asomarse? (100 en un segundo: casi nadie se asoma;
+// los que eligen bien las peleas se esconden antes; los agresivos aguantan algo más, y con poca
+// compostura a veces se asoman igual)
+export function tooHurtToPeek(p, e, now) {
+    // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
+    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
+    const burst = recentDamage(p, now, 1200);
+    if (burst < 40 || (p._hideFrom || 0) > now - 1200) return false;   // (esta ráfaga ya la valoró)
+    const agr = Builds.stat(p, 'aggression'), fp = Builds.stat(p, 'fightPick'), comp = Builds.stat(p, 'composure');
+    const limit = 50 + agr * 25 - fp * 15;                             // ~45-75 de daño en poco más de un segundo
+    if (burst < limit) return false;
+    p._hideFrom = now;
+    if (e && e.hp + (e.shield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
+    if (rnd() < (1 - comp) * 0.2) return false;                        // poca cabeza: se asoma igual
+    p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
+    return true;
+}
 const bits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
 
 // ---------- estado de la pieza (para probar ediciones sin que se note) ----------
@@ -137,13 +168,15 @@ function schedule(match, p, q, mode, c, now, retry = false) {
         mode, sel: c.sel, strokes: c.strokes, open: false, closeAt: 0,
         readyAt: now + editTime(p, cells) * (retry ? 0.8 : 1), lastUse: now
     });
+    if (seeKind(q)) q.editBy = p.id;   // (seleccionando: ve a través)
     p.buildAction = MODE_TEXT[mode] || 'Editando';
     p.buildActionAt = now;
     return e;
 }
 function apply(match, p, e, now) {
     if (!inReach(p, e.q, 0.3)) { drop(p, e); return false; } // se ha alejado mientras editaba
-    if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { drop(p, e); return false; }
+    if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
+    release(p, e.q);   // (confirmada: ya no está en modo edición)
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
     const s = editSkill(p);
@@ -151,7 +184,16 @@ function apply(match, p, e, now) {
     p.buildAction = 'Edita'; p.buildActionAt = now;
     return true;
 }
-const drop = (p, e) => { if (p._edits) p._edits = p._edits.filter(x => x !== e); };
+const drop = (p, e) => { release(p, e.q); if (p._edits) p._edits = p._edits.filter(x => x !== e); };
+
+// Mirar a través de su rampa o su cono: entra en edición sin confirmar un rato
+function look(match, p, q, now) {
+    const list = p._edits || (p._edits = []);
+    const sm = (Builds.stat(p, 'perception') + Builds.stat(p, 'fightPick')) / 2;
+    list.push({ q, mode: 'look', open: false, readyAt: Infinity, lastUse: now, lookUntil: now + editTime(p, 1) + 350 + sm * 700 });
+    q.editBy = p.id;
+    p.buildAction = MODE_TEXT.look; p.buildActionAt = now;
+}
 const alive = (match, q) => q.hp > 0 && match.builds && match.builds.includes(q);
 
 // ¿Corta q la línea de visión de p a e? (mismos puntos que Match.sightBetween)
@@ -166,9 +208,17 @@ export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
     if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
+    if (en && en.mode === 'look') return true;   // (mirando a través: no dispara)
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (now < (p._edWait || 0)) return true;
     const s = editSkill(p), agr = Builds.stat(p, 'aggression');
+    // Antes de asomarse (o en vez de, con un cono): edita su rampa o su cono para ver a través y
+    // saber dónde está el otro y cómo va, sin que él le vea. No tiene riesgo: lo hacen aunque vayan mal de vida
+    if (seeKind(q) && !en && now >= (p._lookNext || 0)) {
+        const sm = (Builds.stat(p, 'perception') + Builds.stat(p, 'fightPick')) / 2;
+        p._lookNext = now + 2500 + (1 - sm) * 3500;
+        if (rnd() < 0.2 + s * 0.35 + sm * 0.4) { look(match, p, q, now); return true; }
+    }
     // Riesgo: poca vida y el rival encañonándole → no se asoma (los agresivos sí)
     // Inteligencia anti pre-fire: si el rival espera con escopeta apuntando fijo, un bot inteligente espera o reposiciona
     const hpT = p.hp + (p.shield || 0);
@@ -180,6 +230,10 @@ export function peek(match, p, q, e, now) {
         p._edWait = now + 350 + rnd() * 400;
         return true;
     }
+    // Con poca vida no arriesga un edit (salvo para rematar a uno que está casi muerto)
+    if (LowHp.risky(p, e)) { p._edWait = now + 600 + rnd() * 500; p.buildAction = 'Poca vida: no se asoma'; p.buildActionAt = now; return true; }
+    // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
+    if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
@@ -246,6 +300,14 @@ export function tick(match, p, now) {
     for (const e of list.slice()) {
         const q = e.q;
         if (!alive(match, q) || !p.alive) { drop(p, e); continue; }
+        if (e.mode === 'look') {
+            // Sale de la edición sin confirmar (o se le va de alcance, o le están dando fuerte)
+            if (now >= e.lookUntil || p.isKnocked || !inReach(p, q, 0.3) || recentDamage(p, now, 600) >= 40) {
+                drop(p, e);
+                p._edWait = now + 80 + (1 - s) * 250;
+            }
+            continue;
+        }
         if (!e.open) {
             if (now >= e.readyAt) apply(match, p, e, now);
             else if (now - e.readyAt > 4000) drop(p, e);
@@ -261,8 +323,13 @@ export function tick(match, p, now) {
             }
             if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
             // Los buenos cierran al recargar o si les están dando con poca vida
-            const hurt = now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120;
+            const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
+            // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
+            if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 40 + (1 - s) * 260;
+            // Edita, dispara la escopeta y resetea (los buenos no dejan la ventana abierta tras el tiro)
+            if (e.shotSeen === undefined) e.shotSeen = p.lastShotTime || 0;
+            else if (!e.closeAt && s > 0.6 && p.lastWeaponUsed === 'SHOTGUN' && (p.lastShotTime || 0) > e.shotSeen) e.closeAt = now + 50 + (1 - s) * 240;
         } else if (e.mode === 'door') {
             const c = Builds.pieceCenter(q);
             if (Math.hypot(c.x - p.x, c.y - p.y) < 0.5) e.lastUse = now;

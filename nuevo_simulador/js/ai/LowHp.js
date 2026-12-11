@@ -1,0 +1,29 @@
+// Cuidado con poca vida: cuánto debe protegerse un bot según la vida que le queda.
+//  · care(p) 0..1: 0 con 125 o más de vida+escudo, al máximo por debajo de ~40. Todos tienen un
+//    mínimo de sentido común (65 %); los que sobreviven bien y tienen cabeza, más (hasta el 100 %).
+//  · finishable(e): el rival está casi muerto (o derribado): ahí sí merece la pena arriesgar.
+// Lo usan la pelea (no meterse ni rushear), las ediciones (no asomarse), el boxfight, la curación
+// (taparse antes de curarse) y el movimiento (de cobertura en cobertura).
+import * as Builds from '../Builds.js';
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+
+export function care(p) {
+    const hpT = (p.hp || 0) + (p.shield || 0);
+    const k = clamp((125 - hpT) / 85);
+    if (k <= 0) return 0;
+    const sense = 0.65 + Builds.stat(p, 'survival') * 0.2 + Builds.stat(p, 'composure') * 0.15;
+    return clamp(k * sense);
+}
+
+export function finishable(e) {
+    return !!e && (e.isKnocked || (e.hp || 0) + (e.shield || 0) < 45);
+}
+
+// ¿Arriesga esta jugada (asomarse, abrir la caja, entrar a por él)? Con poca vida casi nunca,
+// salvo para rematar a uno que está casi muerto
+export function risky(p, e, rnd = Math.random) {
+    if (finishable(e)) return false;
+    const c = care(p);
+    return c > 0.3 && rnd() < 0.3 + c * 0.8;
+}

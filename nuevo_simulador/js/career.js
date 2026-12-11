@@ -1,10 +1,12 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith } from './spotMoves.js';
+import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
+import { jugadoresDb } from './localdb.js';
+import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
 
 // --- CONSTANTS ---
 
@@ -321,6 +323,38 @@ class CalendarEvent {
     }
 }
 
+// Imagen de un torneo en el calendario. Las Cash Cup Solo/Duos usan las de la Cash Cup; Kill Race usa la suya (KILL_RACE.png).
+const TOURNAMENT_IMG = {
+    SOLO_CASH_CUP_OPEN: 'CASH_CUP_OPEN', DUOS_CASH_CUP_OPEN: 'CASH_CUP_OPEN', ELIMINATION_CUP: 'ELIMINATION',
+    SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL'
+};
+const tournamentImg = (presetId) => `img/torneos/${TOURNAMENT_IMG[presetId] || presetId}.png`;
+
+// Para la línea "tu jugador": con quién juega Duos y si tiene peticiones de dúo por contestar
+function _youDuoHtml(career, human) {
+    if (!career.duo) return '';
+    const t = teamOf(career, human.id);
+    const mate = t ? career.players.find(p => p.id === (t.a === human.id ? t.b : t.a)) : null;
+    const n = duoRequestsFor(career, human.id).incoming.length;
+    return ` · <i class="fas fa-user-group"></i> ${mate ? escapeHtmlCareer(mate.nombre) : 'sin dúo'}${n ? ` · <b style="color:#fbbf24">${n} petición${n === 1 ? '' : 'es'} de dúo</b>` : ''}`;
+}
+
+// ¿Es un torneo de Duos? (por preset; los eventos del historial guardan presetId o al menos el nombre)
+const isDuosEvent = (e) => !!(TOURNAMENT_PRESETS[e?.presetId]?.isDuos || /\bduos?\b/i.test(e?.name || ''));
+
+// Filas de una clasificación: en Duos, una por dúo (los dos jugadores comparten puesto y puntos) con
+// nombre "A / B" e ids de los dos; en solitario, una por jugador.
+function resultRows(event, results = event?.results || []) {
+    if (!isDuosEvent(event)) return results.map(r => ({ ...r, ids: [r.id] }));
+    const rows = [];
+    for (const r of results) {
+        const last = rows[rows.length - 1];
+        if (last && last.rank === r.rank && last.ids.length < 2) { last.ids.push(r.id); last.nombre += ` / ${r.nombre}`; continue; }
+        rows.push({ ...r, ids: [r.id] });
+    }
+    return rows;
+}
+
 // --- SEASON CALENDAR GENERATION ---
 
 function sortEvents(events) {
@@ -329,6 +363,65 @@ function sortEvents(events) {
         if (a.date.month !== b.date.month) return a.date.month - b.date.month;
         return a.date.day - b.date.day;
     });
+}
+
+// Copas especiales (PR x0,5): martes de las semanas de FNCS. En la temporada 1: Elimination 20 ene y
+// 17 feb, Kill Race 3 feb y 10 mar. [tipo, semana de la temporada]
+const SPECIAL_CUPS = [['ELIMINATION', 3], ['KILL_RACE', 5], ['ELIMINATION', 7], ['KILL_RACE', 10]];
+const SPECIAL_PR = 0.5;
+
+// Eventos de una cup: Elimination y Kill Race son un solo día; las Cash Cup, Open (martes) + Final (miércoles)
+const DUO_FINAL_TOP = 12; // dúos que pasan del Open a la Final (lobbies de 24 = 12 dúos)
+
+function cupEvents(kind, n, tueDate, wedDate) {
+    if (kind === 'ELIMINATION') return [new CalendarEvent(tueDate, 'ELIMINATION_CUP', `Elimination Cup #${n}`, SPECIAL_PR)];
+    if (kind === 'KILL_RACE') return [new CalendarEvent(tueDate, 'KILL_RACE', `Kill Race #${n}`, SPECIAL_PR)];
+    const isDuos = kind === 'DUOS';
+    const label = isDuos ? 'Duos Cash Cup' : 'Solo Cash Cup';
+    const open = new CalendarEvent(tueDate, isDuos ? 'DUOS_CASH_CUP_OPEN' : 'SOLO_CASH_CUP_OPEN', `${label} Open #${n}`, 1);
+    const final = new CalendarEvent(wedDate, isDuos ? 'DUOS_CASH_CUP_FINALS' : 'SOLO_CASH_CUP_FINAL', `${label} Final #${n}`, 1.5, {
+        qualifiesFrom: open.id,
+        qualifyTop: isDuos ? DUO_FINAL_TOP : 20 // duos: 12 equipos (un lobby); solo: 20 jugadores
+    });
+    return [open, final];
+}
+
+// Todos los torneos que han ido ocupando los huecos de cups (formatos antiguos incluidos)
+const CUP_PRESETS = new Set(['CASH_CUP_OPEN', 'CASH_CUP_FINAL', 'SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL',
+    'DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS', 'ELIMINATION_CUP', 'KILL_RACE']);
+
+// Carreras guardadas con un calendario de cups anterior: las cups aún por jugar (de mañana en adelante)
+// se cambian por las del calendario actual. Lo ya jugado (o de hoy) se queda como estaba, igual que una
+// final cuyo Open ya se jugó.
+function migrateCupCalendar(career) {
+    const key = (d) => d.year * 10000 + d.month * 100 + d.day;
+    const sig = (list) => list.map(e => `${e.presetId}@${key(e.date)}`).sort().join(',');
+    const today = key(career.currentDate || { year: 0, month: 0, day: 0 });
+    // Finales de dúos por jugar: ahora pasan DUO_FINAL_TOP dúos (antes 10)
+    career.calendar.forEach(e => { if (e.presetId === 'DUOS_CASH_CUP_FINALS' && e.status === 'SCHEDULED') e.qualifyTop = DUO_FINAL_TOP; });
+    const cur = career.calendar.filter(e => CUP_PRESETS.has(e.presetId));
+    const parentDone = (e) => e.qualifiesFrom && career.calendar.find(x => x.id === e.qualifiesFrom)?.status === 'COMPLETED';
+    const kept = cur.filter(e => e.status !== 'SCHEDULED' || key(e.date) <= today || parentDone(e));
+    const keptDays = new Set(kept.map(e => key(e.date)));
+    const add = [];
+    const gen = generateSeasonCalendar(career.absoluteSeason, career.lobbySize);
+    for (const e of gen) {
+        if (!CUP_PRESETS.has(e.presetId) || keptDays.has(key(e.date))) continue;
+        if (e.qualifiesFrom && !add.some(x => x.id === e.qualifiesFrom)) {
+            // Su Open ya está en el calendario (es de hoy o ya se jugó): la final se engancha a ese Open.
+            // (Antes se descartaba y la carrera se quedaba sin la final de esa cup.)
+            const genOpen = gen.find(x => x.id === e.qualifiesFrom);
+            const keptOpen = genOpen && kept.find(x => x.presetId === genOpen.presetId && key(x.date) === key(genOpen.date));
+            if (!keptOpen || key(e.date) < today || kept.some(x => x.qualifiesFrom === keptOpen.id)) continue;
+            e.qualifiesFrom = keptOpen.id;
+        } else if (key(e.date) <= today) continue;
+        add.push(e);
+    }
+    const target = [...kept, ...add];
+    if (sig(target) === sig(cur)) return 0;
+    career.calendar = [...career.calendar.filter(e => !CUP_PRESETS.has(e.presetId)), ...target];
+    sortEvents(career.calendar);
+    return add.length;
 }
 
 function generateSeasonCalendar(absoluteSeason, lobby = 16) {
@@ -349,26 +442,20 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
     const evalCup = new CalendarEvent(evalDate, 'EVALUATION_CUP', 'Evaluation Cup', 0.5);
     events.push(evalCup);
 
-    // --- CASH CUPS ---
-    // Open los martes (+1), Final los miércoles (+2)
+    // --- 6 DUOS CASH CUPS POR TEMPORADA (Open martes + Final miércoles, lobbies de 24 = 12 dúos) ---
     const excludedCashCupWeeks = [1, 3, 5, 7, 10, 12];
-    let ccCount = 1;
-    for (let week = 1; week <= 12; week++) {
-        if (excludedCashCupWeeks.includes(week)) continue;
-        
+    const cupWeeks = [];
+    for (let week = 1; week <= 12; week++) if (!excludedCashCupWeeks.includes(week)) cupWeeks.push(week);
+    cupWeeks.forEach((week, idx) => {
         const weekOffset = (week - 1) * 7;
-        const openDate = addDays(baseMonday, weekOffset + 1); // Martes
-        const ccOpen = new CalendarEvent(openDate, 'CASH_CUP_OPEN', `Cash Cup Open #${ccCount}`, 1);
-        events.push(ccOpen);
+        events.push(...cupEvents('DUOS', idx + 1, addDays(baseMonday, weekOffset + 1), addDays(baseMonday, weekOffset + 2)));
+    });
 
-        const finalDate = addDays(baseMonday, weekOffset + 2); // Miércoles
-        const ccFinal = new CalendarEvent(finalDate, 'CASH_CUP_FINAL', `Cash Cup Final #${ccCount}`, 1.5, {
-            qualifiesFrom: ccOpen.id,
-            qualifyTop: F.ccFinal
-        });
-        events.push(ccFinal);
-        
-        ccCount++;
+    // --- COPAS ESPECIALES (martes de semanas de FNCS, PR x0,5) ---
+    const specialCount = { ELIMINATION: 0, KILL_RACE: 0 };
+    for (const [kind, week] of SPECIAL_CUPS) {
+        const tue = addDays(baseMonday, (week - 1) * 7 + 1);
+        events.push(...cupEvents(kind, ++specialCount[kind], tue, tue));
     }
 
     // --- FNCS: 3 weeks of qualifiers + semi-finals + grand finals ---
@@ -530,8 +617,30 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
 
 // --- FAST SIMULATION ---
 
-function fastSimMatch(players, scoring, playersPerMatch) {
-    // Split into lobbies
+// --- SIMULACIÓN INSTANTÁNEA DE UNA PARTIDA (avanzar el calendario) ---
+// Cada lobby se juega "por eliminaciones", como un battle royale: hasta que queda uno, se elige una pelea
+// (al principio casi siempre entre los que caen en el mismo spot), la gana uno según su nivel con bastante
+// azar (terceros, loot, zona...) y el que gana se lleva la kill. Algunas muertes no son de nadie (tormenta,
+// caídas). Así el puesto y las kills salen coherentes, y el mejor gana mucho pero no siempre.
+//  · Nivel en la partida: OVR + forma del día del evento (form, ver simulateEventInstant) + saberse el spot
+//    + variación de la partida (menor con mucha compostura).
+//  · Los agresivos pelean más (más kills y más muertes pronto); los que sobreviven bien evitan peleas.
+const FS_FIGHT_T = 12;         // escala del azar en una pelea: +10 de nivel ≈ 70 % de ganarla, +20 ≈ 84 %
+const FS_MATCH_SD = 8;         // variación de nivel de una partida a otra (con compostura 0; con 100, la mitad)
+const FS_EARLY = 0.3;          // primera parte de la partida: peleas por el spot
+const FS_SPOT_FIGHT = 0.75;    // en early, probabilidad de que la pelea sea con alguien de su spot
+const FS_NO_KILLER = 0.07;     // muertes sin asesino (tormenta, caídas)
+const FS_FORM_SD = 7;          // forma del día (todo el evento), en puntos de nivel
+const FS_ELITE = 80, FS_ELITE_K = 0.55; // compresión del nivel en la élite (ver fastSimMatch)
+const fsGauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const fsPick = (arr, w) => {
+    let t = 0; const ws = arr.map(x => { const v = Math.max(0.001, w(x)); t += v; return v; });
+    let r = Math.random() * t;
+    for (let i = 0; i < arr.length; i++) { r -= ws[i]; if (r <= 0) return arr[i]; }
+    return arr[arr.length - 1];
+};
+
+function fastSimMatch(players, scoring, playersPerMatch, form = null) {
     // Lobbies equilibrados (nunca uno casi vacío): n = ceil(jugadores / lobby), reparto por turnos
     const shuffled = [...players].sort(() => Math.random() - 0.5);
     const lobbyCount = Math.max(1, Math.ceil(shuffled.length / playersPerMatch));
@@ -540,40 +649,46 @@ function fastSimMatch(players, scoring, playersPerMatch) {
 
     // Results map: id → { points, kills }
     const matchResults = new Map();
+    const stat = (p, k) => ((p.stats && typeof p.stats[k] === 'number') ? p.stats[k] : 50) / 100;
 
     for (const lobby of lobbies) {
-        // Weighted performance system
-        const perf = lobby.map(p => {
-            let performance = p.microGame * 0.4 + p.macroGame * 0.35 + p.gameSens * 0.25;
-            // Base randomness (players with high macro are more consistent)
-            const consistencyFactor = 1 - (p.macroGame / 100) * 0.4; // 0.6 to 1.0
-            performance += (Math.random() * 25 - 12.5) * consistencyFactor;
-            // Hot streak: 20% chance, +15
-            if (Math.random() < 0.20) performance += 15;
-            // Cold streak: 15% chance, -10
-            else if (Math.random() < 0.15) performance -= 10;
-            return { ...p, score: performance };
+        const S = lobby.map(p => {
+            const raw = p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
+            // En la élite las diferencias son más pequeñas de lo que dice el OVR: un 99 y un 94 están mucho
+            // más cerca entre sí que un 60 y un 55 (por encima de FS_ELITE cuenta FS_ELITE_K de cada punto)
+            const ovr = raw <= FS_ELITE ? raw : FS_ELITE + (raw - FS_ELITE) * FS_ELITE_K;
+            const know = (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
+            const day = fsGauss() * FS_MATCH_SD * (1 - stat(p, 'composure') * 0.5);
+            return {
+                p, skill: ovr + (form ? form.get(p.id) || 0 : 0) + know + day,
+                aggr: stat(p, 'aggression'), surv: stat(p, 'survival'), kills: 0
+            };
         });
-
-        // Sort by performance (higher = better placement = lower rank number)
-        perf.sort((a, b) => b.score - a.score);
-
-        // Assign placements and kills
-        perf.forEach((p, i) => {
+        const total = S.length;
+        const alive = [...S];
+        const deathOrder = []; // del primero en caer al último
+        const kill = (victim, killer) => {
+            alive.splice(alive.indexOf(victim), 1);
+            deathOrder.push(victim);
+            if (killer) killer.kills++;
+        };
+        while (alive.length > 1) {
+            const early = 1 - alive.length / total < FS_EARLY;
+            if (Math.random() < FS_NO_KILLER) { kill(fsPick(alive, x => 1.3 - x.surv), null); continue; }
+            // Quién busca pelea (agresivos más) y contra quién (en early, su spot; los que sobreviven bien se esconden)
+            const a = fsPick(alive, x => 0.4 + x.aggr);
+            const sameSpot = early && a.p.spot ? alive.filter(x => x !== a && x.p.spot === a.p.spot) : [];
+            const pool = sameSpot.length && Math.random() < FS_SPOT_FIGHT ? sameSpot : alive.filter(x => x !== a);
+            const b = fsPick(pool, x => (0.5 + x.aggr * 0.5) * (1.3 - x.surv * 0.6));
+            const pA = 1 / (1 + Math.exp(-(a.skill - b.skill) / FS_FIGHT_T));
+            if (Math.random() < pA) kill(b, a); else kill(a, b);
+        }
+        const ranking = [...alive, ...deathOrder.reverse()];
+        ranking.forEach((x, i) => {
             const rank = i + 1;
-            const placementPts = scoring.placements[rank] || 0;
-            // Realistic kill distribution
-            const kills = Math.floor(
-                (p.microGame / 100) * 5 * (0.5 + Math.random()) +
-                (p.gameSens / 100) * 2 * Math.random()
-            );
-            const killPts = kills * scoring.kill;
-
-            const prev = matchResults.get(p.id) || { points: 0, kills: 0 };
-            matchResults.set(p.id, {
-                points: prev.points + placementPts + killPts,
-                kills: prev.kills + kills
-            });
+            const pts = (scoring.placements[rank] || 0) + x.kills * scoring.kill;
+            const prev = matchResults.get(x.p.id) || { points: 0, kills: 0 };
+            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills });
         });
     }
 
@@ -679,18 +794,48 @@ class Career {
     // pueden haber cambiado a mano antes de empezar).
     postSpotMap(event) {
         if (!event) return;
+        const isDuos = !!TOURNAMENT_PRESETS[event.presetId]?.isDuos;
+        if (isDuos && event.status !== 'COMPLETED') {
+            const parent = event.qualifiesFrom ? this.calendar.find(e => e.id === event.qualifiesFrom) : null;
+            event.duoTeams = (parent ? parent.duoTeams || [] : currentDuoPairs(this)).map(x => [...x]);
+        }
         const participants = this.getEventParticipants(event);
         if (!participants.length) return;
         const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
-        const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), p.spot || '']);
-        if (existing) { existing.participants = snapshot; return; }
-        this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot });
+        const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), (isDuos ? p.duoSpot || p.spot : p.spot) || '']);
+        const duoTeams = isDuos ? event.duoTeams : undefined;
+        if (existing) { existing.participants = snapshot; if (duoTeams) existing.duoTeams = duoTeams; return; }
+        this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot, ...(duoTeams ? { duoTeams } : {}) });
     }
 
     // ¿El jugador del usuario está entre los participantes de este evento?
     isHumanInEvent(event) {
         if (!event || !this.human) return false;
         return this.getEventParticipants(event).some(p => p.isHuman);
+    }
+
+    // Añade jugadores (del roster) a una carrera ya empezada. Entran con la fecha de hoy: los eventos
+    // ya jugados cuentan como no jugados (sin resultados, PR 0) y juegan a partir de los siguientes.
+    // Se ignoran los que ya están (por id o porque los controla el humano). Devuelve los añadidos.
+    addPlayers(list) {
+        const taken = new Set([String(HUMAN_ID)]);
+        this.players.forEach(p => { taken.add(String(p.id)); if (p.rosterId != null) taken.add(String(p.rosterId)); });
+        const added = [];
+        for (const d of list || []) {
+            if (!d || d.id == null || taken.has(String(d.id))) continue;
+            const cp = new CareerPlayer({ ...d, isHuman: false });
+            cp.joinedDate = { ...this.currentDate };
+            cp.joinedDateString = dateToString(this.currentDate);
+            cp.joinedSeason = this.absoluteSeason;
+            this.players.push(cp);
+            taken.add(String(d.id));
+            added.push(cp);
+        }
+        if (added.length) {
+            this.addBulletin({ type: 'playersJoined', players: added.map(p => ({ id: p.id, nombre: p.nombre, ovr: p.ovr, spot: p.spot })) });
+            this.recomputeAllPR();
+        }
+        return added;
     }
 
     get prLeaderboard() {
@@ -721,7 +866,7 @@ class Career {
     applyEventResults(event, results) {
         const preset = TOURNAMENT_PRESETS[event.presetId];
         const multiplier = event.prMultiplier || preset?.prMultiplier || 1;
-        const totalPlayers = results.length;
+        const totalPlayers = resultRows(event, results).length; // en Duos, número de dúos (los puestos son por dúo)
 
         results.forEach(r => {
             const cp = this.players.find(p => p.id === r.id);
@@ -765,20 +910,30 @@ class Career {
         });
 
         // Datos reales por spot (rendimiento frente a lo esperable), prestigio del spot y descontento
-        recordEventSpotData(this, results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean), results, multiplier);
+        const evPlayers = results.map(r => this.players.find(p => p.id === r.id)).filter(Boolean);
+        if (preset?.isDuos) {
+            // En Duos cuenta para su spot de dúo (y no altera el descontento con su spot de solos)
+            evPlayers.forEach(p => { p._soloSpot = p.spot; p._soloRestless = p._restless; p.spot = p.duoSpot || p.spot; });
+            recordEventSpotData(this, evPlayers, results, multiplier);
+            evPlayers.forEach(p => { p.spot = p._soloSpot; p._restless = p._soloRestless; delete p._soloSpot; delete p._soloRestless; });
+            afterDuoEvent(this, event, results);
+        } else {
+            recordEventSpotData(this, evPlayers, results, multiplier);
+        }
     }
 
     // --- Cambios de spot día a día ---
     // Cualquier día un jugador puede revisar su spot (ver spotMoves.dailySpotMoves). Se anota en el
     // tablón (un anuncio por día con cambios) y en el historial de spots de cada jugador.
     _spotDay(nextEvent, daysToNext) {
+        dailyDuoMoves(this); // dúos: nuevos, splits, fichajes y spot de dúo (duos.js)
         const moves = dailySpotMoves(this, nextEvent, daysToNext);
         if (!moves.length) return;
         moves.forEach(m => {
             m.player.spotHistory = m.player.spotHistory || [];
             m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
         });
-        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+        this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to, ...(m.reason ? { reason: m.reason } : {}) })) });
     }
 
     // Un día más en el calendario (currentDate/currentDay ya actualizados)
@@ -799,20 +954,127 @@ class Career {
         const participants = this.getEventParticipants(event);
         const config = this.presetConfig(event.presetId);
         if (!config || !participants.length) { event.status = 'COMPLETED'; event.results = []; return []; }
-        const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
-        for (let g = 0; g < config.maxGames; g++) {
-            fastSimMatch(participants, config.scoring, config.playersPerMatch).forEach((v, id) => {
-                const a = acc.get(id);
-                a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
-            });
+        // Forma del día: hay días en que uno está fino y otros en que no le sale nada (los de mucha
+        // compostura varían menos). Dura todo el evento.
+        const form = new Map(participants.map(p => [p.id, fsGauss() * FS_FORM_SD * (1 - ((p.stats?.composure ?? 50) / 100) * 0.4)]));
+        let results;
+        if (config.elimination) {
+            results = this._simulateEliminationInstant(participants, config, form);
+        } else if (config.isDuos) {
+            results = this._simulateDuosInstant(event, participants, config, form);
+        } else {
+            const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
+            for (let g = 0; g < config.maxGames; g++) {
+                fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
+                    const a = acc.get(id);
+                    a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
+                });
+            }
+            results = [...acc.values()]
+                .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
+                .map((r, i) => ({ ...r, rank: i + 1 }));
         }
-        const results = [...acc.values()]
-            .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
-            .map((r, i) => ({ ...r, rank: i + 1 }));
         event.results = results;
         event.status = 'COMPLETED';
         this.applyEventResults(event, results);
         return results;
+    }
+
+    // Dúos de un evento: los que había al empezarlo (event.duoTeams); la final, los de su Open; si aún no
+    // se ha jugado, los dúos actuales de la carrera (duos.js)
+    _duoPairsFor(event) {
+        if (event.duoTeams) return event.duoTeams;
+        if (event.qualifiesFrom) {
+            const parent = this.calendar.find(e => e.id === event.qualifiesFrom);
+            if (parent?.duoTeams) return parent.duoTeams;
+        }
+        return currentDuoPairs(this);
+    }
+
+    // Equipos (parejas) en el orden de los resultados, hasta n. Sirve para clasificar a la final de Duos.
+    _duoTeamsFrom(results, pairs, n) {
+        const partner = new Map();
+        pairs.forEach(([a, b]) => { partner.set(a, b); partner.set(b, a); });
+        const out = [];
+        const seen = new Set();
+        for (const r of results) {
+            if (out.length >= n) break;
+            const b = partner.get(r.id);
+            if (b === undefined || seen.has(r.id)) continue;
+            seen.add(r.id); seen.add(b);
+            out.push([r.id, b]);
+        }
+        return out;
+    }
+
+    // Duos: cada pareja es un "jugador" con la media de sus dos miembros; los dos suman lo mismo.
+    _simulateDuosInstant(event, participants, config, form) {
+        const ids = new Set(participants.map(p => p.id));
+        const byId = new Map(participants.map(p => [p.id, p]));
+        const teams = this._duoPairsFor(event)
+            .filter(([a, b]) => ids.has(a) && ids.has(b))
+            .map(([a, b], i) => {
+                const pa = byId.get(a), pb = byId.get(b);
+                const avg = k => ((pa[k] ?? 50) + (pb[k] ?? 50)) / 2;
+                const stats = {};
+                for (const k of Object.keys(pa.stats || {})) stats[k] = ((pa.stats[k] ?? 50) + (pb.stats?.[k] ?? 50)) / 2;
+                return { id: `T${i}`, members: [pa, pb], nombre: `${pa.nombre} / ${pb.nombre}`, microGame: avg('microGame'), macroGame: avg('macroGame'), gameSens: avg('gameSens'), stats, spot: pa.duoSpot || pa.spot, spotStars: pa.prestige || {}, chem: chemistryOf(this, pa, pb) };
+            });
+        // Forma del día del dúo + química (0-6): un dúo que se entiende rinde más (hasta ~+4 de nivel)
+        const teamForm = new Map(teams.map(t => [t.id, (form.get(t.members[0].id) + form.get(t.members[1].id)) / 2 + (t.chem - 2) * 1.0]));
+        const acc = new Map(teams.map(t => [t.id, { points: 0, kills: 0, gamesPlayed: 0 }]));
+        for (let g = 0; g < config.maxGames; g++) {
+            // lobbies de 12 equipos (= 24 jugadores)
+            fastSimMatch(teams, config.scoring, config.playersPerMatch / 2, teamForm).forEach((v, id) => {
+                const a = acc.get(id);
+                // Cada dúo eliminado son 2 jugadores: 2 kills (y sus puntos de kill)
+                a.points += v.points + v.kills * (config.scoring.kill || 0); a.kills += v.kills * 2; a.gamesPlayed++;
+            });
+        }
+        const ranked = teams.map(t => ({ t, a: acc.get(t.id) }))
+            .sort((x, y) => y.a.points - x.a.points || y.a.kills - x.a.kills || Math.random() - 0.5);
+        const results = [];
+        ranked.forEach(({ t, a }, i) => t.members.forEach(m => results.push({ id: m.id, nombre: m.nombre, points: a.points, kills: a.kills, gamesPlayed: a.gamesPlayed, rank: i + 1 })));
+        return results;
+    }
+
+    // Elimination Cup: cada partida reparte a los que quedan en lobbies de 20; en cada lobby salen los
+    // 4 peores de esa partida, sin bajar de 20. Los 20 que quedan juegan la última partida.
+    _simulateEliminationInstant(participants, config, form) {
+        const { perGame, finalSize } = config.elimination;
+        const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
+        const playLobby = (lobby) => {
+            const res = fastSimMatch(lobby, config.scoring, lobby.length, form);
+            res.forEach((v, id) => { const a = acc.get(id); a.points += v.points; a.kills += v.kills; a.gamesPlayed++; });
+            return res;
+        };
+        let alive = [...participants];
+        let game = 0;
+        while (alive.length > finalSize) {
+            game++;
+            const n = Math.max(1, Math.ceil(alive.length / config.playersPerMatch));
+            const shuffled = [...alive].sort(() => Math.random() - 0.5);
+            const lobbies = Array.from({ length: n }, () => []);
+            shuffled.forEach((p, i) => lobbies[i % n].push(p));
+            const candidates = [];
+            for (const lobby of lobbies) {
+                const res = playLobby(lobby);
+                lobby.map(p => ({ p, pts: res.get(p.id)?.points ?? 0, kills: res.get(p.id)?.kills ?? 0 }))
+                    .sort((x, y) => x.pts - y.pts || x.kills - y.kills || Math.random() - 0.5)
+                    .slice(0, perGame)
+                    .forEach(c => candidates.push(c));
+            }
+            const cut = Math.min(candidates.length, alive.length - finalSize);
+            const out = new Set(candidates
+                .sort((x, y) => x.pts - y.pts || x.kills - y.kills || Math.random() - 0.5)
+                .slice(0, cut)
+                .map(c => c.p.id));
+            alive = alive.filter(p => !out.has(p.id));
+        }
+        playLobby(alive); // última partida: los que quedan
+        return [...acc.values()]
+            .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
+            .map((r, i) => ({ ...r, rank: i + 1 }));
     }
 
     // --- Saltar días: avanza día a día hasta targetDay (día de la temporada), simulando los eventos que se
@@ -851,7 +1113,7 @@ class Career {
             const mine = human ? results.find(r => r.id === human.id) : null;
             const entry = {
                 eventId: ev.id, name: ev.name, presetId: ev.presetId, dateString: dateToString(ev.date),
-                total: results.length, winner: results[0]?.nombre || '—', winnerId: results[0]?.id ?? null,
+                total: resultRows(ev, results).length, winner: resultRows(ev, results)[0]?.nombre || '—', winnerId: results[0]?.id ?? null,
                 human: !!human, myRank: mine ? mine.rank : null
             };
             this._skipFeed.push(entry);
@@ -1078,6 +1340,19 @@ class Career {
             const heatTop = this.format.dhHeatTop;
             if (h1?.results) ids.push(...h1.results.slice(0, heatTop).map(r => r.id));
             if (h2?.results) ids.push(...h2.results.slice(0, heatTop).map(r => r.id));
+            return this.players.filter(p => ids.includes(p.id));
+        }
+
+        // Duos: juegan las parejas fijas de la temporada; la final, solo los equipos clasificados
+        if (TOURNAMENT_PRESETS[event.presetId]?.isDuos) {
+            const pairs = this._duoPairsFor(event);
+            let ids;
+            if (event.qualifiesFrom) {
+                const parent = this.calendar.find(e => e.id === event.qualifiesFrom);
+                ids = this._duoTeamsFrom(parent?.results || [], pairs, event.qualifyTop).flat();
+            } else {
+                ids = pairs.flat();
+            }
             return this.players.filter(p => ids.includes(p.id));
         }
 
@@ -1356,6 +1631,7 @@ class Career {
         this.state = 'EVENT_RUNNING';
         this.postSpotMap(event); // foto de los spots justo antes de empezar
         const participants = this.getEventParticipants(event);
+        const config0 = this.presetConfig(event.presetId);
 
         const playerDataList = participants.map(p => ({
             id: p.id,
@@ -1366,7 +1642,8 @@ class Career {
             stats: p.stats ? { ...p.stats } : null,
             // En directo, el usuario (id HUMAN_ID → Simulation lo trata como humano) cae según su
             // preferencia del modo Jugar: null = salta a mano; si no, cae solo en ese spot.
-            spot: p.isHuman ? resolveHumanSpot(p.spot) : p.spot
+            spot: p.isHuman ? resolveHumanSpot(p.spot) : (config0?.isDuos ? (p.duoSpot || p.spot) : p.spot),
+            spotStars: { ...(p.prestige || {}) } // memoria de cada spot (preparación en partida)
         }));
 
         const config = this.presetConfig(event.presetId);
@@ -1379,8 +1656,8 @@ class Career {
 
         if (typeof window.launchTournament === 'function') {
             const launchConfig = { ...config };
-            if (playerDataList.length <= config.playersPerMatch) {
-                launchConfig.maxTime = 0;
+            if (playerDataList.length <= config.playersPerMatch || config.elimination) {
+                launchConfig.maxTime = 0; // (Elimination: sin límite de tiempo)
             } else {
                 launchConfig.maxTime = (config.maxTime || 0) + CAREER_MULTI_LOBBY_EXTRA_MIN;
             }
@@ -1403,6 +1680,16 @@ class Career {
             // Marca el torneo como perteneciente a este evento de Carrera: así main.js sabe
             // que al terminar (o al pulsar "Volver") debe resolverlo aquí, no en el menú.
             launchConfig.careerEvent = { id: event.id };
+            if (config.isDuos) {
+                const inEvent = new Set(playerDataList.map(p => p.id));
+                launchConfig.duoPairs = this._duoPairsFor(event)
+                    .filter(([a, b]) => inEvent.has(a) && inEvent.has(b))
+                    .map(([a, b]) => {
+                        const pa = this.players.find(p => p.id === a), pb = this.players.find(p => p.id === b);
+                        // chem (0-6): química del dúo, para que la IA se entienda mejor en partida
+                        return { player1Id: a, player2Id: b, spot: pa?.duoSpot || pa?.spot, chem: pa && pb ? Math.round(chemistryOf(this, pa, pb) * 10) / 10 : 0 };
+                    });
+            }
             window.launchTournament(playerDataList, launchConfig);
         }
 
@@ -1413,6 +1700,22 @@ class Career {
 
     fastSimulateEvent(event) {
         if (!event) return;
+        // Duos y Elimination no tienen la vista de partidas en ritmo rápido: se simulan de una vez
+        const quick = this.presetConfig(event.presetId);
+        if (quick?.isDuos || quick?.elimination) {
+            this._currentEventId = event.id;
+            this.postSpotMap(event);
+            this.simulateEventInstant(event);
+            this._currentEventId = null;
+            if (!this._checkNextTodayEvent()) this.state = 'IDLE';
+            saveCareerCheckpoint(this);
+            this._notify();
+            // Sin pantalla de simulación: hay que repintar (si no, sigue saliendo el evento ya jugado
+            // con «Jugar» activo pero sin hacer nada) y enseñar los resultados
+            renderCareerUI(this);
+            showEventResults(event);
+            return;
+        }
 
         this.state = 'FAST_SIM';
         this._notify();
@@ -1427,7 +1730,8 @@ class Career {
             id: p.id, nombre: p.nombre,
             microGame: p.microGame, macroGame: p.macroGame,
             gameSens: p.gameSens, spot: p.spot,
-            stats: p.stats ? { ...p.stats } : null
+            stats: p.stats ? { ...p.stats } : null,
+            know: spotFamiliarity(starsIn(p, p.spot)) // 0,3-1: cuánto se sabe su spot
         }));
 
         const scoring = config.scoring;
@@ -1543,7 +1847,8 @@ class Career {
             // Victim selection: low skill = slightly more likely, but very noisy
             const candidates = vulnerable.filter((_, i) => i !== killerIdx);
             const victimWeights = candidates.map(p => {
-                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15;
+                // (saberse el spot = mejor loot y materiales: algo menos expuesto)
+                const skill = p.microGame * 0.15 + p.gameSens * 0.1 + p.macroGame * 0.15 + ((p.know ?? 0.65) - 0.65) * 12;
                 return Math.max(10, 60 - skill + Math.random() * 80);
             });
             const totalW = victimWeights.reduce((a, b) => a + b, 0);
@@ -1701,9 +2006,15 @@ class Career {
         const comparator = typeof window.comparePlayersByRank === 'function'
             ? window.comparePlayersByRank
             : (a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0);
-        const sorted = [...sim.allPlayers].sort(comparator);
-
-        const results = sorted.map((p, i) => ({
+        let results;
+        if (sim.isDuos && sim.teams?.length) {
+            // Duos: puntúa el dúo. Los dos comparten puesto, puntos y kills del equipo.
+            const teams = [...sim.teams].sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0) || (b.totalWins || 0) - (a.totalWins || 0));
+            results = [];
+            teams.forEach((t, i) => [t.player1, t.player2].forEach(p => {
+                if (p) results.push({ id: p.id, nombre: p.nombre, rank: i + 1, points: t.totalPoints || 0, kills: t.totalKills || 0 });
+            }));
+        } else results = [...sim.allPlayers].sort(comparator).map((p, i) => ({
             id: p.id,
             nombre: p.nombre,
             rank: i + 1,
@@ -1824,6 +2135,7 @@ class Career {
         if (slim) bulletin = bulletin.slice(0, 40);
         return {
             careerId: this.careerId,
+            duo: this.duo || null,
             absoluteSeason: this.absoluteSeason,
             currentDate: this.currentDate,
             currentDay: this.currentDay,
@@ -1846,6 +2158,7 @@ class Career {
     static deserialize(data) {
         const c = new Career([]);
         if (data.careerId) c.careerId = data.careerId; // los guardados antiguos se quedan con uno nuevo
+        c.duo = data.duo || null; // dúos y química (duos.js)
         c.absoluteSeason = data.absoluteSeason;
         c.currentDate = data.currentDate || getSeasonStartDate(data.absoluteSeason);
         c.currentDay = data.currentDay || 1;
@@ -1876,6 +2189,8 @@ class Career {
         }));
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize === 20 ? 20 : 16;
+        const migrated = migrateCupCalendar(c); // calendario de cups anterior → el actual (sin tocar lo jugado)
+        if (migrated) console.log(`Carrera: calendario de cups actualizado (${migrated} eventos nuevos)`);
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
@@ -2276,7 +2591,7 @@ function _generateCalendarGrid(career, viewMonth, viewYear) {
                     const isDone = e.status === 'COMPLETED';
                     const isPast = isDone;
                     html += `<div class="cal-grid-event${isPast ? ' cal-grid-event-past' : ''}" data-event-id="${e.id}" style="--evt-color: ${color};">`;
-                    html += `<img src="img/torneos/${e.presetId}.png" class="cal-event-img" title="${e.name}" alt="${e.name}">`;
+                    html += `<img src="${tournamentImg(e.presetId)}" class="cal-event-img" title="${e.name}" alt="${e.name}">`;
                     if (isDone) html += '<div class="cal-event-done-overlay"><i class="fas fa-check"></i></div>';
                     html += '</div>';
                 });
@@ -2383,7 +2698,7 @@ function _getFormatDescriptions(F) {
                             <div class="format-phase-text">Los ${F.ccFinal} clasificados compiten en 10 partidas. Puntos de PR multiplicados x1.5. Premios en efectivo para el top.</div>
                         </div>
                     </div>
-                    <div class="format-note"><i class="fas fa-info-circle"></i> Se juega 1 Cash Cup por semana (12 en total por temporada).</div>
+                    <div class="format-note"><i class="fas fa-info-circle"></i> Seis Duos Cash Cup por temporada (lobbies de 24 = 12 dúos; los 12 mejores dúos del Open juegan la Final). Además, copas especiales con PR x0,5: Elimination Cup y Kill Race.</div>
                 </div>
             `
         },
@@ -2486,7 +2801,7 @@ ${_fncsBracketHtml(F)}
 // --- CAREER UI ---
 
 function youLineHtml(career, human, rank) {
-    return `<i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${rank} PR (${human.prPoints}) · <i class="fas fa-map-pin"></i> ${escapeHtmlCareer(spotLabel(human.spot))}`;
+    return `<i class="fas fa-gamepad"></i> ${escapeHtmlCareer(human.nombre)} · OVR ${getOvr(human)} · #${rank} PR (${human.prPoints}) · <i class="fas fa-map-pin"></i> ${escapeHtmlCareer(spotLabel(human.spot))}${_youDuoHtml(career, human)}`;
 }
 
 function renderCareerUI(career) {
@@ -2581,6 +2896,7 @@ function renderCareerUI(career) {
         </div>
         <div class="career-header-right">
             <button id="career-btn-advance" class="${advanceBtnClass}"${advanceBtnDisabled ? ' disabled' : ''}>${advanceBtnContent}</button>
+            <button id="career-btn-add-players" class="career-btn-back"${['IDLE', 'EVENT_PENDING'].includes(career.state) ? '' : ' disabled style="opacity:0.45;cursor:default;"'} title="Añadir jugadores del roster a esta carrera"><i class="fas fa-user-plus"></i> Jugadores</button>
             <button id="career-btn-back" class="career-btn-back"><i class="fas fa-arrow-left"></i> Menu</button>
         </div>
     </div>
@@ -2589,14 +2905,14 @@ function renderCareerUI(career) {
         <div class="career-panel-main">
             ${nextUpcoming ? `
             <div class="career-next-event-panel panel">
-                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('img/torneos/${nextUpcoming.presetId.startsWith('FNCS') ? 'FNCS' : nextUpcoming.presetId.startsWith('CASH_CUP') ? 'CASH_CUP' : nextUpcoming.presetId.startsWith('DREAMHACK') ? 'DREAMHACK' : nextUpcoming.presetId}_bg.png'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
+                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('img/torneos/${nextUpcoming.presetId.startsWith('FNCS') ? 'FNCS' : nextUpcoming.presetId.includes('CASH_CUP') ? 'CASH_CUP' : nextUpcoming.presetId === 'ELIMINATION_CUP' ? 'ELIMINATION' : nextUpcoming.presetId.startsWith('DREAMHACK') ? 'DREAMHACK' : nextUpcoming.presetId}_bg.png'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
                     <div class="career-event-main-info">
                         <div class="career-event-label">PROXIMO EVENTO</div>
                         <div class="career-event-name-big">${nextUpcoming.name}</div>
                         <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
                         <div class="career-event-stats">
                             <span>${career.presetConfig(nextUpcoming.presetId)?.playersPerMatch || 16} jug/lobby</span>
-                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas</span>
+                            <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.elimination ? 'Sin límite de partidas' : `${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas`}</span>
                         </div>
                         ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
                         ${human ? (humanInNext
@@ -2733,6 +3049,7 @@ function renderCareerUI(career) {
                 <button class="career-bulletin-chip active" data-filter="all">Todo</button>
                 <button class="career-bulletin-chip" data-filter="spotMoves">Cambios de spot</button>
                 <button class="career-bulletin-chip" data-filter="spotMap">Mapas de spots</button>
+                <button class="career-bulletin-chip" data-filter="duos">Dúos</button>
             </div>
             <div id="career-bulletin-body" class="scroll-area" style="padding: 1rem; max-height: 62vh;"></div>
         </div>
@@ -2875,6 +3192,8 @@ function renderCareerUI(career) {
         }
     });
 
+    document.getElementById('career-btn-add-players')?.addEventListener('click', () => _openAddPlayersModal(career));
+
     // Back to menu
     document.getElementById('career-btn-back')?.addEventListener('click', () => {
         if (career._advanceInterval) {
@@ -2967,9 +3286,28 @@ function renderCareerUI(career) {
 function _bulletinHeadline(e) {
     if (!e) return '';
     if (e.type === 'spotMap') return `Mapa de spots: ${e.eventName}`;
+    if (e.type === 'playersJoined') {
+        const n = (e.players || []).length;
+        return n === 1 ? `${e.players[0].nombre} se une a la carrera` : `${n} jugadores se unen a la carrera`;
+    }
+    if (e.type === 'duos') {
+        const items = e.items || [];
+        const nNew = items.filter(i => i.kind === 'new').length, nSplit = items.filter(i => i.kind === 'split').length;
+        const nReq = items.filter(i => i.kind === 'request').length;
+        if (e.kind === 'inicio') return `${nNew} dúos formados`;
+        if (!nNew && !nSplit && nReq) return nReq === 1 ? `${items.find(i => i.kind === 'request').a.nombre} te pide jugar juntos` : `${nReq} peticiones de dúo`;
+        const ans = items.find(i => i.kind === 'answer');
+        if (!nNew && !nSplit && ans) return `${ans.a.nombre} ${ans.accepted ? 'acepta' : 'rechaza'} jugar con ${ans.b.nombre}`;
+        if (items.length === 1) {
+            const i = items[0];
+            return i.kind === 'new' ? `Nuevo dúo: ${i.a.nombre} y ${i.b.nombre}` : `Split: ${i.a.nombre} y ${i.b.nombre}`;
+        }
+        return [nNew ? `${nNew} dúo${nNew === 1 ? '' : 's'} nuevo${nNew === 1 ? '' : 's'}` : '', nSplit ? `${nSplit} split${nSplit === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    }
     if (e.type === 'spotMoves') {
         const n = (e.moves || []).length;
         if (e.kind === 'manual') return `${e.moves[0]?.nombre} cambia de spot`;
+        if (e.kind === 'duos') return `${n / 2 >= 1 ? Math.round(n / 2) : n} cambio${n > 2 ? 's' : ''} de spot de dúo`;
         return `${n} cambio${n === 1 ? '' : 's'} de spot${e.eventName ? ' · ' + e.eventName : ''}`;
     }
     return '';
@@ -3006,12 +3344,45 @@ function _openBulletinModal(career, filter = 'all') {
                 ${n ? `<button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>` : '<span class="career-bulletin-sub">mapa archivado</span>'}
             </div>`;
         }
-        const label = e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
-        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b></div>`).join('');
+        if (e.type === 'duos') {
+            const why = { prueba: 'no cuajó en su periodo de prueba', resultados: 'no dan el resultado esperado', cabreo: 'se han cabreado', fichaje: '' };
+            const list = (e.items || []).map(i => {
+                if (i.kind === 'request') return `<div class="career-bulletin-move"><i class="fas fa-envelope" style="color:#fbbf24"></i> ${nameHtml(i.a)} le pide jugar juntos a ${nameHtml(i.b)} <small>(contéstale desde tu ficha)</small></div>`;
+                if (i.kind === 'answer') return `<div class="career-bulletin-move"><i class="fas fa-${i.accepted ? 'check' : 'xmark'}" style="color:${i.accepted ? '#34d399' : '#f87171'}"></i> ${nameHtml(i.a)} ${i.accepted ? 'acepta' : 'rechaza'} la petición de ${nameHtml(i.b)}</div>`;
+                if (i.kind === 'split' && i.reason === 'decision') return `<div class="career-bulletin-move"><i class="fas fa-heart-crack" style="color:#f87171"></i> Split: ${nameHtml(i.a)} y ${nameHtml(i.b)} · ${escapeHtmlCareer(i.leaver?.nombre || '')} decide separarse</div>`;
+                if (i.kind === 'new') return `<div class="career-bulletin-move"><i class="fas fa-handshake" style="color:#34d399"></i> ${nameHtml(i.a)} y ${nameHtml(i.b)} · química ${'★'.repeat(Math.round(i.chem || 0))}${'☆'.repeat(Math.max(0, 6 - Math.round(i.chem || 0)))}${i.spot ? ` · <b>${sp(i.spot)}</b>` : ''}${i.reason === 'fichaje' ? ' <small>(ya lo tenían hablado)</small>' : i.reason === 'peticion' ? ' <small>(por petición)</small>' : i.reason === 'roster' ? ' <small>(dúo del roster)</small>' : ''}</div>`;
+                const reason = i.reason === 'fichaje' && i.leaver && i.to
+                    ? `${escapeHtmlCareer(i.leaver.nombre)} se va con ${escapeHtmlCareer(i.to.nombre)}`
+                    : (why[i.reason] || '');
+                return `<div class="career-bulletin-move"><i class="fas fa-heart-crack" style="color:#f87171"></i> Split: ${nameHtml(i.a)} y ${nameHtml(i.b)}${i.events ? ` <span>tras ${i.events} torneo${i.events === 1 ? '' : 's'}</span>` : ''}${reason ? ` · ${reason}` : ''}</div>`;
+            }).join('');
+            const sub = e.kind === 'inicio' ? 'Primeros dúos de la carrera' : e.kind === 'peticion' ? 'Decisión de un jugador' : e.kind === 'evento' ? `Tras ${escapeHtmlCareer(e.eventName || 'el torneo')}` : 'Durante la temporada';
+            return `<div class="career-bulletin-item">
+                <div class="career-bulletin-icon" style="color:#a78bfa;"><i class="fas fa-user-group"></i></div>
+                <div class="career-bulletin-main">
+                    <div class="career-bulletin-title">${escapeHtmlCareer(_bulletinHeadline(e))}</div>
+                    <div class="career-bulletin-sub">${when} · ${sub}</div>
+                    <div class="career-bulletin-moves">${list}</div>
+                </div>
+            </div>`;
+        }
+        if (e.type === 'playersJoined') {
+            const list = (e.players || []).map(p => `<div class="career-bulletin-move">${nameHtml(p)} <span>OVR ${p.ovr ?? '-'}</span> · <b>${sp(p.spot)}</b></div>`).join('');
+            return `<div class="career-bulletin-item">
+                <div class="career-bulletin-icon" style="color:#34d399;"><i class="fas fa-user-plus"></i></div>
+                <div class="career-bulletin-main">
+                    <div class="career-bulletin-title">${escapeHtmlCareer(_bulletinHeadline(e))}</div>
+                    <div class="career-bulletin-sub">${when} · los eventos anteriores cuentan como no jugados</div>
+                    <div class="career-bulletin-moves">${list}</div>
+                </div>
+            </div>`;
+        }
+        const label = e.kind === 'duos' ? 'Spot de dúo' : e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
+        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
-                <div class="career-bulletin-title">${e.kind === 'manual' || !e.eventName ? 'Cambios de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName)}`}</div>
+                <div class="career-bulletin-title">${e.kind === 'duos' ? 'Cambios de spot de dúo' : e.kind === 'manual' || !e.eventName ? 'Cambios de spot' : `Cambios de spot · ${escapeHtmlCareer(e.eventName)}`}</div>
                 <div class="career-bulletin-sub">${when} · ${label}</div>
                 <div class="career-bulletin-moves">${moves}</div>
             </div>
@@ -3163,20 +3534,22 @@ function _calEventCardHtml(career, ev) {
     const human = career.human;
     const color = info.preset?.color || '#8b5cf6';
     const mult = ev.prMultiplier ?? info.preset?.prMultiplier ?? 1;
-    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.maxGames} partidas · PR ×${mult}` : '';
+    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.elimination ? 'sin límite de partidas' : `${info.cfg.maxGames} partidas`} · PR ×${mult}` : '';
     let who = '';
     if (info.participants === null) who = '<div class="cal-side-line cal-side-muted">Participantes por determinar (depende de rondas anteriores)</div>';
-    else who = `<div class="cal-side-line">${info.participants} participantes${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
+    else who = `<div class="cal-side-line">${info.participants} participantes${isDuosEvent(ev) ? ` (${Math.floor(info.participants / 2)} dúos)` : ''}${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
     const src = info.src ? `<div class="cal-side-line cal-side-muted">Clasifican los ${ev.qualifyTop} mejores de ${escapeHtmlCareer(info.src.name)}</div>` : '';
     let top5 = '';
     if (info.completed && ev.results && ev.results.length) {
         const cutTop = info.cut?.top || 0;
-        const rows = ev.results.slice(0, 5).map(r => `<tr class="${human && r.id === human.id ? 'cal-side-me' : ''}">
-            <td>${r.rank}</td><td>${escapeHtmlCareer(r.nombre)}${human && r.id === human.id ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
+        const evRows = resultRows(ev);
+        const isMe = (r) => human && r.ids.includes(human.id);
+        const rows = evRows.slice(0, 5).map(r => `<tr class="${isMe(r) ? 'cal-side-me' : ''}">
+            <td>${r.rank}</td><td>${escapeHtmlCareer(r.nombre)}${isMe(r) ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
             <td style="text-align:right">${r.points}</td><td style="text-align:right">${r.kills}</td></tr>`).join('');
         const mine = human ? ev.results.find(r => r.id === human.id) : null;
-        const mineRow = mine && mine.rank > 5 ? `<div class="cal-side-line"><b class="cal-side-you">Tu puesto: #${mine.rank}</b> de ${ev.results.length} · ${mine.points} pts</div>` : '';
-        top5 = `<table class="cal-side-top"><thead><tr><th>#</th><th>Jugador</th><th style="text-align:right">Pts</th><th style="text-align:right">K</th></tr></thead><tbody>${rows}</tbody></table>
+        const mineRow = mine && mine.rank > 5 ? `<div class="cal-side-line"><b class="cal-side-you">Tu puesto: #${mine.rank}</b> de ${evRows.length} · ${mine.points} pts</div>` : '';
+        top5 = `<table class="cal-side-top"><thead><tr><th>#</th><th>${isDuosEvent(ev) ? 'Dúo' : 'Jugador'}</th><th style="text-align:right">Pts</th><th style="text-align:right">K</th></tr></thead><tbody>${rows}</tbody></table>
             ${mineRow}
             ${cutTop ? `<div class="cal-side-line cal-side-muted">Corte: top ${cutTop}${info.cut.label ? ' → ' + escapeHtmlCareer(info.cut.label.replace(/^[↑↓]\s*/, '')) : ''}</div>` : ''}
             <button class="cal-side-btn" data-results="${ev.id}"><i class="fas fa-list-ol"></i> Clasificación completa</button>`;
@@ -3433,7 +3806,7 @@ function _openHistoryModal(career) {
                         <div style="font-size:0.68rem; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Temporada ${s.absoluteSeason} · ${e.dateString}</div>
                     </div>
                     <div style="font-size:0.75rem; color:var(--text-secondary);">
-                        🥇 ${escapeHtmlCareer(e.results[0]?.nombre || '-')}
+                        🥇 ${escapeHtmlCareer(resultRows(e)[0]?.nombre || '-')}
                     </div>
                 </div>`).join('')}
             </div>
@@ -3477,6 +3850,118 @@ function escapeHtmlCareer(str) {
 }
 
 // --- PLAYER DETAIL MODAL ---
+
+// --- AÑADIR JUGADORES A UNA CARRERA EN CURSO ---
+// Lista del roster (menú Jugadores) con los que aún no están en la carrera. Entran hoy con sus stats
+// del roster; los eventos ya jugados cuentan como no jugados (Career.addPlayers).
+function _openAddPlayersModal(career) {
+    if (!['IDLE', 'EVENT_PENDING'].includes(career.state)) return;
+    let roster = [];
+    try { roster = jugadoresDb.getJugadores() || []; } catch (e) { roster = []; }
+    const inCareer = new Set();
+    career.players.forEach(p => { inCareer.add(String(p.id)); if (p.rosterId != null) inCareer.add(String(p.rosterId)); });
+    const available = roster
+        .filter(j => j && j.id != null && !inCareer.has(String(j.id)))
+        .map(j => ({ j, ovr: ovrOf(j.stats || {}) || Math.round(((j.microGame || 0) + (j.macroGame || 0) + (j.gameSens || 0)) / 3) }))
+        .sort((a, b) => b.ovr - a.ovr || String(a.j.nombre).localeCompare(String(b.j.nombre), 'es'));
+    const selected = new Set();
+
+    document.getElementById('career-add-players')?.remove();
+    const ov = document.createElement('div');
+    ov.id = 'career-add-players';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `
+        <style>
+            #career-add-players .cap-card{background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:14px;max-width:560px;width:100%;max-height:min(720px,92vh);display:flex;flex-direction:column;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-size:0.9rem;}
+            #career-add-players h3{margin:0 0 4px;font-size:1.1rem;color:#fff;}
+            #career-add-players .cap-hint{color:#94a3b8;font-size:0.8rem;margin:0 0 10px;line-height:1.4;}
+            #career-add-players .cap-tools{display:flex;gap:8px;margin-bottom:8px;}
+            #career-add-players input[type=search]{flex:1;min-width:0;background:rgba(148,163,184,0.1);border:1px solid rgba(148,163,184,0.3);border-radius:8px;color:#e2e8f0;padding:7px 10px;}
+            #career-add-players .cap-list{overflow:auto;flex:1;min-height:120px;border:1px solid rgba(148,163,184,0.15);border-radius:10px;}
+            #career-add-players label.cap-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.08);cursor:pointer;}
+            #career-add-players label.cap-row:hover{background:rgba(148,163,184,0.08);}
+            #career-add-players .cap-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+            #career-add-players .cap-ovr{font-weight:800;width:34px;text-align:right;}
+            #career-add-players .cap-spot{color:#94a3b8;font-size:0.78rem;width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+            #career-add-players .cap-empty{padding:18px;color:#94a3b8;text-align:center;line-height:1.5;}
+            #career-add-players .cap-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+            #career-add-players button{border:1px solid rgba(148,163,184,0.35);background:transparent;color:#e2e8f0;border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer;}
+            #career-add-players button.primary{background:#10b981;border-color:#10b981;color:#fff;}
+            #career-add-players button:disabled{opacity:0.45;cursor:default;}
+            @media (max-width:520px){#career-add-players .cap-spot{display:none;}}
+        </style>
+        <div class="cap-card" role="dialog" aria-modal="true">
+            <h3><i class="fas fa-user-plus"></i> Añadir jugadores a la carrera</h3>
+            <p class="cap-hint">Entran hoy (${escapeHtmlCareer(dateToString(career.currentDate))}) con sus stats del roster. Los eventos ya jugados cuentan como no jugados: empiezan con 0 PR y juegan a partir del próximo evento al que puedan entrar.</p>
+            <div class="cap-tools">
+                <input type="search" id="cap-search" placeholder="Buscar jugador…" autocomplete="off">
+                <button id="cap-all" type="button">Todos</button>
+            </div>
+            <div class="cap-list" id="cap-list"></div>
+            <div class="cap-btns">
+                <button id="cap-cancel" type="button">Cancelar</button>
+                <button id="cap-ok" type="button" class="primary" disabled>Añadir</button>
+            </div>
+        </div>`;
+    document.body.appendChild(ov);
+    const listEl = ov.querySelector('#cap-list');
+    const okBtn = ov.querySelector('#cap-ok');
+    const search = ov.querySelector('#cap-search');
+    const visible = () => {
+        const q = search.value.trim().toLowerCase();
+        return q ? available.filter(a => String(a.j.nombre).toLowerCase().includes(q)) : available;
+    };
+    const update = () => {
+        okBtn.disabled = selected.size === 0;
+        okBtn.textContent = selected.size ? `Añadir ${selected.size}` : 'Añadir';
+    };
+    const draw = () => {
+        if (!available.length) {
+            listEl.innerHTML = '<div class="cap-empty">Todos los jugadores del roster ya están en la carrera.<br>Crea jugadores nuevos en el menú <b>Jugadores</b> y vuelve aquí para añadirlos.</div>';
+            return;
+        }
+        const rows = visible();
+        listEl.innerHTML = rows.length ? rows.map(({ j, ovr }) => `
+            <label class="cap-row">
+                <input type="checkbox" data-id="${escapeHtmlCareer(String(j.id))}"${selected.has(String(j.id)) ? ' checked' : ''}>
+                <span class="cap-name">${escapeHtmlCareer(j.nombre)}</span>
+                <span class="cap-spot">${escapeHtmlCareer(j.spot || '—')}</span>
+                <span class="cap-ovr" style="color:${OVR_TIER_COLORS[getOvrTier(ovr)]};">${ovr}</span>
+            </label>`).join('') : '<div class="cap-empty">Ningún jugador coincide con la búsqueda.</div>';
+    };
+    listEl.addEventListener('change', (e) => {
+        const id = e.target?.dataset?.id;
+        if (!id) return;
+        if (e.target.checked) selected.add(id); else selected.delete(id);
+        update();
+    });
+    search.addEventListener('input', draw);
+    ov.querySelector('#cap-all').addEventListener('click', () => {
+        const rows = visible();
+        const allOn = rows.length && rows.every(a => selected.has(String(a.j.id)));
+        rows.forEach(a => allOn ? selected.delete(String(a.j.id)) : selected.add(String(a.j.id)));
+        draw(); update();
+    });
+    const close = () => ov.remove();
+    ov.querySelector('#cap-cancel').addEventListener('click', close);
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    okBtn.addEventListener('click', () => {
+        const list = available.filter(a => selected.has(String(a.j.id))).map(({ j }) => ({
+            id: j.id, nombre: j.nombre,
+            microGame: j.microGame, macroGame: j.macroGame, gameSens: j.gameSens,
+            stats: j.stats ? { ...j.stats } : null,
+            spot: j.spot
+        }));
+        const added = career.addPlayers(list);
+        close();
+        if (!added.length) return;
+        saveCareerCheckpoint(career);
+        renderCareerUI(career);
+        _toastCareer(added.length === 1 ? `${added[0].nombre} se une a la carrera` : `${added.length} jugadores se unen a la carrera`);
+    });
+    draw(); update();
+    search.focus();
+}
 
 function _openPlayerDetailModal(career, playerId) {
     const modal = document.getElementById('career-player-modal');
@@ -3548,7 +4033,7 @@ function _openPlayerDetailModal(career, playerId) {
     const stHere = player.spotStats && player.spotStats[player.spot];
     const prest = Math.round(((player.prestige && player.prestige[player.spot]) || 0) * 10) / 10;
     const spotExp = (stHere && stHere.n) || prest
-        ? `<div class="player-detail-spot-moves">Prestigio ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
+        ? `<div class="player-detail-spot-moves" title="Estrellas: cuánto se sabe el spot (cofres, ruta de loot y de picar). Bajan una por semana en los spots que deja">Estrellas ${'★'.repeat(Math.round(prest))}${'☆'.repeat(Math.max(0, 6 - Math.round(prest)))} · ${stHere ? `${stHere.n} evento${stHere.n === 1 ? '' : 's'} ahí · rendimiento ${stHere.sum / stHere.n >= 0 ? '+' : ''}${Math.round(stHere.sum / stHere.n * 100)}% sobre lo esperado` : 'sin eventos aún'}</div>`
         : '';
     const spotHtml = `
             <div class="player-detail-spot">
@@ -3559,8 +4044,55 @@ function _openPlayerDetailModal(career, playerId) {
                 </div>
                 ${spotEditor}
                 ${spotExp}
+                ${(() => {
+                    const t = teamOf(career, player.id);
+                    const mate = t ? career.players.find(p => p.id === (t.a === player.id ? t.b : t.a)) : null;
+                    let html;
+                    if (!mate) html = `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja${player.duoSpot ? ` · spot de dúo ${escapeHtmlCareer(player.duoSpot)}` : ''}</div>`;
+                    else {
+                        const ch = Math.round(chemistryOf(career, player, mate));
+                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.established ? ' (dúo del roster)' : t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
+                    }
+                    // Jugador real: elige su pareja con peticiones (y contesta las que le llegan)
+                    const me = career.human;
+                    if (!me) return html;
+                    const btn = (act, label, extra = '') => `<button class="career-bulletin-btn" data-duo="${act}" ${extra}>${label}</button>`;
+                    const { incoming, outgoing } = duoRequestsFor(career, me.id);
+                    const nameOf = (id) => escapeHtmlCareer(career.players.find(p => p.id === id)?.nombre || '');
+                    if (player.id === me.id) {
+                        const rows = incoming.map(r => `<div class="player-detail-spot-moves"><i class="fas fa-envelope"></i> <b>${nameOf(r.from)}</b> (OVR ${getOvr(career.players.find(p => p.id === r.from) || {})}) quiere jugar contigo ${btn('accept', 'Aceptar', `data-req="${r.id}"`)} ${btn('reject', 'Rechazar', `data-req="${r.id}"`)}</div>`).join('')
+                            + outgoing.map(r => `<div class="player-detail-spot-moves"><i class="fas fa-paper-plane"></i> Esperando respuesta de <b>${nameOf(r.to)}</b></div>`).join('');
+                        return html + rows + `<div class="player-detail-spot-moves">${t ? btn('leave', 'Separarse') + ' · ' : ''}Para pedirle dúo a alguien, abre su ficha.</div>`;
+                    }
+                    if (mate && mate.id === me.id) return html + '<div class="player-detail-spot-moves">Es tu pareja.</div>';
+                    const theirs = incoming.find(r => r.from === player.id);
+                    if (theirs) return html + `<div class="player-detail-spot-moves">Te ha pedido jugar juntos ${btn('accept', 'Aceptar', `data-req="${theirs.id}"`)} ${btn('reject', 'Rechazar', `data-req="${theirs.id}"`)}</div>`;
+                    if (outgoing.some(r => r.to === player.id)) return html + '<div class="player-detail-spot-moves"><i class="fas fa-paper-plane"></i> Petición enviada: contestará mañana.</div>';
+                    return html + `<div class="player-detail-spot-moves">${btn('ask', '<i class="fas fa-handshake"></i> Pedirle dúo', `data-pid="${player.id}"`)}${mate ? ' <small>(tendría que dejar a su pareja)</small>' : ''}</div>`;
+                })()}
+                ${(() => {
+                    const others = Object.entries(player.prestige || {}).filter(([k, v]) => k !== player.spot && v >= 0.5).sort((a, b) => b[1] - a[1]);
+                    return others.length ? `<div class="player-detail-spot-moves">Recuerda: ${others.slice(0, 5).map(([k, v]) => `${escapeHtmlCareer(k)} ${'★'.repeat(Math.min(STARS_MAX, Math.round(v)))}`).join(' · ')}</div>` : '';
+                })()}
+                ${player.joinedDateString ? `<div class="player-detail-spot-moves"><i class="fas fa-user-plus"></i> Se unió a la carrera el ${escapeHtmlCareer(player.joinedDateString)} (Temporada ${player.joinedSeason ?? '-'}): los eventos anteriores cuentan como no jugados</div>` : ''}
                 ${moves.length ? `<div class="player-detail-spot-moves">${moves.map(m => `${m.dateString}: ${escapeHtmlCareer(m.from)} → ${escapeHtmlCareer(m.to)}`).join(' · ')}</div>` : ''}
             </div>`;
+
+    // Dúos del jugador real: pedir, aceptar, rechazar, separarse
+    body.onclick = (e) => {
+        const b = e.target.closest('[data-duo]');
+        if (!b || !career.human) return;
+        const act = b.dataset.duo, req = Number(b.dataset.req);
+        const res = act === 'ask' ? sendDuoRequest(career, career.human.id, player.id)
+            : act === 'accept' ? answerDuoRequest(career, req, true)
+            : act === 'reject' ? answerDuoRequest(career, req, false)
+            : act === 'leave' ? leaveDuo(career, career.human.id) : null;
+        if (res && !res.ok) { window.alert(res.error); return; }
+        saveCareerCheckpoint(career);
+        _openPlayerDetailModal(career, playerId);
+        const you = document.getElementById('career-you-line');
+        if (you) you.innerHTML = youLineHtml(career, career.human, career.prLeaderboard.indexOf(career.human) + 1);
+    };
 
     // Cambio manual de spot (tu jugador, o cualquiera si solo observas)
     body.onchange = (e) => {
@@ -3698,12 +4230,12 @@ function showEventResults(event) {
         <table style="width: 100%; border-collapse: collapse;">
             <thead><tr style="border-bottom: 2px solid var(--accent-color);">
                 <th style="padding: 0.5rem; text-align: left;">Pos</th>
-                <th style="padding: 0.5rem; text-align: left;">Jugador</th>
+                <th style="padding: 0.5rem; text-align: left;">${isDuosEvent(event) ? 'Dúo' : 'Jugador'}</th>
                 <th style="padding: 0.5rem; text-align: right;">Puntos</th>
                 <th style="padding: 0.5rem; text-align: right;">Kills</th>
             </tr></thead>
             <tbody>
-                ${event.results.map(r => `
+                ${resultRows(event).map(r => `
                 <tr class="hover-row" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
                     <td style="padding: 0.5rem; font-weight: 800; color: ${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
                     <td style="padding: 0.5rem; font-weight: 700;">${r.nombre}</td>
@@ -4145,6 +4677,7 @@ let activeCareer = null;
 
 function startNewCareer(playerDataList, opts = {}) {
     activeCareer = new Career(playerDataList, opts);
+    if (Array.isArray(opts.rosterDuos)) seedRosterDuos(activeCareer, opts.rosterDuos); // parejas iniciales = dúos del roster
     activeCareer.showCareerScreen();
     return activeCareer;
 }
@@ -4209,5 +4742,6 @@ window.__resolveCareerCheckpoint = function (eventId, simulation) {
 export {
     Career, startNewCareer, getActiveCareer, setActiveCareer, renderCareerUI,
     hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer,
-    exportCareerToFile, parseCareerFile, importCareerData, describeCareerData
+    exportCareerToFile, parseCareerFile, importCareerData, describeCareerData,
+    saveCareerCheckpoint   // (Carrera online: play/net/tourney.js)
 };

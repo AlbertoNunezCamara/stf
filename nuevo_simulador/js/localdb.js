@@ -15,7 +15,8 @@ function loadAll() {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
                 // Migración: los jugadores antiguos (solo 3 stats) reciben sus 12 sub-stats
-                let changed = false;
+                let changed = addNewSeedPlayers(parsed);
+                changed = renameSeedPlayers(parsed) || changed;
                 parsed.forEach(j => { changed = normalizePlayerStats(j) || changed; });
                 if (changed) saveAll(parsed);
                 return parsed;
@@ -25,10 +26,52 @@ function loadAll() {
         console.warn('No se pudo leer el roster de localStorage, se reinicia con el roster de ejemplo:', e.message);
     }
     // Primera vez (o dato corrupto): sembramos con el roster de ejemplo de constants_utils.js
+    try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
     const seeded = JSON.parse(JSON.stringify(JUGADORES));
     seeded.forEach(j => normalizePlayerStats(j));
     saveAll(seeded);
     return seeded;
+}
+
+// Jugadores añadidos al roster de ejemplo después de que el navegador ya tuviera su roster guardado:
+// se añaden una sola vez (si luego se borran, no vuelven). Si su id ya lo usa otro jugador, reciben uno
+// nuevo; si ya hay uno con el mismo nombre, no se duplica.
+const SEED_ADDITIONS = [
+    { key: 'uni', ids: [125, 126, 127, 128, 129, 130] },
+    { key: 'tanda2', ids: [131, 132, 133, 134, 135, 136, 137, 138] }
+];
+const SEED_ADDED_KEY = 'stf_jugadores_seed_added';
+
+function addNewSeedPlayers(list) {
+    let done = [];
+    try { done = JSON.parse(localStorage.getItem(SEED_ADDED_KEY) || '[]'); } catch (e) { done = []; }
+    let changed = false;
+    for (const add of SEED_ADDITIONS) {
+        if (done.includes(add.key)) continue;
+        for (const id of add.ids) {
+            const seed = JUGADORES.find(j => j.id === id);
+            if (!seed || list.some(j => j.nombre === seed.nombre)) continue;
+            const copy = JSON.parse(JSON.stringify(seed));
+            if (list.some(j => j.id === copy.id)) copy.id = list.reduce((m, j) => Math.max(m, j.id || 0), 0) + 1;
+            list.push(copy);
+            changed = true;
+        }
+        done.push(add.key);
+    }
+    try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
+    return changed;
+}
+
+// Nombres corregidos del roster de ejemplo: se cambian en el roster guardado solo si el jugador
+// sigue llamándose como antes (si el usuario le ha puesto otro nombre, no se toca)
+const SEED_RENAMES = [{ from: 'Salas LVF', to: 'Salas NVL' }];
+function renameSeedPlayers(list) {
+    let changed = false;
+    for (const r of SEED_RENAMES) {
+        const j = list.find(x => x.nombre === r.from);
+        if (j && !list.some(x => x.nombre === r.to)) { j.nombre = r.to; changed = true; }
+    }
+    return changed;
 }
 
 function saveAll(list) {
@@ -137,3 +180,36 @@ export const duosDb = {
         return true;
     }
 };
+
+// --- EXPORTAR / IMPORTAR ROSTER (jugadores + dúos) ---
+// Archivo: { format: 'stf-roster', version: 1, exportedAt, jugadores: [...], duos: [...] }
+export const ROSTER_FORMAT = 'stf-roster';
+
+export function exportRosterData() {
+    return { format: ROSTER_FORMAT, version: 1, exportedAt: new Date().toISOString(), jugadores: loadAll(), duos: loadAllDuos() };
+}
+
+// Valida un archivo de roster (texto JSON). Devuelve { ok, data, error }.
+export function parseRosterFile(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { return { ok: false, error: 'El archivo no es un JSON válido' }; }
+    if (!data || data.format !== ROSTER_FORMAT || !Array.isArray(data.jugadores)) return { ok: false, error: 'No es un archivo de roster de STF' };
+    const ids = new Set();
+    for (const j of data.jugadores) {
+        if (!j || typeof j.nombre !== 'string' || !Number.isFinite(j.id) || ids.has(j.id)) return { ok: false, error: 'Hay jugadores sin nombre o con id repetido' };
+        ids.add(j.id);
+    }
+    const duos = (Array.isArray(data.duos) ? data.duos : []).filter(d => d && ids.has(d.player1Id) && ids.has(d.player2Id) && d.player1Id !== d.player2Id);
+    return { ok: true, data: { jugadores: data.jugadores, duos } };
+}
+
+// Sustituye el roster y los dúos guardados por los del archivo (ya validado con parseRosterFile)
+export function importRosterData(data) {
+    const jugadores = JSON.parse(JSON.stringify(data.jugadores));
+    jugadores.forEach(j => normalizePlayerStats(j));
+    saveAll(jugadores);
+    saveAllDuos(data.duos.map((d, i) => ({ id: Number.isFinite(d.id) ? d.id : i + 1, player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot || null })));
+    // Los jugadores de ejemplo que falten se borraron a propósito: que no vuelvan a añadirse
+    try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
+    return { jugadores: jugadores.length, duos: data.duos.length };
+}

@@ -1,0 +1,200 @@
+// Partida en red, lado del anfitrión: su navegador ejecuta la partida entera (Match, bots, física,
+// disparos) y manda instantáneas al invitado ~20 veces por segundo (cada tick de 50 ms, solo lo que
+// ha cambiado: Sync.js).
+//
+// El jugador del invitado es un humano más (Human.makeHuman, isHuman), con otro id (GUEST_ID). En vez
+// del teclado, su entrada llega por la red:
+//  - estado ('st', 20 por segundo): posición y física de su propio movimiento (lo calcula su
+//    navegador, que así no nota el retraso), mirada, arma en la mano, material, etc.
+//  - órdenes ('c'): disparar, construir, editar, abrir, recargar, tirar objetos... que aquí se
+//    ejecutan con las mismas funciones de Human.js que usa el teclado del anfitrión.
+import * as Human from '../Human.js';
+import { World } from '../../World.js';
+import { KeyedDiff, mapKey } from './Sync.js';
+
+export const GUEST_ID = 999998;
+
+// Campos de los jugadores que no viajan: IA, enlaces y la entrada local
+export const PLAYER_SKIP = ['brain', 'globalPlayer', 'input', 'netSend', 'timeAlive', 'distanceTraveled'];
+// De los campos con _ (casi todos son memoria de la IA: _farm, _nav...) solo viajan los que usan
+// la vista, el HUD o las funciones de Human.js que el invitado llama en local
+const UNDER_OK = new Set(['_lastHit', '_lastKill', '_swingAt', '_vel', '_note', '_ammo', '_threat', '_slideAt', '_reloadUntil',
+    '_buildAt', '_mantle', '_lastMuzzle', '_lastFarm', '_healTotal', '_healStart', '_impacts', '_shotSeq', '_slide', '_switchAt',
+    '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit']);
+const playerFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || UNDER_OK.has(f));
+const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k in o) r[k] = typeof o[k] === 'number' ? Math.floor(o[k]) : o[k]; return r; };
+
+// Estado del invitado que manda su navegador (su movimiento es suyo)
+const STATE_FIELDS = ['x', 'y', 'z', 'airZ', 'isFlying', 'glider', 'airborne', 'vz', 'crouched', 'sliding', 'sprinting',
+    '_vel', 'lookYaw', 'ads', 'buildMat', 'rampRot', 'buildMode', '_aimRay', 'finalTargetX', 'finalTargetY'];
+
+const MAX_BUFFER = 512 * 1024;   // si el canal va atascado, se salta instantáneas (las diferencias se acumulan)
+
+export class HostSession {
+    // pid: id del jugador que lleva esta conexión (GUEST_ID; con anfitrión dedicado, también el del
+    // propio anfitrión, HUMAN_ID, que lo juega alguien desde otro ordenador)
+    constructor(link, { onHello = () => { }, onLeave = () => { }, pid = GUEST_ID } = {}) {
+        this.link = link;
+        this.pid = pid;
+        this.guest = null;          // { name, spot }
+        this.match = null;
+        this.gp = null;             // el MatchPlayer del invitado
+        this.closed = false;
+        this.stats = { bytes: 0, msgs: 0, since: Date.now() };
+        this.lastAt = Date.now();   // último mensaje del invitado (manda un ping cada segundo)
+        link.onMessage((m) => { this.lastAt = Date.now(); this.onMessage(m, onHello); });
+        link.onClose(() => {
+            this.closed = true;
+            if (this.gp && this.gp.input) { this.gp.input.dx = this.gp.input.dy = 0; this.gp.input.sprint = false; }
+            onLeave();
+        });
+    }
+
+    send(o) {
+        if (this.closed) return;
+        this.link.send(o);
+    }
+
+    onMessage(m, onHello) {
+        if (!m || typeof m !== 'object') return;
+        if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null, token: m.token || null }; onHello(this.guest); return; }
+        if (m.t === 'ping') { this.send({ t: 'pong', c: m.c, h: Date.now() }); return; }
+        if (m.t === 'st') { this.applyState(m); return; }
+        if (m.t === 'c') { this.command(m); return; }
+        if (this.onExtra) this.onExtra(m);
+    }
+
+    // Datos del jugador del invitado para crear la partida (main.js lo añade a la lista)
+    guestPlayerData() {
+        const g = this.guest || { name: 'Invitado', spot: null };
+        return { id: this.pid, nombre: g.name, microGame: 80, macroGame: 80, gameSens: 80, spot: g.spot };
+    }
+
+    // Empieza la partida: el invitado la monta igual (mismos jugadores) y recibe el estado completo.
+    // En un torneo se llama en cada partida del invitado (roster: lo saca de los participantes).
+    begin(match, roster = null) {
+        this.match = match;
+        this.gp = match.participants.find(p => p.id === this.pid) || null;
+        // Vuelve a una partida en la que ya jugaba (se cortó y la llevaba la IA): sigue con lo que tenía
+        // (makeHuman le vaciaría los cargadores y la munición y arreglaría todo el mapa)
+        if (this.gp && !this.gp.isHuman) {
+            if (this.gp._ammo && this.gp.ammoReserve) {
+                this.gp.isHuman = true;
+                this.gp.input = { dx: 0, dy: 0, sprint: false, jump: false };
+                this.gp.shootTarget = null;
+            } else Human.makeHuman(this.gp);
+        }
+        const records = roster ? roster.records : match.participants.map(p => ({
+            id: p.id, nombre: p.nombre, microGame: p.microGame, macroGame: p.macroGame, gameSens: p.gameSens, spot: p.spot || null,
+        }));
+        // El equipo (Team) es una clase y no viaja: va su resumen, para los puntos del dúo en el HUD
+        const team = (t) => t && { id: t.id, totalPoints: t.totalPoints, matchId: match.id, matchHistory: t.matchHistory.filter(h => h.matchId === match.id) };
+        this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints, teamRef: team });
+        this.mDiff = new KeyedDiff();
+        this.bDiff = new KeyedDiff();
+        this.lDiff = new KeyedDiff();
+        this.cDiff = new KeyedDiff();
+        this.wDiff = new KeyedDiff();
+        this.oDiff = new KeyedDiff();
+        this.aliveKey = '';
+        this.send({
+            t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
+            roster: records, scoring: match.scoring, snap: this.snapshot(), vans: match.rebootVans,
+        });
+    }
+
+    // Cada tick de la partida (main.js, tras match.update)
+    tick() {
+        if (!this.match || this.closed) return;
+        if ((this.link.bufferedAmount || 0) > MAX_BUFFER) return;
+        const s = this.snapshot();
+        if (s) {
+            this.send(s);
+            this.stats.msgs++;
+        }
+    }
+
+    snapshot() {
+        const m = this.match;
+        const s = { t: 's' };
+        let any = false;
+        const put = (k, v) => { if (v) { s[k] = v; any = true; } };
+        put('P', this.pDiff.diff(m.participants, p => p.id, playerFields));
+        const md = this.mDiff.diff([{
+            phaseIndex: m.phaseIndex, phaseState: m.phaseState, lastPhaseChange: m.lastPhaseChange,
+            storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, bullets: m.bullets, noises: m.noises,
+        }], () => 'm');
+        if (md && md.ch.m) put('m', md.ch.m);
+        const aliveKey = m.alivePlayers.map(p => p.id).join(',');
+        if (aliveKey !== this.aliveKey) { this.aliveKey = aliveKey; put('alive', m.alivePlayers.map(p => p.id)); }
+        put('B', this.bDiff.diff(m.builds || [], q => q.id));
+        put('L', this.lDiff.diff(m.floorLoot || [], it => it.id));
+        put('C', this.cDiff.diff(m.chests || [], c => c.id));
+        put('W', this.wDiff.diff(mapDamage(), d => d.k));
+        put('O', this.oDiff.diff(objDamage(), d => d.k));
+        if (s.P || s.B) s.now = Date.now();
+        if (any) this.stats.bytes += JSON.stringify(s).length;
+        return any ? s : null;
+    }
+
+    applyState(st) {
+        const p = this.gp;
+        if (!p || !p.alive || !this.match) return;
+        // En el dirigible manda el anfitrión (y lo que mandó el invitado antes de saber que ya saltó, no vale)
+        if (p.inBus || st.inBus || st.dead) return;   // (dead: aún no sabe que ha reaparecido)
+        for (const f of STATE_FIELDS) if (f in st) p[f] = st[f];
+        if (p.input) { p.input.dx = +st.dx || 0; p.input.dy = +st.dy || 0; p.input.sprint = !!st.sprint; }
+        p._frameAt = Date.now();    // su movimiento lo hace su navegador (Human.tick no lo mueve)
+        if (st.held && st.held !== p.held) Human.selectSlot(p, st.held);
+    }
+
+    command(c) {
+        const p = this.gp, m = this.match;
+        if (!p || !m || !p.alive) return;
+        const a = Array.isArray(c.a) ? c.a : [];
+        if (c.aim) p._aimRay = c.aim;
+        try {
+            switch (c.n) {
+                case 'jump': if (p.input) p.input.jump = true; break;
+                case 'primary': Human.primary(m, p, a[0]); break;
+                case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
+                case 'interact': Human.interact(m, p); break;
+                case 'revive': Human.setReviving(m, p, !!a[0]); break;
+                case 'reload': Human.reload(p); break;
+                case 'cancelUse': Human.cancelUse(p); break;
+                case 'editAim': Human.editAim(m, p, a[0], !!a[1]); break;
+                case 'editFront': Human.editFront(m, p, a[0]); break;
+                case 'editReset': Human.editReset(m, p); break;
+                case 'leaveEdit': Human.leaveEdit(m, p); break;
+                case 'moveSlot': Human.moveSlot(p, a[0], a[1]); break;
+                case 'dropSlot': Human.dropSlot(m, p, a[0], a[1]); break;
+                case 'dropAmmo': Human.dropAmmo(m, p, a[0], a[1]); break;
+                case 'dropMat': Human.dropMat(m, p, a[0], a[1]); break;
+            }
+        } catch (e) { console.error('[red] orden del invitado', c.n, e); }
+    }
+
+    feed(text) { this.send({ t: 'feed', text }); }
+    close() { this.link.close(); }
+}
+
+// Objetos del mapa (árboles, rocas, coches...) dañados (hp) o rotos (-1). Su id es el mismo en los dos
+// navegadores (el mapa se genera igual)
+function objDamage() {
+    const out = [];
+    for (const ob of World.objects || []) {
+        if (!ob.alive) out.push({ k: ob.id, hp: -1 });
+        else if (ob.hp < ob.maxHp) out.push({ k: ob.id, hp: Math.round(ob.hp) });
+    }
+    return out;
+}
+
+// Piezas de los edificios del mapa dañadas (hp) o rotas (-1)
+function mapDamage() {
+    const M = World.mapMatch;
+    if (!M || !M.builds) return [];
+    const out = [];
+    for (const q of M.builds) if (q.hp < q.max) out.push({ k: mapKey(q), hp: Math.round(q.hp) });
+    for (const q of M.broken || []) out.push({ k: mapKey(q), hp: -1 });
+    return out;
+}

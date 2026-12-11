@@ -5,6 +5,8 @@ import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
 
+const HUMAN_REJOIN_MS = 10000; // espera del jugador humano entre caer y volver a la cola
+
 export class Simulation {
     // isDuos + teams: modo Duos "básico" (ver actualizacion.txt). En Duos la cola avanza por
     // EQUIPOS (Team, de Team.js) en vez de por jugadores sueltos, para que un dúo nunca se
@@ -20,8 +22,9 @@ export class Simulation {
         this.isDuos = isDuos;
         this.teams = teams; // Array of Team (vacío/ignorado fuera de Duos)
         this.matchesStartedCount = 0;
+        // (el dúo del jugador humano no entra aquí: lo mete attachHuman, el primero de la cola)
         this.queue = isDuos
-            ? teams.filter(t => (t.gamesPlayed || 0) < maxGames).sort(() => 0.5 - Math.random())
+            ? teams.filter(t => (t.gamesPlayed || 0) < maxGames && !Simulation.hasHuman(t)).sort(() => 0.5 - Math.random())
             : players.filter(p => (p.gamesPlayed || 0) < maxGames && p.id !== HUMAN_ID).sort(() => 0.5 - Math.random());
         this.activeMatches = [];
         this.finishedPlayers = [];
@@ -48,6 +51,10 @@ export class Simulation {
         this.killLog = []; // { killerId, victimId, matchId } — Nemesis/Víctima favorita/1v1 más repetidos
         this.matchParticipants = []; // { matchId, playerIds } — Rival más frecuente (coincidencia en lobby)
 
+        // Elimination Cup (null en el resto de torneos): { perGame, finalSize }. Ver _elimReturn.
+        this.elimination = null;
+        this.elimFinalMatchId = null; // id de la partida final (los que quedan), una vez creada
+
         // Jugador humano (modo Jugar): al empezar el torneo ya está en la cola (el primero, para que
         // juegue la primera partida); al caer en cada partida vuelve solo a la cola, como los bots.
         // Al restaurar un torneo guardado, restoreTournament repone la cola y vuelve a llamar a attachHuman.
@@ -55,33 +62,68 @@ export class Simulation {
     }
 
     // ---------- Jugador humano ----------
-    // humanState: 'idle' (fuera de la cola, p. ej. se acabó el tiempo) · 'queued' · 'playing' · 'done'
+    // humanState: 'idle' (fuera de la cola, p. ej. se acabó el tiempo) · 'cooldown' (acaba de caer:
+    // espera HUMAN_REJOIN_MS antes de volver a la cola) · 'queued' · 'playing' · 'done'
     // first: entra el primero de la cola (al crear el torneo, para que juegue la primera partida)
     attachHuman(first = false) {
-        this.human = this.isDuos ? null : (this.allPlayers.find(p => p.id === HUMAN_ID) || null);
+        this.human = this.allPlayers.find(p => p.id === HUMAN_ID) || null;
+        // Dúos: el humano juega con su dúo; en la cola va el equipo entero (humanEntry)
+        this.humanTeam = this.isDuos && this.human ? (this.teams || []).find(t => Simulation.hasHuman(t)) || null : null;
+        if (this.isDuos && !this.humanTeam) this.human = null;
         if (!this.human) return;
         this.human.isHuman = true;
-        const inMatch = this.humanMatch();
+        const inMatch = this.humanMatch(true);
         if (inMatch) {
             const mp = inMatch.participants.find(p => p.id === HUMAN_ID);
             if (mp && !mp.isHuman) makeHuman(mp);
             this.humanState = 'playing';
-        } else if (this.queue.includes(this.human)) this.humanState = 'queued';
+        } else if (this.queue.includes(this.humanEntry())) this.humanState = 'queued';
         else this.humanState = this.finishedPlayers.includes(this.human) ? 'done' : 'idle';
         if (this.humanState === 'idle') this.humanReady(first);
     }
 
-    // La partida en curso en la que sigue vivo el humano (o null)
-    humanMatch() {
-        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => p.id === HUMAN_ID)) || null;
+    static hasHuman(team) {
+        return !!team && ((team.player1 && team.player1.id === HUMAN_ID) || (team.player2 && team.player2.id === HUMAN_ID));
+    }
+
+    // Lo que va a la cola por el humano: él mismo (individual) o su dúo
+    humanEntry() { return this.humanTeam || this.human; }
+
+    // La partida en curso en la que sigue vivo el humano (o null). En dúos, con anyAlive, también
+    // la partida en la que ya ha caído pero su compañero sigue vivo (el dúo aún no ha vuelto a la cola)
+    humanMatch(anyAlive = false) {
+        const t = this.humanTeam;
+        const ids = anyAlive && t ? [t.player1.id, t.player2.id] : [HUMAN_ID];
+        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => ids.includes(p.id))) || null;
+    }
+
+    // Tras caer en una partida, el humano espera unos segundos antes de volver a la cola
+    humanCooldown() {
+        this.humanState = 'cooldown';
+        this.humanRejoinAt = Date.now() + HUMAN_REJOIN_MS;
+    }
+
+    // Milisegundos que le quedan de espera (congelados mientras el torneo está en pausa)
+    humanRejoinLeft() {
+        if (this.humanState !== 'cooldown') return 0;
+        const now = this.isPaused ? this.pauseStartTime : Date.now();
+        return Math.max(0, (this.humanRejoinAt || 0) - now);
+    }
+
+    // Milisegundos que quedan de torneo (null si no hay límite de tiempo)
+    timeLeft() {
+        if (!(this.maxTime > 0) || !this.startTime) return null;
+        const now = this.isPaused ? this.pauseStartTime : Date.now();
+        return Math.max(0, this.maxTime - (now - this.startTime));
     }
 
     timeUp() { return this.maxTime > 0 && this.startTime && Date.now() - this.startTime >= this.maxTime; }
 
     humanReady(first = false) {
         if (!this.human || this.humanState !== 'idle' || this.timeUp() || this._completed) return false;
-        if ((this.human.gamesPlayed || 0) >= this.maxGames) { this.humanState = 'done'; return false; }
-        if (first) this.queue.unshift(this.human); else this.queue.push(this.human);
+        if ((this.humanEntry().gamesPlayed || 0) >= this.maxGames) { this.humanState = 'done'; return false; }
+        const entry = this.humanEntry();
+        if (first) this.queue.unshift(entry); else this.queue.push(entry);
         this.humanState = 'queued';
         this.logGlobal(`${this.human.nombre} está listo para jugar.`);
         return true;
@@ -89,7 +131,8 @@ export class Simulation {
 
     humanUnready() {
         if (!this.human || this.humanState !== 'queued') return;
-        this.queue = this.queue.filter(p => p !== this.human);
+        const entry = this.humanEntry();
+        this.queue = this.queue.filter(p => p !== entry);
         this.humanState = 'idle';
     }
 
@@ -104,6 +147,7 @@ export class Simulation {
         this.isPaused = false;
         const pauseDuration = Date.now() - this.pauseStartTime;
         this.startTime += pauseDuration;
+        if (this.humanRejoinAt) this.humanRejoinAt += pauseDuration;
         
         // Also shift times for active matches
         this.activeMatches.forEach(m => {
@@ -152,6 +196,12 @@ export class Simulation {
             globalThis.updateTimerUI(elapsed, this.maxTime);
         }
 
+        // Fin de la espera del humano tras caer (o antes, si se acaba el tiempo del torneo)
+        if (this.humanState === 'cooldown' && (now >= this.humanRejoinAt || this.timeUp())) {
+            this.humanState = 'idle';
+            this.humanReady();
+        }
+
         this.tryCreateMatch(elapsed);
         this.activeMatches.forEach(m => m.update());
 
@@ -175,7 +225,9 @@ export class Simulation {
         // 3. Completion detection
         if (!this._completed) {
             // Con jugador humano: si ya no está en partida ni en cola, no hace falta esperarle
-            const humanOut = this.human && !this.finishedPlayers.includes(this.human) && this.humanState === 'idle' ? 1 : 0;
+            // (en dúos, los dos del equipo)
+            const humanOut = this.human && !this.finishedPlayers.includes(this.human) && this.humanState === 'idle'
+                ? (this.humanTeam ? [this.humanTeam.player1, this.humanTeam.player2].filter(p => !this.finishedPlayers.includes(p)).length : 1) : 0;
             const allDone = this.finishedPlayers.length + humanOut === this.allPlayers.length;
             const timeUp = this.maxTime > 0 && elapsed >= this.maxTime;
             const noActive = this.activeMatches.filter(m => m.phaseIndex !== -1).length === 0;
@@ -196,6 +248,16 @@ export class Simulation {
         if (!World.ready) { initWorld(); return; }
         if (this.maxTime > 0 && elapsed >= this.maxTime) {
             return; // Time limit reached
+        }
+
+        if (this.elimination && this.elimFinalMatchId === null && this.allPlayers.length - this.finishedPlayers.length <= this.elimination.finalSize) {
+            // Quedan los de la final: se juega cuando estén todos en cola (ninguno en otra partida)
+            if (this.queue.length >= this.elimination.finalSize && this.activeMatches.every(m => m.phaseIndex === -1)) {
+                this.createMatch();
+                this.elimFinalMatchId = this.matchIdCounter;
+                this.logGlobal(`Partida final: los ${this.elimination.finalSize} que quedan.`);
+            }
+            return;
         }
 
         let threshold = this.isDuos ? Math.max(1, Math.floor(this.playersPerMatch / 2)) : this.playersPerMatch;
@@ -238,7 +300,7 @@ export class Simulation {
                 const countdownContainer = document.getElementById('next-match-countdown-container');
                 if (countdownContainer) countdownContainer.style.display = 'none';
             }
-        } else if (this.human && this.queue.length >= 2 && this.activeMatches.every(m => m.phaseIndex === -1)) {
+        } else if (this.human && this.humanState !== 'cooldown' && this.queue.length >= 2 && this.activeMatches.every(m => m.phaseIndex === -1)) {
             // Con el humano fuera de la cola puede no llegar a haber un lobby completo: si no
             // queda ninguna partida en juego que vaya a devolver jugadores, se juega con los que hay.
             this.createMatch();
@@ -263,8 +325,9 @@ export class Simulation {
             const count = Math.min(this.queue.length, teamsPerMatch);
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
-            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode, lobbyTeams);
+            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, lobbyTeams);
             this.activeMatches.push(match);
+            this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
             this.logGlobal(`Partida #${match.id} creada con ${count} equipos (${lobbyPlayers.length} jugadores).`);
             return;
@@ -273,24 +336,41 @@ export class Simulation {
         // Take up to playersPerMatch from queue
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
-        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity) => this.returnToQueue(entity), this.rebootMode);
+        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
         this.activeMatches.push(match);
+        this.startHumanMatch(match);
+        // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
+        this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
+        this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);
+    }
+
+    // Partida nueva: si en el lobby está el humano, la juega él (PlayView); si está el invitado
+    // de un torneo online, desde su ordenador (play/net/tourney.js)
+    startHumanMatch(match) {
         const me = match.participants.find(p => p.id === HUMAN_ID);
         if (me) {
             makeHuman(me);
             this.humanState = 'playing';
             if (typeof globalThis.onHumanMatch === 'function') globalThis.onHumanMatch(match, me);
         }
-        // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
-        this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
-        this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);
+        if (typeof globalThis.onGuestMatch === 'function') globalThis.onGuestMatch(match);
     }
 
-    returnToQueue(entity) {
+    returnToQueue(entity, info = null) {
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
             const team = entity;
             team.gamesPlayed = (team.gamesPlayed || 0) + 1;
+            if (team === this.humanTeam) {
+                // El dúo del humano vuelve a la cola tras HUMAN_REJOIN_MS, como el humano en individual
+                if (team.gamesPlayed < this.maxGames) this.humanCooldown();
+                else {
+                    this.humanState = 'done';
+                    [team.player1, team.player2].forEach(pl => { if (pl && !this.finishedPlayers.includes(pl)) this.finishedPlayers.push(pl); });
+                    this.logGlobal(`Equipo de ${team.player1?.nombre} y ${team.player2?.nombre} completó sus ${this.maxGames} partidas.`);
+                }
+                return;
+            }
             if (team.gamesPlayed < this.maxGames) {
                 this.queue.push(team);
             } else {
@@ -303,6 +383,7 @@ export class Simulation {
         }
 
         const player = entity;
+        if (this.elimination && this._elimReturn(player, info)) return;
         // In reboot mode, players who reached 1000 pts are done for the tournament
         if (this.rebootMode && player.totalPoints >= 1000) {
             if (!this.finishedPlayers.includes(player)) {
@@ -313,11 +394,8 @@ export class Simulation {
             return;
         }
         if (player.id === HUMAN_ID) {
-            // El humano vuelve solo a la cola al caer, igual que los bots
-            if (player.gamesPlayed < this.maxGames) {
-                this.humanState = 'idle';
-                this.humanReady();
-            }
+            // El humano vuelve solo a la cola al caer, como los bots, pero tras HUMAN_REJOIN_MS (ver tick)
+            if (player.gamesPlayed < this.maxGames) this.humanCooldown();
             else {
                 this.humanState = 'done';
                 if (!this.finishedPlayers.includes(player)) this.finishedPlayers.push(player);
@@ -334,6 +412,28 @@ export class Simulation {
                 this.logGlobal(`${player.nombre} completó sus ${this.maxGames} partidas.`);
             }
         }
+    }
+
+    // Elimination Cup. info = { rank, lobbySize } cuando el jugador cae en una partida (null si gana).
+    // Sale del torneo si cae entre los últimos `perGame` de su partida y aún hay más de `finalSize`
+    // vivos. Cuando ya se juega la final, todos los que vuelven terminan ahí. Devuelve true si ya
+    // lo ha resuelto (el jugador no vuelve a la cola).
+    _elimReturn(player, info) {
+        const { perGame, finalSize } = this.elimination;
+        if (this.finishedPlayers.includes(player)) return true;
+        if (this.elimFinalMatchId !== null) { this._finishPlayer(player); return true; }
+        const alive = this.allPlayers.length - this.finishedPlayers.length;
+        if (info && info.rank && info.lobbySize && info.rank > info.lobbySize - perGame && alive > finalSize) {
+            this.logGlobal(`${player.nombre} queda eliminado (${info.rank}º de ${info.lobbySize}).`);
+            this._finishPlayer(player);
+            return true;
+        }
+        return false;
+    }
+
+    _finishPlayer(player) {
+        if (player.id === HUMAN_ID) this.humanState = 'done';
+        if (!this.finishedPlayers.includes(player)) this.finishedPlayers.push(player);
     }
 
     logGlobal(msg) {

@@ -363,24 +363,24 @@ export const TOURNAMENT_PRESETS = {
         prMultiplier: 2
     },
 
-    // Duos: cada lobby de 20 jugadores son 10 EQUIPOS — el ranking de una partida nunca baja
-    // de la posición 10, así que la tabla de puntos solo tiene 10 tops (no 20).
+    // Duos: cada lobby de 24 jugadores son 12 EQUIPOS — el ranking de una partida nunca baja
+    // de la posición 12, así que la tabla de puntos solo tiene 12 tops (no 24).
     DUOS_CASH_CUP_OPEN: {
         id: 'DUOS_CASH_CUP_OPEN',
         name: 'Duos Cash Cup Open',
         shortName: 'Duos CC Open',
-        description: 'Cash Cup de Duos, abierta a todos. 10 partidas en lobbies de 20 (10 equipos).',
+        description: 'Cash Cup de Duos, abierta a todos. 10 partidas en lobbies de 24 (12 equipos). Los 12 mejores dúos van a la final.',
         icon: 'fas fa-user-friends',
         color: '#10b981',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 10,
         maxTime: 25,
         rebootMode: false,
-        cutoff: { enabled: true, top: 10 },
+        cutoff: { enabled: true, top: 12 },
         scoring: {
-            kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8 },
+            kill: 1,
+            placements: { 1: 25, 2: 20, 3: 16, 4: 14, 5: 12, 6: 10, 7: 8, 8: 6, 9: 4, 10: 2, 11: 0, 12: 0 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1
@@ -390,10 +390,52 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_CASH_CUP_FINALS',
         name: 'Duos Cash Cup Finals',
         shortName: 'Duos CC Finals',
-        description: 'Final de la Duos Cash Cup. 10 equipos, 6 partidas.',
+        description: 'Final de la Duos Cash Cup. 12 equipos, 6 partidas.',
         icon: 'fas fa-medal',
         color: '#f59e0b',
         isDuos: true,
+        playersPerMatch: 24,
+        maxGames: 6,
+        maxTime: 90,
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 1,
+            placements: { 1: 25, 2: 20, 3: 16, 4: 14, 5: 12, 6: 10, 7: 8, 8: 6, 9: 4, 10: 2, 11: 0, 12: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1.5
+    },
+
+    SOLO_CASH_CUP_OPEN: {
+        id: 'SOLO_CASH_CUP_OPEN',
+        name: 'Solo Cash Cup Open',
+        shortName: 'Solo CC Open',
+        description: 'Cash Cup en solitario, abierta a todos. 10 partidas en lobbies de 20. Los 20 mejores pasan a la Final.',
+        icon: 'fas fa-coins',
+        color: '#10b981',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 10,
+        maxTime: 25,
+        rebootMode: false,
+        cutoff: { enabled: true, top: 20 },
+        scoring: {
+            kill: 2,
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 1
+    },
+
+    SOLO_CASH_CUP_FINAL: {
+        id: 'SOLO_CASH_CUP_FINAL',
+        name: 'Solo Cash Cup Final',
+        shortName: 'Solo CC Final',
+        description: 'Final de la Solo Cash Cup. Los 20 mejores del Open, 6 partidas en lobbies de 20.',
+        icon: 'fas fa-medal',
+        color: '#f59e0b',
+        lobbyType: 'closed',
         playersPerMatch: 20,
         maxGames: 6,
         maxTime: 90,
@@ -401,28 +443,71 @@ export const TOURNAMENT_PRESETS = {
         cutoff: { enabled: false, top: 0 },
         scoring: {
             kill: 2,
-            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 15, 8: 12, 9: 10, 10: 8 },
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1.5
+    },
+
+    KILL_RACE: {
+        id: 'KILL_RACE',
+        name: 'Kill Race',
+        shortName: 'Kill Race',
+        description: 'En solitario, 1 punto por kill y ningún punto por puesto. 6 partidas en lobbies de 20.',
+        icon: 'fas fa-crosshairs',
+        color: '#ef4444',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 6,
+        maxTime: 25,
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 1,
+            placements: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, 0])),
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 0.5 // copa especial
+    },
+
+    ELIMINATION_CUP: {
+        id: 'ELIMINATION_CUP',
+        name: 'Elimination Cup',
+        shortName: 'Elim Cup',
+        description: 'Lobbies de 20. Tras cada partida salen los 6 últimos de cada lobby hasta quedar 20; esos 20 juegan la última partida. Sin límite de partidas ni de tiempo.',
+        icon: 'fas fa-skull',
+        color: '#8b5cf6',
+        lobbyType: 'open',
+        playersPerMatch: 20,
+        maxGames: 10,   // (no cuenta: se juega hasta que quedan finalSize; ver main.js y career.js)
+        maxTime: 0,     // sin límite de tiempo
+        rebootMode: false,
+        cutoff: { enabled: false, top: 0 },
+        scoring: {
+            kill: 2,
+            placements: { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 },
+            surge: [20, 20, 18, 15, 12, 10, 6]
+        },
+        prMultiplier: 0.5, // copa especial
+        elimination: { perGame: 6, finalSize: 20 }
     },
 
     DUOS_DREAMHACK: {
         id: 'DUOS_DREAMHACK',
         name: 'Duos DreamHack',
         shortName: 'Duos DH',
-        description: 'DreamHack de Duos. Lobbies de 20 (10 equipos). Kills valen mucho.',
+        description: 'DreamHack de Duos. Lobbies de 24 (12 equipos). Kills valen mucho.',
         icon: 'fas fa-gamepad',
         color: '#ec4899',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 10,
         maxTime: 25,
         rebootMode: false,
-        cutoff: { enabled: true, top: 10 },
+        cutoff: { enabled: true, top: 12 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 1.5
@@ -432,18 +517,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_DREAMHACK_HEAT1',
         name: 'Duos DreamHack Heat 1',
         shortName: 'Duos DH Heat 1',
-        description: 'Heat 1 del DreamHack de Duos. 10 equipos, top 5 a la final.',
+        description: 'Heat 1 del DreamHack de Duos. 12 equipos, top 6 a la final.',
         icon: 'fas fa-fire',
         color: '#f43f5e',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 6,
         maxTime: 60,
         rebootMode: false,
-        cutoff: { enabled: true, top: 5 },
+        cutoff: { enabled: true, top: 6 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 2
@@ -453,18 +538,18 @@ export const TOURNAMENT_PRESETS = {
         id: 'DUOS_DREAMHACK_FINAL',
         name: 'Duos DreamHack Final',
         shortName: 'Duos DH Final',
-        description: 'Final del DreamHack de Duos. 10 equipos. Kills valen mucho.',
+        description: 'Final del DreamHack de Duos. 12 equipos. Kills valen mucho.',
         icon: 'fas fa-star',
         color: '#e11d48',
         isDuos: true,
-        playersPerMatch: 20,
+        playersPerMatch: 24,
         maxGames: 8,
         maxTime: 75,
         rebootMode: false,
         cutoff: { enabled: false, top: 0 },
         scoring: {
             kill: 5,
-            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12 },
+            placements: { 1: 55, 2: 44, 3: 40, 4: 36, 5: 32, 6: 28, 7: 24, 8: 20, 9: 16, 10: 12, 11: 8, 12: 4 },
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 3
@@ -537,7 +622,9 @@ export function getPresetConfig(presetId, lobby = 16) {
         maxTime: preset.maxTime,
         rebootMode: preset.rebootMode,
         cutoff: { ...preset.cutoff },
-        scoring: JSON.parse(JSON.stringify(preset.scoring))
+        scoring: JSON.parse(JSON.stringify(preset.scoring)),
+        isDuos: !!preset.isDuos,
+        elimination: preset.elimination ? { ...preset.elimination } : null
     };
     if (lobby !== 16 && preset.playersPerMatch === 16 && !String(presetId).startsWith('DUOS_')) {
         const f = getFormat(lobby);

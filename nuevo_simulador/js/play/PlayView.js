@@ -2,13 +2,16 @@
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
-import { S, HALF, groundAt, toWorldX, toWorldZ, terrainAt, biomeAt, roadAt, BIOME, waterSurfaceAt } from '../Terrain3D.js';
+import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
+import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt } from '../Terrain3D.js';
+import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
+import * as Orders from './Orders.js';
 import * as Sound from './Sound.js';
-import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, MAT_ICONS, itemIconHtml } from './names.js';
+import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
 
@@ -19,7 +22,7 @@ const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
-const AMMO_NAMES = { RIFLE: 'Munición de carabina', SHOTGUN: 'Munición de escopeta' };
+const AMMO_NAMES = { RIFLE: 'Munición de fusil', SHOTGUN: 'Munición de escopeta' };
 const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
 const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
@@ -32,6 +35,28 @@ const HUD_SVG = {
     person: svg('<circle cx="12" cy="7.5" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5z" fill="currentColor"/>'),
     target: svg('<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>'),
     surge: svg('<path d="M12 2.2 22.6 20.6H1.4z" fill="currentColor"/><path d="M13.4 7.5 8.6 14h3.2l-1.2 5 4.8-6.6h-3.2z" fill="#0f172a"/>'),
+};
+// Mapa del HUD: resolución del fondo y colores por bioma
+const MAP_RES = 800;
+const BIOME_RGB = {
+    [BIOME.WATER]: [70, 156, 204], [BIOME.SNOW]: [214, 224, 234], [BIOME.SAND]: [206, 178, 112],
+    [BIOME.GRASS]: [84, 148, 66], [BIOME.DRY]: [146, 150, 78], [BIOME.FOREST]: [52, 112, 56], [BIOME.PAVED]: [150, 150, 146],
+};
+const BIOME_TAPS = [[0, 0], [-0.45, -0.2], [0.45, 0.2], [-0.2, 0.45], [0.2, -0.45], [0.7, -0.6], [-0.7, 0.6]];
+// Casilla de la cuadrícula del mapa (columnas A–J, filas 1–10)
+const gridRef = (x, y) => 'ABCDEFGHIJ'[Math.max(0, Math.min(9, Math.floor(x / 10)))] + Math.max(1, Math.min(10, Math.floor(y / 10) + 1));
+// Sitio con nombre en el que estás (dentro de su zona), o null
+const placeAt = (x, y) => {
+    let best = null, bd = 1e9;
+    for (const [name, area] of Object.entries(CITY_AREAS)) {
+        const c = SPOT_COORDS[name];
+        if (!c) continue;
+        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE + 0.5, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE + 0.5;
+        const dx = (x - c.x) / rx, dy = (y - c.y) / ry;
+        const d = area.radius ? Math.hypot(dx, dy) : Math.max(Math.abs(dx), Math.abs(dy));
+        if (d <= 1 && d < bd) { bd = d; best = name; }
+    }
+    return best;
 };
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -51,6 +76,9 @@ export class PlayView extends Viewer3D {
         this.lastBuildKind = 'wall';
         this.makeGhost();
         this.makeFx();
+        // Órdenes al compañero y E para reanimarle / rebootearle: en toda vista jugable (partida suelta,
+        // torneo, carrera y online), no solo en jugar.html
+        Orders.install(getMatch, getHuman, this);
         this.kick = 0; this.kickYaw = 0;   // retroceso (rad), se recupera solo
         this.dmgNums = [];
         this.sens = loadNum('stf_play_sens', 1);       // sensibilidad del ratón
@@ -72,13 +100,15 @@ export class PlayView extends Viewer3D {
         if (!this.running) return null;
         const a = this.actors.get(p.id);
         const kind = a && a.heldKind;
-        const g = kind && a.held[kind];
-        if (!g || !g.visible || (kind !== 'RIFLE' && kind !== 'SHOTGUN')) return null;
-        a.group.updateMatrixWorld(true);
-        const v = g.localToWorld(new THREE.Vector3(0, 0.03, kind === 'SHOTGUN' ? 1.0 : 1.25));
-        this._muzzle = v;
+        if (!isGun(kind) || !a.held[kind].visible) return null;
+        const own = p === this.human();
+        const v = aimedMuzzle(a, kind, own ? this.look.pitch : p.lookPitch, p.ads, new THREE.Vector3());
+        if (own) this._muzzle = v;
         return [v.x + HALF, v.y, v.z + HALF];
     }
+
+    // Tu muñeco (de pie y en el suelo) lo anima updateActors de aquí, no el visor
+    posedByView(p) { return !this.spectating && p === this.human(); }
 
     // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
     makeFx() {
@@ -173,16 +203,26 @@ export class PlayView extends Viewer3D {
         this.flashLight.intensity = on ? 3 : 0;
     }
 
-    // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no)
+    // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no), con el contorno
+    // marcado y vista también a través de otras construcciones (más tenue)
     makeGhost() {
         const geos = makeGeometries();
-        this.ghostOk = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.4, depthWrite: false });
-        this.ghostBad = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.35, depthWrite: false });
+        this.ghostOk = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        this.ghostBad = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.4, depthWrite: false });
+        const behind = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false, depthTest: false });
+        const edge = (c) => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthTest: false });
+        this.ghostMats = { ok: [behind('#56c8ff'), edge('#d6f3ff')], bad: [behind('#f87171'), edge('#ffd0d0')] };
         this.ghost = {};
         for (const k of BUILD_ORDER) {
             const m = new THREE.Mesh(geos[k], this.ghostOk);
             m.visible = false;
             m.renderOrder = 4;
+            const back = new THREE.Mesh(geos[k], this.ghostMats.ok[0]);
+            back.renderOrder = 3;
+            const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geos[k], 20), this.ghostMats.ok[1]);
+            lines.renderOrder = 6;
+            m.add(back, lines);
+            m.userData.parts = [back, lines];
             this.scene.add(m);
             this.ghost[k] = m;
         }
@@ -221,6 +261,9 @@ export class PlayView extends Viewer3D {
         g.rotation.set(0, ry, 0);
         g.scale.setScalar(1.02);
         g.material = ok ? this.ghostOk : this.ghostBad;
+        const gm = ok ? this.ghostMats.ok : this.ghostMats.bad;
+        g.userData.parts[0].material = gm[0];
+        g.userData.parts[1].material = gm[1];
         g.visible = true;
     }
 
@@ -272,6 +315,11 @@ export class PlayView extends Viewer3D {
             }
             if (act === 'crouch' && !repeat) Human.crouchPress(p);   // agacharse / deslizarse esprintando
             if (repeat && !BUILD_ACTS[act]) return;
+            // Editando, cambiar de arma o de pieza sale de la edición (y no coloca nada con esa pulsación)
+            if (p.editing && (act in SLOT_ACTS || BUILD_ACTS[act] || act === 'build')) {
+                Human.leaveEdit(m, p);
+                if (BUILD_ACTS[act]) { if (!repeat) this.setBuild(BUILD_ACTS[act]); return; }
+            }
             if (act in SLOT_ACTS) {
                 if (this.buildKind) this.setBuild(null);
                 const v = SLOT_ACTS[act];
@@ -402,6 +450,7 @@ export class PlayView extends Viewer3D {
             if (Controls.actionOf(code)) { e.preventDefault(); this.press(code); this.release(code); return; }
             const p = this.human();
             if (!p || !p.alive || this.spectating) return;
+            if (p.editing) Human.leaveEdit(this.match, p);   // cambiar de pieza o arma sale de la edición
             if (this.buildKind) {
                 const i = BUILD_ORDER.indexOf(this.buildKind);
                 this.setBuild(BUILD_ORDER[(i + (e.deltaY > 0 ? 1 : 3)) % 4]);
@@ -410,7 +459,7 @@ export class PlayView extends Viewer3D {
     }
 
     setCameraMode(mode) {
-        if (!this.spectating) return; // jugando, la cámara es siempre la del jugador
+        if (!this.spectating || this.mateCam) return; // jugando (o mirando a tu dúo), la cámara está fija
         this.cameraMode = mode;
         this.controls.enabled = mode !== 'free';
     }
@@ -418,6 +467,7 @@ export class PlayView extends Viewer3D {
     // Al dejar de dibujar (salir al torneo, perder el foco...): que no siga corriendo ni disparando
     stop() {
         super.stop();
+        this.stopRebootSounds();
         this.firing = this.aiming = false;
         const p = this.getHuman && this.getHuman();
         if (p && p.input) { p.input.dx = p.input.dy = 0; p.input.sprint = false; p.input.jump = false; p.input.jumpAt = 0; }
@@ -427,7 +477,10 @@ export class PlayView extends Viewer3D {
 
     // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
     playMatch() {
+        this.setMateCam(false);
         this.spectating = false;
+        this.stopRebootSounds();
+        this._ev = null;
         this.cameraMode = 'free';
         this.controls.enabled = false;
         this.hudPlay.style.display = '';
@@ -445,6 +498,53 @@ export class PlayView extends Viewer3D {
         const m = this.getMatch();
         if (m && m.bus) this.look.yaw = Math.atan2(-(m.bus.endX - m.bus.startX), -(m.bus.endY - m.bus.startY));
         this.look.pitch = -0.35;
+    }
+
+    // Dúos: has caído pero tu compañero sigue en pie -> la cámara se queda con él hasta que caiga
+    // también (o te reviva en una furgoneta, y vuelves a jugar). Siguen su tarjeta y los puntos.
+    updateMateCam(p) {
+        const mate = p && p.teammate, want = !!(mate && !p.alive && mate.alive);
+        if (want && !this.mateCam && !this.spectating) {
+            this.toggleInventory(false);
+            this.setBuild(null);
+            this.firing = this.aiming = false;
+            this.spectate();
+            this.setMateCam(true);
+        } else if (!want && this.mateCam) {
+            this.setMateCam(false);
+            if (p && p.alive) {           // reanimado: otra vez a los mandos
+                this.spectating = false;
+                this.cameraMode = 'free';
+                this.controls.enabled = false;
+            } else this.spectate();       // el dúo ha caído: espectador normal
+        }
+    }
+
+    // De quién es el HUD: el tuyo o, si has caído en dúos, el de tu compañero (su pantalla). Es una
+    // copia de lectura: a los bots se les deduce lo que no llevan (arma en la mano)
+    viewed() {
+        const own = this.human();
+        if (!this.mateCam || !own || !own.teammate) return own;
+        const mate = own.teammate, v = Object.create(mate);
+        if (!mate.isHuman) {
+            const a = this.actors.get(mate.id), kind = a && a.heldKind, inv = mate.inventory || {};
+            const slot = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'].find(s => inv[s] && (inv[s].type || inv[s].key) === kind);
+            v.held = slot || 'PICKAXE';
+        }
+        if (!v.materials) v.materials = {};
+        v._ammo = { ...mate._ammo };       // (los bots no tienen cargador hasta que disparan)
+        for (const w of [mate.inventory?.rifle, mate.inventory?.shotgun]) if (w && v._ammo[w.type] == null) v._ammo[w.type] = w.mag ?? Human.MAGS[w.type].size;
+        if (!v.inventory) v.inventory = {};
+        return v;
+    }
+
+    setMateCam(on) {
+        this._ev = null;      // (otro jugador: sin sonidos ni avisos arrastrados del anterior)
+        this.mateCam = on;
+        this.hud.classList.toggle('mate-cam', on);
+        this._cam = this._mateYaw = null;
+        if (on) { this.hudPlay.style.display = ''; this.cameraMode = 'free'; this.controls.enabled = false; }
+        else this.hudPlay.style.display = this.spectating ? 'none' : '';
     }
 
     spectate() {
@@ -469,19 +569,22 @@ export class PlayView extends Viewer3D {
 
     // ---------- Cámara en tercera persona + entrada continua (se llama cada frame) ----------
     updateFreeMove(dt) {
-        if (this.spectating) return super.updateFreeMove(dt); // espectando: cámara de dron normal
-        const p = this.human();
+        // Caído en dúos: la misma cámara en tercera persona, pero detrás de tu compañero
+        const watch = this.mateCam && this.human() && this.human().teammate;
+        if (this.spectating && !watch) return super.updateFreeMove(dt); // espectando: cámara de dron normal
+        const p = watch || this.human();
         if (!p) return;
-        const { yaw, pitch } = this.look;
+        let { yaw, pitch } = this.look;
+        if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
         this.updateFx(dt, Date.now());
         this.updateOwnTracers(dt);
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
         this.kick *= rec; this.kickYaw *= rec;
-        p.ads = this.aiming && !this.buildKind;         // apuntando: más precisión
+        if (!watch) p.ads = this.aiming && !this.buildKind;   // apuntando: más precisión
         if (!p.alive && this.buildKind) this.setBuild(null);
-        if (p.editing && this.match) Human.editAim(this.match, p, this.ray(), this.firing);
-        if (this.firing && this.match && p.alive && !p.editing) {
+        if (!watch && p.editing && this.match) Human.editAim(this.match, p, this.ray(), this.firing);
+        if (!watch && this.firing && this.match && p.alive && !p.editing) {
             if (this.buildKind) Human.build(this.match, p, this.buildKind, yaw, pitch); // construcción continua
             else Human.primary(this.match, p, this.ray());
         }
@@ -491,7 +594,7 @@ export class PlayView extends Viewer3D {
         let focus, dist;
         const a = this.actors.get(p.id);
         // Estado suavizado de la cámara: distancia, hombro, altura del foco
-        const cs = this._cam || (this._cam = { dist: null, side: 1.15, up: 2.3, fy: null, bus: false });
+        const cs = this._cam || (this._cam = { dist: null, side: 1.15, up: 1.95, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
@@ -502,8 +605,8 @@ export class PlayView extends Viewer3D {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
             cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.85 : 1.15) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
-            const low = p.sliding ? 0.95 : p.crouched && !p.airborne ? 0.6 : 0;
-            cs.up += ((aimCam ? 2.05 : 2.3) - low - cs.up) * ease(12);
+            const low = p.sliding ? 0.8 : p.crouched && !p.airborne ? 0.5 : 0;
+            cs.up += ((aimCam ? 1.75 : 1.95) - low - cs.up) * ease(12);
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
@@ -563,7 +666,20 @@ export class PlayView extends Viewer3D {
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
+        if (watch) return;        // a tu compañero solo se le mira
+        p._aimRay = this.ray();   // la mira: construir donde apunta (Builds.aimTargets)
         this.updateGhost();
+        // Tecla de editar en el centro de tu pieza a la que apuntas (la que se editaría)
+        if (this.buildsView) this.buildsView.setEditHint(this.match && !this.spectating ? Human.editTarget(this.match, p, p._aimRay) : null, Controls.keyOf('edit'));
+    }
+
+    // Hacia dónde mira tu compañero (si es otro jugador, su cámara; si es un bot, su cuerpo), sin tirones
+    mateYaw(mate, dt) {
+        const a = this.actors.get(mate.id);
+        const to = mate.isHuman && typeof mate.lookYaw === 'number' ? mate.lookYaw : (a ? a.heading + Math.PI : 0);
+        if (this._mateYaw == null) this._mateYaw = to;
+        this._mateYaw += Math.atan2(Math.sin(to - this._mateYaw), Math.cos(to - this._mateYaw)) * (1 - Math.exp(-dt * 6));
+        return this._mateYaw;
     }
 
     // ---------- Actores: el humano mira hacia donde apunta la cámara y cae a su altura real ----------
@@ -586,6 +702,7 @@ export class PlayView extends Viewer3D {
         }
         // Salto mantenido: vuelve a saltar en cuanto toca el suelo
         if (p.input && k.has(Controls.bindOf('jump')) && !p.inBus) p.input.jumpAt = now;
+        p.lookPitch = this.look.pitch;                  // caída libre: adelante mirando abajo = picar
         p.lookYaw = yaw;                                // la IA sabe hacia dónde miras (ver Human.awareOf); esprintar solo hacia delante
         p.ads = this.aiming && !this.buildKind;
         Human.frame(p, match, dt, now);
@@ -595,11 +712,15 @@ export class PlayView extends Viewer3D {
     updateActors(match, dt, now) {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
+        this.updateMateCam(p);
         super.updateActors(match, dt, now);
+        // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
+        // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
+        const mate = p && p.teammate;
+        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam) || (!!mate && act.p === mate && !this.mateCam);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
-        a.label.sprite.visible = this.spectating;
         if (!this.spectating && a.placed) {
             // Tu personaje va exactamente donde está (sin el suavizado de los demás): control directo
             const y = p.isFlying && typeof p.airZ === 'number' ? p.airZ : (typeof p.z === 'number' ? p.z : groundAt(p.x, p.y));
@@ -632,16 +753,12 @@ export class PlayView extends Viewer3D {
                 // Brazos: arma a dos manos que sigue la mirada, retroceso, recarga y golpes de pico
                 const item = a.heldKind;
                 const w = item === 'RIFLE' || item === 'SHOTGUN' ? item : null;
-                const until = w && p._reloadUntil ? p._reloadUntil[w] : 0;
-                if (until && (!a._rl || a._rl.until !== until)) a._rl = { until, start: now };
-                if (!until) a._rl = null;
                 const swingAge = now - (p._swingAt || 0);
                 poseUpper(a, {
                     item, swing: sw, dt,
                     aim: (this.aiming && !this.buildKind) || this.firing || now - (p.lastShotTime || 0) < 600 ? 1 : 0,
                     ads: !!p.ads, pitch: this.look.pitch, shotAt: p.lastShotTime,
                     swingT: item === 'PICKAXE' && swingAge >= 0 && swingAge < SWING_MS ? swingAge / SWING_MS : null,
-                    reload: a._rl ? (now - a._rl.start) / Math.max(1, a._rl.until - a._rl.start) : null,
                     healing: !!p.isHealing,
                 }, now);
                 if (p.airborne && !w) { a.armL.rotation.z = 0.5; a.armR.rotation.z = Math.min(a.armR.rotation.z, -0.3); }
@@ -657,6 +774,10 @@ export class PlayView extends Viewer3D {
                 a.legL.rotation.x = -1.0 + sw * 0.35; a.legR.rotation.x = -1.0 - sw * 0.35;
             }
             if (p._mantle) { a.armL.rotation.set(-2.6, 0, 0.2); a.armR.rotation.set(-2.6, 0, -0.2); }
+            if (!this.spectating && !p.isFlying && !p.isShockwaving) poseWeapon(a, {
+                item: a.heldKind, dt, pitch: this.look.pitch, shotAt: p.lastShotTime, hide: !!p._mantle,
+                sprint: !!p.sprinting, reload: reloadProgress(a, p, a.heldKind, now),
+            }, now);
         }
     }
 
@@ -693,6 +814,7 @@ export class PlayView extends Viewer3D {
         hud.innerHTML = `
             <div class="ph-mapbox">
                 <canvas class="ph-map" data-el="map" width="180" height="180"></canvas>
+                <div class="ph-mapzone" data-el="mapzone"></div>
                 <div class="ph-mapinfo" data-el="info"></div>
                 <div class="ph-surge" data-el="surge"></div>
             </div>
@@ -713,6 +835,9 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pick" data-el="pick"></div>
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
+                <div class="ph-mate" data-el="mate"></div>
+                <div class="ph-watch" data-el="watch"></div>
+                <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
                 <div class="ph-bars">
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
@@ -723,6 +848,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pin" data-el="pinmk"></div>
                 <div class="ph-bigmap" data-el="bigmap">
                     <div class="bm-box">
+                        <div class="bm-top" data-el="bmtop"></div>
                         <canvas data-el="bigcv" width="760" height="760"></canvas>
                         <div class="bm-hint" data-el="bmhint"></div>
                     </div>
@@ -739,21 +865,48 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'stormwarn']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
-        // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita
+        // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
+        // arrastrar con el botón izquierdo mueve el mapa y la rueda acerca/aleja hacia el cursor
         const bigPos = (e) => {
-            const r = this.el.bigcv.getBoundingClientRect();
-            return [(e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.height * 100];
+            const r = this.el.bigcv.getBoundingClientRect(), { x0, y0, span } = this.bigView();
+            return [x0 + (e.clientX - r.left) / r.width * span, y0 + (e.clientY - r.top) / r.height * span];
         };
         this.el.bigcv.addEventListener('mousedown', (e) => {
             e.preventDefault(); e.stopPropagation();
-            const [x, y] = bigPos(e);
-            if (e.button === 2 || (this.pin && Math.hypot(this.pin.x - x, this.pin.y - y) < 1.8)) this.pin = null;
-            else if (e.button === 0 && x >= 0 && x <= 100 && y >= 0 && y <= 100) this.pin = { x, y };
-            this.drawBigMap();
+            if (e.button === 2) { this.pin = null; this.drawBigMap(); return; }
+            if (e.button !== 0) return;
+            const r = this.el.bigcv.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+            const v0 = { ...this.bmView }, { span } = this.bigView();
+            let moved = false;
+            const move = (ev) => {
+                if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+                moved = true;
+                this.bmView.cx = v0.cx - (ev.clientX - sx) / r.width * span;
+                this.bmView.cy = v0.cy - (ev.clientY - sy) / r.height * span;
+                this.drawBigMap();
+            };
+            const up = (ev) => {
+                window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+                if (moved) return;
+                const [x, y] = bigPos(ev);
+                if (this.pin && Math.hypot(this.pin.x - x, this.pin.y - y) < 1.8 / this.bmView.zoom) this.pin = null;
+                else if (x >= 0 && x <= 100 && y >= 0 && y <= 100) this.pin = { x, y };
+                this.drawBigMap();
+            };
+            window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
         });
+        this.el.bigcv.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const v = this.bmView || (this.bmView = { zoom: 1, cx: 50, cy: 50 });
+            const [mx, my] = bigPos(e), z0 = v.zoom;
+            v.zoom = Math.max(1, Math.min(5, z0 * (e.deltaY < 0 ? 1.25 : 0.8)));
+            const k = z0 / v.zoom;                                        // el punto bajo el cursor no se mueve
+            v.cx = mx + (v.cx - mx) * k; v.cy = my + (v.cy - my) * k;
+            this.drawBigMap();
+        }, { passive: false });
         this.el.bigcv.addEventListener('contextmenu', (e) => e.preventDefault());
         this.el.bigmap.addEventListener('mousedown', (e) => { if (e.target === this.el.bigmap) this.toggleBigMap(false); });
         // Ajustes del ratón (en el panel que sale con el ratón suelto)
@@ -774,37 +927,103 @@ export class PlayView extends Viewer3D {
     // Abajo en el centro: puntos del torneo y lo ganado en esta partida. Las bajas suman al momento
     // (Match.js: scoring.kill) y la colocación se cobra al caer (scoring.placements[puesto]); mientras
     // sigues vivo se cuenta ya la del puesto asegurado (vivos que quedan), que es la que se te dará.
+    // En dúos todo es del EQUIPO (p.teamRef): puntos, bajas de los dos y puesto entre equipos, y el
+    // dúo sigue puntuando aunque hayas caído mientras tu compañero aguante.
     // Cada vez que sube, un aviso a la derecha: "Eliminación +2 pts", "Top 5 +3 pts".
     updatePoints(match, p, now) {
         const sim = window.sim;
         const gp = p && p.globalPlayer;
-        const on = !!(sim && sim.human && gp === sim.human && match.scoring && !p.team);
+        const on = !!(sim && sim.human && gp === sim.human && match.scoring);
         if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
         const sc = match.scoring, place = sc.placements || {};
-        const rank = match.alivePlayers.length;
-        const secured = p.alive ? (place[rank] || 0) : 0;       // muerto: ya está dentro de totalPoints
+        const team = p.team ? p.teamRef : null, mate = team && p.teammate;
+        // (equipos vivos contados aquí: la copia del invitado online no tiene la lista de equipos)
+        const rank = team ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
+        const alive = p.alive || !!(mate && mate.alive);
+        const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
+        const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
         if (this._ptsMatch !== match) {
-            this._ptsMatch = match; this._ptsKills = p.kills || 0; this._ptsPlace = secured; this._ptsRank = rank;
+            this._ptsMatch = match; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
             this.ptsFeed = [];
         }
         const add = (text, pts, col) => { this.ptsFeed.push({ text, pts, col, at: now }); if (this.ptsFeed.length > 5) this.ptsFeed.shift(); };
-        const kills = p.kills || 0;
         if (kills > this._ptsKills) {
             for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add('Eliminación', sc.kill, '#f87171');
             this._ptsKills = kills;
         }
-        if (p.alive && rank < this._ptsRank) {
+        if (alive && rank < this._ptsRank) {
             if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? '#fbbf24' : '#38bdf8');
             this._ptsRank = rank;
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
-        const total = (gp.totalPoints || 0) + secured;
-        const thisMatch = total - (p.tournamentPointsAtStart || 0);
-        this.setHtml('pts', `<span class="lbl">🏆 Torneo</span><b>${total}</b><span class="lbl">pts</span>`
+        const total = ((team || gp).totalPoints || 0) + secured;
+        // El equipo no guarda sus puntos al empezar: salen de su historial (ya eliminado) o de sus bajas
+        const done = team && team.matchHistory.find(h => h.matchId === match.id);
+        const thisMatch = !team ? total - (p.tournamentPointsAtStart || 0) : done ? done.points : kills * (sc.kill || 0) + secured;
+        this.setHtml('pts', `<span class="lbl">🏆 ${team ? 'Dúo' : 'Torneo'}</span><b>${total}</b><span class="lbl">pts</span>`
             + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
         this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
         this.setHtml('ptsfeed', this.ptsFeed.map(x =>
             `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+    }
+
+    // «Espectando a X» (caído en dúos) y, si hay furgonetas, que puede devolverte
+    updateWatching(match, own) {
+        let html = '';
+        const mate = this.mateCam && own && own.teammate;
+        if (mate) {
+            const van = Human.canBeRebooted(match, own) && !mate.isRebooting ? `<small>🚐 Puede devolverte en una Reboot Van</small>` : '';
+            html = `<div>👁️ Espectando a <b>${esc(mate.nombre)}</b>${van}</div>`;
+        }
+        this.setHtml('watch', html);
+    }
+
+    // Reboot: temporizador (si rebooteas o te están rebooteando) y su sonido, que oye quien esté cerca
+    updateReboot(match, own, ref) {
+        const total = match.REBOOT_DURATION_MS || 10000;
+        const mate = own && own.teammate;
+        const doer = own && own.alive && own.isRebooting ? own : own && !own.alive && mate && mate.isRebooting ? mate : null;
+        let html = '';
+        if (doer) {
+            const left = doer.rebootTimer > 0 ? doer.rebootTimer : total;
+            const who = doer === own ? `Rebooteando a ${esc(mate ? mate.nombre : 'tu compañero')}` : `${esc(doer.nombre)} te está rebooteando`;
+            html = `<div class="rb-ring" style="--k:${((1 - left / total) * 360).toFixed(0)}deg"><b>${Math.ceil(left / 1000)}</b></div><span>${who}</span>`;
+        }
+        this.setHtml('reboot', html);
+
+        const playing = this._rbSounds || (this._rbSounds = new Map());
+        for (const q of match.participants) {
+            let snd = playing.get(q.id);
+            if (q.alive && q.isRebooting) {
+                const d = ref ? Math.hypot(q.x - ref.x, q.y - ref.y) : 0;
+                const vol = q === own || q === ref ? 1 : d < 60 ? 1 / (1 + d / 12) : 0;
+                if (!snd && vol > 0) playing.set(q.id, snd = Sound.reboot(vol, (total - (q.rebootTimer > 0 ? q.rebootTimer : total)) / 1000));
+                else if (snd) snd.volume(vol);
+            } else if (snd) {
+                // Completado: se le deja acabar (el golpe de «rebooteado» cae a los 10 s); cortado: fuera
+                if (!(q.teammate && q.teammate.alive && q.alive)) snd.stop();
+                playing.delete(q.id);
+            }
+        }
+    }
+
+    stopRebootSounds() {
+        for (const s of (this._rbSounds || new Map()).values()) if (s) s.stop();
+        this._rbSounds = new Map();
+    }
+
+    // Compañero de dúo (arriba, a la izquierda del minimapa): nombre, bajas, escudo y vida.
+    // Derribado, la barra es su vida de derribado; eliminado, la tarjeta queda atenuada.
+    updateMate(p) {
+        const mate = p && p.teammate;
+        if (!mate || this.mapOpen) { this.setHtml('mate', ''); return; }  // con el mapa abierto estorba
+        const state = !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
+        const bar = (cls, v, icon) => `<div class="ph-bar ${cls}"><div style="width:${Math.min(100, v)}%"></div><span>${icon} ${Math.ceil(v)}</span></div>`;
+        const bars = state === 'dead' ? '<div class="mt-state">Eliminado</div>'
+            : state === 'knocked' ? '<div class="mt-state">Derribado</div>' + bar('ko', Math.max(0, mate.knockedHp || 0), '✚')
+                : bar('sh', Math.max(0, mate.shield || 0), '🛡') + bar('hp', Math.max(0, mate.hp || 0), '❤');
+        this.setHtml('mate', `<div class="mt-card ${state}"><div class="mt-head"><b>${esc(mate.nombre)}</b>`
+            + `<span title="Bajas de tu compañero">${HUD_SVG.target}${mate.kills || 0}</span></div>${bars}</div>`);
     }
 
     // Storm surge personal (debajo del minimapa): cuánto daño te sobra (POR ENCIMA, el número
@@ -876,6 +1095,7 @@ export class PlayView extends Viewer3D {
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
+        if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
         if (l.type === 'ITEM') {
             const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
             const held = p.inventory[p.held];
@@ -885,6 +1105,8 @@ export class PlayView extends Viewer3D {
         const r = RARITY[l.rarity] || RARITY.COMUN;
         const cur = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
         const name = `<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`;
+        const slot = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
+        if (cur && !Human.canSwapWeapon(p, slot)) return `${name}: ten ${l.type === 'RIFLE' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${l.type === 'RIFLE' ? 'lo' : 'la'}`;
         return `Pulsa ${k} para coger ${name}` + (cur ? ` (sueltas la ${esc((RARITY[cur.rarity] || RARITY.COMUN).name.toLowerCase())})` : '');
     }
 
@@ -898,36 +1120,38 @@ export class PlayView extends Viewer3D {
             const el = this.invEl = document.createElement('div');
             el.className = 'ph-inv';
             this.hudPlay.appendChild(el);
+            // Arrastrar: de una ranura a otra las intercambia; fuera del panel, se tira al suelo entero
+            const outside = (e) => !e.target.closest('.ph-inv-box');
             el.addEventListener('dragstart', (e) => {
-                const c = e.target.closest('[data-pos]');
+                const c = e.target.closest('[data-pos], [data-res]');
                 if (!c) return;
-                this._dragPos = +c.dataset.pos;
+                this._drag = c.dataset.pos != null ? { pos: +c.dataset.pos } : { res: c.dataset.res, t: c.dataset.t };
                 e.dataTransfer.effectAllowed = 'move';
-                try { e.dataTransfer.setData('text/plain', c.dataset.pos); } catch (er) { /* nada */ }
+                try { e.dataTransfer.setData('text/plain', 'inv'); } catch (er) { /* nada */ }
             });
-            el.addEventListener('dragover', (e) => { if (e.target.closest('[data-pos]')) e.preventDefault(); });
+            el.addEventListener('dragover', (e) => {
+                if (!this._drag) return;
+                const out = outside(e);
+                if (out || (this._drag.pos != null && e.target.closest('[data-pos]'))) e.preventDefault();
+                el.classList.toggle('dropping', out);
+            });
             el.addEventListener('drop', (e) => {
-                const c = e.target.closest('[data-pos]');
-                const hp = this.human();
-                if (!c || !hp || this._dragPos == null) return;
+                const d = this._drag, hp = this.human();
+                this._drag = null;
+                el.classList.remove('dropping');
+                if (!d || !hp) return;
                 e.preventDefault();
-                Human.moveSlot(hp, this._dragPos, +c.dataset.pos);
-                this._dragPos = null;
+                const c = e.target.closest('[data-pos]');
+                if (outside(e)) this.dropFromInventory(hp, d, false);
+                else if (c && d.pos != null) Human.moveSlot(hp, d.pos, +c.dataset.pos);
                 this.renderInventory();
             });
+            el.addEventListener('dragend', () => { this._drag = null; el.classList.remove('dropping'); });
             // Sin arrastrar: clic en una ranura y luego en otra las intercambia
             el.addEventListener('click', (e) => {
                 const hp = this.human();
                 if (!hp) return;
-                const act = e.target.closest('[data-act]');
-                if (act) {
-                    const a = act.dataset.act;
-                    if (a === 'close') this.toggleInventory(false);
-                    else if (a === 'drop') Human.dropSlot(this.match, hp, act.dataset.slot);
-                    else if (a === 'ammo') Human.dropAmmo(this.match, hp, act.dataset.t);
-                    this.renderInventory();
-                    return;
-                }
+                if (e.target.closest('[data-act="close"]')) { this.toggleInventory(false); return; }
                 const c = e.target.closest('[data-pos]');
                 if (!c) return;
                 const i = +c.dataset.pos;
@@ -935,16 +1159,19 @@ export class PlayView extends Viewer3D {
                 else { Human.moveSlot(hp, this._pickPos, i); this._pickPos = null; }
                 this.renderInventory();
             });
+            // Clic derecho: tira la mitad (un arma, entera)
             el.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
-                const c = e.target.closest('[data-pos]');
+                const c = e.target.closest('[data-pos], [data-res]');
                 const hp = this.human();
                 if (!c || !hp) return;
-                Human.dropSlot(this.match, hp, Human.slotAt(hp, +c.dataset.pos));
+                this.dropFromInventory(hp, c.dataset.pos != null ? { pos: +c.dataset.pos } : { res: c.dataset.res, t: c.dataset.t }, true);
                 this.renderInventory();
             });
         }
         this._pickPos = null;
+        this._drag = null;
+        this.invEl.classList.remove('dropping');
         this.invEl.style.display = on ? 'flex' : 'none';
         if (on) {
             this.firing = this.aiming = false;
@@ -953,41 +1180,68 @@ export class PlayView extends Viewer3D {
         }
     }
 
+    // Tira lo señalado en el inventario ({ pos } ranura, { res: 'ammo'|'mat', t }): todo, o la mitad
+    dropFromInventory(p, what, half) {
+        const cut = (n) => half ? Math.ceil(n / 2) : n;
+        if (what.pos != null) {
+            const s = Human.slotAt(p, what.pos), it = p.inventory[s];
+            if (it) Human.dropSlot(this.match, p, s, it.count ? cut(it.count) : undefined);
+            return;
+        }
+        const have = what.res === 'ammo' ? Loot.ammoOf(p)[what.t] || 0 : Math.floor((p.materials || {})[what.t] || 0);
+        if (!have) return;
+        (what.res === 'ammo' ? Human.dropAmmo : Human.dropMat)(this.match, p, what.t, cut(have));
+    }
+
     renderInventory() {
         const p = this.human();
-        if (!this.invEl || !this.invOpen || !p) return;
+        if (!this.invEl || !this.invOpen || !p || this._drag) return;   // (redibujar a medio arrastre lo cortaría)
         const K = Controls.keyOf;
         const res = Loot.ammoOf(p);
         const cells = POS_ACTS.map((a, i) => {
             const s = Human.slotAt(p, i), it = p.inventory[s];
-            let body = '<span class="nm">Vacía</span>', col = '#475569', drop = '';
+            let body = '<span class="nm empty">Vacía</span>', col = '#475569', full = false;
             if (it && (it.type || it.key)) {
                 const k = it.type || it.key;
                 const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
-                if (r) col = r.color;
+                col = r ? r.color : '#94a3b8';
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
-                    + `<span class="sb">${r ? esc(r.name) + ` · ${p._ammo[k]}` : '×' + it.count}</span>`;
-                drop = `<button data-act="drop" data-slot="${s}" title="Tirar al suelo">Tirar</button>`;
+                    + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
+                    + `<span class="qty">${r ? `${p._ammo[k]}<small>/${res[k] || 0}</small>` : '×' + it.count}</span>`;
+                full = true;
             }
-            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="true" data-pos="${i}" style="border-color:${col}">
-                <b>${esc(K(a))}</b>${body}${drop}</div>`;
+            return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="${full}" data-pos="${i}" style="--rar:${col}">
+                <b>${esc(K(a))}</b>${body}</div>`;
         }).join('');
-        const ammo = ['RIFLE', 'SHOTGUN'].map(t => `<div class="ph-inv-ammo"><span>🧰 ${AMMO_NAMES[t]}</span><b>${res[t] || 0}</b><small>/ ${Loot.AMMO_CAP[t]}</small>`
-            + `<button data-act="ammo" data-t="${t}" ${res[t] ? '' : 'disabled'}>Tirar</button></div>`).join('');
+        // Tarjeta de munición o material: dibujo y cuánto llevas
+        const card = (kind, t, icon, name, have, cap) => `<div class="ph-inv-res ${have > 0 ? '' : 'none'}" draggable="${have > 0}" data-res="${kind}" data-t="${t}">
+                ${itemIconHtml(icon, 'res-img')}<span class="nm">${name}</span>
+                <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
+                <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div></div>`;
+        const ammo = ['RIFLE', 'SHOTGUN'].map(t =>
+            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil de asalto' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
+        const mats = ['wood', 'stone', 'metal'].map(m =>
+            card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
-            <div class="ph-inv-head"><span>🎒 Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-head"><span>Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-title">Objetos</div>
             <div class="ph-inv-row">${cells}</div>
-            <div class="ph-inv-hint">Arrastra una ranura (o haz clic en dos) para cambiarlas de sitio · clic derecho: tirar · ${esc(K('inventory'))} cerrar</div>
-            ${ammo}
+            <div class="ph-inv-cols">
+                <div><div class="ph-inv-title">Munición</div><div class="ph-inv-row">${ammo}</div></div>
+                <div><div class="ph-inv-title">Materiales</div><div class="ph-inv-row">${mats}</div></div>
+            </div>
+            <div class="ph-inv-hint">Clic derecho: tirar la mitad (un arma, entera) · arrastrar fuera del panel: tirar todo · arrastrar a otra ranura: cambiarlas de sitio · ${esc(K('inventory'))} cerrar</div>
         </div>`;
         if (html !== this._invHtml) { this._invHtml = html; this.invEl.innerHTML = html; }   // (redibujar a medio arrastre lo cortaría)
     }
 
     updateHud(match) {
         const now = Date.now();
-        const p = this.human();
+        const own = this.human(), p = this.viewed();
         const alive = match.alivePlayers.length;
-        this.updatePoints(match, p, now);
+        this.updatePoints(match, own, now);
+        this.updateWatching(match, own);
+        this.updateReboot(match, own, p);
         // Debajo del minimapa: tiempo de zona, vivos y bajas
         const cfg = match.STORM_CONFIG[match.phaseIndex];
         let zone = '–:––', closing = false;
@@ -1003,6 +1257,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
         this.updateStorm(match, p, now);
+        this.updateMate(p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
@@ -1010,30 +1265,32 @@ export class PlayView extends Viewer3D {
         this.drawMap(match, p);
         if (this.mapOpen) this.drawBigMap();
         this.updatePin(p);
-        if (!p || this.spectating) return;
+        if (!p || (this.spectating && !this.mateCam)) return;
         this.updateEvents(match, p, now);
 
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
         else if (this.invOpen && now - (this._invDrawAt || 0) > 250) { this._invDrawAt = now; this.renderInventory(); }
-        this.el.lock.style.display = document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen || this.mapOpen ? 'none' : 'block';
+        this.el.lock.style.display = this.mateCam || document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen || this.mapOpen ? 'none' : 'block';
 
         // Vida y escudo
         this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;
-        this.el.hp.style.width = `${Math.max(0, Math.min(100, p.hp))}%`;
+        const life = p.isKnocked ? (p.knockedHp || 0) : p.hp;   // derribado: la vida roja
+        this.el.hp.parentElement.classList.toggle('knocked', !!p.isKnocked);
+        this.el.hp.style.width = `${Math.max(0, Math.min(100, life))}%`;
         this.el.shtxt.textContent = `🛡️ ${Math.ceil(p.shield)}`;
-        this.el.hptxt.textContent = `❤️ ${Math.ceil(p.hp)}`;
+        this.el.hptxt.textContent = `${p.isKnocked ? '🩸' : '❤️'} ${Math.max(0, Math.ceil(life))}`;
 
         // Materiales
         const m = p.materials || {};
         this.setHtml('mats', ['wood', 'stone', 'metal'].map(k =>
-            `<div class="${p.buildMat === k ? 'on' : ''}" title="${MAT_NAMES[k]}">${MAT_ICONS[k]} ${Math.floor(m[k] || 0)}</div>`).join(''));
+            `<div class="${p.buildMat === k ? 'on' : ''}" title="${MAT_NAMES[k]}">${itemIconHtml(k, 'mat-img')}${Math.floor(m[k] || 0)}</div>`).join(''));
 
         // Barra de objetos (en modo construcción, las cuatro piezas)
         const K = Controls.keyOf;
         const slots = [['PICKAXE', K('pickaxe')], ...POS_ACTS.map((a, i) => [Human.slotAt(p, i), K(a)])];
         const mat = Human.buildMat(p) || p.buildMat;
         if (this.buildKind) this.setHtml('hotbar', BUILD_ORDER.map(k => {
-            const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${MAT_ICONS[mat]}`;
+            const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${itemIconHtml(mat, 'cost-img')}`;
             return `<div class="ph-slot build ${this.buildKind === k ? 'on' : ''}"><b>${esc(K(k))}</b><span class="ic">${BUILD_ICONS[k]}</span><span class="nm">${BUILD_NAMES[k]}</span><span class="sb">${sub}</span></div>`;
         }).join('') + `<div class="ph-buildhint">${esc(K('build'))} salir · ${esc(K('fire'))} colocar · ${esc(K('reload'))} girar · ${esc(K('aim'))} material</div>`);
         else this.setHtml('hotbar', slots.map(([s, key]) => {
@@ -1047,7 +1304,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo[k]} · ${Loot.ammoOf(p)[k] || 0}`;
+                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo ? p._ammo[k] ?? '–' : '–'} · ${Loot.ammoOf(p)[k] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -1057,7 +1314,14 @@ export class PlayView extends Viewer3D {
 
         // Aviso contextual
         let prompt = '';
+        const mate = p.teammate;
+        const secs = (q) => Math.ceil((q.reviveTimer > 0 ? q.reviveTimer : this.match?.REVIVE_DURATION_MS || 4000) / 1000);
         if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
+        else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s` : 'Derribado · espera a que tu compañero te reanime';
+        else if (p.isReviving && mate) prompt = `Reanimando a ${esc(mate.nombre)}… ${secs(p)} s`;
+        else if (p.isRebooting || this.mateCam) prompt = '';   // (el reboot lleva su temporizador)
+        else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
+        else if (Human.rebootTarget(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para devolver a ${esc(mate.nombre)} en la Reboot Van`;
         else if (p.inBus) prompt = p.autoDrop
             ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
             : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;
@@ -1089,7 +1353,7 @@ export class PlayView extends Viewer3D {
         this.setHtml('note', esc(note));
     }
 
-    // Punto de mira: cruz (carabina) o círculo (escopeta) del tamaño de la dispersión REAL del
+    // Punto de mira: cruz (fusil) o círculo (escopeta) del tamaño de la dispersión REAL del
     // próximo disparo; punto con la piqueta u objetos; marca de impacto (X), recarga y munición.
     updateCrosshair(match, p, now) {
         const w = Human.heldWeapon(p);
@@ -1115,7 +1379,7 @@ export class PlayView extends Viewer3D {
             if (Human.isReloading(p, t)) {
                 const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / mag.reload));
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
-            } else {
+            } else if (p._ammo && p._ammo[t] != null) {
                 const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
                 const res = Loot.ammoOf(p)[t] || 0;
                 ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
@@ -1149,7 +1413,7 @@ export class PlayView extends Viewer3D {
             const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
             this.kick += k;
             this.kickYaw += (Math.random() - 0.5) * k * 0.8;
-            if (this._muzzle) {
+            if (this.muzzleOf(p)) {   // (también para el invitado online, que no simula sus disparos)
                 this.flash.position.copy(this._muzzle);
                 this.flashLight.position.copy(this._muzzle);
                 this.flash.scale.setScalar(sg ? 1.6 : 1);
@@ -1312,7 +1576,7 @@ export class PlayView extends Viewer3D {
             }
             for (const t of ['RIFLE', 'SHOTGUN']) {
                 const d = sig['a:' + t] - (old['a:' + t] || 0);
-                if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', '🧰');
+                if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', itemIconHtml('AMMO_' + t, 'pk-img'));
             }
             // Materiales: lo que llega (cofres, bajas o picando). Picando seguido del mismo
             // material se suma al aviso que ya está en pantalla en vez de apilar otro.
@@ -1321,7 +1585,7 @@ export class PlayView extends Viewer3D {
                 if (d <= 0) continue;
                 const last = this.picks[this.picks.length - 1];
                 if (last && last.mat === m && now - last.at < 2000) { last.n += d; last.at = now; last.text = `${MAT_NAMES[m]} +${last.n}`; }
-                else { add(`${MAT_NAMES[m]} +${d}`, '#c08a4e', MAT_ICONS[m]); Object.assign(this.picks[this.picks.length - 1], { mat: m, n: d }); }
+                else { add(`${MAT_NAMES[m]} +${d}`, '#c08a4e', itemIconHtml(m, 'pk-img')); Object.assign(this.picks[this.picks.length - 1], { mat: m, n: d }); }
             }
         }
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
@@ -1468,75 +1732,131 @@ export class PlayView extends Viewer3D {
 
     // ---------- Mapas ----------
     // Relieve del mapa (una vez, 4 px por unidad): agua, edificios/rocas y altura del terreno
+    // Fondo del mapa (una vez por partida): biomas, agua por profundidad, relieve sombreado,
+    // carreteras, edificios y árboles, a MAP_RES px para que no se vea pixelado al acercar
     mapBg() {
         if (this._mapBg || !World.ready) return this._mapBg;
-        const N = 400, c = document.createElement('canvas');
+        const N = MAP_RES, c = document.createElement('canvas');
         c.width = c.height = N;
         const g = c.getContext('2d');
-        const img = g.createImageData(N, N);
+        const img = g.createImageData(N, N), d = img.data;
+        const GN = 400, st = 100 / N;                        // rejilla de World (celdas de 0,25)
+        const land = new Uint8Array(N * N);
         for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-            const i = (y * N + x) * 4, ux = (x + 0.5) / 4, uy = (y + 0.5) / 4;
+            const i = (y * N + x) * 4, ux = (x + 0.5) * st, uy = (y + 0.5) * st;
+            const k = Math.min(GN - 1, (uy * 4) | 0) * GN + Math.min(GN - 1, (ux * 4) | 0);
             let r, gg, b;
-            if (World.isWater(ux, uy)) { r = 38; gg = 92; b = 160; }
-            else if (!World.isWalkable(ux, uy)) { r = 132; gg = 120; b = 108; }
-            else {
+            if (World.water[k]) {
+                // Agua: más clara en la orilla y en los ríos, más oscura cuanto más hondo
+                const t = Math.max(0, Math.min(1, -terrainAt(ux, uy) / 9));
+                r = 70 - t * 44; gg = 156 - t * 78; b = 204 - t * 52;
+            } else {
+                land[y * N + x] = 1;
                 const h = groundAt(ux, uy), t = Math.max(0, Math.min(1, h / 60));
-                // sombreado según la pendiente (luz desde el noroeste)
-                const sh = Math.max(-1, Math.min(1, (groundAt(ux - 0.25, uy - 0.25) - h) * 0.35));
-                r = 58 + t * 90 - sh * 18; gg = 128 + t * 40 - sh * 18; b = 56 + t * 60 - sh * 14;
+                // Color del bioma promediado alrededor (los bordes de la nieve o el desierto, suaves)
+                r = gg = b = 0;
+                for (const [ox, oy] of BIOME_TAPS) {
+                    const cc = BIOME_RGB[biomeAt(ux + ox, uy + oy)] || BIOME_RGB[BIOME.GRASS];
+                    r += cc[0]; gg += cc[1]; b += cc[2];
+                }
+                r /= BIOME_TAPS.length; gg /= BIOME_TAPS.length; b /= BIOME_TAPS.length;
+                r += t * 34; gg += t * 26; b += t * 30;               // lo alto, algo más claro
+                const road = roadAt(ux, uy);
+                if (World.indoor[k]) {                                 // tejados
+                    const edge = !World.indoor[k - 1] || !World.indoor[k + 1] || !World.indoor[k - GN] || !World.indoor[k + GN];
+                    if (edge) { r = 62; gg = 66; b = 78; } else { r = 150; gg = 156; b = 170; }
+                } else if (road === 1) { r = 214; gg = 208; b = 196; }
+                else if (road === 2) { r = 176; gg = 174; b = 168; }
+                else if (World.blocked[k]) { r = r * 0.55 + 40; gg = gg * 0.55 + 36; b = b * 0.55 + 34; }   // rocas, muros, coches
+                else if (World._treeCell && World._treeCell[k]) { r *= 0.62; gg *= 0.72; b *= 0.6; }      // árboles
+                // Sombreado del relieve (luz del noroeste)
+                const sh = Math.max(-1, Math.min(1, (groundAt(ux - 0.25, uy - 0.25) - h) * 0.4));
+                r -= sh * 22; gg -= sh * 22; b -= sh * 18;
             }
-            img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255;
+            d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
+        }
+        // Línea de costa: borde fino entre tierra y agua
+        for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+            const q = y * N + x;
+            if (land[q] || !(land[q - 1] || land[q + 1] || land[q - N] || land[q + N])) continue;
+            const i = q * 4;
+            d[i] = 214; d[i + 1] = 228; d[i + 2] = 236;
         }
         g.putImageData(img, 0, 0);
         return (this._mapBg = c);
     }
 
-    // Dibuja el mapa en ctx (W px) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
+    // Trama de la tormenta (rayas diagonales), una por contexto
+    stormFill(ctx) {
+        if (ctx._storm) return ctx._storm;
+        const c = document.createElement('canvas'); c.width = c.height = 12;
+        const g = c.getContext('2d');
+        g.fillStyle = 'rgba(124,58,237,0.42)'; g.fillRect(0, 0, 12, 12);
+        g.strokeStyle = 'rgba(196,181,253,0.22)'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(-3, 15); g.lineTo(15, -3); g.moveTo(-3, 3); g.lineTo(3, -3); g.moveTo(9, 15); g.lineTo(15, 9); g.stroke();
+        return (ctx._storm = ctx.createPattern(c, 'repeat'));
+    }
+
+    // Dibuja el mapa en ctx (W px lógicos) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
     paintMap(ctx, W, x0, y0, span, match, p, big) {
         const sc = W / span, X = (u) => (u - x0) * sc, Y = (v) => (v - y0) * sc;
-        ctx.fillStyle = '#0f2a4a'; ctx.fillRect(0, 0, W, W);         // fuera del mapa: mar
+        ctx.fillStyle = '#17406b'; ctx.fillRect(0, 0, W, W);         // fuera del mapa: mar
         const bg = this.mapBg();
-        if (bg) { ctx.imageSmoothingEnabled = true; ctx.drawImage(bg, X(0), Y(0), 100 * sc, 100 * sc); }
-        if (big) {                                                   // cuadrícula A–J / 1–10
-            ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
-            ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = 'bold 13px Inter, sans-serif';
-            for (let k = 0; k <= 10; k++) {
-                ctx.beginPath(); ctx.moveTo(X(k * 10), 0); ctx.lineTo(X(k * 10), W); ctx.stroke();
-                ctx.beginPath(); ctx.moveTo(0, Y(k * 10)); ctx.lineTo(W, Y(k * 10)); ctx.stroke();
-                if (k < 10) { ctx.fillText('ABCDEFGHIJ'[k], X(k * 10 + 4.4), 15); ctx.fillText(String(k + 1), 5, Y(k * 10 + 5.6)); }
-            }
+        if (bg) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bg, X(0), Y(0), 100 * sc, 100 * sc); }
+        // Cuadrícula A–J / 1–10 (en el minimapa, muy suave y sin letras)
+        ctx.strokeStyle = big ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k <= 10; k++) {
+            const gx = Math.round(X(k * 10)) + 0.5, gy = Math.round(Y(k * 10)) + 0.5;
+            if (gx > -1 && gx < W + 1) { ctx.moveTo(gx, 0); ctx.lineTo(gx, W); }
+            if (gy > -1 && gy < W + 1) { ctx.moveTo(0, gy); ctx.lineTo(W, gy); }
         }
+        ctx.stroke();
         const st = match.storm;
-        // Tormenta: todo lo de fuera del círculo, morado
-        ctx.fillStyle = 'rgba(139,92,246,0.42)';
+        // Tormenta: todo lo de fuera del círculo, con trama morada
+        ctx.fillStyle = this.stormFill(ctx);
         ctx.beginPath();
         ctx.rect(0, 0, W, W);
         ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2, true);
         ctx.fill('evenodd');
-        ctx.strokeStyle = 'rgba(196,181,253,0.9)'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(46,16,101,0.7)'; ctx.lineWidth = 4;
         ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#d8b4fe'; ctx.lineWidth = 2;
+        ctx.stroke();
         // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato). En la
         // Fase 0 (bus y loot) el objetivo guardado ya es el de la Fase 1, pero todavía no hay nada
         // cerrándose de verdad: no se marca hasta la Fase 1, para no tapar casi todo el mapa sin venir a cuento.
         const hasTarget = st.targetRadius != null && match.phaseIndex > 0;
         if (hasTarget) {
-            ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4; ctx.stroke();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
+        // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
+        this.paintNames(ctx, W, X, Y, sc, big, p);
+        this.paintVans(ctx, X, Y, match, big);       // (encima de los nombres: que no las tapen)
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(X(b.startX), Y(b.startY)); ctx.lineTo(X(b.endX), Y(b.endY)); ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), big ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]); ctx.lineCap = 'butt';
+            // Dirigible: triángulo naranja hacia donde va
+            const a = Math.atan2(b.endY - b.startY, b.endX - b.startX), s = big ? 1.5 : 1.1;
+            ctx.save(); ctx.translate(X(b.x), Y(b.y)); ctx.rotate(a); ctx.scale(s, s);
+            ctx.fillStyle = '#f97316'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -6); ctx.lineTo(-3, 0); ctx.lineTo(-6, 6); ctx.closePath();
+            ctx.fill(); ctx.stroke(); ctx.restore();
         }
         const me = p && p.alive && !p.inBus;
         // Fuera de la próxima zona marcada (la que se cierra o se va a cerrar): línea hasta su borde,
         // aunque ya estés a salvo de la tormenta actual (p.ej. en la zona segura pero fuera de la que viene)
         if (me && hasTarget && st.targetRadius > 0) {
-            const dx = p.x - st.targetX, dy = p.y - st.targetY, d = Math.hypot(dx, dy);
-            if (d > st.targetRadius) {
-                const ex = st.targetX + dx / d * st.targetRadius, ey = st.targetY + dy / d * st.targetRadius;
+            const dx = p.x - st.targetX, dy = p.y - st.targetY, dd = Math.hypot(dx, dy);
+            if (dd > st.targetRadius) {
+                const ex = st.targetX + dx / dd * st.targetRadius, ey = st.targetY + dy / dd * st.targetRadius;
                 ctx.lineCap = 'round';
                 ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 5;
                 ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(ex), Y(ey)); ctx.stroke();
@@ -1557,17 +1877,119 @@ export class PlayView extends Viewer3D {
             }
             this.paintPin(ctx, px, py, big ? 1.4 : 1);
         }
-        if (me) {                                                    // tú: flecha según la cámara
+        this.paintMate(ctx, W, X, Y, p, big);                       // debajo de tu flecha, para no taparte
+        if (me) {                                                    // tú: cono de visión y flecha según la cámara
             const x = X(p.x), y = Y(p.y), yaw = this.look.yaw, s = big ? 1.4 : 1.15;
-            const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
-            ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.moveTo(x + fx * 8 * s, y + fy * 8 * s);
-            ctx.lineTo(x - fx * 5 * s + fy * 5 * s, y - fy * 5 * s - fx * 5 * s);
-            ctx.lineTo(x - fx * 2 * s, y - fy * 2 * s);
-            ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
-            ctx.closePath(); ctx.fill(); ctx.stroke();
+            const fx = -Math.sin(yaw), fy = -Math.cos(yaw), a = Math.atan2(fy, fx), R = big ? 46 : 38;
+            const cone = ctx.createRadialGradient(x, y, 0, x, y, R);
+            cone.addColorStop(0, 'rgba(255,255,255,0.38)'); cone.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cone;
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, a - 0.62, a + 0.62); ctx.closePath(); ctx.fill();
+            this.paintArrow(ctx, x, y, fx, fy, s, '#facc15');
         }
+        if (big) {                                                   // letras y números de la cuadrícula
+            ctx.font = '800 12px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(8,12,24,0.55)'; ctx.fillRect(0, 0, W, 16); ctx.fillRect(0, 16, 16, W - 16);
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            for (let k = 0; k < 10; k++) {
+                const cx = X(k * 10 + 5), cy = Y(k * 10 + 5);
+                if (cx > 16 && cx < W) ctx.fillText('ABCDEFGHIJ'[k], cx, 8.5);
+                if (cy > 16 && cy < W) ctx.fillText(String(k + 1), 8, cy);
+            }
+            ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+        } else {                                                     // norte arriba
+            ctx.font = '900 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(8,12,24,0.6)'; ctx.beginPath(); ctx.arc(W / 2, 9, 8, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fca5a5'; ctx.fillText('N', W / 2, 9.5);
+            ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+        }
+    }
+
+    // Flecha de posición apuntando hacia (fx, fy)
+    paintArrow(ctx, x, y, fx, fy, s, color) {
+        ctx.fillStyle = color; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + fx * 8 * s, y + fy * 8 * s);
+        ctx.lineTo(x - fx * 5 * s + fy * 5 * s, y - fy * 5 * s - fx * 5 * s);
+        ctx.lineTo(x - fx * 2 * s, y - fy * 2 * s);
+        ctx.lineTo(x - fx * 5 * s - fy * 5 * s, y - fy * 5 * s + fx * 5 * s);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.lineJoin = 'miter';
+    }
+
+    // Reboot Vans (solo en dúos)
+    // Reboot Vans (dúos): chapa turquesa con una furgoneta blanca, para que no se confundan con los edificios
+    paintVans(ctx, X, Y, match, big) {
+        const vans = match && match.rebootVans;
+        if (!vans || !vans.length) return;
+        const r = big ? 11 : 10;
+        for (const v of vans) {
+            ctx.save();
+            ctx.translate(X(v.x), Y(v.y) + (big ? 16 : 0));     // en el mapa grande, bajo el nombre del sitio
+            ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.fillStyle = '#06b6d4'; ctx.fill();
+            ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+            ctx.scale(r / 10, r / 10);
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();                                    // carrocería con el morro inclinado
+            ctx.moveTo(-6.5, -4); ctx.lineTo(2.5, -4); ctx.lineTo(6.5, 0); ctx.lineTo(6.5, 3); ctx.lineTo(-6.5, 3);
+            ctx.closePath(); ctx.fill();
+            ctx.fillStyle = '#0e7490';
+            ctx.fillRect(1.2, -2.6, 2.4, 2.4);                  // ventanilla
+            for (const x of [-3.5, 3.5]) {                      // ruedas
+                ctx.beginPath(); ctx.arc(x, 3.4, 2.1, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+
+    // Flecha del compañero de dúo, hacia donde mira (roja si está derribado). En el minimapa,
+    // pegada al borde si queda fuera.
+    paintMate(ctx, W, X, Y, p, big) {
+        const mate = p && p.teammate;
+        if (!mate || !mate.alive || mate.inBus) return;
+        let h = 0;
+        for (const act of this.actors.values()) if (act.p === mate) { h = act.heading || 0; break; }
+        let x = X(mate.x), y = Y(mate.y);
+        const m = 9;
+        if (!big && (x < m || y < m || x > W - m || y > W - m)) {
+            const c = W / 2, k = (c - m) / Math.max(Math.abs(x - c), Math.abs(y - c));
+            x = c + (x - c) * k; y = c + (y - c) * k;
+        }
+        this.paintArrow(ctx, x, y, Math.sin(h), Math.cos(h), big ? 1.4 : 1.15, mate.isKnocked ? '#ef4444' : '#38bdf8');
+    }
+
+    // Nombres de los sitios con contorno oscuro; el sitio donde estás, resaltado
+    paintNames(ctx, W, X, Y, sc, big, p) {
+        const here = p && p.alive && !p.inBus ? placeAt(p.x, p.y) : null;
+        const small = !big && sc < 5;                                     // minimapa desde el dirigible: sin nombres
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+        const placed = [], m0 = big ? 18 : 2;                             // (en el grande, sin pisar las letras del borde)
+        // Solo los sitios principales (los del spot de caída); los pequeños no llevan nombre
+        for (const name of Object.keys(SPOTS)) {
+            const c = SPOT_COORDS[name];
+            if (!c) continue;
+            let x = X(c.x), y = Y(c.y);
+            if (x < -60 || x > W + 60 || y < -10 || y > W + 10) continue;
+            // Minimapa: solo los cercanos; el tuyo ya sale debajo y taparía tu flecha
+            if (!big && (small || name === here)) continue;
+            const size = big ? 9.5 * Math.min(1.6, Math.max(1, sc / 8)) : 8.5;
+            ctx.font = `800 ${size.toFixed(1)}px Inter, sans-serif`;
+            const label = big ? name.toUpperCase() : name;
+            const hw = ctx.measureText(label).width / 2 + 2, hh = size * 0.62;
+            x = Math.max(m0 + hw, Math.min(W - hw - 2, x));                   // que no se corte por los lados
+            // Si pisa otro nombre, prueba un poco más abajo o más arriba (en el minimapa, si no cabe, no sale)
+            const hits = (yy) => placed.some(r => Math.abs(r.x - x) < r.hw + hw && Math.abs(r.y - yy) < r.hh + hh);
+            const ty = [y, y + hh * 2.1, y - hh * 2.1].find(yy => !hits(yy));
+            if (ty == null && !big) continue;
+            y = ty ?? y;
+            placed.push({ x, y, hw, hh });
+            ctx.strokeStyle = 'rgba(6,10,22,0.85)'; ctx.lineWidth = 3;
+            ctx.strokeText(label, x, y);
+            ctx.fillStyle = name === here ? '#fde68a' : '#fff';
+            ctx.fillText(label, x, y);
+        }
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'miter';
     }
 
     // Chincheta del marcador con la punta en (x, y)
@@ -1585,22 +2007,67 @@ export class PlayView extends Viewer3D {
         ctx.restore();
     }
 
-    // Minimapa: con zoom, centrado en ti (o en el dirigible)
+    // Ajusta el tamaño interno de un canvas a su tamaño en pantalla × devicePixelRatio (nitidez)
+    fitCanvas(cv, ctx, size) {
+        const dpr = Math.min(3, window.devicePixelRatio || 1), px = Math.round(size * dpr);
+        if (cv.width !== px) { cv.width = cv.height = px; ctx._storm = null; }
+        ctx.setTransform(px / size, 0, 0, px / size, 0, 0);
+    }
+
+    // Minimapa: con zoom, centrado en ti (o en el dirigible); debajo, dónde estás
     drawMap(match, p) {
         const W = 180, SPAN = 26;
+        this.fitCanvas(this.el.map, this.mapCtx, W);
         let cx = 50, cy = 50, span = 100;
         if (p && p.alive && !p.inBus) { cx = p.x; cy = p.y; span = p.isFlying ? SPAN * 1.6 : SPAN; }
         else if (p && p.inBus && match.bus) { cx = match.bus.x; cy = match.bus.y; span = SPAN * 2.2; }
+        else if (this.mateCam && p.teammate) { cx = p.teammate.x; cy = p.teammate.y; span = SPAN; }
         this.paintMap(this.mapCtx, W, cx - span / 2, cy - span / 2, span, match, p, false);
+        const me = p && p.alive && !p.inBus;
+        const place = me ? placeAt(p.x, p.y) : null;
+        this.setHtml('mapzone', me ? `<b>${gridRef(p.x, p.y)}</b>${place ? esc(place) : ''}` : '');
     }
 
-    // Mapa grande (M): el mapa entero; clic para poner/quitar el marcador
+    // Ventana del mapa grande según el zoom (la rueda acerca hacia el cursor; arrastrar mueve)
+    bigView() {
+        const v = this.bmView || (this.bmView = { zoom: 1, cx: 50, cy: 50 });
+        const span = 100 / v.zoom;
+        v.cx = Math.max(span / 2, Math.min(100 - span / 2, v.cx));
+        v.cy = Math.max(span / 2, Math.min(100 - span / 2, v.cy));
+        return { x0: v.cx - span / 2, y0: v.cy - span / 2, span };
+    }
+
+    // Mapa grande (M): el mapa entero (o acercado); clic para poner/quitar el marcador
     drawBigMap() {
         const match = this.match || (this.getMatch && this.getMatch());
         if (!match) return;
-        this.paintMap(this.bigCtx, this.el.bigcv.width, 0, 0, 100, match, this.human(), true);
+        const cv = this.el.bigcv, W = cv.clientWidth || 760;
+        this.fitCanvas(cv, this.bigCtx, W);
+        const { x0, y0, span } = this.bigView();
+        const p = this.human();
+        this.paintMap(this.bigCtx, W, x0, y0, span, match, p, true);
+        // Cabecera: fase, tormenta, vivos y dónde estás
+        const cfg = match.STORM_CONFIG[match.phaseIndex], now = Date.now();
+        let storm = '';
+        if (cfg && match.phaseIndex > 0) {
+            const left = Math.max(0, Math.ceil(((match.phaseState === 'WAITING' ? cfg.wait : cfg.close) - (now - match.lastPhaseChange)) / 1000));
+            const t = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+            storm = match.phaseState === 'WAITING' ? `La tormenta se cierra en <b>${t}</b>` : `<b class="closing">La tormenta se está cerrando · ${t}</b>`;
+        } else storm = 'Fase de caída · la tormenta aún no se mueve';
+        const me = p && p.alive && !p.inBus, st = match.storm;
+        let where = '';
+        if (me) {
+            const place = placeAt(p.x, p.y);
+            where = `<span class="bm-me">${HUD_SVG.person}<b>${gridRef(p.x, p.y)}</b>${place ? ' · ' + esc(place) : ''}</span>`;
+            if (st.targetRadius != null && match.phaseIndex > 0) {
+                const out = Math.hypot(p.x - st.targetX, p.y - st.targetY) - st.targetRadius;
+                where += out > 0 ? `<span class="bm-out">A ${Math.round(out * S)} m de la zona segura</span>` : '<span class="bm-in">Dentro de la próxima zona</span>';
+            }
+        }
+        const phase = match.phaseIndex > 0 ? `Fase ${match.phaseIndex}` : 'Inicio';
+        this.setHtml('bmtop', `<span class="bm-phase">${phase}</span><span>${HUD_SVG.clock}${storm}</span><span>${HUD_SVG.person}${match.alivePlayers.length} vivos</span>${where}`);
         const K = Controls.keyOf;
-        this.setHtml('bmhint', `Clic: ${this.pin ? 'mover' : 'poner'} marcador · clic derecho o encima: quitarlo · <b>${esc(K('map'))}</b> / <b>Esc</b> cerrar`);
+        this.setHtml('bmhint', `Clic: ${this.pin ? 'mover' : 'poner'} marcador · clic derecho o encima: quitarlo · rueda: zoom · arrastrar: mover · <b>${esc(K('map'))}</b> / <b>Esc</b> cerrar`);
     }
 
     toggleBigMap(open = !this.mapOpen) {
@@ -1611,6 +2078,7 @@ export class PlayView extends Viewer3D {
         this.el.bigmap.style.display = open ? 'flex' : 'none';
         if (open) {
             this.firing = this.aiming = false;
+            this.bmView = { zoom: 1, cx: 50, cy: 50 };              // se abre con el mapa entero
             document.exitPointerLock?.();
             this.drawBigMap();
         } else if (this.running && !this.spectating) this.lockPointer && this.lockPointer();

@@ -13,7 +13,7 @@ export const BUILD_MATS = {
     stone: { hp: 300, time: 4000, label: 'ladrillo' },
     metal: { hp: 500, time: 6000, label: 'metal' },
 };
-const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
+export const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
 const MAX_PIECES = 450;         // por partida (se retiran las más antiguas)
 // Direcciones: 0 = -y (norte), 1 = +x (este), 2 = +y (sur), 3 = -x (oeste)
 export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -28,25 +28,30 @@ export const bottomOf = (q) => q.base + q.lvl * LEVEL_H;
 // vecinas siguen quedando a la misma altura.
 // bodyLvl: el piso que cubre su cuerpo (paredes, cajas); feetLvl: el piso donde apoya (rampas).
 export const HALF_H = LEVEL_H / 2;
-export const bodyLvl = (z, base = 0) => Math.floor((z - base + 1) / LEVEL_H);
+export const bodyLvl = (z, base = 0) => Math.floor((z - base + 1.5) / LEVEL_H);
 export const feetLvl = (z, base = 0) => Math.floor((z - base + 0.5) / LEVEL_H);
 const halfOf = (q) => Math.round(bottomOf(q) / HALF_H);   // altura de la base en medias paredes
 const parity = (b) => ((Math.round(b / HALF_H) % 2) + 2) % 2 ? HALF_H : 0;
 
-// Base (0 o 2 m) para construir junto a (x, y) con los pies a z: la de una pieza vecina a esa
-// altura si la hay (para seguir la misma estructura); si no, la media pared más cercana al suelo.
+// Base (0 o 2 m) para construir junto a (x, y) con los pies a z. La rejilla de altura la marca
+// lo que ya hay cerca (hasta 4 casillas, a cualquier altura razonable): primero lo construido en
+// la partida y, si no hay nada, los edificios del mapa (que están en la misma rejilla). Solo
+// lejos de todo se toma del terreno (la media pared más cercana a los pies). Antes se miraba solo
+// lo que había pegado y casi a la altura de los pies: al alejarse un poco de la estructura o en
+// cuesta, la rejilla se iba al terreno y la pieza nueva quedaba media pared desfasada.
+const GRID_R = 4;
 export function gridBase(match, x, y, z) {
-    // Piezas cercanas de la partida y de los edificios del mapa (que están en la misma rejilla)
+    const gx = tileOf(x), gy = tileOf(y);
     let best = null, bd = Infinity;
-    for (const m of [match, World.mapMatch]) {
+    for (const [m, pen] of [[match, 0], [World.mapMatch, 1.5]]) {
         if (!m || !m.builds || !m.builds.length) continue;
         const I = ix(m);
-        const gx = tileOf(x), gy = tileOf(y);
-        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -GRID_R; dx <= GRID_R; dx++) for (let dy = -GRID_R; dy <= GRID_R; dy++) {
             for (const q of piecesIn(I, gx + dx, gy + dy)) {
                 const b = bottomOf(q);
-                if (b > z + 1.2 || b < z - LEVEL_H - 0.6) continue;
-                const d = Math.abs(dx) + Math.abs(dy) + Math.abs(b - z) * 0.1;
+                if (b > z + 2 * LEVEL_H || b < z - 3 * LEVEL_H) continue;
+                // Una casa en tu casilla no le gana a tu estructura de al lado (pen)
+                const d = Math.max(Math.abs(dx), Math.abs(dy)) + Math.abs(b - z) * 0.1 + pen;
                 if (d < bd) { bd = d; best = q; }
             }
         }
@@ -105,7 +110,7 @@ const piecesIn = (I, gx, gy) => I.tiles.get(tKey(gx, gy)) || [];
 export function pieceCenter(q) {
     let x = (q.gx + 0.5) * TILE, y = (q.gy + 0.5) * TILE;
     if (q.kind === 'wall') { x += DIRS[q.dir][0] * TILE / 2; y += DIRS[q.dir][1] * TILE / 2; }
-    const z = bottomOf(q) + (q.kind === 'floor' ? 0.1 : q.kind === 'cone' ? 0.8 : LEVEL_H / 2);
+    const z = bottomOf(q) + (q.kind === 'floor' ? 0.1 : q.kind === 'cone' ? CONE_H / 2 : LEVEL_H / 2);
     return { x, y, z };
 }
 
@@ -121,6 +126,9 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
+    // (un bot que acaba de quitar su pared para salir no la vuelve a poner enseguida: MatchPlayer._buildBlocks)
+    const X = p._exitWall;
+    if (X && kind === 'wall' && now < X.until && q.ax === X.ax && q.ex === X.ex && q.ey === X.ey) return null;
     // Bots: solo a su alcance (≈ 9 m en planta y un piso arriba o abajo), nunca desde lejos
     if (!p.isHuman) {
         const c = pieceCenter(q), z = zOf(p), b = bottomOf(q);
@@ -131,7 +139,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     const def = BUILD_MATS[mat];
     q.max = def.hp;
     q.hp = def.hp * START_HP;
-    q.t0 = now;
+    q.t0 = q.born = now;      // born: al colocarla (t0 vuelve a empezar al editarla, ver rebuild)
     q.done = false;
     q.phased = false;
     // Si algún jugador está atravesando la pieza al construirla, entra en phasing (amarillo / no sólida)
@@ -172,7 +180,38 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
         unregister(I, old);
         settle(match);
     }
+    // Pared pegada al terreno: se pone sola la otra (encima si casi la tapa la cuesta, debajo si
+    // queda un hueco por el que se ve y se dispara). Para el humano y los bots; gasta material.
+    if (kind === 'wall' && !autoWall) {
+        const extra = autoWallLvl(q);
+        if (extra !== null) {
+            autoWall = true;
+            try { place(match, p, 'wall', gx, gy, extra, dir, mat, base, now); } finally { autoWall = false; }
+        }
+    }
     return q;
+}
+let autoWall = false;
+// Lo que sobresale por encima del terreno (si es menos, va otra encima) y el hueco por debajo
+// (si lo hay y es de menos de medio piso y algo, va otra debajo)
+const AUTO_WALL_SHOW = 2.2, AUTO_WALL_GAP = [0.5, 2.6];
+function autoWallLvl(q) {
+    const b = bottomOf(q);
+    let gMin = Infinity, gMax = -Infinity;
+    for (let k = 0; k <= 6; k++) {
+        const u = (0.08 + 0.84 * k / 6) * TILE;
+        for (const off of [-0.06, 0.06]) {
+            const x = q.ax === 'h' ? q.ex * TILE + u : q.ex * TILE + off;
+            const y = q.ax === 'h' ? q.ey * TILE + off : q.ey * TILE + u;
+            const g = World.heightAt(x, y);
+            if (g < gMin) gMin = g;
+            if (g > gMax) gMax = g;
+        }
+    }
+    if (b + LEVEL_H - gMax < AUTO_WALL_SHOW && b + LEVEL_H > gMax - 0.1) return q.lvl + 1;
+    const gap = b - gMin;
+    if (gap > AUTO_WALL_GAP[0] && gap < AUTO_WALL_GAP[1]) return q.lvl - 1;
+    return null;
 }
 
 // ¿Cabe aquí una pieza? Devuelve la pieza (sin colocar ni gastar nada) o null. La usa place() y
@@ -185,6 +224,13 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     // Ni en un hueco ocupado ni medio piso por encima/debajo de otra pieza igual (se solaparían)
     const h = halfOf(q);
     if (I.slots.has(slotKey(q, h)) || I.slots.has(slotKey(q, h - 1)) || I.slots.has(slotKey(q, h + 1))) return null;
+    // Ni en el hueco de un suelo o escalera de un edificio del mapa (se duplicaban encima)
+    if (kind !== 'wall' && World.mapMatch) {
+        const M = ix(World.mapMatch);
+        if (M.slots.has(slotKey(q, h)) || M.slots.has(slotKey(q, h - 1)) || M.slots.has(slotKey(q, h + 1))) return null;
+    }
+    // Ni metida en un edificio macizo (los que no tienen interior) u otra cosa grande del mapa
+    if (insideMapSolid(q)) return null;
     // Ni dentro de una pared de un edificio del mapa
     if (kind === 'wall' && World.mapMatch) {
         const b = bottomOf(q);
@@ -192,6 +238,8 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
             if (m.kind === 'wall' && m.ax === q.ax && m.ex === q.ex && m.ey === q.ey && bottomOf(m) < b + LEVEL_H - 0.5 && bottomOf(m) + LEVEL_H > b + 0.5) return null;
         }
     }
+    // Nada flotando: tiene que tocar el terreno, un edificio del mapa u otra construcción
+    if (!supported(match, q)) return null;
     // Una pared encima de alguien lo aparta a un lado (q._push); solo no cabe si no hay sitio en
     // ninguno de los dos
     if (kind === 'wall' && match.alivePlayers) {
@@ -204,8 +252,50 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     const cx = (gx + 0.5) * TILE, cy = (gy + 0.5) * TILE;
     if (kind !== 'wall' && bottomOf(q) < gz + 1 && !World.isWalkable(cx, cy) && !(World.isIndoor && World.isIndoor(cx, cy))) return null;
     // Enterrada del todo (un suelo puede quedar algo hundido en una cuesta, como en Fortnite)
-    if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? 1.6 : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
+    if (bottomOf(q) + (kind === 'wall' ? LEVEL_H : kind === 'cone' ? CONE_H : kind === 'ramp' ? LEVEL_H : 1.6) < gz - 0.2) return null;
     return q;
+}
+
+// ¿Hay algo macizo del mapa (rejilla de World: celdas de 2 m) en (x, y) entre z0 y z1? En las
+// celdas de un interior solo cuenta lo que hay por encima del techo (el tejado). Las de objetos
+// rompibles (árboles, rocas, coches, caravanas: World.cellObjs) no cuentan: se construye a través.
+function mapSolid(x, y, z0, z1) {
+    const lo = World.solidLo, hi = World.solidHi;
+    if (!lo || x < 0 || y < 0 || x >= 100 || y >= 100) return false;
+    const k = Math.floor(y / 0.25) * 400 + Math.floor(x / 0.25);
+    if (World.cellObjs && World.cellObjs.has(k)) return false;
+    const bot = World.indoor && World.indoor[k] ? Math.max(lo[k], World.indoorTop[k]) : lo[k];
+    return hi[k] > z0 && bot < z1;
+}
+// ¿Queda la pieza metida en un edificio macizo? Se mira por celdas de la rejilla de World (una
+// casilla de 4 m son 2×2): un suelo, rampa o cono con media casilla dentro, o una pared con algo
+// macizo a los dos lados. Algo pequeño (un árbol, un banco: una celda) no lo impide, y pegada a
+// una fachada (macizo a un lado) sí se puede poner.
+function insideMapSolid(q) {
+    const b = bottomOf(q);
+    if (q.kind === 'wall') {
+        const top = b + (q.h || LEVEL_H), L = (q.ax === 'h' ? q.ey : q.ex) * TILE, s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE;
+        for (const a of [0.25, 0.75]) {
+            const al = s0 + a * TILE;
+            const both = [-0.1, 0.1].every(o => {
+                const x = q.ax === 'h' ? al : L + o * TILE, y = q.ax === 'h' ? L + o * TILE : al;
+                return mapSolid(x, y, b + 0.5, top - 0.5);
+            });
+            if (both) return true;
+        }
+        return false;
+    }
+    let n = 0;
+    for (const u of [0.25, 0.75]) for (const v of [0.25, 0.75]) {
+        let z0 = b, z1 = b + PIECE_TH;
+        if (q.kind !== 'floor') {
+            const h = surfaceHeight(q, u, v);
+            if (h === null) continue;
+            z1 = b + h; z0 = q.kind === 'cone' ? b : z1 - 0.5;
+        }
+        if (mapSolid((q.gx + u) * TILE, (q.gy + v) * TILE, z0 + 0.2, z1 - 0.1 + 0.3)) n++;
+    }
+    return n >= 2;
 }
 
 // Jugadores que una pared nueva (q, aún sin colocar) dejaría con el cuerpo dentro (a menos de
@@ -224,7 +314,9 @@ function wallPushes(match, q, builder) {
         if (z + 2.4 <= b || z >= b + (q.h || LEVEL_H)) continue;   // por encima o por debajo
         // Lado preferido: +1 = hacia +x/+y del plano de la pared
         let side;
-        if (o === builder) side = (q.ax === 'h' ? (q.gy + 0.5) * TILE : (q.gx + 0.5) * TILE) > L ? 1 : -1;
+        // (si la pared va en el borde de otra casilla, apuntando con la mira, se queda en la suya)
+        if (o === builder && tileOf(o.x) === q.gx && tileOf(o.y) === q.gy) side = (q.ax === 'h' ? (q.gy + 0.5) * TILE : (q.gx + 0.5) * TILE) > L ? 1 : -1;
+        else if (o === builder) side = across !== 0 ? Math.sign(across) : -1;
         else side = across !== 0 ? Math.sign(across) : (builder && (q.ax === 'h' ? builder.y : builder.x) > L ? 1 : -1);
         let spot = null;
         for (const s of [side, -side]) {
@@ -260,6 +352,7 @@ export function damage(match, q, amount) {
     if (i >= 0) match.builds.splice(i, 1);
     unregister(I, q);
     const gone = [q, ...settle(match)];
+    if (q.static && lastMatch && lastMatch !== match) settle(lastMatch);
     // (para el sonido de romper: ver PlayView.updateAmbience)
     if (World.breaks) { const c = pieceCenter(q); World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, at: performance.now() }); }
     if (q.static) for (const g of gone) {
@@ -284,23 +377,65 @@ export function restoreMap() {
 }
 export function damageMap(q, amount) { return World.mapMatch ? damage(World.mapMatch, q, amount) : false; }
 
+// ---------- Apoyo (como en Fortnite: nada flotando) ----------
+// Una pieza se sostiene si toca el terreno, un edificio del mapa o una construcción vecina (en su
+// casilla o en una de las 4 de al lado, como mucho un piso más arriba o más abajo). Al colocarla
+// se exige (candidate) y, al romperse algo, lo que se queda sin apoyo se cae (settle).
+// Puntos de su planta: el borde de una pared, las esquinas y el centro de las demás
+function footprint(q) {
+    if (q.kind === 'wall') {
+        const pts = [];
+        for (const k of [0.1, 0.5, 0.9]) {
+            const u = (q.ax === 'h' ? q.ex : q.ey) * TILE + k * TILE, L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+            pts.push(q.ax === 'h' ? [u, L] : [L, u]);
+        }
+        return pts;
+    }
+    const x0 = q.gx * TILE, y0 = q.gy * TILE, e = 0.05 * TILE;
+    return [[x0 + TILE / 2, y0 + TILE / 2], [x0 + e, y0 + e], [x0 + TILE - e, y0 + e], [x0 + e, y0 + TILE - e], [x0 + TILE - e, y0 + TILE - e]];
+}
+// ¿Toca el terreno? (su base a ras de suelo o por debajo en algún punto de su planta)
+function touchesGround(q) {
+    const b = bottomOf(q);
+    for (const [x, y] of footprint(q)) if (b <= World.heightAt(x, y) + 0.4) return true;
+    return false;
+}
+// Piezas vecinas de q en el índice I (las que la sostienen o a las que sostiene)
+function neighbours(I, q) {
+    const out = [], b = bottomOf(q);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        if (dx && dy) continue;
+        for (const n of piecesIn(I, q.gx + dx, q.gy + dy)) {
+            if (n !== q && Math.abs(bottomOf(n) - b) <= LEVEL_H + 0.1 && !out.includes(n)) out.push(n);
+        }
+    }
+    return out;
+}
+const touchesPieces = (I, q) => neighbours(I, q).length > 0;
+// ¿Se puede sostener la pieza q (aún sin colocar) en la partida?
+export function supported(match, q) {
+    if (q.static || touchesGround(q)) return true;
+    if (match && match.builds && match.builds.length && touchesPieces(ix(match), q)) return true;
+    return !!(World.mapMatch && World.mapMatch.builds && World.mapMatch.builds.length && touchesPieces(ix(World.mapMatch), q));
+}
+
 // Lo que no está apoyado (directa o indirectamente) en el suelo se derrumba. Devuelve lo caído.
 function settle(match) {
     const I = ix(match);
     const list = match.builds;
     // Apoyadas en el terreno: su base está a ras de suelo (o por debajo); las de los edificios del
     // mapa, la planta baja (está sobre los cimientos)
-    const grounded = (q) => { if (q.static) return q.lvl <= 0; const c = pieceCenter(q); return bottomOf(q) <= World.heightAt(c.x, c.y) + 0.4; };
+    // Y las de la partida pegadas a un edificio del mapa (sus paredes y suelos sostienen igual que
+    // una construcción: así se puede construir desde una planta alta)
+    const M = !list.length || list[0].static || !World.mapMatch || !World.mapMatch.builds.length ? null : ix(World.mapMatch);
+    const grounded = (q) => q.static ? q.lvl <= 0 : touchesGround(q) || (!!M && touchesPieces(M, q));
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
     while (stack.length) {
         const q = stack.pop();
-        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-            if (dx && dy) continue;
-            for (const n of piecesIn(I, q.gx + dx, q.gy + dy)) {
-                if (ok.has(n) || Math.abs(bottomOf(n) - bottomOf(q)) > LEVEL_H + 0.1) continue;
-                ok.add(n); stack.push(n);
-            }
+        for (const n of neighbours(I, q)) {
+            if (ok.has(n)) continue;
+            ok.add(n); stack.push(n);
         }
     }
     const fallen = [];
@@ -363,7 +498,9 @@ export function playerIntersectsPiece(q, p) {
 }
 
 // Las piezas se "terminan de construir" poco a poco y gestionan el phasing
+let lastMatch = null;   // la partida en curso (para tirar lo que colgaba de un edificio roto)
 export function update(match, dtSec, now) {
+    lastMatch = match;
     const list = match.builds;
     if (!list || !list.length) return;
     const alive = match.alivePlayers;
@@ -440,8 +577,8 @@ function tileSpan(gx, gy, ax, ay, bx, by) {
 //    null (quitada) o [dir, h0, h1] (dir = hacia dónde sube, -1 plano; alturas en pisos).
 //    2 casillas seguidas → media rampa; 3 → rampa en L; 4 en recorrido → rampa en U; las 4 de
 //    otra forma (en dos trazos o con un salto en diagonal) → rampa entera hacia donde se arrastra.
-export const CONE_H = 1.6;      // altura del pico del cono
-export const CONE_UP = 3.2;     // altura de las esquinas levantadas al editarlo
+export const CONE_H = 2.0;      // altura del pico del cono
+export const CONE_UP = LEVEL_H; // altura de las esquinas levantadas al editarlo (2 de un lado = rampa)
 export const editGrid = (q) => !q || q.static ? 0 : q.kind === 'wall' ? 3 : 2;
 export const isCut = (q, cell) => !!q.edit && cell >= 0 && ((q.edit >> cell) & 1) === 1;
 const clampI = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
@@ -459,19 +596,32 @@ export function cellAt(q, x, y, z) {
 }
 
 // Casilla de la rejilla de edición que corta el segmento A→B (o -1). La de la pared está en la
-// pared; la de suelos, conos y rampas, plana en la base de la pieza.
+// pared; la de suelos, conos y rampas, plana en la base de la pieza. Si la mira se sale un poco
+// de la pieza (hasta EDIT_MARGIN), cuenta la casilla del borde más cercana: no hace falta apuntar
+// justo dentro para marcar las casillas de las esquinas.
 export const GRID_LIFT = 0.15;
+const EDIT_MARGIN = 0.15;   // unidades de mapa (1,2 m)
 export function editCellOnRay(q, ax, ay, az, bx, by, bz) {
     if (q.kind === 'wall') {
-        const t = hitShape(q, ax, ay, az, bx, by, bz, true);
-        return t === null ? -1 : cellAt(q, ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t);
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const a = horiz ? ay : ax, c = horiz ? by : bx;
+        if (a === c) return -1;
+        const t = (L - a) / (c - a);
+        if (t < 0 || t > 1) return -1;
+        const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE, b = bottomOf(q);
+        if (along < -EDIT_MARGIN || along > TILE + EDIT_MARGIN) return -1;
+        if (z < b - EDIT_MARGIN * 8 || z > b + LEVEL_H + EDIT_MARGIN * 8) return -1;
+        return cellAt(q, x, y, z);
     }
     const Z = bottomOf(q) + GRID_LIFT;
     if (Math.abs(bz - az) < 1e-9) return -1;
     const t = (Z - az) / (bz - az);
     if (t < 0 || t > 1) return -1;
     const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-    if (tileOf(x) !== q.gx || tileOf(y) !== q.gy) return -1;
+    const u = x / TILE - q.gx, v = y / TILE - q.gy, m = EDIT_MARGIN / TILE;
+    if (u < -m || u > 1 + m || v < -m || v > 1 + m) return -1;
     return cellAt(q, x, y, Z);
 }
 
@@ -627,10 +777,30 @@ export function applyEdit(match, q, sel, strokes) {
     q.editAt = Date.now();
     return '';
 }
-// Deshacer la edición: la pieza vuelve a estar entera
+// Deshacer la edición: la pieza vuelve a estar entera (y se reconstruye, ver rebuild)
 export function resetEdit(q) {
+    const had = !!(q.edit || q.rp);
     delete q.edit; delete q.rp;
     q.editAt = Date.now();
+    if (had) rebuild(q, q.editAt);
+}
+
+// Editar una pieza la vuelve a construir: la vida baja a la de recién colocada (o se queda en la
+// que tenga, si es menos) y sube otra vez en el tiempo de su material; también se ve construirse.
+export function rebuild(q, now = Date.now()) {
+    if (q.static || !BUILD_MATS[q.mat]) return;
+    q.hp = Math.min(q.hp, q.max * START_HP);
+    q.t0 = now;
+    q.done = false;
+}
+// Edición de verdad (applyEdit a secas también sirve para probar ediciones, como hacen los bots):
+// si la forma cambia, la pieza se reconstruye
+const shapeOf = (q) => JSON.stringify([q.edit || 0, q.rp || null, q.dir]);
+export function commitEdit(match, q, sel, strokes, now = Date.now()) {
+    const before = shapeOf(q);
+    const why = applyEdit(match, q, sel, strokes);
+    if (!why && shapeOf(q) !== before) rebuild(q, now);
+    return why;
 }
 
 // ¿Dónde corta el segmento A→B (con alturas az, bz en metros) a la pieza q? (t en 0..1 o null)
@@ -730,6 +900,267 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
     return best ? { piece: best, t: bestT } : null;
 }
 
+// ---------- Apuntar con la mira (modo Jugar) ----------
+// ray = rayo de la cámara por el centro de la pantalla en metros ({ o: [X, alto, Z], d }, X = x·8,
+// Z = y·8). Punto al que apunta la mira, a partir del jugador y como mucho a AIM_REACH de él: lo
+// primero que toca (construcción, edificio o terreno, justo antes de tocarlo) o, si no toca nada,
+// el punto del rayo a ese alcance. { x, y, z (m), hit, dx, dy (hacia dónde mira, en planta) }
+const AIM_REACH = 5.5;   // metros desde la cabeza del jugador
+export function aimPoint(match, p, ray) {
+    const S8 = 8, [ox, oy, oz] = ray.o, [dx, dy, dz] = ray.d;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    // Empezar donde el rayo pasa junto al jugador (la cámara va por detrás)
+    const t0 = Math.max(0, (p.x * S8 - ox) * dx + (pz + 1.7 - oy) * dy + (p.y * S8 - oz) * dz);
+    const h = Math.hypot(dx, dz) || 1e-6;
+    const at = (t) => ({ x: (ox + dx * t) / S8, y: (oz + dz * t) / S8, z: oy + dy * t });
+    // Hasta donde se aleja AIM_REACH de la cabeza del jugador (o 9 m de rayo)
+    let t1 = t0 + 9;
+    for (let t = t0; t <= t0 + 9; t += 0.25) {
+        const q = at(t);
+        if (Math.hypot((q.x - p.x) * S8, (q.y - p.y) * S8, q.z - pz - 1.7) > AIM_REACH) { t1 = t; break; }
+    }
+    const A = at(t0), B = at(t1);
+    let tHit = 1, hit = false;
+    const b1 = match && match.builds && match.builds.length ? segmentHit(match, A.x, A.y, A.z, B.x, B.y, B.z, Date.now()) : null;
+    if (b1) { tHit = b1.t; hit = true; }
+    const m1 = World.mapMatch ? segmentHit(World.mapMatch, A.x, A.y, A.z, B.x, B.y, B.z, 0) : null;
+    if (m1 && m1.t < tHit) { tHit = m1.t; hit = true; }
+    for (let k = 1; k <= 24; k++) {               // terreno
+        const t = k / 24;
+        if (t >= tHit) break;
+        const q = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t };
+        if (q.z < World.heightAt(q.x, q.y)) { tHit = t; hit = true; break; }
+    }
+    // Un poco antes de lo que toca (del lado del jugador)
+    const back = hit ? Math.min(tHit, 0.15 / ((t1 - t0) || 1)) : 0;
+    const t = Math.max(0, tHit - back);
+    return { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t, hit, dx: dx / h, dy: dz / h };
+}
+
+// Huecos para una pieza según la mira (como en Fortnite: va a la casilla y altura que señala,
+// en la casilla del jugador o una de las 8 de alrededor). Devuelve la lista de buildTargets de
+// play/Human.js: { kind, gx, gy, lvl, dir, base }, el primero el bueno y luego alternativas.
+//  · Pared: en el borde de la casilla señalada que da al jugador; en su casilla, el borde hacia
+//    donde mira. A la altura del piso del punto (mirando al suelo de delante, abajo).
+//  · Suelo y cono: en la casilla señalada, al piso en el que cae el punto (mirando arriba, el techo).
+//  · Rampa: en la casilla señalada (si es la suya y no mira al suelo, la de delante), subiendo
+//    hacia donde mira; al piso donde apoya el punto (subiendo una rampa, la siguiente).
+export function aimTargets(match, p, kind, ray, rampRot = 0) {
+    const A = aimPoint(match, p, ray);
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const base = gridBase(match, p.x, p.y, pz);
+    const pgx = tileOf(p.x), pgy = tileOf(p.y);
+    let tx = Math.max(pgx - 1, Math.min(pgx + 1, tileOf(A.x)));
+    let ty = Math.max(pgy - 1, Math.min(pgy + 1, tileOf(A.y)));
+    const look = Math.abs(A.dx) > Math.abs(A.dy) ? (A.dx > 0 ? 1 : 3) : (A.dy > 0 ? 2 : 0);
+    const feet = feetLvl(pz, base), body = bodyLvl(pz, base);
+    const clampL = (l) => Math.max(feet - 1, Math.min(body + 2, l));
+    const lvlAt = (z) => Math.floor((z - base) / LEVEL_H);              // piso en el que cae z
+    const lvlOn = (z) => Math.floor((z - base + 0.5) / LEVEL_H);        // piso donde apoya z
+    const out = [];
+    const add = (gx, gy, lvl, dir) => {
+        lvl = clampL(lvl);
+        if (!out.some(o => o.gx === gx && o.gy === gy && o.lvl === lvl && o.dir === dir)) out.push({ kind, gx, gy, lvl, dir, base });
+    };
+    // Si ahí no se sostiene (nada flotando), los pisos de debajo en el mismo sitio: la vista
+    // previa baja al primero que toca algo (el suelo o una construcción)
+    const down = (gx, gy, L, dir) => { for (let l = clampL(L) - 1; l >= feet - 1; l--) add(gx, gy, l, dir); };
+    // Mirando muy hacia arriba: encima de la cabeza (techo o pared del piso de arriba)
+    const [rdx, rdy, rdz] = ray.d;
+    const steepUp = rdy / (Math.hypot(rdx, rdy, rdz) || 1) > 0.6;
+    if (steepUp && kind !== 'ramp') {
+        if (kind === 'wall') add(pgx, pgy, body + 1, look);
+        else add(pgx, pgy, feet + 1, 0);
+    }
+    if (kind === 'wall') {
+        // Apuntando a una rampa que sube hacia donde mira (la suya o la de delante): la pared va en
+        // su borde de delante, a su altura (rampa + pared al correr)
+        for (const [rx, ry] of [[tx, ty], [pgx + DIRS[look][0], pgy + DIRS[look][1]], [pgx, pgy]]) {
+            const r = (match && match.builds ? piecesIn(ix(match), rx, ry) : []).find(q => q.kind === 'ramp' && q.gx === rx && q.gy === ry
+                && q.dir === look && !q.static && A.z > bottomOf(q) - 1 && A.z < bottomOf(q) + LEVEL_H + 1.5);
+            if (r) { out.push({ kind, gx: rx, gy: ry, lvl: r.lvl, dir: look, base: r.base }); break; }
+        }
+        const ddx = tx - pgx, ddy = ty - pgy;
+        let dir;
+        if (!ddx && !ddy) dir = look;
+        else if (ddx && ddy) {
+            // Casilla en diagonal: el borde (de los dos que dan al jugador) más cerca del punto
+            const ex = ddx > 0 ? tx * TILE : (tx + 1) * TILE, ey = ddy > 0 ? ty * TILE : (ty + 1) * TILE;
+            dir = Math.abs(A.x - ex) < Math.abs(A.y - ey) ? (ddx > 0 ? 3 : 1) : (ddy > 0 ? 0 : 2);
+        } else dir = ddx > 0 ? 3 : ddx < 0 ? 1 : ddy > 0 ? 0 : 2;
+        const L = lvlAt(A.z);
+        add(tx, ty, L, dir);
+        if (clampL(L) !== clampL(L + 1)) add(tx, ty, L + 1, dir);
+        down(tx, ty, L, dir);
+        return out;
+    }
+    if (kind === 'ramp') {
+        if (tx === pgx && ty === pgy && A.z > pz + 0.6) { tx = pgx + DIRS[look][0]; ty = pgy + DIRS[look][1]; }
+        const rd = (look + rampRot) % 4;
+        // Subiendo por una rampa hacia donde mira: la siguiente, un piso más arriba (encadenar)
+        const under = rampUnderFeet(match, p.x, p.y, pz);
+        if (under && under.dir === look && !rampRot) {
+            const nx = pgx + DIRS[look][0], ny = pgy + DIRS[look][1];
+            out.push({ kind, gx: nx, gy: ny, lvl: under.lvl + 1, dir: rd, base: under.base });
+        }
+        // Al aire, nunca por encima de los pies (no flota); sobre algo, encima de eso
+        const L = A.hit ? lvlOn(A.z) : Math.min(lvlOn(A.z), feet);
+        add(tx, ty, L, rd);
+        add(tx, ty, L + 1, rd);
+        down(tx, ty, L, rd);
+        return out;
+    }
+    // Suelo y cono: mirando al suelo, el piso donde apoya; al aire, el piso en el que cae el punto
+    const L = A.hit ? lvlOn(A.z) : lvlAt(A.z);
+    add(tx, ty, L, 0);
+    add(tx, ty, L + 1, 0);
+    down(tx, ty, L, 0);
+    return out;
+}
+
+// La rampa (construida) sobre la que está de pie
+function rampUnderFeet(match, x, y, z) {
+    if (!match || !match.builds || !match.builds.length) return null;
+    const gx = tileOf(x), gy = tileOf(y);
+    for (const q of piecesIn(ix(match), gx, gy)) {
+        if (q.kind !== 'ramp' || q.gx !== gx || q.gy !== gy) continue;
+        const b = bottomOf(q);
+        if (z >= b - 0.3 && z <= b + LEVEL_H + 0.3) return q;
+    }
+    return null;
+}
+
+// Editar: tu pieza (editable) a la que apuntas; si la mira no da justo en ninguna, la tuya más
+// cercana a la línea de la mira (hasta 1,5 m de ella) dentro del alcance (reach, en unidades).
+// A, B = extremos del rayo en unidades de mapa ([x, y, alto]). El rayo sale de la cámara (detrás
+// del jugador): solo cuenta desde 1 m antes del jugador, para no coger la rampa que pisa o la que
+// tiene detrás. Las rampas y conos cuentan por su superficie, no por su caja (la caja tapaba la
+// pared de al lado o de detrás). En la junta de una rampa con una pared suya (a menos de 0,5 m), la pared.
+// La mira (segmento A→B) pasa rozando la pieza q: cruza su plano fuera de ella pero a menos de m
+// (unidades) del borde. Devuelve el punto del segmento (0–1) o null. Solo paredes y suelos; si
+// la atraviesa (por un hueco) no cuenta.
+const NEAR_MISS = 0.6 / 8;
+function nearMiss(q, A, B, m) {
+    if (q.kind === 'wall') {
+        const horiz = q.ax === 'h';
+        const L = (horiz ? q.ey : q.ex) * TILE;
+        const a = horiz ? A[1] : A[0], c = horiz ? B[1] : B[0];
+        if (a === c) return null;
+        const t = (L - a) / (c - a);
+        if (t < 0 || t > 1) return null;
+        const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, z = A[2] + (B[2] - A[2]) * t;
+        const along = (horiz ? x : y) - (horiz ? q.ex : q.ey) * TILE, b = bottomOf(q);
+        if (along >= 0 && along <= TILE && z >= b && z <= b + LEVEL_H) return null;
+        if (along < -m || along > TILE + m || z < b - m * 8 || z > b + LEVEL_H + m * 8) return null;
+        return t;
+    }
+    if (q.kind !== 'floor' || Math.abs(B[2] - A[2]) < 1e-9) return null;
+    const t = (bottomOf(q) - A[2]) / (B[2] - A[2]);
+    if (t < 0 || t > 1) return null;
+    const u = (A[0] + (B[0] - A[0]) * t) / TILE - q.gx, v = (A[1] + (B[1] - A[1]) * t) / TILE - q.gy, k = m / TILE;
+    if (u >= 0 && u <= 1 && v >= 0 && v <= 1) return null;
+    if (u < -k || u > 1 + k || v < -k || v > 1 + k) return null;
+    return t;
+}
+
+// kind: con una pieza elegida para construir (p. ej. el suelo), solo cuentan las tuyas de ese
+// tipo (las demás ni se eligen ni tapan): la de ese tipo a la que apuntas o la más cercana a la mira.
+export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
+    if (!match || !match.builds || !match.builds.length) return null;
+    const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
+    const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const tp = ((p.x - A[0]) * 8 * dx + (p.y - A[1]) * 8 * dy + (pz + 1.2 - A[2]) * dz) / L2;
+    // Desde un poco por detrás del jugador (lo que queda a su espalda no cuenta: la pared en la
+    // que te apoyas cuando miras al otro lado)
+    const ts = Math.max(0, Math.min(0.9, tp - 0.4 / len));
+    const S0 = [A[0] + (B[0] - A[0]) * ts, A[1] + (B[1] - A[1]) * ts, A[2] + (B[2] - A[2]) * ts];
+    const segLen = len * (1 - ts);
+    const near = (q) => { const c = pieceCenter(q); return Math.hypot(c.x - p.x, c.y - p.y) <= reach; };
+    const ok = (q) => isMine(q, p) && editGrid(q) && near(q) && (!kind || q.kind === kind);
+    const hits = [];
+    for (const q of match.builds) {
+        if (isOpen(q, now) || (kind && !ok(q))) continue;
+        // Rampas y conos por su superficie (su caja entera tapaba la pared de detrás); si el rayo
+        // solo pasa por su caja (por debajo), solo cuenta si no da en nada más
+        let t = hitPiece(q, S0[0], S0[1], S0[2], B[0], B[1], B[2], q.kind === 'wall' || q.kind === 'floor');
+        if (t === null && (q.kind === 'ramp' || q.kind === 'cone')) {
+            const tb = hitPiece(q, S0[0], S0[1], S0[2], B[0], B[1], B[2], true);
+            if (tb !== null) t = tb + 10;
+        }
+        if (t !== null && t >= 0 && t <= 11) hits.push({ q, t });
+    }
+    hits.sort((a, b) => a.t - b.t);
+    const first = hits[0];
+    // La rampa, suelo o cono que pisas
+    const ptx = tileOf(p.x), pty = tileOf(p.y);
+    const under = (q) => q.kind !== 'wall' && q.gx === ptx && q.gy === pty && bottomOf(q) <= pz + 0.3 && bottomOf(q) >= pz - LEVEL_H - 0.3;
+    // La mira roza el borde de una pieza tuya cercana y da de lleno en otra bastante más lejos: la
+    // cercana (subido en una rampa, la pared de al lado asoma poco por debajo de la mira)
+    if (first && first.t < 10) {
+        let nb = null;
+        for (const q of match.builds) {
+            if (q === first.q || !ok(q) || under(q)) continue;
+            const t = nearMiss(q, S0, B, NEAR_MISS);
+            if (t !== null && (first.t - t) * segLen > 3 && (!nb || t < nb.t)) nb = { q, t };
+        }
+        if (nb) return nb.q;
+    }
+    if (first && first.t < 10) {
+        if (ok(first.q)) {
+            if (first.q.kind !== 'wall') {
+                const f = first.q;
+                const w = hits.find(h => h.q.kind === 'wall' && (h.t - first.t) * segLen < 0.5 && ok(h.q) && wallTouches(h.q, f.gx, f.gy));
+                if (w) return w.q;
+            }
+            return first.q;
+        }
+        if (!isMine(first.q, p)) return first.q;     // otra pieza delante: es esa (y no se puede)
+    }
+    // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
+    // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
+    // La que pisas solo gana si no hay otra cerca de la mira
+    let best = first && first.t < 10 ? first.q : null, bd = kind ? 3 : 1.5;
+    for (const q of match.builds) {
+        if (!ok(q)) continue;
+        const extra = under(q) ? 0.8 : 0;
+        for (const c of piecePoints(q)) {
+            const wx = (c.x - A[0]) * 8, wy = (c.y - A[1]) * 8, wz = c.z - A[2];
+            const t = (wx * dx + wy * dy + wz * dz) / L2;
+            if (t <= ts) continue;
+            const d = Math.hypot(wx - dx * t, wy - dy * t, wz - dz * t) + extra;
+            if (d < bd) { bd = d; best = q; }
+        }
+    }
+    return best || (first && ok(first.q) && !under(first.q) ? first.q : null);
+}
+
+// Puntos de una pieza (en unidades de mapa; z en metros): 3×3 por su cara
+function piecePoints(q) {
+    const b = bottomOf(q), pts = [];
+    for (const i of [0.15, 0.5, 0.85]) for (const j of [0.1, 0.5, 0.9]) {
+        if (q.kind === 'wall') {
+            const s0 = (q.ax === 'h' ? q.ex : q.ey) * TILE + i * TILE, L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+            pts.push(q.ax === 'h' ? { x: s0, y: L, z: b + j * LEVEL_H } : { x: L, y: s0, z: b + j * LEVEL_H });
+        } else {
+            const h = q.kind === 'floor' ? 0.1 : (surfaceHeight(q, i, j) ?? LEVEL_H / 2);
+            pts.push({ x: (q.gx + i) * TILE, y: (q.gy + j) * TILE, z: b + h });
+        }
+    }
+    return pts;
+}
+
+// ¿La pared está en uno de los 4 bordes de la casilla (gx, gy)?
+function wallTouches(w, gx, gy) {
+    return w.ax === 'h' ? w.ex === gx && (w.ey === gy || w.ey === gy + 1) : w.ey === gy && (w.ex === gx || w.ex === gx + 1);
+}
+
+// Ver a través de una rampa o un cono mientras se edita (como en Fortnite: solo quien la edita).
+// Quien edita deja q.editBy = su id (el humano en play/Human.js; los bots, en su IA). Para la
+// línea de visión: segmentHit(..., skip = sightSkip(p)) ignora las piezas que p ve a través.
+export const seeThrough = (q, p) => !!p && q.editBy === p.id && (q.kind === 'ramp' || q.kind === 'cone');
+export const sightSkip = (p, also = null) => (q) => seeThrough(q, p) || (also ? also(q) : false);
+
 export const isMine = (q, p) => !q.static && (q.owner === p.id || (p.team != null && q.team === p.team));
 
 // ---------- Edificios del mapa (paredes, suelos y escaleras de los interiores) ----------
@@ -754,7 +1185,7 @@ World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 export const BODY_R = 0.105;
 // Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
 // que se le meten por arriba
-export const BODY_H = 2.85;
+export const BODY_H = 2.45;   // (jugadores al 85 %)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
 export const PIECE_TH = 0.2;
 const RAMP_UNDER = PIECE_TH * Math.SQRT2;   // grosor en vertical de una rampa de 45°
@@ -767,6 +1198,7 @@ function pieceSpan(q, u, v) {
     const h = surfaceHeight(q, u, v);
     if (h === null) return null;
     if (q.kind === 'cone' && !q.edit) return [b, b + h];          // pirámide maciza
+    if (q.kind === 'ramp' && q.static) return [b, b + h];         // escalera de un edificio: peldaños macizos
     return [b + h - (q.kind === 'ramp' ? RAMP_UNDER : PIECE_TH), b + h];
 }
 
@@ -775,7 +1207,7 @@ function pieceSpan(q, u, v) {
 // tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
 const BODY_PTS = (() => {
     const pts = [[0, 0, 0.75, BODY_H]];
-    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 2.05]]) {
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.75]]) {
         for (let i = 0; i < 8; i++) {
             const a = i * Math.PI / 4;
             pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);
@@ -784,20 +1216,36 @@ const BODY_PTS = (() => {
     return pts;
 })();
 
-// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos: Map
-// pieza → metros de solape sumados por los puntos del cuerpo. Las piezas de los edificios del
-// mapa (escaleras, plantas) tienen su propia forma de andar y no cuentan.
-export function bodyOverlap(match, x, y, z, only = null) {
+// Cuánto se le meten al cuerpo (pies en z, centro en x, y) los suelos, rampas y conos (también
+// los de los edificios del mapa: plantas y escaleras): Map pieza → metros de solape sumados por
+// los puntos del cuerpo. En el hueco de una escalera de edificio (pisando uno de sus tramos), el
+// tramo de encima de la misma casilla no cuenta: van apilados y se sube por debajo de él.
+export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
     const out = new Map();
     if (!match || !match.builds || !match.builds.length) return out;
     const I = ix(match), now = Date.now();
-    for (const [ox, oy, low, top] of BODY_PTS) {
+    const cgx = tileOf(x), cgy = tileOf(y);
+    let stairB = Infinity;
+    for (const q of piecesIn(I, cgx, cgy)) {
+        if (q.kind !== 'ramp' || !q.static || q.gx !== cgx || q.gy !== cgy) continue;
+        const h = surfaceHeight(q, x / TILE - cgx, y / TILE - cgy);
+        if (h !== null && Math.abs(bottomOf(q) + h - z) < 0.5) stairB = Math.min(stairB, bottomOf(q));
+    }
+    for (const [ox, oy, low0, top] of BODY_PTS) {
+        // En el aire solo se aterriza en lo que queda a 0,3 m de los pies (Human): lo más alto no
+        // se puede pisar (antes, saltando, se metía con un suelo a la altura de las rodillas). En el
+        // anillo de las piernas algo más, lo que sube una rampa en 0,4 m (saltar rampa arriba).
+        const low = airborne && low0 < 1 ? (ox || oy ? 0.45 : 0.3) : low0;
         const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
         for (const q of piecesIn(I, gx, gy)) {
-            if (q.phased || q.kind === 'wall' || q.static || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
+            if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
-            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + low);
+            // El cono sin editar (pendiente CONE_H en 2 m) se sube andando aunque sea empinado
+            const lo = q.kind === 'cone' && !q.edit && !airborne && (ox || oy)
+                ? Math.max(low, CONE_H / (TILE * 4) * Math.hypot(ox, oy) * 8 * 1.05 + 0.3) : low;
+            const o = Math.min(sp[1], z + top) - Math.max(sp[0], z + lo);
             if (o > 0) out.set(q, (out.get(q) || 0) + o);
         }
     }
@@ -845,8 +1293,16 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     }
     // Suelos, rampas y conos: no se puede meter el cuerpo en ellos (ni por un lado ni por debajo).
     // Solo cuenta lo que empeora: si ya estaba metido (le construyeron encima), puede salir.
+    // Con los pies donde los tendrá al llegar: andando, sube a lo que pisa (una rampa); antes se
+    // miraba a la altura de ahora y, subiendo una rampa con un techo encima, la cabeza lo atravesaba.
     if (p.isHuman) {
-        const now0 = bodyOverlap(match, x0, y0, z), then = bodyOverlap(match, x1, y1, z);
+        let zd = z;
+        if (!p.airborne) {
+            const m = lastMatch || match;
+            zd = Math.max(z, surfaceAt(m, x1, y1, z), World.mapMatch ? surfaceAt(World.mapMatch, x1, y1, z) : -Infinity);
+        }
+        const air = !!p.airborne;
+        const now0 = bodyOverlap(match, x0, y0, z, null, air), then = bodyOverlap(match, x1, y1, zd, null, air);
         for (const [q, o] of then) if (o > (now0.get(q) || 0) + 0.01) return q;
     }
     return null;
@@ -926,8 +1382,14 @@ export function edit(q, now, ms = 1100, delay = 0) {
 export const isOpen = (q, now) => !!q.openUntil && now < q.openUntil && now >= (q.openFrom || 0);
 // Tiempo que tarda en editar según su microGame (0,35 s un manco, ~0,05 s un pro)
 export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
-// Sub-stat 0..1 del jugador (ver Stats.js); sin sub-stats, su microGame
-export const stat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) || 50) / 100));
+// Sub-stat 0..1 del jugador tal cual (ver Stats.js); sin sub-stats, su microGame
+export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
+// Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
+// ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
+// Curva muy abierta: un 5 es alguien que ha jugado dos partidas (~4 % del máximo), un 30 ~18 %,
+// un 60 ~44 %, un 85 ~77 % y un 100 el mejor del mundo (100 %). Contra un 100, un 5 no tiene nada que hacer
+export const skillCurve = (v) => 0.03 + 0.97 * Math.pow(Math.max(0, Math.min(1, v)), 1.7);
+export const stat = (p, k) => k === 'aggression' ? rawStat(p, k) : skillCurve(rawStat(p, k));
 
 // ¿Cuánto le rodean sus construcciones? Paredes en los 4 lados de su casilla y si tiene techo
 export function enclosure(match, p) {
@@ -1027,6 +1489,7 @@ export function think(match, p, now) {
             let nWalls = shotRecently || dD < 3.5 || holding ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
+                if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
                 if (!has(match, 'wall', gx, gy, lvl, dir, B)) {
                     // Si no cabe (choca con algo), prueba la siguiente en vez de atascarse en esta
                     if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
@@ -1124,11 +1587,15 @@ export function think(match, p, now) {
         let P = p._push;
         if (P && (P.target !== threat || now > P.until)) P = p._push = null;
         const committed = goalType === 'FIGHT' || goalType === 'THIRD' || goalType === 'CHASE';
-        if (!P && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30) {
+        // Tope de altura (lo calcula la IA según la situación: ai/Height.js) y pausa entre subidas,
+        // para no acabar en una torre al cielo
+        const upNow = pz - World.heightAt(p.x, p.y);
+        const capH = p._heightCap ?? Infinity;
+        if (!P && !p._bf && committed && d < 7 && d > 0.8 && wantsHeight && aggressive && sumMats(p) >= 30 && upNow < capH - LEVEL_H * 0.5 && now >= (p._pushCd || 0)) {
             P = p._push = { target: threat, dir: dirToward(p, threat), base: B, steps: 0, until: now + 9000 };
         }
         if (P) {
-            if (P.steps >= 6 || pz > tz + LEVEL_H + 0.5 || d > 9) { p._push = null; p._buildGoal = null; }
+            if (P.steps >= 4 || pz > tz + LEVEL_H + 0.5 || d > 9 || upNow >= capH) { p._push = null; p._buildGoal = null; p._pushCd = now + 2500 + Math.random() * 2500; }
             else {
                 const [dx, dy] = DIRS[P.dir];
                 const L = feetLvl(pz, B);
@@ -1188,7 +1655,7 @@ export function think(match, p, now) {
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
         const wantUp = hill ? 0 : 2 + (skill > 0.7 ? 1 : 0);
-        if (levelsUp < wantUp && sumMats(p) > 90) { climbStep(b, 'Torre para el surge'); return; }
+        if (levelsUp < wantUp && sumMats(p) > 90 && pz - ground < (p._heightCap ?? Infinity)) { climbStep(b, 'Torre para el surge'); return; }
         p._buildGoal = null;
         // El cubo / lo alto de la torre se fija donde empieza (la rampa le sube y no debe
         // ponerse a hacer otro cubo un piso más arriba)
@@ -1226,7 +1693,7 @@ export function think(match, p, now) {
         if (b.playHigh === undefined) b.playHigh = agr * 0.5 + stat(p, 'positioning') * 0.5 + (Math.random() - 0.5) * 0.3 > 0.52;
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
         const wantUp = b.playHigh ? 2 + (stat(p, 'positioning') > 0.7 ? 1 : 0) : 0;
-        if (levelsUp < wantUp && sumMats(p) > 120) {
+        if (levelsUp < wantUp && sumMats(p) > Math.max(120, p._matReserve || 0) && pz - ground < (p._heightCap ?? Infinity)) {
             if (!climbStep(b, 'Subiendo capas')) b.playHigh = false;
             return;
         }
@@ -1242,11 +1709,17 @@ export function think(match, p, now) {
 
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
-    if (pz > ground + 2.5 && vmag > 0.01) {
+    // (si caer no le hace daño y no hay nadie cerca, se deja caer: no gasta materiales por gastar)
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && (pz - ground > 9 || (knownNear(match, p, 5) && sumMats(p) > (p._matReserve || 0)))) {   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
             const mat = pickMat(p, 'fight', match.phaseIndex);
+            // (muy por encima del tope de altura, p. ej. cruzando un valle: el tarp va bajando en rampa)
+            if (mat && L >= 1 && pz - ground > (p._heightCap ?? Infinity) + LEVEL_H) {
+                const d = Math.abs(p.vx) > Math.abs(p.vy) ? (p.vx > 0 ? 1 : 3) : (p.vy > 0 ? 2 : 0);
+                if (!has(match, 'ramp', ngx, ngy, L - 1, 0, B) && place(match, p, 'ramp', ngx, ngy, L - 1, (d + 2) % 4, mat, B, now)) { act(p, 'Tarp bajando', now); cooldown(120); return; }
+            }
             if (mat && place(match, p, 'floor', ngx, ngy, L, 0, mat, B, now)) { act(p, 'Tarp', now); cooldown(120); return; }
         }
     }
@@ -1255,9 +1728,13 @@ export function think(match, p, now) {
     if (match.phaseIndex >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
         const e = knownNear(match, p, 11);
         const key = tKey(gx, gy);
-        if (e && p._tarpTile !== key) {
+        // (solo si le están disparando o ese rival le ve de cerca: tapar cada casilla "por si acaso"
+        // le vaciaba los materiales para el final)
+        const shotAt = p.lastThreat && now - (p.lastThreatTime || 0) < 1500;
+        // (sin que le disparen, solo por encima de su reserva para el final)
+        if (e && p._tarpTile !== key && (shotAt || (Math.hypot(e.x - p.x, e.y - p.y) < 4.5 && sumMats(p) > (p._matReserve || 0))) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
             p._tarpTile = key;
-            const rotS = stat(p, 'rotation');
+            const rotS = stat(p, 'positioning');
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
             const lvl = bodyLvl(pz, B);
             const dir = dirToward(p, e);

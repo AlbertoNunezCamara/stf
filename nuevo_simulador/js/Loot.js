@@ -9,6 +9,8 @@
 //
 // Objetos del suelo: match.floorLoot = [{ id, x, y, z, loot, at }] con loot =
 //   { type: 'RIFLE'|'SHOTGUN', rarity, mag }  ·  { type: 'ITEM', name, count }  ·  { type: 'AMMO', ammo: 'RIFLE'|'SHOTGUN', count }
+//   · { type: 'MATS', mat: 'wood'|'stone'|'metal', count } (lo que se sueltan los compañeros de dúo: ai/Duo.js)
+//   { type: 'MAT', mat: 'wood'|'stone'|'metal', count }  (solo lo que suelta el jugador)
 import { World } from './World.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 
@@ -32,6 +34,14 @@ export function addAmmo(p, t, n) {
     const a = ammoOf(p);
     const take = Math.max(0, Math.min(n, AMMO_CAP[t] - (a[t] || 0)));
     a[t] = (a[t] || 0) + take;
+    return n - take;
+}
+
+// Igual con los materiales (tope por tipo: p.maxMaterials)
+export function addMat(p, mat, n) {
+    const m = p.materials || (p.materials = { wood: 0, stone: 0, metal: 0 });
+    const take = Math.floor(Math.max(0, Math.min(n, (p.maxMaterials || 500) - (m[mat] || 0))));
+    m[mat] = (m[mat] || 0) + take;
     return n - take;
 }
 
@@ -69,7 +79,7 @@ export function rollChest() {
     ];
 }
 
-export const lootLabel = (l) => l.type === 'AMMO' ? `ammo:${l.ammo}` : l.type === 'ITEM' ? l.name : l.type;
+export const lootLabel = (l) => l.type === 'AMMO' ? `ammo:${l.ammo}` : l.type === 'MAT' ? `mat:${l.mat}` : l.type === 'ITEM' ? l.name : l.type;
 
 // Deja un objeto en el suelo cerca de (x, y). z = altura de los pies (m), si se sabe. dir: ángulo
 // (en el mapa) hacia el que cae; sin él, a cualquier lado.
@@ -98,6 +108,7 @@ export function removeFloor(match, it) {
 export function botWants(p, l) {
     const inv = p.inventory || {};
     if (l.type === 'AMMO') return (ammoOf(p)[l.ammo] || 0) < AMMO_CAP[l.ammo];
+    if ((l.type === 'MAT' || l.type === 'MATS')) return Math.floor((p.materials || {})[l.mat] || 0) < (p.maxMaterials || 500);
     if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
         const cur = inv[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
         return !cur || p.isBetterRarity(l.rarity, cur.rarity);
@@ -120,6 +131,11 @@ export function botTake(p, l) {
     if (l.type === 'AMMO') {
         const left = addAmmo(p, l.ammo, l.count);
         return left > 0 ? [{ ...l, count: left }] : [];
+    }
+    if (l.type === 'MATS') return addMats(p, l);
+    if (l.type === 'MAT') {
+        const left = addMat(p, l.mat, l.count);
+        return left >= 1 ? [{ ...l, count: left }] : [];
     }
     if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
         const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
@@ -157,6 +173,14 @@ export function botTake(p, l) {
     return [l];
 }
 
+// Materiales del suelo (hasta el máximo); devuelve lo que no cabe
+export function addMats(p, l) {
+    if (!p.materials) return [l];
+    const cap = p.maxMaterials || 999, cur = p.materials[l.mat] || 0, k = Math.max(0, Math.min(l.count, cap - cur));
+    p.materials[l.mat] = cur + k;
+    return l.count - k > 0 ? [{ ...l, count: l.count - k }] : [];
+}
+
 // Cada tick: los bots cogen lo que les sirve del suelo al pasar
 export function botTick(match, p, now) {
     if (p.isHuman || !p.alive || p.inBus || p.isFlying || p.isKnocked) return;
@@ -169,6 +193,7 @@ export function botTick(match, p, now) {
         if (Math.abs(it.x - p.x) > BOT_PICK_R || Math.abs(it.y - p.y) > BOT_PICK_R) continue;
         if (pz != null && Math.abs(it.z - pz) > 3) continue;
         if (!botWants(p, it.loot)) continue;
+        if (it.by === p.id && now - it.at < 20000) continue;   // lo que acaba de soltar a su compañero
         match.floorLoot.splice(i, 1);
         for (const rest of botTake(p, it.loot)) drop(match, p.x, p.y, p.z, rest, 0.2);
     }

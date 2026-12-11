@@ -19,6 +19,9 @@ textos del juego son propios (no copies los de ningún juego real).
     (espera a que el mapa esté generado). Para que no te maten mientras pruebas: `__play.human.takeDamage = () => {}`.
   - `window.sim` en `index.html`: la `Simulation` del torneo en curso (`sim.human`, `sim.humanState`,
     `sim.queue`, `sim.humanMatch()`). Botón de empezar torneo: `#btn-init-tournament`.
+  - Banco de pruebas de la IA (`js/ai/Bench.js`, en `index.html`): `B = await import('/js/ai/Bench.js')`,
+    `await B.start({ lobby: 'pros' })`, `await B.step(30)` (máx. ~30 s por llamada) y `B.report()`;
+    `B.finish()` deja el localStorage como estaba. Mide muertes (tormenta, rotando), materiales por fase, etc.
 - En este Windows los heredocs largos de Bash fallan a veces ("unexpected EOF"): para ediciones
   grandes escribe un script Python en el scratchpad con Write y ejecútalo.
 

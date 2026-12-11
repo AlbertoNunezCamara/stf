@@ -14,7 +14,11 @@ export function unlock() {
         ctx = new AC();
         master = ctx.createGain();
         master.gain.value = muted ? 0 : 0.35;
-        master.connect(ctx.destination);
+        // Limitador al final: con las muestras más subidas (GAIN) varios disparos a la vez no saturan
+        const lim = ctx.createDynamicsCompressor();
+        lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12;
+        lim.attack.value = 0.002; lim.release.value = 0.15;
+        master.connect(lim); lim.connect(ctx.destination);
         noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -50,7 +54,7 @@ const LIB = {
     splash: ['ia/21_chapoteo.mp3'],
     horn: ['ia/22_bocina.mp3'], countdown: ['ia/23_cuenta_atras.mp3'], victory: ['ia/24_victoria.mp3'], defeat: ['ia/25_derrota.mp3'],
     bulletHit: ['ia/26_bala_pared.mp3'], knocked: ['ia/27_derribado.mp3'], revive: ['ia/28_reanimar.mp3'],
-    shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
+    reboot: ['ia/35_reboot.mp3'], shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
     surgeZap: ['ia/32_surge_rayo.mp3'], stormIn: ['ia/33_entrar_tormenta.mp3'], stormOut: ['ia/34_salir_tormenta.mp3'],
     cloth: kr('cloth', [1, 2, 3, 4]), clothBelt: ['kenney/rpg-audio/clothBelt.ogg', 'kenney/rpg-audio/clothBelt2.ogg'],
     step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
@@ -69,6 +73,16 @@ const LIB = {
     explosion: kn('sci-fi-sounds', 'explosionCrunch', 5), bus: kn('sci-fi-sounds', 'spaceEngineLow', 5),
 };
 LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney/ui-audio/click3.ogg', 'kenney/ui-audio/click4.ogg', 'kenney/ui-audio/click5.ogg'];
+// Ganancia propia de cada muestra: los ficheros vienen grabados a niveles muy distintos (la
+// carabina, unos 22 dB por debajo de la escopeta; la venda o desenfundar, casi inaudibles). Medido
+// con el RMS de los 100 ms más fuertes, para que suenen parejos con escopeta, cabeza o baja.
+const GAIN = {
+    rifle: 9, rifleFar: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3,
+    bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
+    pick_wood: 1.5, pick_metal: 1.5, pick_air: 1.6, build_stone: 1.4, build_metal: 1.8,
+};
+// Lo mismo para los bucles (viento, río, tormenta, caída y cofre cerca)
+const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2 };
 const bufs = {};      // nombre -> [AudioBuffer]
 let loading = false;
 function loadSamples() {
@@ -97,7 +111,7 @@ function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lo
         f.type = 'lowpass'; f.frequency.value = lowpass;
         src.connect(f); node = f;
     }
-    node.connect(out(vol, pan));
+    node.connect(out(vol * (GAIN[name] || 1), pan));
     src.start(ctx.currentTime + delay);
     return true;
 }
@@ -124,7 +138,7 @@ export function setLoop(name, vol) {
         L.gain.connect(master);
     }
     startLoop(name);
-    L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol), ctx.currentTime, 0.25);
+    L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol) * (LOOP_GAIN[name] || 1), ctx.currentTime, 0.25);
 }
 export function stopLoops() { for (const name in loops) setLoop(name, 0); }
 
@@ -321,6 +335,36 @@ export function victory() { if (ready()) sample('victory', 0.7, 0, { jitter: 0 }
 export function defeat() { if (ready()) sample('defeat', 0.6, 0, { jitter: 0 }); }
 export function bulletHit(vol = 0.3, pan = 0) { if (ready() && vol > 0.02) sample('bulletHit', vol, pan, { jitter: 0.12 }); }
 export function knocked() { if (ready()) sample('knocked', 0.7, 0, { jitter: 0.02 }); }
+// Reboot Van: 10 s de carga y el golpe de «rebooteado» al final (sfx/ia/35_reboot.mp3; mientras no
+// exista, sintético). at = segundos que ya lleva. Devuelve { volume(v), stop() }.
+export function reboot(vol = 1, at = 0) {
+    if (!ready()) return null;
+    const g = ctx.createGain(), t = ctx.currentTime;
+    g.gain.value = vol;
+    g.connect(master);
+    const buf = bufs.reboot && bufs.reboot[0];
+    if (buf) {
+        // El fichero tiene el golpe final a los 6 s y luego se apaga: ralentizado a 0,6 el golpe cae
+        // justo a los 10 s; la cola muda se corta. La subida viene muy floja, así que se realza
+        const RATE = 0.6, END = 7.5, off = at * RATE;
+        const boost = [[0, 8], [6.7, 4], [10, 2.5]];     // [segundo del reboot, ganancia]
+        const env = ctx.createGain(), i = boost.findIndex(([s]) => s > at);
+        const [s0, v0] = boost[Math.max(0, (i < 0 ? boost.length : i) - 1)], [s1, v1] = boost[i < 0 ? boost.length - 1 : i];
+        env.gain.setValueAtTime(s1 > s0 ? v0 + (v1 - v0) * (at - s0) / (s1 - s0) : v1, t);
+        for (const [s, v] of boost) if (s > at) env.gain.linearRampToValueAtTime(v, t + s - at);
+        env.connect(g);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = RATE;
+        src.connect(env);
+        if (off < END) src.start(t, off, END - off);
+    } else {
+        for (let s = Math.ceil(at); s < 10; s++) tone(g, t + s - at, 0.45, 220 + s * 55, 330 + s * 75, 'sawtooth', 0.5);
+        const end = t + Math.max(0, 10 - at);
+        for (const f of [523, 659, 784, 1047]) tone(g, end, 1.2, f, f, 'triangle', 0.5);
+    }
+    return { volume: (v) => g.gain.setTargetAtTime(v, ctx.currentTime, 0.1), stop: () => g.disconnect() };
+}
 export function revive() { if (ready()) sample('revive', 0.55, 0, { jitter: 0.02 }); }
 export function shieldHit(vol = 0.5) { if (ready()) sample('shieldHit', vol, 0, { jitter: 0.1 }); }
 export function jump() { if (ready()) sample('jump', 0.35, 0, { jitter: 0.08 }); }

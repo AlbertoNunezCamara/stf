@@ -1,9 +1,10 @@
 // Dibujo 3D de las construcciones de los jugadores (match.builds, ver Builds.js).
 // Una InstancedMesh por tipo de pieza y material, con texturas generadas (tablones, ladrillo,
-// chapa), más una capa azul de "plano" mientras la pieza se está terminando de construir.
+// placas de metal), más una capa azul de "plano" mientras la pieza se construye: el material va
+// apareciendo a trozos repartidos (ver withFill).
 import * as THREE from 'three';
-import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid,
-    wallShape, floorShape, rampCellH, CONE_UP, coneSplitBC, GRID_LIFT } from './Builds.js';
+import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
+    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, START_HP } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 
 const MAX = 500;
@@ -47,17 +48,24 @@ function makeTexture(mat) {
             }
         }
     } else {
-        // Chapa metálica con remaches
+        // Placas de metal (3 x 3, las que van saliendo al construir) con remaches
         const grd = g.createLinearGradient(0, 0, 128, 128);
         grd.addColorStop(0, '#a9b2bb'); grd.addColorStop(1, '#7d8792');
         g.fillStyle = grd;
         g.fillRect(0, 0, 128, 128);
-        g.strokeStyle = 'rgba(40,45,52,0.7)';
+        const s3 = 128 / 3;
         g.lineWidth = 2;
-        g.strokeRect(2, 2, 124, 60); g.strokeRect(2, 66, 124, 60);
-        g.fillStyle = '#5c646d';
-        for (const y of [8, 56, 72, 120]) for (const x of [8, 40, 88, 120]) { g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fill(); }
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+            const x = c * s3, y = r * s3;
+            g.fillStyle = (r + c) % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+            g.fillRect(x + 2, y + 2, s3 - 4, s3 - 4);
+            g.strokeStyle = 'rgba(40,45,52,0.7)';
+            g.strokeRect(x + 2, y + 2, s3 - 4, s3 - 4);
+            g.fillStyle = '#5c646d';
+            for (const [dx, dy] of [[7, 7], [s3 - 7, 7], [7, s3 - 7], [s3 - 7, s3 - 7]]) { g.beginPath(); g.arc(x + dx, y + dy, 2.2, 0, 7); g.fill(); }
+        }
         g.strokeStyle = 'rgba(255,255,255,0.15)';
+        g.lineWidth = 1;
         for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(0, 20 + k * 18); g.lineTo(128, 10 + k * 18); g.stroke(); }
     }
     // Marco de panel en el borde de cada cara: cada pieza se lee como una pieza de la cuadrícula
@@ -103,8 +111,8 @@ export function makeGeometries() {
     const ra = Math.atan2(LEVEL_H, W);
     const ramp = new THREE.BoxGeometry(W, TH, Math.hypot(W, LEVEL_H)); ramp.rotateX(-ra);
     ramp.translate(0, LEVEL_H / 2 - TH / 2 * Math.cos(ra), TH / 2 * Math.sin(ra));
-    // Cono: pirámide cuadrada baja que cubre la casilla
-    const cone = new THREE.ConeGeometry(W * Math.SQRT1_2, 1.6, 4, 1); cone.rotateY(Math.PI / 4); cone.translate(0, 0.8, 0);
+    // Cono: pirámide cuadrada que cubre la casilla
+    const cone = new THREE.ConeGeometry(W * Math.SQRT1_2, CONE_H, 4, 1); cone.rotateY(Math.PI / 4); cone.translate(0, CONE_H / 2, 0);
     return { wall, wallOpen, floor, ramp, cone };
 }
 
@@ -225,6 +233,94 @@ function patternGeometry(key) {
     return g;
 }
 
+// ---------- Construcción por bloques ----------
+// Mientras una pieza se construye se ve como plano azul y el material va apareciendo a trozos,
+// repartidos: ladrillos (8 filas de 4, alternadas), tablones (4 filas de 4 trozos) o placas de
+// metal (3 x 3). Los trozos salen de la posición en la pieza (no de la textura), así que coinciden
+// por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z). Terminada,
+// la pieza queda entera (sin huecos).
+// Al dañarse va perdiendo trozos al azar (más cuanto más dañada) y los recupera al repararse.
+// Plano y pieza usan la misma geometría y matriz: lo que dibuja uno lo descarta el otro, sin
+// solaparse (con el plano un poco más grande, parpadeaban en los bordes de los trozos).
+// Cada instancia lleva aFill = (avance 0–1, semilla de la pieza, daño 0–1); terminada, avance 2.
+const FILL_DONE = 2;
+const FILL_GLSL = `
+varying vec3 vFill;
+varying vec3 vFillPos;
+float fillHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Trozo (bloque) de la pieza en el punto st (0–1)
+vec2 fillCell(vec2 st) {
+#if FILL_MAT == 0
+    float row = floor((1.0 - st.y) * 4.0);
+    return vec2(floor(st.x * 4.0 + mod(row, 2.0) * 0.5), row);
+#elif FILL_MAT == 1
+    float row = floor((1.0 - st.y) * 8.0);
+    return vec2(floor((st.x - mod(row, 2.0) * 0.125) * 4.0), row);
+#else
+    return floor(st * 3.0);
+#endif
+}
+`;
+function withFill(material, mat, wall, mode) {
+    // mode: 'mat' (la pieza), 'plan' (lo que falta) o 'depth' (sombra)
+    material.defines = Object.assign(material.defines || {}, { FILL_MAT: MATS.indexOf(mat), FILL_WALL: wall ? 1 : 0 });
+    const cut = mode === 'plan' ? 'if (fillPlaced > 0.5) discard;' : 'if (fillPlaced < 0.5 || fillLost > 0.5) discard;';
+    material.onBeforeCompile = (sh) => {
+        sh.vertexShader = 'attribute vec3 aFill;\nvarying vec3 vFill;\nvarying vec3 vFillPos;\n'
+            + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFill = aFill; vFillPos = position;');
+        sh.fragmentShader = FILL_GLSL + sh.fragmentShader.replace('void main() {', [
+            'void main() {',
+            '#if FILL_WALL == 1',
+            `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, vFillPos.y / ${LEVEL_H.toFixed(1)});`,
+            '#else',
+            `    vec2 fillSt = vec2(vFillPos.x / ${W.toFixed(1)} + 0.5, 0.5 - vFillPos.z / ${W.toFixed(1)});`,
+            '#endif',
+            '    vec2 fillC = fillCell(fillSt);',
+            '    float fillR = fillHash(fillC + vFill.y);',
+            '#if FILL_WALL == 1',
+            '    fillR = mix(fillR, clamp(fillSt.y, 0.0, 1.0), 0.3);',   // algo más pronto abajo
+            '#endif',
+            '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
+            '    float fillLost = fillHash(fillC + vFill.y + 41.7) < vFill.z ? 1.0 : 0.0;',   // trozo perdido por daño
+            '    ' + cut, ''].join('\n'));
+    };
+    material.customProgramCacheKey = () => 'stf-fill-' + mode;
+    return material;
+}
+// Lo construido de la pieza b (aFill): sale con algunos trozos y se llena con el tiempo de su
+// material (lo mismo al reconstruirse tras editarla); la semilla, el orden de los trozos
+// Daño: lo que le falta de vida respecto a la que debería tener (construyéndose, la que lleva
+// ganada); con poco daño no pierde nada y casi rota, la mayor parte de los trozos
+function fillOf(b, now) {
+    const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
+    const def = BUILD_MATS[b.mat];
+    const k = b.done ? 1 : Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
+    const should = (b.max || 1) * (b.done ? 1 : START_HP + (1 - START_HP) * k);
+    const dmg = Math.max(0, Math.min(1, 1 - (b.hp != null ? b.hp : should) / should));
+    const lost = dmg < 0.08 ? 0 : Math.min(0.85, (dmg - 0.08) * 1.05);
+    return [b.done ? FILL_DONE : 0.08 + 0.92 * k, seed, lost];
+}
+
+// Tecla dibujada como una tecla de teclado (para el aviso de editar)
+function keyCapTexture(label) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const r = 22, x = 10, y = 10, w = 108, h = 108;
+    g.beginPath();
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    g.fillStyle = 'rgba(15,23,42,0.82)'; g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#56c8ff'; g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `bold ${label.length > 2 ? 30 : label.length > 1 ? 46 : 64}px system-ui, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(label, 64, 68, 100);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+}
+
 const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -234,10 +330,15 @@ export class BuildsView {
         this.geos = makeGeometries();
         this.meshes = {};
         this.blueprint = {};
-        this.bpMat = new THREE.MeshBasicMaterial({ color: '#56c8ff', transparent: true, opacity: 0.45, depthWrite: false });
+        // Plano y sombra (solo de lo ya construido), por material y por si es pared
+        this.bpMats = {};
+        this.depthMats = {};
+        // Rampa o cono que estás editando: casi transparente, para ver a través
+        this.seeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.14, depthWrite: false });
+        this.seeMeshes = {};
         this.textures = {};
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
-        for (const kind of KINDS) { for (const mat of MATS) this.mesh(kind, mat); this.bpMesh(kind); }
+        for (const kind of KINDS) for (const mat of MATS) { this.mesh(kind, mat); this.bpMesh(kind, mat); }
 
         // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada (se ve
         // a través de la pieza). La de suelos, conos y rampas va siempre plana en su base.
@@ -246,8 +347,9 @@ export class BuildsView {
             wall: new THREE.BoxGeometry(W / 3 * cell, LEVEL_H / 3 * cell, 0.46),
             flat: new THREE.BoxGeometry(W / 2 * cell, 0.12, W / 2 * cell),
         };
-        const kept = new THREE.MeshBasicMaterial({ color: '#1ea7ff', transparent: true, opacity: 0.45, depthWrite: false, depthTest: false });
-        const marked = new THREE.MeshBasicMaterial({ color: '#9aa1a9', transparent: true, opacity: 0.7, depthWrite: false, depthTest: false });
+        // (el color va por casilla: azul = se queda, gris = marcada; la de la mira, más clara y grande)
+        const kept = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
+        const marked = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthWrite: false, depthTest: false });
         this.editCells = {};
         for (const k of Object.keys(this.cellGeo)) {
             for (const [state, m] of [['kept', kept], ['marked', marked]]) {
@@ -284,9 +386,14 @@ export class BuildsView {
         const k = key + '|' + mat;
         let m = this.meshes[k];
         if (m) return m;
-        m = new THREE.InstancedMesh(this.geometry(key), new THREE.MeshStandardMaterial({
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        const wall = key.startsWith('wall');
+        m = new THREE.InstancedMesh(this.fillGeometry(key, cap), withFill(new THREE.MeshStandardMaterial({
             map: this.textures[mat], roughness: mat === 'metal' ? 0.45 : 0.85, metalness: mat === 'metal' ? 0.55 : 0,
-        }), this.geos[key] ? MAX : PAT_MAX);
+        }), mat, wall, 'mat'), cap);
+        const dk = mat + (wall ? '|w' : '');
+        m.customDepthMaterial = this.depthMats[dk]
+            || (this.depthMats[dk] = withFill(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), mat, wall, 'depth'));
         m.count = 0;
         m.castShadow = m.receiveShadow = true;
         m.frustumCulled = false;
@@ -294,14 +401,39 @@ export class BuildsView {
         return (this.meshes[k] = m);
     }
 
-    bpMesh(key) {
-        let bp = this.blueprint[key];
+    seeMesh(key) {
+        let m = this.seeMeshes[key];
+        if (m) return m;
+        m = new THREE.InstancedMesh(this.geometry(key), this.seeMat, 4);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.renderOrder = 2;
+        this.scene.add(m);
+        return (this.seeMeshes[key] = m);
+    }
+
+    // Copia de la geometría con su atributo de relleno por instancia (cada malla el suyo)
+    fillGeometry(key, cap) {
+        const g = this.geometry(key).clone();
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        for (let i = 0; i < cap; i++) a.setXYZ(i, FILL_DONE, 0, 0);
+        g.setAttribute('aFill', a);
+        return g;
+    }
+
+    bpMesh(key, mat) {
+        const k = key + '|' + mat;
+        let bp = this.blueprint[k];
         if (bp) return bp;
-        bp = new THREE.InstancedMesh(this.geometry(key), this.bpMat, this.geos[key] ? MAX : PAT_MAX);
+        const cap = this.geos[key] ? MAX : PAT_MAX;
+        const wall = key.startsWith('wall'), mk = mat + (wall ? '|w' : '');
+        const bm = this.bpMats[mk] || (this.bpMats[mk] = withFill(new THREE.MeshBasicMaterial({
+            color: '#56c8ff', transparent: true, opacity: 0.42, depthWrite: false }), mat, wall, 'plan'));
+        bp = new THREE.InstancedMesh(this.fillGeometry(key, cap), bm, cap);
         bp.count = 0;
         bp.frustumCulled = false;
         this.scene.add(bp);
-        return (this.blueprint[key] = bp);
+        return (this.blueprint[k] = bp);
     }
 
     update(match, now) {
@@ -313,7 +445,8 @@ export class BuildsView {
             if (!BUILD_MATS[b.mat]) continue;
             if (b._edit) editing = b;
             const key = geoKey(b, isOpen(b, now)); // isOpen: puerta que abre un bot un momento
-            const mesh = this.mesh(key, b.mat);
+            const see = b._edit && (b.kind === 'ramp' || b.kind === 'cone');
+            const mesh = see ? this.seeMesh(key) : this.mesh(key, b.mat);
             const cap = mesh.instanceMatrix.count;
             let mx = (b.gx + 0.5) * TILE, my = (b.gy + 0.5) * TILE, ry = 0;
             if (b.kind === 'wall') {
@@ -326,7 +459,7 @@ export class BuildsView {
             p.set(toWorldX(mx), bottomOf(b), toWorldZ(my));
             e.set(0, ry, 0);
             q.setFromEuler(e);
-            const age = now - (b.t0 || 0);
+            const age = now - (b.born != null ? b.born : b.t0 || 0);   // al reconstruirse tras editarla no rebota
             if (age >= 0 && age < POP_MS) {
                 const k = easeOutBack(age / POP_MS);
                 if (b.kind === 'floor' || b.kind === 'cone') s.set(0.6 + 0.4 * k, Math.max(0.05, k), 0.6 + 0.4 * k);
@@ -336,6 +469,9 @@ export class BuildsView {
             const n = counts[mesh.uuid] || 0;
             if (n >= cap) continue;
             mesh.setMatrixAt(n, m4);
+            if (see) { counts[mesh.uuid] = n + 1; continue; }
+            const [fk, fs, fd] = fillOf(b, now);
+            mesh.geometry.attributes.aFill.setXYZ(n, fk, fs, fd);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -347,26 +483,55 @@ export class BuildsView {
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
-                const bp = this.bpMesh(key);
+                const bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k < bp.instanceMatrix.count) {
-                    s.multiplyScalar(1.03);
-                    m4.compose(p, q, s);
-                    bp.setMatrixAt(k, m4);
+                    bp.setMatrixAt(k, m4);    // misma matriz que la pieza (ver withFill)
+                    bp.geometry.attributes.aFill.setXYZ(k, fk, fs, fd);
                     bpCounts[bp.uuid] = k + 1;
                 }
             }
         }
+        for (const mesh of Object.values(this.seeMeshes)) {
+            mesh.count = counts[mesh.uuid] || 0;
+            mesh.instanceMatrix.needsUpdate = true;
+        }
         for (const mesh of Object.values(this.meshes)) {
             mesh.count = counts[mesh.uuid] || 0;
             mesh.instanceMatrix.needsUpdate = true;
+            mesh.geometry.attributes.aFill.needsUpdate = true;
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
         for (const bp of Object.values(this.blueprint)) {
             bp.count = bpCounts[bp.uuid] || 0;
             bp.instanceMatrix.needsUpdate = true;
+            bp.geometry.attributes.aFill.needsUpdate = true;
         }
         this.updateEditGrid(editing);
+        // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está
+        if (this.hint && this.hint.visible && (Date.now() - this.hintAt > 300 || !list.includes(this.hintPiece))) this.hint.visible = false;
+    }
+
+    // Tecla de editar en el centro de la pieza que se editaría (q = null: nada). Siempre del
+    // mismo tamaño en pantalla y por delante de todo.
+    setEditHint(q, label) {
+        if (!this.hint) {
+            this.hint = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false }));
+            this.hint.renderOrder = 12;
+            this.hint.visible = false;
+            this.hint.scale.set(0.085, 0.085, 1);
+            this.hintTex = {};
+            this.scene.add(this.hint);
+        }
+        if (!q) { this.hint.visible = false; return; }
+        label = String(label || '?');
+        if (!this.hintTex[label]) this.hintTex[label] = keyCapTexture(label);
+        if (this.hint.material.map !== this.hintTex[label]) { this.hint.material.map = this.hintTex[label]; this.hint.material.needsUpdate = true; }
+        const c = pieceCenter(q);
+        this.hint.position.set(toWorldX(c.x), c.z, toWorldZ(c.y));
+        this.hint.visible = true;
+        this.hintAt = Date.now();
+        this.hintPiece = q;
     }
 
     // Rejilla de la pieza que se está editando (b._edit = { sel, hover }, ver play/Human.js)
@@ -395,11 +560,13 @@ export class BuildsView {
                     q.identity();
                 }
                 p.set(toWorldX(mx), y, toWorldZ(my));
+                const on = (sel >> cell) & 1, hov = cell === hover;
+                s.setScalar(hov ? 1.08 : 1);
                 m4.compose(p, q, s);
-                const im = this.editCells[geo + '|' + (((sel >> cell) & 1) ? 'marked' : 'kept')];
+                const im = this.editCells[geo + '|' + (on ? 'marked' : 'kept')];
                 const i = im.count++;
                 im.setMatrixAt(i, m4);
-                c.setScalar(cell === hover ? 1.7 : 1);
+                c.set(on ? (hov ? '#e5e7eb' : '#8b939c') : (hov ? '#bae6fd' : '#1ea7ff'));
                 im.setColorAt(i, c);
             }
         }
