@@ -954,7 +954,7 @@ export function editableWeights(isOccupied) {
 // Se lee de data/vegetacion.json (posición, rotación y escala de cada ejemplar; ver Vegetation3D.js).
 // Si no existe, se genera de forma procedural (layoutVegetation). Los ejemplares son datos puros:
 // los usa también la IA para ver y cubrirse.
-const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF };
+const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF, isSnow: (mx, my) => biomeAt(mx, my) === BIOME.SNOW };
 
 // Sitios sin vegetación aunque la haya en data/vegetacion.json: dentro del cráter del Socavón (solo
 // los árboles que pone Towns3D) y la explanada de la instalación de su borde este

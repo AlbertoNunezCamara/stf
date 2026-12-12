@@ -149,71 +149,96 @@ function buildModels() {
     };
 }
 
-// ---------- Modelos detallados (models/naturaleza, Stylized Nature MegaKit de Quaternius, CC0) ----------
+// ---------- Modelos detallados ----------
 // Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba.
-// Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) de los simples,
-// así la colisión y los huecos para los ejemplares no cambian.
-const DETAIL_DIR = new URL('../models/naturaleza/', import.meta.url).href;
-const DETAIL = {
-    pine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6 },
-    snowPine: { files: ['pino_1.glb', 'pino_2.glb', 'pino_3.glb'], height: 9.6, leafTint: '#cfdde4' },
-    round: { files: ['arbol_1.glb', 'arbol_2.glb', 'arbol_3.glb'], height: 7.6 },
-    rock: { files: ['roca_1.glb', 'roca_2.glb', 'roca_3.glb'], width: 3.4, bright: 1.35 },
+// Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) indicada, así la
+// colisión y los huecos no cambian.
+// Packs (en la dirección, ?naturaleza=...):
+//   (nada)  árboles y cactus del Ultimate Nature Pack + rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME)
+//   pack2   Ultimate Nature Pack entero (naturaleza2, Quaternius, CC0)
+//   antes   Stylized Nature MegaKit (naturaleza, Quaternius, CC0)
+const PACK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('naturaleza') : null;
+export const NATURE_PACK = PACK === 'antes' || PACK === 'pack2' ? PACK : 'nuevo';
+const dir = (d) => new URL(`../models/${d}/`, import.meta.url).href;
+const glbs = (d, name, ...n) => n.map(i => ({ dir: d, file: `${name}_${i}.glb` }));
+// variantes de un GLB con varios modelos: nombre del nodo y anchura
+const nodes = (d, file, ...list) => list.map(([node, width]) => ({ dir: d, file, node, width }));
+const DETAIL = NATURE_PACK === 'antes' ? {
+    pine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6 },
+    snowPine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
+    round: { specs: glbs('naturaleza', 'arbol', 1, 2, 3), height: 7.6 },
+    rock: { specs: glbs('naturaleza', 'roca', 1, 2, 3), width: 3.4, bright: 1.35 },
+} : {
+    pine: { specs: glbs('naturaleza2', 'PineTree', 1, 2, 3, 4, 5), height: 9.6 },
+    snowPine: { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 },
+    round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 },
+    cactus: { specs: glbs('naturaleza2', 'Cactus', 1, 2, 4), height: 3.6 },
+    rock: NATURE_PACK === 'pack2'
+        ? { specs: [...glbs('naturaleza2', 'Rock', 3, 4, 6), ...glbs('naturaleza2', 'Rock_Moss', 3, 5), ...glbs('naturaleza2', 'Rock_Snow', 3, 5, 6).map(s => ({ ...s, snow: true }))], width: 3.2 }
+        : { specs: nodes('naturaleza3', 'rocas.glb', ['roca_01', 2.6], ['roca_02', 2.8], ['roca_03', 4.2], ['roca_04', 3.6], ['roca_05', 3.0], ['roca_07', 2.6]) },
 };
 let detailPromise = null;
-// { tipo: [{ parts: [[geometría, material, null]], box }] } (o null si no se pudieron cargar)
+
+// Geometrías de un nodo (o de todo el GLB) con su transformación aplicada, una por material
+function nodeParts(gltf, name, d) {
+    const root = name ? gltf.scene.getObjectByName(name) : gltf.scene;
+    if (!root) return [];
+    gltf.scene.updateMatrixWorld(true);
+    const byMat = new Map();
+    root.traverse(o => {
+        if (!o.isMesh) return;
+        const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv && !g.attributes.color) return;
+        if (!byMat.has(o.material)) byMat.set(o.material, []);
+        byMat.get(o.material).push(g);
+    });
+    const parts = [];
+    for (const [mat, geos] of byMat) {
+        const geo = geos.length > 1 ? mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)) : geos[0];
+        if (!geo) continue;
+        const m = mat.clone();
+        m.vertexColors = !!geo.attributes.color;   // (sin color de vértice, vertexColors daría negro)
+        // Hojas: recorte por alfa (sin transparencia: no hay que ordenar miles de copas)
+        const leaf = m.transparent || m.alphaTest > 0 || m.alphaMode === 'BLEND' || /leaf|leaves/i.test(m.name);
+        if (leaf) {
+            m.transparent = false; m.alphaTest = m.alphaTest || 0.5; m.depthWrite = true; m.side = THREE.DoubleSide;
+            if (d.leafTint) m.color.set(d.leafTint);
+        }
+        m.roughness = Math.max(m.roughness ?? 0.9, 0.8); m.metalness = 0;
+        if (d.bright) m.color.multiplyScalar(d.bright);   // (la textura de las rocas es muy oscura)
+        parts.push([geo, m, null]);
+    }
+    return parts;
+}
+const unionBox = (parts) => { const b = new THREE.Box3(); for (const [geo] of parts) { geo.computeBoundingBox(); b.union(geo.boundingBox); } return b; };
+
+// { tipo: [{ parts, box, snow }] } (o null si no se pudieron cargar)
 export function loadDetailModels() {
     if (detailPromise) return detailPromise;
     detailPromise = (async () => {
         const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
         const loader = new GLTFLoader();
         const files = {};
-        await Promise.all([...new Set(Object.values(DETAIL).flatMap(d => d.files))].map(async f => {
-            try { files[f] = await loader.loadAsync(DETAIL_DIR + f); } catch (e) { console.warn('[Vegetación] No se pudo cargar', f, e); }
+        const urls = new Set(Object.values(DETAIL).flatMap(d => d.specs.map(s => dir(s.dir) + s.file)));
+        await Promise.all([...urls].map(async u => {
+            try { files[u] = await loader.loadAsync(u); } catch (e) { console.warn('[Vegetación] No se pudo cargar', u, e); }
         }));
         const out = {};
         for (const [type, d] of Object.entries(DETAIL)) {
             const vars = [];
-            for (const f of d.files) {
-                const gltf = files[f];
+            for (const sp of d.specs) {
+                const gltf = files[dir(sp.dir) + sp.file];
                 if (!gltf) continue;
-                // Junta las mallas por material (con su transformación) en una geometría por material
-                gltf.scene.updateMatrixWorld(true);
-                const byMat = new Map();
-                gltf.scene.traverse(o => {
-                    if (!o.isMesh) return;
-                    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
-                    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
-                    if (!g.attributes.uv) return;
-                    if (!byMat.has(o.material)) byMat.set(o.material, []);
-                    byMat.get(o.material).push(g.index ? g : g);
-                });
-                const parts = [];
-                for (const [mat, geos] of byMat) {
-                    const geo = geos.length > 1 ? mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)) : geos[0];
-                    if (!geo) continue;
-                    const m = mat.clone();
-                    m.vertexColors = !!geo.attributes.color;   // (sin color de vértice, vertexColors daría negro)
-                    // Hojas: recorte por alfa (sin transparencia: no hay que ordenar miles de copas)
-                    if (m.transparent || m.alphaMode === 'BLEND' || /leaf|leaves/i.test(m.name)) {
-                        m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true; m.side = THREE.DoubleSide;
-                        if (d.leafTint) m.color.set(d.leafTint);
-                    }
-                    m.roughness = Math.max(m.roughness ?? 0.9, 0.8); m.metalness = 0;
-                    if (d.bright) m.color.multiplyScalar(d.bright);   // (la textura de las rocas es muy oscura)
-                    parts.push([geo, m, null]);
-                }
+                const parts = nodeParts(gltf, sp.node, d);
                 if (!parts.length) continue;
                 // Escala: a la altura (o anchura) de los modelos simples, con el pie en y = 0
-                const box = new THREE.Box3();
-                for (const [geo] of parts) { geo.computeBoundingBox(); box.union(geo.boundingBox); }
-                const size = box.getSize(new THREE.Vector3());
-                const k = d.height ? d.height / size.y : d.width / Math.max(size.x, size.z);
+                const box = unionBox(parts), size = box.getSize(new THREE.Vector3());
+                const h = sp.height || d.height, w = sp.width || d.width;
+                const k = h ? h / size.y : w / Math.max(size.x, size.z);
                 const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
                 for (const [geo] of parts) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
-                const nb = new THREE.Box3();
-                for (const [geo] of parts) nb.union(geo.boundingBox);
-                vars.push({ parts, box: nb });
+                vars.push({ parts, box: unionBox(parts), snow: !!(sp.snow || d.snow?.includes(sp.file)) });
             }
             if (vars.length) out[type] = vars;
         }
@@ -256,10 +281,20 @@ export class VegetationSystem {
             });
             for (const [key, idxAll] of byChunk) {
                 const chunk = this.chunk(key);
-                // Con modelos detallados: un grupo por variante (cada ejemplar, la suya siempre)
-                const sets = variants
-                    ? variants.map((v, vi) => ({ v, idx: idxAll.filter(i => Math.floor(hash(i, 99) * variants.length) === vi) })).filter(s => s.idx.length)
-                    : [{ v: null, idx: idxAll }];
+                // Con modelos detallados: un grupo por variante (cada ejemplar, la suya siempre; en la
+                // nieve, una nevada si el tipo las tiene)
+                let sets = [{ v: null, idx: idxAll }];
+                if (variants) {
+                    const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
+                    const byVariant = new Map();
+                    for (const i of idxAll) {
+                        const set = snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
+                        const v = set[Math.floor(hash(i, 99) * set.length)];
+                        if (!byVariant.has(v)) byVariant.set(v, []);
+                        byVariant.get(v).push(i);
+                    }
+                    sets = [...byVariant].map(([v, idx]) => ({ v, idx }));
+                }
                 for (const { v, idx } of sets) {
                     const make = (geo, mat, name) => {
                         const m = new THREE.InstancedMesh(geo, mat, idx.length);
