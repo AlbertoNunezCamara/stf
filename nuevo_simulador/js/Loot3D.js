@@ -199,7 +199,17 @@ export class FloorLootView {
     make(it) {
         const l = it.loot, g = new THREE.Group();
         let spin = null;
-        if (l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS') {
+        if (l.type === 'CARD') {   // tarjeta de reboot: carné azul girando, con haz para verlo de lejos
+            const card = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.04), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: '#f8fafc' }));
+            strip.position.y = 0.07;
+            card.add(strip);
+            card.position.y = 0.6;
+            g.add(card);
+            spin = card;
+            if (!BEAM_GEO) { BEAM_GEO = new THREE.CylinderGeometry(0.07, 0.16, 3.2, 8, 1, true); BEAM_GEO.translate(0, 1.6, 0); }
+            g.add(new THREE.Mesh(BEAM_GEO, beamMat('#38bdf8')));
+        } else if (l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS') {
             const geo = ammoBox();
             const box = new THREE.Mesh(geo, AMMO_MATS[l.ammo || l.mat] || AMMO_MATS.RIFLE);
             box.position.y = 0.16;

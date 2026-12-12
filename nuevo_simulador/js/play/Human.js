@@ -267,11 +267,25 @@ function groundStep(p, match, inp, dt, now) {
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
 export function frame(p, match, dt, now = Date.now()) {
     if (!p || !p.alive || p.inBus || p.isShockwaving || paused()) return;
+    if (p.isKnocked) { p._frameAt = now; knockedFall(p, match, Math.min(0.05, Math.max(0, dt))); return; }
     if (p.hp <= 0) return;
     p._frameAt = now;
     dt = Math.min(0.05, Math.max(0, dt));
     if (p.isFlying) fly(p, p.input || {}, dt);
     else groundStep(p, match, p.input || {}, dt, now);
+}
+
+// Derribado no anda ni salta, pero la gravedad sigue: si le pilló en el aire, cae al suelo
+function knockedFall(p, match, dt) {
+    let z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    const support = groundUnder(match, p.x, p.y, p.airborne ? z - 1.0 : z);
+    if (z > support + 0.05) {
+        p.vz = Math.min(p.vz || 0, 0) - GRAVITY * dt;
+        z = Math.max(support, z + p.vz * dt);
+        p.airborne = z > support;
+    } else { z = support; p.vz = 0; p.airborne = false; }
+    p.z = z;
+    p._fallFrom = null;
 }
 
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
@@ -886,13 +900,13 @@ export function reviveTarget(p) {
 const VAN_R = 1.5;
 export function rebootTarget(match, p) {
     const m = p && p.teammate;
-    if (!match || !p || !p.alive || p.isKnocked || p.inBus || p.isFlying || !m || m.alive) return null;
+    if (!match || !p || !p.alive || p.isKnocked || p.inBus || p.isFlying || !m || m.alive || !m.cardTaken) return null;
     return (match.rebootVans || []).find(v => hyp(v.x, v.y, p.x, p.y) < VAN_R) || null;
 }
 export const helpTarget = (match, p) => reviveTarget(p) || rebootTarget(match, p);
 // Has muerto, pero tu compañero sigue en pie y puede devolverte en una van
 export const canBeRebooted = (match, p) => !!(match && match.phaseIndex !== -1 && match.rebootVans && match.rebootVans.length
-    && p && !p.alive && p.teammate && p.teammate.alive);
+    && p && !p.alive && p.teammate && p.teammate.alive && (p.cardTaken || p.cardTimer > 0));
 
 export function setReviving(match, p, on) {
     if (p.netSend) return p.netSend('revive', [!!on]);   // invitado en red: lo decide el anfitrión
@@ -943,7 +957,7 @@ export function nearestInteract(match, p) {
         const d = hyp(ref.x, ref.y, p.x, p.y);
         if (d < maxD && facing(p, ref.x, ref.y, d) && (!best || d < best.d)) best = { kind, ref, d };
     };
-    for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
+    for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
     return best;

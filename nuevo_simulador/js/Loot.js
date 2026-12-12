@@ -93,7 +93,7 @@ export function drop(match, x, y, z, loot, spread = 0.3, dir = null) {
     const g = World.ready ? World.heightAt(nx, ny) : 0;
     const it = { id: seq++, x: nx, y: ny, z: typeof z === 'number' ? Math.max(g, z) : g, loot: { ...loot }, at: Date.now() };
     match.floorLoot.push(it);
-    if (match.floorLoot.length > MAX_FLOOR) match.floorLoot.shift();
+    if (match.floorLoot.length > MAX_FLOOR) match.floorLoot.splice(match.floorLoot.findIndex(o => o.loot.type !== 'CARD'), 1);
     return it;
 }
 
