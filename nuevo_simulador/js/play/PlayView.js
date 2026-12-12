@@ -973,8 +973,10 @@ export class PlayView extends Viewer3D {
         let html = '';
         const mate = this.mateCam && own && own.teammate;
         if (mate) {
-            const van = Human.canBeRebooted(match, own) && !mate.isRebooting ? `<small>🚐 Puede devolverte en una Reboot Van</small>` : '';
-            html = `<div>👁️ Espectando a <b>${esc(mate.nombre)}</b>${van}</div>`;
+            const van = Human.canBeRebooted(match, own) && !mate.isRebooting && !(own.cardTimer > 0 && !own.cardTaken) ? `<small>🚐 Puede devolverte en una Reboot Van</small>` : '';
+            // Tu tarjeta (lo de abajo es la vida de tu compañero; la tuya es esta cuenta atrás)
+            const card = this.cardHtml(own);
+            html = `<div>👁️ Espectando a <b>${esc(mate.nombre)}</b>${card ? `<small>Tu tarjeta</small>${card}` : ''}${van}</div>`;
         }
         this.setHtml('watch', html);
     }
@@ -1020,11 +1022,21 @@ export class PlayView extends Viewer3D {
         if (!mate || this.mapOpen) { this.setHtml('mate', ''); return; }  // con el mapa abierto estorba
         const state = !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
         const bar = (cls, v, icon) => `<div class="ph-bar ${cls}"><div style="width:${Math.min(100, v)}%"></div><span>${icon} ${Math.ceil(v)}</span></div>`;
-        const bars = state === 'dead' ? '<div class="mt-state">Eliminado</div>'
+        const bars = state === 'dead' ? this.cardHtml(mate) || '<div class="mt-state">Eliminado</div>'
             : state === 'knocked' ? '<div class="mt-state">Derribado</div>' + bar('ko', Math.max(0, mate.knockedHp || 0), '✚')
                 : bar('sh', Math.max(0, mate.shield || 0), '🛡') + bar('hp', Math.max(0, mate.hp || 0), '❤');
         this.setHtml('mate', `<div class="mt-card ${state}"><div class="mt-head"><b>${esc(mate.nombre)}</b>`
             + `<span title="Bajas de tu compañero">${HUD_SVG.target}${mate.kills || 0}</span></div>${bars}</div>`);
+    }
+
+    // Tarjeta de reboot de un eliminado: cuenta atrás y barra azul que bajan (donde iría su vida), o
+    // que ya la lleva su compañero. '' = no hay tarjeta o ha caducado
+    cardHtml(q) {
+        if (q.cardTaken) return '<div class="ph-card taken">💳 Tarjeta recogida</div>';
+        const left = q.cardTimer || 0;
+        if (left <= 0) return '';
+        const total = this.match?.CARD_DURATION_MS || 60000;
+        return `<div class="ph-card"><div class="ph-bar card"><div style="width:${Math.max(0, Math.min(100, left / total * 100)).toFixed(1)}%"></div><span>💳 ${Math.ceil(left / 1000)} s</span></div></div>`;
     }
 
     // Storm surge personal (debajo del minimapa): cuánto daño te sobra (POR ENCIMA, el número
