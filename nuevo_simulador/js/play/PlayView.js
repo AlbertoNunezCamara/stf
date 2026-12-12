@@ -511,9 +511,10 @@ export class PlayView extends Viewer3D {
             this.spectate();
             this.setMateCam(true);
         } else if (!want && this.mateCam) {
+            const back = !!(p && p.alive);
+            if (back) this.spectating = false;   // antes de setMateCam: si no, deja el HUD de juego oculto
             this.setMateCam(false);
-            if (p && p.alive) {           // reanimado: otra vez a los mandos
-                this.spectating = false;
+            if (back) {                   // reanimado: otra vez a los mandos
                 this.cameraMode = 'free';
                 this.controls.enabled = false;
             } else this.spectate();       // el dúo ha caído: espectador normal
