@@ -1381,6 +1381,10 @@ export class Match {
         attacker.lastWeaponUsed = weaponEntry.type;
 
         if (hit) {
+            // El daño de rematar también puntúa para el Storm Surge (solo la vida que quita)
+            const dealt = Math.min(baseDamage, Math.max(0, victim.knockedHp));
+            attacker.damageDealt += dealt;
+            attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + dealt;
             victim.knockedHp -= baseDamage;
             if (victim.knockedHp <= 0) {
                 this.processKill(attacker, victim, "Remate");
@@ -1527,6 +1531,17 @@ export class Match {
 
     // Impacto de un jugador a otro: daño, registro, huida temprana y derribo/eliminación
     applyHit(attacker, defender, finalDamage, dist, context, now) {
+        // Derribado: no muere de un tiro, cada impacto le resta "vida roja" hasta rematarlo
+        if (defender.isKnocked && defender.alive) {
+            if (finalDamage > 0) {
+                defender.lastAttacker = attacker;
+                defender.lastAttackerTime = now;
+                defender.totalDamageTaken = (defender.totalDamageTaken || 0) + Math.min(finalDamage, defender.knockedHp);
+                defender.knockedHp -= finalDamage;
+                if (defender.knockedHp <= 0) this.processKill(attacker, defender, 'Remate');
+            }
+            return;
+        }
         if (finalDamage > 0) {
             defender.lastAttacker = attacker;
             defender.lastDamageTime = now;

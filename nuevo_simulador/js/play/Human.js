@@ -806,8 +806,10 @@ function shoot(match, p, w, ray, now) {
 function hit(match, p, e, dmg, now, head) {
     if (dmg <= 0) return;
     if (head) p.headshots = (p.headshots || 0) + 1;
-    p.damageDealt += dmg;
-    p.matchDamageDealt = (p.matchDamageDealt || 0) + dmg;
+    // Rematando solo cuenta la vida roja que le quita de verdad
+    const counted = e.isKnocked ? Math.min(dmg, Math.max(0, e.knockedHp)) : dmg;
+    p.damageDealt += counted;
+    p.matchDamageDealt = (p.matchDamageDealt || 0) + counted;
     e.lastThreat = p;
     e.lastThreatTime = now;
     e.aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
