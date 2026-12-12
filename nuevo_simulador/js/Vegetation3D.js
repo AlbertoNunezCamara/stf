@@ -150,29 +150,27 @@ function buildModels() {
 }
 
 // ---------- Modelos detallados ----------
-// Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba (o,
-// en los abetos, un cartel con la foto del árbol). Cada ejemplar elige una variante al azar (fija). Se
-// escalan a la altura (o anchura) indicada, así la colisión y los huecos no cambian.
+// Se usan en los chunks cercanos (a menos de LOD_DIST); de lejos siguen los modelos simples de arriba.
+// Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) indicada, así la
+// colisión y los huecos no cambian.
 // Packs (en la dirección, ?naturaleza=...):
-//   (nada)  abetos y rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME) + árboles y cactus del Ultimate Nature Pack
+//   (nada)  árboles y cactus del Ultimate Nature Pack + rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME)
 //   pack2   Ultimate Nature Pack entero (naturaleza2, Quaternius, CC0)
 //   antes   Stylized Nature MegaKit (naturaleza, Quaternius, CC0)
 const PACK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('naturaleza') : null;
 export const NATURE_PACK = PACK === 'antes' || PACK === 'pack2' ? PACK : 'nuevo';
 const dir = (d) => new URL(`../models/${d}/`, import.meta.url).href;
 const glbs = (d, name, ...n) => n.map(i => ({ dir: d, file: `${name}_${i}.glb` }));
-// variante de un GLB con varios modelos: nodo de cerca (y de lejos), altura o anchura, nevada o no
-const nodes = (d, file, ...list) => list.map(([node, size, far]) => ({ dir: d, file, node: node + (far ? '_cerca' : ''), far: far && node + '_lejos', [far ? 'height' : 'width']: size }));
+// variantes de un GLB con varios modelos: nombre del nodo y anchura
+const nodes = (d, file, ...list) => list.map(([node, width]) => ({ dir: d, file, node, width }));
 const DETAIL = NATURE_PACK === 'antes' ? {
     pine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6 },
     snowPine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
     round: { specs: glbs('naturaleza', 'arbol', 1, 2, 3), height: 7.6 },
     rock: { specs: glbs('naturaleza', 'roca', 1, 2, 3), width: 3.4, bright: 1.35 },
 } : {
-    pine: NATURE_PACK === 'pack2' ? { specs: glbs('naturaleza2', 'PineTree', 1, 2, 3, 4, 5), height: 9.6 }
-        : { specs: nodes('naturaleza3', 'abetos.glb', ['abeto_1', 9.8, 1], ['abeto_2', 9.8, 1], ['abeto_3', 9.4, 1], ['abeto_4', 8.6, 1]), bright: 1.6 },
-    snowPine: NATURE_PACK === 'pack2' ? { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 }
-        : { specs: nodes('naturaleza3', 'abetos.glb', ['abeto_1', 9.8, 1], ['abeto_2', 9.8, 1], ['abeto_3', 9.4, 1], ['abeto_4', 8.6, 1]), leafTint: '#dbe6ec', bright: 1.3 },
+    pine: { specs: glbs('naturaleza2', 'PineTree', 1, 2, 3, 4, 5), height: 9.6 },
+    snowPine: { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 },
     round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 },
     cactus: { specs: glbs('naturaleza2', 'Cactus', 1, 2, 4), height: 3.6 },
     rock: NATURE_PACK === 'pack2'
@@ -215,7 +213,7 @@ function nodeParts(gltf, name, d) {
 }
 const unionBox = (parts) => { const b = new THREE.Box3(); for (const [geo] of parts) { geo.computeBoundingBox(); b.union(geo.boundingBox); } return b; };
 
-// { tipo: [{ parts, far, box, snow }] } (o null si no se pudieron cargar)
+// { tipo: [{ parts, box, snow }] } (o null si no se pudieron cargar)
 export function loadDetailModels() {
     if (detailPromise) return detailPromise;
     detailPromise = (async () => {
@@ -234,14 +232,13 @@ export function loadDetailModels() {
                 if (!gltf) continue;
                 const parts = nodeParts(gltf, sp.node, d);
                 if (!parts.length) continue;
-                const far = sp.far ? nodeParts(gltf, sp.far, d) : null;
                 // Escala: a la altura (o anchura) de los modelos simples, con el pie en y = 0
                 const box = unionBox(parts), size = box.getSize(new THREE.Vector3());
                 const h = sp.height || d.height, w = sp.width || d.width;
                 const k = h ? h / size.y : w / Math.max(size.x, size.z);
                 const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
-                for (const [geo] of parts.concat(far || [])) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
-                vars.push({ parts, far, box: unionBox(parts), snow: !!(sp.snow || d.snow?.includes(sp.file)) });
+                for (const [geo] of parts) { geo.translate(-cx, -box.min.y, -cz).scale(k, k, k); geo.computeBoundingBox(); geo.computeBoundingSphere(); }
+                vars.push({ parts, box: unionBox(parts), snow: !!(sp.snow || d.snow?.includes(sp.file)) });
             }
             if (vars.length) out[type] = vars;
         }
@@ -310,7 +307,7 @@ export class VegetationSystem {
                     const meshes = parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
                     // Lejos: con variantes, el modelo simple (sus propios colores, la matriz compartida);
                     // sin ellas, el LOD de pocos polígonos que comparte matrices y colores con la parte de origen
-                    const far = v?.far ? v.far.map(([geo, mat]) => [geo, mat, -1]) : v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
+                    const far = v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
                     const lod = far.map(([geo, mat, src]) => {
                         const m = make(geo, mat, `veg:${type}:${key}:lod`);
                         m.visible = false;
@@ -333,7 +330,7 @@ export class VegetationSystem {
                             if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
                         });
                         if (v) lod.forEach(({ m, src }) => {
-                            const color = src >= 0 && model.parts[src][2];
+                            const color = model.parts[src][2];
                             if (color) m.setColorAt(k, _c.set(color(i, src + 1)).multiplyScalar(0.85 + hash(i, src + 7) * 0.3));
                         });
                     });

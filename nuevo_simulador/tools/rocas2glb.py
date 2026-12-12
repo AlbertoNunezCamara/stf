@@ -1,11 +1,9 @@
-"""Prepara dos packs de Sketchfab (CC-BY 4.0) para el juego: abetos y rocas, cada uno en un solo GLB.
+"""Prepara las rocas de "Free Pack - Rocks Stylized" (PolyOne Studio, Sketchfab, CC-BY 4.0) en un solo GLB.
 
-    python -I abetos_rocas2glb.py <carpeta del pack de rocas> <carpeta del pack de abetos> <carpeta de salida>
+    python -I rocas2glb.py <carpeta del pack> <carpeta de salida>
 
-- Abetos ("Realistic fir trees pack", LOLIPOP): de cada abeto elegido se queda la versión LOD2 (cerca) y
-  el cartel LOD3 (lejos); texturas a 1024 (corteza, ramas) y 256 (carteles), sin mapas de normales.
-- Rocas ("Free Pack - Rocks Stylized", PolyOne Studio): las 11 piedras con la textura a 1024.
-Se hornean las transformaciones de los nodos y cada pieza queda con el pie en el origen (y = 0).
+Las 11 piedras, con la textura a 1024; se hornean las transformaciones de los nodos y cada una queda con
+el pie en el origen (y = 0).
 """
 import io
 import json
@@ -16,7 +14,6 @@ import sys
 import numpy as np
 from PIL import Image
 
-ARBOLES = {1: 'abeto_1', 2: 'abeto_2', 3: 'abeto_3', 6: 'abeto_4'}   # nº en el pack -> nombre en el GLB
 NCOMP = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 DTYPE = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 
@@ -160,11 +157,8 @@ class Salida:
         print(ruta, round(os.path.getsize(ruta) / 1e6, 2), 'MB')
 
 
-def material(tex, alfa=False):
-    m = {'doubleSided': True, 'pbrMetallicRoughness': {'baseColorTexture': {'index': tex}, 'metallicFactor': 0, 'roughnessFactor': 0.9}}
-    if alfa:
-        m.update(alphaMode='MASK', alphaCutoff=0.5)
-    return m
+def material(tex):
+    return {'doubleSided': True, 'pbrMetallicRoughness': {'baseColorTexture': {'index': tex}, 'metallicFactor': 0, 'roughnessFactor': 0.9}}
 
 
 def imagen(pack, nombre, lado, modo):
@@ -182,30 +176,6 @@ def rocas(carpeta, destino):
     s.guardar(os.path.join(destino, 'rocas.glb'))
 
 
-def abetos(carpeta, destino):
-    pack, s = Pack(carpeta), Salida()
-    corteza = s.textura(imagen(pack, 'Bark_Mat_baseColor.png', 512, 'RGB'), 'JPEG')
-    ramas = s.textura(imagen(pack, 'Brunches_Mat_baseColor.png', 1024, 'RGBA'), 'PNG')
-    for n, nombre in ARBOLES.items():
-        pre = 'Christmas tree' + ('' if n == 1 else '_%d' % n)
-        cerca = trozos(pack, pack.nodo(pre + '_LOD2'))
-        lejos = trozos(pack, pack.nodo(pre + '_LOD3'))
-        al_suelo(cerca)
-        al_suelo(lejos)
-        cartel = s.textura(imagen(pack, 'Christmas_tree_%d_Billboard_Mat_baseColor.png' % n, 256, 'RGBA'), 'PNG')
-
-        def mat_de(m, cartel=cartel):
-            if m == 'Bark_Mat':
-                return s.material('corteza', lambda: material(corteza))
-            if m == 'Brunches_Mat':
-                return s.material('ramas', lambda: material(ramas, True))
-            return s.material(m, lambda: material(cartel, True))
-        s.pieza(nombre + '_cerca', cerca, mat_de)
-        s.pieza(nombre + '_lejos', lejos, mat_de)
-    s.guardar(os.path.join(destino, 'abetos.glb'))
-
-
 if __name__ == '__main__':
-    os.makedirs(sys.argv[3], exist_ok=True)
-    rocas(sys.argv[1], sys.argv[3])
-    abetos(sys.argv[2], sys.argv[3])
+    os.makedirs(sys.argv[2], exist_ok=True)
+    rocas(sys.argv[1], sys.argv[2])
