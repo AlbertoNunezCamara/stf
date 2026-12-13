@@ -307,3 +307,7 @@ i.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; marg
 .town-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 #area-map { cursor: crosshair; touch-action: none; }
 .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.areas-wrap .storm-map canvas { cursor: grab; touch-action: none; }
+.areas-wrap .storm-map figcaption .row-btns { display: flex; gap: 4px; }
+.surge-tab .lobby-fld { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.surge-tab .lobby-fld input { width: 52px; text-align: right; }
