@@ -966,6 +966,28 @@ function mapShot() {
     scene.fog = fog;
     return (stormShot = c);
 }
+// Igual pero nítida para el mapa de las áreas (con zoom): 4×4 trozos de 512 px = 2048 px (≈0,4 m/px)
+let areaShot = null;
+function mapShotHi() {
+    if (areaShot) return areaShot;
+    const N = 4, T = 512, step = HALF * 2 / N;
+    const w = renderer.domElement.width, h = renderer.domElement.height, side = Math.min(w, h), pr = renderer.getPixelRatio();
+    const c = document.createElement('canvas');
+    c.width = c.height = N * T;
+    const g = c.getContext('2d');
+    const fog = scene.fog; scene.fog = null;
+    renderer.setViewport(0, 0, side / pr, side / pr);
+    for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
+        const l = -HALF + tx * step, t = HALF - ty * step;
+        const cam = new THREE.OrthographicCamera(l, l + step, t, t - step, 1, 3000);
+        cam.position.set(0, 1500, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
+        renderer.render(scene, cam);
+        g.drawImage(renderer.domElement, 0, h - side, side, side, tx * T, ty * T, T, T);
+    }
+    renderer.setViewport(0, 0, w / pr, h / pr);
+    scene.fog = fog;
+    return (areaShot = c);
+}
 const PHASE_COLORS = ['#f8fafc', '#7dd3fc', '#38bdf8', '#a78bfa', '#c084fc', '#f472b6', '#fb7185'];
 function drawStormMap(reroll = false) {
     const cv = $('storm-map');
@@ -1081,7 +1103,7 @@ function drawAreas() {
     const cv = $('area-map');
     if (!cv) return;
     const g = cv.getContext('2d'), k = cv.width / areaView.w, X = (x) => (x - areaView.x) * k, Y = (y) => (y - areaView.y) * k;
-    const img = mapShot(), ik = img.width / 100;
+    const img = mapShotHi(), ik = img.width / 100;
     g.fillStyle = '#0b1220'; g.fillRect(0, 0, cv.width, cv.height);
     g.drawImage(img, areaView.x * ik, areaView.y * ik, areaView.w * ik, areaView.w * ik, 0, 0, cv.width, cv.height);
     for (const n of TOWN_NAMES) {
