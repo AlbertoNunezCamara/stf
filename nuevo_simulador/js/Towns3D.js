@@ -837,7 +837,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     const wall = o.wall || '#d6d3d1', inner = o.inner || pick(rng, INNER), floorC = o.floor || pick(rng, FLOOR_C);
     const frame = o.frame || '#f8f5ee', mat = o.mat || 'stone';
     const NR = { nr: true };
-    const pieces = [];
+    const pieces = [], wallMap = new Map(), roofMap = new Map();   // (wallMap: 'cara,casilla,planta' → pared, para colgarle adornos)
 
     // --- Piezas físicas (coordenadas de mapa) ---
     const tileC = (i, j) => [-w / 2 + (i + 0.5) * CELL, -d / 2 + (j + 0.5) * CELL];
@@ -934,6 +934,7 @@ function shell(b, rng, w, d, floors, o = {}) {
                 const q = face < 2 ? wallP(a0, sgn[face] * d / 2, a1, sgn[face] * d / 2, f, hl)
                     : wallP(sgn[face] * w / 2, a0, sgn[face] * w / 2, a1, f, hl);
                 tiles.push({ k, a, hl, T: { nr: true, piece: q } });
+                wallMap.set(face + ',' + k + ',' + f, q);
             }
             // Dos capas: exterior (color de fachada) e interior (yeso). Las fachadas delantera y
             // trasera cubren las esquinas por fuera. Cada casilla (pared de 4 m) lleva sus propias
@@ -1005,6 +1006,7 @@ function shell(b, rng, w, d, floors, o = {}) {
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
             if (hole.has(key(i, j) + ',' + lv)) continue;
             const T = { nr: true, piece: floorP(i, j, lv) };    // cada casilla, rompible por separado
+            if (lv === floors) roofMap.set(i + ',' + j, T.piece);
             const [x, z] = tileC(i, j);
             if (lv) b('box', x, y, z, CELL, 0.18, CELL, inner, T);
             if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
@@ -1155,14 +1157,35 @@ function shell(b, rng, w, d, floors, o = {}) {
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
-    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0] };
+    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0], walls: wallMap, roof: roofMap };
 }
 
 // Cuerpo principal de un edificio: hueco y con interior si cae en la cuadrícula; si no, macizo.
 // Devuelve r (sistema local donde seguir dibujando, elevado lo que suba el suelo), hollow y doorX.
+// Pared (pieza física) más cercana a un punto local (lx, y, lz) de un edificio hueco: los adornos de
+// fachada la llevan como pieza y desaparecen con ella al romperse. Caras: 0 delante (+z), 1 detrás,
+// 2 derecha (+x), 3 izquierda.
+function wallFinder(walls, w, d, floors) {
+    return (lx, y, lz) => {
+        const byX = w / 2 - Math.abs(lx) < d / 2 - Math.abs(lz);
+        const face = byX ? (lx > 0 ? 2 : 3) : (lz > 0 ? 0 : 1), a = byX ? lz : lx, len = byX ? d : w;
+        const k = clamp(Math.floor((a + len / 2) / CELL), 0, Math.round(len / CELL) - 1);
+        const f = clamp(Math.floor(y / WALL_H), 0, floors - 1);
+        return walls.get(face + ',' + k + ',' + f) || null;
+    };
+}
 function body(b, rng, w, d, floors, color, o = {}) {
     const sh = shell(b, rng, w, d, floors, { wall: color, ...o });
-    if (sh) return { r: sh.s, hollow: true, doorX: sh.doorX };
+    if (sh) return {
+        r: sh.s, hollow: true, doorX: sh.doorX, wallAt: wallFinder(sh.walls, w, d, floors),
+        // Casillas de la azotea bajo un rectángulo local (para lo que se apoya en ella)
+        roofUnder: (x0, z0, x1, z1) => {
+            const out = [];
+            for (let j = Math.floor((z0 + d / 2) / CELL); j <= Math.floor((z1 + d / 2 - 1e-3) / CELL); j++)
+                for (let i = Math.floor((x0 + w / 2) / CELL); i <= Math.floor((x1 + w / 2 - 1e-3) / CELL); i++) { const q = sh.roof.get(i + ',' + j); if (q) out.push(q); }
+            return out;
+        },
+    };
     b('box', 0, 0, 0, w, floors * WALL_H, d, color);
     return { r: b, hollow: false, doorX: o.doorX ?? 0 };
 }
@@ -1219,82 +1242,115 @@ const A = {
         const brick = r() < 0.4;
         const col = o.wall || (brick ? pick(r, PAL.brick) : pick(r, ['#d9d0bc', '#cfc5ae', '#c4b9a3', '#e2dccd', '#b9b2a4']));
         const stone = '#e2dccd', plinth = pick(r, ['#8c8578', '#7d776c']), dark = '#2b2b2b';
-        const { r: s, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: r() < 0.5 ? 'home' : 'shop', wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
+        const { r: s, hollow, doorX, wallAt, roofUnder } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: r() < 0.5 ? 'home' : 'shop', wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
         b = s;
-        const ringOr = (y, hh, color, out) => hollow ? ring(b, w, d, y, hh, color, out) : b('box', 0, y, 0, w + 2 * out, hh, d + 2 * out, color);
         if (!hollow) { b('box', 0, 0, 0, w + 0.1, h, d + 0.1, col); windowGrid(b, w, d, floors, fh, 0, { frame: stone, skipDoor: true }); }
-        // Zócalo y cornisa de la planta baja
-        ringOr(0, 0.7, '#7d776c', 0.08);
-        ringOr(fh - 0.3, 0.45, stone, 0.2);
-        // Impostas
-        for (let f = 2; f < floors; f++) ringOr(f * fh - 0.12, 0.2, stone, 0.1);
+        // Todo lo de la fachada cuelga de la pared que tiene detrás: si se rompe, desaparece con ella
+        const pc = (x, y, z) => (wallAt ? wallAt(x, y, z) : null);
+        const fb = (type, x, y, z, sx, sy, sz, color, opts = {}) => b(type, x, y, z, sx, sy, sz, color, { nr: true, ...opts, piece: pc(x, y + sy / 2, z) });
+        const doors = b.doors || [];
+        // Moldura corrida alrededor del edificio, por tramos de 4 m (cada uno con su pared) y sin tapar puertas
+        const band = (y, hh, color, out) => {
+            for (const [face, len] of [[0, w], [1, w], [2, d], [3, d]]) {
+                const n = Math.round(len / CELL), sg = face % 2 ? -1 : 1, ext = face < 2 ? out : 0;
+                for (let k = 0; k < n; k++) {
+                    let a0 = -len / 2 + k * CELL - (k === 0 ? ext : 0), a1 = a0 + CELL + (k === 0 ? ext : 0) + (k === n - 1 ? ext : 0);
+                    const segs = [[a0, a1]];
+                    for (const g of doors) if (g.face === face && y < g.top && g.a > a0 && g.a < a1) { const s0 = segs.pop(); segs.push([s0[0], g.a - g.w / 2 - 0.12], [g.a + g.w / 2 + 0.12, s0[1]]); }
+                    for (const [p0, p1] of segs) {
+                        if (p1 - p0 < 0.02) continue;
+                        const m = (p0 + p1) / 2, L = p1 - p0, off = (face < 2 ? d : w) / 2 + 0.15 + out / 2;
+                        face < 2 ? fb('box', m, y, sg * off, L, hh, out, color) : fb('box', sg * off, y, m, out, hh, L, color);
+                    }
+                }
+            }
+        };
+        band(0, 0.7, '#7d776c', 0.08);           // zócalo
+        band(fh - 0.3, 0.45, stone, 0.2);        // cornisa de la planta baja
+        for (let f = 2; f < floors; f++) band(f * fh - 0.12, 0.2, stone, 0.1);   // impostas
         // Sillares en las esquinas (alternos, largo y corto), desde la primera planta
         if (!brick || r() < 0.8) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
             for (let k = 0, y = fh + 0.15; y < h - 1.2; k++, y += 0.6) {
                 const lx = k % 2 ? 0.95 : 0.55, lz = k % 2 ? 0.55 : 0.95;
-                b('box', sx * (w / 2 + 0.03 - lx / 2 + 0.05), y, sz * (d / 2 + 0.03 - lz / 2 + 0.05), lx, 0.55, lz, stone, { nr: true });
+                fb('box', sx * (w / 2 + 0.08 - lx / 2), y, sz * (d / 2 + 0.08 - lz / 2), lx, 0.55, lz, stone);
             }
         }
         // Cornisa: friso, canecillos y vuelo
-        ringOr(h - 0.9, 0.5, stone, 0.12);
-        ringOr(h - 0.4, 0.4, stone, 0.45);
+        band(h - 0.9, 0.5, stone, 0.12);
+        band(h - 0.4, 0.4, stone, 0.45);
         for (const [face, len] of [[0, w], [1, d]]) {
             const n = Math.floor(len / 0.8);
             for (let i = 0; i < n; i++) {
                 const t = -len / 2 + (i + 0.5) * len / n;
                 for (const sg of [-1, 1]) face === 0
-                    ? b('box', t, h - 0.62, sg * (d / 2 + 0.3), 0.22, 0.24, 0.42, stone, { nr: true })
-                    : b('box', sg * (w / 2 + 0.3), h - 0.62, t, 0.42, 0.24, 0.22, stone, { nr: true });
+                    ? fb('box', t, h - 0.62, sg * (d / 2 + 0.3), 0.22, 0.24, 0.42, stone)
+                    : fb('box', sg * (w / 2 + 0.3), h - 0.62, t, 0.42, 0.24, 0.22, stone);
             }
         }
-        // Azotea
-        b('box', 0, h, 0, w, 0.2, d, '#4a4844');
-        parapet(b, w, d, h, stone, 0.8);
+        // Pretil por tramos (cada uno con la pared de la última planta de debajo)
+        for (const [face, len] of [[0, w], [1, w], [2, d], [3, d]]) {
+            const n = Math.round(len / CELL), sg = face % 2 ? -1 : 1;
+            for (let k = 0; k < n; k++) {
+                const m = -len / 2 + (k + 0.5) * CELL, off = (face < 2 ? d : w) / 2 - 0.15;
+                face < 2 ? fb('box', m, h, sg * off, CELL, 0.8, 0.3, stone, { piece: pc(m, h - 1, sg * (d / 2 - 0.1)) })
+                    : fb('box', sg * off, h, m, 0.3, 0.8, CELL, stone, { piece: pc(sg * (w / 2 - 0.1), h - 1, m) });
+            }
+        }
+        if (!hollow) b('box', 0, h, 0, w, 0.2, d, '#4a4844');
         const y = h + 0.2;
-        // Caseta de la escalera, con su puerta
+        // Azotea: cada máquina es un objeto rompible del mapa (se rompe a tiros o a picotazos)
+        // (on: rectángulo que pisa; si esas casillas de la azotea caen, el objeto se rompe con ellas)
+        const prop = (name, on, fn) => {
+            PROP_ON = roofUnder ? roofUnder(...on) : null;
+            try { asProp(name, fn)(); } finally { PROP_ON = null; }
+        };
         const kx = -w / 2 + 2.6, kz = -d / 2 + 2.4;
-        b('box', kx, y, kz, 3.2, 2.7, 2.8, col);
-        b('box', kx, y + 2.7, kz, 3.5, 0.2, 3.1, stone);
-        b('box', kx + 0.4, y, kz + 1.42, 1.0, 2.1, 0.08, '#57534e');
-        // Depósito de agua de madera sobre patas
-        if (r() < 0.75) {
-            const tx = w / 2 - 2.8, tz = (r() - 0.5) * (d - 6);
+        prop('roofHut', [kx - 1.6, kz - 1.4, kx + 1.6, kz + 1.4], () => {   // caseta de la escalera, con su puerta
+            b('box', kx, y, kz, 3.2, 2.7, 2.8, col);
+            b('box', kx, y + 2.7, kz, 3.5, 0.2, 3.1, stone);
+            b('box', kx + 0.4, y, kz + 1.42, 1.0, 2.1, 0.08, '#57534e');
+            if (r() < 0.6) { b('box', kx, y + 2.9, kz, 0.06, 2.6, 0.06, '#52525b', { mat: 'metal' }); b('box', kx, y + 4.6, kz, 1.4, 0.05, 0.05, '#52525b', { mat: 'metal' }); }
+        });
+        const tx = w / 2 - 2.8, tz = (r() - 0.5) * (d - 6);
+        if (r() < 0.75) prop('waterTower', [tx - 1.1, tz - 1.1, tx + 1.1, tz + 1.1], () => {   // depósito de agua de madera sobre patas
             for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', tx + lx * 0.95, y, tz + lz * 0.95, 0.16, 3.0, 0.16, dark, { mat: 'metal' });
-            for (const yy of [1.0, 2.0]) for (const [lx, lz, rx] of [[0, -0.95, 0], [0, 0.95, 0]]) b('box', tx + lx, y + yy, tz + lz, 2.0, 0.08, 0.08, dark, { mat: 'metal', rx });
+            for (const yy of [1.0, 2.0]) for (const lz of [-0.95, 0.95]) b('box', tx, y + yy, tz + lz, 2.0, 0.08, 0.08, dark, { mat: 'metal' });
             b('box', tx, y + 3.0, tz, 2.6, 0.15, 2.6, '#57534e');
             b('cyl', tx, y + 3.15, tz, 2.6, 2.6, 2.6, '#8b6a46');
             for (const yy of [0.5, 1.4, 2.3]) b('cyl', tx, y + 3.15 + yy, tz, 2.68, 0.1, 2.68, dark, { mat: 'metal' });
             b('cone', tx, y + 5.75, tz, 2.9, 1.0, 2.9, '#57534e');
-            b('box', tx + 1.3, y + 3.2, tz, 0.06, 2.4, 0.4, dark, { mat: 'metal' });   // escalerilla
-        }
-        // Aparatos de aire acondicionado con su ventilador
+            b('box', tx + 1.3, y + 3.2, tz, 0.06, 2.4, 0.4, dark, { mat: 'metal' });
+        });
         const nAc = 2 + Math.floor(r() * 3);
         for (let i = 0; i < nAc; i++) {
             const ax = -w / 2 + 5 + r() * (w - 10), az = -d / 2 + 2 + r() * (d - 4);
-            b('box', ax, y, az, 1.5, 1.1, 1.2, '#c9ccd1', { mat: 'metal' });
-            b('cylc', ax, y + 1.12, az, 0.9, 0.04, 0.9, '#3f3f46', { mat: 'metal' });
-            b('box', ax, y + 0.2, az + 0.61, 1.2, 0.7, 0.02, '#71717a', { mat: 'metal' });
+            prop('acUnit', [ax - 0.75, az - 0.6, ax + 0.75, az + 0.6], () => {   // aparato de aire con su ventilador
+                b('box', ax, y, az, 1.5, 1.1, 1.2, '#c9ccd1', { mat: 'metal' });
+                b('cylc', ax, y + 1.12, az, 0.9, 0.04, 0.9, '#3f3f46', { mat: 'metal' });
+                b('box', ax, y + 0.2, az + 0.61, 1.2, 0.7, 0.02, '#71717a', { mat: 'metal' });
+            });
         }
-        // Tubos de ventilación y antena
-        for (let i = 0; i < 3; i++) b('cyl', w / 2 - 1.2 - i * 0.7, y, -d / 2 + 1.2, 0.28, 0.9 + i * 0.3, 0.28, '#a1a1aa', { mat: 'metal' });
-        if (r() < 0.6) { b('box', kx, y + 2.9, kz, 0.06, 2.6, 0.06, '#52525b', { mat: 'metal' }); b('box', kx, y + 4.6, kz, 1.4, 0.05, 0.05, '#52525b', { mat: 'metal' }); }
-        // Escalera de incendios en un costado: rellano con barandilla por planta y tramos en zigzag
+        prop('vents', [w / 2 - 2.8, -d / 2 + 0.9, w / 2 - 0.9, -d / 2 + 1.5], () => { for (let i = 0; i < 3; i++) b('cyl', w / 2 - 1.2 - i * 0.7, y, -d / 2 + 1.2, 0.28, 0.9 + i * 0.3, 0.28, '#a1a1aa', { mat: 'metal' }); });
+        // Escalera de incendios en un costado: cada planta (rellano, barandilla y tramo) con su pared
         if (floors >= 3) {
             const sg = r() < 0.5 ? -1 : 1, x = sg * (w / 2 + 0.75), L = Math.min(5, d - 2);
             for (let f = 1; f < floors; f++) {
-                const yy = f * fh;
-                b('box', x, yy - 0.1, 0, 1.4, 0.1, L, dark, { mat: 'metal', nr: true });
-                b('box', x + sg * 0.68, yy, 0, 0.05, 1.0, L, dark, { mat: 'metal', nr: true });
-                for (const zz of [-L / 2, L / 2]) b('box', x, yy, zz, 1.4, 1.0, 0.05, dark, { mat: 'metal', nr: true });
-                for (let k = 0; k < Math.floor(L / 0.5); k++) b('box', x + sg * 0.68, yy, -L / 2 + 0.25 + k * 0.5, 0.04, 1.0, 0.04, dark, { mat: 'metal', nr: true });
-                b('box', x + sg * 0.68, yy + 0.95, 0, 0.07, 0.06, L, dark, { mat: 'metal', nr: true });
-                if (f < floors - 1) b('box', x - sg * 0.1, yy + fh / 2 - 0.1, f % 2 ? 0.6 : -0.6, 0.7, 0.07, L * 0.8, dark, { mat: 'metal', nr: true, rx: f % 2 ? 0.72 : -0.72 });
+                const yy = f * fh, piece = pc(sg * w / 2, yy + 1, 0), M = { mat: 'metal', nr: true, piece };
+                b('box', x, yy - 0.1, 0, 1.4, 0.1, L, dark, M);
+                b('box', x + sg * 0.68, yy, 0, 0.05, 1.0, L, dark, M);
+                for (const zz of [-L / 2, L / 2]) b('box', x, yy, zz, 1.4, 1.0, 0.05, dark, M);
+                for (let k = 0; k < Math.floor(L / 0.5); k++) b('box', x + sg * 0.68, yy, -L / 2 + 0.25 + k * 0.5, 0.04, 1.0, 0.04, dark, M);
+                b('box', x + sg * 0.68, yy + 0.95, 0, 0.07, 0.06, L, dark, M);
+                if (f < floors - 1) b('box', x - sg * 0.1, yy + fh / 2 - 0.1, f % 2 ? 0.6 : -0.6, 0.7, 0.07, L * 0.8, dark, { ...M, rx: f % 2 ? 0.72 : -0.72 });
             }
-            b('box', x, fh - 0.4, L / 2 - 0.4, 0.5, 0.06, 0.8, dark, { mat: 'metal', nr: true });   // escalerilla plegada
         }
-        // Puerta: marquesina, apliques y número
-        b('box', doorX, 2.85, d / 2 + 0.7, 2.6, 0.16, 1.3, pick(r, ['#1f3b2f', '#3b1f1f', '#1e293b', '#3f3f46']));
-        for (const sx of [-1.6, 1.6]) { b('box', doorX + sx, 2.2, d / 2 + 0.2, 0.25, 0.35, 0.2, dark, { mat: 'metal' }); b('box', doorX + sx, 2.25, d / 2 + 0.31, 0.16, 0.22, 0.04, '#fff1c1', { mat: 'lamp' }); }
+        // Puerta: marquesina y apliques (con la pared de la entrada)
+        fb('box', doorX, 2.85, d / 2 + 0.7, 2.6, 0.16, 1.3, pick(r, ['#1f3b2f', '#3b1f1f', '#1e293b', '#3f3f46']), { piece: pc(doorX + 2.1, 2.5, d / 2) });
+        for (const sx of [-1.6, 1.6]) {
+            const piece = pc(doorX + sx, 2.3, d / 2);
+            b('box', doorX + sx, 2.2, d / 2 + 0.2, 0.25, 0.35, 0.2, dark, { mat: 'metal', nr: true, piece });
+            b('box', doorX + sx, 2.25, d / 2 + 0.31, 0.16, 0.22, 0.04, '#fff1c1', { mat: 'lamp', nr: true, piece });
+        }
         return Math.max(w, d) / 2 + 1.5;
     },
     // Bloque de pisos: bajos comerciales con toldos, balcones, impostas y azotea con depósitos
@@ -3498,8 +3554,9 @@ const BREAKABLE = [
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
     'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
+    'lamp', 'oldLamp', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
 ];
-let KIT = null, PROPS = null, propDepth = 0;
+let KIT = null, PROPS = null, propDepth = 0, PROP_ON = null;   // (PROP_ON: piezas en las que se apoya el objeto: si caen, se rompe)
 function asProp(name, fn) {
     return function (...args) {
         if (!KIT || propDepth) return fn.apply(this, args);
@@ -3509,6 +3566,7 @@ function asProp(name, fn) {
         let r;
         try { r = fn.apply(this, args); } finally { propDepth--; }
         const g = { name, items: [] };
+        if (PROP_ON && PROP_ON.length) g.on = PROP_ON;
         for (const [k, l] of KIT.items) for (let i = before.get(k) || 0; i < l.length; i++) { l[i].prop = g; g.items.push(l[i]); }
         if (g.items.length) PROPS.push(g);
         return r;
@@ -3836,7 +3894,11 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
         const p0 = it._p0 !== undefined ? it._p0 : it[12];
         c[12] = p0 ? pieceMap.get(p0) || null : null;
         if (it.prop) {
-            if (!groups.has(it.prop)) { const g = { name: it.prop.name, items: [] }; groups.set(it.prop, g); out.props.push(g); }
+            if (!groups.has(it.prop)) {
+                const g = { name: it.prop.name, items: [] };
+                if (it.prop.on) g.on = it.prop.on.map(q => pieceMap.get(q)).filter(Boolean);
+                groups.set(it.prop, g); out.props.push(g);
+            }
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }

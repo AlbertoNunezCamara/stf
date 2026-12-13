@@ -708,8 +708,10 @@ function rasterizeParts(parts, put) {
         for (const it of list) {
             const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr] = it;
             if (nr) continue;   // piezas de los interiores: su física son las piezas de towns.mapPieces
-            if (sy < 0.5 || Math.abs(rx) > 0.2 || Math.abs(rz) > 0.2) continue;
-            if (Math.min(sx, sz) < 0.25) continue;
+            // (las piezas finas de los objetos rompibles también cuentan, para poder darles: postes, bancos...)
+            const thin = it.prop ? 0.05 : 0.25, low = it.prop ? 0.2 : 0.5;
+            if (sy < low || Math.abs(rx) > 0.2 || Math.abs(rz) > 0.2) continue;
+            if (Math.min(sx, sz) < thin) continue;
             const res = resourceOf(type, mat, color, sx, sy, sz);
             const lo = CENTERED.has(type) ? y - sy / 2 : y;
             const hi = type === 'dome' ? y + sy / 2 : lo + sy;
@@ -754,6 +756,8 @@ const PROP_MAT = {
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
     roof: 'wood', campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
+    fountain: 'stone', roofHut: 'stone', waterTower: 'wood', acUnit: 'metal', vents: 'metal', lamp: 'metal', oldLamp: 'metal',
+    trafficLight: 'metal', streetSign: 'metal', stopSign: 'metal', bollard: 'metal',
 };
 
 // Escribe en la rejilla lo que aporta un objeto a una celda (mismas reglas que la generación)
@@ -979,6 +983,8 @@ export function initWorld() {
         // Cada pieza sabe de qué objeto es: una vista que se crea después (el simulador tiene dos)
         // dibuja ya ocultos los que están rotos (Towns3D Kit.build, Vegetation3D)
         for (const ob of propObj.values()) for (const it of ob.items) it._ob = ob;
+        // Objetos apoyados en piezas de un edificio (máquinas de una azotea): se rompen si la pieza cae (Builds.damage)
+        for (const [g, ob] of propObj) if (g.on) for (const q of g.on) (q._props || (q._props = [])).push(ob);
 
         // Tejados a dos aguas (objetos 'roof' de Towns3D.gableRoof): casillas que cubre cada uno, para
         // pisarlos con su forma (solidSurfaceAt)

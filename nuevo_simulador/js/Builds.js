@@ -359,6 +359,7 @@ export function damage(match, q, amount) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);
         if (g._setVis) g._setVis(g, false);
+        if (g._props) for (const ob of g._props) World.damageObject(ob, Infinity);   // (lo que tenía encima)
     }
     return true;
 }
