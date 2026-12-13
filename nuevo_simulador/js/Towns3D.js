@@ -2506,6 +2506,104 @@ const A = {
         b('ico', 0, h * 0.45, 0, 1.8 + rng(), h, 1.8 + rng(), pick(rng, ['#27272a', '#1f2937', '#3f3f46']), { mat: 'flat' });
         return 1.5;
     },
+    // Mansión de piedra junto al mar: tres plantas, cuerpo central adelantado con frontón, bandas y
+    // cornisa claras, tejado a cuatro aguas con linterna de cristal, chimeneas; delante, terrazas con
+    // jardineras a los lados de una escalinata
+    stoneMansion(b, rng) {
+        const [w, d] = b.fit(20, 12), h = 3 * WALL_H, st = '#9a8c78', lt = '#cfc6b4', dk = '#5f554a';
+        const { r, hollow } = body(b, rng, w, d, 3, st, { mat: 'stone', furn: 'home', frame: lt, glass: '#cbd5e1', inner: '#d6cfc0', floor: '#5b4a3a', doorColor: '#3f2a1d', lintel: lt, winP: 0.8 });
+        if (!hollow) b('box', 0, 0, 0, w, h, d, st);
+        ring(r, w, d, 0, 0.9, dk, 0.15);
+        for (const y of [WALL_H, 2 * WALL_H]) ring(r, w, d, y - 0.25, 0.3, lt, 0.14);
+        ring(r, w, d, h - 0.5, 0.5, lt, 0.3);
+        // Cuerpo central marcado con pilastras y frontón
+        for (const x of [-4.2, 4.2]) r('box', x, 0, d / 2 + 0.45, 0.7, h, 0.5, lt);
+        r('gable', 0, h, d / 2 + 0.3, 0.9, 2.2, 9.2, shade(st, 0.95), { ry: PI / 2 });
+        r('box', 0, h - 0.1, d / 2 + 0.6, 9.4, 0.3, 0.6, lt);
+        hipRoof(r, 0, h, 0, w + 1.2, 4.2, d + 1.2, '#5f5a55');
+        asProp('roofDome', () => {
+            r('box', 0, h + 3.7, 0, 3.2, 0.6, 3.2, lt);
+            r('dome', 0, h + 4.3, 0, 2.8, 1.6, 2.8, '#cbd5e1', { mat: 'glass' });
+            for (let k = 0; k < 4; k++) r('box', 0, h + 4.3, 0, 0.12, 1.5, 2.9, '#e5e7eb', { ry: k * PI / 4 });
+        })();
+        for (const x of [-w / 2 + 2, w / 2 - 2]) r('box', x, h + 1.5, -1, 1.2, 3.6, 1.2, st);
+        // Terrazas con jardineras y escalinata
+        const tz = d / 2 + 3.4;
+        for (const sx of [-1, 1]) asProp('terrace', () => {
+            b('box', sx * 5.2, 0, tz, 7.2, 1.4, 5.6, st);
+            b('box', sx * 5.2, 1.4, tz, 7.4, 0.15, 5.8, lt);
+            for (const [x, z, ww, dd] of [[sx * 8.7, tz, 0.3, 5.6], [sx * 5.2, tz + 2.7, 7.2, 0.3]]) b('box', x, 1.55, z, ww, 0.6, dd, lt);
+            b('box', sx * 3, 1.55, tz + 2.2, 1.2, 0.6, 1.2, '#6b6157');
+            b('cone', sx * 3, 2.15, tz + 2.2, 0.9, 1.6, 0.9, GC.hedge);
+        })();
+        asProp('terrace', () => { for (let k = 0; k < 5; k++) b('box', 0, 0, tz - 2 + k * 1.1, 3, 1.4 - k * 0.28, 1.1, lt); })();
+        return Math.max(w, d) / 2 + 2;
+    },
+    // Casa grande de troncos: dos plantas, tejado cruzado de tablillas con alero, chimenea de piedra,
+    // porche corrido con barandilla y canoas apoyadas
+    logLodge(b, rng) {
+        const [w, d] = b.fit(16, 12), wood = '#7a4b2a', dk = '#4a2f1d', roof = '#8b5a3c';
+        const { r, hollow } = body(b, rng, w, d, 2, wood, { mat: 'wood', furn: 'home', frame: dk, inner: '#c8a27a', floor: '#6b4226', doorColor: dk, winP: 0.55 });
+        if (!hollow) b('box', 0, 0, 0, w, 2 * WALL_H, d, wood);
+        for (let y = 0.4; y < 2 * WALL_H; y += 0.55) ring(r, w, d, y, 0.12, dk, 0.04);
+        ring(r, w, d, 0, 0.6, '#6b6862', 0.1);
+        gableRoof(r, 0, 2 * WALL_H, 0, w + 1.6, 4.4, d + 1.4, roof);
+        gableRoof(r, 0, 2 * WALL_H - 1.2, d / 4, 7, 4.4, d / 2 + 1.4, roof, { ridge: 'z' });
+        r('box', w / 2 - 3, 2 * WALL_H, -1.5, 1.6, 5.2, 1.6, '#6b6862');
+        // Porche corrido delante y a un lado
+        asProp('deck', () => {
+            b('box', 0, 0, d / 2 + 1.6, w + 3.2, 0.5, 3.2, '#8b5a2b');
+            b('box', -w / 2 - 1.6, 0, 0, 3.2, 0.5, d, '#8b5a2b');
+            for (const x of [-w / 2 - 1.5, -w / 4, w / 4, w / 2 + 1.5]) b('box', x, 0.5, d / 2 + 3.1, 0.25, 1.0, 0.25, dk);
+            b('box', 0, 1.4, d / 2 + 3.1, w + 3.2, 0.12, 0.12, dk);
+            b('box', -w / 2 - 3.1, 1.4, 0, 0.12, 0.12, d, dk);
+        })();
+        for (const [x, c] of [[-2.5, '#1d4ed8'], [0.5, '#e5e7eb'], [3.5, '#b45309']]) asProp('lounger', () => b('box', x, 0.5, d / 2 + 4.3, 0.8, 0.5, 4.2, c))();
+        return Math.max(w, d) / 2 + 3;
+    },
+    // Torre de vigilancia forestal alta: celosía de cuatro patas, escaleras en zigzag y caseta arriba
+    fireTower(b, rng) {
+        const c = '#4a2f1d', H = 20;
+        for (const [x, z] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) b('box', x, 0, z, 0.45, H, 0.45, c);
+        for (let y = 4; y < H; y += 4) {
+            for (const sg of [-1, 1]) { b('box', 0, y, sg * 2, 4.4, 0.25, 0.25, c); b('box', sg * 2, y, 0, 0.25, 0.25, 4.4, c); }
+            b('box', 0, y - 2, 2, 5.4, 0.2, 0.2, c, { rz: 0.75 });
+            b('box', 2.6, y - 2, 0, 1.0, 0.15, 3.4, '#6b4226', { rx: (y / 4) % 2 ? 0.9 : -0.9 });
+        }
+        b('box', 0, H, 0, 5.6, 0.3, 5.6, '#6b4226');
+        for (const [x, z] of [[-2.4, -2.4], [2.4, -2.4], [-2.4, 2.4], [2.4, 2.4]]) b('box', x, H + 0.3, z, 0.25, 2.6, 0.25, c);
+        for (const [x, z, ww, dd] of [[0, 2.6, 5.4, 0.12], [0, -2.6, 5.4, 0.12], [2.6, 0, 0.12, 5.4], [-2.6, 0, 0.12, 5.4]]) b('box', x, H + 0.3, z, ww, 1.1, dd, '#7a4b2a');
+        b('pyr', 0, H + 2.9, 0, 6.6, 2.0, 6.6, '#5b3a1e', { mat: 'flat' });
+        return 3.5;
+    },
+    // Casa de madera oscura de la orilla: dos plantas, tejado empinado de pizarra con buhardilla,
+    // porche y ventanas con luz
+    lakeHouse(b, rng, o = {}) {
+        const lr = localRng(b, 47);
+        const [w, d] = b.fit(o.w || 8, o.d || 12), wall = pick(lr, ['#3f3f46', '#44403c', '#374151', '#3b3a36']), roof = '#1f2328';
+        const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', frame: '#e5e7eb', glass: '#fde68a', inner: '#a8a29e', floor: '#57534e', doorColor: '#1f2937', winP: 0.7 });
+        if (!hollow) b('box', 0, 0, 0, w, 2 * WALL_H, d, wall);
+        ring(r, w, d, 0, 0.6, '#57534e', 0.1);
+        ring(r, w, d, WALL_H - 0.2, 0.25, '#1f2328', 0.12);
+        gableRoof(r, 0, 2 * WALL_H, 0, w + 0.8, 5.2, d + 0.8, roof, { ridge: 'z' });
+        r('box', w / 2 - 0.2, 2 * WALL_H + 1.2, 0, 1.6, 1.8, 2.2, wall);
+        r('pyr', w / 2 - 0.2, 2 * WALL_H + 3, 0, 1.9, 1.0, 2.6, roof, { mat: 'flat' });
+        r('box', -w / 4, 2 * WALL_H + 2.5, -d / 4, 0.9, 3.6, 0.9, '#57534e');
+        asProp('deck', () => {
+            b('box', 0, 0, d / 2 + 1.4, w, 0.45, 2.8, '#57534e');
+            for (const x of [-w / 2 + 0.3, w / 2 - 0.3]) b('box', x, 0.45, d / 2 + 2.6, 0.25, 2.8, 0.25, '#1f2937');
+            b('box', 0, 3.2, d / 2 + 1.4, w + 0.4, 0.2, 3.0, roof);
+        })();
+        return Math.max(w, d) / 2 + 2;
+    },
+    // Sauce: tronco y copa colgante (conos verdes amarillentos)
+    willow(b, rng) {
+        const s = 1 + rng() * 0.3;
+        b('cyl', 0, 0, 0, 0.9 * s, 4 * s, 0.9 * s, '#5b4636');
+        b('sphere', 0, 6 * s, 0, 6.5 * s, 4 * s, 6.5 * s, '#a3c447');
+        for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; b('cone', Math.sin(a) * 2.6 * s, 1.6 * s, Math.cos(a) * 2.6 * s, 2.6 * s, 4.6 * s, 2.6 * s, k % 2 ? '#9cbf3e' : '#b5d453', { rx: PI }); }
+        return 4;
+    },
     // Bloque bajo de hormigón del desierto: 1-2 plantas, ventanas corridas oscuras, impostas, pretil,
     // marquesina con letrero luminoso, franja de color y máquinas en la azotea (rompibles)
     desertBlock(b, rng, o = {}) {
@@ -4265,14 +4363,26 @@ const RECIPES = {
     },
     // Aserradero en el bosque: nave abierta, troncos, cabañas, torre de vigilancia y camión
     'Soto Solitario': (T) => {
-        T.disc(0, 0, T.hx * 1.7, T.hz * 1.7, GC.dirt);
-        T.put(0, -4, A.sawmill, {}, 0, true);
-        for (const [x, z] of [[-16, 10], [-8, 12], [10, 12], [18, 9]]) T.put(x, z, A.logPile, {}, PI / 2 + (T.rng() - 0.5) * 0.4);
-        T.put(16, -12, A.truck, { load: 'logs', cab: '#b91c1c' }, 0.2, true);
-        for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2 + 0.4; T.putFacing(Math.sin(a) * T.hx * 0.85, Math.cos(a) * T.hz * 0.85, A.cabin); }
-        T.put(-T.hx * 0.75, -T.hz * 0.65, A.watchtower, {}, 0.3, true);
-        T.put(4, 16, A.campfire);
-        T.scatterRing(10, T.hx + 4, A.pine);
+        // Refugio en el bosque junto al agua: casa grande de troncos con porche y canoas, cabañas, dos
+        // caravanas y un coche, cercas de madera, manchas de tierra, una torre de vigilancia alta entre
+        // los árboles y muchos árboles grandes de copa redonda con algún pino
+        T.base(GC.lawn, 1);
+        for (const [x, z, w, d] of [[-6, 10, 12, 8], [8, 4, 10, 7], [-14, -6, 8, 6], [16, 14, 9, 6], [0, -16, 7, 5]]) T.disc(x, z, w, d, GC.dirt, 5);
+        T.paintLocal(-T.hx + 2, 4, 4, T.hz * 2, GC.dirt, 0, 5);
+        T.put(-6, 2, A.logLodge, {}, 0, true);
+        T.put(12, 14, A.cabin, { w: 7, d: 6 }, -0.3, true);
+        T.put(-20, -10, A.cabin, { w: 7, d: 6 }, 0.4, true);
+        T.put(8, 4, A.caravan, {}, 0.3, true);
+        T.put(21, 3, A.caravan, {}, 1.4, true);
+        T.put(13, 7, A.car, { color: '#f472b6' }, 0.9, true);
+        T.put(-4, 16, (b) => { fence(b, -6, 0, 6, 0, '#7a4b2a', { h: 1.1, step: 2.2, rails: [0.5, 0.95] }); return 0; }, {}, 0, true);
+        T.put(6, -2, (b) => { fence(b, -5, 0, 5, 0, '#7a4b2a', { h: 1.1, step: 2.2, rails: [0.5, 0.95] }); return 0; }, {}, PI / 2, true);
+        T.put(18, -14, A.fireTower, {}, 0.2, true);
+        T.put(-14, 12, A.logPile, {}, PI / 2, true);
+        T.put(2, 12, A.campfire, {}, 0, true);
+        T.scatterRing(12, T.hx - 4, A.tree, { size: 1.8, color: '#2f5f2a' });
+        T.scatterRing(10, T.hx + 8, A.tree, { size: 2.0, color: '#355f2c' });
+        T.scatterRing(6, T.hx + 2, A.pine);
     },
     // Jardín de la colina: torre de farolillos, estanque con puente y casas de té
     'Aterrizaje Afortunado': (T) => {
@@ -4444,22 +4554,29 @@ const RECIPES = {
     },
     // Lago con isla: casas de la orilla con embarcaderos, faro en la isla
     'Balsa Botín': (T) => {
-        T.put(0, 0, A.lighthouse, {}, 0, true);
-        T.put(-8, 6, A.tree, {});
+        // Lago con una isla en medio: en la isla, una casa oscura entre pinos; en la orilla, casas de madera
+        // oscura de tejado empinado con su embarcadero, sauces y árboles grandes
+        T.put(0, 0, A.lakeHouse, { w: 8, d: 8 }, 0, true);
+        for (const [x, z] of [[-6, 5], [6, -5], [-5, -6], [6, 6]]) T.put(x, z, A.pine, {}, 0, true);
         let placed = 0;
         for (const f of [0.92, 0.72]) {
             const n = f > 0.8 ? 16 : 11;
-            for (let k = 0; k < n && placed < 18; k++) {
+            for (let k = 0; k < n && placed < 8; k++) {
                 const a = k / n * PI * 2 + f;
                 const lx = Math.sin(a) * T.hx * f, lz = Math.cos(a) * T.hz * f;
-                if (T.isWaterL(lx, lz, 6)) continue;
+                if (lx > -18 || T.isWaterL(lx, lz, 9)) continue;   // (el lago se excava después de colocar el pueblo: las casas, en la orilla oeste)
                 const rot = Math.atan2(-lx, -lz);
-                if (T.putFacing(lx, lz, T.rng() < 0.25 ? A.boathouse : A.house, { w: 13, d: 13, lw: 15, ld: 15, lawnColor: '#7cb84f', fence: false })) {
+                if (T.putFacing(lx, lz, A.lakeHouse, {})) {
                     placed++;
                     const dx = Math.sin(rot), dz = Math.cos(rot);
-                    if (T.isWaterL(lx + dx * 14, lz + dz * 14, 0)) T.put(lx + dx * 9, lz + dz * 9, A.pier, { len: 12 }, rot, true);
+                    if (T.isWaterL(lx + dx * 14, lz + dz * 14, 0)) T.put(lx + dx * 10, lz + dz * 10, A.pier, { len: 12 }, rot, true);
                 }
             }
+        }
+        let trees = 0;
+        for (const f of [0.95, 1.2]) for (let k = 0; k < 16 && trees < 12; k++) {
+            const a = k / 16 * PI * 2 + 0.3 + f, lx = Math.sin(a) * T.hx * f * 0.85, lz = Math.cos(a) * T.hz * f * 1.1;
+            if (lx < -12 && lz > -20 && !T.isWaterL(lx, lz, 5) && T.put(lx, lz, k % 3 ? A.willow : A.tree, { size: 1.8 }, 0)) trees++;
         }
     },
     // Pueblo del tomate: diner con tomate gigante, calle mayor, mercado de verduras e invernaderos
@@ -4637,8 +4754,27 @@ const RECIPES = {
         for (const [x, z] of [[-W / 2 - 5, 10], [-W / 2 - 6, -6], [W / 2 + 4, D / 2 + 6], [-4, -D / 2 - 6], [12, -D / 2 - 7]]) T.put(x, z, A.pine, {}, 0, true);
     },
     'Casa Batman': (T) => {
-        T.base('#3f4a3a');
-        T.put(0, -2, A.darkManor, {}, 0, true);
+        // Mansión de piedra sobre el mar: jardín cerrado por un muro bajo con setos por dentro, portada de
+        // arco en el eje, césped a los lados del paseo, arbustos de bola, pinos y dos caminos que suben
+        // por los lados
+        T.base(GC.lawn, 1);
+        const W = 32, D = 26, gz = 4;
+        T.put(0, -12, A.stoneMansion, {}, 0, true);
+        T.paintLocal(0, gz + 4, 3.4, D - 10, GC.paving, 0, 8);
+        for (const sx of [-1, 1]) T.paintLocal(sx * (W / 2 + 5), -4, 7, 40, GC.asphalt);
+        T.put(0, gz, (b) => { fenceRect(b, W, D, '#9c9182', { h: 1.4, step: 2.4, post: 0.5, solid: true, rails: [], gapW: 3.6 }); return 0; }, {}, 0, true);
+        for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) T.put(sx * (W / 2 - 1.4), gz - D / 2 + 3 + k * 4, (b) => { asProp('hedge', () => b('box', 0, 0, 0, 1.4, 1.6, 3.6, GC.hedge))(); return 0; }, {}, 0, true);
+        for (const sx of [-1, 1]) T.put(sx * 8.5, gz + D / 2 - 1.4, (b) => { asProp('hedge', () => b('box', 0, 0, 0, 12, 1.3, 1.4, GC.hedge))(); return 0; }, {}, 0, true);
+        T.put(0, gz + D / 2, (b) => {
+            asProp('gatePost', () => {
+                for (const x of [-2.4, 2.4]) b('box', x, 0, 0, 1.4, 3.6, 1.4, '#9c9182');
+                b('box', 0, 2.9, 0, 6.2, 1.0, 1.4, '#b8ad9a');
+                b('cylc', 0, 2.6, 0, 3.4, 1.3, 1.6, '#9c9182', { rx: PI / 2 });
+            })();
+            return 0;
+        }, {}, 0, true);
+        for (const [x, z] of [[-9, gz + 4], [9, gz + 4]]) T.put(x, z, (b) => { asProp('hedge', () => b('sphere', 0, 1.1, 0, 2.6, 2.2, 2.6, GC.hedge))(); return 0; }, {}, 0, true);
+        for (const [x, z] of [[-13, -4], [13, -4], [-6, gz + 13], [6, gz + 13], [-20, -18], [20, -18], [-22, 6], [22, 8], [-14, -22], [14, -22]]) T.put(x, z, A.pine, {}, 0, true);
     },
     // Camping de caravanas: calle central, parcelas con toldo y mesa, hoguera comunal y aseos
     'Carabanas': (T) => {
@@ -4736,7 +4872,7 @@ const BREAKABLE = [
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
     'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
-    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'containerStack', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
+    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'containerStack', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'fireTower', 'willow', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
 ];
 let KIT = null, PROPS = null, propDepth = 0, PROP_ON = null;   // (PROP_ON: piezas en las que se apoya el objeto: si caen, se rompe)
 function asProp(name, fn) {
@@ -4900,7 +5036,7 @@ export function layoutTowns(env) {
     };
     const drop = new Set();
     for (const g of PROPS) {
-        if (g.name === 'roof' || g.name === 'villaTop' || g.name === 'portico' || g.name === 'bigTomato') continue;   // (en lo alto, o dejan paso a la puerta: no estorban)
+        if (['roof', 'villaTop', 'portico', 'bigTomato', 'terrace', 'deck', 'roofDome'].includes(g.name)) continue;   // (en lo alto, o dejan paso a la puerta: no estorban)
         // (lo que queda en alto —brazo de una grúa, una pantalla sobre postes— no estorba el paso)
         const gy = Math.min(...g.items.map(it => it[1]));
         const hit = g.items.some(it => it[1] < gy + 3 && doorSegs.some(dd => rectD(it, dd.in, dd.out) < 0.2));
