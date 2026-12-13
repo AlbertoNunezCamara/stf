@@ -469,10 +469,10 @@ function ring(b, w, d, y, hgt, color, out = 0.12) {
 //  doors: { node, in: [x, y], out: [x, y] } puertas de la planta baja y el punto de fuera
 //  slots: { x, y, z, rot } sitio para un cofre: pegado a una pared, sin muebles, escalera ni paso
 function indoorNav(b, s) {
-    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished } = s;
+    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, landings = [], stairs = [] } = s;
     const key = (i, j) => i + ',' + j;
     const zOf = (f) => F + f * WALL_H + 0.2;
-    const rampAt = new Set(ramps.map(r => key(r.i, r.j) + ',' + r.lvl));
+    const rampAt = new Set([...ramps, ...landings].map(r => key(r.i, r.j) + ',' + r.lvl));
     const id = new Map(), nodes = [];
     const pt = (lx, lz) => b.toMap(lx, lz);
     for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -495,7 +495,18 @@ function indoorNav(b, s) {
     }
     // Escaleras: del rellano de entrada (planta f, al lado del arranque) al de salida (planta f + 1).
     // Puntos: en el rellano a la altura del arranque, el arranque y lo alto del tramo
+    // Escalera en U: de P3 (planta f) por el tramo A, el descansillo y el tramo B a P3 (planta f + 1)
+    for (const st of stairs) {
+        const { lvl: f, P0, P1, P2, P3, rise } = st;
+        const bot = N(P3[0], P3[1], f), top = N(P3[0], P3[1], f + 1);
+        if (top === undefined || bot === undefined) continue;
+        const [a0, az] = tileC(...P0), [l0, lz] = tileC(...P1), [b0, bz] = tileC(...P2), [, pz3] = tileC(...P3), zm = zOf(f) + WALL_H / 2;
+        const aLo = a0 - rise * CELL * 0.25, aHi = a0 + rise * CELL * 0.42, bLo = b0 + rise * CELL * 0.25, bHi = b0 - rise * CELL * 0.42;
+        edges.push([bot, top, [[...pt(aLo, pz3), zOf(f)], [...pt(aLo, az), zOf(f)], [...pt(aHi, az), zm], [...pt(l0, lz), zm],
+            [...pt(bLo, bz), zm], [...pt(bHi, bz), zOf(f + 1)]]]);
+    }
     for (const r of ramps) {
+        if (!r.entry) continue;   // (tramos de las escaleras en U: arriba)
         const [cx, cz] = tileC(r.i, r.j), [ex, ez] = tileC(...r.entry);
         const top = N(r.exit[0], r.exit[1], r.lvl + 1), bot = N(r.entry[0], r.entry[1], r.lvl);
         if (top === undefined || bot === undefined) continue;
@@ -625,14 +636,15 @@ function shell(b, rng, w, d, floors, o = {}) {
         return P(q);
     };
 
-    // --- Escalera: tramos rectos en zigzag en un bloque de 2×2 casillas de una esquina del fondo ---
-    // P0 y P1 en la fila del fondo (j = 0), P3 y P2 debajo (j = 1). Los tramos pares van en P0 (suben
-    // hacia P1) y los impares en P2 (suben hacia P3); se entra a cada tramo por el lado, desde el
-    // rellano de al lado (P3 o P1), y se sale por arriba al otro rellano (P1 o P3). Así nunca hay dos
-    // tramos uno encima de otro a menos de dos plantas (con los apilados, al bajar se subía al de
-    // encima) y encima de cada tramo queda el hueco de la planta siguiente.
+    // --- Escalera en U: bloque de 2×2 casillas de una esquina del fondo ---
+    // P0 y P1 en la fila del fondo (j = 0), P3 y P2 debajo (j = 1). En cada planta: se entra de lado
+    // desde P3 al tramo A (P0, media planta, sube hacia P1), descansillo en P1 a media altura, tramo B
+    // (P2, media planta, sube de vuelta hacia P3) y se sale en P3 a la planta de arriba. Huecos en P1, P2 y
+    // P0 en la planta siguiente (encima de los tramos y del descansillo, para la cabeza). Los tramos de
+    // media planta son rampas estáticas con rise 0,5 (Builds.surfaceHeight); el B y el descansillo
+    // empiezan a media pared (base + 2 m).
     // stairT: casillas por planta ("i,j,f") de la escalera y sus rellanos: sin muebles ni cofres.
-    const ramps = [], hole = new Set(), stairT = new Set();
+    const ramps = [], hole = new Set(), stairT = new Set(), landings = [], stairs = [];
     const key = (i, j) => i + ',' + j;
     const partOn = o.partition !== false && nx >= 3 && nz >= 3, partCol = Math.floor(nx / 2);
     if (floors > 1) {
@@ -642,11 +654,13 @@ function shell(b, rng, w, d, floors, o = {}) {
         const rise = rng() < 0.5 ? 1 : -1;
         const P0 = [rise > 0 ? i0 : i0 + 1, 0], P1 = [P0[0] + rise, 0], P2 = [P1[0], 1], P3 = [P0[0], 1];
         for (let f = 0; f < floors - 1; f++) {
-            const even = f % 2 === 0;
-            const [T, E, X] = even ? [P0, P3, P1] : [P2, P1, P3];
-            ramps.push({ i: T[0], j: T[1], lvl: f, dx: even ? rise : -rise, dz: 0, entry: E, exit: X });
-            hole.add(key(T[0], T[1]) + ',' + (f + 1));
-            stairT.add(key(...T) + ',' + f); stairT.add(key(...E) + ',' + f); stairT.add(key(...X) + ',' + (f + 1));
+            ramps.push({ i: P0[0], j: 0, lvl: f, dx: rise, dz: 0, y0: 0, rise: 0.5 });
+            landings.push({ i: P1[0], j: 0, lvl: f });
+            ramps.push({ i: P2[0], j: 1, lvl: f, dx: -rise, dz: 0, y0: WALL_H / 2, rise: 0.5 });
+            stairs.push({ lvl: f, P0, P1, P2, P3, rise });
+            for (const T of [P0, P1, P2]) hole.add(key(...T) + ',' + (f + 1));   // (hueco de la escalera: la cabeza no toca el forjado)
+            for (const T of [P0, P1, P2, P3]) stairT.add(key(...T) + ',' + f);
+            stairT.add(key(...P3) + ',' + (f + 1));
         }
     }
 
@@ -764,11 +778,13 @@ function shell(b, rng, w, d, floors, o = {}) {
     // --- Escalera: 12 peldaños (0,33 m) volados sobre cada rampa, con zanca escalonada por debajo y
     // barandilla en los lados abiertos (no en el arranque, por donde se entra de lado) ---
     const stairC = o.stair || '#78716c', railC = o.rail || '#3f3f46';
-    const NS = 12, RUN = CELL / NS, RISE = WALL_H / NS;
     for (const r of ramps) {
         const [tx, tz] = tileC(r.i, r.j);
-        const T = { nr: true, piece: rampP(r.i, r.j, r.lvl, r.dx, r.dz) };
-        const yb = L + r.lvl * WALL_H, sw = CELL - 0.3;
+        const q = rampP(r.i, r.j, r.lvl, r.dx, r.dz);
+        if (r.rise) { q.rise = r.rise; q.base += r.y0; }
+        const T = { nr: true, piece: q };
+        const NS = Math.round(12 * (r.rise || 1)), RUN = CELL / NS, RISE = WALL_H * (r.rise || 1) / NS;
+        const yb = L + r.lvl * WALL_H + (r.y0 || 0), sw = CELL - 0.3;
         // a = posición a lo largo del tramo (sentido de subida), c = de lado
         const at = (type, a, y, c, sa, sy, sc, color, opts = T) => r.dx
             ? b(type, tx + r.dx * a, y, tz + c, sa, sy, sc, color, opts)
@@ -789,6 +805,22 @@ function shell(b, rng, w, d, floors, o = {}) {
                 at('box', a, yb + top + 0.92, c, 2 * RUN + 0.02, 0.07, 0.09, railC);   // pasamanos (por tramos)
             }
         }
+    }
+
+    // Descansillos de las escaleras en U (a media planta, sobre una losa con su pieza de suelo)
+    for (const l of landings) {
+        const q = floorP(l.i, l.j, l.lvl);
+        q.base += WALL_H / 2;
+        const T = { nr: true, piece: q }, [x, z] = tileC(l.i, l.j), y = L + l.lvl * WALL_H + WALL_H / 2;
+        b('box', x, y - 0.3, z, CELL - 0.3, 0.3, CELL - 0.3, stairC, T);
+        b('box', x, y - 0.04, z, CELL - 0.26, 0.06, CELL - 0.26, floorC, T);
+        // Barandilla hacia el interior (si no da a una pared)
+        const side = stairs[0] ? stairs[0].rise : 1, ni = l.i + side;
+        if (ni >= 0 && ni < nx) for (let k = 0; k < 5; k++) {
+            const c = -CELL / 2 + 0.4 + k * (CELL - 0.8) / 4;
+            b('box', x + side * (CELL / 2 - 0.2), y, z + c, 0.06, 0.95, 0.06, railC);
+        }
+        if (ni >= 0 && ni < nx) b('box', x + side * (CELL / 2 - 0.2), y + 0.92, z, 0.09, 0.07, CELL - 0.6, railC);
     }
 
     // --- Tabique con puerta (plantas con sitio de sobra) ---
@@ -881,7 +913,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
         lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
-        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
+        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, landings, stairs }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;

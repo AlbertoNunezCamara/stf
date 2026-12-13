@@ -537,7 +537,7 @@ export const World = {
                 const cu = up ? len(up.pts) + Math.hypot(agent.x - ramp.high.x, agent.y - ramp.high.y) : Infinity;
                 const cd = down ? len(down.pts) + Math.hypot(agent.x - ramp.low.x, agent.y - ramp.low.y) : Infinity;
                 if (cu === Infinity && cd === Infinity) return null;
-                const pts = cu <= cd ? [ramp.high, ...tail(up)] : [ramp.low, ...tail(down)];
+                const pts = cu <= cd ? [ramp.high, ...(ramp.upRest || []), ...tail(up)] : [ramp.low, ...(ramp.downRest || []), ...tail(down)];
                 return this._follow(agent, pts);
             }
             const r = this._bPath(A, this._bNode(A, agent.x, agent.y, az), isGoal);
@@ -1079,11 +1079,16 @@ export function initWorld() {
                 if (w) d.out = [w.x, w.y];
             }
             // Sin puerta útil no se entra: tampoco hay cofres dentro
-            const ramps = nav.edges.filter(e => e[2]).map(([a, b, via]) => ({
+            const P = (v) => ({ x: v[0], y: v[1], z: v[2] });
+            const ramps = nav.edges.filter(e => e[2]).flatMap(([a, b, via]) => via.length === 6 ? [
+                // Escalera en U (Towns3D): tramo A (via 1→2), descansillo y tramo B (via 4→5); upRest/downRest:
+                // lo que queda de camino hasta la planta de arriba / de abajo
+                { a, b, low: P(via[1]), high: P(via[2]), upRest: via.slice(3).map(P), downRest: [P(via[0])] },
+                { a, b, low: P(via[4]), high: P(via[5]), upRest: [], downRest: via.slice(0, 4).reverse().map(P) },
+            ] : [{
                 // (el tramo son los dos últimos puntos; antes puede haber uno de aproximación en el rellano)
-                a, b, low: { x: via[via.length - 2][0], y: via[via.length - 2][1], z: via[via.length - 2][2] },
-                high: { x: via[via.length - 1][0], y: via[via.length - 1][1], z: via[via.length - 1][2] },
-            }));
+                a, b, low: P(via[via.length - 2]), high: P(via[via.length - 1]),
+            }]);
             return { nav, adj, ramps, doorOf: new Map(nav.doors.map(d => [d.node, d])), slots: nav.doors.length ? (r.slots || []) : [] };
         });
         W.topDown = renderTopDown(data, W);
