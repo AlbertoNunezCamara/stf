@@ -5,7 +5,7 @@
 // Además cada pueblo genera un "plano de suelo" (calles, aceras, césped, piscinas, campos...)
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
-import { attachTownModels, attachModelsNow, attachRoadTiles, KENNEY_ROADS } from './Models3D.js';
+import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
@@ -132,8 +132,7 @@ function setPieceVisible(q, on) {
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
-let STREET_NETS = [];
-let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn   // calles de cada pueblo (para las teselas de carretera: Models3D.attachRoadTiles)
+let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
 export const townStats = {};
@@ -3187,7 +3186,6 @@ export function layoutTowns(env) {
     ENV = { S, toWorldX, toWorldZ, groundAt, gridY0: env.gridY0 || 0 };
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
-    STREET_NETS = [];
     const kit = new Kit();
     KIT = kit; PROPS = []; ELS = []; TREES = [];
     const rng = mulberry32(2024);
@@ -3298,7 +3296,7 @@ export function layoutTowns(env) {
         e.id = id;
         e.grid = e.pieces.length > 0;
     }
-    const towns = { streets: STREET_NETS, kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
+    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
     snapshotElements(towns);
     return towns;
 }
@@ -3682,9 +3680,6 @@ function makeTown(ctx) {
             const xs = onGrid(o.xs || choose(hx, hz, 'x'), 'x'), zs = onGrid(o.zs || choose(hz, hx, 'z'), 'z');
             net = { xs, zs, W, SW };
             const span = (u, h) => R ? Math.sqrt(Math.max(0, R * R - u * u)) : h;
-            STREET_NETS.push({ wx: ENV.toWorldX(c.x), wz: ENV.toWorldZ(c.y), xs, zs, W, SW,
-                spanX: xs.map(u => span(u, hz)), spanZ: zs.map(u => span(u, hx)),
-                cross: xs.flatMap(x => zs.filter(z => inside(x, z)).map(z => [x, z])) });
             // Aceras, calzada, línea central, cruces y pasos de cebra
             for (const u of xs) root.g('rect', u, 0, W + SW * 2, span(u, hz) * 2 + 6, GC.sidewalk);
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 6, W + SW * 2, GC.sidewalk);
@@ -4004,8 +3999,7 @@ export function buildTownMeshes(scene, towns) {
     scene.add(group);
     towns._groups.set(scene, group);
     attachTownModels(group, towns);   // (modelos de los packs encima de algunas cajas: Models3D.js)
-    if (KENNEY_ROADS) attachRoadTiles(group, towns.streets || [], terrainGroundAt);   // (?carreteras=kenney)
-    else buildRoadDecals(group, towns);
+    buildRoadDecals(group, towns);
     return group;
 }
 
