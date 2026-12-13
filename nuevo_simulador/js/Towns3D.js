@@ -28,9 +28,100 @@ function makeGeometries() {
     return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock };
 }
 
+// Detalle de superficie en el shader (sin texturas que cargar), para que las cajas lisas no parezcan
+// de plástico y peguen con el suelo y los árboles:
+//  - variación suave de color (revoco, manchas) en coordenadas de mundo,
+//  - sombra de contacto y algo de suciedad al pie de cada pieza (los primeros ~0,6 m),
+//  - en los tejados (gable), hileras de tejas con un tono distinto cada una.
+const SURF_GLSL = /* glsl */`
+float stfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float stfNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(stfHash(i), stfHash(i + vec2(1, 0)), f.x), mix(stfHash(i + vec2(0, 1)), stfHash(i + vec2(1, 1)), f.x), f.y);
+}`;
+function surfaceDetail(mat, kind) {
+    mat.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize;')
+            .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+                {
+                    mat4 stfM = modelMatrix;
+                    #ifdef USE_INSTANCING
+                    stfM = modelMatrix * instanceMatrix;
+                    #endif
+                    vStfW = (stfM * vec4(transformed, 1.0)).xyz;
+                    vStfN = normalize(mat3(stfM) * objectNormal);
+                    float sy = length(stfM[1].xyz);
+                    vStfH = transformed.y * sy;                     // altura sobre la base de la pieza (m)
+                    vStfSize = min(sy, max(length(stfM[0].xyz), length(stfM[2].xyz)));
+                }`);
+        sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize;' + SURF_GLSL)
+            .replace('#include <color_fragment>', `#include <color_fragment>
+                {
+                    vec3 n = abs(vStfN);
+                    vec2 uv = n.y > 0.6 ? vStfW.xz : (n.x > n.z ? vStfW.zy : vStfW.xy);
+                    float big = stfNoise(uv * 0.35) * 0.55 + stfNoise(uv * 1.3) * 0.3 + stfNoise(uv * 4.0) * 0.15;   // manchas
+                    float fine = stfNoise(uv * 14.0);                                     // grano
+                    float v = 0.78 + 0.26 * big + 0.1 * (fine - 0.5);
+                    ${kind === 'wood' ? `
+                    // Madera: tablas horizontales de 0,22 m con su tono, juntas oscuras y veta alargada
+                    if (n.y < 0.5) {
+                        float along = n.x > n.z ? vStfW.z : vStfW.x;
+                        float row = vStfW.y / 0.22;
+                        float pv = stfHash(vec2(floor(row), floor((along + stfHash(vec2(floor(row), 7.0)) * 3.0) / 3.2)));
+                        float fw = max(fwidth(row), 1e-4);
+                        float seam = 1.0 - smoothstep(0.0, fw * 1.5 + 0.05, min(fract(row), 1.0 - fract(row)));
+                        float grain = stfNoise(vec2(along * 1.2, vStfW.y * 22.0));
+                        float fade = 1.0 - smoothstep(0.3, 0.6, fw);
+                        v *= mix(1.0, (0.82 + 0.24 * pv) * (0.92 + 0.1 * grain) * (1.0 - 0.38 * seam), fade);
+                        if (vStfSize > 0.9) v *= mix(0.72, 1.0, smoothstep(0.0, 0.8, vStfH));
+                    } else v *= 0.9 + 0.12 * stfNoise(vStfW.xz * vec2(1.0, 18.0));` : kind === 'brick' ? `
+                    // Ladrillo: hileras de 0,25 m a matajuntas, cada pieza con su tono y llagas claras
+                    // (las juntas se difuminan de lejos para que no haga muaré)
+                    if (n.y < 0.5) {
+                        float along = n.x > n.z ? vStfW.z : vStfW.x;
+                        float row = vStfW.y / 0.25;
+                        float col = (along + mod(floor(row), 2.0) * 0.3) / 0.6;
+                        float bv = stfHash(vec2(floor(row), floor(col)));
+                        vec2 f = vec2(fract(col), fract(row));
+                        vec2 fw = max(fwidth(vec2(col, row)), vec2(1e-4));
+                        vec2 j = smoothstep(vec2(0.0), fw * 1.5 + vec2(0.03, 0.06), min(f, 1.0 - f));
+                        float mortar = 1.0 - j.x * j.y;
+                        float fade = 1.0 - smoothstep(0.25, 0.5, max(fw.x, fw.y));
+                        v *= mix(1.0, (0.84 + 0.22 * bv) * mix(1.0, 1.45, mortar), fade);
+                        float foot = smoothstep(0.0, 0.65, vStfH);
+                        if (vStfSize > 0.9) v *= mix(0.74, 1.0, foot);
+                    }` : kind === 'roof' ? `
+                    // Tejas: hileras a lo largo de la pendiente, cada teja con su tono
+                    float along = (abs(vStfN.x) > abs(vStfN.z) ? vStfW.z : vStfW.x);
+                    float row = vStfW.y / 0.32;
+                    float tile = (along + mod(floor(row), 2.0) * 0.21) / 0.42;
+                    float tv = stfHash(vec2(floor(row), floor(tile)));
+                    float gap = smoothstep(0.0, 0.12, fract(row)) * (0.82 + 0.18 * smoothstep(0.0, 0.06, min(fract(tile), 1.0 - fract(tile))));
+                    v *= (0.86 + 0.16 * tv) * (0.72 + 0.28 * gap);` : `
+                    // Pie de las piezas grandes y verticales: sombra de contacto y suciedad
+                    if (vStfSize > 0.9 && n.y < 0.5) {
+                        float foot = smoothstep(0.0, 1.1, vStfH + 0.25 * (stfNoise(uv * vec2(2.0, 0.5)) - 0.5));
+                        v *= mix(0.66 + 0.1 * fine, 1.0, foot);
+                        // churretes: vetas verticales suaves que bajan desde arriba
+                        float streak = stfNoise(vec2((n.x > n.z ? vStfW.z : vStfW.x) * 3.0, vStfW.y * 0.15));
+                        v *= 1.0 - 0.07 * smoothstep(0.55, 0.9, streak);
+                    }`}
+                    // (albedo algo más bajo: con el sol fuerte las paredes claras salían quemadas, sin detalle)
+                    diffuseColor.rgb *= v * ${kind === 'roof' ? '0.95' : '0.84'};
+                }`);
+    };
+    mat.customProgramCacheKey = () => 'stf-surf-' + kind;
+    return mat;
+}
+
 function makeMaterials() {
     return {
-        std: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0 }),
+        std: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0 }), 'wall'),
+        wood: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'wood'),
+        brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
+        roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
         flat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }),
         glass: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
         metal: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.7 }),
@@ -42,6 +133,8 @@ function makeMaterials() {
     };
 }
 
+const BRICK_COLORS = new Set(['#8a4b38', '#9c5a43', '#7a3f31', '#a8664b', '#6f4a3b']);   // (= PAL.brick)
+const WOOD_COLORS = new Set(['#8b5a2b', '#a0522d', '#6b4226', '#7a4b2a', '#a16207', '#3f2a1d']);   // (PAL.wood y maderas sueltas)
 class Kit {
     constructor() { this.items = new Map(); }
     // tone (-1..1): matiz propio de cada edificio, para que dos casas con el mismo color de paleta
@@ -49,6 +142,10 @@ class Kit {
     // nr: la pieza no cuenta para la rejilla física de World (interiores: su física son las piezas de MAP)
     // piece: pieza física (de MAP) a la que pertenece; si se rompe, se oculta (ver setPieceVisible)
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
+        if (mat === 'std' && type === 'box') {   // (fachadas de ladrillo y de madera: con hileras / tablas)
+            if (BRICK_COLORS.has(color)) mat = 'brick';
+            else if (WOOD_COLORS.has(color)) mat = 'wood';
+        }
         const key = type + '|' + mat;
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
@@ -75,9 +172,9 @@ class Kit {
                 if (!chunks.has(ck)) chunks.set(ck, []);
                 chunks.get(ck).push(it);
             }
-            const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
+            const toned = mat === 'std' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood';
             for (const [ck, list] of chunks) {
-                const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
+                const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || mats[mat], list.length);
                 mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
                 fresh.add(mesh);
                 list.forEach((it, k) => {
