@@ -220,9 +220,6 @@ const PAL = {
     containers: ['#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ea580c', '#9f1239', '#475569'],
 };
 // Colores del suelo pintado
-// Marcas viales: las nuevas (pasos de cebra anchos de bordillo a bordillo, líneas de borde, discontinua
-// central más larga) o las de antes con ?marcas=antes (para compararlas)
-const OLD_MARKS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('marcas') === 'antes';
 const DECAL = { decal: true };   // marcas como pintura en 3D (nítidas), no en la textura del terreno
 const GC = {
     asphalt: '#575b61', asphaltDark: '#4a4e54', sidewalk: '#cbc6ba', curb: '#e4e0d6', dash: '#f1eee4', yellow: '#e8c547',
@@ -3678,44 +3675,31 @@ function makeTown(ctx) {
             for (const u of xs) root.g('rect', u, 0, W, span(u, hz) * 2 + 8, GC.asphalt);
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 8, W, GC.asphalt);
             const nearCross = (v, list, pad = 3) => list.some(l => Math.abs(v - l) < W / 2 + SW + pad);
-            if (OLD_MARKS) {
-                for (const u of xs) for (let v = -span(u, hz) + 3; v < span(u, hz) - 3; v += 6) if (!nearCross(v, zs)) root.g('rect', u, v, 0.35, 3, GC.dash);
-                for (const u of zs) for (let v = -span(u, hx) + 3; v < span(u, hx) - 3; v += 6) if (!nearCross(v, xs)) root.g('rect', v, u, 3, 0.35, GC.dash);
-            } else {
-                // Discontinua central (3 m de trazo, 4 m de hueco) y líneas de borde continuas a 0,45 m del
-                // bordillo; todo se corta antes de los pasos de cebra
-                const CUT = 5.6, eo = W / 2 - 0.45;
-                const lines = (u, h, isX, list) => {
-                    const P = (a, b, w, l) => isX ? root.g('rect', u + a, b, w, l, GC.dash, DECAL) : root.g('rect', b, u + a, l, w, GC.dash, DECAL);
-                    for (let v = -h + 2; v < h - 2; v += 7) if (!nearCross(v - 1.5, list, CUT) && !nearCross(v + 1.5, list, CUT)) P(0, v, 0.3, 3);
-                    // Tramos continuos entre cruces
-                    const stops = [-h - 99, ...list.filter(l => Math.abs(l) < h + 99).sort((a, b) => a - b), h + 99];
-                    for (let i = 0; i < stops.length - 1; i++) {
-                        const a = Math.max(-h, stops[i] + W / 2 + SW + CUT), b = Math.min(h, stops[i + 1] - W / 2 - SW - CUT);
-                        if (b - a > 1) for (const sd of [-1, 1]) P(sd * eo, (a + b) / 2, 0.2, b - a);
-                    }
-                };
-                for (const u of xs) lines(u, span(u, hz), true, zs);
-                for (const u of zs) lines(u, span(u, hx), false, xs);
-            }
+            // Discontinua central (3 m de trazo, 4 m de hueco) y líneas de borde continuas a 0,45 m del
+            // bordillo; todo se corta antes de los pasos de cebra
+            const CUT = 5.6, eo = W / 2 - 0.45;
+            const lines = (u, h, isX, list) => {
+                const P = (a, b, w, l) => isX ? root.g('rect', u + a, b, w, l, GC.dash, DECAL) : root.g('rect', b, u + a, l, w, GC.dash, DECAL);
+                for (let v = -h + 2; v < h - 2; v += 7) if (!nearCross(v - 1.5, list, CUT) && !nearCross(v + 1.5, list, CUT)) P(0, v, 0.3, 3);
+                // Tramos continuos entre cruces
+                const stops = [-h - 99, ...list.filter(l => Math.abs(l) < h + 99).sort((a, b) => a - b), h + 99];
+                for (let i = 0; i < stops.length - 1; i++) {
+                    const a = Math.max(-h, stops[i] + W / 2 + SW + CUT), b = Math.min(h, stops[i + 1] - W / 2 - SW - CUT);
+                    if (b - a > 1) for (const sd of [-1, 1]) P(sd * eo, (a + b) / 2, 0.2, b - a);
+                }
+            };
+            for (const u of xs) lines(u, span(u, hz), true, zs);
+            for (const u of zs) lines(u, span(u, hx), false, xs);
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z)) continue;
                 root.g('rect', x, z, W, W, GC.asphalt);
-                if (OLD_MARKS) {
-                    for (const s of [-1, 1]) for (let k = 0; k < 5; k++) {
-                        const t = -W / 2 + 0.9 + k * (W - 1.8) / 4;
-                        root.g('rect', x + t, z + s * (W / 2 + SW + 1.2), 0.55, 2.4, GC.dash);
-                        root.g('rect', x + s * (W / 2 + SW + 1.2), z + t, 2.4, 0.55, GC.dash);
-                    }
-                } else {
-                    // Paso de cebra de bordillo a bordillo: franjas de 0,5 m con 0,5 m de hueco, 3,5 m de largo,
-                    // justo después de la esquina de la acera
-                    const n = Math.floor((W - 0.6) / 1.0), w0 = -(n - 1) * 0.5, d = W / 2 + SW + 2.1;
-                    for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
-                        const t = w0 + k * 1.0;
-                        root.g('rect', x + t, z + s * d, 0.5, 3.5, GC.dash, DECAL);
-                        root.g('rect', x + s * d, z + t, 3.5, 0.5, GC.dash, DECAL);
-                    }
+                // Paso de cebra de bordillo a bordillo: franjas de 0,5 m con 0,5 m de hueco, 3,5 m de largo,
+                // justo después de la esquina de la acera
+                const n = Math.floor((W - 0.6) / 1.0), w0 = -(n - 1) * 0.5, d = W / 2 + SW + 2.1;
+                for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
+                    const t = w0 + k * 1.0;
+                    root.g('rect', x + t, z + s * d, 0.5, 3.5, GC.dash, DECAL);
+                    root.g('rect', x + s * d, z + t, 3.5, 0.5, GC.dash, DECAL);
                 }
             }
             // Ocupación: nada (árboles, casas sueltas) encima de las calles
@@ -3860,8 +3844,8 @@ function makeTown(ctx) {
             // Cruces: línea de detención antes de cada paso de cebra, placas, stop y bolardos
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z, 6)) continue;
-                const e = OLD_MARKS ? W / 2 + SW + 2.8 : W / 2 + SW + 4.7, sl = OLD_MARKS ? W / 2 - 0.4 : W / 2 - 0.6;
-                const dk = OLD_MARKS ? {} : DECAL;
+                const e = W / 2 + SW + 4.7, sl = W / 2 - 0.6;
+                const dk = DECAL;
                 root.g('rect', x - W / 4, z - e, sl, 0.5, GC.dash, dk);
                 root.g('rect', x + W / 4, z + e, sl, 0.5, GC.dash, dk);
                 root.g('rect', x + e, z - W / 4, 0.5, sl, GC.dash, dk);
