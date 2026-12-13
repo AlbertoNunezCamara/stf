@@ -1081,9 +1081,9 @@ export function initWorld() {
             // Sin puerta útil no se entra: tampoco hay cofres dentro
             const P = (v) => ({ x: v[0], y: v[1], z: v[2] });
             const ramps = nav.edges.filter(e => e[2]).flatMap(([a, b, via]) => via.length === 6 ? [
-                // Escalera en U (Towns3D): tramo A (via 1→2), descansillo y tramo B (via 4→5); upRest/downRest:
+                // Escalera en U (Towns3D): tramo A (via 0→1), descansillo y tramo B (via 4→5); upRest/downRest:
                 // lo que queda de camino hasta la planta de arriba / de abajo
-                { a, b, low: P(via[1]), high: P(via[2]), upRest: via.slice(3).map(P), downRest: [P(via[0])] },
+                { a, b, low: P(via[0]), high: P(via[1]), upRest: via.slice(2).map(P), downRest: [] },
                 { a, b, low: P(via[4]), high: P(via[5]), upRest: [], downRest: via.slice(0, 4).reverse().map(P) },
             ] : [{
                 // (el tramo son los dos últimos puntos; antes puede haber uno de aproximación en el rellano)
