@@ -11,7 +11,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createNormalTexture } from './SplatMaterial.js';
 
-const SUN_ELEVATION = 42;   // grados
+const SUN_ELEVATION = 36;   // (sol de media tarde: sombras más largas y luz más cálida)
+const SUN_ELEVATION_OLD = 42;   // grados
 const SUN_AZIMUTH = 135;    // grados
 const FOG_COLOR = '#b4d6ee';
 import { SEA_LEVEL } from './Terrain3D.js';
@@ -21,10 +22,10 @@ import { SEA_LEVEL } from './Terrain3D.js';
 const GRADE_SHADER = {
     uniforms: {
         tDiffuse: { value: null },
-        uContrast: { value: 1.06 },
-        uSaturation: { value: 1.1 },
-        uShadowTint: { value: new THREE.Vector3(-0.012, 0.0, 0.02) },
-        uHighlightTint: { value: new THREE.Vector3(0.02, 0.008, -0.015) },
+        uContrast: { value: 1.1 },
+        uSaturation: { value: 1.16 },
+        uShadowTint: { value: new THREE.Vector3(-0.018, 0.0, 0.03) },
+        uHighlightTint: { value: new THREE.Vector3(0.03, 0.014, -0.02) },
         uVignette: { value: 0.18 },
     },
     vertexShader: /* glsl */`
@@ -47,16 +48,20 @@ const GRADE_SHADER = {
         }`,
 };
 
+export const QUALITIES = ['ultra', 'high', 'medium', 'low'];
+const QUALITY_KEY = 'stf_gfx_quality';
+
 export class Atmosphere {
     constructor(renderer, scene, camera) {
         this.renderer = renderer;
         this.scene = scene;
         this.camera = camera;
-        this.quality = 'low'; // Rendimiento competitivo por defecto
+        // Calidad gráfica guardada (la misma en el simulador, el modo Jugar y el editor); por defecto Media
+        this.quality = (typeof localStorage !== 'undefined' && QUALITIES.includes(localStorage.getItem(QUALITY_KEY))) ? localStorage.getItem(QUALITY_KEY) : 'medium';
         this.time = 0;
 
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 0.95;
+        renderer.toneMappingExposure = 1.0;
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.BasicShadowMap; // Modo rápido por defecto
 
@@ -92,11 +97,13 @@ export class Atmosphere {
         const ground = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#56743a', side: THREE.BackSide }));
         envScene.add(ground);
         this.scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+        // (algo menos de luz de entorno: las sombras del sol se marcan más, como a media tarde)
+        this.scene.environmentIntensity = 0.7;
         pmrem.dispose();
     }
 
     initLights() {
-        const sun = this.sun = new THREE.DirectionalLight('#fff3d6', 3.0);
+        const sun = this.sun = new THREE.DirectionalLight('#ffe6bf', 3.6);
         sun.castShadow = true;
         sun.shadow.mapSize.set(512, 512); // 512 por defecto para rendimiento máximo
         sun.shadow.bias = -0.0003;
@@ -105,7 +112,7 @@ export class Atmosphere {
         sun.shadow.camera.far = 1600;
         this.scene.add(sun, sun.target);
         // Relleno del cielo algo azulado: las sombras quedan frescas y con color, no grises
-        this.hemi = new THREE.HemisphereLight('#bfdcff', '#6b8a45', 0.5);
+        this.hemi = new THREE.HemisphereLight('#cbe3ff', '#7a8a4f', 0.35);
         this.scene.add(this.hemi);
     }
 
@@ -296,15 +303,15 @@ export class Atmosphere {
         const composer = this.composer = new EffectComposer(this.renderer, rt);
         composer.addPass(new RenderPass(this.scene, this.camera));
         const ao = this.aoPass = new GTAOPass(this.scene, this.camera, width, height);
-        ao.updateGtaoMaterial({ radius: 2.5, distanceExponent: 1.5, thickness: 2, scale: 1.2, samples: 8 });
+        ao.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.4, thickness: 2, scale: 1.5, samples: 8 });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
-        ao.blendIntensity = 0.8;
+        ao.blendIntensity = 1.0;
         // El AO va a media resolución (¼ de los píxeles): es un sombreado suave, apenas se nota
         const aoSetSize = ao.setSize.bind(ao);
         ao.setSize = (w, h) => aoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
         ao.setSize(width, height);
         composer.addPass(ao);
-        const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.18, 0.6, 0.92);
+        const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.55, 0.86);
         composer.addPass(bloom);
         composer.addPass(new OutputPass());
         composer.addPass(this.gradePass = new ShaderPass(GRADE_SHADER));
@@ -312,20 +319,22 @@ export class Atmosphere {
     }
 
     setQuality(q) {
+        if (!QUALITIES.includes(q)) return;
         this.quality = q;
+        try { localStorage.setItem(QUALITY_KEY, q); } catch { /* sin almacenamiento */ }
         this.applyQuality();
     }
 
     // Coste por calidad. Siempre a 1× de densidad de píxeles (1,5× costaba 2,25 veces más por píxel); los
     // bordes los suaviza el MSAA. El AO es lo más caro con diferencia (vuelve a dibujar toda la escena
     // para sacar las normales), por eso solo va en Ultra.
-    //  - Ultra: MSAA 4×, AO (a media resolución) + bloom, sombras 2048
-    //  - Alta:  MSAA 4×, bloom, sombras 2048
-    //  - Media: MSAA 2×, bloom, sombras 1024
+    //  - Ultra: MSAA 4×, AO (a media resolución) + bloom, sombras 4096 suavizadas
+    //  - Alta:  MSAA 4×, AO (a media resolución) + bloom, sombras 2048 suavizadas
+    //  - Media: MSAA 2×, bloom y color, sombras 1024 filtradas (PCF)
     //  - Baja:  antialias del canvas, sin posprocesado, sombras 512 (MÁXIMO RENDIMIENTO)
     applyQuality() {
         if (!this.composer) return;
-        this.aoPass.enabled = this.quality === 'ultra';
+        this.aoPass.enabled = this.quality === 'ultra' || this.quality === 'high';
         this.bloomPass.enabled = this.quality !== 'low';
         const samples = this.quality === 'ultra' ? 4 : this.quality === 'high' ? 4 : this.quality === 'medium' ? 2 : 0;
         for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
@@ -337,11 +346,11 @@ export class Atmosphere {
             const s = this.renderer.getSize(new THREE.Vector2());
             this.resize(s.x, s.y);
         }
-        const mapSize = this.quality === 'ultra' ? 2048 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
+        const mapSize = this.quality === 'ultra' ? 4096 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
         this.sun.shadow.mapSize.setScalar(mapSize);
         // Tipo de sombras: Básicas (rápidas) en Baja/Media; suavizadas en Alta/Ultra
         const needsSoft = this.quality === 'high' || this.quality === 'ultra';
-        const newType = needsSoft ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+        const newType = needsSoft ? THREE.PCFSoftShadowMap : this.quality === 'medium' ? THREE.PCFShadowMap : THREE.BasicShadowMap;
         if (this.renderer.shadowMap.type !== newType) {
             this.renderer.shadowMap.type = newType;
         }

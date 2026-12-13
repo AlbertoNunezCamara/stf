@@ -44,6 +44,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 1, 5000);
 camera.position.set(0, 330, 360);
 const atmosphere = new Atmosphere(renderer, scene, camera);
+atmosphere.initPost(innerWidth, innerHeight);   // (AO, bloom y color según la calidad guardada)
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
 controls.maxPolarAngle = Math.PI * 0.48;

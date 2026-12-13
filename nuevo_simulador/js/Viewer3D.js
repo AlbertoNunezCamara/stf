@@ -501,7 +501,7 @@ export class Viewer3D {
                     <option value="ultra">💎 Ultra</option>
                     <option value="high">✨ Alta</option>
                     <option value="medium">Media</option>
-                    <option value="low" selected>⚡ Baja (Recomendada)</option>
+                    <option value="low">⚡ Baja (máximo rendimiento)</option>
                 </select>
                 </div>
             </div>
@@ -518,8 +518,8 @@ export class Viewer3D {
             const q = this.qualitySelect.value;
             this.atmosphere.setQuality(q);
         });
-        // Aplicar la calidad que tiene el selector al arrancar (por defecto 'low')
-        if (this.atmosphere) this.atmosphere.setQuality(this.qualitySelect.value);
+        // La calidad guardada (Atmosphere la lee de localStorage; por defecto Media)
+        if (this.atmosphere) { this.qualitySelect.value = this.atmosphere.quality; this.atmosphere.applyQuality(); }
         this.playerSelect.addEventListener('change', () => {
             this.followId = this.playerSelect.value || null;
             this.setCameraMode('follow');
