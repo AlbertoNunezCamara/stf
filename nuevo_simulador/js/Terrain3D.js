@@ -1078,6 +1078,7 @@ const RIVERBED_COLOR = new THREE.Color('#2f6f86');
 function paintGroundPlan(ctx, size, mode = 'overlay') {
     const pu = size / 100, ppm = pu / S;
     for (const p of getGroundPlan()) {
+        if (p.decal) continue;   // (marcas viales en 3D: Towns3D.buildRoadDecals)
         const w = p.w * ppm, h = p.h * ppm, cls = p.t === 'ring' ? 0 : groundClass(p.c);
         let col = p.c;
         if (mode === 'auto') col = `rgb(${cls * 20},0,0)`;

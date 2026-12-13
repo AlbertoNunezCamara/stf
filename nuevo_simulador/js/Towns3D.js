@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { attachTownModels } from './Models3D.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
-import { POI_VISUAL_SCALE } from './Terrain3D.js';
+import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
 const PI = Math.PI;
 
@@ -155,7 +155,7 @@ function anchor(kit, mx, my, gy, rot) {
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
         kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
-        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw });
+        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}) });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
     let fitted = false;
     b.toMap = (dx, dz) => [(wx + dx * c + dz * s - ENV.toWorldX(0)) / S, (wz - dx * s + dz * c - ENV.toWorldZ(0)) / S];
@@ -220,6 +220,10 @@ const PAL = {
     containers: ['#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ea580c', '#9f1239', '#475569'],
 };
 // Colores del suelo pintado
+// Marcas viales: las nuevas (pasos de cebra anchos de bordillo a bordillo, líneas de borde, discontinua
+// central más larga) o las de antes con ?marcas=antes (para compararlas)
+const OLD_MARKS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('marcas') === 'antes';
+const DECAL = { decal: true };   // marcas como pintura en 3D (nítidas), no en la textura del terreno
 const GC = {
     asphalt: '#575b61', asphaltDark: '#4a4e54', sidewalk: '#cbc6ba', curb: '#e4e0d6', dash: '#f1eee4', yellow: '#e8c547',
     paving: '#b5afa3', pavingDark: '#9d978c', pavingWarm: '#c4b49a', tiles: '#d6cfc0',
@@ -3673,16 +3677,45 @@ function makeTown(ctx) {
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 8, W + 0.4, GC.curb);
             for (const u of xs) root.g('rect', u, 0, W, span(u, hz) * 2 + 8, GC.asphalt);
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 8, W, GC.asphalt);
-            const nearCross = (v, list) => list.some(l => Math.abs(v - l) < W / 2 + SW + 3);
-            for (const u of xs) for (let v = -span(u, hz) + 3; v < span(u, hz) - 3; v += 6) if (!nearCross(v, zs)) root.g('rect', u, v, 0.35, 3, GC.dash);
-            for (const u of zs) for (let v = -span(u, hx) + 3; v < span(u, hx) - 3; v += 6) if (!nearCross(v, xs)) root.g('rect', v, u, 3, 0.35, GC.dash);
+            const nearCross = (v, list, pad = 3) => list.some(l => Math.abs(v - l) < W / 2 + SW + pad);
+            if (OLD_MARKS) {
+                for (const u of xs) for (let v = -span(u, hz) + 3; v < span(u, hz) - 3; v += 6) if (!nearCross(v, zs)) root.g('rect', u, v, 0.35, 3, GC.dash);
+                for (const u of zs) for (let v = -span(u, hx) + 3; v < span(u, hx) - 3; v += 6) if (!nearCross(v, xs)) root.g('rect', v, u, 3, 0.35, GC.dash);
+            } else {
+                // Discontinua central (3 m de trazo, 4 m de hueco) y líneas de borde continuas a 0,45 m del
+                // bordillo; todo se corta antes de los pasos de cebra
+                const CUT = 5.6, eo = W / 2 - 0.45;
+                const lines = (u, h, isX, list) => {
+                    const P = (a, b, w, l) => isX ? root.g('rect', u + a, b, w, l, GC.dash, DECAL) : root.g('rect', b, u + a, l, w, GC.dash, DECAL);
+                    for (let v = -h + 2; v < h - 2; v += 7) if (!nearCross(v - 1.5, list, CUT) && !nearCross(v + 1.5, list, CUT)) P(0, v, 0.3, 3);
+                    // Tramos continuos entre cruces
+                    const stops = [-h - 99, ...list.filter(l => Math.abs(l) < h + 99).sort((a, b) => a - b), h + 99];
+                    for (let i = 0; i < stops.length - 1; i++) {
+                        const a = Math.max(-h, stops[i] + W / 2 + SW + CUT), b = Math.min(h, stops[i + 1] - W / 2 - SW - CUT);
+                        if (b - a > 1) for (const sd of [-1, 1]) P(sd * eo, (a + b) / 2, 0.2, b - a);
+                    }
+                };
+                for (const u of xs) lines(u, span(u, hz), true, zs);
+                for (const u of zs) lines(u, span(u, hx), false, xs);
+            }
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z)) continue;
                 root.g('rect', x, z, W, W, GC.asphalt);
-                for (const s of [-1, 1]) for (let k = 0; k < 5; k++) {
-                    const t = -W / 2 + 0.9 + k * (W - 1.8) / 4;
-                    root.g('rect', x + t, z + s * (W / 2 + SW + 1.2), 0.55, 2.4, GC.dash);
-                    root.g('rect', x + s * (W / 2 + SW + 1.2), z + t, 2.4, 0.55, GC.dash);
+                if (OLD_MARKS) {
+                    for (const s of [-1, 1]) for (let k = 0; k < 5; k++) {
+                        const t = -W / 2 + 0.9 + k * (W - 1.8) / 4;
+                        root.g('rect', x + t, z + s * (W / 2 + SW + 1.2), 0.55, 2.4, GC.dash);
+                        root.g('rect', x + s * (W / 2 + SW + 1.2), z + t, 2.4, 0.55, GC.dash);
+                    }
+                } else {
+                    // Paso de cebra de bordillo a bordillo: franjas de 0,5 m con 0,5 m de hueco, 3,5 m de largo,
+                    // justo después de la esquina de la acera
+                    const n = Math.floor((W - 0.6) / 1.0), w0 = -(n - 1) * 0.5, d = W / 2 + SW + 2.1;
+                    for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
+                        const t = w0 + k * 1.0;
+                        root.g('rect', x + t, z + s * d, 0.5, 3.5, GC.dash, DECAL);
+                        root.g('rect', x + s * d, z + t, 3.5, 0.5, GC.dash, DECAL);
+                    }
                 }
             }
             // Ocupación: nada (árboles, casas sueltas) encima de las calles
@@ -3827,11 +3860,12 @@ function makeTown(ctx) {
             // Cruces: línea de detención antes de cada paso de cebra, placas, stop y bolardos
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z, 6)) continue;
-                const e = W / 2 + SW + 2.8;
-                root.g('rect', x - W / 4, z - e, W / 2 - 0.4, 0.5, GC.dash);
-                root.g('rect', x + W / 4, z + e, W / 2 - 0.4, 0.5, GC.dash);
-                root.g('rect', x + e, z - W / 4, 0.5, W / 2 - 0.4, GC.dash);
-                root.g('rect', x - e, z + W / 4, 0.5, W / 2 - 0.4, GC.dash);
+                const e = OLD_MARKS ? W / 2 + SW + 2.8 : W / 2 + SW + 4.7, sl = OLD_MARKS ? W / 2 - 0.4 : W / 2 - 0.6;
+                const dk = OLD_MARKS ? {} : DECAL;
+                root.g('rect', x - W / 4, z - e, sl, 0.5, GC.dash, dk);
+                root.g('rect', x + W / 4, z + e, sl, 0.5, GC.dash, dk);
+                root.g('rect', x + e, z - W / 4, 0.5, sl, GC.dash, dk);
+                root.g('rect', x - e, z + W / 4, 0.5, sl, GC.dash, dk);
                 const c = W / 2 + SW - 0.4;
                 if (rng() < p) place(x + c, z - c, 0, A.streetSign);
                 if (stops) { place(x + c, z + c, PI, A.stopSign); place(x - c, z - c, 0, A.stopSign); }
@@ -3968,7 +4002,40 @@ export function buildTownMeshes(scene, towns) {
     scene.add(group);
     towns._groups.set(scene, group);
     attachTownModels(group, towns);   // (modelos de los packs encima de algunas cajas: Models3D.js)
+    buildRoadDecals(group, towns);
     return group;
+}
+
+// Marcas viales nítidas: planos blancos pegados al suelo (los trazos largos, en trozos de 4 m para
+// seguir el relieve). La textura del terreno no tiene resolución para líneas de 20-50 cm.
+let decalMat = null;
+function buildRoadDecals(group, towns) {
+    const list = [];
+    for (const p of towns.ground || []) {
+        if (!p.decal) continue;
+        const long = Math.max(p.w, p.h), n = Math.max(1, Math.ceil(long / 4)), alongW = p.w >= p.h;
+        const c = Math.cos(p.r), s = Math.sin(p.r);
+        for (let k = 0; k < n; k++) {
+            const t = (k + 0.5) / n - 0.5, dx = alongW ? t * p.w : 0, dz = alongW ? 0 : t * p.h;
+            const wx = tWX(p.x) + dx * c + dz * s, wz = tWZ(p.y) - dx * s + dz * c;
+            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r]);
+        }
+    }
+    if (!list.length) return;
+    decalMat ||= new THREE.MeshStandardMaterial({ color: '#f1eee4', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const mesh = new THREE.InstancedMesh(geo, decalMat, list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
+    const S = 8, H = 400;
+    list.forEach(([wx, wz, w, h, r], i) => {
+        const gy = terrainGroundAt((wx + H) / S, (wz + H) / S);
+        q.setFromAxisAngle(up, r); v.set(wx, gy + 0.03, wz); sc.set(w, 1, h);
+        mesh.setMatrixAt(i, m.compose(v, q, sc));
+    });
+    mesh.receiveShadow = true;
+    mesh.userData.shared = false;
+    mesh.name = 'marcas-viales';
+    group.add(mesh);
 }
 
 // Losas de azotea, cornisas anchas y tapas que se pusieron enteras encima de los forjados de un
