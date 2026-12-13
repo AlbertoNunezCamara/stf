@@ -9,7 +9,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShap
     gridLevel, LEVEL_M, POI_VISUAL_SCALE, getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
-import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
+import { DRAFT_KEY, setEditsSource, readPublished, publishedStamp, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
 import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
 import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
@@ -2027,7 +2027,7 @@ async function saveDraft() {
     clearTimeout(saveTimer);
     saveTimer = null;
     try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(await currentWorld()));
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...(await currentWorld()), pubStamp: publishedStamp }));
         status('Borrador guardado.');
     } catch (e) {
         console.error(e);

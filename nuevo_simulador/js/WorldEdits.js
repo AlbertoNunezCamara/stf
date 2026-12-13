@@ -29,9 +29,23 @@ export async function readPublished() {
     }
 }
 
+// Huella del mapa publicado del que sale el borrador (draft.pubStamp): si data/mundo.json cambia después
+// (otro mapa publicado, cambios subidos a main…), el editor avisa en vez de seguir con el borrador viejo
+export let publishedStamp = null;
+const stampOf = (o) => { const t = JSON.stringify(o || null); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + ':' + t.length; };
 export async function loadWorldEdits() {
     const useDraft = source ? source === 'draft' : typeof location !== 'undefined' && new URLSearchParams(location.search).has('borrador');
-    return (useDraft && readDraft()) || readPublished();
+    const draft = useDraft ? readDraft() : null;
+    if (!draft) { const pub = await readPublished(); publishedStamp = stampOf(pub); return pub; }
+    if (source !== 'draft') return draft;   // (el juego con ?borrador=1)
+    const pub = await readPublished();
+    publishedStamp = stampOf(pub);
+    if (pub && draft.pubStamp !== publishedStamp && typeof confirm === 'function' &&
+        confirm('El mapa publicado (data/mundo.json) ha cambiado desde que empezaste este borrador.\n\nAceptar: abrir el mapa publicado (se descarta el borrador).\nCancelar: seguir con el borrador.')) {
+        localStorage.removeItem(DRAFT_KEY);
+        return pub;
+    }
+    return draft;
 }
 
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());

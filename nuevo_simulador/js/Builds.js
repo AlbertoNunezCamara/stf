@@ -698,7 +698,7 @@ export function surfaceHeight(q, u, v) {
             ? (u + v <= 1 ? A + (B - A) * u + (C - A) * v : D + (C - D) * (1 - u) + (B - D) * (1 - v))
             : (u >= v ? A + (B - A) * u + (D - B) * v : A + (D - C) * u + (C - A) * v);
     }
-    if (!q.rp) return (q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u) * LEVEL_H;
+    if (!q.rp) return (q.dir === 0 ? 1 - v : q.dir === 1 ? u : q.dir === 2 ? v : 1 - u) * LEVEL_H * (q.rise || 1);   // (rise: tramos de media planta de las escaleras en U del mapa)
     const c = Math.min(1, Math.floor(u * 2)), r = Math.min(1, Math.floor(v * 2));
     const e = q.rp[r * 2 + c];
     return e ? rampCellH(e, u * 2 - c, v * 2 - r) * LEVEL_H : null;
@@ -1240,6 +1240,7 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
         for (const q of piecesIn(I, gx, gy)) {
             if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
             if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
+            if (q.static && q.kind === 'ramp' && q.rise && bottomOf(q) > z + 1) continue;   // (escaleras en U del mapa: el tramo de encima, a media planta, no cuenta)
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
             // El cono sin editar (pendiente CONE_H en 2 m) se sube andando aunque sea empinado
