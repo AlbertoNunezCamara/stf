@@ -6,12 +6,13 @@
 //    y con eso se generan el heightmap, el splat map de materiales y la capa de calles.
 import * as THREE from 'three';
 import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
-import { layoutTowns, buildTownMeshes, getGroundPlan } from './Towns3D.js';
+import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits, addTownTrees } from './Towns3D.js';
 import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
-import { loadWorldEdits, decodeRelief } from './WorldEdits.js';
+import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
+import { applyItemEdits } from './itemEdits.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -95,11 +96,12 @@ export const BIOME = { WATER: 0, SNOW: 1, SAND: 2, GRASS: 3, DRY: 4, FOREST: 5, 
 // El mar es un plano a SEA_LEVEL; los ríos y lagos tienen su propia superficie, a DROP metros por
 // debajo de la orilla (media de las alturas de alrededor), que baja con pendiente hasta el mar.
 // waterSurf[k]: altura del agua en el vértice k (NaN si no hay agua de interior).
-export const SEA_LEVEL = -0.4;
+export const BASE_SEA = -0.4;
+export let SEA_LEVEL = BASE_SEA;   // el editor puede cambiarlo (applySeaLevel)
 const WATER_DROP = 0.45;
 let waterSurf = null;
 function buildWaterSurface(h) {
-    const N = NV, NN = N * N, WL = SEA_LEVEL;
+    const N = NV, NN = N * N, WL = BASE_SEA;
     const river = (k) => riverField[maskIdx((k % N) / K, Math.floor(k / N) / K)];
     const wet = new Uint8Array(NN), sea = new Uint8Array(NN), inland = new Uint8Array(NN);
     for (let k = 0; k < NN; k++) wet[k] = h[k] < WL + 0.1 || river(k) > 0.12 ? 1 : 0;
@@ -143,6 +145,7 @@ function buildWaterSurface(h) {
         for (const k of comp) { h[k] = Math.max(h[k], fill); inland[k] = 0; count--; }
     }
     const out = new Float32Array(NN).fill(NaN);
+    out.inland = inland;
     if (!count) return out;
     // Orilla: alturas de lo seco que toca el agua (el mar cuenta como orilla a su nivel)
     const bv = new Float32Array(NN), bm = new Float32Array(NN);
@@ -206,6 +209,373 @@ function buildWaterSurface(h) {
     out.inland = inland;
     return out;
 }
+// Cambia el nivel del mar. Los ríos y lagos que quedan por debajo pasan a ser mar; el resto de lo que
+// quede bajo el nivel se llena de agua y lo que quede por encima, seco.
+let baseWater = null;   // { surf, inland } de ríos y lagos con el mar en su nivel original
+export function applySeaLevel(level) {
+    SEA_LEVEL = level;
+    if (waterSurf) refreshWater();
+}
+
+// ---------- Ríos y lagos del editor ----------
+// Se guardan como nodos (mundo.json: water). Ríos: [x, y, anchura m, altura del agua m] por nodo, unidos
+// con una curva suave; el terreno se adapta solo (cauce y orillas). Lagos: un polígono de nodos [x, y] y
+// una sola altura de agua; el terreno no se toca (lo que quede por encima del agua son islas).
+// `sculpted` es el relieve con los cambios del pincel; `heights` = sculpted + los cauces de los ríos.
+let sculpted = null;
+let bodies = { rivers: [], lakes: [] }, bodyCache = { rivers: [], lakes: [] };
+let bodyMask = null;   // 1 donde hay agua de un río o lago del editor
+export const RIVER_SUB = 8;   // tramos de curva entre dos nodos
+const riverBank = (w) => Math.max(6, w * 0.6);   // metros de orilla que se adaptan
+export const getSculpted = () => sculpted;
+export const getWaterBodies = () => bodies;
+export function sculptedAt(mx, my) {
+    if (!sculpted) return groundAt(mx, my);
+    const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    return (sculpted[j * NV + i] * (1 - fx) + sculpted[j * NV + i + 1] * fx) * (1 - fy) + (sculpted[(j + 1) * NV + i] * (1 - fx) + sculpted[(j + 1) * NV + i + 1] * fx) * fy;
+}
+// Curva del río (Catmull-Rom por los nodos): puntos [x, y, w, h]
+export function riverPath(nodes) {
+    const out = [], n = nodes.length, P = (i) => nodes[Math.max(0, Math.min(n - 1, i))];
+    for (let i = 0; i < n - 1; i++) {
+        const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+        for (let s = 0; s < RIVER_SUB; s++) {
+            const t = s / RIVER_SUB, t2 = t * t, t3 = t2 * t;
+            const cr = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+            out.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), p1[2] + (p2[2] - p1[2]) * t, p1[3] + (p2[3] - p1[3]) * t]);
+        }
+    }
+    if (n) out.push(nodes[n - 1].slice(0, 4));
+    return out;
+}
+function boxOf(pts, padM) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+    const pad = padM / S;
+    return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+function prepBodies() {
+    bodyCache = {
+        rivers: bodies.rivers.filter(r => r.nodes.length >= 2).map(r => {
+            const pts = riverPath(r.nodes), wMax = Math.max(...pts.map(p => p[2]));
+            return { pts, box: boxOf(pts, wMax / 2 + riverBank(wMax) + 6) };
+        }),
+        lakes: bodies.lakes.filter(l => l.nodes.length >= 3 && Number.isFinite(l.level)).map(l => ({ nodes: l.nodes, level: l.level, depth: l.depth > 0 ? l.depth : 0, islands: (l.islands || []).filter(p => p.length >= 3), box: boxOf(l.nodes, 6) })),
+    };
+}
+// Punto del río más cercano: distancia (m), anchura y altura del agua ahí
+function riverNear(pts, mx, my) {
+    let best = null, bd = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(mx - a[0] - dx * t, my - a[1] - dy * t) * S, w = a[2] + (b[2] - a[2]) * t;
+        if (d - w / 2 < bd) { bd = d - w / 2; best = { d, w, h: a[3] + (b[3] - a[3]) * t }; }
+    }
+    return best;
+}
+function inPolygon(nodes, x, y) {
+    let inside = false;
+    for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
+        const [xi, yi] = nodes[i], [xj, yj] = nodes[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+// Dentro del lago (y fuera de sus islas)
+const inLakeWater = (l, x, y) => inPolygon(l.nodes, x, y) && !l.islands.some(p => inPolygon(p, x, y));
+function polyDist(nodes, x, y) {   // distancia (m) al borde
+    let bd = Infinity;
+    for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
+        const a = nodes[j], b = nodes[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
+        bd = Math.min(bd, Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t));
+    }
+    return bd * S;
+}
+const vbox = (b) => [Math.max(0, Math.floor(b[0] * K)), Math.max(0, Math.floor(b[1] * K)), Math.min(RES, Math.ceil(b[2] * K)), Math.min(RES, Math.ceil(b[3] * K))];
+// Vértices que toca un río o lago (para repintar solo esa zona), o null
+export function waterBodyBox(kind, body) {
+    if (kind === 'river') {
+        if (body.nodes.length < 2) return null;
+        const pts = riverPath(body.nodes), wMax = Math.max(...pts.map(p => p[2]));
+        return vbox(boxOf(pts, wMax / 2 + riverBank(wMax) + 6));
+    }
+    return body.nodes.length >= 3 ? vbox(boxOf(body.nodes, 6)) : null;
+}
+// Relieve final en una zona de vértices: lo esculpido más los cauces y orillas de los ríos
+// Donde se tocan dos ríos, o un río y un lago, no se levanta orilla: el cauce de uno no se rellena con la
+// orilla del otro y dentro de un lago el río solo puede ahondar.
+export function recomputeHeights(i0, j0, i1, j1) {
+    const banks = [];
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * NV + i, mx = i / K, my = j / K;
+        let h = sculpted[k], chan = Infinity;
+        banks.length = 0;
+        for (const r of bodyCache.rivers) {
+            if (mx < r.box[0] || mx > r.box[2] || my < r.box[1] || my > r.box[3]) continue;
+            const { d, w, h: s } = riverNear(r.pts, mx, my), hw = w / 2, bank = riverBank(w);
+            if (d < hw) chan = Math.min(chan, s - 0.3 - 1.2 * (1 - (d / hw) ** 2));     // cauce (1,5 m en el centro)
+            else if (d < hw + 2) chan = Math.min(chan, s - 0.3 + 0.8 * (d - hw) / 2);   // borde
+            else if (d < hw + 2 + bank) banks.push(s + 0.5, 1 - smoothstep(hw + 2, hw + 2 + bank, d));   // orilla
+        }
+        // Lagos con fondo (depth): se excava el vaso, más hondo cuanto más lejos de la orilla y de las islas
+        for (const l of bodyCache.lakes) {
+            if (mx < l.box[0] || mx > l.box[2] || my < l.box[1] || my > l.box[3]) continue;
+            // Islas: el suelo sube por encima del agua (una loma suave desde la orilla)
+            const isl = l.islands.find(p => inPolygon(p, mx, my));
+            if (isl) { h = Math.max(h, l.level + 0.6 + 2.2 * smoothstep(0, 14, polyDist(isl, mx, my))); continue; }
+            if (!l.depth || !inPolygon(l.nodes, mx, my)) continue;
+            let d = polyDist(l.nodes, mx, my);
+            for (const p of l.islands) d = Math.min(d, polyDist(p, mx, my));
+            h = Math.min(h, l.level - 0.35 - l.depth * smoothstep(0, 14, d));
+        }
+        if (chan === Infinity && !banks.length) { heights[k] = h; continue; }
+        let inLake = false;
+        for (const l of bodyCache.lakes) {
+            if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inLakeWater(l, mx, my)) { inLake = true; break; }
+        }
+        if (chan < Infinity) h = inLake ? Math.min(h, chan) : chan;
+        else if (!inLake) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
+        heights[k] = h;
+    }
+}
+export function setWaterBodies(b) {
+    bodies = { original: !!b?.original, rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level, depth: +l.depth || 0, islands: (l.islands || []).map(p => p.map(n => n.slice(0, 2))) })) };
+    prepBodies();
+}
+// Superficie del agua: ríos y lagos del mapa, recortados por el nivel del mar, y los del editor
+export function refreshWater() {
+    waterSurf.set(baseWater.surf);
+    waterSurf.inland.set(baseWater.inland);
+    if (SEA_LEVEL > BASE_SEA) for (let k = 0; k < waterSurf.length; k++) if (waterSurf[k] <= SEA_LEVEL) { waterSurf[k] = NaN; waterSurf.inland[k] = 0; }
+    bodyMask = new Uint8Array(NV * NV);
+    const cell = 100 * S / RES;
+    const put = (k, v, wet) => {
+        if (v <= SEA_LEVEL) return;
+        if (wet) { waterSurf[k] = v; waterSurf.inland[k] = 1; bodyMask[k] = 1; }
+        else if (!waterSurf.inland[k]) waterSurf[k] = v;   // anillo: que la malla del agua se meta bajo la orilla
+    };
+    for (const r of bodyCache.rivers) {
+        const [i0, j0, i1, j1] = vbox(r.box);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const { d, w, h } = riverNear(r.pts, i / K, j / K);
+            if (d < w / 2 + cell * 0.5) put(j * NV + i, h, true);
+            else if (d < w / 2 + 2 + cell) put(j * NV + i, h, false);
+        }
+    }
+    for (const l of bodyCache.lakes) {
+        const [i0, j0, i1, j1] = vbox(l.box);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            if (inLakeWater(l, i / K, j / K)) put(j * NV + i, l.level, true);
+            else if (polyDist(l.nodes, i / K, j / K) < cell * 1.5) put(j * NV + i, l.level, false);
+        }
+    }
+}
+// ---------- Ríos y lagos del mapa como ríos y lagos del editor ----------
+// Para poder editarlos, los ríos y lagos del mapa base (cauces y lagos de la imagen del mapa) se pasan a
+// nodos: los lagos, por su contorno; los ríos, por el camino más centrado de punta a punta (y sus afluentes
+// aparte). Sus cauces se rellenan en el relieve base y el agua la pone después la versión con nodos.
+// Solo lo usan el editor y los mundos publicados desde él (mundo.json con water.original).
+function maskComponents(mask) {
+    const N = NV, label = new Int32Array(N * N).fill(-1), comps = [];
+    for (let k0 = 0; k0 < N * N; k0++) {
+        if (!mask[k0] || label[k0] >= 0) continue;
+        const comp = [k0];
+        label[k0] = comps.length;
+        for (let c = 0; c < comp.length; c++) {
+            const k = comp[c], i = k % N, j = (k - i) / N;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const a = i + di, b = j + dj;
+                if (a < 0 || b < 0 || a >= N || b >= N) continue;
+                const q = b * N + a;
+                if (mask[q] && label[q] < 0) { label[q] = comps.length; comp.push(q); }
+            }
+        }
+        comps.push(comp);
+    }
+    return comps;
+}
+// Douglas-Peucker sobre puntos [i, j]
+function simplify(pts, eps) {
+    if (pts.length < 3) return pts.slice();
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+        const [a, b] = stack.pop();
+        const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
+        let best = -1, bd = eps;
+        for (let i = a + 1; i < b; i++) {
+            const d = Math.abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / L;
+            if (d > bd) { bd = d; best = i; }
+        }
+        if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+}
+// Contorno exterior (8 vecinos) de una zona; empieza en su primer vértice en orden de filas
+function traceOutline(inside, start) {
+    const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+    const out = [];
+    let cur = start, dir = 0;
+    for (let n = 0; n < 200000; n++) {
+        const i = cur % NV, j = (cur - i) / NV;
+        out.push([i, j]);
+        let moved = false;
+        for (let t = 0; t < 8; t++) {
+            const d = (dir + 6 + t) % 8, a = i + D[d][0], b = j + D[d][1];
+            if (a < 0 || b < 0 || a >= NV || b >= NV || !inside(b * NV + a)) continue;
+            cur = b * NV + a; dir = d; moved = true;
+            break;
+        }
+        if (!moved || (cur === start && out.length > 2)) break;
+    }
+    return out;
+}
+// Montículo binario mínimo para Dijkstra
+function heapPush(h, k, d) { h.push([d, k]); let i = h.length - 1; while (i) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } }
+function heapPop(h) {
+    const top = h[0], last = h.pop();
+    if (h.length) {
+        h[0] = last;
+        let i = 0;
+        for (;;) {
+            const l = 2 * i + 1, r = l + 1;
+            let m = i;
+            if (l < h.length && h[l][0] < h[m][0]) m = l;
+            if (r < h.length && h[r][0] < h[m][0]) m = r;
+            if (m === i) break;
+            [h[m], h[i]] = [h[i], h[m]]; i = m;
+        }
+    }
+    return top;
+}
+// Camino más centrado (paso caro cerca de la orilla) dentro de `inside` desde src: distancias y padres
+function centeredPaths(inside, dt, src) {
+    const dist = new Float64Array(NV * NV).fill(Infinity), par = new Int32Array(NV * NV).fill(-1), h = [];
+    dist[src] = 0;
+    heapPush(h, src, 0);
+    let far = src;
+    while (h.length) {
+        const [d, k] = heapPop(h);
+        if (d > dist[k]) continue;
+        far = k;
+        const i = k % NV, j = (k - i) / NV;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+            if (!di && !dj) continue;
+            const a = i + di, b = j + dj;
+            if (a < 0 || b < 0 || a >= NV || b >= NV) continue;
+            const q = b * NV + a;
+            if (!inside(q)) continue;
+            const nd = d + Math.hypot(di, dj) / (dt[q] * dt[q]);
+            if (nd < dist[q]) { dist[q] = nd; par[q] = k; heapPush(h, q, nd); }
+        }
+    }
+    return { far, par };
+}
+export function traceOriginalWater() {
+    const N = NV, inl = baseWater.inland, surf = baseWater.surf, cell = 100 * S / RES;
+    const isLake = new Uint8Array(N * N), isRiver = new Uint8Array(N * N);
+    for (let k = 0; k < N * N; k++) {
+        if (!inl[k]) continue;
+        if (biomeAt((k % N) / K, Math.floor(k / N) / K) === BIOME.WATER) isLake[k] = 1; else isRiver[k] = 1;
+    }
+    const lakes = [], rivers = [];
+    // Lagos: contorno (un vértice más ancho, para que el agua se meta bajo la orilla) y su altura media
+    for (const comp of maskComponents(isLake)) {
+        if (comp.length < 12) { for (const k of comp) isRiver[k] = 1; continue; }
+        const zone = new Uint8Array(N * N);
+        for (const k of comp) {
+            const i = k % N, j = (k - i) / N;
+            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < N && b < N) zone[b * N + a] = 1; }
+        }
+        let start = N * N;
+        for (const k of comp) start = Math.min(start, k);
+        start = Math.max(0, start - N - 1);
+        while (!zone[start]) start++;
+        const ring = simplify(traceOutline((q) => zone[q], start), 0.9);
+        if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+        const levels = comp.map(k => surf[k]).filter(v => v === v).sort((a, b) => a - b);
+        if (ring.length >= 3 && levels.length) lakes.push({ nodes: ring.map(([i, j]) => [+(i / K).toFixed(3), +(j / K).toFixed(3)]), level: +levels[levels.length >> 1].toFixed(2) });
+    }
+    // Ríos: camino más centrado entre sus dos puntas; lo que quede sin cubrir (afluentes), aparte
+    const dt = new Float32Array(N * N);   // distancia a la orilla, en vértices
+    {
+        const q = [];
+        for (let k = 0; k < N * N; k++) {
+            if (!isRiver[k]) continue;
+            const i = k % N, j = (k - i) / N;
+            let edge = false;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= N || b >= N || !isRiver[b * N + a]) edge = true; }
+            if (edge) { dt[k] = 1; q.push(k); }
+        }
+        for (let c = 0; c < q.length; c++) {
+            const k = q[c], i = k % N, j = (k - i) / N;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+                const a = i + di, b = j + dj, n = b * N + a;
+                if (a >= 0 && b >= 0 && a < N && b < N && isRiver[n] && !dt[n]) { dt[n] = dt[k] + 1; q.push(n); }
+            }
+        }
+    }
+    const covered = new Uint8Array(N * N);
+    const node = (k) => {
+        const i = k % N, j = (k - i) / N;
+        const w = Math.max(4, (2 * dt[k] - 1) * cell), h = surf[k] === surf[k] ? surf[k] : SEA_LEVEL + 0.3;
+        return [+(i / K).toFixed(3), +(j / K).toFixed(3), +w.toFixed(1), +h.toFixed(2)];
+    };
+    const pathOf = (par, a, b) => { const out = []; for (let k = b; k >= 0; k = k === a ? -1 : par[k]) out.push(k); return out.reverse(); };
+    let queue = maskComponents(isRiver).filter(c => c.length >= 20);
+    for (let guard = 0; queue.length && guard < 400; guard++) {
+        const comp = queue.shift(), set = new Uint8Array(N * N);
+        for (const k of comp) set[k] = 1;
+        const inside = (q) => set[q] === 1;
+        const A = centeredPaths(inside, dt, comp[0]).far, { far: B, par } = centeredPaths(inside, dt, A);
+        const path = pathOf(par, A, B);
+        if (path.length < 4) continue;
+        // Afluente: se une al río que ya hay por la punta que lo toca
+        const touching = (k) => { const i = k % N, j = (k - i) / N; for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < N && b < N && covered[b * N + a] === 2) return b * N + a; } return -1; };
+        const pts = simplify(path.map(k => [k % N, Math.floor(k / N), k]), 1.2);
+        const nodes = pts.map(p => node(p[2]));
+        const tA = touching(path[0]), tB = touching(path[path.length - 1]);
+        if (tA >= 0) nodes.unshift(node(tA));
+        if (tB >= 0) nodes.push(node(tB));
+        rivers.push({ nodes });
+        // Cubre el cauce de este río; lo que quede suelto se traza aparte
+        for (const k of path) {
+            const i = k % N, j = (k - i) / N, r = Math.ceil(dt[k]) + 2;
+            for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+                const a = i + di, b = j + dj;
+                if (a >= 0 && b >= 0 && a < N && b < N && di * di + dj * dj <= r * r && set[b * N + a]) covered[b * N + a] = 2;
+            }
+        }
+        const rest = new Uint8Array(N * N);
+        for (const k of comp) if (covered[k] !== 2) rest[k] = 1;
+        queue.push(...maskComponents(rest).filter(c => c.length >= 20 && c.some(k => dt[k] >= 2)));
+    }
+    return { rivers, lakes };
+}
+// Rellena los cauces de los ríos del mapa (a la altura de su orilla) y quita su agua: la pondrán los nodos.
+// Lo mismo con el agua de los lagos (su fondo se queda: el lago con nodos tiene la misma altura).
+function dropOriginalWater(hs) {
+    const surf = baseWater.surf, inl = baseWater.inland;
+    for (let k = 0; k < hs.length; k++) {
+        if (!inl[k]) continue;
+        const i = k % NV, j = (k - i) / NV;
+        if (biomeAt(i / K, j / K) !== BIOME.WATER && surf[k] === surf[k]) hs[k] = Math.max(hs[k], surf[k] + WATER_DROP);
+    }
+    baseWater.surf.fill(NaN);
+    baseWater.inland.fill(0);
+}
+
+// Agua de un río o lago del editor en (mx, my): su altura, o NaN
+export function bodyWaterAt(mx, my) {
+    if (!bodyMask) return NaN;
+    const i = Math.max(0, Math.min(RES, Math.round(mx * K))), j = Math.max(0, Math.min(RES, Math.round(my * K))), k = j * NV + i;
+    return bodyMask[k] ? waterSurf[k] : NaN;
+}
+
 // Altura del agua de ríos y lagos en (mx, my), o NaN si ahí no hay (el mar: SEA_LEVEL)
 export function waterSurfaceAt(mx, my) {
     if (!waterSurf) return NaN;
@@ -224,7 +594,7 @@ export function groundAt(mx, my) {
     const h = (h00 * (1 - fx) + h10 * fx) * (1 - fy) + (h01 * (1 - fx) + h11 * fx) * fy;
     // en el agua, "flotan" cerca del nivel del agua (en ríos y lagos, con el agua por la cintura)
     const ws = waterSurf ? waterSurfaceAt(mx, my) : NaN;
-    return Math.max(h, -0.3, ws === ws ? ws - 1.0 : -Infinity);
+    return Math.max(h, SEA_LEVEL + 0.1, ws === ws ? ws - 1.0 : -Infinity);
 }
 
 // Altura real del terreno (incluido el fondo del agua)
@@ -248,7 +618,7 @@ const maskIdx = (mx, my) => {
 };
 export const roadAt = (mx, my) => roadMask ? roadMask[maskIdx(mx, my)] : 0;
 // Agua: el mar (fondo bajo -0,5) y los ríos y lagos con algo de fondo
-export const isWaterAt = (mx, my) => { const t = terrainAt(mx, my), ws = waterSurfaceAt(mx, my); return t < -0.5 || (ws === ws && ws - t > 0.6); };
+export const isWaterAt = (mx, my) => { const t = terrainAt(mx, my), ws = waterSurfaceAt(mx, my); return t < SEA_LEVEL - 0.1 || (ws === ws && ws - t > 0.6); };
 
 // ---------- Ruido determinista ----------
 export function hash(x, y) {
@@ -575,8 +945,11 @@ function fitToGame(h) {
     // Llana hasta FLAT_PAD fuera de la zona (las casas de las afueras) y luego una transición suave.
     // Con pueblos vecinos, en cada punto manda el que más pesa (antes la transición de uno se comía
     // la explanada del otro y la dejaba fuera de la rejilla)
-    const GRID_H = 2, FLAT_PAD = 1, BLEND = 4;
+    // Todos los pueblos en la MISMA rejilla de pisos (GRID_Y0 + 4 m·k): el desfase común (0 o 2 m, las
+    // dos bases de Builds) es el que menos mueve los pueblos en total.
+    const FLAT_PAD = 1, BLEND = 4;
     const bestW = new Float32Array(NV * NV), bestT = new Float32Array(NV * NV);
+    const towns = [];
     for (const [name, area] of Object.entries(CITY_AREAS)) {
         const c = SPOT_COORDS[name];
         if (!c) continue;
@@ -590,7 +963,16 @@ function fitToGame(h) {
             const mx = i / K, my = j / K;
             if (Math.abs(mx - c.x) <= rx && Math.abs(my - c.y) <= ry && h[j * NV + i] > 0) { sum += h[j * NV + i]; n++; }
         }
-        const target = Math.max(GRID_H, Math.round((n ? sum / n : 0) / GRID_H) * GRID_H);
+        towns.push({ c, area, rx, ry, crater, M, i0, i1, j0, j1, avg: n ? sum / n : 0 });
+    }
+    const onGrid = (v, y0) => { let t = y0 + Math.round((v - y0) / LEVEL_M) * LEVEL_M; if (t < 2) t += LEVEL_M; return t; };
+    let bestCost = Infinity;
+    for (const y0 of [0, LEVEL_M / 2]) {
+        const cost = towns.reduce((a, t) => a + Math.abs(onGrid(t.avg, y0) - t.avg), 0);
+        if (cost < bestCost) { bestCost = cost; GRID_Y0 = y0; }
+    }
+    for (const { c, rx, ry, crater, M, i0, i1, j0, j1, avg } of towns) {
+        const target = onGrid(avg, GRID_Y0);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K, k = j * NV + i;
             let w, t = target;
@@ -621,6 +1003,12 @@ function fitToGame(h) {
     }
     return h;
 }
+
+// Rejilla de alturas de las construcciones, igual en todo el mapa: pisos de LEVEL_M (4 m) a partir de
+// GRID_Y0 (0 o 2 m; lo fija fitToGame para que los pueblos se muevan lo mínimo). Builds usa la misma.
+export const LEVEL_M = 4;
+export let GRID_Y0 = 0;
+export const gridLevel = (y) => GRID_Y0 + Math.round((y - GRID_Y0) / LEVEL_M) * LEVEL_M;
 
 // Altura sin recortar con interpolación bilineal (para el splat map)
 function heightAt(mx, my) {
@@ -741,7 +1129,9 @@ function paintSplat(x0, y0, x1, y1) {
             const n = fbm(mx * 1.7, my * 1.7) - 0.5;
             const rock = smoothstep(0.62, 1.05, slope + n * 0.3); // solo laderas fuertes (las lomas suaves quedan verdes)
             const snow = Math.min(1, atB(snowW, mx, my) + smoothstep(24, 34, h + n * 6)) * (1 - rock * 0.7);
-            const beach = h > -1 && h < 1.2 ? smoothstep(1.2, 0.5, h + n * 0.6) : 0;
+            // (playa junto a la orilla; si se baja el mar, todo el fondo que queda al aire es arena)
+            const shift = SEA_LEVEL - BASE_SEA, up = h - Math.max(0, shift);
+            const beach = up < 1.2 && (shift < 0 || h - shift > -1) ? smoothstep(1.2, 0.5, up + n * 0.6) : 0;
             const sand = Math.min(1, atB(sandW, mx, my) + beach) * (1 - rock) * (1 - snow);
             const grass = Math.max(0, 1 - rock - snow - sand);
             const sum = grass + rock + snow + sand || 1;
@@ -777,7 +1167,7 @@ function buildTerrainAO() {
     const ao = new Float32Array(NV * NV).fill(1);
     for (const [r, k] of [[2, 0.06], [6, 0.035], [16, 0.02]]) {
         const avg = boxBlur(heights, NV, r);
-        for (let i = 0; i < NV * NV; i++) if (heights[i] > -0.5) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
+        for (let i = 0; i < NV * NV; i++) if (heights[i] > SEA_LEVEL - 0.1) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
     }
     const out = new Uint8Array(NV * NV * 4);
     for (let y = 0; y < NV; y++) for (let x = 0; x < NV; x++) {
@@ -797,7 +1187,7 @@ function buildOverlay() {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         const mx = (x + 0.5) * 100 / N, my = (y + 0.5) * 100 / N, hC = heightAt(mx, my);
         let a = 0;
-        if (hC <= -0.5) { c.copy(riverField[y * N + x] > 0.2 ? RIVERBED_COLOR : SEA_COLOR); a = Math.min(1, (-0.5 - hC) / 1.2); }
+        if (hC <= SEA_LEVEL - 0.1) { c.copy(riverField[y * N + x] > 0.2 ? RIVERBED_COLOR : SEA_COLOR); a = Math.min(1, (SEA_LEVEL - 0.1 - hC) / 1.2); }
         else {
             const rd = roadMask[y * N + x];
             if (rd === 1) {
@@ -825,6 +1215,99 @@ function buildOverlay() {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     return tex;
+}
+
+// ---------- Texturas pintadas en el editor ----------
+// Una celda por píxel del splat: 0 = sin pintar; 1..5 = hierba, roca, nieve, arena, tierra. El shader
+// usa dos texturas de pesos (RGBA: las cuatro primeras; R: la tierra), así los bordes quedan suaves.
+export const PAINT_RES = SPLAT_RES;
+export const PAINT_COLORS = [null, '#6cbf47', '#9a948c', '#eef4f8', '#e2cc8f', '#8a6a48'];
+let paintCells = new Uint8Array(PAINT_RES * PAINT_RES);
+let paintTex = null, paintDirtTex = null;
+export const getPaintCells = () => paintCells;
+export const paintAt = (mx, my) => {
+    const i = Math.max(0, Math.min(PAINT_RES - 1, Math.floor(mx * PAINT_RES / 100)));
+    const j = Math.max(0, Math.min(PAINT_RES - 1, Math.floor(my * PAINT_RES / 100)));
+    return paintCells[j * PAINT_RES + i];
+};
+function setTexel(k) {
+    const x = k % PAINT_RES, y = (k / PAINT_RES) | 0, o = ((PAINT_RES - 1 - y) * PAINT_RES + x), v = paintCells[k];
+    for (let c = 0; c < 4; c++) paintTex.image.data[o * 4 + c] = v === c + 1 ? 255 : 0;
+    paintDirtTex.image.data[o] = v === 5 ? 255 : 0;
+}
+const touchPaint = () => { paintTex.needsUpdate = paintDirtTex.needsUpdate = true; };
+function buildPaintTextures() {
+    paintTex = dataTexture(new Uint8Array(PAINT_RES * PAINT_RES * 4), PAINT_RES, false);
+    paintDirtTex = new THREE.DataTexture(new Uint8Array(PAINT_RES * PAINT_RES), PAINT_RES, PAINT_RES, THREE.RedFormat);
+    paintDirtTex.magFilter = THREE.LinearFilter;
+    paintDirtTex.minFilter = THREE.LinearMipmapLinearFilter;
+    paintDirtTex.generateMipmaps = true;
+    for (let k = 0; k < paintCells.length; k++) if (paintCells[k]) setTexel(k);
+    touchPaint();
+}
+// Pinta un círculo de radio rm metros en (mx, my) con la textura idx (0 = quitar la pintura). En `before`
+// guarda el valor anterior de cada celda cambiada. Devuelve si cambió algo.
+export function paintCircle(mx, my, rm, idx, before) {
+    const k = PAINT_RES / 100, r = rm / S * k, cx = mx * k, cy = my * k;
+    let changed = false;
+    for (let j = Math.max(0, Math.floor(cy - r)); j <= Math.min(PAINT_RES - 1, Math.ceil(cy + r)); j++) {
+        for (let i = Math.max(0, Math.floor(cx - r)); i <= Math.min(PAINT_RES - 1, Math.ceil(cx + r)); i++) {
+            const c = j * PAINT_RES + i;
+            if (paintCells[c] === idx || Math.hypot(i + 0.5 - cx, j + 0.5 - cy) > r) continue;
+            if (before && !before.has(c)) before.set(c, paintCells[c]);
+            paintCells[c] = idx;
+            setTexel(c);
+            changed = true;
+        }
+    }
+    if (changed) touchPaint();
+    return changed;
+}
+// Remover: deforma los bordes de lo pintado con un ruido suave (cada celda copia la de un vecino según un
+// campo de desplazamiento que cambia en cada pasada) y quita la pintura a manchas, más en el centro del
+// pincel: bordes irregulares, calvas naturales y menos "pintado a mano"
+const vhash = (x, y, s) => { let h = (x * 374761393 + y * 668265263 + s * 2246822519) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+function vnoise(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = vhash(xi, yi, s), b = vhash(xi + 1, yi, s), c = vhash(xi, yi + 1, s), d = vhash(xi + 1, yi + 1, s);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+let lastStir = 0;
+export function stirPaint(mx, my, rm, before) {
+    const now = performance.now();
+    if (now - lastStir < 90) return false;   // (unas 11 pasadas por segundo al mantener el clic)
+    lastStir = now;
+    const k = PAINT_RES / 100, r = rm / S * k, cx = mx * k, cy = my * k, reach = Math.max(2, r * 0.22);
+    const seed = (Math.random() * 1e6) | 0, sc = 1 / Math.max(3, r * 0.18);
+    const i0 = Math.max(0, Math.floor(cx - r)), i1 = Math.min(PAINT_RES - 1, Math.ceil(cx + r));
+    const j0 = Math.max(0, Math.floor(cy - r)), j1 = Math.min(PAINT_RES - 1, Math.ceil(cy + r));
+    const src = new Map();   // (se leen los valores de antes de esta pasada)
+    const at = (i, j) => { i = Math.max(0, Math.min(PAINT_RES - 1, i)); j = Math.max(0, Math.min(PAINT_RES - 1, j)); const c = j * PAINT_RES + i; return src.has(c) ? src.get(c) : paintCells[c]; };
+    let changed = false;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cy) / r;
+        if (d > 1) continue;
+        const f = (1 - d * d) * 0.35;   // (fuerza por pasada: se nota poco a poco al mantener)
+        const c = j * PAINT_RES + i, old = paintCells[c];
+        const ox = (vnoise(i * sc, j * sc, seed) - 0.5) * 2 * reach * f * 2.5, oy = (vnoise(i * sc, j * sc, seed + 7) - 0.5) * 2 * reach * f * 2.5;
+        let v = at(Math.round(i + ox), Math.round(j + oy));
+        if (v && vnoise(i * sc * 1.7, j * sc * 1.7, seed + 13) > 0.97 - 0.4 * f) v = 0;   // (calvas: vuelve el suelo de siempre)
+        if (v === old) continue;
+        src.set(c, old);
+        if (before && !before.has(c)) before.set(c, old);
+        paintCells[c] = v;
+        setTexel(c);
+        changed = true;
+    }
+    if (changed) touchPaint();
+    return changed;
+}
+// Deshacer / rehacer: pone los valores de `cells` y devuelve los que había
+export function restorePaint(cells) {
+    const back = new Map();
+    for (const [c, v] of cells) { back.set(c, paintCells[c]); paintCells[c] = v; setTexel(c); }
+    touchPaint();
+    return back;
 }
 
 // Malla del terreno: un vértice por muestra del heightmap (NV×NV), repartida en trozos de
@@ -870,7 +1353,7 @@ function terrainChunkGeometry(i0, j0, sx, sz, step, normals) {
     return geo;
 }
 
-let terrainChunks = [], terrainNormals = null;
+let terrainChunks = [], terrainNormals = null, overlayTexture = null;
 function buildTerrainMesh(layers) {
     terrainChunks = [];
     const full = new THREE.PlaneGeometry(100 * S, 100 * S, NV - 1, NV - 1);
@@ -880,14 +1363,16 @@ function buildTerrainMesh(layers) {
     full.computeVertexNormals();
     const fnrm = terrainNormals = full.attributes.normal.array;
 
+    buildPaintTextures();
     const mat = createSplatMaterial({
+        paint: { weights: paintTex, dirt: paintDirtTex },
         splat: buildSplatMap(),
         layers,
         size: new THREE.Vector2(100 * S, 100 * S),
         tileMeters: TERRAIN_LAYERS.tileMeters,
         blendDepth: TERRAIN_LAYERS.blendDepth,
         heightBlend: TERRAIN_LAYERS.heightBlend,
-        overlay: buildOverlay(),
+        overlay: overlayTexture = buildOverlay(),
         tint: buildTintMap(),
         ao: buildTerrainAO(),
     });
@@ -941,13 +1426,13 @@ export function refreshTerrainPaint(i0, j0, i1, j1) {
     buildTerrainAO();
 }
 
-// Cuánto se puede modificar cada vértice (0-1): nada dentro de los pueblos y bajo lo construido (se
-// quedaría flotando o enterrado), con una transición suave alrededor
-export function editableWeights(isOccupied) {
-    const prot = new Float32Array(NV * NV);
-    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) if (isOccupied(i / K, j / K)) prot[j * NV + i] = 1;
-    const grown = boxBlur(prot, NV, 3).map(v => v > 0.01 ? 1 : 0), soft = boxBlur(grown, NV, 4);
-    return Float32Array.from(soft, (v, k) => grown[k] ? 0 : Math.max(0, 1 - v * 1.6));
+// Todo el mapa de nuevo (al cambiar el nivel del mar): texturas y la capa del fondo del agua
+export function refreshTerrainAll() {
+    refreshTerrainPaint(0, 0, RES, RES);
+    const fresh = buildOverlay();
+    overlayTexture.image = fresh.image;
+    overlayTexture.needsUpdate = true;
+    fresh.dispose();
 }
 
 // ---------- Vegetación y rocas ----------
@@ -1088,20 +1573,47 @@ export function generateWorldData() {
             buildMasks(await loadMapPixels(MRES));
             heights = buildHeights(await loadCustomHeightmap());
             waterSurf = buildWaterSurface(heights);
+            baseWater = { surf: waterSurf.slice(), inland: waterSurf.inland.slice() };
             // Los pueblos y la vegetación se colocan sobre el relieve base; los cambios del editor van
             // después, así que editar el terreno nunca recoloca nada
-            const towns = layoutTowns({ S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
+            const towns = layoutTowns({ gridY0: GRID_Y0, S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
             let vegetation = await loadVegetation(towns.isOccupied);
             const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
             const edits = await loadWorldEdits();
+            try { applyItemEdits(edits?.items); } catch (e) { console.warn('[Mundo] Items editados ilegibles:', e); }
+            // Casas y objetos movidos, copiados o quitados en el editor
+            if (edits?.elements) try { applyElementEdits(towns, edits.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
             try {
                 const delta = await decodeRelief(edits?.relief, NV);
                 if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];
             } catch (e) { console.warn('[Mundo] Relieve editado ilegible:', e); }
+            // Ríos y lagos del mapa: en el editor (y en los mundos guardados con él) son ríos y lagos con nodos
+            let water = edits?.water;
+            if (water?.original || isEditor()) {
+                const traced = water?.original ? null : traceOriginalWater();
+                const before = heights.slice();
+                dropOriginalWater(heights);
+                for (let k = 0; k < heights.length; k++) baseHeights[k] += heights[k] - before[k];
+                if (traced) water = { original: true, rivers: [...traced.rivers, ...(water?.rivers || [])], lakes: [...traced.lakes, ...(water?.lakes || [])] };
+            }
+            sculpted = heights.slice();
+            setWaterBodies(water);
+            const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0 || bodies.original;
+            if (hasBodies) recomputeHeights(0, 0, RES, RES);
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
-            } else if (edits?.relief) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
-            return { heights, baseHeights, baseVegetation, edits, waterSurf, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            } else if (edits?.relief || hasBodies) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
+            try {
+                const cells = await decodePaint(edits?.paint, PAINT_RES);
+                if (cells) paintCells = cells;
+            } catch (e) { console.warn('[Mundo] Pintura del terreno ilegible:', e); }
+            addTownTrees(vegetation, towns.trees);   // (los de los pueblos, con los modelos del pack)
+            // El mar, al final: pueblos y vegetación se han colocado con el nivel original
+            const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;
+            applySeaLevel(sea);
+            // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
+            if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
+            return { gridY0: GRID_Y0, bodyWaterAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }

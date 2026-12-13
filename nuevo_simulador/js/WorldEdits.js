@@ -4,12 +4,16 @@
 //
 // { version: 1,
 //   relief: { nv, data } | null,   // diferencia de altura por vértice: Int16 en cm, gzip + base64
-//   vegetation: {...} | null }     // lista completa en el formato de data/vegetacion.json
+//   vegetation: {...} | null,      // lista completa en el formato de data/vegetacion.json
+//   sea: metros | null,            // nivel del mar
+//   paint: { n, data } | null }    // texturas pintadas: un byte por celda (0 = sin pintar), gzip + base64
 export const WORLD_URL = 'data/mundo.json';
 export const DRAFT_KEY = 'stf_editor_borrador';
 
 let source = null;   // 'draft' | 'published'
 export function setEditsSource(s) { source = s; }
+// El editor carga el borrador con setEditsSource; el juego nunca lo llama
+export const isEditor = () => source === 'draft';
 
 export function readDraft() {
     try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch { return null; }
@@ -32,21 +36,34 @@ export async function loadWorldEdits() {
 
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 
+async function pack(typed) {
+    const gz = await pipe(typed, new CompressionStream('gzip'));
+    let bin = '';
+    for (let i = 0; i < gz.length; i += 0x8000) bin += String.fromCharCode.apply(null, gz.subarray(i, i + 0x8000));
+    return btoa(bin);
+}
+const unpack = (text) => pipe(Uint8Array.from(atob(text), c => c.charCodeAt(0)), new DecompressionStream('gzip'));
+
 // delta: Float32Array en metros (NV×NV) -> texto, o null si no hay ningún cambio
 export async function encodeRelief(delta, nv) {
     const cm = new Int16Array(delta.length);
     let any = false;
     for (let k = 0; k < delta.length; k++) { cm[k] = Math.round(delta[k] * 100); any = any || cm[k] !== 0; }
-    if (!any) return null;
-    const gz = await pipe(cm, new CompressionStream('gzip'));
-    let bin = '';
-    for (let i = 0; i < gz.length; i += 0x8000) bin += String.fromCharCode.apply(null, gz.subarray(i, i + 0x8000));
-    return { nv, data: btoa(bin) };
+    return any ? { nv, data: await pack(cm) } : null;
 }
 
 export async function decodeRelief(relief, nv) {
     if (!relief || relief.nv !== nv) return null;
-    const bytes = await pipe(Uint8Array.from(atob(relief.data), c => c.charCodeAt(0)), new DecompressionStream('gzip'));
-    const cm = new Int16Array(bytes.buffer);
+    const cm = new Int16Array((await unpack(relief.data)).buffer);
     return Float32Array.from(cm, v => v / 100);
+}
+
+export async function encodePaint(cells, n) {
+    return cells.some(v => v) ? { n, data: await pack(cells) } : null;
+}
+
+export async function decodePaint(paint, n) {
+    if (!paint || paint.n !== n) return null;
+    const cells = await unpack(paint.data);
+    return cells.length === n * n ? cells : null;
 }

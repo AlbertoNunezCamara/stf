@@ -196,6 +196,9 @@ uniform vec3 uGrassRef, uDesertRock;
 #ifdef USE_SPLAT_OVERLAY
 uniform sampler2D tOverlay;
 #endif
+#ifdef USE_SPLAT_PAINT
+uniform sampler2D tPaint, tPaintDirt;
+#endif
 #ifdef USE_SPLAT_AO
 uniform sampler2D tTerrainAO;
 uniform float uAOStrength;
@@ -242,6 +245,13 @@ float fractal = nMacro.r * 0.5 + nMid.g * 0.3 + nFine.b * 0.2;
 float splatHeight = 0.0;
 float splatRough = uRoughness.x;
 vec3 ground = vec3(0.0);
+vec4 pw = vec4(0.0);
+float pd = 0.0, painted = 0.0;
+#ifdef USE_SPLAT_PAINT
+pw = texture(tPaint, splatUv);
+pd = texture(tPaintDirt, splatUv).r;
+painted = clamp(dot(pw, vec4(1.0)) + pd, 0.0, 1.0);
+#endif
 #ifdef USE_SPLAT_OVERLAY
 vec4 ov = texture(tOverlay, vTerrainUv);
 // Carreteras y explanadas (alfa 0,96 en el centro; el suelo de los pueblos es 1): borde irregular y
@@ -252,6 +262,7 @@ if (ov.a > 0.01 && ov.a < 0.985) {
     ov.rgb = mix(uDirtColor * (0.8 + 0.4 * nFine.g), ov.rgb, smoothstep(0.45, 0.95, e + (nFine.a - 0.5) * 0.3));
     ov.a = smoothstep(0.12, 0.7, e + (nFine.a - 0.5) * 0.45);
 }
+ov.a *= 1.0 - painted;   // lo pintado tapa carreteras, suelo de los pueblos y fondos
 if (ov.a < 0.995) {
 #endif
     float far = smoothstep(uFarRange.x, uFarRange.y, distance(cameraPosition, vTerrainPos));
@@ -266,6 +277,9 @@ if (ov.a < 0.995) {
     float darkT = smoothstep(0.38, 0.66, nMacro.g + (nMid.r - 0.5) * 0.5);
     float wDirt = sw.x * dirtT;
     sw.x *= 1.0 - dirtT;
+    // Lo pintado manda sobre la mezcla automática (y sobre la roca y la tierra que salen solas)
+    sw = sw * (1.0 - painted) + pw;
+    wDirt = wDirt * (1.0 - painted) + pd;
     // Solo se leen las capas presentes (casi siempre 1 o 2)
     vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0), c4 = vec4(0.0);
     if (sw.x > 0.003) c0 = splatLayer(tGrass, wp * uTileScale.x, far);
@@ -286,7 +300,7 @@ if (ov.a < 0.995) {
     vec3 col0 = c0.rgb * uLayerColors[0], col1 = c1.rgb * uLayerColors[1];
 #ifdef USE_SPLAT_TINT
     vec4 tn = texture(tTint, splatUv);
-    col0 *= tn.rgb / uGrassRef;                       // tono de la hierba por bioma
+    col0 *= tn.rgb / uGrassRef;                       // tono de la hierba de la zona (también la pintada: igual que la de alrededor)
     col1 *= mix(vec3(1.0), uDesertRock, tn.a);        // roca rojiza en el desierto
 #endif
     col0 *= mix(vec3(1.0), uDarkGrass, darkT);        // hierba clara / oscura
@@ -349,7 +363,7 @@ const AO_MAIN = /* glsl */`
 //  - bump: fuerza del relieve de detalle; variation: fuerza de la variación de color a gran escala
 //  - vertexAligned: el texel i del splat corresponde al vértice i (splat del mismo tamaño que el heightmap)
 export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4, 4, 4], blendDepth = 0.5, heightBlend = 0.35,
-    colors = ['#ffffff', '#ffffff', '#ffffff', '#ffffff'], overlay = null, tint = null, ao = null, vertexAligned = false,
+    colors = ['#ffffff', '#ffffff', '#ffffff', '#ffffff'], overlay = null, tint = null, ao = null, vertexAligned = false, paint = null,
     slopeRock = [0.32, 0.55], peakRock = [26, 36], bump = 0.9, variation = 1, aoStrength = 0.85,
     roughness = [0.95, 0.82, 0.55, 0.9], farRange = [60, 350] } = {}) {
     const base = THREE.ShaderLib.standard;
@@ -389,6 +403,11 @@ export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4
     const defines = {};
     if (tint) defines.USE_SPLAT_TINT = '';
     if (overlay) defines.USE_SPLAT_OVERLAY = '';
+    if (paint) {
+        uniforms.tPaint = { value: paint.weights };
+        uniforms.tPaintDirt = { value: paint.dirt };
+        defines.USE_SPLAT_PAINT = '';
+    }
     if (ao) defines.USE_SPLAT_AO = '';
     if (vertexAligned) defines.USE_SPLAT_VERTEX_ALIGNED = '';
 

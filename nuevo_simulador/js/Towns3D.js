@@ -56,9 +56,9 @@ class Kit {
     // Una InstancedMesh por tipo|material y trozo de mapa de CHUNK m, para que funcione el recorte por
     // frustum (una sola malla para todo el mapa nunca se recorta). Las piezas pequeñas van aparte y se
     // ocultan de lejos (userData.cullDist, ver FpsMeter.js).
-    build(scene) {
+    build(scene, shared = null) {
         const CHUNK = 160, SMALL = 3, CULL_SMALL = 240, CULL_DETAIL = 420;
-        const geos = makeGeometries(), mats = makeMaterials();
+        const geos = shared?.geos || makeGeometries(), mats = shared?.mats || makeMaterials();
         const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
@@ -75,6 +75,7 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
+                mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
                 fresh.add(mesh);
                 list.forEach((it, k) => {
                     const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
@@ -554,9 +555,9 @@ function shell(b, rng, w, d, floors, o = {}) {
         const t = ENV.groundAt(mx, my);
         maxT = Math.max(maxT, t); minT = Math.min(minT, t);
     }
-    // En la rejilla de alturas de las construcciones (Builds: múltiplos de media pared, 2 m), para
-    // que una pared puesta junto a un edificio quede a la misma altura que las suyas
-    const F = Math.ceil((Math.max(gy, maxT - 0.15) - 0.05) / HALF_WALL) * HALF_WALL, L = F - gy;
+    // En la rejilla de pisos de todo el mapa (Terrain3D.GRID_Y0 + 4 m·k), para que todos los edificios
+    // y lo que construyan los jugadores junto a ellos queden a la misma altura
+    const Y0 = ENV.gridY0, F = Y0 + Math.ceil((Math.max(gy, maxT - 0.15) - 0.05 - Y0) / WALL_H) * WALL_H, L = F - gy;
     if (L > WALL_H && !o._lifted) {
         // Base del conjunto muy por debajo de este edificio (p. ej. una pieza de un recinto grande en
         // cuesta): se apoya en el terreno más bajo de su propia huella
@@ -1283,10 +1284,11 @@ const A = {
         b('box', 0, 0.45, -0.3, 1.8, 0.5, 0.1, '#7a4b2a');
         return 1;
     },
-    // Árbol de calle u otoñal (copa de varias bolas) con alcorque
+    // Árbol de calle con alcorque (el árbol, de la vegetación)
     streetTree(b, rng, color) {
         const col = color || pick(rng, PAL.autumn);
         b.g('rect', 0, 0, 1.6, 1.6, '#6b5a45');
+        if (vegTree(b, 'round', 0.85 + rng() * 0.15, rng() * PI * 2)) return 2.5;
         b('cyl', 0, 0, 0, 0.5, 3.2, 0.5, '#5b3a1e');
         b('ico', 0, 4.4, 0, 3.6, 3.2, 3.6, col, { ry: rng() * PI });
         b('ico', 1.1, 3.9, 0.3, 2.4, 2.2, 2.4, col, { ry: rng() * PI });
@@ -1755,18 +1757,21 @@ const A = {
     },
     tree(b, rng, o = {}) {
         const s = o.size || 0.9 + rng() * 0.4, col = o.color || pick(rng, PAL.leaves);
+        if (vegTree(b, 'round', s, rng() * PI * 2)) return 3;
         b('cyl', 0, 0, 0, 0.6 * s, 3 * s, 0.6 * s, '#6b4423');
         b('ico', 0, 4.4 * s, 0, 4.6 * s, 4 * s, 4.6 * s, col, { mat: 'flat', ry: rng() * PI });
         b('ico', 0.9 * s, 5.6 * s, 0.4 * s, 2.8 * s, 2.4 * s, 2.8 * s, col, { mat: 'flat', ry: rng() * PI });
         return 3;
     },
     poplar(b, rng) {
+        if (vegTree(b, 'round', 1.2 + rng() * 0.15, rng() * PI * 2)) return 2;
         b('cyl', 0, 0, 0, 0.5, 3, 0.5, '#6b4423');
         b('sphere', 0, 7, 0, 2.6, 9, 2.6, pick(rng, ['#4d7c0f', '#65a30d', '#3f6212']), { mat: 'flat' });
         return 2;
     },
     pine(b, rng, o = {}) {
         const s = 0.9 + rng() * 0.5;
+        if (vegTree(b, o.snow ? 'snowPine' : 'pine', 0.85 * s, rng() * PI * 2)) return 2.5;
         b('cyl', 0, 0, 0, 0.6, 2.2 * s, 0.6, '#6b4423');
         b('cone', 0, 1.8 * s, 0, 4.6 * s, 4 * s, 4.6 * s, o.color || '#2f6b2a');
         b('cone', 0, 4.2 * s, 0, 3.4 * s, 3.4 * s, 3.4 * s, o.color || '#2f6b2a');
@@ -3127,17 +3132,53 @@ fence = asProp('fence', fence);
 gableRoof = asProp('roof', gableRoof);
 hipRoof = asProp('roof', hipRoof);   // (los tejados se rompen enteros)
 
+// ---------- Elementos (editor de mundo) ----------
+// Cada llamada de fuera a un arquetipo (una casa, un coche, una farola...) es un elemento: se apunta
+// todo lo que dibuja (cajas del kit, piezas físicas, interiores, suelo pintado) con su origen y giro,
+// para poder moverlo, girarlo, copiarlo o quitarlo (applyElementEdits).
+let ELS = null, elDepth = 0, elTown = null;
+// Árboles de los pueblos: no son cajas del kit, sino árboles de la vegetación (los mismos modelos que en
+// el campo, rompibles igual): { type, mx, my, y, s, ry }
+let TREES = null;
+function vegTree(b, type, s, ry) {
+    if (!TREES || !b.toMap) return false;
+    const [mx, my] = b.toMap(0, 0), [ux, uy] = b.toMap(1, 0);
+    TREES.push({ type, mx, my, y: b.base(), s, ry: ry + Math.atan2(-(uy - my), ux - mx) });
+    return true;
+}
+function asElement(name, fn) {
+    return function (b, ...rest) {
+        if (!ELS || elDepth || typeof b !== 'function' || !b.toMap) return fn.call(this, b, ...rest);
+        const k0 = new Map();
+        for (const [k, l] of KIT.items) k0.set(k, l.length);
+        const p0 = MAP.pieces.length, i0 = MAP.indoor.length, g0 = groundPlan.length, t0 = TREES ? TREES.length : 0;
+        elDepth++;
+        let r;
+        try { r = fn.call(this, b, ...rest); } finally { elDepth--; }
+        const items = [];
+        for (const [k, l] of KIT.items) for (let i = k0.get(k) || 0; i < l.length; i++) items.push([k, l[i]]);
+        const trees = TREES ? TREES.slice(t0) : [];
+        if (items.length || trees.length) {
+            const [ox, oy] = b.toMap(0, 0), [ux, uy] = b.toMap(1, 0);
+            ELS.push({ name, town: elTown, mx: ox, my: oy, y: b.base(), rot: Math.atan2(-(uy - oy), ux - ox),
+                items, trees, pieces: MAP.pieces.slice(p0), indoor: MAP.indoor.slice(i0), ground: groundPlan.slice(g0) });
+        }
+        return r;
+    };
+}
+for (const n of Object.keys(A)) A[n] = asElement(n, A[n]);
+
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
 // ---------- Construcción ----------
 // Distribución de los pueblos (sin crear mallas): devuelve las piezas y la ocupación
 export function layoutTowns(env) {
     const { S, groundAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 } = env;
-    ENV = { S, toWorldX, toWorldZ, groundAt };
+    ENV = { S, toWorldX, toWorldZ, groundAt, gridY0: env.gridY0 || 0 };
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
-    KIT = kit; PROPS = [];
+    KIT = kit; PROPS = []; ELS = []; TREES = [];
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -3185,7 +3226,9 @@ export function layoutTowns(env) {
         for (const ch of name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
         const T = makeTown({ kit, rng: mulberry32(seed), S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
         const n0 = kit.count();
+        elTown = name;
         recipe(T);
+        elTown = null;
         townStats[name] = kit.count() - n0;
     }
 
@@ -3230,10 +3273,276 @@ export function layoutTowns(env) {
         for (const g of drop) for (const it of g.items) gone.add(it);
         for (const [k, l] of kit.items) kit.items.set(k, l.filter(it => !gone.has(it)));
         PROPS = PROPS.filter(g => !drop.has(g));
+        for (const e of ELS) e.items = e.items.filter(([, it]) => !gone.has(it));
     }
-    const props = PROPS;
-    KIT = PROPS = null;
-    return { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props };
+    const props = PROPS, elements = ELS.filter(e => e.items.length || e.trees.length), trees = TREES;
+    KIT = PROPS = ELS = TREES = null;
+    // Identificador estable de cada elemento: arquetipo y sitio (no depende del orden de generación)
+    const seen = new Map();
+    for (const e of elements) {
+        let id = `${e.name}@${e.mx.toFixed(2)},${e.my.toFixed(2)}`;
+        const n = seen.get(id) || 0;
+        seen.set(id, n + 1);
+        if (n) id += '#' + n;
+        e.id = id;
+        e.grid = e.pieces.length > 0;
+    }
+    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
+    snapshotElements(towns);
+    return towns;
+}
+
+// Copia intacta de lo generado, para aplicar los cambios del editor siempre desde el original
+function snapshotElements(towns) {
+    const mine = new Set(), pieceSet = new Set(), indoorSet = new Set(), groundSet = new Set(), treeSet = new Set();
+    for (const e of towns.elements) {
+        for (const t of e.trees) treeSet.add(t);
+        for (const [, it] of e.items) mine.add(it);
+        for (const q of e.pieces) pieceSet.add(q);
+        for (const r of e.indoor) indoorSet.add(r);
+        for (const g of e.ground) groundSet.add(g);
+    }
+    const base = new Map();
+    for (const [k, l] of towns.kit.items) base.set(k, l.filter(it => !mine.has(it)));
+    for (const e of towns.elements) for (const [, it] of e.items) it._p0 = it[12];
+    towns._orig = {
+        base,
+        pieces: towns.mapPieces.filter(q => !pieceSet.has(q)),
+        indoor: towns.indoor.filter(r => !indoorSet.has(r)),
+        ground: towns.ground.filter(g => !groundSet.has(g)),
+        props: towns.props.filter(g => !g.items.some(it => mine.has(it))),
+        trees: towns.trees.filter(t => !treeSet.has(t)),
+        byId: new Map(towns.elements.map(e => [e.id, e])),
+    };
+}
+
+// Giro (a, radianes) alrededor de (px, pz) y traslado (dx, dy, dz) en metros de mundo. Sin pivote, el
+// origen del elemento (en los de la rejilla, la esquina de casilla más cercana); con pivote { px, pz },
+// ese punto (en las piezas, el centro de su casilla: girar una pared la pasa a otro lado de la casilla).
+function makeXform(e, t, pivot) {
+    const [dx = 0, dy = 0, dz = 0, a = 0] = t || [];
+    const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0), S = ENV.S;
+    let px, pz;
+    if (pivot) ({ px, pz } = pivot);
+    else {
+        px = ENV.toWorldX(e.mx); pz = ENV.toWorldZ(e.my);
+        if (e.grid) { px = X0 + Math.round((px - X0) / CELL) * CELL; pz = Z0 + Math.round((pz - Z0) / CELL) * CELL; }
+    }
+    const c = Math.cos(a), s = Math.sin(a);
+    const w = (x, z) => [px + (x - px) * c + (z - pz) * s + dx, pz - (x - px) * s + (z - pz) * c + dz];
+    const m = (mx, my) => { const [x, z] = w(X0 + mx * S, Z0 + my * S); return [(x - X0) / S, (z - Z0) / S]; };
+    const q = ((Math.round(a / (PI / 2)) % 4) + 4) % 4;
+    const cx = (px - X0) / CELL, cy = (pz - Z0) / CELL, tx = Math.round(dx / CELL), ty = Math.round(dz / CELL);
+    // Pieza de la rejilla (casillas de 4 m): giros de 90° alrededor de (cx, cy), esquina o centro de casilla
+    const R = Math.round;
+    const piece = (o) => {
+        const p = { ...o };
+        for (let k = 0; k < q; k++) {
+            if (p.kind === 'wall') {
+                const ex = p.ex, ey = p.ey;
+                if (p.ax === 'h') { p.ax = 'v'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx) - 1); p.dir = 3; }
+                else { p.ax = 'h'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx)); p.dir = 0; }
+                p.gx = p.ex; p.gy = p.ey;
+            } else {
+                const gx = p.gx, gy = p.gy;
+                p.gx = R(cx + (gy - cy)); p.gy = R(cy - (gx - cx) - 1);
+                if (p.kind === 'ramp') p.dir = (p.dir + 3) % 4;
+            }
+        }
+        p.gx += tx; p.gy += ty;
+        if (p.kind === 'wall') { p.ex += tx; p.ey += ty; }
+        p.base += dy;
+        delete p._vis; delete p._setVis;
+        return p;
+    };
+    return { w, m, a, dy, piece, px, pz };
+}
+
+// ---------- Partes de un elemento (editor: Piezas) ----------
+// Cada pieza física (pared, suelo, escalera) con todo lo que dibuja; cada objeto rompible de dentro
+// (tejado, valla...); y cada grupo de cajas que se tocan (muebles, adornos). Siempre en el mismo orden:
+// los ids (p3, g0, o12...) valen entre sesiones.
+const partsCache = new WeakMap();
+const PART_NAMES = { wall: 'Pared', floor: 'Suelo', ramp: 'Escalera', roof: 'Tejado', fence: 'Valla', object: 'Objeto' };
+export function elementParts(e) {
+    let P = partsCache.get(e.items);
+    if (P) return P;
+    const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0);
+    const list = [], of = new Map(), byPiece = new Map();
+    e.pieces.forEach((q, i) => {
+        const part = { id: 'p' + i, kind: q.kind, grid: true, piece: q, items: [], lvl: q.lvl };
+        // (centro de la casilla de la pieza; la de una pared, la de su lado sur o este)
+        part.px = X0 + (q.gx + 0.5) * CELL; part.pz = Z0 + (q.gy + 0.5) * CELL;
+        list.push(part); byPiece.set(q, part);
+    });
+    const groups = new Map(), rest = [];
+    for (const [k, it] of e.items) {
+        const p0 = it._p0 !== undefined ? it._p0 : it[12];
+        if (p0 && byPiece.has(p0)) { byPiece.get(p0).items.push(it); continue; }
+        if (it.prop && it.prop.name !== e.name) {
+            if (!groups.has(it.prop)) { const part = { id: 'g' + groups.size, kind: it.prop.name, grid: false, items: [] }; groups.set(it.prop, part); list.push(part); }
+            groups.get(it.prop).items.push(it);
+            continue;
+        }
+        rest.push(it);
+    }
+    // Cajas que se tocan: un mismo objeto (unión de conjuntos con sus cajas alineadas)
+    const box = (it) => {
+        const quarter = Math.abs(it[8] / (PI / 2) - Math.round(it[8] / (PI / 2))) < 1e-3, odd = quarter && Math.round(it[8] / (PI / 2)) % 2 !== 0;
+        const hx = quarter ? (odd ? it[5] : it[3]) / 2 : Math.max(it[3], it[5]) / 2, hz = quarter ? (odd ? it[3] : it[5]) / 2 : hx;
+        return [it[0] - hx, it[1], it[2] - hz, it[0] + hx, it[1] + it[4], it[2] + hz];
+    };
+    const bx = rest.map(box), up = rest.map((_, i) => i);
+    const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+    const T = 0.03;
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
+        const a = bx[i], b = bx[j];
+        if (a[0] - T <= b[3] && b[0] - T <= a[3] && a[1] - T <= b[4] && b[1] - T <= a[4] && a[2] - T <= b[5] && b[2] - T <= a[5]) up[find(i)] = find(j);
+    }
+    const clusters = new Map();
+    rest.forEach((it, i) => { const r = find(i); if (!clusters.has(r)) { const part = { id: 'o' + clusters.size, kind: 'object', grid: false, items: [] }; clusters.set(r, part); list.push(part); } clusters.get(r).items.push(it); });
+    for (const part of list) {
+        for (const it of part.items) of.set(it, part);
+        if (part.grid) continue;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, y0 = Infinity;
+        for (const it of part.items) { x0 = Math.min(x0, it[0]); x1 = Math.max(x1, it[0]); z0 = Math.min(z0, it[2]); z1 = Math.max(z1, it[2]); y0 = Math.min(y0, it[1]); }
+        part.px = (x0 + x1) / 2; part.pz = (z0 + z1) / 2; part.y = y0;
+    }
+    for (const part of list) if (part.grid) part.y = part.piece.base + part.piece.lvl * WALL_H;
+    for (const part of list) part.label = PART_NAMES[part.kind] || part.kind;
+    P = { list, of, byPiece, byId: new Map(list.map(p => [p.id, p])) };
+    partsCache.set(e.items, P);
+    return P;
+}
+
+// Coloca un elemento con su transformación t; parts = { idParte: { del: 1 } | { t } } (respecto al sitio
+// original de la parte, antes de mover el elemento) y only = las partes que se ponen (un prefabricado
+// hecho con piezas sueltas: sin interior ni suelo pintado)
+function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
+    const X = makeXform(e, t);
+    const P = parts || only || tagParts ? elementParts(e) : null;
+    const PX = new Map();   // parte -> transformación propia
+    if (P && parts) for (const [id, ed] of Object.entries(parts)) {
+        const part = P.byId.get(id);
+        if (part && !ed.del && ed.t) PX.set(part, makeXform(e, ed.t, part));
+    }
+    const skip = (part) => part && ((only && !only.has(part.id)) || parts?.[part.id]?.del);
+    const groups = new Map();
+    const pieces = [];
+    for (const q of e.pieces) {
+        const part = P ? P.byPiece.get(q) : null;
+        if (skip(part)) continue;
+        const px = part && PX.get(part);
+        const p = X.piece(px ? px.piece(q) : q);
+        pieceMap.set(q, p);
+        pieces.push(p);
+    }
+    for (const [k, it] of e.items) {
+        const part = P ? P.of.get(it) : null;
+        if (skip(part)) continue;
+        const px = part && PX.get(part);
+        const c = it.slice();
+        let x = it[0], z = it[2], y = it[1], ry = it[8];
+        if (px) { [x, z] = px.w(x, z); y += px.dy; ry += px.a; }
+        [x, z] = X.w(x, z);
+        c[0] = x; c[1] = y + X.dy; c[2] = z; c[8] = ry + X.a;
+        const p0 = it._p0 !== undefined ? it._p0 : it[12];
+        c[12] = p0 ? pieceMap.get(p0) || null : null;
+        if (it.prop) {
+            if (!groups.has(it.prop)) { const g = { name: it.prop.name, items: [] }; groups.set(it.prop, g); out.props.push(g); }
+            c.prop = groups.get(it.prop);
+            c.prop.items.push(c);
+        }
+        c.el = e.id;
+        if (part) c.part = part.id;
+        if (!out.items.has(k)) out.items.set(k, []);
+        out.items.get(k).push(c);
+    }
+    for (const p of pieces) out.pieces.push(p);
+    if (only) return;
+    const mp = (pt) => { const [x, y] = X.m(pt[0], pt[1]); return [x, y]; };
+    for (const r of e.indoor) {
+        const [ax, ay] = X.m(r.x0, r.y0), [bx, by] = X.m(r.x1, r.y1);
+        out.indoor.push({
+            ...r, x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by), lo: r.lo + X.dy, top: r.top + X.dy,
+            nav: {
+                nodes: r.nav.nodes.map(n => { const [x, y] = X.m(n.x, n.y); return { ...n, x, y, z: n.z + X.dy }; }),
+                edges: r.nav.edges.map(([a, b, path]) => [a, b, path && path.map(p => [...mp(p), p[2] + X.dy])]),
+                doors: r.nav.doors.map(d => ({ ...d, in: mp(d.in), out: mp(d.out) })),
+            },
+            slots: (r.slots || []).map(sl => { const [x, y] = X.m(sl.x, sl.y); return { ...sl, x, y, z: sl.z + X.dy, rot: sl.rot + X.a }; }),
+        });
+    }
+    for (const g of e.ground) { const [x, y] = X.m(g.x, g.y); out.ground.push({ ...g, x, y, r: g.r + X.a }); }
+    for (const tr of e.trees) { const [mx, my] = X.m(tr.mx, tr.my); out.trees.push({ ...tr, mx, my, y: tr.y + X.dy, ry: tr.ry + X.a }); }
+}
+
+// Cambios del editor (metros de mundo y radianes, respecto al sitio original):
+//   edits: { id: { del: 1 } | { t: [dx, dy, dz, giro], parts: { idParte: { del: 1 } | { t } } } }
+//   add: [{ src: id, t, parts?, only?: [idParte] }]   (copias; only = solo esas partes)
+//   prefabs: [{ name, src, only, parts }]              (prefabricados hechos con piezas, para poner copias)
+// Siempre desde la copia intacta: se puede llamar cuantas veces haga falta. tagParts: marcar cada caja
+// con su parte (el editor, para poder pulsarlas).
+export function applyElementEdits(towns, edits, tagParts = false) {
+    const O = towns._orig;
+    if (!O) return towns;
+    const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice(), trees: O.trees.slice() };
+    for (const [k, l] of O.base) out.items.set(k, l.slice());
+    const ed = edits?.edits || {};
+    for (const e of towns.elements) {
+        const x = ed[e.id];
+        if (x?.del) continue;
+        placeElement(e, x?.t, out, new Map(), x?.parts, null, tagParts);
+    }
+    (edits?.add || []).forEach((a, i) => {
+        const e = O.byId.get(a.src);
+        if (e) placeElement({ ...e, id: 'add:' + i }, a.t, out, new Map(), a.parts, a.only ? new Set(a.only) : null, tagParts);
+    });
+    towns.kit.items = out.items;
+    towns.parts = out.items;
+    towns.mapPieces = out.pieces;
+    towns.indoor = out.indoor;
+    towns.props = out.props;
+    towns.trees = out.trees;
+    groundPlan.length = 0;
+    groundPlan.push(...out.ground);
+    towns.ground = groundPlan;
+    towns._slabs = false;
+    return towns;
+}
+export const elementTransform = (e, t, pivot) => makeXform(e, t, pivot);
+
+// Árboles de los pueblos en la lista de vegetación ({ tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz]] }). Se
+// reconocen por el sitio (las copias de la lista pierden cualquier marca): el editor no los guarda con la
+// vegetación, salen de los pueblos cada vez
+const treeKey = (type, mx, my) => type + '|' + mx.toFixed(4) + ',' + my.toFixed(4);
+export function addTownTrees(veg, trees) {
+    for (const tr of trees || []) veg[tr.type]?.push([tr.mx, tr.my, tr.y, tr.s, tr.s, tr.s, 0, tr.ry, 0]);
+    return veg;
+}
+export function withoutTownTrees(veg, trees) {
+    const keys = new Set((trees || []).map(t => treeKey(t.type, t.mx, t.my)));
+    const out = {};
+    for (const [t, list] of Object.entries(veg)) out[t] = keys.size ? list.filter(it => !keys.has(treeKey(t, it[0], it[1]))) : list;
+    return out;
+}
+
+// Grupo con las cajas de un elemento (o solo de algunas de sus partes), para las miniaturas del editor.
+// Geometrías y materiales compartidos: al acabar, basta con mesh.dispose() en cada malla.
+let THUMB_KIT = null;
+export function elementGroup(e, only = null) {
+    const kit = new Kit(), P = only ? elementParts(e) : null;
+    for (const [k, it] of e.items) {
+        if (P && !only.has(P.of.get(it)?.id)) continue;
+        if (!kit.items.has(k)) kit.items.set(k, []);
+        const c = it.slice();
+        c[12] = null;
+        kit.items.get(k).push(c);
+    }
+    THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
+    const g = new THREE.Group();
+    kit.build(g, THUMB_KIT);
+    return g;
 }
 
 // Herramienta de una zona: coordenadas locales (metros) con origen en el centro del POI
@@ -3640,7 +3949,23 @@ function makeTown(ctx) {
 
 export function buildTownMeshes(scene, towns) {
     if (!towns._slabs) { towns._slabs = true; linkRoofSlabs(towns.kit, towns.mapPieces || []); }
-    towns.kit.build(scene);
+    // (en un grupo: el editor lo quita y lo vuelve a montar al mover, copiar o quitar elementos)
+    // (uno por escena: el simulador monta a la vez la vista de espectador y la del jugador)
+    towns._groups ||= new WeakMap();
+    const old = towns._groups.get(scene);
+    if (old) {
+        old.removeFromParent();
+        const geos = new Set(), mats = new Set();
+        old.traverse(o => { if (o.isInstancedMesh) { geos.add(o.geometry); mats.add(o.material); o.dispose(); } });
+        for (const g of geos) g.dispose();
+        for (const m of mats) m.dispose();
+    }
+    const group = new THREE.Group();
+    group.name = 'towns';
+    towns.kit.build(group);
+    scene.add(group);
+    towns._groups.set(scene, group);
+    return group;
 }
 
 // Losas de azotea, cornisas anchas y tapas que se pusieron enteras encima de los forjados de un
@@ -3682,6 +4007,7 @@ function linkRoofSlabs(kit, pieces) {
                 if (a1 - a0 < 1e-3 || b1 - b0 < 1e-3) continue;
                 const q = pieceAt(gx, gz, y, y + sy);
                 const c = [(a0 + a1) / 2 - H0, y, (b0 + b1) / 2 - H0, a1 - a0, sy, b1 - b0, color, 0, 0, 0, tone, nr, q || null];
+                if (it.el) c.el = it.el;
                 out.push(c);
             }
             split++;

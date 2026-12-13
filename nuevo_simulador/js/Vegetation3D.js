@@ -39,7 +39,7 @@ function footY(env, type, mx, my, y, sx, sy, sz) {
     return Math.max(low, y - 2.5) - (type === 'rock' ? 0.25 * 2.2 * sy : BURY);
 }
 const SHADOW_MARGIN = 12;               // las sombras salen del chunk: se amplía la caja al recortar
-export const LOD_DIST = 75;                   // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
+export const LOD_DIST = 160;                  // a partir de aquí (distancia de la cámara a la caja del chunk), modelos simples
 
 // ---------- JSON <-> ejemplares ----------
 // env: { toWorldX, toWorldZ, toMapX, toMapZ, groundAt }
