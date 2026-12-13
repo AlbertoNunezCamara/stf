@@ -62,6 +62,7 @@ export class Match {
         this.teamsInMatch = (teams && teams.length > 0) ? teams : null;
         this.REVIVE_DURATION_MS = 4000; // canal de reanimación (compañero derribado)
         this.REBOOT_DURATION_MS = 10000; // canal de reanimación en Reboot Van (compañero muerto del todo)
+        this.CARD_DURATION_MS = 60000; // tiempo para recoger la tarjeta de reboot del compañero eliminado
         this.KNOCK_BLEED_RATE = 3; // hp/seg de la "vida roja" del derribado (1 cada 1/3 de segundo)
         // Duos: una Reboot Van en el centro de cada uno de estos 12 spots.
         this.rebootVans = this.teamsInMatch
@@ -523,7 +524,7 @@ export class Match {
                         if (w) { p.finalTargetX = w.x; p.finalTargetY = w.y; }
                         p._landingSnapped = true;
                     }
-                } else if (!p.isHuman) { // (el humano tiene su propia física: salto y gravedad, play/Human.js)
+                } else if (!p.isHuman || (p.isKnocked && Date.now() - (p._frameAt || 0) > 250)) { // (el humano tiene su propia física: salto y gravedad, play/Human.js)
                     // Altura real: suelo o lo alto de una construcción (rampas, suelos...)
                     const g = World.heightAt(p.x, p.y);
                     const prevZ = typeof p.z === 'number' ? p.z : g;
@@ -574,7 +575,7 @@ export class Match {
                         else {
                             const drop = F.from - z;
                             p._fall = null; p.airborne = false;
-                            if (drop > 9) {
+                            if (drop > 9 && !p.isKnocked) {
                                 p.takeDamage(Math.round((drop - 9) * 6));
                                 this.log(`${p.nombre} cae desde ${Math.round(drop)} m`, "info");
                             }
@@ -627,7 +628,7 @@ export class Match {
             // puede reanimar yendo a cualquier Reboot Van, con un canal de 10s (como un
             // cofre). El movimiento hacia la van lo decide MatchPlayer (_updatePositionInner);
             // aquí solo se gestiona el canal una vez que ya está junto a ella.
-            if (p.isRebooting && p.teammate && !p.teammate.alive && !p.teammate.isKnocked) {
+            if (p.isRebooting && p.teammate && !p.teammate.alive && !p.teammate.isKnocked && p.teammate.cardTaken) {
                 p.rebootTimer = (p.rebootTimer > 0 ? p.rebootTimer : this.REBOOT_DURATION_MS) - dtSec * 1000;
                 // El reboot suena muy fuerte: un ruido por segundo para quien lo oiga (ai/Brain.js)
                 if (!p._rebootNoiseAt || Date.now() - p._rebootNoiseAt >= 1000) {
@@ -656,6 +657,8 @@ export class Match {
                     mate._teamDeathSnapshot = null;
                     mate._deathSnapshot = null; // por si muere otra vez, que se recalcule desde cero
                     mate.lastAttacker = null;
+                    mate.cardTaken = false;
+                    mate.cardTimer = 0;
                     p.isRebooting = false;
                     p.rebootTimer = 0;
                     p._rebootNoiseAt = 0;
@@ -718,6 +721,8 @@ export class Match {
             }
 
         });
+
+        this.tickRebootCards(dtSec);
 
         // --- DISPAROS ---
         // Nada de "dados" de pelea por pareja: cada jugador dispara a quien su cerebro ha decidido
@@ -1383,6 +1388,10 @@ export class Match {
         attacker.lastWeaponUsed = weaponEntry.type;
 
         if (hit) {
+            // El daño de rematar también puntúa para el Storm Surge (solo la vida que quita)
+            const dealt = Math.min(baseDamage, Math.max(0, victim.knockedHp));
+            attacker.damageDealt += dealt;
+            attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + dealt;
             victim.knockedHp -= baseDamage;
             if (victim.knockedHp <= 0) {
                 this.processKill(attacker, victim, "Remate");
@@ -1529,6 +1538,17 @@ export class Match {
 
     // Impacto de un jugador a otro: daño, registro, huida temprana y derribo/eliminación
     applyHit(attacker, defender, finalDamage, dist, context, now) {
+        // Derribado: no muere de un tiro, cada impacto le resta "vida roja" hasta rematarlo
+        if (defender.isKnocked && defender.alive) {
+            if (finalDamage > 0) {
+                defender.lastAttacker = attacker;
+                defender.lastAttackerTime = now;
+                defender.totalDamageTaken = (defender.totalDamageTaken || 0) + Math.min(finalDamage, defender.knockedHp);
+                defender.knockedHp -= finalDamage;
+                if (defender.knockedHp <= 0) this.processKill(attacker, defender, 'Remate');
+            }
+            return;
+        }
         if (finalDamage > 0) {
             defender.lastAttacker = attacker;
             defender.lastDamageTime = now;
@@ -1620,6 +1640,14 @@ export class Match {
         defender.isHealing = defender.isOpeningChest = defender.isReviving = defender.isRebooting = false;
         defender.activeHealItem = null;
         defender.waitTime = defender.reviveTimer = defender.rebootTimer = 0;
+        // En el aire (planeando, trepando o saltando) deja de sostenerse y cae al suelo
+        if (defender.isFlying) {
+            defender.isFlying = false;
+            if (typeof defender.airZ === 'number') defender.z = defender.airZ;
+            defender.airborne = true;
+        }
+        defender._mantle = null;
+        defender._jumpUntil = 0;
         if (attacker) {
             defender.lastAttacker = attacker;
             defender.lastAttackerTime = Date.now();
@@ -1628,6 +1656,45 @@ export class Match {
         const msg = attacker ? `derriba a ${defender.nombre}` : null;
         this.log(attacker ? `${attacker.nombre} ${msg}` : `${defender.nombre} cae derribado`, "kill");
         if (sim) sim.logGlobal(attacker ? `${attacker.nombre} derribó a ${defender.nombre} (Partida #${this.id})` : `${defender.nombre} cayó derribado (Partida #${this.id})`);
+    }
+
+    // Reboot: el eliminado con el compañero en pie suelta su tarjeta. Hay que recogerla antes de
+    // que caduque; sin ella no se le puede devolver en una Reboot Van
+    dropRebootCard(p) {
+        if (!this.rebootVans || !this.rebootVans.length) return;
+        let x = p.x, y = p.y, z = p.z;
+        // Un bot no entra en las casas: si su compañero es un bot, la tarjeta queda donde llegue
+        if (World.ready && p.teammate && !p.teammate.isHuman && !World.isWalkable(x, y)) {
+            const w = World.nearestWalkable(x, y, 4);
+            if (w) { x = w.x; y = w.y; z = null; }
+        }
+        Loot.drop(this, x, y, z, { type: 'CARD', owner: p.id, name: p.nombre }, 0.15);
+        p.cardTaken = false;
+        p.cardTimer = this.CARD_DURATION_MS;
+    }
+
+    // La cuenta atrás de las tarjetas y su recogida: solo la coge el compañero, al pasar por encima
+    tickRebootCards(dtSec) {
+        if (!this.teamsInMatch) return;
+        for (const p of this.participants) {
+            if (p.alive || p.cardTaken || !(p.cardTimer > 0)) continue;
+            const i = (this.floorLoot || []).findIndex(it => it.loot.type === 'CARD' && it.loot.owner === p.id);
+            const it = this.floorLoot && this.floorLoot[i];
+            const mate = p.teammate;
+            if (it && mate && mate.alive && !mate.isKnocked && !mate.inBus && !mate.isFlying
+                && Math.hypot(mate.x - it.x, mate.y - it.y) < 0.35
+                && (!mate.isHuman || typeof mate.z !== 'number' || Math.abs(mate.z - it.z) < 3)) {
+                this.floorLoot.splice(i, 1);
+                p.cardTaken = true;
+                mate._note = { text: `🪪 Tarjeta de ${p.nombre} recogida: llévala a una Reboot Van`, at: Date.now() };
+                this.log(`${mate.nombre} recoge la tarjeta de ${p.nombre}`, "success");
+                continue;
+            }
+            p.cardTimer = Math.max(0, p.cardTimer - dtSec * 1000);
+            if (p.cardTimer > 0) continue;
+            if (it) this.floorLoot.splice(i, 1);
+            this.log(`La tarjeta de ${p.nombre} ha caducado`, "info");
+        }
     }
 
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
@@ -1700,6 +1767,7 @@ export class Match {
         if (teammateStillAlive) {
             // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
             this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
+            this.dropRebootCard(loser);
         } else if (loser.team) {
             this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
         } else {
@@ -1843,6 +1911,7 @@ export class Match {
         if (teammateStillAlive) {
             // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
             this.log(msg, "kill");
+            this.dropRebootCard(victim);
         } else if (victim.team) {
             this.log(`${msg} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
         } else {
