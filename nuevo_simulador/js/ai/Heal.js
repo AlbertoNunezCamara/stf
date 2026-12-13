@@ -11,6 +11,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { ITEMS } from '../constants_utils.js';
+import * as Phase from './Phase.js';
 
 const rnd = Math.random;
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -172,6 +173,6 @@ export function wantBonus(p, match, l) {
     const k = iq(p), n = count(p);
     let v = n === 0 ? 0.3 : n < 3 ? 0.15 : 0;
     const info = l && l.type === 'ITEM' && ITEMS[l.name];
-    if (info && info.type === 'HEAL_SHIELD' && match.phaseIndex <= 1 && (p.shield || 0) < 100) v += 0.1 * k;
+    if (info && info.type === 'HEAL_SHIELD' && Phase.stage(match) <= 1 && (p.shield || 0) < 100) v += 0.1 * k;
     return v;
 }

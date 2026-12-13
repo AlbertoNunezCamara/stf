@@ -18,6 +18,7 @@
 // Se guarda en localStorage (stf_ai_lessons), por jugador (id), como mucho MAX lecciones cada uno.
 import * as Builds from '../Builds.js';
 import { SPOT_COORDS, CITY_AREAS } from '../constants_utils.js';
+import * as Phase from './Phase.js';
 
 const KEY = 'stf_ai_lessons';
 const MAX = 8;
@@ -70,7 +71,7 @@ export function snapshot(match, p, b, now) {
     b.snap = {
         goal: g ? g.type : null, target: g && g.target ? g.target.id : null,
         x: p.x, y: p.y, mats: p.totalMaterials || 0, healing: !!p.isHealing, inStorm: !!p.inStorm,
-        walls: Builds.enclosure(match, p).walls, hp: p.hp + (p.shield || 0), phase: match.phaseIndex,
+        walls: Builds.enclosure(match, p).walls, hp: p.hp + (p.shield || 0), phase: Phase.stage(match),
         peekId: b.peek && b.peek.yes && now < b.peek.until ? b.peek.id : null,
         hisHp: g && g.target ? g.target.hp + (g.target.shield || 0) : null
     };

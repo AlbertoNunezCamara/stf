@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 
@@ -820,7 +821,7 @@ export class MatchPlayer {
         // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
         const s = match.storm;
-        const edgeNear = s && match.phaseIndex >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - 0.7;
+        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - 0.7;
         const rush = (this.inStorm || edgeNear) && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.

@@ -6,6 +6,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
+import * as Phase from './Phase.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -77,7 +78,7 @@ export function tick(match, p, b, now) {
     if (now < B.at) return centre(pgx, pgy);
     const toE = dirOf(-tdx, -tdy);          // lado de mi casilla que da a la suya
     const fromE = (toE + 2) % 4;            // ese mismo lado visto desde su casilla
-    const mat = Builds.pickMat(p, 'fight', match.phaseIndex);
+    const mat = Builds.pickMat(p, 'fight', Phase.stage(match));
     if (!mat) return stop();
     const gap = () => { B.at = now + 90 + (1 - L) * 260 + rnd() * 60; };
     const put = (kind, gx, gy, l, dir, text) => {

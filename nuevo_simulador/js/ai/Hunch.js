@@ -9,6 +9,7 @@
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { SPOT_COORDS } from '../constants_utils.js';
+import * as Phase from './Phase.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -24,7 +25,7 @@ export function reason(match, p, b, now, remember) {
     if (now < (b.nextReason || 0)) return;
     const g = sense(p);
     b.nextReason = now + 1000 + (1 - g) * 2500 + Math.random() * 600;
-    const s = match.storm, phase = match.phaseIndex;
+    const s = match.storm, phase = Phase.stage(match);
     const know = (e, x, y, err) => {
         const m = b.mem.get(e.id);
         if (m && m.by !== 'intuición' && now - m.t < 6000) return;       // ya sabe algo mejor
