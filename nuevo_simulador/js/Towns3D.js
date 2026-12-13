@@ -1057,12 +1057,30 @@ const A = {
         // Muelles de carga detrás
         for (const x of [-8, 0, 8]) b('box', x, 0.2, bz - d / 2 - 0.05, 3.2, 3.2, 0.1, '#475569');
         // Aparcamiento: plazas y coches
-        const pz0 = bz + d / 2 + 6, pz1 = D / 2 - 2, rows = Math.max(1, Math.floor((pz1 - pz0) / 12));
-        for (let r = 0; r < rows; r++) {
-            const z = pz0 + 6 + r * 12;
-            for (let x = -W / 2 + 4; x < W / 2 - 3; x += 3) {
-                for (const side of [-1, 1]) b.g('rect', x, z + side * 3, 0.15, 4.8, GC.dash);
-                for (const side of [-1, 1]) if (rng() < 0.45) A.car(sub(b, x + 1.5, z + side * 3, side > 0 ? 0 : PI), rng, { color: pick(rng, PAL.cars) });
+        // Bandas de 16 m: fila de plazas (5 m), pasillo (6 m) y otra fila de plazas mirando al pasillo.
+        // Plazas de 2,6 m con líneas en 3D (nítidas), línea de fondo, flechas en el pasillo y plaza
+        // de minusválidos (azul) en cada extremo de la primera fila
+        const pz0 = bz + d / 2 + 5, pz1 = D / 2 - 1.5, BAND = 16, SPW = 2.6, LW = 0.14;
+        const room = pz1 - pz0, bands = Math.max(room >= 6 ? 1 : 0, Math.floor(room / BAND));
+        const n = Math.floor((W - 4) / SPW), x0 = -n * SPW / 2;
+        const z00 = pz0 + Math.max(0, room - bands * BAND) / 2;
+        for (let r = 0; r < bands; r++) {
+            const zt = z00 + r * BAND, full = room >= (r + 1) * BAND;   // (si no cabe la banda entera, una sola fila)
+            for (const [za, face] of full ? [[zt, PI], [zt + 11, 0]] : [[zt + room - 5.5, 0]]) {   // (fila de arriba mira al pasillo: +z; la de abajo, -z)
+                b.g('rect', 0, face ? za : za + 5, n * SPW, LW, GC.dash, DECAL);                 // línea de fondo
+                for (let i = 0; i <= n; i++) b.g('rect', x0 + i * SPW, za + 2.5, LW, 5, GC.dash, DECAL);
+                for (let i = 0; i < n; i++) {
+                    const cx = x0 + (i + 0.5) * SPW;
+                    if (r === 0 && face && (i === 0 || i === n - 1)) { b.g('rect', cx, za + 2.5, SPW - 0.4, 4.6, '#2563eb', DECAL); continue; }
+                    if (rng() < 0.5) A.car(sub(b, cx, za + 2.5, face ? 0 : PI), rng, { color: pick(rng, PAL.cars) });
+                }
+            }
+            // Flechas de sentido en el pasillo (en un sentido en cada banda)
+            if (full) for (let x = x0 + 6; x < -x0 - 6; x += 14) {
+                const dir = r % 2 ? -1 : 1;
+                b.g('rect', x, zt + 8, 2.4, 0.3, GC.dash, DECAL);
+                b.g('rect', x + dir * 1.1, zt + 8, 0.9, 0.3, GC.dash, { ...DECAL, ry: PI / 4 });
+                b.g('rect', x + dir * 1.1, zt + 8, 0.9, 0.3, GC.dash, { ...DECAL, ry: -PI / 4 });
             }
         }
         // Carros de la compra
