@@ -5,13 +5,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
-    applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS,
+    applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, stirPaint, restorePaint, TERRAIN_LAYERS,
     gridLevel, LEVEL_M, POI_VISUAL_SCALE, getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
-import { DEFAULT_STORM, DEFAULT_SURGE, balanceSurge } from './stormConfig.js';
+import { DEFAULT_STORM, DEFAULT_SURGE, balanceSurge, simulateStorm } from './stormConfig.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
@@ -912,13 +912,60 @@ const r1 = (v) => Math.round(v * 10) / 10;
 function stormPage() {
     const st = stormNow();
     const total = st.reduce((a, p) => a + p.wait + p.close, 0) / 1000;
-    return `<div class="el-page items-page">${NOTE('Cada fase espera (zona quieta) y luego cierra hasta su radio final, quitando esa vida por segundo a quien esté fuera. Las dos últimas además se mueven. Vale para las partidas y el simulador.')}
+    return `<div class="storm-wrap"><div class="el-page items-page">${NOTE('Cada fase espera (zona quieta) y luego cierra hasta su radio final, quitando esa vida por segundo a quien esté fuera. Las dos últimas además se mueven. Vale para las partidas y el simulador.')}
         <section class="item-card"><header><b>Fases</b><small>${Math.floor(total / 60)} min ${Math.round(total % 60)} s en total</small>${cfg.storm ? `<button class="btn sm ghost" id="storm-reset">${ICON('reset')}Original</button>` : ''}</header>
         <table class="rar storm"><thead><tr><th>Fase</th>${STORM_COLS.map(([, t, u]) => `<th>${t} <small>${u}</small></th>`).join('')}</tr></thead><tbody>
         ${st.map((p, i) => `<tr><th>${i === 0 ? 'Salida' : i === st.length - 1 ? 'Final' : i}</th>${STORM_COLS.map(([f, , , show]) => {
             const changed = cfg.storm && (DEFAULT_STORM[i][f] || 0) !== (p[f] || 0);
             return `<td><label class="fld${changed ? ' changed' : ''}"><input type="number" min="0" step="${f === 'dmg' ? 1 : f === 'wait' || f === 'close' ? 1 : 4}" data-storm="${i}.${f}" value="${r1(show(p[f] || 0))}"></label></td>`;
-        }).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+        }).join('')}</tr>`).join('')}</tbody></table></section></div>
+        <figure class="storm-map"><canvas id="storm-map" width="560" height="560"></canvas>
+            <figcaption><span>Una partida al azar con estas fases</span><button class="btn sm" id="storm-roll">${ICON('reset')}Otra partida</button></figcaption></figure></div>`;
+}
+// Mapa visto desde arriba (una foto del mundo 3D con una cámara ortográfica, una vez) y las fases encima
+let stormShot = null, stormRun = null;
+function mapShot() {
+    if (stormShot) return stormShot;
+    const cam = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 1, 3000);
+    cam.position.set(0, 1500, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
+    const w = renderer.domElement.width, h = renderer.domElement.height, side = Math.min(w, h);
+    const fog = scene.fog; scene.fog = null;
+    renderer.setViewport(0, 0, side / renderer.getPixelRatio(), side / renderer.getPixelRatio());
+    renderer.render(scene, cam);
+    const c = document.createElement('canvas');
+    c.width = c.height = 560;
+    c.getContext('2d').drawImage(renderer.domElement, 0, h - side, side, side, 0, 0, 560, 560);
+    renderer.setViewport(0, 0, w / renderer.getPixelRatio(), h / renderer.getPixelRatio());
+    scene.fog = fog;
+    return (stormShot = c);
+}
+const PHASE_COLORS = ['#f8fafc', '#7dd3fc', '#38bdf8', '#a78bfa', '#c084fc', '#f472b6', '#fb7185'];
+function drawStormMap(reroll = false) {
+    const cv = $('storm-map');
+    if (!cv) return;
+    if (!stormRun || reroll) stormRun = simulateStorm(stormNow());
+    else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => z.r !== stormNow()[i].radius)) stormRun = simulateStorm(stormNow());
+    const g = cv.getContext('2d'), k = cv.width / 100;
+    g.drawImage(mapShot(), 0, 0);
+    // Fuera de la última zona con espacio, oscuro (la tormenta al final)
+    const last = stormRun.filter(z => z.r > 0).pop();
+    if (last) {
+        g.save(); g.fillStyle = 'rgba(76, 29, 149, 0.35)';
+        g.beginPath(); g.rect(0, 0, cv.width, cv.height); g.arc(last.x * k, last.y * k, last.r * k, 0, Math.PI * 2, true); g.fill('evenodd'); g.restore();
+    }
+    stormRun.forEach((z, i) => {
+        const col = PHASE_COLORS[i % PHASE_COLORS.length];
+        g.setLineDash(i >= 5 ? [6, 4] : []);
+        g.beginPath(); g.arc(z.x * k, z.y * k, Math.max(z.r * k, 3), 0, Math.PI * 2);
+        g.lineWidth = 5; g.strokeStyle = 'rgba(10, 12, 20, 0.55)'; g.stroke();   // (borde oscuro: se ve sobre la nieve)
+        g.lineWidth = i === 0 ? 2.5 : 2; g.strokeStyle = col; g.stroke();
+        if (i > 0) { const p = stormRun[i - 1]; g.setLineDash([2, 3]); g.lineWidth = 1; g.beginPath(); g.moveTo(p.x * k, p.y * k); g.lineTo(z.x * k, z.y * k); g.stroke(); }
+        g.setLineDash([]);
+        const lx = z.x * k + (z.r * k > 18 ? z.r * k * 0.7 : 8), ly = z.y * k - (z.r * k > 18 ? z.r * k * 0.7 : 8);
+        g.font = '600 12px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillStyle = 'rgba(15, 18, 26, 0.85)'; g.beginPath(); g.arc(lx, ly, 9, 0, Math.PI * 2); g.fill();
+        g.fillStyle = col; g.fillText(i === 0 ? 'S' : i === stormRun.length - 1 ? 'F' : String(i), lx, ly + 0.5);
+    });
 }
 function surgePage() {
     const on = !!cfg.surge, lobby = cfg.surge?.lobby || 16, caps = cfg.surge?.caps || DEFAULT_SURGE, st = stormNow();
@@ -1256,7 +1303,7 @@ const SOON = 'Próximamente';
 const NOTE = (t) => `<p class="note">${ICON('info')}<span>${t}</span></p>`;
 const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
-    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [0, 'Quitar pintura', null],
+    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [6, 'Remover', null, 'stir'], [0, 'Quitar pintura', null],
 ];
 const TOOL_NAMES = { pick: 'Seleccionar', part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
@@ -1320,9 +1367,10 @@ function reliefPage() {
         <div class="opts">${slider('radius', 'Tamaño del pincel', 4, 80, 1, ' m')}${slider('strength', 'Fuerza', 1, 10, 1)}</div>
         ${NOTE('En los pueblos también se puede: las casas y los objetos se quedan donde están, en su sitio de la cuadrícula.')}`;
 }
+const paintBrush = (mx, my) => paintIdx === 6 ? stirPaint(mx, my, set.paintRadius, stroke.paint) : paintCircle(mx, my, set.paintRadius, paintIdx, stroke.paint);
 function paintPage() {
-    return `<div class="tiles">${TEXTURES.map(([i, label, src]) => `<button class="tex${paintIdx === i ? ' on' : ''}" data-paint="${i}">
-        ${src ? `<img src="${src}" alt="">` : `<i>${ICON('noPaint')}</i>`}${label}</button>`).join('')}</div>
+    return `<div class="tiles">${TEXTURES.map(([i, label, src, icon]) => `<button class="tex${paintIdx === i ? ' on' : ''}" data-paint="${i}"${icon === 'stir' ? ' title="Mezcla lo pintado con lo de alrededor y quita pintura suelta: bordes irregulares y más natural"' : ''}>
+        ${src ? `<img src="${src}" alt="">` : `<i>${ICON(icon || 'noPaint')}</i>`}${label}</button>`).join('')}</div>
         <div class="opts">${slider('paintRadius', 'Tamaño del pincel', 2, 60, 1, ' m')}</div>
         ${NOTE('Se pinta con toda la fuerza. Lo pintado tapa también las carreteras y el suelo de los pueblos.')}`;
 }
@@ -1362,7 +1410,10 @@ function naturePage() {
             `<label class="check"><input type="checkbox" id="random"${set.random ? ' checked' : ''}>Variar tamaño y giro</label>` : '')}</div>`;
 }
 
+const MODAL_ROOTS = { items: 'weapons', config: 'storm' };   // (en una ventana en medio: no hace falta ver el mapa; se abre la primera pestaña)
+const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge'] };
 function openPage(id) {
+    if (MODAL_ROOTS[id]) id = MODAL_ROOTS[id];
     page = id;
     const p = id && PAGES[id];
     if (p?.tool && !(PAGES[id].render === reliefPage && ['raise', 'lower', 'flatten', 'smooth'].includes(tool))
@@ -1373,22 +1424,32 @@ function openPage(id) {
 function renderPage() {
     const p = page && PAGES[page];
     $('sheet').hidden = !p;
+    if (!p) { $('scrim').hidden = true; $('sheet').classList.remove('modal'); }
     let root = page;
     while (root && PAGES[root].parent) root = PAGES[root].parent;
     for (const b of document.querySelectorAll('#menu [data-menu]')) b.classList.toggle('on', !!p && b.dataset.menu === root);
     if (!p) return;
     const path = [];
     for (let q = p.parent; q; q = PAGES[q].parent) path.unshift(q);
-    $('crumbs').innerHTML = path.map(q => `<button data-crumb="${q}">${PAGES[q].title}</button><span class="chev">›</span>`).join('') + `<b>${p.title}</b>`;
-    $('back').hidden = !p.parent;
+    const modal = !!MODAL_TABS[root];
+    $('sheet').classList.toggle('modal', modal);
+    $('scrim').hidden = !modal;
+    if (modal) { $('sheet').style.height = ''; $('sheet').style.maxHeight = ''; } else try { setSheetH(sheetH); } catch { /* (aún sin cargar) */ }
+    $('crumbs').innerHTML = modal
+        ? `<b>${PAGES[root].title}</b><span class="mtabs">${MODAL_TABS[root].map(q => `<button data-crumb="${q}" class="${q === page ? 'on' : ''}">${PAGES[q].title}</button>`).join('')}</span>`
+        : path.map(q => `<button data-crumb="${q}">${PAGES[q].title}</button><span class="chev">›</span>`).join('') + `<b>${p.title}</b>`;
+    $('back').hidden = !p.parent || modal;
     $('sheet-body').innerHTML = p.render ? p.render() : `<div class="tiles">${p.tiles.map(tileHTML).join('')}</div>`;
     thumbQueue.length = 0;
     fillThumbs();
+    if (page === 'storm') drawStormMap();
 }
+$('scrim').onclick = () => openPage(null);
 $('sheet-body').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
+    if (b.id === 'storm-roll') { drawStormMap(true); return; }
     if (b.id === 'storm-reset') { editCfg(() => { delete cfg.storm; }); return; }
     if (b.id === 'surge-balance') { editCfg(() => { cfg.surge.caps = balanceSurge(stormNow(), cfg.surge.lobby); }); return; }
     if (b.dataset.itemReset) { resetItems(b.dataset.itemReset); return; }
@@ -1590,7 +1651,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     if (tool === 'river' || tool === 'lake') waterClick(e);
     else if (tool === 'select') { select(hit.mx, hit.my); stroke.drag = !!selected; }
     else if (tool === 'place' || tool === 'erase') { paintVegetation(); stroke.wait = 0.3; }   // (un clic, un ejemplar)
-    else if (tool === 'paint') paintCircle(hit.mx, hit.my, set.paintRadius, paintIdx, stroke.paint);
+    else if (tool === 'paint') paintBrush(hit.mx, hit.my);
 });
 function endStroke() {
     if (!stroke) return;
@@ -1750,6 +1811,15 @@ function frame() {
         controls.target.add(move);
     }
     controls.update();
+    // La cámara nunca baja del suelo (ni del agua): si queda por debajo, sube con su objetivo
+    {
+        const cx = Math.max(0, Math.min(100, (camera.position.x + HALF) / S)), cz = Math.max(0, Math.min(100, (camera.position.z + HALF) / S));
+        const floor = Math.max(groundAt(cx, cz), sea) + 1.5;
+        if (camera.position.y < floor) { camera.position.y = floor; controls.update(); }
+        const tx = Math.max(0, Math.min(100, (controls.target.x + HALF) / S)), tz = Math.max(0, Math.min(100, (controls.target.z + HALF) / S));
+        const tg = groundAt(tx, tz) - 0.5;
+        if (controls.target.y < tg) controls.target.y = tg;
+    }
     hit = pick();
     if (stroke && hit) {
         if (tool === 'place' || tool === 'erase') {
@@ -1760,7 +1830,7 @@ function frame() {
                 selected[0] = hit.mx; selected[1] = hit.my; selected[2] = groundAt(hit.mx, hit.my);
                 touchVegetation();
             }
-        } else if (tool === 'paint') paintCircle(hit.mx, hit.my, set.paintRadius, paintIdx, stroke.paint);
+        } else if (tool === 'paint') paintBrush(hit.mx, hit.my);
         else if (tool === 'river' || tool === 'lake') {
             const n = stroke.dragNode && bodyOf(sel)[0]?.nodes[sel.node];
             if (n && Math.hypot(n[0] - hit.mx, n[1] - hit.my) > 0.02) { n[0] = hit.mx; n[1] = hit.my; stroke.moved = true; drawHandles(); }

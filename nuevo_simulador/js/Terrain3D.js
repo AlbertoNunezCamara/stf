@@ -1250,6 +1250,45 @@ export function paintCircle(mx, my, rm, idx, before) {
     if (changed) touchPaint();
     return changed;
 }
+// Remover: deforma los bordes de lo pintado con un ruido suave (cada celda copia la de un vecino según un
+// campo de desplazamiento que cambia en cada pasada) y quita la pintura a manchas, más en el centro del
+// pincel: bordes irregulares, calvas naturales y menos "pintado a mano"
+const vhash = (x, y, s) => { let h = (x * 374761393 + y * 668265263 + s * 2246822519) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+function vnoise(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = vhash(xi, yi, s), b = vhash(xi + 1, yi, s), c = vhash(xi, yi + 1, s), d = vhash(xi + 1, yi + 1, s);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+let lastStir = 0;
+export function stirPaint(mx, my, rm, before) {
+    const now = performance.now();
+    if (now - lastStir < 90) return false;   // (unas 11 pasadas por segundo al mantener el clic)
+    lastStir = now;
+    const k = PAINT_RES / 100, r = rm / S * k, cx = mx * k, cy = my * k, reach = Math.max(2, r * 0.22);
+    const seed = (Math.random() * 1e6) | 0, sc = 1 / Math.max(3, r * 0.18);
+    const i0 = Math.max(0, Math.floor(cx - r)), i1 = Math.min(PAINT_RES - 1, Math.ceil(cx + r));
+    const j0 = Math.max(0, Math.floor(cy - r)), j1 = Math.min(PAINT_RES - 1, Math.ceil(cy + r));
+    const src = new Map();   // (se leen los valores de antes de esta pasada)
+    const at = (i, j) => { i = Math.max(0, Math.min(PAINT_RES - 1, i)); j = Math.max(0, Math.min(PAINT_RES - 1, j)); const c = j * PAINT_RES + i; return src.has(c) ? src.get(c) : paintCells[c]; };
+    let changed = false;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cy) / r;
+        if (d > 1) continue;
+        const f = (1 - d * d) * 0.35;   // (fuerza por pasada: se nota poco a poco al mantener)
+        const c = j * PAINT_RES + i, old = paintCells[c];
+        const ox = (vnoise(i * sc, j * sc, seed) - 0.5) * 2 * reach * f * 2.5, oy = (vnoise(i * sc, j * sc, seed + 7) - 0.5) * 2 * reach * f * 2.5;
+        let v = at(Math.round(i + ox), Math.round(j + oy));
+        if (v && vnoise(i * sc * 1.7, j * sc * 1.7, seed + 13) > 0.97 - 0.4 * f) v = 0;   // (calvas: vuelve el suelo de siempre)
+        if (v === old) continue;
+        src.set(c, old);
+        if (before && !before.has(c)) before.set(c, old);
+        paintCells[c] = v;
+        setTexel(c);
+        changed = true;
+    }
+    if (changed) touchPaint();
+    return changed;
+}
 // Deshacer / rehacer: pone los valores de `cells` y devuelve los que había
 export function restorePaint(cells) {
     const back = new Map();
