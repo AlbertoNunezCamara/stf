@@ -3055,13 +3055,13 @@ function renderCareerUI(career) {
         </div>
     </div>
     <div id="career-spotmap-modal" class="menu-modal-overlay">
-        <div class="menu-modal-card" style="max-width: 820px;">
+        <div class="menu-modal-card" style="max-width: min(820px, calc(100vh - 6rem)); max-height: 96vh; overflow: hidden;">
             <div class="menu-modal-header">
                 <h3 id="career-spotmap-title"><i class="fas fa-map"></i> Mapa de spots</h3>
                 <button id="career-spotmap-close" class="menu-modal-close">&times;</button>
             </div>
-            <div style="padding: 1rem;">
-                <canvas id="career-spotmap-canvas" style="width: 100%; aspect-ratio: 1 / 1; max-height: 70vh; border-radius: 10px; display: block; margin: 0 auto;"></canvas>
+            <div style="padding: 0.75rem 1rem 0.9rem;">
+                <canvas id="career-spotmap-canvas" style="width: min(100%, calc(96vh - 9.5rem)); aspect-ratio: 1 / 1; border-radius: 10px; display: block; margin: 0 auto;"></canvas>
                 <div class="career-spotmap-legend"><span><i style="background:rgba(255,255,255,0.4)"></i> Libre</span><span><i style="background:rgba(250,204,21,0.8)"></i> 1 jugador</span><span><i style="background:rgba(239,68,68,0.8)"></i> Compartido</span></div>
             </div>
         </div>
@@ -3307,10 +3307,24 @@ function _bulletinHeadline(e) {
     if (e.type === 'spotMoves') {
         const n = (e.moves || []).length;
         if (e.kind === 'manual') return `${e.moves[0]?.nombre} cambia de spot`;
-        if (e.kind === 'duos') return `${n / 2 >= 1 ? Math.round(n / 2) : n} cambio${n > 2 ? 's' : ''} de spot de dúo`;
-        return `${n} cambio${n === 1 ? '' : 's'} de spot${e.eventName ? ' · ' + e.eventName : ''}`;
+        const g = _groupDuoMoves(activeCareer, e).length;
+        if (e.kind === 'duos') return `${g} cambio${g === 1 ? '' : 's'} de spot de dúo`;
+        return `${g} cambio${g === 1 ? '' : 's'} de spot${e.eventName ? ' · ' + e.eventName : ''}`;
     }
     return '';
+}
+
+// Cambios de spot de un anuncio, con los dos de un dúo juntos ({...move, mate}): en los de dúo
+// (kind 'duos') van seguidos de dos en dos con el mismo cambio; en los demás, si son pareja ahora.
+function _groupDuoMoves(career, e) {
+    const moves = e.moves || [], out = [];
+    for (let i = 0; i < moves.length; i++) {
+        const m = moves[i], nx = moves[i + 1];
+        const same = nx && nx.from === m.from && nx.to === m.to;
+        const pair = same && (e.kind === 'duos' || (career && teamOf(career, m.id) && [teamOf(career, m.id).a, teamOf(career, m.id).b].includes(nx.id)));
+        if (pair) { out.push({ ...m, mate: nx }); i++; } else out.push(m);
+    }
+    return out;
 }
 
 function _openBulletinModal(career, filter = 'all') {
@@ -3332,14 +3346,16 @@ function _openBulletinModal(career, filter = 'all') {
         const when = `${escapeHtmlCareer(e.dateString || '')} · Temporada ${e.season ?? '-'}`;
         if (e.type === 'spotMap') {
             const n = (e.participants || []).length;
+            const units = _spotMapEntries(e.participants || [], e.duoTeams);
+            const duos = units.filter(u => u.ids.length === 2).length;
             const counts = {};
-            (e.participants || []).forEach(p => { if (p[3]) counts[p[3]] = (counts[p[3]] || 0) + 1; });
+            units.forEach(u => { if (u.spot) counts[u.spot] = (counts[u.spot] || 0) + 1; });
             const shared = Object.values(counts).filter(c => c > 1).length;
             return `<div class="career-bulletin-item">
                 <div class="career-bulletin-icon" style="color:#60a5fa;"><i class="fas fa-map"></i></div>
                 <div class="career-bulletin-main">
                     <div class="career-bulletin-title">Mapa de spots · ${escapeHtmlCareer(e.eventName || '')}</div>
-                    <div class="career-bulletin-sub">${when} · ${n} participantes · ${shared} spot${shared === 1 ? '' : 's'} compartido${shared === 1 ? '' : 's'}</div>
+                    <div class="career-bulletin-sub">${when} · ${duos ? `${duos} dúos` : `${n} participantes`} · ${shared} spot${shared === 1 ? '' : 's'} compartido${shared === 1 ? '' : 's'}</div>
                 </div>
                 ${n ? `<button class="career-bulletin-btn" data-map="${e.id}"><i class="fas fa-map-location-dot"></i> Ver mapa</button>` : '<span class="career-bulletin-sub">mapa archivado</span>'}
             </div>`;
@@ -3378,7 +3394,7 @@ function _openBulletinModal(career, filter = 'all') {
             </div>`;
         }
         const label = e.kind === 'duos' ? 'Spot de dúo' : e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
-        const moves = (e.moves || []).map(m => `<div class="career-bulletin-move">${nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
+        const moves = _groupDuoMoves(career, e).map(m => `<div class="career-bulletin-move">${m.mate ? `${nameHtml(m)} x ${nameHtml(m.mate)}` : nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
             <div class="career-bulletin-main">
@@ -3407,22 +3423,40 @@ function _openSpotMapModal(career, entry) {
     document.getElementById('career-spotmap-title').innerHTML = `<i class="fas fa-map"></i> Mapa de spots · ${escapeHtmlCareer(entry.eventName || '')}`;
     modal.classList.add('active');
     if (!_spotMapImg) { _spotMapImg = new Image(); _spotMapImg.src = 'img/mapa.png'; }
-    const draw = () => requestAnimationFrame(() => _drawSpotMap(canvas, entry.participants || [], career.human?.id));
+    const draw = () => requestAnimationFrame(() => _drawSpotMap(canvas, entry.participants || [], career.human?.id, entry.duoTeams));
     if (_spotMapImg.complete) draw(); else _spotMapImg.onload = draw;
 }
 
+// Lo que se pinta en el mapa de spots: un jugador, o un dúo entero ("A x B", con el spot de dúo)
+function _spotMapEntries(participants, duoTeams) {
+    const byId = new Map(participants.map(([id, nombre, ovr, spot]) => [id, { id, nombre, ovr, spot }]));
+    const out = [], used = new Set();
+    for (const [a, b] of duoTeams || []) {
+        const pa = byId.get(a), pb = byId.get(b);
+        if (!pa || !pb || used.has(a) || used.has(b)) continue;
+        used.add(a); used.add(b);
+        out.push({ ids: [a, b], nombre: `${pa.nombre} x ${pb.nombre}`, ovr: (pa.ovr + pb.ovr) / 2, spot: pa.spot || pb.spot });
+    }
+    for (const p of byId.values()) if (!used.has(p.id)) out.push({ ids: [p.id], nombre: p.nombre, ovr: p.ovr, spot: p.spot });
+    return out;
+}
+
 // Mismo aspecto que el "Mapa de spots" del torneo: zonas libres / 1 jugador / compartidas
-function _drawSpotMap(canvas, participants, humanId) {
-    const size = Math.max(300, Math.round(canvas.offsetWidth || 700));
-    const w = canvas.width = size, h = canvas.height = size;
+// duoTeams ([[idA, idB], ...], mapas de Duos): cada dúo sale una vez, como "A x B", en su spot de dúo.
+function _drawSpotMap(canvas, participants, humanId, duoTeams = null) {
+    const size = Math.max(240, Math.round(canvas.offsetWidth || 700));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(size * dpr); canvas.height = Math.round(size * dpr);
+    const w = size, h = size;
     const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (_spotMapImg && _spotMapImg.complete && _spotMapImg.naturalWidth > 0) ctx.drawImage(_spotMapImg, 0, 0, w, h);
     else { ctx.fillStyle = '#0c1220'; ctx.fillRect(0, 0, w, h); }
     ctx.fillStyle = 'rgba(0,0,0,0.30)';
     ctx.fillRect(0, 0, w, h);
 
     const bySpot = {};
-    participants.forEach(([id, nombre, ovr, spot]) => { if (spot) (bySpot[spot] = bySpot[spot] || []).push({ id, nombre, ovr }); });
+    _spotMapEntries(participants, duoTeams).forEach(x => { if (x.spot) (bySpot[x.spot] = bySpot[x.spot] || []).push(x); });
     const pw = w / 100;
 
     Object.entries(SPOT_COORDS).forEach(([name, c]) => {
@@ -3447,10 +3481,13 @@ function _drawSpotMap(canvas, participants, humanId) {
         const startY = cy - (lineH * n) / 2 + lineH / 2;
         list.forEach((p, i) => {
             const y = startY + i * lineH;
+            // (que no se corte en los bordes del mapa)
+            const half = ctx.measureText(p.nombre).width / 2 + 3;
+            const x = Math.min(w - half, Math.max(half, cx));
             ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-            ctx.strokeText(p.nombre, cx, y);
-            ctx.fillStyle = p.id === humanId ? '#c4b5fd' : n === 1 ? '#fef08a' : '#fca5a5';
-            ctx.fillText(p.nombre, cx, y);
+            ctx.strokeText(p.nombre, x, y);
+            ctx.fillStyle = p.ids.includes(humanId) ? '#c4b5fd' : n === 1 ? '#fef08a' : '#fca5a5';
+            ctx.fillText(p.nombre, x, y);
         });
     });
 }
