@@ -5,6 +5,7 @@
 // Además cada pueblo genera un "plano de suelo" (calles, aceras, césped, piscinas, campos...)
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
+import { attachTownModels } from './Models3D.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
 import { POI_VISUAL_SCALE } from './Terrain3D.js';
 
@@ -3489,6 +3490,7 @@ export function applyElementEdits(towns, edits, tagParts = false) {
     const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice(), trees: O.trees.slice() };
     for (const [k, l] of O.base) out.items.set(k, l.slice());
     const ed = edits?.edits || {};
+    towns.editsAdd = edits?.add || [];
     for (const e of towns.elements) {
         const x = ed[e.id];
         if (x?.del) continue;
@@ -3956,7 +3958,7 @@ export function buildTownMeshes(scene, towns) {
     if (old) {
         old.removeFromParent();
         const geos = new Set(), mats = new Set();
-        old.traverse(o => { if (o.isInstancedMesh) { geos.add(o.geometry); mats.add(o.material); o.dispose(); } });
+        old.traverse(o => { if (o.isInstancedMesh) { if (!o.userData.shared) { geos.add(o.geometry); mats.add(o.material); } o.dispose(); } });
         for (const g of geos) g.dispose();
         for (const m of mats) m.dispose();
     }
@@ -3965,6 +3967,7 @@ export function buildTownMeshes(scene, towns) {
     towns.kit.build(group);
     scene.add(group);
     towns._groups.set(scene, group);
+    attachTownModels(group, towns);   // (modelos de los packs encima de algunas cajas: Models3D.js)
     return group;
 }
 
