@@ -566,10 +566,10 @@ function ring(b, w, d, y, hgt, color, out = 0.12) {
 //  doors: { node, in: [x, y], out: [x, y] } puertas de la planta baja y el punto de fuera
 //  slots: { x, y, z, rot } sitio para un cofre: pegado a una pared, sin muebles, escalera ni paso
 function indoorNav(b, s) {
-    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, landings = [], stairs = [] } = s;
+    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished } = s;
     const key = (i, j) => i + ',' + j;
     const zOf = (f) => F + f * WALL_H + 0.2;
-    const rampAt = new Set([...ramps, ...landings].map(r => key(r.i, r.j) + ',' + r.lvl));
+    const rampAt = new Set(ramps.map(r => key(r.i, r.j) + ',' + r.lvl));
     const id = new Map(), nodes = [];
     const pt = (lx, lz) => b.toMap(lx, lz);
     for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -592,18 +592,18 @@ function indoorNav(b, s) {
     }
     // Escaleras: del rellano de entrada (planta f, al lado del arranque) al de salida (planta f + 1).
     // Puntos: en el rellano a la altura del arranque, el arranque y lo alto del tramo
-    // Escalera en U: de P3 (planta f) por el tramo A, el descansillo y el tramo B a P3 (planta f + 1)
-    for (const st of stairs) {
-        const { lvl: f, P0, P1, P2, P3, rise } = st;
-        const bot = N(P3[0], P3[1], f), top = N(P3[0], P3[1], f + 1);
+    // Escalera en U de una casilla: desde la casilla de la boca (planta f) por el tramo A, el
+    // descansillo del fondo y el tramo B, a la misma casilla en la planta f + 1
+    for (const r of ramps) {
+        if (!r.u) continue;
+        const bot = N(r.mouth[0], r.mouth[1], r.lvl), top = N(r.mouth[0], r.mouth[1], r.lvl + 1);
         if (top === undefined || bot === undefined) continue;
-        const [a0, az] = tileC(...P0), [l0, lz] = tileC(...P1), [b0, bz] = tileC(...P2), [, pz3] = tileC(...P3), zm = zOf(f) + WALL_H / 2;
-        const aLo = a0 - rise * CELL * 0.25, aHi = a0 + rise * CELL * 0.42, bLo = b0 + rise * CELL * 0.25, bHi = b0 - rise * CELL * 0.42;
-        edges.push([bot, top, [[...pt(aLo, pz3), zOf(f)], [...pt(aLo, az), zOf(f)], [...pt(aHi, az), zm], [...pt(l0, lz), zm],
-            [...pt(bLo, bz), zm], [...pt(bHi, bz), zOf(f + 1)]]]);
+        const zm = zOf(r.lvl) + WALL_H / 2, P = (t, sd) => pt(...r.P(t, sd));
+        edges.push([bot, top, [[...P(0.05, 0.25), zOf(r.lvl)], [...P(0.7, 0.25), zm], [...P(0.88, 0.25), zm], [...P(0.88, 0.75), zm],
+            [...P(0.7, 0.75), zm], [...P(0.05, 0.75), zOf(r.lvl + 1)]]]);
     }
     for (const r of ramps) {
-        if (!r.entry) continue;   // (tramos de las escaleras en U: arriba)
+        if (!r.entry) continue;   // (escaleras en U: arriba)
         const [cx, cz] = tileC(r.i, r.j), [ex, ez] = tileC(...r.entry);
         const top = N(r.exit[0], r.exit[1], r.lvl + 1), bot = N(r.entry[0], r.entry[1], r.lvl);
         if (top === undefined || bot === undefined) continue;
@@ -733,31 +733,32 @@ function shell(b, rng, w, d, floors, o = {}) {
         return P(q);
     };
 
-    // --- Escalera en U: bloque de 2×2 casillas de una esquina del fondo ---
-    // P0 y P1 en la fila del fondo (j = 0), P3 y P2 debajo (j = 1). En cada planta: se entra de lado
-    // desde P3 al tramo A (P0, media planta, sube hacia P1), descansillo en P1 a media altura, tramo B
-    // (P2, media planta, sube de vuelta hacia P3) y se sale en P3 a la planta de arriba. Huecos en P1, P2 y
-    // P0 en la planta siguiente (encima de los tramos y del descansillo, para la cabeza). Los tramos de
-    // media planta son rampas estáticas con rise 0,5 (Builds.surfaceHeight); el B y el descansillo
-    // empiezan a media pared (base + 2 m).
-    // stairT: casillas por planta ("i,j,f") de la escalera y sus rellanos: sin muebles ni cofres.
-    const ramps = [], hole = new Set(), stairT = new Set(), landings = [], stairs = [];
+    // --- Escalera en U: cada tramo de planta en UNA casilla ---
+    // En la casilla, dos tramos de media planta uno al lado del otro (2 m de ancho cada uno) con un
+    // muro en medio: el A sube desde la boca hasta el descansillo del fondo (a media planta) y el B
+    // vuelve hasta la boca, ya en la planta de arriba. Se entra y se sale por el mismo lado, la casilla
+    // de la boca (E). Las plantas pares van en S0 (al lado de E en la fila del fondo) y las impares en
+    // S1 (delante de E), así cada escalera tiene encima el hueco de su casilla. Física: una rampa
+    // estática con forma 'u' (Builds.surfaceHeight).
+    // stairT: casillas por planta ("i,j,f") de la escalera y de su boca: sin muebles ni cofres.
+    const ramps = [], hole = new Set(), stairT = new Set();
     const key = (i, j) => i + ',' + j;
     const partOn = o.partition !== false && nx >= 3 && nz >= 3, partCol = Math.floor(nx / 2);
     if (floors > 1) {
-        // El tabique (columna partCol, filas 1..) no puede cortar el paso entre P3 y P2
         const cands = [0, nx - 2].filter((i0, k, a) => a.indexOf(i0) === k && !(partOn && partCol === i0 + 1));
         const i0 = cands.length ? cands[Math.floor(rng() * cands.length)] : 0;
-        const rise = rng() < 0.5 ? 1 : -1;
-        const P0 = [rise > 0 ? i0 : i0 + 1, 0], P1 = [P0[0] + rise, 0], P2 = [P1[0], 1], P3 = [P0[0], 1];
+        const side = rng() < 0.5 ? 1 : -1;
+        const S0 = [side > 0 ? i0 : i0 + 1, 0], E = [S0[0] + side, 0], S1 = [E[0], 1];
         for (let f = 0; f < floors - 1; f++) {
-            ramps.push({ i: P0[0], j: 0, lvl: f, dx: rise, dz: 0, y0: 0, rise: 0.5 });
-            landings.push({ i: P1[0], j: 0, lvl: f });
-            ramps.push({ i: P2[0], j: 1, lvl: f, dx: -rise, dz: 0, y0: WALL_H / 2, rise: 0.5 });
-            stairs.push({ lvl: f, P0, P1, P2, P3, rise });
-            for (const T of [P0, P1, P2]) hole.add(key(...T) + ',' + (f + 1));   // (hueco de la escalera: la cabeza no toca el forjado)
-            for (const T of [P0, P1, P2, P3]) stairT.add(key(...T) + ',' + f);
-            stairT.add(key(...P3) + ',' + (f + 1));
+            const S = f % 2 ? S1 : S0;
+            const dx = S[0] - E[0], dz = S[1] - E[1];              // de la boca hacia el fondo (sentido de subida)
+            const [cx, cz] = tileC(...S);
+            // Punto (t a lo largo desde la boca, s de lado; 0..1) en coordenadas locales. El lado s
+            // sigue al de Builds.surfaceHeight: (-dz, dx) en el plano local
+            const Pt = (t, sd) => [cx + dx * (t - 0.5) * CELL - dz * (sd - 0.5) * CELL, cz + dz * (t - 0.5) * CELL + dx * (sd - 0.5) * CELL];
+            ramps.push({ i: S[0], j: S[1], lvl: f, dx, dz, u: true, mouth: E, P: Pt });
+            hole.add(key(...S) + ',' + (f + 1));
+            stairT.add(key(...S) + ',' + f); stairT.add(key(...E) + ',' + f); stairT.add(key(...E) + ',' + (f + 1));
         }
     }
 
@@ -872,52 +873,55 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
         }
     }
-    // --- Escalera: 12 peldaños (0,33 m) volados sobre cada rampa, con zanca escalonada por debajo y
-    // barandilla en los lados abiertos (no en el arranque, por donde se entra de lado) ---
+    // --- Escaleras en U (una casilla): 2 tramos de 6 peldaños macizos, descansillo, muro central,
+    // barandillas hacia las casillas de dentro y, arriba, alrededor del hueco ---
     const stairC = o.stair || '#78716c', railC = o.rail || '#3f3f46';
+    const inside = (i, j) => i >= 0 && i < nx && j >= 0 && j < nz;
     for (const r of ramps) {
-        const [tx, tz] = tileC(r.i, r.j);
         const q = rampP(r.i, r.j, r.lvl, r.dx, r.dz);
-        if (r.rise) { q.rise = r.rise; q.base += r.y0; }
-        const T = { nr: true, piece: q };
-        const NS = Math.round(12 * (r.rise || 1)), RUN = CELL / NS, RISE = WALL_H * (r.rise || 1) / NS;
-        const yb = L + r.lvl * WALL_H + (r.y0 || 0), sw = CELL - 0.3;
-        // a = posición a lo largo del tramo (sentido de subida), c = de lado
-        const at = (type, a, y, c, sa, sy, sc, color, opts = T) => r.dx
-            ? b(type, tx + r.dx * a, y, tz + c, sa, sy, sc, color, opts)
-            : b(type, tx + c, y, tz + r.dz * a, sc, sy, sa, color, opts);
+        q.shape = 'u';
+        const T = { nr: true, piece: q }, [tx, tz] = tileC(r.i, r.j), Lx = -r.dz, Lz = r.dx;
+        const yb = L + r.lvl * WALL_H, H2 = WALL_H / 2, NS = 6, RUN = CELL * 0.75 / NS, RISE = H2 / NS, fw = CELL / 2 - 0.1;
+        // a: a lo largo (desde el centro, hacia el fondo), c: de lado (hacia +s)
+        const at = (a, y, c, sa, sy, sc, color, opts = T) => r.dx
+            ? b('box', tx + r.dx * a + Lx * c, y, tz + Lz * c, sa, sy, sc, color, opts)
+            : b('box', tx + Lx * c, y, tz + r.dz * a + Lz * c, sc, sy, sa, color, opts);
+        const aOf = (t) => (t - 0.5) * CELL;
         for (let k = 0; k < NS; k++) {
-            const a = -CELL / 2 + (k + 0.5) * RUN, top = (k + 1) * RISE, bot = Math.max(0, top - 0.75);
-            at('box', a, yb + bot, 0, RUN + 0.01, top - bot - 0.06, sw, stairC);     // zanca
-            at('box', a, yb + top - 0.06, 0, RUN + 0.03, 0.06, sw + 0.04, floorC); // huella
+            // Tramo A (lado s < 0,5): sube desde la boca
+            const aA = aOf((k + 0.5) * RUN / CELL), topA = (k + 1) * RISE;
+            at(aA, yb, -CELL / 4, RUN + 0.01, topA - 0.05, fw, stairC);
+            at(aA, yb + topA - 0.05, -CELL / 4, RUN + 0.03, 0.05, fw + 0.02, floorC);
+            // Tramo B (lado s > 0,5): baja hacia la boca desde el descansillo (se sube hacia la boca)
+            const aB = aOf(0.75 - (k + 0.5) * RUN / CELL), topB = H2 + (k + 1) * RISE;
+            at(aB, yb, CELL / 4, RUN + 0.01, topB - 0.05, fw, stairC);
+            at(aB, yb + topB - 0.05, CELL / 4, RUN + 0.03, 0.05, fw + 0.02, floorC);
+            // Muro central, a la altura del pasamanos del tramo B
+            at(aB, yb, 0, RUN + 0.01, topB + 0.95, 0.16, inner, { nr: true });
         }
-        // Lados: hacia una pared exterior no hace falta barandilla
-        for (const side of [-1, 1]) {
-            const nj = r.j + (r.dx ? side : 0), ni = r.i + (r.dx ? 0 : side);
-            if (nj < 0 || nj >= nz || ni < 0 || ni >= nx) continue;
-            const c = side * (sw / 2 - 0.04);
-            for (let k = 3; k < NS; k += 2) {
-                const a = -CELL / 2 + (k + 0.5) * RUN, top = (k + 1) * RISE;
-                at('box', a, yb + top, c, 0.06, 0.95, 0.06, railC);                    // balaustre
-                at('box', a, yb + top + 0.92, c, 2 * RUN + 0.02, 0.07, 0.09, railC);   // pasamanos (por tramos)
-            }
-        }
-    }
-
-    // Descansillos de las escaleras en U (a media planta, sobre una losa con su pieza de suelo)
-    for (const l of landings) {
-        const q = floorP(l.i, l.j, l.lvl);
-        q.base += WALL_H / 2;
-        const T = { nr: true, piece: q }, [x, z] = tileC(l.i, l.j), y = L + l.lvl * WALL_H + WALL_H / 2;
-        b('box', x, y - 0.3, z, CELL - 0.3, 0.3, CELL - 0.3, stairC, T);
-        b('box', x, y - 0.04, z, CELL - 0.26, 0.06, CELL - 0.26, floorC, T);
-        // Barandilla hacia el interior (si no da a una pared)
-        const side = stairs[0] ? stairs[0].rise : 1, ni = l.i + side;
-        if (ni >= 0 && ni < nx) for (let k = 0; k < 5; k++) {
-            const c = -CELL / 2 + 0.4 + k * (CELL - 0.8) / 4;
-            b('box', x + side * (CELL / 2 - 0.2), y, z + c, 0.06, 0.95, 0.06, railC);
-        }
-        if (ni >= 0 && ni < nx) b('box', x + side * (CELL / 2 - 0.2), y + 0.92, z, 0.09, 0.07, CELL - 0.6, railC);
+        // Descansillo del fondo
+        at(aOf(0.875), yb, 0, CELL * 0.25, H2 - 0.05, CELL - 0.2, stairC);
+        at(aOf(0.875), yb + H2 - 0.05, 0, CELL * 0.25 + 0.02, 0.05, CELL - 0.18, floorC);
+        // Barandillas: a los lados de los tramos que dan a otra casilla, en el descansillo si el fondo
+        // da a otra casilla y, en la planta de arriba, alrededor del hueco (menos por donde se sale)
+        const rail = (a0, a1, c, y0, y1) => {        // de (a0, y0) a (a1, y1) por el lado c
+            const n = Math.max(2, Math.round(Math.abs(a1 - a0) / 0.6));
+            for (let k = 0; k <= n; k++) { const t = k / n; at(a0 + (a1 - a0) * t, y0 + (y1 - y0) * t, c, 0.06, 0.95, 0.06, railC); }
+            const len = Math.hypot(a1 - a0, y1 - y0), ang = Math.atan2(y1 - y0, a1 - a0);
+            const am = (a0 + a1) / 2, ym = (y0 + y1) / 2 + 0.92;
+            r.dx ? b('box', tx + r.dx * am + Lx * c, ym, tz + Lz * c, len, 0.07, 0.09, railC, { nr: true, rz: r.dx * ang })
+                : b('box', tx + Lx * c, ym, tz + r.dz * am + Lz * c, 0.09, 0.07, len, railC, { nr: true, rx: -r.dz * ang });
+        };
+        const edge = CELL / 2 - 0.08, lat = (sg) => inside(r.i + Lx * sg, r.j + Lz * sg), far = inside(r.i + r.dx, r.j + r.dz);
+        if (lat(-1)) { rail(aOf(0.05), aOf(0.75), -edge, yb, yb + H2); rail(aOf(0.75), aOf(1) - 0.1, -edge, yb + H2, yb + H2); }
+        if (lat(1)) { rail(aOf(0.75), aOf(0.05), edge, yb + H2, yb + WALL_H); rail(aOf(0.75), aOf(1) - 0.1, edge, yb + H2, yb + H2); }
+        if (far) rail(-edge, edge, aOf(1) - 0.08, yb + H2, yb + H2), 0;
+        // Arriba: lados y fondo del hueco, y la mitad de la boca que da al tramo A
+        const yu = yb + WALL_H + 0.18;
+        if (lat(-1)) rail(aOf(0) + 0.1, aOf(1) - 0.1, -edge, yu, yu);
+        if (lat(1)) rail(aOf(0.75), aOf(1) - 0.1, edge, yu, yu);
+        if (far) { const a = aOf(1) - 0.08; for (let k = 0; k <= 6; k++) at(a, yu, -edge + k * 2 * edge / 6, 0.06, 0.95, 0.06, railC, { nr: true }); at(a, yu + 0.92, 0, 0.09, 0.07, CELL - 0.2, railC, { nr: true }); }
+        { const a = aOf(0) + 0.08; for (let k = 0; k <= 3; k++) at(a, yu, -edge + k * (CELL / 2 - 0.1) / 3, 0.06, 0.95, 0.06, railC, { nr: true }); at(a, yu + 0.92, -CELL / 4, 0.09, 0.07, CELL / 2, railC, { nr: true }); }
     }
 
     // --- Tabique con puerta (plantas con sitio de sobra) ---
@@ -1010,7 +1014,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
         lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
-        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, landings, stairs }),
+        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
