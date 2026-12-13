@@ -949,6 +949,7 @@ export function initWorld() {
         W.indoorTop = new Float32Array(NN);
         W.mapMatch = { builds: data.towns.mapPieces || [] };
         W.chestEdits = data.edits?.chests || null;   // sitios y número de cofres puestos en el editor
+        W.worldConfig = data.edits?.config || null;  // tormenta y Storm Surge del editor (Match.js)
         (data.towns.indoor || []).forEach((r, n) => {
             const i0 = cellX(r.x0 + 1e-4), i1 = cellX(r.x1 - 1e-4), j0 = cellX(r.y0 + 1e-4), j1 = cellX(r.y1 - 1e-4);
             for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {

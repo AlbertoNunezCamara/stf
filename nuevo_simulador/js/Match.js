@@ -9,6 +9,7 @@ import * as Breaks from './ai/Breaks.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
+import { applyStormEdits } from './stormConfig.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -106,7 +107,7 @@ export class Match {
 
         // Storm Config (Adjusted for 4 minutes total match duration - 240s)
         // SURGE values are taken from current configuration
-        const surgeLimits = scaleSurgeLimits(this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);
+        const surgeLimits = scaleSurgeLimits(World.worldConfig?.surge?.caps || this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);   // (editor de mundo: Storm Surge)
         this.surgeLimits = surgeLimits;
         this.STORM_CONFIG = [
             { wait: 35000, close: 0, radius: 44, dmg: 1, surge: surgeLimits[0] },     // Fase 0 (Bus/Loot)
@@ -118,6 +119,7 @@ export class Match {
             { wait: 1, close: 35000, radius: 2, moveDist: 4, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
             { wait: 1, close: 45000, radius: 0, moveDist: 4, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
         ];
+        applyStormEdits(this.STORM_CONFIG, World.worldConfig?.storm);   // (editor de mundo: Tormenta)
 
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
         this.MAP_MARGIN = 12; // Adjusted margin

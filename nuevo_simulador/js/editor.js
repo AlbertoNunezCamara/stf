@@ -11,6 +11,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
+import { DEFAULT_STORM, DEFAULT_SURGE, balanceSurge } from './stormConfig.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
@@ -276,6 +277,7 @@ function travel(from, to) {
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
     if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; partSel = []; applyEls(); renderPage(); }
+    if (step.config) { back.config = JSON.parse(JSON.stringify(cfg)); cfg = step.config; renderPage(); }
     if (step.items) { back.items = { ...itemEd }; itemEd = step.items; applyItemEdits(itemEd); renderPage(); }
     if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
@@ -885,6 +887,51 @@ function oddsPage() {
             <div class="fields">${ITEM_POOL.map(e => field(`pool.${e.name}`, `<img src="${ITEM_IMG(e.name)}" alt="">${esc(ITEMS[e.name]?.name || e.name)}`, { pct: 1, step: 0.5, unit: '%' })).join('')}</div></section></div>`;
 }
 
+// ---------- Ajustes: tormenta y Storm Surge ----------
+// cfg = { storm?: [fases], surge?: { caps, lobby } } (ver stormConfig.js); sin storm/surge, los de serie
+let cfg = JSON.parse(JSON.stringify(info.edits?.config || {}));
+const stormNow = () => cfg.storm || DEFAULT_STORM;
+function editCfg(fn) {
+    const before = JSON.parse(JSON.stringify(cfg));
+    fn();
+    if (cfg.storm && JSON.stringify(cfg.storm) === JSON.stringify(DEFAULT_STORM)) delete cfg.storm;
+    if (JSON.stringify(before) === JSON.stringify(cfg)) return;
+    pushUndo({ config: before });
+    saveSoon();
+    renderPage();
+}
+// Campos de la tormenta: [campo, título, unidad, de los datos a lo que se ve, y al revés]
+const STORM_COLS = [
+    ['wait', 'Espera', 's', (v) => v / 1000, (v) => v * 1000],
+    ['close', 'Cierre', 's', (v) => v / 1000, (v) => v * 1000],
+    ['radius', 'Radio final', 'm', (v) => v * S, (v) => v / S],
+    ['dmg', 'Daño', 'vida/s', (v) => v, (v) => v],
+    ['moveDist', 'Se mueve', 'm', (v) => (v || 0) * S, (v) => v / S],
+];
+const r1 = (v) => Math.round(v * 10) / 10;
+function stormPage() {
+    const st = stormNow();
+    const total = st.reduce((a, p) => a + p.wait + p.close, 0) / 1000;
+    return `<div class="el-page items-page">${NOTE('Cada fase espera (zona quieta) y luego cierra hasta su radio final, quitando esa vida por segundo a quien esté fuera. Las dos últimas además se mueven. Vale para las partidas y el simulador.')}
+        <section class="item-card"><header><b>Fases</b><small>${Math.floor(total / 60)} min ${Math.round(total % 60)} s en total</small>${cfg.storm ? `<button class="btn sm ghost" id="storm-reset">${ICON('reset')}Original</button>` : ''}</header>
+        <table class="rar storm"><thead><tr><th>Fase</th>${STORM_COLS.map(([, t, u]) => `<th>${t} <small>${u}</small></th>`).join('')}</tr></thead><tbody>
+        ${st.map((p, i) => `<tr><th>${i === 0 ? 'Salida' : i === st.length - 1 ? 'Final' : i}</th>${STORM_COLS.map(([f, , , show]) => {
+            const changed = cfg.storm && (DEFAULT_STORM[i][f] || 0) !== (p[f] || 0);
+            return `<td><label class="fld${changed ? ' changed' : ''}"><input type="number" min="0" step="${f === 'dmg' ? 1 : f === 'wait' || f === 'close' ? 1 : 4}" data-storm="${i}.${f}" value="${r1(show(p[f] || 0))}"></label></td>`;
+        }).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+}
+function surgePage() {
+    const on = !!cfg.surge, lobby = cfg.surge?.lobby || 16, caps = cfg.surge?.caps || DEFAULT_SURGE, st = stormNow();
+    const max = Math.max(1, ...caps);
+    return `<div class="el-page items-page">${NOTE('Si en una fase quedan más jugadores vivos que su límite, la tormenta empieza a quitar vida a los que menos daño han hecho. Los límites son para un lobby del tamaño indicado; en cada partida se adaptan a los jugadores que haya de verdad.')}
+        <section class="item-card"><header><label class="check"><input type="checkbox" id="surge-on" ${on ? 'checked' : ''}><b>Usar estos límites</b></label><small>${on ? 'en todas las partidas' : 'ahora: los de cada torneo'}</small></header>
+        ${on ? `<div class="fields"><label class="fld"><span>Lobby</span><input type="number" min="2" max="100" id="surge-lobby" value="${lobby}"><em>jugadores</em></label>
+            <button class="btn sm primary" id="surge-balance" title="Calcula los límites según el tamaño de cada fase y del lobby">${ICON('chart')}Equilibrar</button></div>
+        <div class="surge-bars">${caps.map((c, i) => `<div class="sb"><div class="bar" style="height:${Math.round(c / max * 100)}%"></div>
+            <input type="number" min="1" max="100" data-surge="${i}" value="${c}"><small>${i === 0 ? 'Salida' : i === caps.length - 1 ? 'Final' : 'Fase ' + i}</small><em>${r1(st[i].radius * S)} m</em></div>`).join('')}</div>` : ''}
+        </section></div>`;
+}
+
 // ---------- Tamaño del panel de abajo ----------
 // Se arrastra el asa de arriba: entre SHEET_MIN px y el 85% del alto de la ventana; se recuerda
 const SHEET_MIN = 130, sheetMax = () => Math.round(innerHeight * 0.85) - 70;
@@ -1252,9 +1299,11 @@ const PAGES = {
     heals: { title: 'Curas y objetos', parent: 'items', render: healsPage },
     odds: { title: 'Probabilidades', parent: 'items', render: oddsPage },
     config: { title: 'Ajustes', tiles: [
-        { icon: 'storm', label: 'Tormenta', soon: true },
-        { icon: 'chart', label: 'Storm Surge', soon: true },
+        { go: 'storm', icon: 'storm', label: 'Tormenta' },
+        { go: 'surge', icon: 'chart', label: 'Storm Surge' },
     ] },
+    storm: { title: 'Tormenta', parent: 'config', render: stormPage },
+    surge: { title: 'Storm Surge', parent: 'config', render: surgePage },
 };
 let page = null;   // página abierta (null = panel cerrado)
 
@@ -1340,6 +1389,8 @@ $('sheet-body').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
+    if (b.id === 'storm-reset') { editCfg(() => { delete cfg.storm; }); return; }
+    if (b.id === 'surge-balance') { editCfg(() => { cfg.surge.caps = balanceSurge(stormNow(), cfg.surge.lobby); }); return; }
     if (b.dataset.itemReset) { resetItems(b.dataset.itemReset); return; }
     if (b.dataset.locate) { locateEl(b.dataset.locate); return; }
     if (b.dataset.parts) { partsEl = b.dataset.parts; openPage('partsOf'); locateEl(partsEl); return; }
@@ -1401,6 +1452,14 @@ $('sheet-body').addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'sea') changeSea(+el.value);
     else if (el.id === 'el-town' || el.id === 'el-sort') { elQuery[el.id === 'el-town' ? 'town' : 'sort'] = el.value; renderPage(); }
+    else if (el.dataset.storm) {
+        const [i, f] = el.dataset.storm.split('.'), col = STORM_COLS.find(c => c[0] === f), v = +el.value;
+        if (Number.isFinite(v) && v >= 0) editCfg(() => { cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)); cfg.storm[+i][f] = Math.round(col[4](v) * 1000) / 1000; });
+        else renderPage();
+    }
+    else if (el.id === 'surge-on') editCfg(() => { if (el.checked) cfg.surge = { lobby: DEFAULT_SURGE[0], caps: DEFAULT_SURGE.slice() }; else delete cfg.surge; });
+    else if (el.id === 'surge-lobby') { const n = Math.round(+el.value); if (n >= 2 && n <= 100) editCfg(() => { const old = cfg.surge.lobby; cfg.surge.lobby = n; cfg.surge.caps = cfg.surge.caps.map((c, i) => i === 0 ? n : Math.max(1, Math.min(n, Math.round(c * n / old)))); }); else renderPage(); }
+    else if (el.dataset.surge) { const n = Math.round(+el.value); if (n >= 1) editCfg(() => { cfg.surge.caps[+el.dataset.surge] = Math.min(100, n); if (+el.dataset.surge === 0) cfg.surge.lobby = Math.min(100, n); }); else renderPage(); }
     else if (el.dataset.item) { setItem(el.dataset.item, el.type === 'number' ? (el.dataset.pct ? +el.value / 100 : +el.value) : el.value); renderPage(); }
     else if (el.id === 'chest-town') { chestTown = el.value; chestIdx = null; addingChest = false; drawChests(); renderPage(); }
     else if (el.id === 'chest-n') editChests(() => { chests[chestTown] ||= {}; chests[chestTown].n = +el.value; });
@@ -1612,6 +1671,7 @@ async function currentWorld() {
         elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
         items: Object.keys(itemEd).length ? itemEd : null,
+        config: cfg.storm || cfg.surge ? cfg : null,
     };
 }
 let saveTimer = null;
