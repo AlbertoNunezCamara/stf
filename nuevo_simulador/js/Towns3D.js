@@ -14,6 +14,7 @@ const PI = Math.PI;
 // ---------- Kit de piezas ----------
 function makeGeometries() {
     const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
+    box.setAttribute('aStfBox', new THREE.Float32BufferAttribute(new Float32Array(box.attributes.position.count).fill(1), 1));   // (bisel en el shader)
     const pyr = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4); pyr.rotateY(PI / 4); pyr.translate(0, 0.5, 0);
     // Prisma triangular (tejado a dos aguas): base 1×1 en XZ, cumbrera a lo largo de Z, altura 1
     const gable = new THREE.CylinderGeometry(0.57735, 0.57735, 1, 3);
@@ -42,7 +43,7 @@ float stfNoise(vec2 p) {
 function surfaceDetail(mat, kind) {
     mat.onBeforeCompile = (sh) => {
         sh.vertexShader = sh.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize;')
+            .replace('#include <common>', '#include <common>\nattribute float aStfBox; varying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;')
             .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
                 {
                     mat4 stfM = modelMatrix;
@@ -54,9 +55,31 @@ function surfaceDetail(mat, kind) {
                     float sy = length(stfM[1].xyz);
                     vStfH = transformed.y * sy;                     // altura sobre la base de la pieza (m)
                     vStfSize = min(sy, max(length(stfM[0].xyz), length(stfM[2].xyz)));
+                    // Bisel (solo las cajas): posición en la caja unidad, medidas y ejes en el mundo
+                    vStfBox = aStfBox;
+                    vStfL = transformed;
+                    vStfS = vec3(length(stfM[0].xyz), sy, length(stfM[2].xyz));
+                    vStfAx = normalize(stfM[0].xyz); vStfAy = normalize(stfM[1].xyz); vStfAz = normalize(stfM[2].xyz);
                 }`);
         sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize;' + SURF_GLSL)
+            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;' + SURF_GLSL)
+            // Aristas biseladas (de 6 cm en el mundo, aunque la caja esté escalada): cerca de una arista
+            // la normal se inclina hacia la cara de al lado, y la luz dibuja el canto redondeado
+            .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+                if (vStfBox > 0.5) {
+                    vec3 p = (vStfL - vec3(0.0, 0.5, 0.0)) * vStfS, hs = vStfS * 0.5;
+                    vec3 d = hs - abs(p);
+                    float r = min(0.07, 0.3 * min(vStfS.x, min(vStfS.y, vStfS.z)));
+                    vec3 off = vec3(0.0);
+                    // (la cara en la que estamos es el eje con d más pequeño: ese no cuenta)
+                    float fx = step(d.x, min(d.y, d.z)), fy = step(d.y, min(d.x, d.z)) * (1.0 - fx), fz = 1.0 - min(1.0, fx + fy);
+                    vec3 w = (1.0 - smoothstep(0.0, r, d)) * (1.0 - vec3(fx, fy, fz));
+                    off = vStfAx * sign(p.x) * w.x + vStfAy * sign(p.y) * w.y + vStfAz * sign(p.z) * w.z;
+                    // (los tramos de pared y de forjado (placas finas), van pegados unos a otros: sin bisel, que marcaría las juntas)
+                    vec3 sz = vStfS; float thin = min(sz.x, min(sz.y, sz.z));
+                    if (thin < 0.4 && sz.x + sz.y + sz.z - thin - max(sz.x, max(sz.y, sz.z)) > 0.6) r = 0.0;
+                    if (r > 0.005) normal = normalize(normal + mat3(viewMatrix) * off * 0.9);
+                }`)
             .replace('#include <color_fragment>', `#include <color_fragment>
                 {
                     vec3 n = abs(vStfN);
