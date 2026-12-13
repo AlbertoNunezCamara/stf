@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
     applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS,
-    getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
+    gridLevel, LEVEL_M, getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
@@ -125,7 +125,7 @@ function updateGrid() {
     grid.visible = gridOn && !!hit;
     if (!grid.visible) return;
     const gx = Math.floor(toWorldX(hit.mx) / TILE_M), gz = Math.floor(toWorldZ(hit.my) / TILE_M);
-    const y0 = Math.round(groundAt(hit.mx, hit.my) / HALF_WALL) * HALF_WALL, y1 = y0 + 2 * HALF_WALL;
+    const y0 = gridLevel(groundAt(hit.mx, hit.my)), y1 = y0 + LEVEL_M;   // (la rejilla de pisos de todo el mapa)
     const key = `${gx},${gz},${y0}`;
     if (key === gridKey) return;
     gridKey = key;

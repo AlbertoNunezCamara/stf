@@ -931,8 +931,11 @@ function fitToGame(h) {
     // Llana hasta FLAT_PAD fuera de la zona (las casas de las afueras) y luego una transición suave.
     // Con pueblos vecinos, en cada punto manda el que más pesa (antes la transición de uno se comía
     // la explanada del otro y la dejaba fuera de la rejilla)
-    const GRID_H = 2, FLAT_PAD = 1, BLEND = 4;
+    // Todos los pueblos en la MISMA rejilla de pisos (GRID_Y0 + 4 m·k): el desfase común (0 o 2 m, las
+    // dos bases de Builds) es el que menos mueve los pueblos en total.
+    const FLAT_PAD = 1, BLEND = 4;
     const bestW = new Float32Array(NV * NV), bestT = new Float32Array(NV * NV);
+    const towns = [];
     for (const [name, area] of Object.entries(CITY_AREAS)) {
         const c = SPOT_COORDS[name];
         if (!c) continue;
@@ -946,7 +949,16 @@ function fitToGame(h) {
             const mx = i / K, my = j / K;
             if (Math.abs(mx - c.x) <= rx && Math.abs(my - c.y) <= ry && h[j * NV + i] > 0) { sum += h[j * NV + i]; n++; }
         }
-        const target = Math.max(GRID_H, Math.round((n ? sum / n : 0) / GRID_H) * GRID_H);
+        towns.push({ c, area, rx, ry, crater, M, i0, i1, j0, j1, avg: n ? sum / n : 0 });
+    }
+    const onGrid = (v, y0) => { let t = y0 + Math.round((v - y0) / LEVEL_M) * LEVEL_M; if (t < 2) t += LEVEL_M; return t; };
+    let bestCost = Infinity;
+    for (const y0 of [0, LEVEL_M / 2]) {
+        const cost = towns.reduce((a, t) => a + Math.abs(onGrid(t.avg, y0) - t.avg), 0);
+        if (cost < bestCost) { bestCost = cost; GRID_Y0 = y0; }
+    }
+    for (const { c, rx, ry, crater, M, i0, i1, j0, j1, avg } of towns) {
+        const target = onGrid(avg, GRID_Y0);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K, k = j * NV + i;
             let w, t = target;
@@ -977,6 +989,12 @@ function fitToGame(h) {
     }
     return h;
 }
+
+// Rejilla de alturas de las construcciones, igual en todo el mapa: pisos de LEVEL_M (4 m) a partir de
+// GRID_Y0 (0 o 2 m; lo fija fitToGame para que los pueblos se muevan lo mínimo). Builds usa la misma.
+export const LEVEL_M = 4;
+export let GRID_Y0 = 0;
+export const gridLevel = (y) => GRID_Y0 + Math.round((y - GRID_Y0) / LEVEL_M) * LEVEL_M;
 
 // Altura sin recortar con interpolación bilineal (para el splat map)
 function heightAt(mx, my) {
@@ -1505,7 +1523,7 @@ export function generateWorldData() {
             baseWater = { surf: waterSurf.slice(), inland: waterSurf.inland.slice() };
             // Los pueblos y la vegetación se colocan sobre el relieve base; los cambios del editor van
             // después, así que editar el terreno nunca recoloca nada
-            const towns = layoutTowns({ S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
+            const towns = layoutTowns({ gridY0: GRID_Y0, S, groundAt, terrainAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 });
             let vegetation = await loadVegetation(towns.isOccupied);
             const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
             const edits = await loadWorldEdits();
@@ -1538,7 +1556,7 @@ export function generateWorldData() {
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
             if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
-            return { bodyWaterAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            return { gridY0: GRID_Y0, bodyWaterAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }

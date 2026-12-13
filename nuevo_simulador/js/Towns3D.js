@@ -554,9 +554,9 @@ function shell(b, rng, w, d, floors, o = {}) {
         const t = ENV.groundAt(mx, my);
         maxT = Math.max(maxT, t); minT = Math.min(minT, t);
     }
-    // En la rejilla de alturas de las construcciones (Builds: múltiplos de media pared, 2 m), para
-    // que una pared puesta junto a un edificio quede a la misma altura que las suyas
-    const F = Math.ceil((Math.max(gy, maxT - 0.15) - 0.05) / HALF_WALL) * HALF_WALL, L = F - gy;
+    // En la rejilla de pisos de todo el mapa (Terrain3D.GRID_Y0 + 4 m·k), para que todos los edificios
+    // y lo que construyan los jugadores junto a ellos queden a la misma altura
+    const Y0 = ENV.gridY0, F = Y0 + Math.ceil((Math.max(gy, maxT - 0.15) - 0.05 - Y0) / WALL_H) * WALL_H, L = F - gy;
     if (L > WALL_H && !o._lifted) {
         // Base del conjunto muy por debajo de este edificio (p. ej. una pieza de un recinto grande en
         // cuesta): se apoya en el terreno más bajo de su propia huella
@@ -3133,7 +3133,7 @@ const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 // Distribución de los pueblos (sin crear mallas): devuelve las piezas y la ocupación
 export function layoutTowns(env) {
     const { S, groundAt, toWorldX, toWorldZ, biomeAt, roadAt, isWaterAt, BIOME, mulberry32 } = env;
-    ENV = { S, toWorldX, toWorldZ, groundAt };
+    ENV = { S, toWorldX, toWorldZ, groundAt, gridY0: env.gridY0 || 0 };
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
