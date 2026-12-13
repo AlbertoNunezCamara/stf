@@ -24,6 +24,10 @@
 .ph-watch > div { display: inline-flex; flex-direction: column; gap: 2px; padding: 7px 18px; border-radius: 8px; background: rgba(8,12,24,0.8); border: 1px solid rgba(56,189,248,0.7); font-size: 1rem; font-weight: 700; }
 .ph-watch b { color: #38bdf8; }
 .ph-watch small { font-size: 0.75rem; color: #67e8f9; }
+/* Tarjeta de reboot: barra azul que baja con los segundos que quedan para recogerla */
+.ph-card { margin-top: 4px; min-width: 170px; }
+.ph-card.taken { font-size: 0.8rem; font-weight: 800; color: #60a5fa; text-align: center; }
+.ph-bar.card > div { background: linear-gradient(180deg, #60a5fa, #1d4ed8); transition: width 0.2s linear; }
 /* Temporizador de reboot: anillo que se va llenando */
 .ph-reboot { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; white-space: nowrap; }
 .ph-reboot .rb-ring { width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(#22d3ee var(--k), rgba(255,255,255,0.18) 0); box-shadow: 0 0 22px rgba(34,211,238,0.55); }
@@ -41,6 +45,7 @@
 .mt-card .ph-bar.ko div { background: linear-gradient(90deg, #b91c1c, #ef4444); }
 .mt-card .mt-state { font-size: 0.72rem; font-weight: 900; text-transform: uppercase; color: #f87171; }
 .mt-card.dead { opacity: 0.6; }
+.mt-card.dead:has(.ph-card) { opacity: 1; }   /* con tarjeta por recoger, que se vea bien */
 /* En pantallas estrechas no choca con el aviso de tormenta del centro */
 @media (max-width: 1000px) { .ph-mate { top: 64px; } .ph-mate:not(:empty) ~ .ph-feed { top: 152px; } }
 .ph-mapbox { position: absolute; top: 12px; right: 12px; width: 184px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
