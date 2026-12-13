@@ -320,7 +320,7 @@ export function recomputeHeights(i0, j0, i1, j1) {
     }
 }
 export function setWaterBodies(b) {
-    bodies = { rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level })) };
+    bodies = { original: !!b?.original, rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level })) };
     prepBodies();
 }
 // Superficie del agua: ríos y lagos del mapa, recortados por el nivel del mar, y los del editor
@@ -351,6 +351,202 @@ export function refreshWater() {
         }
     }
 }
+// ---------- Ríos y lagos del mapa como ríos y lagos del editor ----------
+// Para poder editarlos, los ríos y lagos del mapa base (cauces y lagos de la imagen del mapa) se pasan a
+// nodos: los lagos, por su contorno; los ríos, por el camino más centrado de punta a punta (y sus afluentes
+// aparte). Sus cauces se rellenan en el relieve base y el agua la pone después la versión con nodos.
+// Solo lo usan el editor y los mundos publicados desde él (mundo.json con water.original).
+function maskComponents(mask) {
+    const N = NV, label = new Int32Array(N * N).fill(-1), comps = [];
+    for (let k0 = 0; k0 < N * N; k0++) {
+        if (!mask[k0] || label[k0] >= 0) continue;
+        const comp = [k0];
+        label[k0] = comps.length;
+        for (let c = 0; c < comp.length; c++) {
+            const k = comp[c], i = k % N, j = (k - i) / N;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const a = i + di, b = j + dj;
+                if (a < 0 || b < 0 || a >= N || b >= N) continue;
+                const q = b * N + a;
+                if (mask[q] && label[q] < 0) { label[q] = comps.length; comp.push(q); }
+            }
+        }
+        comps.push(comp);
+    }
+    return comps;
+}
+// Douglas-Peucker sobre puntos [i, j]
+function simplify(pts, eps) {
+    if (pts.length < 3) return pts.slice();
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+        const [a, b] = stack.pop();
+        const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
+        let best = -1, bd = eps;
+        for (let i = a + 1; i < b; i++) {
+            const d = Math.abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / L;
+            if (d > bd) { bd = d; best = i; }
+        }
+        if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+}
+// Contorno exterior (8 vecinos) de una zona; empieza en su primer vértice en orden de filas
+function traceOutline(inside, start) {
+    const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+    const out = [];
+    let cur = start, dir = 0;
+    for (let n = 0; n < 200000; n++) {
+        const i = cur % NV, j = (cur - i) / NV;
+        out.push([i, j]);
+        let moved = false;
+        for (let t = 0; t < 8; t++) {
+            const d = (dir + 6 + t) % 8, a = i + D[d][0], b = j + D[d][1];
+            if (a < 0 || b < 0 || a >= NV || b >= NV || !inside(b * NV + a)) continue;
+            cur = b * NV + a; dir = d; moved = true;
+            break;
+        }
+        if (!moved || (cur === start && out.length > 2)) break;
+    }
+    return out;
+}
+// Montículo binario mínimo para Dijkstra
+function heapPush(h, k, d) { h.push([d, k]); let i = h.length - 1; while (i) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } }
+function heapPop(h) {
+    const top = h[0], last = h.pop();
+    if (h.length) {
+        h[0] = last;
+        let i = 0;
+        for (;;) {
+            const l = 2 * i + 1, r = l + 1;
+            let m = i;
+            if (l < h.length && h[l][0] < h[m][0]) m = l;
+            if (r < h.length && h[r][0] < h[m][0]) m = r;
+            if (m === i) break;
+            [h[m], h[i]] = [h[i], h[m]]; i = m;
+        }
+    }
+    return top;
+}
+// Camino más centrado (paso caro cerca de la orilla) dentro de `inside` desde src: distancias y padres
+function centeredPaths(inside, dt, src) {
+    const dist = new Float64Array(NV * NV).fill(Infinity), par = new Int32Array(NV * NV).fill(-1), h = [];
+    dist[src] = 0;
+    heapPush(h, src, 0);
+    let far = src;
+    while (h.length) {
+        const [d, k] = heapPop(h);
+        if (d > dist[k]) continue;
+        far = k;
+        const i = k % NV, j = (k - i) / NV;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+            if (!di && !dj) continue;
+            const a = i + di, b = j + dj;
+            if (a < 0 || b < 0 || a >= NV || b >= NV) continue;
+            const q = b * NV + a;
+            if (!inside(q)) continue;
+            const nd = d + Math.hypot(di, dj) / (dt[q] * dt[q]);
+            if (nd < dist[q]) { dist[q] = nd; par[q] = k; heapPush(h, q, nd); }
+        }
+    }
+    return { far, par };
+}
+export function traceOriginalWater() {
+    const N = NV, inl = baseWater.inland, surf = baseWater.surf, cell = 100 * S / RES;
+    const isLake = new Uint8Array(N * N), isRiver = new Uint8Array(N * N);
+    for (let k = 0; k < N * N; k++) {
+        if (!inl[k]) continue;
+        if (biomeAt((k % N) / K, Math.floor(k / N) / K) === BIOME.WATER) isLake[k] = 1; else isRiver[k] = 1;
+    }
+    const lakes = [], rivers = [];
+    // Lagos: contorno (un vértice más ancho, para que el agua se meta bajo la orilla) y su altura media
+    for (const comp of maskComponents(isLake)) {
+        if (comp.length < 12) { for (const k of comp) isRiver[k] = 1; continue; }
+        const zone = new Uint8Array(N * N);
+        for (const k of comp) {
+            const i = k % N, j = (k - i) / N;
+            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < N && b < N) zone[b * N + a] = 1; }
+        }
+        let start = N * N;
+        for (const k of comp) start = Math.min(start, k);
+        start = Math.max(0, start - N - 1);
+        while (!zone[start]) start++;
+        const ring = simplify(traceOutline((q) => zone[q], start), 0.9);
+        if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+        const levels = comp.map(k => surf[k]).filter(v => v === v).sort((a, b) => a - b);
+        if (ring.length >= 3 && levels.length) lakes.push({ nodes: ring.map(([i, j]) => [+(i / K).toFixed(3), +(j / K).toFixed(3)]), level: +levels[levels.length >> 1].toFixed(2) });
+    }
+    // Ríos: camino más centrado entre sus dos puntas; lo que quede sin cubrir (afluentes), aparte
+    const dt = new Float32Array(N * N);   // distancia a la orilla, en vértices
+    {
+        const q = [];
+        for (let k = 0; k < N * N; k++) {
+            if (!isRiver[k]) continue;
+            const i = k % N, j = (k - i) / N;
+            let edge = false;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= N || b >= N || !isRiver[b * N + a]) edge = true; }
+            if (edge) { dt[k] = 1; q.push(k); }
+        }
+        for (let c = 0; c < q.length; c++) {
+            const k = q[c], i = k % N, j = (k - i) / N;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+                const a = i + di, b = j + dj, n = b * N + a;
+                if (a >= 0 && b >= 0 && a < N && b < N && isRiver[n] && !dt[n]) { dt[n] = dt[k] + 1; q.push(n); }
+            }
+        }
+    }
+    const covered = new Uint8Array(N * N);
+    const node = (k) => {
+        const i = k % N, j = (k - i) / N;
+        const w = Math.max(4, (2 * dt[k] - 1) * cell), h = surf[k] === surf[k] ? surf[k] : SEA_LEVEL + 0.3;
+        return [+(i / K).toFixed(3), +(j / K).toFixed(3), +w.toFixed(1), +h.toFixed(2)];
+    };
+    const pathOf = (par, a, b) => { const out = []; for (let k = b; k >= 0; k = k === a ? -1 : par[k]) out.push(k); return out.reverse(); };
+    let queue = maskComponents(isRiver).filter(c => c.length >= 20);
+    for (let guard = 0; queue.length && guard < 400; guard++) {
+        const comp = queue.shift(), set = new Uint8Array(N * N);
+        for (const k of comp) set[k] = 1;
+        const inside = (q) => set[q] === 1;
+        const A = centeredPaths(inside, dt, comp[0]).far, { far: B, par } = centeredPaths(inside, dt, A);
+        const path = pathOf(par, A, B);
+        if (path.length < 4) continue;
+        // Afluente: se une al río que ya hay por la punta que lo toca
+        const touching = (k) => { const i = k % N, j = (k - i) / N; for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < N && b < N && covered[b * N + a] === 2) return b * N + a; } return -1; };
+        const pts = simplify(path.map(k => [k % N, Math.floor(k / N), k]), 1.2);
+        const nodes = pts.map(p => node(p[2]));
+        const tA = touching(path[0]), tB = touching(path[path.length - 1]);
+        if (tA >= 0) nodes.unshift(node(tA));
+        if (tB >= 0) nodes.push(node(tB));
+        rivers.push({ nodes });
+        // Cubre el cauce de este río; lo que quede suelto se traza aparte
+        for (const k of path) {
+            const i = k % N, j = (k - i) / N, r = Math.ceil(dt[k]) + 2;
+            for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+                const a = i + di, b = j + dj;
+                if (a >= 0 && b >= 0 && a < N && b < N && di * di + dj * dj <= r * r && set[b * N + a]) covered[b * N + a] = 2;
+            }
+        }
+        const rest = new Uint8Array(N * N);
+        for (const k of comp) if (covered[k] !== 2) rest[k] = 1;
+        queue.push(...maskComponents(rest).filter(c => c.length >= 20 && c.some(k => dt[k] >= 2)));
+    }
+    return { rivers, lakes };
+}
+// Rellena los cauces de los ríos del mapa (a la altura de su orilla) y quita su agua: la pondrán los nodos.
+// Lo mismo con el agua de los lagos (su fondo se queda: el lago con nodos tiene la misma altura).
+function dropOriginalWater(hs) {
+    const surf = baseWater.surf, inl = baseWater.inland;
+    for (let k = 0; k < hs.length; k++) {
+        if (!inl[k]) continue;
+        const i = k % NV, j = (k - i) / NV;
+        if (biomeAt(i / K, j / K) !== BIOME.WATER && surf[k] === surf[k]) hs[k] = Math.max(hs[k], surf[k] + WATER_DROP);
+    }
+    baseWater.surf.fill(NaN);
+    baseWater.inland.fill(0);
+}
+
 // Agua de un río o lago del editor en (mx, my): su altura, o NaN
 export function bodyWaterAt(mx, my) {
     if (!bodyMask) return NaN;
@@ -1309,9 +1505,18 @@ export function generateWorldData() {
                 const delta = await decodeRelief(edits?.relief, NV);
                 if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];
             } catch (e) { console.warn('[Mundo] Relieve editado ilegible:', e); }
+            // Ríos y lagos del mapa: en el editor (y en los mundos guardados con él) son ríos y lagos con nodos
+            let water = edits?.water;
+            if (water?.original || isEditor()) {
+                const traced = water?.original ? null : traceOriginalWater();
+                const before = heights.slice();
+                dropOriginalWater(heights);
+                for (let k = 0; k < heights.length; k++) baseHeights[k] += heights[k] - before[k];
+                if (traced) water = { original: true, rivers: [...traced.rivers, ...(water?.rivers || [])], lakes: [...traced.lakes, ...(water?.lakes || [])] };
+            }
             sculpted = heights.slice();
-            setWaterBodies(edits?.water);
-            const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0;
+            setWaterBodies(water);
+            const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0 || bodies.original;
             if (hasBodies) recomputeHeights(0, 0, RES, RES);
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);

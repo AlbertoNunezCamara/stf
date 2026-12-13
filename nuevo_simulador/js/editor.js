@@ -273,7 +273,7 @@ function travel(from, to) {
 // water = { rivers: [{ nodes: [[x, y, anchura, altura]] }], lakes: [{ nodes: [[x, y]], level }] } (Terrain3D)
 let water = getWaterBodies(), sel = null, adding = false;   // sel = { kind, i, node }
 const cloneWater = () => JSON.parse(JSON.stringify(water));
-const waterJSON = () => (water.rivers.length || water.lakes.length) ? cloneWater() : null;
+const waterJSON = () => cloneWater();   // (siempre: los ríos y lagos del mapa también van con nodos)
 const bodyOf = (s) => s ? [s.kind === 'river' ? water.rivers[s.i] : water.lakes[s.i], s.kind] : [null, null];
 const allBoxes = (w) => [...w.rivers.map(r => waterBodyBox('river', r)), ...w.lakes.map(l => waterBodyBox('lake', l))];
 function unionBox(boxes) {
@@ -758,8 +758,10 @@ function frame() {
     mark.visible = !!selected;
     if (selected) drawCircle(mark, selected[0], selected[1], 2.2 * selected[3]);
     updateGrid();
+    // (los marcadores de los nodos, del mismo tamaño en pantalla a cualquier distancia)
+    for (const c of handles.children) if (c.isMesh) c.scale.setScalar(Math.max(1, camera.position.distanceTo(c.position) / 45));
     atmosphere.update(dt, controls.target);
     atmosphere.render();
 }
 renderer.setAnimationLoop(frame);
-window.__editor = { get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
+window.__editor = { scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
