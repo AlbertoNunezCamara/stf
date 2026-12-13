@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
-import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt } from '../Terrain3D.js';
+import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
@@ -1616,7 +1616,7 @@ export class PlayView extends Viewer3D {
     // Suelo que pisa alguien (para el sonido de los pasos)
     surfaceAt(e) {
         const ws = waterSurfaceAt(e.x, e.y);
-        if ((ws === ws || terrainAt(e.x, e.y) < -0.5) && (typeof e.z !== 'number' || e.z < (ws === ws ? ws : 0) + 0.3)) return 'water';
+        if ((ws === ws || terrainAt(e.x, e.y) < SEA_LEVEL - 0.1) && (typeof e.z !== 'number' || e.z < (ws === ws ? ws : SEA_LEVEL + 0.4) + 0.3)) return 'water';
         if (World.isIndoor(e.x, e.y)) return 'wood';
         if (typeof e.z === 'number' && e.z > World.heightAt(e.x, e.y) + 0.6) return 'wood';   // construcciones, tejados
         if (roadAt(e.x, e.y)) return 'concrete';
