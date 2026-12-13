@@ -300,7 +300,7 @@ if (ov.a < 0.995) {
     vec3 col0 = c0.rgb * uLayerColors[0], col1 = c1.rgb * uLayerColors[1];
 #ifdef USE_SPLAT_TINT
     vec4 tn = texture(tTint, splatUv);
-    col0 *= mix(tn.rgb / uGrassRef, vec3(1.0), pw.x); // tono de la hierba por bioma (la pintada, verde)
+    col0 *= tn.rgb / uGrassRef;                       // tono de la hierba de la zona (también la pintada: igual que la de alrededor)
     col1 *= mix(vec3(1.0), uDesertRock, tn.a);        // roca rojiza en el desierto
 #endif
     col0 *= mix(vec3(1.0), uDarkGrass, darkT);        // hierba clara / oscura
