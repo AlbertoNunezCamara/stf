@@ -1284,10 +1284,11 @@ const A = {
         b('box', 0, 0.45, -0.3, 1.8, 0.5, 0.1, '#7a4b2a');
         return 1;
     },
-    // Árbol de calle u otoñal (copa de varias bolas) con alcorque
+    // Árbol de calle con alcorque (el árbol, de la vegetación)
     streetTree(b, rng, color) {
         const col = color || pick(rng, PAL.autumn);
         b.g('rect', 0, 0, 1.6, 1.6, '#6b5a45');
+        if (vegTree(b, 'round', 0.85 + rng() * 0.15, rng() * PI * 2)) return 2.5;
         b('cyl', 0, 0, 0, 0.5, 3.2, 0.5, '#5b3a1e');
         b('ico', 0, 4.4, 0, 3.6, 3.2, 3.6, col, { ry: rng() * PI });
         b('ico', 1.1, 3.9, 0.3, 2.4, 2.2, 2.4, col, { ry: rng() * PI });
@@ -1756,18 +1757,21 @@ const A = {
     },
     tree(b, rng, o = {}) {
         const s = o.size || 0.9 + rng() * 0.4, col = o.color || pick(rng, PAL.leaves);
+        if (vegTree(b, 'round', s, rng() * PI * 2)) return 3;
         b('cyl', 0, 0, 0, 0.6 * s, 3 * s, 0.6 * s, '#6b4423');
         b('ico', 0, 4.4 * s, 0, 4.6 * s, 4 * s, 4.6 * s, col, { mat: 'flat', ry: rng() * PI });
         b('ico', 0.9 * s, 5.6 * s, 0.4 * s, 2.8 * s, 2.4 * s, 2.8 * s, col, { mat: 'flat', ry: rng() * PI });
         return 3;
     },
     poplar(b, rng) {
+        if (vegTree(b, 'round', 1.2 + rng() * 0.15, rng() * PI * 2)) return 2;
         b('cyl', 0, 0, 0, 0.5, 3, 0.5, '#6b4423');
         b('sphere', 0, 7, 0, 2.6, 9, 2.6, pick(rng, ['#4d7c0f', '#65a30d', '#3f6212']), { mat: 'flat' });
         return 2;
     },
     pine(b, rng, o = {}) {
         const s = 0.9 + rng() * 0.5;
+        if (vegTree(b, o.snow ? 'snowPine' : 'pine', 0.85 * s, rng() * PI * 2)) return 2.5;
         b('cyl', 0, 0, 0, 0.6, 2.2 * s, 0.6, '#6b4423');
         b('cone', 0, 1.8 * s, 0, 4.6 * s, 4 * s, 4.6 * s, o.color || '#2f6b2a');
         b('cone', 0, 4.2 * s, 0, 3.4 * s, 3.4 * s, 3.4 * s, o.color || '#2f6b2a');
@@ -3133,21 +3137,31 @@ hipRoof = asProp('roof', hipRoof);   // (los tejados se rompen enteros)
 // todo lo que dibuja (cajas del kit, piezas físicas, interiores, suelo pintado) con su origen y giro,
 // para poder moverlo, girarlo, copiarlo o quitarlo (applyElementEdits).
 let ELS = null, elDepth = 0, elTown = null;
+// Árboles de los pueblos: no son cajas del kit, sino árboles de la vegetación (los mismos modelos que en
+// el campo, rompibles igual): { type, mx, my, y, s, ry }
+let TREES = null;
+function vegTree(b, type, s, ry) {
+    if (!TREES || !b.toMap) return false;
+    const [mx, my] = b.toMap(0, 0), [ux, uy] = b.toMap(1, 0);
+    TREES.push({ type, mx, my, y: b.base(), s, ry: ry + Math.atan2(-(uy - my), ux - mx) });
+    return true;
+}
 function asElement(name, fn) {
     return function (b, ...rest) {
         if (!ELS || elDepth || typeof b !== 'function' || !b.toMap) return fn.call(this, b, ...rest);
         const k0 = new Map();
         for (const [k, l] of KIT.items) k0.set(k, l.length);
-        const p0 = MAP.pieces.length, i0 = MAP.indoor.length, g0 = groundPlan.length;
+        const p0 = MAP.pieces.length, i0 = MAP.indoor.length, g0 = groundPlan.length, t0 = TREES ? TREES.length : 0;
         elDepth++;
         let r;
         try { r = fn.call(this, b, ...rest); } finally { elDepth--; }
         const items = [];
         for (const [k, l] of KIT.items) for (let i = k0.get(k) || 0; i < l.length; i++) items.push([k, l[i]]);
-        if (items.length) {
+        const trees = TREES ? TREES.slice(t0) : [];
+        if (items.length || trees.length) {
             const [ox, oy] = b.toMap(0, 0), [ux, uy] = b.toMap(1, 0);
             ELS.push({ name, town: elTown, mx: ox, my: oy, y: b.base(), rot: Math.atan2(-(uy - oy), ux - ox),
-                items, pieces: MAP.pieces.slice(p0), indoor: MAP.indoor.slice(i0), ground: groundPlan.slice(g0) });
+                items, trees, pieces: MAP.pieces.slice(p0), indoor: MAP.indoor.slice(i0), ground: groundPlan.slice(g0) });
         }
         return r;
     };
@@ -3164,7 +3178,7 @@ export function layoutTowns(env) {
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
-    KIT = kit; PROPS = []; ELS = [];
+    KIT = kit; PROPS = []; ELS = []; TREES = [];
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -3261,8 +3275,8 @@ export function layoutTowns(env) {
         PROPS = PROPS.filter(g => !drop.has(g));
         for (const e of ELS) e.items = e.items.filter(([, it]) => !gone.has(it));
     }
-    const props = PROPS, elements = ELS.filter(e => e.items.length);
-    KIT = PROPS = ELS = null;
+    const props = PROPS, elements = ELS.filter(e => e.items.length || e.trees.length), trees = TREES;
+    KIT = PROPS = ELS = TREES = null;
     // Identificador estable de cada elemento: arquetipo y sitio (no depende del orden de generación)
     const seen = new Map();
     for (const e of elements) {
@@ -3273,15 +3287,16 @@ export function layoutTowns(env) {
         e.id = id;
         e.grid = e.pieces.length > 0;
     }
-    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements };
+    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
     snapshotElements(towns);
     return towns;
 }
 
 // Copia intacta de lo generado, para aplicar los cambios del editor siempre desde el original
 function snapshotElements(towns) {
-    const mine = new Set(), pieceSet = new Set(), indoorSet = new Set(), groundSet = new Set();
+    const mine = new Set(), pieceSet = new Set(), indoorSet = new Set(), groundSet = new Set(), treeSet = new Set();
     for (const e of towns.elements) {
+        for (const t of e.trees) treeSet.add(t);
         for (const [, it] of e.items) mine.add(it);
         for (const q of e.pieces) pieceSet.add(q);
         for (const r of e.indoor) indoorSet.add(r);
@@ -3296,6 +3311,7 @@ function snapshotElements(towns) {
         indoor: towns.indoor.filter(r => !indoorSet.has(r)),
         ground: towns.ground.filter(g => !groundSet.has(g)),
         props: towns.props.filter(g => !g.items.some(it => mine.has(it))),
+        trees: towns.trees.filter(t => !treeSet.has(t)),
         byId: new Map(towns.elements.map(e => [e.id, e])),
     };
 }
@@ -3458,6 +3474,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
         });
     }
     for (const g of e.ground) { const [x, y] = X.m(g.x, g.y); out.ground.push({ ...g, x, y, r: g.r + X.a }); }
+    for (const tr of e.trees) { const [mx, my] = X.m(tr.mx, tr.my); out.trees.push({ ...tr, mx, my, y: tr.y + X.dy, ry: tr.ry + X.a }); }
 }
 
 // Cambios del editor (metros de mundo y radianes, respecto al sitio original):
@@ -3469,7 +3486,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
 export function applyElementEdits(towns, edits, tagParts = false) {
     const O = towns._orig;
     if (!O) return towns;
-    const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice() };
+    const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice(), trees: O.trees.slice() };
     for (const [k, l] of O.base) out.items.set(k, l.slice());
     const ed = edits?.edits || {};
     for (const e of towns.elements) {
@@ -3486,6 +3503,7 @@ export function applyElementEdits(towns, edits, tagParts = false) {
     towns.mapPieces = out.pieces;
     towns.indoor = out.indoor;
     towns.props = out.props;
+    towns.trees = out.trees;
     groundPlan.length = 0;
     groundPlan.push(...out.ground);
     towns.ground = groundPlan;
@@ -3493,6 +3511,21 @@ export function applyElementEdits(towns, edits, tagParts = false) {
     return towns;
 }
 export const elementTransform = (e, t, pivot) => makeXform(e, t, pivot);
+
+// Árboles de los pueblos en la lista de vegetación ({ tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz]] }). Se
+// reconocen por el sitio (las copias de la lista pierden cualquier marca): el editor no los guarda con la
+// vegetación, salen de los pueblos cada vez
+const treeKey = (type, mx, my) => type + '|' + mx.toFixed(4) + ',' + my.toFixed(4);
+export function addTownTrees(veg, trees) {
+    for (const tr of trees || []) veg[tr.type]?.push([tr.mx, tr.my, tr.y, tr.s, tr.s, tr.s, 0, tr.ry, 0]);
+    return veg;
+}
+export function withoutTownTrees(veg, trees) {
+    const keys = new Set((trees || []).map(t => treeKey(t.type, t.mx, t.my)));
+    const out = {};
+    for (const [t, list] of Object.entries(veg)) out[t] = keys.size ? list.filter(it => !keys.has(treeKey(t, it[0], it[1]))) : list;
+    return out;
+}
 
 // Grupo con las cajas de un elemento (o solo de algunas de sus partes), para las miniaturas del editor.
 // Geometrías y materiales compartidos: al acabar, basta con mesh.dispose() en cada malla.

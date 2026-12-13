@@ -11,7 +11,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
-import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup } from './Towns3D.js';
+import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -606,9 +606,13 @@ function setElT(info, t) {
 const snapEls = () => JSON.parse(JSON.stringify(els));
 // Vuelve a montar los pueblos con los cambios (y el suelo pintado de debajo, si hace falta)
 let groundTimer = null;
+const treesSig = (l) => (l || []).map(t => t.mx.toFixed(3) + ',' + t.my.toFixed(3) + ',' + t.y.toFixed(2)).join(';');
 function applyEls(ground = true) {
+    const oldTrees = towns.trees;
     applyElementEdits(towns, els, true);
     buildTownMeshes(scene, towns);
+    // (los árboles de los pueblos son vegetación: si se han movido con su elemento, se recoloca)
+    if (treesSig(oldTrees) !== treesSig(towns.trees)) { items = addTownTrees(withoutTownTrees(items, oldTrees), towns.trees); rebuildVegetation(); }
     if (ground) { clearTimeout(groundTimer); groundTimer = setTimeout(() => refreshTerrainAll(), 250); }
     drawElSel();
     if (tool === 'chest') drawChests();
@@ -774,7 +778,7 @@ function elToolbar() {
 }
 function elMatches(list) {
     const q = elQuery.q.trim().toLowerCase();
-    const out = list.filter(e => (!elQuery.town || e.town === elQuery.town) && (!q || elName(e).toLowerCase().includes(q) || (e.town || '').toLowerCase().includes(q)));
+    const out = list.filter(e => e.items.length && (!elQuery.town || e.town === elQuery.town) && (!q || elName(e).toLowerCase().includes(q) || (e.town || '').toLowerCase().includes(q)));
     const size = (e) => e.pieces.length || e.items.length;
     out.sort(elQuery.sort === 'size' ? (a, b) => size(b) - size(a)
         : elQuery.sort === 'town' ? (a, b) => (a.town || '').localeCompare(b.town || '', 'es') || elName(a).localeCompare(elName(b), 'es')
@@ -818,6 +822,31 @@ function locateEl(id) {
     flyTo(p.x, p.y, p.z, info.e.grid ? 70 : 30);
     if (elInfo(id)) { elSel = id; drawElSel(); }
 }
+
+// ---------- Tamaño del panel de abajo ----------
+// Se arrastra el asa de arriba: entre SHEET_MIN px y el 85% del alto de la ventana; se recuerda
+const SHEET_MIN = 130, sheetMax = () => Math.round(innerHeight * 0.85) - 70;
+let sheetH = +localStorage.getItem('stf_editor_panel_alto') || 0;   // 0: el de siempre (según lo que tenga dentro)
+function setSheetH(h) {
+    sheetH = h ? Math.round(Math.max(SHEET_MIN, Math.min(sheetMax(), h))) : 0;
+    $('sheet').style.height = sheetH ? sheetH + 'px' : '';
+    $('sheet').style.maxHeight = sheetH ? 'none' : '';
+    if (sheetH) localStorage.setItem('stf_editor_panel_alto', sheetH); else localStorage.removeItem('stf_editor_panel_alto');
+}
+setSheetH(sheetH);
+$('sheet-grip').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const grip = e.currentTarget, y0 = e.clientY, h0 = $('sheet').getBoundingClientRect().height;
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('on');
+    const move = (ev) => setSheetH(h0 + (y0 - ev.clientY));
+    const up = () => { grip.classList.remove('on'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+});
+$('sheet-grip').addEventListener('dblclick', () => setSheetH(0));
+addEventListener('resize', () => { if (sheetH) setSheetH(sheetH); });
 
 // ---------- Miniaturas 3D de las tarjetas ----------
 // Cada elemento se monta solo (Towns3D.elementGroup, con los mismos modelos que el mapa) en una escena
@@ -1451,7 +1480,7 @@ async function currentWorld() {
     return {
         version: 1,
         relief: await encodeRelief(delta, NV),
-        vegetation: vegChanged ? itemsToJSON(items, world.vegEnv) : null,
+        vegetation: vegChanged ? itemsToJSON(withoutTownTrees(items, towns.trees), world.vegEnv) : null,
         sea: sea === BASE_SEA ? null : sea,
         paint: await encodePaint(getPaintCells(), PAINT_RES),
         water: waterJSON(),

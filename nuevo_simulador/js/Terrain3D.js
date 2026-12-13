@@ -6,7 +6,7 @@
 //    y con eso se generan el heightmap, el splat map de materiales y la capa de calles.
 import * as THREE from 'three';
 import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
-import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits } from './Towns3D.js';
+import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits, addTownTrees } from './Towns3D.js';
 import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
@@ -1553,6 +1553,7 @@ export function generateWorldData() {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);
                 if (cells) paintCells = cells;
             } catch (e) { console.warn('[Mundo] Pintura del terreno ilegible:', e); }
+            addTownTrees(vegetation, towns.trees);   // (los de los pueblos, con los modelos del pack)
             // El mar, al final: pueblos y vegetación se han colocado con el nivel original
             const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;
             applySeaLevel(sea);
