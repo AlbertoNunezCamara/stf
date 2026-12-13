@@ -1097,7 +1097,7 @@ function paintGroundPlan(ctx, size, mode = 'overlay') {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 // Textura del suelo de los pueblos según el color de la figura: gris oscuro asfalto (9), gris claro
-// adoquines (8), marrón tierra (5), arena (4); el resto (marcas blancas, césped, pistas de colores…) se
+// adoquines (8), marrón tierra (5), arena (4), verdes de césped la hierba del mapa (1); el resto (marcas blancas, césped, pistas de colores…) se
 // queda con su color. Una figura con `tex` (índice de PAINT_COLORS, 0 = su color) manda sobre esto.
 const GC_CACHE = new Map(), _hsl = {};
 function groundClass(hex) {
@@ -1105,12 +1105,12 @@ function groundClass(hex) {
     new THREE.Color(hex).getHSL(_hsl, THREE.SRGBColorSpace);
     const { h, s, l } = _hsl;
     let c = 0;
-    if (s < 0.14 && l < 0.4) c = 9;
+    if (h > 0.17 && h < 0.38 && s > 0.08 && l < 0.62) c = 1;   // (césped: siempre la hierba normal del mapa)
+    else if (s < 0.14 && l < 0.4) c = 9;
     else if (s < 0.2 && l >= 0.55 && l < 0.86) c = 8;
     else if (h > 0.05 && h < 0.13 && s < 0.35 && l < 0.45) c = 5;
     else if (h > 0.09 && h < 0.13 && s > 0.45 && l > 0.6 && l < 0.85) c = 4;
     GC_CACHE.set(hex, c);
-    return c;
     return c;
 }
 
