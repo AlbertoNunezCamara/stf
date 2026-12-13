@@ -19,43 +19,63 @@
 <body>
     <div id="view"></div>
 
-    <!-- Barra de arriba: guardar, probar y deshacer -->
-    <header id="topbar">
-        <a href="index.html" title="Volver al simulador">←</a>
-        <h1>Editor de <span>mundo</span></h1>
-        <button id="undo" title="Deshacer (Ctrl Z)">↶</button>
-        <button id="redo" title="Rehacer (Ctrl Y)">↷</button>
-        <button id="play">▶ Probar</button>
-        <button id="publish" class="main">💾 Publicar</button>
-        <button id="discard">Descartar borrador</button>
-        <button id="reset">Mapa original</button>
-        <span id="tool-name"></span>
-        <span id="status">Generando mapa…</span>
+    <!-- Barra de arriba: volver, deshacer, estado, probar y publicar -->
+    <header id="topbar" class="glass">
+        <a class="icon-btn" href="index.html" title="Volver al simulador" data-icon="back"></a>
+        <h1><span class="dot"></span>Editor de mundo</h1>
+        <div class="sep"></div>
+        <div class="group">
+            <button id="undo" class="icon-btn" title="Deshacer (Ctrl Z)" data-icon="undo"></button>
+            <button id="redo" class="icon-btn" title="Rehacer (Ctrl Y)" data-icon="redo"></button>
+        </div>
+        <span id="tool-name" class="pill"></span>
+        <span id="status" class="status">Generando mapa…</span>
+        <div class="spacer"></div>
+        <button id="play" class="btn ghost" data-icon="play">Probar</button>
+        <button id="publish" class="btn primary" data-icon="publish">Publicar</button>
+        <div class="more">
+            <button id="more" class="icon-btn" title="Más opciones" data-icon="more"></button>
+            <div id="more-menu" class="menu glass" hidden>
+                <button id="discard" data-icon="trash">Descartar borrador</button>
+                <button id="reset" data-icon="reset">Volver al mapa original</button>
+            </div>
+        </div>
     </header>
 
     <!-- Menú de la derecha: cada opción abre su panel abajo -->
-    <nav id="menu">
-        <button class="sq" data-menu="terrain"><b>⛰</b>Terreno</button>
-        <button class="sq" data-menu="elements"><b>🏠</b>Elementos</button>
-        <button class="sq" data-menu="items"><b>🔫</b>Items</button>
-        <button class="sq" data-menu="career" disabled title="Desactivada por ahora"><b>🏆</b>Carrera</button>
-        <button class="sq" data-menu="config"><b>⚙</b>Configuración</button>
+    <nav id="menu" class="glass">
+        <button data-menu="terrain" data-icon="terrain"><span>Terreno</span></button>
+        <button data-menu="elements" data-icon="elements"><span>Elementos</span></button>
+        <button data-menu="items" data-icon="items"><span>Items</span></button>
+        <button data-menu="career" data-icon="career" disabled title="Desactivada por ahora"><span>Carrera</span></button>
+        <button data-menu="config" data-icon="config"><span>Ajustes</span></button>
     </nav>
 
     <!-- Panel de abajo (ancho completo) -->
-    <section id="sheet" hidden>
+    <section id="sheet" class="glass" hidden>
         <header>
-            <button id="back" title="Atrás">←</button>
-            <h2 id="sheet-title"></h2>
-            <span id="sheet-path"></span>
-            <button id="close" title="Cerrar">✕</button>
+            <button id="back" class="icon-btn" title="Atrás" data-icon="back"></button>
+            <nav id="crumbs"></nav>
+            <button id="close" class="icon-btn" title="Cerrar (Esc)" data-icon="close"></button>
         </header>
         <div id="sheet-body"></div>
     </section>
 
-    <button id="node-del" class="float" hidden title="Borrar este nodo (Supr)">🗑</button>
-    <button id="node-add" class="float main" hidden>＋ Añadir nodo</button>
-    <footer id="help"><b>Clic izq.</b> usar · <b>Clic dcho.</b> girar · <b>Rueda</b> acercar · <b>WASD</b> moverte (Shift, rápido) · <b>Q / E</b> bajar / subir · <b>G</b> cuadrícula</footer>
+    <!-- Junto al nodo seleccionado / en el río o lago seleccionado -->
+    <div id="node-bar" class="float glass" hidden>
+        <span class="width-ctl" title="Anchura del río en este nodo (rueda del ratón, [ y ])">
+            <button data-w="-1" class="icon-btn sm" data-icon="minus"></button>
+            <span class="val" data-icon="width"><b id="node-width">10</b> m</span>
+            <button data-w="1" class="icon-btn sm" data-icon="plus"></button>
+        </span>
+        <button id="node-del" class="icon-btn sm danger" title="Borrar este nodo (Supr)" data-icon="trash"></button>
+    </div>
+    <div id="body-bar" class="float glass" hidden>
+        <button id="node-add" class="btn sm primary" data-icon="addNode">Añadir nodo aquí</button>
+        <button id="body-del" class="btn sm danger" data-icon="trash">Borrar</button>
+    </div>
+
+    <footer id="help"><kbd>Clic izq.</kbd> usar <kbd>Clic dcho.</kbd> girar <kbd>Rueda</kbd> acercar <kbd>WASD</kbd> moverte <kbd>Q</kbd><kbd>E</kbd> bajar / subir <kbd>G</kbd> cuadrícula</footer>
     <script type="module" src="js/editor.js"></script>
 </body>
 
