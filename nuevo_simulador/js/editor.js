@@ -583,7 +583,7 @@ const EL_NAMES = {
     startGantry: 'Pórtico de salida', raceCar: 'Coche de carreras', tireWall: 'Muro de neumáticos', caravan: 'Caravana',
     darkManor: 'Mansión oscura', tomatoDiner: 'Restaurante', lanternTower: 'Torre farol', teaHouse: 'Casa de té',
     stoneLantern: 'Linterna de piedra', archBridge: 'Puente', bunker: 'Búnker', dish: 'Antena parabólica', labModule: 'Laboratorio',
-    antennaMast: 'Antena', tenement: 'Bloque clásico', floodlight: 'Foco', lighthouse: 'Faro', boathouse: 'Caseta de barcas',
+    antennaMast: 'Antena', tenement: 'Bloque clásico', cityLamp: 'Farola clásica', floodlight: 'Foco', lighthouse: 'Faro', boathouse: 'Caseta de barcas',
 };
 const elName = (e) => EL_NAMES[e.name] || e.name;
 // Carpetas de Extras (lo que no es de la rejilla)
