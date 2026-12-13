@@ -336,8 +336,10 @@ export function recomputeHeights(i0, j0, i1, j1) {
         for (const l of bodyCache.lakes) {
             if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inLakeWater(l, mx, my)) { inLake = true; break; }
         }
-        if (chan < Infinity) h = inLake ? Math.min(h, chan) : chan;
-        else if (!inLake) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
+        // En el mar (el suelo ya está bajo el agua) el río no levanta terreno: solo puede ahondar
+        const atSea = h <= SEA_LEVEL + 0.15;
+        if (chan < Infinity) h = inLake || atSea ? Math.min(h, chan) : chan;
+        else if (!inLake && !atSea) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
         heights[k] = h;
     }
 }
