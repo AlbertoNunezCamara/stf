@@ -24,6 +24,12 @@ const SWAP = {
     silo: { files: ['granja/Silo.obj'], fit: 'height' },
     windmill: { files: ['granja/Windmill.obj'], fit: 'height' },
     waterTower: { files: ['granja/WaterTower.obj'], fit: 'height' },
+    // Muebles de dentro de las casas (Ultimate House Interior Pack)
+    f_bed: { files: ['interior/Bed_Single.obj', 'interior/Bed_King.obj'], fit: 'long' },
+    f_sofa: { files: ['interior/Couch_Medium1.obj', 'interior/Couch_Medium2.obj', 'interior/Couch_Large1.obj'], fit: 'long' },
+    f_table: { files: ['interior/Table_RoundLarge.obj'], fit: 'long', k: 0.7 },   // (las cajas incluyen las sillas)
+    f_shelf: { files: ['interior/Bookshelf.obj'], fit: 'height' },
+    f_counter: { files: ['interior/Kitchen_2Drawers.obj', 'interior/Kitchen_3Drawers.obj'], fit: 'long' },
 };
 export const MODEL_NAMES = new Set(Object.keys(SWAP));
 const off = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('modelos') === 'antes';
@@ -85,7 +91,8 @@ function flatten(root) {
 }
 function fixMat(m) {
     // (los de OBJ vienen como Phong brillante: mate como el resto del mapa)
-    if (m && m.isMeshPhongMaterial) { const n = new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.85, metalness: 0, map: m.map || null }); m = n; }
+    // (y los Kd de Blender ya son lineales: MTLLoader los toma como sRGB y salen casi negros)
+    if (m && m.isMeshPhongMaterial) { const n = new THREE.MeshStandardMaterial({ color: m.color.clone().convertLinearToSRGB(), roughness: 0.85, metalness: 0, map: m.map || null }); m = n; }
     if (m) { m.side = THREE.FrontSide; if (m.map) m.map.colorSpace = THREE.SRGBColorSpace; }
     return m;
 }
@@ -101,6 +108,7 @@ function swapGroups(towns) {
     for (const list of towns.kit.items.values()) for (const it of list) {
         let key = null, name = null;
         if (it.prop && SWAP[it.prop.name]) { key = it.prop; name = it.prop.name; }
+        else if (it.furn && SWAP[it.furn.name]) { key = it.furn; name = it.furn.name; }
         else { const n = elName.get(it.el); if (n && SWAP[n] && !it.prop) { key = 'el:' + it.el; name = n; } }
         if (!key) continue;
         if (!groups.has(key)) groups.set(key, { name, id: typeof key === 'string' ? key : null, items: [] });
@@ -147,7 +155,7 @@ function placeModels(group, towns, models) {
         // El lado largo del modelo con el lado largo de las cajas
         const boxLong = f.w >= f.d ? 'x' : 'z', mdLong = md.size.x >= md.size.z ? 'x' : 'z';
         const turn = boxLong === mdLong ? 0 : Math.PI / 2;
-        const k = sw.fit === 'height' ? f.h / Math.max(0.01, md.size.y) : Math.max(f.w, f.d) / Math.max(0.01, md.size.x, md.size.z);
+        const k = (sw.k || 1) * (sw.fit === 'height' ? f.h / Math.max(0.01, md.size.y) : Math.max(f.w, f.d) / Math.max(0.01, md.size.x, md.size.z));
         if (!(k > 0) || !isFinite(k)) continue;
         m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a + turn), s.set(k, k, k));
         if (!batches.has(file)) batches.set(file, []);

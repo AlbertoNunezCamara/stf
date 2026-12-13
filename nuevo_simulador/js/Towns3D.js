@@ -51,7 +51,9 @@ class Kit {
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
         const key = type + '|' + mat;
         if (!this.items.has(key)) this.items.set(key, []);
-        this.items.get(key).push([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece]);
+        const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
+        if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
+        this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
     // Una InstancedMesh por tipo|material y trozo de mapa de CHUNK m, para que funcione el recorte por
@@ -130,7 +132,8 @@ function setPieceVisible(q, on) {
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
-let STREET_NETS = [];   // calles de cada pueblo (para las teselas de carretera: Models3D.attachRoadTiles)
+let STREET_NETS = [];
+let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn   // calles de cada pueblo (para las teselas de carretera: Models3D.attachRoadTiles)
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
 export const townStats = {};
@@ -812,6 +815,10 @@ function shell(b, rng, w, d, floors, o = {}) {
     // --- Lámparas y mobiliario (solo decorado) ---
     const wood = '#8b5a2b';
     const item = (cxl, yb, czl, rot, kind) => {
+        CUR_FURN = { name: 'f_' + kind };
+        try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
+    };
+    const itemBoxes = (cxl, yb, czl, rot, kind) => {
         const s = sub(b, cxl, czl, rot, yb);
         if (kind === 'bed') {
             s('box', 0, 0.2, 0, 1.6, 0.35, 2.1, wood, NR); s('box', 0, 0.55, 0.1, 1.5, 0.15, 1.8, '#f8fafc', NR);
@@ -3457,6 +3464,10 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
+        if (it.furn) {
+            if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
+            c.furn = groups.get(it.furn);
+        }
         c.el = e.id;
         if (part) c.part = part.id;
         if (!out.items.has(k)) out.items.set(k, []);
@@ -3542,7 +3553,7 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
-        c.prop = it.prop; c.el = it.el;   // (para saber qué lleva modelo)
+        c.prop = it.prop; c.el = it.el; c.furn = it.furn;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
