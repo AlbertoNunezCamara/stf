@@ -5,7 +5,7 @@
 // Además cada pueblo genera un "plano de suelo" (calles, aceras, césped, piscinas, campos...)
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
-import { attachTownModels } from './Models3D.js';
+import { attachTownModels, attachModelsNow, attachRoadTiles, KENNEY_ROADS } from './Models3D.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
@@ -51,7 +51,9 @@ class Kit {
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
         const key = type + '|' + mat;
         if (!this.items.has(key)) this.items.set(key, []);
-        this.items.get(key).push([x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece]);
+        const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
+        if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
+        this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
     // Una InstancedMesh por tipo|material y trozo de mapa de CHUNK m, para que funcione el recorte por
@@ -130,6 +132,8 @@ function setPieceVisible(q, on) {
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
+let STREET_NETS = [];
+let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn   // calles de cada pueblo (para las teselas de carretera: Models3D.attachRoadTiles)
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
 export const townStats = {};
@@ -220,9 +224,6 @@ const PAL = {
     containers: ['#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ea580c', '#9f1239', '#475569'],
 };
 // Colores del suelo pintado
-// Marcas viales: las nuevas (pasos de cebra anchos de bordillo a bordillo, líneas de borde, discontinua
-// central más larga) o las de antes con ?marcas=antes (para compararlas)
-const OLD_MARKS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('marcas') === 'antes';
 const DECAL = { decal: true };   // marcas como pintura en 3D (nítidas), no en la textura del terreno
 const GC = {
     asphalt: '#575b61', asphaltDark: '#4a4e54', sidewalk: '#cbc6ba', curb: '#e4e0d6', dash: '#f1eee4', yellow: '#e8c547',
@@ -814,6 +815,10 @@ function shell(b, rng, w, d, floors, o = {}) {
     // --- Lámparas y mobiliario (solo decorado) ---
     const wood = '#8b5a2b';
     const item = (cxl, yb, czl, rot, kind) => {
+        CUR_FURN = { name: 'f_' + kind };
+        try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
+    };
+    const itemBoxes = (cxl, yb, czl, rot, kind) => {
         const s = sub(b, cxl, czl, rot, yb);
         if (kind === 'bed') {
             s('box', 0, 0.2, 0, 1.6, 0.35, 2.1, wood, NR); s('box', 0, 0.55, 0.1, 1.5, 0.15, 1.8, '#f8fafc', NR);
@@ -3182,6 +3187,7 @@ export function layoutTowns(env) {
     ENV = { S, toWorldX, toWorldZ, groundAt, gridY0: env.gridY0 || 0 };
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
+    STREET_NETS = [];
     const kit = new Kit();
     KIT = kit; PROPS = []; ELS = []; TREES = [];
     const rng = mulberry32(2024);
@@ -3292,7 +3298,7 @@ export function layoutTowns(env) {
         e.id = id;
         e.grid = e.pieces.length > 0;
     }
-    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
+    const towns = { streets: STREET_NETS, kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements, trees };
     snapshotElements(towns);
     return towns;
 }
@@ -3458,6 +3464,10 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
+        if (it.furn) {
+            if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
+            c.furn = groups.get(it.furn);
+        }
         c.el = e.id;
         if (part) c.part = part.id;
         if (!out.items.has(k)) out.items.set(k, []);
@@ -3543,11 +3553,13 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
+        c.prop = it.prop; c.el = it.el; c.furn = it.furn;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
     const g = new THREE.Group();
     kit.build(g, THUMB_KIT);
+    attachModelsNow(g, { kit, elements: [e] });   // (coches, silos… con su modelo, como en el mapa)
     return g;
 }
 
@@ -3670,6 +3682,9 @@ function makeTown(ctx) {
             const xs = onGrid(o.xs || choose(hx, hz, 'x'), 'x'), zs = onGrid(o.zs || choose(hz, hx, 'z'), 'z');
             net = { xs, zs, W, SW };
             const span = (u, h) => R ? Math.sqrt(Math.max(0, R * R - u * u)) : h;
+            STREET_NETS.push({ wx: ENV.toWorldX(c.x), wz: ENV.toWorldZ(c.y), xs, zs, W, SW,
+                spanX: xs.map(u => span(u, hz)), spanZ: zs.map(u => span(u, hx)),
+                cross: xs.flatMap(x => zs.filter(z => inside(x, z)).map(z => [x, z])) });
             // Aceras, calzada, línea central, cruces y pasos de cebra
             for (const u of xs) root.g('rect', u, 0, W + SW * 2, span(u, hz) * 2 + 6, GC.sidewalk);
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 6, W + SW * 2, GC.sidewalk);
@@ -3678,44 +3693,31 @@ function makeTown(ctx) {
             for (const u of xs) root.g('rect', u, 0, W, span(u, hz) * 2 + 8, GC.asphalt);
             for (const u of zs) root.g('rect', 0, u, span(u, hx) * 2 + 8, W, GC.asphalt);
             const nearCross = (v, list, pad = 3) => list.some(l => Math.abs(v - l) < W / 2 + SW + pad);
-            if (OLD_MARKS) {
-                for (const u of xs) for (let v = -span(u, hz) + 3; v < span(u, hz) - 3; v += 6) if (!nearCross(v, zs)) root.g('rect', u, v, 0.35, 3, GC.dash);
-                for (const u of zs) for (let v = -span(u, hx) + 3; v < span(u, hx) - 3; v += 6) if (!nearCross(v, xs)) root.g('rect', v, u, 3, 0.35, GC.dash);
-            } else {
-                // Discontinua central (3 m de trazo, 4 m de hueco) y líneas de borde continuas a 0,45 m del
-                // bordillo; todo se corta antes de los pasos de cebra
-                const CUT = 5.6, eo = W / 2 - 0.45;
-                const lines = (u, h, isX, list) => {
-                    const P = (a, b, w, l) => isX ? root.g('rect', u + a, b, w, l, GC.dash, DECAL) : root.g('rect', b, u + a, l, w, GC.dash, DECAL);
-                    for (let v = -h + 2; v < h - 2; v += 7) if (!nearCross(v - 1.5, list, CUT) && !nearCross(v + 1.5, list, CUT)) P(0, v, 0.3, 3);
-                    // Tramos continuos entre cruces
-                    const stops = [-h - 99, ...list.filter(l => Math.abs(l) < h + 99).sort((a, b) => a - b), h + 99];
-                    for (let i = 0; i < stops.length - 1; i++) {
-                        const a = Math.max(-h, stops[i] + W / 2 + SW + CUT), b = Math.min(h, stops[i + 1] - W / 2 - SW - CUT);
-                        if (b - a > 1) for (const sd of [-1, 1]) P(sd * eo, (a + b) / 2, 0.2, b - a);
-                    }
-                };
-                for (const u of xs) lines(u, span(u, hz), true, zs);
-                for (const u of zs) lines(u, span(u, hx), false, xs);
-            }
+            // Discontinua central (3 m de trazo, 4 m de hueco) y líneas de borde continuas a 0,45 m del
+            // bordillo; todo se corta antes de los pasos de cebra
+            const CUT = 5.6, eo = W / 2 - 0.45;
+            const lines = (u, h, isX, list) => {
+                const P = (a, b, w, l) => isX ? root.g('rect', u + a, b, w, l, GC.dash, DECAL) : root.g('rect', b, u + a, l, w, GC.dash, DECAL);
+                for (let v = -h + 2; v < h - 2; v += 7) if (!nearCross(v - 1.5, list, CUT) && !nearCross(v + 1.5, list, CUT)) P(0, v, 0.3, 3);
+                // Tramos continuos entre cruces
+                const stops = [-h - 99, ...list.filter(l => Math.abs(l) < h + 99).sort((a, b) => a - b), h + 99];
+                for (let i = 0; i < stops.length - 1; i++) {
+                    const a = Math.max(-h, stops[i] + W / 2 + SW + CUT), b = Math.min(h, stops[i + 1] - W / 2 - SW - CUT);
+                    if (b - a > 1) for (const sd of [-1, 1]) P(sd * eo, (a + b) / 2, 0.2, b - a);
+                }
+            };
+            for (const u of xs) lines(u, span(u, hz), true, zs);
+            for (const u of zs) lines(u, span(u, hx), false, xs);
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z)) continue;
                 root.g('rect', x, z, W, W, GC.asphalt);
-                if (OLD_MARKS) {
-                    for (const s of [-1, 1]) for (let k = 0; k < 5; k++) {
-                        const t = -W / 2 + 0.9 + k * (W - 1.8) / 4;
-                        root.g('rect', x + t, z + s * (W / 2 + SW + 1.2), 0.55, 2.4, GC.dash);
-                        root.g('rect', x + s * (W / 2 + SW + 1.2), z + t, 2.4, 0.55, GC.dash);
-                    }
-                } else {
-                    // Paso de cebra de bordillo a bordillo: franjas de 0,5 m con 0,5 m de hueco, 3,5 m de largo,
-                    // justo después de la esquina de la acera
-                    const n = Math.floor((W - 0.6) / 1.0), w0 = -(n - 1) * 0.5, d = W / 2 + SW + 2.1;
-                    for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
-                        const t = w0 + k * 1.0;
-                        root.g('rect', x + t, z + s * d, 0.5, 3.5, GC.dash, DECAL);
-                        root.g('rect', x + s * d, z + t, 3.5, 0.5, GC.dash, DECAL);
-                    }
+                // Paso de cebra de bordillo a bordillo: franjas de 0,5 m con 0,5 m de hueco, 3,5 m de largo,
+                // justo después de la esquina de la acera
+                const n = Math.floor((W - 0.6) / 1.0), w0 = -(n - 1) * 0.5, d = W / 2 + SW + 2.1;
+                for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
+                    const t = w0 + k * 1.0;
+                    root.g('rect', x + t, z + s * d, 0.5, 3.5, GC.dash, DECAL);
+                    root.g('rect', x + s * d, z + t, 3.5, 0.5, GC.dash, DECAL);
                 }
             }
             // Ocupación: nada (árboles, casas sueltas) encima de las calles
@@ -3860,8 +3862,8 @@ function makeTown(ctx) {
             // Cruces: línea de detención antes de cada paso de cebra, placas, stop y bolardos
             for (const x of xs) for (const z of zs) {
                 if (!inside(x, z, 6)) continue;
-                const e = OLD_MARKS ? W / 2 + SW + 2.8 : W / 2 + SW + 4.7, sl = OLD_MARKS ? W / 2 - 0.4 : W / 2 - 0.6;
-                const dk = OLD_MARKS ? {} : DECAL;
+                const e = W / 2 + SW + 4.7, sl = W / 2 - 0.6;
+                const dk = DECAL;
                 root.g('rect', x - W / 4, z - e, sl, 0.5, GC.dash, dk);
                 root.g('rect', x + W / 4, z + e, sl, 0.5, GC.dash, dk);
                 root.g('rect', x + e, z - W / 4, 0.5, sl, GC.dash, dk);
@@ -4002,7 +4004,8 @@ export function buildTownMeshes(scene, towns) {
     scene.add(group);
     towns._groups.set(scene, group);
     attachTownModels(group, towns);   // (modelos de los packs encima de algunas cajas: Models3D.js)
-    buildRoadDecals(group, towns);
+    if (KENNEY_ROADS) attachRoadTiles(group, towns.streets || [], terrainGroundAt);   // (?carreteras=kenney)
+    else buildRoadDecals(group, towns);
     return group;
 }
 
