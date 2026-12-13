@@ -13,6 +13,7 @@ import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
 import { applyItemEdits } from './itemEdits.js';
+import { applyAreaEdits } from './townAreas.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -336,8 +337,10 @@ export function recomputeHeights(i0, j0, i1, j1) {
         for (const l of bodyCache.lakes) {
             if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inLakeWater(l, mx, my)) { inLake = true; break; }
         }
-        if (chan < Infinity) h = inLake ? Math.min(h, chan) : chan;
-        else if (!inLake) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
+        // En el mar (el suelo ya está bajo el agua) el río no levanta terreno: solo puede ahondar
+        const atSea = h <= SEA_LEVEL + 0.15;
+        if (chan < Infinity) h = inLake || atSea ? Math.min(h, chan) : chan;
+        else if (!inLake && !atSea) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
         heights[k] = h;
     }
 }
@@ -372,6 +375,7 @@ export function refreshWater() {
             else if (polyDist(l.nodes, i / K, j / K) < cell * 1.5) put(j * NV + i, l.level, false);
         }
     }
+    refreshAutoPaint();   // (fondos de grava y tierra donde está ahora el agua)
 }
 // ---------- Ríos y lagos del mapa como ríos y lagos del editor ----------
 // Para poder editarlos, los ríos y lagos del mapa base (cauces y lagos de la imagen del mapa) se pasan a
@@ -1045,7 +1049,8 @@ const SPLAT_RES = 1024;        // splat map (≈0,8 m/px)
 // blendDepth: suavidad de las transiciones; heightBlend: cuánto se nota el relieve de la capa en ellas.
 export const TERRAIN_LAYERS = {
     // Fotos de ambientCG (CC0, img/terreno/LEEME.md); si alguna no carga, esa capa se genera
-    textures: { grass: 'img/terreno/hierba.jpg', rock: 'img/terreno/roca.jpg', snow: 'img/terreno/nieve.jpg', sand: 'img/terreno/arena.jpg', dirt: 'img/terreno/tierra.jpg' },
+    textures: { grass: 'img/terreno/hierba.jpg', rock: 'img/terreno/roca.jpg', snow: 'img/terreno/nieve.jpg', sand: 'img/terreno/arena.jpg', dirt: 'img/terreno/tierra.jpg',
+        gravel: 'img/terreno/grava.jpg', ground: 'img/terreno/fondo.jpg', paving: 'img/terreno/adoquines.jpg', asphalt: 'img/terreno/asfalto.jpg', bricks: 'img/terreno/ladrillos.jpg' },
     tileMeters: [5, 9, 7, 7, 6],   // hierba, roca, nieve, arena, tierra
     blendDepth: 0.5,
     heightBlend: 0.35,
@@ -1068,21 +1073,42 @@ const RIVERBED_COLOR = new THREE.Color('#2f6f86');
 
 // Suelo de los pueblos (calles, aceras, pasos de cebra, césped, piscinas, campos...) que genera
 // Towns3D: figuras planas en coordenadas de mapa, con tamaños en metros
-function paintGroundPlan(ctx, size) {
+// mode 'overlay': la capa de color (lo que va con textura se borra: ahí se ve el pintado automático);
+// mode 'auto': cada figura con su clase de textura en el canal R (clase * 20; 0 = la de la capa)
+function paintGroundPlan(ctx, size, mode = 'overlay') {
     const pu = size / 100, ppm = pu / S;
     for (const p of getGroundPlan()) {
-        const w = p.w * ppm, h = p.h * ppm;
+        if (p.decal) continue;   // (marcas viales en 3D: Towns3D.buildRoadDecals)
+        const w = p.w * ppm, h = p.h * ppm, cls = p.t === 'ring' ? 0 : groundClass(p.c);
+        let col = p.c;
+        if (mode === 'auto') col = `rgb(${cls * 20},0,0)`;
+        ctx.globalCompositeOperation = mode === 'overlay' && cls ? 'destination-out' : 'source-over';
         ctx.setTransform(1, 0, 0, 1, p.x * pu, p.y * pu);
         ctx.rotate(-p.r);
-        if (p.t === 'rect') { ctx.fillStyle = p.c; ctx.fillRect(-w / 2, -h / 2, w, h); }
+        if (p.t === 'rect') { ctx.fillStyle = col; ctx.fillRect(-w / 2, -h / 2, w, h); }
         else {
             ctx.beginPath();
             ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
-            if (p.t === 'ring') { ctx.strokeStyle = p.c; ctx.lineWidth = (p.lw || 0.3) * ppm; ctx.stroke(); }
-            else { ctx.fillStyle = p.c; ctx.fill(); }
+            if (p.t === 'ring') { ctx.strokeStyle = col; ctx.lineWidth = (p.lw || 0.3) * ppm; ctx.stroke(); }
+            else { ctx.fillStyle = col; ctx.fill(); }
         }
     }
+    ctx.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+// Textura del suelo de los pueblos según el color de la figura: gris oscuro asfalto (9), gris claro
+// adoquines (8), marrón tierra (5); el resto (marcas blancas, césped, pistas de colores…) se queda con su color
+const GC_CACHE = new Map(), _hsl = {};
+function groundClass(hex) {
+    if (GC_CACHE.has(hex)) return GC_CACHE.get(hex);
+    new THREE.Color(hex).getHSL(_hsl, THREE.SRGBColorSpace);
+    const { h, s, l } = _hsl;
+    let c = 0;
+    if (s < 0.14 && l < 0.4) c = 9;
+    else if (s < 0.2 && l >= 0.55 && l < 0.86) c = 8;
+    else if (h > 0.05 && h < 0.13 && s < 0.35 && l < 0.45) c = 5;
+    GC_CACHE.set(hex, c);
+    return c;
 }
 
 // Textura de datos RGBA. Las filas se guardan de sur a norte para que coincidan con la UV del plano
@@ -1187,7 +1213,8 @@ function buildOverlay() {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         const mx = (x + 0.5) * 100 / N, my = (y + 0.5) * 100 / N, hC = heightAt(mx, my);
         let a = 0;
-        if (hC <= SEA_LEVEL - 0.1) { c.copy(riverField[y * N + x] > 0.2 ? RIVERBED_COLOR : SEA_COLOR); a = Math.min(1, (SEA_LEVEL - 0.1 - hC) / 1.2); }
+        if (hC <= SEA_LEVEL - 0.1) { /* (fondo del mar: textura del pintado automático) */ }
+        else if (poiMask[y * N + x] && roadMask[y * N + x]) { /* (calles y plazas de los pueblos: asfalto, aceras y adoquines automáticos) */ }
         else {
             const rd = roadMask[y * N + x];
             if (rd === 1) {
@@ -1218,12 +1245,16 @@ function buildOverlay() {
 }
 
 // ---------- Texturas pintadas en el editor ----------
-// Una celda por píxel del splat: 0 = sin pintar; 1..5 = hierba, roca, nieve, arena, tierra. El shader
-// usa dos texturas de pesos (RGBA: las cuatro primeras; R: la tierra), así los bordes quedan suaves.
+// Una celda por píxel del splat: 0 = sin pintar; 1..5 = hierba, roca, nieve, arena, tierra; 6..10 = grava,
+// fondo, adoquines, asfalto, ladrillos. El shader usa tres texturas de pesos (RGBA: 1-4; RG: tierra y
+// ladrillos; RGBA: 6-9), así los bordes quedan suaves.
+// Además de lo pintado en el editor hay un "pintado automático" (autoCells, no se guarda): el fondo de los
+// ríos (grava), del mar y de los lagos (fondo), las calles de los pueblos (asfalto, con acera de ladrillo)
+// y sus plazas (adoquines). Lo pintado a mano manda; quitar la pintura deja ver el automático.
 export const PAINT_RES = SPLAT_RES;
-export const PAINT_COLORS = [null, '#6cbf47', '#9a948c', '#eef4f8', '#e2cc8f', '#8a6a48'];
-let paintCells = new Uint8Array(PAINT_RES * PAINT_RES);
-let paintTex = null, paintDirtTex = null;
+export const PAINT_COLORS = [null, '#6cbf47', '#9a948c', '#eef4f8', '#e2cc8f', '#8a6a48', '#77756f', '#7a6b55', '#8d857a', '#454543', '#8a7564'];
+let paintCells = new Uint8Array(PAINT_RES * PAINT_RES), autoCells = new Uint8Array(PAINT_RES * PAINT_RES);
+let paintTex = null, paintDirtTex = null, paintTex2 = null;
 export const getPaintCells = () => paintCells;
 export const paintAt = (mx, my) => {
     const i = Math.max(0, Math.min(PAINT_RES - 1, Math.floor(mx * PAINT_RES / 100)));
@@ -1231,18 +1262,68 @@ export const paintAt = (mx, my) => {
     return paintCells[j * PAINT_RES + i];
 };
 function setTexel(k) {
-    const x = k % PAINT_RES, y = (k / PAINT_RES) | 0, o = ((PAINT_RES - 1 - y) * PAINT_RES + x), v = paintCells[k];
+    const x = k % PAINT_RES, y = (k / PAINT_RES) | 0, o = ((PAINT_RES - 1 - y) * PAINT_RES + x), v = paintCells[k] || autoCells[k];
     for (let c = 0; c < 4; c++) paintTex.image.data[o * 4 + c] = v === c + 1 ? 255 : 0;
-    paintDirtTex.image.data[o] = v === 5 ? 255 : 0;
+    for (let c = 0; c < 4; c++) paintTex2.image.data[o * 4 + c] = v === c + 6 ? 255 : 0;
+    paintDirtTex.image.data[o * 4] = v === 5 ? 255 : 0;
+    paintDirtTex.image.data[o * 4 + 1] = v === 10 ? 255 : 0;
+    paintDirtTex.image.data[o * 4 + 2] = paintCells[k] ? 255 : 0;   // (pintado a mano: tapa también la capa de color)
 }
-const touchPaint = () => { paintTex.needsUpdate = paintDirtTex.needsUpdate = true; };
+const touchPaint = () => { paintTex.needsUpdate = paintDirtTex.needsUpdate = paintTex2.needsUpdate = true; };
 function buildPaintTextures() {
     paintTex = dataTexture(new Uint8Array(PAINT_RES * PAINT_RES * 4), PAINT_RES, false);
-    paintDirtTex = new THREE.DataTexture(new Uint8Array(PAINT_RES * PAINT_RES), PAINT_RES, PAINT_RES, THREE.RedFormat);
-    paintDirtTex.magFilter = THREE.LinearFilter;
-    paintDirtTex.minFilter = THREE.LinearMipmapLinearFilter;
-    paintDirtTex.generateMipmaps = true;
-    for (let k = 0; k < paintCells.length; k++) if (paintCells[k]) setTexel(k);
+    paintTex2 = dataTexture(new Uint8Array(PAINT_RES * PAINT_RES * 4), PAINT_RES, false);
+    paintDirtTex = dataTexture(new Uint8Array(PAINT_RES * PAINT_RES * 4), PAINT_RES, false);
+    computeAutoPaint();
+    for (let k = 0; k < paintCells.length; k++) if (paintCells[k] || autoCells[k]) setTexel(k);
+    touchPaint();
+}
+// Pintado automático (ver arriba). Se rehace al cambiar el agua (refreshWater).
+function computeAutoPaint() {
+    const n = PAINT_RES, auto = new Uint8Array(n * n), rk = MRES / n;
+    // Suelo de los pueblos (figuras del plano con textura)
+    let gp = null;
+    if (typeof document !== 'undefined' && getGroundPlan().length) {
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = n;
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        paintGroundPlan(cx, n, 'auto');
+        gp = cx.getImageData(0, 0, n, n).data;
+    }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const mx = (i + 0.5) * 100 / n, my = (j + 0.5) * 100 / n;
+        const vi = Math.min(NV - 1, Math.round(mx * K)), vj = Math.min(NV - 1, Math.round(my * K)), vk = vj * NV + vi;
+        const h = heights ? heights[vk] : 0;
+        let v = 0;
+        if (waterSurf && waterSurf.inland[vk] && h < waterSurf[vk] + 0.3) {
+            const lake = bodyCache?.lakes.some(l => mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inPolygon(l.nodes, mx, my));
+            v = lake ? 7 : 6;
+        } else if (h <= SEA_LEVEL + 0.2) v = 7;
+        else if (roadMask && poiMask) {
+            const ri = Math.min(MRES - 1, Math.floor(i * rk)), rj = Math.min(MRES - 1, Math.floor(j * rk)), rm = rj * MRES + ri, rd = roadMask[rm];
+            if (rd && poiMask[rm]) {
+                if (rd === 2) v = 8;
+                else {
+                    let edge = false;
+                    for (let q = -2; q <= 2 && !edge; q++) if (!roadMask[rj * MRES + Math.min(MRES - 1, Math.max(0, ri + q))] || !roadMask[Math.min(MRES - 1, Math.max(0, rj + q)) * MRES + ri]) edge = true;
+                    v = edge ? 10 : 9;
+                }
+            }
+        }
+        if (gp && h > SEA_LEVEL + 0.2 && !(waterSurf && waterSurf.inland[vk])) {
+            const o = (j * n + i) * 4;
+            if (gp[o + 3] >= 128) { const cls = Math.round(gp[o] / 20 * 255 / gp[o + 3]); v = cls === 5 || cls === 8 || cls === 9 ? cls : 0; }
+        }
+        auto[j * n + i] = v;
+    }
+    const old = autoCells;
+    autoCells = auto;
+    return old;
+}
+function refreshAutoPaint() {
+    if (!paintTex) return;
+    const old = computeAutoPaint();
+    for (let k = 0; k < autoCells.length; k++) if (old[k] !== autoCells[k] && !paintCells[k]) setTexel(k);
     touchPaint();
 }
 // Pinta un círculo de radio rm metros en (mx, my) con la textura idx (0 = quitar la pintura). En `before`
@@ -1365,7 +1446,7 @@ function buildTerrainMesh(layers) {
 
     buildPaintTextures();
     const mat = createSplatMaterial({
-        paint: { weights: paintTex, dirt: paintDirtTex },
+        paint: { weights: paintTex, dirt: paintDirtTex, extra: paintTex2 },
         splat: buildSplatMap(),
         layers,
         size: new THREE.Vector2(100 * S, 100 * S),
@@ -1429,6 +1510,7 @@ export function refreshTerrainPaint(i0, j0, i1, j1) {
 // Todo el mapa de nuevo (al cambiar el nivel del mar): texturas y la capa del fondo del agua
 export function refreshTerrainAll() {
     refreshTerrainPaint(0, 0, RES, RES);
+    refreshAutoPaint();   // (el suelo de los pueblos y los fondos, por si han cambiado)
     const fresh = buildOverlay();
     overlayTexture.image = fresh.image;
     overlayTexture.needsUpdate = true;
@@ -1581,6 +1663,7 @@ export function generateWorldData() {
             const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
             const edits = await loadWorldEdits();
             try { applyItemEdits(edits?.items); } catch (e) { console.warn('[Mundo] Items editados ilegibles:', e); }
+            try { applyAreaEdits(edits?.config?.areas); } catch (e) { console.warn('[Mundo] Áreas de ciudades ilegibles:', e); }
             // Casas y objetos movidos, copiados o quitados en el editor
             if (edits?.elements) try { applyElementEdits(towns, edits.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
             try {

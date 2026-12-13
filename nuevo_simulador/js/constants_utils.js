@@ -335,6 +335,14 @@ export function isWithinSpotArea(x, y, spotName) {
     const area = CITY_AREAS[spotName];
     if (!coords || !area) return false;
 
+    if (area.poly) {   // (área dibujada en el editor de mundo: townAreas.js)
+        let inside = false;
+        for (let i = 0, j = area.poly.length - 1; i < area.poly.length; j = i++) {
+            const [xi, yi] = area.poly[i], [xj, yj] = area.poly[j];
+            if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+    }
     if (area.radius) {
         const dist = Math.sqrt((x - coords.x) ** 2 + (y - coords.y) ** 2);
         return dist <= area.radius;

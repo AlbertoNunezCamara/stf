@@ -9,7 +9,7 @@ import * as Breaks from './ai/Breaks.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
-import { applyStormEdits } from './stormConfig.js';
+import { buildStorm, phaseKind, surgePct, surgeCaps } from './stormConfig.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -108,19 +108,22 @@ export class Match {
 
         // Storm Config (Adjusted for 4 minutes total match duration - 240s)
         // SURGE values are taken from current configuration
-        const surgeLimits = scaleSurgeLimits(World.worldConfig?.surge?.caps || this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);   // (editor de mundo: Storm Surge)
-        this.surgeLimits = surgeLimits;
-        this.STORM_CONFIG = [
-            { wait: 35000, close: 0, radius: 44, dmg: 1, surge: surgeLimits[0] },     // Fase 0 (Bus/Loot)
-            { wait: 30000, close: 40000, radius: 32, dmg: 1, surge: surgeLimits[1] }, // Fase 1
-            { wait: 25000, close: 25000, radius: 20, dmg: 2, surge: surgeLimits[2] }, // Fase 2
-            { wait: 25000, close: 25000, radius: 12, dmg: 5, surge: surgeLimits[3] }, // Fase 3
-            { wait: 10000, close: 30000, radius: 6, dmg: 8, surge: surgeLimits[4] },  // Fase 4 (50/50 Zone)
+        this.STORM_CONFIG = buildStorm([
+            { wait: 35000, close: 0, radius: 44, dmg: 1 },     // Fase 0 (Bus/Loot)
+            { wait: 30000, close: 40000, radius: 32, dmg: 1 }, // Fase 1
+            { wait: 25000, close: 25000, radius: 20, dmg: 2 }, // Fase 2
+            { wait: 25000, close: 25000, radius: 12, dmg: 5 }, // Fase 3
+            { wait: 10000, close: 30000, radius: 6, dmg: 8 },  // Fase 4 (50/50 Zone)
             // moveDist: lo que se desplaza el centro (u. de mapa, fijo: 1 u. = 8 m)
-            { wait: 1, close: 35000, radius: 2, moveDist: 4, dmg: 10, surge: surgeLimits[5] }, // Fase 5 (Moving)
-            { wait: 1, close: 45000, radius: 0, moveDist: 4, dmg: 10, surge: surgeLimits[6] }  // Fase 6 (Final)
-        ];
-        applyStormEdits(this.STORM_CONFIG, World.worldConfig?.storm);   // (editor de mundo: Tormenta)
+            { wait: 1, close: 35000, radius: 2, moveDist: 4, dmg: 10 }, // Fase 5 (Moving)
+            { wait: 1, close: 45000, radius: 0, moveDist: 4, dmg: 10 }  // Fase 6 (Final)
+        ], World.worldConfig?.storm);   // (editor de mundo: Tormenta, con sus fases; cada una con su kind)
+        // Storm surge: los porcentajes del editor de mundo si los hay; si no, los caps del torneo
+        const nPh = this.STORM_CONFIG.length, edPct = surgePct(World.worldConfig?.surge, nPh);
+        const surgeLimits = edPct ? surgeCaps(edPct, this.participants.length, !!this.teamsInMatch)
+            : scaleSurgeLimits(this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);
+        this.surgeLimits = surgeLimits;
+        this.STORM_CONFIG.forEach((ph, i) => { ph.surge = surgeLimits[Math.min(i, surgeLimits.length - 1)]; });
 
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
         this.MAP_MARGIN = 12; // Adjusted margin
@@ -317,14 +320,15 @@ export class Match {
             this.storm.targetY = minC + Math.random() * (maxC - minC);
         } else {
             let tx, ty;
-            if (this.phaseIndex <= 3) {
+            const kind = config.kind || phaseKind(config, this.phaseIndex);
+            if (kind === 'inside') {
                 // Phases 1-3: Safe zones (center inside previous circle)
                 const maxOffset = Math.max(0, this.storm.prevRadius - R);
                 const ang = Math.random() * Math.PI * 2;
                 const dist = Math.random() * maxOffset;
                 tx = this.storm.prevX + Math.cos(ang) * dist;
                 ty = this.storm.prevY + Math.sin(ang) * dist;
-            } else if (this.phaseIndex === 4) {
+            } else if (kind === 'edge') {
                 // Phase 4: 50/50 Zone (center is exactly on the edge of current safe zone)
                 const ang = Math.random() * Math.PI * 2;
                 const dist = this.storm.prevRadius; // Center on the edge
@@ -347,7 +351,7 @@ export class Match {
             ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
 
             // Intensive land finding
-            if (this.phaseIndex < 5 && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
+            if (kind !== 'moving' && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
                 for (let r = 2; r < 25; r += 2) {
                     let found = false;
                     for (let a = 0; a < 12; a++) {

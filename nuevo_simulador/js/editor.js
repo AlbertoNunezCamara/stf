@@ -11,7 +11,8 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
-import { DEFAULT_STORM, DEFAULT_SURGE, balanceSurge, simulateStorm } from './stormConfig.js';
+import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
+import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
@@ -277,7 +278,7 @@ function travel(from, to) {
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
     if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; partSel = []; applyEls(); renderPage(); }
-    if (step.config) { back.config = JSON.parse(JSON.stringify(cfg)); cfg = step.config; renderPage(); }
+    if (step.config) { back.config = JSON.parse(JSON.stringify(cfg)); cfg = step.config; applyAreaEdits(cfg.areas); renderPage(); }
     if (step.items) { back.items = { ...itemEd }; itemEd = step.items; applyItemEdits(itemEd); renderPage(); }
     if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
@@ -888,9 +889,12 @@ function oddsPage() {
 }
 
 // ---------- Ajustes: tormenta y Storm Surge ----------
-// cfg = { storm?: [fases], surge?: { caps, lobby } } (ver stormConfig.js); sin storm/surge, los de serie
+// cfg = { storm?: [fases], surge?: { pct } } (ver stormConfig.js); sin storm/surge, los de serie
 let cfg = JSON.parse(JSON.stringify(info.edits?.config || {}));
+if (cfg.surge && !cfg.surge.pct) { const p = surgePct(cfg.surge, (cfg.storm || DEFAULT_STORM).length); if (p) cfg.surge = { pct: p }; else delete cfg.surge; }
 const stormNow = () => cfg.storm || DEFAULT_STORM;
+const surgeNow = () => cfg.surge?.pct || surgePct({ pct: DEFAULT_SURGE }, stormNow().length);
+const phaseName = (i, n) => i === 0 ? 'Salida' : i === n - 1 ? 'Final' : 'Fase ' + i;
 function editCfg(fn) {
     const before = JSON.parse(JSON.stringify(cfg));
     fn();
@@ -910,17 +914,40 @@ const STORM_COLS = [
 ];
 const r1 = (v) => Math.round(v * 10) / 10;
 function stormPage() {
-    const st = stormNow();
+    const st = stormNow(), same = !cfg.storm || st.length === DEFAULT_STORM.length;
     const total = st.reduce((a, p) => a + p.wait + p.close, 0) / 1000;
-    return `<div class="storm-wrap"><div class="el-page items-page">${NOTE('Cada fase espera (zona quieta) y luego cierra hasta su radio final, quitando esa vida por segundo a quien esté fuera. Las dos últimas además se mueven. Vale para las partidas y el simulador.')}
-        <section class="item-card"><header><b>Fases</b><small>${Math.floor(total / 60)} min ${Math.round(total % 60)} s en total</small>${cfg.storm ? `<button class="btn sm ghost" id="storm-reset">${ICON('reset')}Original</button>` : ''}</header>
-        <table class="rar storm"><thead><tr><th>Fase</th>${STORM_COLS.map(([, t, u]) => `<th>${t} <small>${u}</small></th>`).join('')}</tr></thead><tbody>
-        ${st.map((p, i) => `<tr><th>${i === 0 ? 'Salida' : i === st.length - 1 ? 'Final' : i}</th>${STORM_COLS.map(([f, , , show]) => {
-            const changed = cfg.storm && (DEFAULT_STORM[i][f] || 0) !== (p[f] || 0);
-            return `<td><label class="fld${changed ? ' changed' : ''}"><input type="number" min="0" step="${f === 'dmg' ? 1 : f === 'wait' || f === 'close' ? 1 : 4}" data-storm="${i}.${f}" value="${r1(show(p[f] || 0))}"></label></td>`;
-        }).join('')}</tr>`).join('')}</tbody></table></section></div>
+    const kindSel = (p, i) => i === 0 ? '<span class="kind start">Al azar</span>'
+        : `<select data-kind="${i}">${Object.entries(KINDS).map(([k, t]) => `<option value="${k}"${phaseKind(p, i) === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+    return `<div class="storm-wrap"><div class="el-page items-page">${NOTE('Cada fase espera (zona quieta) y luego cierra hasta su radio final, quitando esa vida por segundo a quien esté fuera. «Dentro»: el nuevo círculo cae dentro del anterior; «En el borde»: su centro en el borde del anterior; «Se mueve»: el centro se desplaza lo indicado. Con + se añade una fase detrás; con la papelera se quita.')}
+        <section class="item-card"><header><b>${st.length} fases</b><small>${Math.floor(total / 60)} min ${Math.round(total % 60)} s en total</small>${cfg.storm ? `<button class="btn sm ghost" id="storm-reset">${ICON('reset')}Restablecer</button>` : ''}</header>
+        <table class="rar storm"><thead><tr><th>Fase</th><th>Centro</th>${STORM_COLS.map(([, t, u]) => `<th>${t} <small>${u}</small></th>`).join('')}<th></th></tr></thead><tbody>
+        ${st.map((p, i) => `<tr><th><i class="dot" style="background:${PHASE_COLORS[i % PHASE_COLORS.length]}"></i>${phaseName(i, st.length)}</th><td>${kindSel(p, i)}</td>${STORM_COLS.map(([f, , , show]) => {
+            const changed = cfg.storm && same && (DEFAULT_STORM[i][f] || 0) !== (p[f] || 0);
+            const off = f === 'moveDist' && phaseKind(p, i) !== 'moving';
+            return `<td><label class="fld${changed ? ' changed' : ''}${off ? ' off' : ''}"><input type="number" min="0" step="${f === 'radius' || f === 'moveDist' ? 4 : 1}" data-storm="${i}.${f}" value="${r1(show(p[f] || 0))}"${off ? ' disabled' : ''}></label></td>`;
+        }).join('')}<td class="row-btns"><button class="ib" data-phase-add="${i}" title="Añadir una fase después de esta">${ICON('plus')}</button>${i > 0 && st.length > 2 ? `<button class="ib" data-phase-del="${i}" title="Quitar esta fase">${ICON('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></section></div>
         <figure class="storm-map"><canvas id="storm-map" width="560" height="560"></canvas>
             <figcaption><span>Una partida al azar con estas fases</span><button class="btn sm" id="storm-roll">${ICON('reset')}Otra partida</button></figcaption></figure></div>`;
+}
+// Añadir (detrás de i: a medio camino entre esa fase y la siguiente) o quitar una fase; el surge, igual
+function addPhase(i) {
+    editCfg(() => {
+        const st = cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)), a = st[i], b = st[i + 1];
+        const pct = cfg.surge ? cfg.surge.pct : null;
+        const mid = (x, y) => Math.round((x + y) / 2);
+        const ph = b ? { wait: mid(a.wait, b.wait), close: mid(a.close || b.close, b.close), radius: Math.round((a.radius + b.radius) / 2 * 10) / 10, dmg: mid(a.dmg, b.dmg), kind: phaseKind(b, i + 1) }
+            : { wait: 1, close: 30000, radius: 0, dmg: a.dmg, kind: 'moving', moveDist: 4 };
+        if (ph.kind === 'moving') ph.moveDist = b?.moveDist || 4;
+        st.splice(i + 1, 0, ph);
+        if (pct) pct.splice(i + 1, 0, b ? Math.round((pct[i] + (pct[i + 1] ?? pct[i])) / 2 * 100) / 100 : pct[i]);
+    });
+}
+function delPhase(i) {
+    editCfg(() => {
+        const st = cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM));
+        st.splice(i, 1);
+        if (cfg.surge) cfg.surge.pct.splice(i, 1);
+    });
 }
 // Mapa visto desde arriba (una foto del mundo 3D con una cámara ortográfica, una vez) y las fases encima
 let stormShot = null, stormRun = null;
@@ -955,7 +982,7 @@ function drawStormMap(reroll = false) {
     }
     stormRun.forEach((z, i) => {
         const col = PHASE_COLORS[i % PHASE_COLORS.length];
-        g.setLineDash(i >= 5 ? [6, 4] : []);
+        g.setLineDash(phaseKind(stormNow()[i], i) === 'moving' ? [6, 4] : []);
         g.beginPath(); g.arc(z.x * k, z.y * k, Math.max(z.r * k, 3), 0, Math.PI * 2);
         g.lineWidth = 5; g.strokeStyle = 'rgba(10, 12, 20, 0.55)'; g.stroke();   // (borde oscuro: se ve sobre la nieve)
         g.lineWidth = i === 0 ? 2.5 : 2; g.strokeStyle = col; g.stroke();
@@ -967,17 +994,233 @@ function drawStormMap(reroll = false) {
         g.fillStyle = col; g.fillText(i === 0 ? 'S' : i === stormRun.length - 1 ? 'F' : String(i), lx, ly + 0.5);
     });
 }
+// Las 3 cantidades de jugadores que se comparan en la tabla (solo para ver; se recuerdan)
+let surgeLobbies = (() => { try { const v = JSON.parse(localStorage.getItem('stf_editor_surge_lobbies')); if (Array.isArray(v) && v.length === 3) return v; } catch { } return [16, 50, 100]; })();
 function surgePage() {
-    const on = !!cfg.surge, lobby = cfg.surge?.lobby || 16, caps = cfg.surge?.caps || DEFAULT_SURGE, st = stormNow();
-    const max = Math.max(1, ...caps);
-    return `<div class="el-page items-page">${NOTE('Si en una fase quedan más jugadores vivos que su límite, la tormenta empieza a quitar vida a los que menos daño han hecho. Los límites son para un lobby del tamaño indicado; en cada partida se adaptan a los jugadores que haya de verdad.')}
-        <section class="item-card"><header><label class="check"><input type="checkbox" id="surge-on" ${on ? 'checked' : ''}><b>Usar estos límites</b></label><small>${on ? 'en todas las partidas' : 'ahora: los de cada torneo'}</small></header>
-        ${on ? `<div class="fields"><label class="fld"><span>Lobby</span><input type="number" min="2" max="100" id="surge-lobby" value="${lobby}"><em>jugadores</em></label>
-            <button class="btn sm primary" id="surge-balance" title="Calcula los límites según el tamaño de cada fase y del lobby">${ICON('chart')}Equilibrar</button></div>
-        <div class="surge-bars">${caps.map((c, i) => `<div class="sb"><div class="bar" style="height:${Math.round(c / max * 100)}%"></div>
-            <input type="number" min="1" max="100" data-surge="${i}" value="${c}"><small>${i === 0 ? 'Salida' : i === caps.length - 1 ? 'Final' : 'Fase ' + i}</small><em>${r1(st[i].radius * S)} m</em></div>`).join('')}</div>` : ''}
-        </section></div>`;
+    const st = stormNow(), pct = surgeNow(), mine = !!cfg.surge, LOBBIES = surgeLobbies;
+    return `<div class="el-page surge-page">${NOTE('En cada fase solo puede seguir vivo este porcentaje de los jugadores de la partida. Si hay más, la tormenta quita vida a los que menos daño han hecho hasta que quede ese número. El porcentaje es el mismo para cualquier tamaño de lobby: a la derecha se ve cuántos jugadores son.')}
+        <section class="item-card surge-card"><header><b>Límite de jugadores vivos</b><small>${mine ? 'los de este mapa, en todas las partidas' : 'de serie (cada torneo usa los suyos)'}</small>
+            <span class="grow"></span><button class="btn sm primary" id="surge-balance" title="Calcula los porcentajes según lo que queda de zona al acabar cada fase">${ICON('chart')}Equilibrar</button>
+            <button class="btn sm ghost" id="surge-reset" ${mine ? '' : 'disabled'} title="Volver a los de serie">${ICON('reset')}Restablecer</button></header>
+        <table class="surge-tab"><thead><tr><th>Fase</th><th>Zona</th><th class="w">Vivos como máximo</th>${LOBBIES.map((n, k) => `<th class="num"><label class="fld lobby-fld" title="Jugadores de la partida que se comparan">Lobby <input type="number" min="2" max="200" step="1" data-lobby="${k}" value="${n}"></label></th>`).join('')}</tr></thead><tbody>
+        ${st.map((p, i) => `<tr><th><i class="dot" style="background:${PHASE_COLORS[i % PHASE_COLORS.length]}"></i>${phaseName(i, st.length)}</th><td class="muted">${r1(p.radius * S)} m</td>
+            <td class="w"><div class="pct"><div class="pbar"><i style="width:${Math.round(pct[i] * 100)}%"></i></div><label class="fld"><input type="number" min="0" max="100" step="1" data-surge="${i}" value="${Math.round(pct[i] * 100)}"><em>%</em></label></div></td>
+            ${LOBBIES.map(n => `<td class="num">${surgeCaps(pct, n)[i]}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
 }
+
+// ---------- Áreas de las ciudades (polígonos con nodos sobre el mapa en 2D) ----------
+// Los lados son siempre horizontales o verticales (entre lados seguidos, 90° o 180°). Arrastrar un nodo
+// mueve la esquina (y con ella los lados que salen de él); arrastrar un lado lo desplaza en paralelo (si
+// sigue en línea con el de al lado, sale un escalón). Añadir nodo: en un lado (herramienta, o doble clic);
+// quitar nodo: herramienta, doble clic o clic derecho. Rueda o botones para el zoom; arrastrar el fondo
+// mueve la vista; pulsar dentro de otra ciudad la elige. Se guardan en config.areas (townAreas.js).
+const TOWN_NAMES = Object.keys(SPOT_COORDS).filter(n => CITY_AREAS[n]).sort((a, b) => a.localeCompare(b, 'es'));
+let areaSel = TOWN_NAMES[0], areaDrag = null, areaTool = null;
+const areaView = { x: 0, y: 0, w: 100 };   // parte del mapa que se ve (unidades; cuadrada)
+applyAreaEdits(cfg.areas);
+const nodesOf = (n) => cfg.areas?.[n] || defaultArea(n);
+const orient = (a, b) => Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 'h' : 'v';
+const aligned = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 || Math.abs(a[1] - b[1]) < 1e-6;
+const isRectilinear = (P) => P.every((p, i) => aligned(p, P[(i + 1) % P.length]));
+// Quita nodos repetidos seguidos
+function dedupe(P) {
+    const out = [];
+    for (const p of P) if (!out.length || Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) > 1e-6) out.push(p);
+    while (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 1e-6) out.pop();
+    return out;
+}
+// Lados torcidos -> una esquina en L (sin mover los nodos que ya hay). `avoid`: esquina que no vale (la
+// del nodo que se acaba de quitar)
+function orthogonalize(P, avoid = null) {
+    const out = [];
+    const n = P.length;
+    for (let i = 0; i < n; i++) {
+        const a = P[i], b = P[(i + 1) % n];
+        out.push(a);
+        if (!aligned(a, b)) {
+            let c = orient(a, b) === 'h' ? [b[0], a[1]] : [a[0], b[1]];
+            if (avoid && Math.hypot(c[0] - avoid[0], c[1] - avoid[1]) < 1e-6) c = c[0] === b[0] && c[1] === a[1] ? [a[0], b[1]] : [b[0], a[1]];
+            out.push(c);
+        }
+    }
+    return dedupe(out);
+}
+function areasPage() {
+    const P = nodesOf(areaSel), rect = isRectilinear(P);
+    const tool = (id, icon, label, tip) => `<button class="btn sm ${areaTool === id ? 'primary' : 'ghost'}" data-area-tool="${id}" title="${tip}">${ICON(icon)}${label}</button>`;
+    return `<div class="storm-wrap areas-wrap"><div class="el-page items-page">${NOTE('Elige una ciudad y ajusta su área sobre el mapa. Los lados van siempre en horizontal o en vertical. Arrastra un nodo para mover la esquina o un lado para desplazarlo (si está en línea con el de al lado, sale un escalón). Añade nodos en un lado y quítalos con las herramientas, con doble clic o con clic derecho. Rueda para el zoom; arrastra el fondo para moverte. La usan la IA (dónde saquea), los cofres y el suelo de las ciudades.')}
+        <section class="item-card"><header><b>${esc(areaSel)}</b><small>${cfg.areas?.[areaSel] ? `${P.length} nodos · cambiada` : 'la de serie (un rectángulo)'}</small><span class="grow"></span>
+            ${rect ? '' : `<button class="btn sm primary" id="area-square" title="Pone los lados torcidos en horizontal y vertical (añade esquinas)">${ICON('grid')}Escuadrar</button>`}
+            ${cfg.areas?.[areaSel] ? `<button class="btn sm ghost" id="area-reset">${ICON('reset')}Restablecer</button>` : ''}</header>
+        <div class="town-list">${TOWN_NAMES.map(n => `<button class="chip${n === areaSel ? ' on' : ''}" data-area="${esc(n)}">${esc(n)}${cfg.areas?.[n] ? ' •' : ''}</button>`).join('')}</div></section></div>
+        <figure class="storm-map"><canvas id="area-map" width="640" height="640"></canvas><figcaption>
+            <span class="row-btns">${tool('add', 'plus', 'Añadir nodo', 'Pulsa en un lado para poner un nodo')}${tool('del', 'trash', 'Quitar nodo', 'Pulsa en un nodo para quitarlo')}</span>
+            <span class="row-btns"><button class="btn sm ghost" data-area-zoom="out" title="Alejar">−</button><button class="btn sm ghost" data-area-zoom="in" title="Acercar">+</button><button class="btn sm ghost" data-area-zoom="all" title="Ver todo el mapa">Todo</button></span></figcaption></figure></div>`;
+}
+function areaClamp() {
+    areaView.w = Math.max(6, Math.min(100, areaView.w));
+    areaView.x = Math.max(0, Math.min(100 - areaView.w, areaView.x));
+    areaView.y = Math.max(0, Math.min(100 - areaView.w, areaView.y));
+}
+function areaZoomBy(f, cx, cy) {
+    if (!f) { areaView.x = areaView.y = 0; areaView.w = 100; }
+    else {
+        const w = Math.max(6, Math.min(100, areaView.w * f));
+        if (cx === 50 && cy === 50) { cx = areaView.x + areaView.w / 2; cy = areaView.y + areaView.w / 2; }
+        areaView.x = cx - (cx - areaView.x) * w / areaView.w; areaView.y = cy - (cy - areaView.y) * w / areaView.w; areaView.w = w;
+    }
+    areaClamp(); drawAreas();
+}
+function areaFocus() {
+    const P = nodesOf(areaSel), xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+    const w = Math.max(14, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.8);
+    areaView.w = w; areaView.x = (Math.min(...xs) + Math.max(...xs)) / 2 - w / 2; areaView.y = (Math.min(...ys) + Math.max(...ys)) / 2 - w / 2;
+    areaClamp();
+}
+function drawAreas() {
+    const cv = $('area-map');
+    if (!cv) return;
+    const g = cv.getContext('2d'), k = cv.width / areaView.w, X = (x) => (x - areaView.x) * k, Y = (y) => (y - areaView.y) * k;
+    const img = mapShot(), ik = img.width / 100;
+    g.fillStyle = '#0b1220'; g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(img, areaView.x * ik, areaView.y * ik, areaView.w * ik, areaView.w * ik, 0, 0, cv.width, cv.height);
+    for (const n of TOWN_NAMES) {
+        const P = nodesOf(n), on = n === areaSel;
+        g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.closePath();
+        g.fillStyle = on ? 'rgba(255, 122, 26, 0.22)' : 'rgba(255, 255, 255, 0.08)'; g.fill();
+        g.lineWidth = on ? 2.5 : 1.2; g.strokeStyle = on ? '#ff7a1a' : 'rgba(255, 255, 255, 0.55)'; g.setLineDash(cfg.areas?.[n] ? [] : [5, 4]); g.stroke(); g.setLineDash([]);
+        if (!on) {
+            const c = SPOT_COORDS[n];
+            g.font = '600 10px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.85)';
+            g.fillText(n, X(c.x), Y(c.y));
+        }
+    }
+    const P = nodesOf(areaSel);
+    if (areaDrag?.edge != null) {   // lado que se arrastra, resaltado
+        const a = P[areaDrag.edge], b = P[(areaDrag.edge + 1) % P.length];
+        g.beginPath(); g.moveTo(X(a[0]), Y(a[1])); g.lineTo(X(b[0]), Y(b[1])); g.lineWidth = 5; g.strokeStyle = '#ffd166'; g.stroke();
+    }
+    P.forEach(([x, y], i) => {
+        const straight = orient(P[(i - 1 + P.length) % P.length], P[i]) === orient(P[i], P[(i + 1) % P.length]);
+        g.beginPath();
+        if (straight) g.arc(X(x), Y(y), 4.5, 0, Math.PI * 2); else g.rect(X(x) - 5, Y(y) - 5, 10, 10);   // ■ esquina (90°), ● en línea (180°)
+        g.fillStyle = areaTool === 'del' ? '#ffd0d0' : '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = areaTool === 'del' ? '#e5484d' : '#ff7a1a'; g.stroke();
+    });
+    const scale = cv.width / areaView.w;   // escala: 1 unidad = 8 m
+    const m = [10, 20, 50, 100, 200, 400].find(v => v / S * scale > 50) || 400;
+    g.fillStyle = 'rgba(15,18,26,0.75)'; g.fillRect(8, cv.height - 26, m / S * scale + 50, 18);
+    g.fillStyle = '#fff'; g.fillRect(12, cv.height - 18, m / S * scale, 3);
+    g.font = '600 10px Inter, system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`${m} m`, m / S * scale + 18, cv.height - 13);
+}
+const areaPt = (e) => { const cv = $('area-map'), r = cv.getBoundingClientRect(); return [areaView.x + (e.clientX - r.left) / r.width * areaView.w, areaView.y + (e.clientY - r.top) / r.height * areaView.w, areaView.w / r.width]; };
+function nearNode(x, y, px) { const P = nodesOf(areaSel); let best = -1, bd = 9 * px; P.forEach(([a, b], i) => { const d = Math.hypot(a - x, b - y); if (d < bd) { bd = d; best = i; } }); return best; }
+function nearEdge(x, y, px) {
+    const P = nodesOf(areaSel); let best = -1, bd = 8 * px, at = null;
+    for (let i = 0; i < P.length; i++) {
+        const [ax, ay] = P[i], [bx, by] = P[(i + 1) % P.length], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0, d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+        if (d < bd) { bd = d; best = i; at = [ax + dx * t, ay + dy * t]; }
+    }
+    return best < 0 ? -1 : Object.assign([best], { at });
+}
+function editArea(fn) { editCfg(() => { cfg.areas ||= {}; cfg.areas[areaSel] = nodesOf(areaSel).map(p => p.slice()); fn(cfg.areas[areaSel]); }); applyAreaEdits(cfg.areas); }
+const r2 = (v) => Math.round(Math.max(0, Math.min(100, v)) * 100) / 100;
+function delNode(i) {
+    editArea(P => {
+        if (P.length <= 4) return;
+        const [gone] = P.splice(i, 1);
+        const Q = orthogonalize(P, gone);
+        if (Q.length >= 4) P.splice(0, P.length, ...Q); else P.splice(i, 0, gone);
+    });
+}
+function addNode(hit) {
+    const [j] = hit, at = hit.at;
+    editArea(P => {
+        const a = P[j], b = P[(j + 1) % P.length], h = orient(a, b) === 'h';
+        P.splice(j + 1, 0, h ? [r2(at[0]), a[1]] : [a[0], r2(at[1])]);   // (sobre el lado: queda en línea, 180°)
+    });
+}
+// Mover la esquina i a (x, y) partiendo de base: los vecinos siguen al nodo para que sus lados sigan
+// rectos; si un vecino está en línea con su otro lado, ese eje no se mueve
+function moveNode(base, i, x, y) {
+    const n = base.length, P = base.map(p => p.slice()), prev = (i - 1 + n) % n, next = (i + 1) % n;
+    const straight = (j) => orient(base[(j - 1 + n) % n], base[j]) === orient(base[j], base[(j + 1) % n]);
+    const links = [[prev, orient(base[prev], base[i])], [next, orient(base[i], base[next])]];
+    for (const [j, o] of links) if (straight(j) && j !== i) { if (o === 'h') y = base[i][1]; else x = base[i][0]; }
+    P[i] = [r2(x), r2(y)];
+    for (const [j, o] of links) { if (o === 'h') P[j][1] = P[i][1]; else P[j][0] = P[i][0]; }
+    return P;
+}
+$('sheet-body').addEventListener('pointerdown', (e) => {
+    if (e.target.id !== 'area-map' || e.button !== 0) return;
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (areaTool === 'del') { if (i >= 0) delNode(i); return; }
+    if (areaTool === 'add') { const hit = nearEdge(x, y, px); if (hit !== -1) addNode(hit); return; }
+    const before = JSON.parse(JSON.stringify(cfg));
+    e.target.setPointerCapture(e.pointerId);
+    if (i >= 0) { areaDrag = { i, before, base: nodesOf(areaSel).map(p => p.slice()) }; return; }
+    const hit = nearEdge(x, y, px);
+    if (hit !== -1) {
+        // Lado: si un extremo sigue en línea con el lado de al lado, se duplica (el escalón)
+        let base = nodesOf(areaSel).map(p => p.slice()), a = hit[0];
+        const n0 = base.length, o = orient(base[a], base[(a + 1) % n0]);
+        if (orient(base[(a - 1 + n0) % n0], base[a]) === o) { base.splice(a, 0, base[a].slice()); a++; }
+        const b = (a + 1) % base.length;
+        if (orient(base[b], base[(b + 1) % base.length]) === o) base.splice(b + 1, 0, base[b].slice());
+        areaDrag = { edge: a, o, x0: x, y0: y, before, base };
+        return;
+    }
+    areaDrag = { pan: true, cx: e.clientX, cy: e.clientY, vx: areaView.x, vy: areaView.y, moved: false, x, y };
+});
+$('sheet-body').addEventListener('pointermove', (e) => {
+    if (!areaDrag || e.target.id !== 'area-map') return;
+    if (areaDrag.pan) {
+        const r = e.target.getBoundingClientRect(), f = areaView.w / r.width;
+        if (Math.hypot(e.clientX - areaDrag.cx, e.clientY - areaDrag.cy) > 4) areaDrag.moved = true;
+        areaView.x = areaDrag.vx - (e.clientX - areaDrag.cx) * f; areaView.y = areaDrag.vy - (e.clientY - areaDrag.cy) * f;
+        areaClamp(); drawAreas(); return;
+    }
+    const [x, y] = areaPt(e);
+    cfg.areas ||= {};
+    if (areaDrag.edge != null) {
+        const P = areaDrag.base.map(p => p.slice()), a = areaDrag.edge, b = (a + 1) % P.length;
+        if (areaDrag.o === 'h') { const v = r2(P[a][1] + y - areaDrag.y0); P[a][1] = P[b][1] = v; }
+        else { const v = r2(P[a][0] + x - areaDrag.x0); P[a][0] = P[b][0] = v; }
+        cfg.areas[areaSel] = P;
+    } else cfg.areas[areaSel] = moveNode(areaDrag.base, areaDrag.i, x, y);
+    drawAreas();
+});
+$('sheet-body').addEventListener('pointerup', (e) => {
+    if (!areaDrag) return;
+    const d = areaDrag;
+    areaDrag = null;
+    if (d.pan) {
+        if (!d.moved) { const other = TOWN_NAMES.find(n => n !== areaSel && inPoly(nodesOf(n), d.x, d.y)); if (other) { areaSel = other; renderPage(); } }
+        return;
+    }
+    if (cfg.areas?.[areaSel]) cfg.areas[areaSel] = dedupe(cfg.areas[areaSel]);
+    if (JSON.stringify(d.before) !== JSON.stringify(cfg)) { pushUndo({ config: d.before }); applyAreaEdits(cfg.areas); saveSoon(); renderPage(); }
+    else drawAreas();
+});
+$('sheet-body').addEventListener('wheel', (e) => {
+    if (e.target.id !== 'area-map') return;
+    e.preventDefault();
+    const [x, y] = areaPt(e);
+    areaZoomBy(e.deltaY > 0 ? 1.2 : 1 / 1.2, x, y);
+}, { passive: false });
+$('sheet-body').addEventListener('dblclick', (e) => {
+    if (e.target.id !== 'area-map' || areaTool) return;
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (i >= 0) { delNode(i); return; }
+    const hit = nearEdge(x, y, px);
+    if (hit !== -1) addNode(hit);
+});
+$('sheet-body').addEventListener('contextmenu', (e) => {
+    if (e.target.id !== 'area-map') return;
+    e.preventDefault();
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (i >= 0) delNode(i);
+});
 
 // ---------- Tamaño del panel de abajo ----------
 // Se arrastra el asa de arriba: entre SHEET_MIN px y el 85% del alto de la ventana; se recuerda
@@ -1301,9 +1544,13 @@ applyEls(false);   // (los pueblos, ya con los cambios del borrador y con cada p
 // una función que pinta su contenido. Las que aún no están hechas salen desactivadas.
 const SOON = 'Próximamente';
 const NOTE = (t) => `<p class="note">${ICON('info')}<span>${t}</span></p>`;
+const STIR = 99;   // (Remover: no es una textura)
 const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
-    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [6, 'Remover', null, 'stir'], [0, 'Quitar pintura', null],
+    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt],
+    [6, 'Grava', TERRAIN_LAYERS.textures.gravel], [7, 'Fondo', TERRAIN_LAYERS.textures.ground], [8, 'Adoquines', TERRAIN_LAYERS.textures.paving],
+    [9, 'Asfalto', TERRAIN_LAYERS.textures.asphalt], [10, 'Ladrillos', TERRAIN_LAYERS.textures.bricks],
+    [STIR, 'Remover', null, 'stir'], [0, 'Quitar pintura', null],
 ];
 const TOOL_NAMES = { pick: 'Seleccionar', part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
@@ -1348,9 +1595,11 @@ const PAGES = {
     config: { title: 'Ajustes', tiles: [
         { go: 'storm', icon: 'storm', label: 'Tormenta' },
         { go: 'surge', icon: 'chart', label: 'Storm Surge' },
+        { go: 'areas', icon: 'storm', label: 'Áreas de ciudades' },
     ] },
     storm: { title: 'Tormenta', parent: 'config', render: stormPage },
     surge: { title: 'Storm Surge', parent: 'config', render: surgePage },
+    areas: { title: 'Áreas de ciudades', parent: 'config', render: areasPage },
 };
 let page = null;   // página abierta (null = panel cerrado)
 
@@ -1367,7 +1616,7 @@ function reliefPage() {
         <div class="opts">${slider('radius', 'Tamaño del pincel', 4, 80, 1, ' m')}${slider('strength', 'Fuerza', 1, 10, 1)}</div>
         ${NOTE('En los pueblos también se puede: las casas y los objetos se quedan donde están, en su sitio de la cuadrícula.')}`;
 }
-const paintBrush = (mx, my) => paintIdx === 6 ? stirPaint(mx, my, set.paintRadius, stroke.paint) : paintCircle(mx, my, set.paintRadius, paintIdx, stroke.paint);
+const paintBrush = (mx, my) => paintIdx === STIR ? stirPaint(mx, my, set.paintRadius, stroke.paint) : paintCircle(mx, my, set.paintRadius, paintIdx, stroke.paint);
 function paintPage() {
     return `<div class="tiles">${TEXTURES.map(([i, label, src, icon]) => `<button class="tex${paintIdx === i ? ' on' : ''}" data-paint="${i}"${icon === 'stir' ? ' title="Mezcla lo pintado con lo de alrededor y quita pintura suelta: bordes irregulares y más natural"' : ''}>
         ${src ? `<img src="${src}" alt="">` : `<i>${ICON(icon || 'noPaint')}</i>`}${label}</button>`).join('')}</div>
@@ -1411,7 +1660,7 @@ function naturePage() {
 }
 
 const MODAL_ROOTS = { items: 'weapons', config: 'storm' };   // (en una ventana en medio: no hace falta ver el mapa; se abre la primera pestaña)
-const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge'] };
+const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge', 'areas'] };
 function openPage(id) {
     if (MODAL_ROOTS[id]) id = MODAL_ROOTS[id];
     page = id;
@@ -1443,6 +1692,7 @@ function renderPage() {
     thumbQueue.length = 0;
     fillThumbs();
     if (page === 'storm') drawStormMap();
+    if (page === 'areas') drawAreas();
 }
 $('scrim').onclick = () => openPage(null);
 $('sheet-body').addEventListener('click', (e) => {
@@ -1450,8 +1700,16 @@ $('sheet-body').addEventListener('click', (e) => {
     if (!b || b.disabled) return;
     if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
     if (b.id === 'storm-roll') { drawStormMap(true); return; }
-    if (b.id === 'storm-reset') { editCfg(() => { delete cfg.storm; }); return; }
-    if (b.id === 'surge-balance') { editCfg(() => { cfg.surge.caps = balanceSurge(stormNow(), cfg.surge.lobby); }); return; }
+    if (b.id === 'storm-reset') { editCfg(() => { delete cfg.storm; if (cfg.surge) cfg.surge.pct = surgePct(cfg.surge, DEFAULT_STORM.length); }); return; }
+    if (b.id === 'surge-balance') { editCfg(() => { cfg.surge = { pct: balanceSurge(stormNow()) }; }); return; }
+    if (b.dataset.area) { areaSel = b.dataset.area; areaFocus(); renderPage(); return; }
+    if (b.dataset.areaTool) { areaTool = areaTool === b.dataset.areaTool ? null : b.dataset.areaTool; renderPage(); return; }
+    if (b.dataset.areaZoom) { areaZoomBy(b.dataset.areaZoom === 'in' ? 0.6 : b.dataset.areaZoom === 'out' ? 1 / 0.6 : 0, 50, 50); return; }
+    if (b.id === 'area-square') { editArea(P => P.splice(0, P.length, ...orthogonalize(P))); return; }
+    if (b.id === 'area-reset') { editCfg(() => { delete cfg.areas[areaSel]; if (!Object.keys(cfg.areas).length) delete cfg.areas; }); applyAreaEdits(cfg.areas); drawAreas(); return; }
+    if (b.id === 'surge-reset') { editCfg(() => { delete cfg.surge; }); return; }
+    if (b.dataset.phaseAdd !== undefined) { addPhase(+b.dataset.phaseAdd); return; }
+    if (b.dataset.phaseDel !== undefined) { delPhase(+b.dataset.phaseDel); return; }
     if (b.dataset.itemReset) { resetItems(b.dataset.itemReset); return; }
     if (b.dataset.locate) { locateEl(b.dataset.locate); return; }
     if (b.dataset.parts) { partsEl = b.dataset.parts; openPage('partsOf'); locateEl(partsEl); return; }
@@ -1518,9 +1776,13 @@ $('sheet-body').addEventListener('change', (e) => {
         if (Number.isFinite(v) && v >= 0) editCfg(() => { cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)); cfg.storm[+i][f] = Math.round(col[4](v) * 1000) / 1000; });
         else renderPage();
     }
-    else if (el.id === 'surge-on') editCfg(() => { if (el.checked) cfg.surge = { lobby: DEFAULT_SURGE[0], caps: DEFAULT_SURGE.slice() }; else delete cfg.surge; });
-    else if (el.id === 'surge-lobby') { const n = Math.round(+el.value); if (n >= 2 && n <= 100) editCfg(() => { const old = cfg.surge.lobby; cfg.surge.lobby = n; cfg.surge.caps = cfg.surge.caps.map((c, i) => i === 0 ? n : Math.max(1, Math.min(n, Math.round(c * n / old)))); }); else renderPage(); }
-    else if (el.dataset.surge) { const n = Math.round(+el.value); if (n >= 1) editCfg(() => { cfg.surge.caps[+el.dataset.surge] = Math.min(100, n); if (+el.dataset.surge === 0) cfg.surge.lobby = Math.min(100, n); }); else renderPage(); }
+    else if (el.dataset.kind) editCfg(() => { const st = cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)), ph = st[+el.dataset.kind]; ph.kind = el.value; if (el.value === 'moving' && !ph.moveDist) ph.moveDist = 4; });
+    else if (el.dataset.lobby) {
+        const v = Math.round(+el.value);
+        if (Number.isFinite(v) && v >= 2 && v <= 200) { surgeLobbies[+el.dataset.lobby] = v; localStorage.setItem('stf_editor_surge_lobbies', JSON.stringify(surgeLobbies)); }
+        renderPage();
+    }
+    else if (el.dataset.surge) { const v = +el.value; if (Number.isFinite(v) && v >= 0) editCfg(() => { const p = surgeNow().slice(); p[+el.dataset.surge] = Math.min(100, v) / 100; cfg.surge = { pct: p }; }); else renderPage(); }
     else if (el.dataset.item) { setItem(el.dataset.item, el.type === 'number' ? (el.dataset.pct ? +el.value / 100 : +el.value) : el.value); renderPage(); }
     else if (el.id === 'chest-town') { chestTown = el.value; chestIdx = null; addingChest = false; drawChests(); renderPage(); }
     else if (el.id === 'chest-n') editChests(() => { chests[chestTown] ||= {}; chests[chestTown].n = +el.value; });
@@ -1732,7 +1994,7 @@ async function currentWorld() {
         elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
         items: Object.keys(itemEd).length ? itemEd : null,
-        config: cfg.storm || cfg.surge ? cfg : null,
+        config: cfg.storm || cfg.surge || cfg.areas ? cfg : null,
     };
 }
 let saveTimer = null;

@@ -1,0 +1,183 @@
+// Modelos 3D de los packs (models/ciudad: City Pack; models/granja: Farm Buildings, de Quaternius, CC0)
+// en lugar de las cajas de algunos objetos de los pueblos: coches, bancos, semáforos, silos…
+// Solo cambia lo que se ve: las cajas siguen ahí (ocultas) para la física, los disparos y el editor.
+// Cada objeto se reconoce por su grupo rompible (it.prop: coches, bancos… aunque estén dentro de otro
+// elemento) o por su elemento del editor (it.el: semáforos, silos…). El modelo se ajusta al tamaño y
+// al giro de la caja más grande del objeto. Si un objeto rompible se rompe, su modelo también desaparece
+// (va en it.vis, como las cajas: World.js).
+// Con ?modelos=antes no se usan (para comparar).
+import * as THREE from 'three';
+
+const DIR = new URL('../models/', import.meta.url).href;
+// nombre del arquetipo -> modelos (se elige uno por objeto, siempre el mismo) y cómo ajustarlo:
+//   fit 'long': el lado largo del modelo = el de las cajas; 'height': la altura; turn: giro extra (rad)
+const SWAP = {
+    car: { files: ['ciudad/coche_1.glb', 'ciudad/coche_2.glb', 'ciudad/todoterreno.glb', 'ciudad/deportivo_1.glb', 'ciudad/deportivo_2.glb', 'ciudad/furgoneta.glb', 'ciudad/pickup.glb', 'ciudad/policia.glb'], fit: 'long' },
+    bench: { files: ['ciudad/banco.glb'], fit: 'long' },
+    busStop: { files: ['ciudad/parada.glb'], fit: 'long' },
+    hydrant: { files: ['ciudad/hidrante.glb'], fit: 'height' },
+    bin: { files: ['ciudad/papelera.glb'], fit: 'height' },
+    dumpster: { files: ['ciudad/contenedor.glb'], fit: 'long' },
+    planter: { files: ['ciudad/jardinera.glb'], fit: 'long' },
+    trafficLight: { files: ['ciudad/semaforo.glb'], fit: 'height' },
+    stopSign: { files: ['ciudad/stop.glb'], fit: 'height' },
+    silo: { files: ['granja/Silo.obj'], fit: 'height' },
+    windmill: { files: ['granja/Windmill.obj'], fit: 'height' },
+    waterTower: { files: ['granja/WaterTower.obj'], fit: 'height' },
+};
+export const MODEL_NAMES = new Set(Object.keys(SWAP));
+const off = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('modelos') === 'antes';
+
+// ---------- Carga (una vez) ----------
+let loading = null;
+function loadAll() {
+    if (loading) return loading;
+    loading = (async () => {
+        const [{ GLTFLoader }, { OBJLoader }, { MTLLoader }] = await Promise.all([
+            import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js'), import('three/addons/loaders/MTLLoader.js')]);
+        const gltf = new GLTFLoader(), out = new Map();
+        const files = [...new Set(Object.values(SWAP).flatMap(s => s.files))];
+        await Promise.all(files.map(async (f) => {
+            try {
+                let root;
+                if (f.endsWith('.obj')) {
+                    const base = f.replace(/\.obj$/, '');
+                    const mtl = await new MTLLoader().setPath(DIR).loadAsync(base + '.mtl');
+                    mtl.preload();
+                    root = await new OBJLoader().setMaterials(mtl).setPath(DIR).loadAsync(f);
+                } else root = (await gltf.loadAsync(DIR + f)).scene;
+                out.set(f, flatten(root));
+            } catch (e) { console.warn('[Modelos] No se pudo cargar', f, e); }
+        }));
+        return out;
+    })();
+    return loading;
+}
+// Todas las mallas del modelo en piezas { geo, mat } con la transformación aplicada, el modelo con la
+// base en y = 0 y centrado en x/z; size = su tamaño
+function flatten(root) {
+    root.updateMatrixWorld(true);
+    const parts = [], box = new THREE.Box3();
+    root.traverse((o) => {
+        if (!o.isMesh) return;
+        const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        if (mats.length > 1 && geo.groups.length) {
+            for (const g of geo.groups) {
+                const sub = geo.clone();
+                sub.setIndex(null);
+                const idx = geo.index;
+                if (idx) {   // (solo los triángulos del grupo)
+                    const arr = idx.array.slice(g.start, g.start + g.count);
+                    sub.setIndex(new THREE.BufferAttribute(arr, 1));
+                } else sub.setDrawRange(g.start, g.count);
+                sub.clearGroups();
+                parts.push({ geo: sub, mat: fixMat(mats[g.materialIndex]) });
+            }
+        } else parts.push({ geo, mat: fixMat(mats[0]) });
+        geo.computeBoundingBox();
+        box.union(geo.boundingBox);
+    });
+    const c = box.getCenter(new THREE.Vector3());
+    for (const p of parts) { p.geo.translate(-c.x, -box.min.y, -c.z); p.geo.computeBoundingSphere(); }
+    return { parts, size: box.getSize(new THREE.Vector3()) };
+}
+function fixMat(m) {
+    // (los de OBJ vienen como Phong brillante: mate como el resto del mapa)
+    if (m && m.isMeshPhongMaterial) { const n = new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.85, metalness: 0, map: m.map || null }); m = n; }
+    if (m) { m.side = THREE.FrontSide; if (m.map) m.map.colorSpace = THREE.SRGBColorSpace; }
+    return m;
+}
+
+// ---------- Objetos de los pueblos con modelo ----------
+const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+// Grupos { name, items } de lo que se dibuja con modelo
+function swapGroups(towns) {
+    const elName = new Map();
+    for (const e of towns.elements || []) elName.set(e.id, e.name);
+    (towns.editsAdd || []).forEach((a, i) => { const src = towns.elements?.find(e => e.id === a.src); if (src) elName.set('add:' + i, src.name); });
+    const groups = new Map();
+    for (const list of towns.kit.items.values()) for (const it of list) {
+        let key = null, name = null;
+        if (it.prop && SWAP[it.prop.name]) { key = it.prop; name = it.prop.name; }
+        else { const n = elName.get(it.el); if (n && SWAP[n] && !it.prop) { key = 'el:' + it.el; name = n; } }
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, { name, id: typeof key === 'string' ? key : null, items: [] });
+        groups.get(key).items.push(it);
+    }
+    return [...groups.values()];
+}
+// Sitio, giro y tamaño (en el giro de su caja más grande) de las cajas de un objeto
+function frameOf(items) {
+    let big = items[0], bv = -1;
+    for (const it of items) { const v = it[3] * it[4] * it[5]; if (v > bv) { bv = v; big = it; } }
+    const a = big[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const it of items) {
+        const lx = it[0] * ca - it[2] * sa, lz = it[0] * sa + it[2] * ca, hx = it[3] / 2, hz = it[5] / 2;
+        x0 = Math.min(x0, lx - hx); x1 = Math.max(x1, lx + hx); z0 = Math.min(z0, lz - hz); z1 = Math.max(z1, lz + hz);
+        y0 = Math.min(y0, it[1]); y1 = Math.max(y1, it[1] + it[4]);
+    }
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    return { x: cx * ca + cz * sa, z: -cx * sa + cz * ca, y: y0, a, w: x1 - x0, d: z1 - z0, h: y1 - y0 };
+}
+
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+// Pone los modelos en el grupo de los pueblos (Towns3D.buildTownMeshes) y oculta sus cajas.
+// Asíncrono (la primera vez carga los modelos); si el grupo se ha cambiado mientras, no hace nada.
+export async function attachTownModels(group, towns) {
+    if (off()) return;
+    const models = await loadAll();
+    if (!group.parent || !models.size) return;
+    const groups = swapGroups(towns);
+    const hide = new Set(), batches = new Map();   // archivo -> [[matriz, grupo]]
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    for (const g of groups) {
+        const sw = SWAP[g.name], f = frameOf(g.items);
+        const file = sw.files[hash((g.id || '') + f.x.toFixed(1) + f.z.toFixed(1)) % sw.files.length], md = models.get(file);
+        if (!md) continue;
+        // El lado largo del modelo con el lado largo de las cajas
+        const boxLong = f.w >= f.d ? 'x' : 'z', mdLong = md.size.x >= md.size.z ? 'x' : 'z';
+        const turn = boxLong === mdLong ? 0 : Math.PI / 2;
+        const k = sw.fit === 'height' ? f.h / Math.max(0.01, md.size.y) : Math.max(f.w, f.d) / Math.max(0.01, md.size.x, md.size.z);
+        if (!(k > 0) || !isFinite(k)) continue;
+        m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a + turn), s.set(k, k, k));
+        if (!batches.has(file)) batches.set(file, []);
+        batches.get(file).push([m4.clone(), g]);
+        for (const it of g.items) hide.add(it);
+    }
+    // Cajas ocultas (siguen en la rejilla de física)
+    group.traverse((o) => {
+        if (!o.isInstancedMesh || !o.userData.items) return;
+        let any = false;
+        o.userData.items.forEach((it, i) => { if (hide.has(it)) { o.setMatrixAt(i, ZERO); any = true; } });
+        if (any) o.instanceMatrix.needsUpdate = true;
+    });
+    // Una InstancedMesh por pieza de cada modelo
+    const sub = new THREE.Group();
+    sub.name = 'town-models';
+    for (const [file, list] of batches) {
+        for (const part of models.get(file).parts) {
+            const mesh = new THREE.InstancedMesh(part.geo, part.mat, list.length);
+            mesh.userData.items = list.map(([, g]) => g.items[0]);   // (el editor sabe qué ha pulsado)
+            mesh.userData.shared = true;   // (geometría y material del modelo: no se tiran al rehacer)
+            list.forEach(([mat, g], i) => {
+                const dead = g.items[0].prop?._ob && !g.items[0].prop._ob.alive;
+                mesh.setMatrixAt(i, dead ? ZERO : mat);
+                // Si el objeto se rompe, el modelo también (World.js oculta todo lo de it.vis)
+                const it = g.items[0];
+                it.vis = (it.vis || []).filter(v => v[0].parent);
+                const v = [mesh, i];
+                if (dead) v.orig = mat.elements.slice();
+                it.vis.push(v);
+            });
+            mesh.computeBoundingSphere();
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            if (list.length && Math.max(md0(list).h, 0) < 3) mesh.userData.cullDist = 240;
+            sub.add(mesh);
+        }
+    }
+    group.add(sub);
+}
+const md0 = (list) => frameOf(list[0][1].items);
