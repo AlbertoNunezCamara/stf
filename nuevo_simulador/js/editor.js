@@ -3,9 +3,10 @@
 // navegador y se publican en data/mundo.json (ver WorldEdits.js).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
     applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS,
-    getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath } from './Terrain3D.js';
+    getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
@@ -271,7 +272,10 @@ function travel(from, to) {
 
 // ---------- Ríos y lagos ----------
 // water = { rivers: [{ nodes: [[x, y, anchura, altura]] }], lakes: [{ nodes: [[x, y]], level }] } (Terrain3D)
-let water = getWaterBodies(), sel = null, adding = false;   // sel = { kind, i, node }
+// Solo se ven los nodos del río o lago seleccionado. El nodo seleccionado lleva flechas para moverlo por los
+// tres ejes (arriba/abajo: la altura del agua; en un lago, la de todo el lago) y un botón para borrarlo.
+// Pulsando en la línea del río (o el borde del lago) sale un botón para añadir un nodo ahí.
+let water = getWaterBodies(), sel = null, adding = false, addPoint = null;   // sel = { kind, i, node }; addPoint = { at, node, wx, wy, wz }
 const cloneWater = () => JSON.parse(JSON.stringify(water));
 const waterJSON = () => cloneWater();   // (siempre: los ríos y lagos del mapa también van con nodos)
 const bodyOf = (s) => s ? [s.kind === 'river' ? water.rivers[s.i] : water.lakes[s.i], s.kind] : [null, null];
@@ -296,6 +300,7 @@ function setWater(w) {
     water = w;
     sel = null;
     adding = false;
+    addPoint = null;
     applyWater([...before, ...allBoxes(w)]);
     renderPage();
 }
@@ -319,27 +324,33 @@ function waterAction(a) {
         sel = { kind, i: list.length - 1, node: null };
         adding = true;
     } else if (a === 'add') adding = !adding;
-    else if (a === 'del-node') editBody((b) => { b.nodes.splice(sel.node, 1); sel.node = null; });
-    else if (a === 'del') {
+    else if (a === 'del-node' && sel?.node != null) editBody((b) => { b.nodes.splice(sel.node, 1); sel.node = null; });
+    else if (a === 'add-here' && addPoint) {
+        const ap = addPoint;
+        editBody((b) => { b.nodes.splice(ap.at, 0, ap.node); sel.node = ap.at; });
+    } else if (a === 'del') {
         editBody(() => { (kind === 'river' ? water.rivers : water.lakes).splice(sel.i, 1); });
         sel = null;
         adding = false;
     }
+    addPoint = null;
     renderPage();
     drawHandles();
 }
 // Clic con la herramienta de río o lago
 function waterClick(e) {
     const kind = tool, list = kind === 'river' ? water.rivers : water.lakes;
-    const h = pickHandle(e.clientX, e.clientY, kind);
-    if (h) {
-        sel = h;
+    const [cur] = sel && sel.kind === kind ? bodyOf(sel) : [null];
+    const h = cur ? pickHandle(e.clientX, e.clientY) : null;
+    addPoint = null;
+    if (h != null) {
+        sel.node = h;
         adding = false;
         stroke.water = cloneWater();
         stroke.dragNode = true;
-        stroke.oldBox = waterBodyBox(kind, list[h.i]);
-    } else if (adding && sel && sel.kind === kind) {
-        const b = list[sel.i], snap = cloneWater();
+        stroke.oldBox = waterBodyBox(kind, cur);
+    } else if (adding && cur) {
+        const b = cur, snap = cloneWater();
         editBody(() => {
             if (kind === 'river') {
                 const last = b.nodes[b.nodes.length - 1];
@@ -352,19 +363,46 @@ function waterClick(e) {
             sel.node = b.nodes.length - 1;
         }, snap);
         return;
+    } else if (cur && (addPoint = insertPoint(kind, cur, hit.mx, hit.my))) {
+        sel.node = null;
     } else {
-        // ¿en un río o dentro de un lago? se selecciona entero
-        sel = null;
-        list.forEach((b, i) => {
-            if (kind === 'river' && b.nodes.length >= 2) {
-                const pts = riverPath(b.nodes);
-                for (const p of pts) if (Math.hypot(p[0] - hit.mx, p[1] - hit.my) * S < p[2] / 2 + 3) { sel = { kind, i, node: null }; break; }
-            } else if (kind === 'lake' && b.nodes.length >= 3 && pointInPoly(b.nodes, hit.mx, hit.my)) sel = { kind, i, node: null };
-        });
+        sel = bodyAt(kind, list, hit.mx, hit.my);
         adding = false;
     }
     renderPage();
     drawHandles();
+}
+// Río o lago bajo el punto (el último que se dibuja, si hay varios)
+function bodyAt(kind, list, x, y) {
+    let found = null;
+    list.forEach((b, i) => {
+        if (kind === 'river' && b.nodes.length >= 2) {
+            if (riverPath(b.nodes).some(p => Math.hypot(p[0] - x, p[1] - y) * S < p[2] / 2 + 3)) found = { kind, i, node: null };
+        } else if (kind === 'lake' && b.nodes.length >= 3 && pointInPoly(b.nodes, x, y)) found = { kind, i, node: null };
+    });
+    return found;
+}
+// Punto de la línea del río (o del borde del lago) donde se ha pulsado: dónde iría un nodo nuevo
+function insertPoint(kind, b, x, y) {
+    if (kind === 'river') {
+        if (b.nodes.length < 2) return null;
+        const pts = riverPath(b.nodes);
+        let best = -1, bd = Infinity;
+        pts.forEach((p, idx) => { const d = Math.hypot(p[0] - x, p[1] - y) * S; if (d < p[2] / 2 + 3 && d < bd) { bd = d; best = idx; } });
+        if (best < 0) return null;
+        const p = pts[best], at = Math.min(b.nodes.length - 1, Math.floor(best / RIVER_SUB) + 1);
+        return { at, node: [p[0], p[1], p[2], p[3]], wx: toWorldX(p[0]), wy: p[3] + 0.6, wz: toWorldZ(p[1]) };
+    }
+    const n = b.nodes.length;
+    if (n < 3) return null;
+    let best = null, bd = 5;   // m
+    for (let e = 0; e < n; e++) {
+        const a = b.nodes[e], c = b.nodes[(e + 1) % n], dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
+        const px = a[0] + dx * t, py = a[1] + dy * t, d = Math.hypot(x - px, y - py) * S;
+        if (d < bd) { bd = d; best = { at: e + 1, node: [px, py], wx: toWorldX(px), wy: b.level + 0.6, wz: toWorldZ(py) }; }
+    }
+    return best;
 }
 function pointInPoly(nodes, x, y) {
     let inside = false;
@@ -375,47 +413,93 @@ function pointInPoly(nodes, x, y) {
     return inside;
 }
 const nodeY = (kind, b, n) => kind === 'river' ? n[3] + 0.6 : (b.level ?? sculptedAt(n[0], n[1])) + 0.6;
-function pickHandle(cx, cy, kind) {
-    const list = kind === 'river' ? water.rivers : water.lakes, v = new THREE.Vector3();
+const toScreen = (() => { const v = new THREE.Vector3(); return (x, y, z) => { v.set(x, y, z).project(camera); return v.z > 1 ? null : [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }; })();
+// Nodo del río o lago seleccionado bajo el ratón (índice), o null
+function pickHandle(cx, cy) {
+    const [b, kind] = bodyOf(sel);
     let best = null, bd = 14;
-    list.forEach((b, i) => b.nodes.forEach((n, j) => {
-        v.set(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1])).project(camera);
-        if (v.z > 1) return;
-        const d = Math.hypot((v.x + 1) / 2 * innerWidth - cx, (1 - v.y) / 2 * innerHeight - cy);
-        if (d < bd) { bd = d; best = { kind, i, node: j }; }
-    }));
+    b.nodes.forEach((n, j) => {
+        const p = toScreen(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1]));
+        const d = p ? Math.hypot(p[0] - cx, p[1] - cy) : Infinity;
+        if (d < bd) { bd = d; best = j; }
+    });
     return best;
 }
-// Marcadores: bolas en los nodos y la línea del río o el borde del lago
+// Marcadores: bolas en los nodos y la línea del río o el borde del lago (solo del seleccionado)
 const handles = new THREE.Group();
 handles.renderOrder = 11;
 scene.add(handles);
-const ballGeo = new THREE.SphereGeometry(1.3, 12, 8);
+const ballGeo = new THREE.SphereGeometry(0.7, 12, 8);
 const ballMat = (c) => new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true });
-const MAT = { node: ballMat('#38bdf8'), sel: ballMat('#f97316'), body: ballMat('#ffffff') };
-const lineMat = { river: new THREE.LineBasicMaterial({ color: '#38bdf8', depthTest: false, transparent: true }), sel: new THREE.LineBasicMaterial({ color: '#f97316', depthTest: false, transparent: true }) };
+const MAT = { sel: ballMat('#f97316'), body: ballMat('#ffffff') };
+const lineMat = new THREE.LineBasicMaterial({ color: '#f97316', depthTest: false, transparent: true });
+
+// Flechas para mover el nodo seleccionado
+const gizmo = new TransformControls(camera, renderer.domElement);
+gizmo.setSize(0.9);
+const gizmoObj = new THREE.Object3D();
+scene.add(gizmoObj, gizmo);
+let gizmoSnap = null, gizmoBox = null;
+gizmo.addEventListener('dragging-changed', (e) => {
+    controls.enabled = !e.value;
+    const [b, kind] = bodyOf(sel);
+    if (!b) return;
+    if (e.value) { gizmoSnap = cloneWater(); gizmoBox = waterBodyBox(kind, b); return; }
+    if (!gizmoSnap) return;
+    applyWater([gizmoBox, waterBodyBox(kind, b)]);
+    pushUndo({ water: gizmoSnap });
+    gizmoSnap = null;
+    saveSoon();
+    renderPage();
+});
+gizmo.addEventListener('objectChange', () => {
+    const [b, kind] = bodyOf(sel), n = b && sel.node != null ? b.nodes[sel.node] : null;
+    if (!n) return;
+    const p = gizmoObj.position;
+    n[0] = Math.max(0, Math.min(100, (p.x + HALF) / S));
+    n[1] = Math.max(0, Math.min(100, (p.z + HALF) / S));
+    if (kind === 'river') n[3] = Math.round((p.y - 0.6) * 100) / 100;
+    else b.level = Math.round((p.y - 0.6) * 100) / 100;
+    drawHandles();
+});
+
 function drawHandles() {
     for (const c of [...handles.children]) { handles.remove(c); if (c.isLine) c.geometry.dispose(); }
-    const kind = tool === 'river' || tool === 'lake' ? tool : null;
-    if (!kind) return;
-    const list = kind === 'river' ? water.rivers : water.lakes;
-    list.forEach((b, i) => {
-        const isSel = sel && sel.kind === kind && sel.i === i;
-        b.nodes.forEach((n, j) => {
-            const m = new THREE.Mesh(ballGeo, isSel && sel.node === j ? MAT.sel : isSel ? MAT.body : MAT.node);
-            m.position.set(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1]));
-            m.renderOrder = 11;
-            handles.add(m);
-        });
-        const pts = kind === 'river' ? riverPath(b.nodes).map(p => [p[0], p[1], p[3] + 0.3]) : b.nodes.map(n => [n[0], n[1], nodeY(kind, b, n) - 0.3]);
-        if (kind === 'lake' && pts.length > 2) pts.push(pts[0]);
-        if (pts.length < 2) return;
-        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(toWorldX(p[0]), p[2], toWorldZ(p[1])))), isSel ? lineMat.sel : lineMat.river);
-        line.renderOrder = 11;
-        line.frustumCulled = false;
-        handles.add(line);
+    const [b, kind] = (tool === 'river' || tool === 'lake') && sel && sel.kind === tool ? bodyOf(sel) : [null];
+    const n = b && sel.node != null ? b.nodes[sel.node] : null;
+    if (n) {
+        if (!gizmo.dragging) gizmoObj.position.set(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1]));
+        if (gizmo.object !== gizmoObj) gizmo.attach(gizmoObj);
+    } else if (gizmo.object) gizmo.detach();
+    if (!b) return;
+    b.nodes.forEach((q, j) => {
+        const m = new THREE.Mesh(ballGeo, sel.node === j ? MAT.sel : MAT.body);
+        m.position.set(toWorldX(q[0]), nodeY(kind, b, q), toWorldZ(q[1]));
+        m.renderOrder = 11;
+        handles.add(m);
     });
+    const pts = kind === 'river' ? riverPath(b.nodes).map(p => [p[0], p[1], p[3] + 0.3]) : b.nodes.map(q => [q[0], q[1], nodeY(kind, b, q) - 0.3]);
+    if (kind === 'lake' && pts.length > 2) pts.push(pts[0]);
+    if (pts.length < 2) return;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(toWorldX(p[0]), p[2], toWorldZ(p[1])))), lineMat);
+    line.renderOrder = 11;
+    line.frustumCulled = false;
+    handles.add(line);
 }
+// Botones junto al nodo (borrar) y en la línea (añadir), siguiendo a la cámara
+function placeFloat(el, at, dx, dy) {
+    const p = at && toScreen(...at);
+    el.hidden = !p;
+    if (p) { el.style.left = `${p[0] + dx}px`; el.style.top = `${p[1] + dy}px`; }
+}
+function updateFloats() {
+    const [b, kind] = (tool === 'river' || tool === 'lake') && sel ? bodyOf(sel) : [null];
+    const n = b && sel.node != null ? b.nodes[sel.node] : null;
+    placeFloat($('node-del'), n && !gizmo.dragging ? [toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1])] : null, 18, 10);
+    placeFloat($('node-add'), b && addPoint ? [addPoint.wx, addPoint.wy, addPoint.wz] : null, -40, -44);
+}
+$('node-del').onclick = () => waterAction('del-node');
+$('node-add').onclick = () => waterAction('add-here');
 
 // ---------- Menú y panel de abajo ----------
 // Cada página: título, padre (para «Atrás»), y casillas (go: otra página; tool: herramienta; toggle) o
@@ -498,7 +582,7 @@ function bodyPage(kind) {
     if (kind === 'river' && node) opts = `<label>Anchura <output>${node[2].toFixed(0)} m</output><input type="range" data-node="2" min="2" max="60" step="1" value="${node[2]}"></label>
         <label>Altura del agua <output>${node[3].toFixed(1)} m</output><input type="range" data-node="3" min="-2" max="60" step="0.1" value="${node[3]}"></label>`;
     else if (kind === 'lake' && b && Number.isFinite(b.level)) opts = `<label>Altura del agua <output>${b.level.toFixed(1)} m</output><input type="range" data-level min="-2" max="60" step="0.1" value="${b.level}"></label>`;
-    else opts = `<p>${b ? 'Pulsa en un nodo para cambiarlo o arrástralo para moverlo.' : `Pulsa en un ${name} para editarlo o crea uno nuevo.`}</p>`;
+    else opts = `<p>${b ? 'Pulsa en un nodo para moverlo con las flechas, o en la línea para añadir uno.' : `Pulsa en un ${name} para ver sus nodos, o crea uno nuevo.`}</p>`;
     const help = kind === 'river'
         ? 'Cada clic añade un nodo; el cauce y las orillas se hacen solos. Cada nodo tiene su anchura y su altura del agua (el agua va bajando entre ellos).'
         : 'Los nodos marcan el borde del lago. Tiene una sola altura de agua y el terreno no cambia: lo que quede por encima son islas. Sube el terreno del borde si el agua se ve cortada.';
@@ -509,7 +593,7 @@ function naturePage() {
     return `<div class="tiles">${[['place', '➕', 'Poner', '5'], ['erase', '🧹', 'Borrar', '6'], ['select', '✋', 'Mover', '7']]
         .map(([t, icon, label, key]) => tileHTML({ tool: t, icon, label, sub: `Tecla ${key}` })).join('')}</div>
         ${tool === 'place' ? `<div class="tiles">${types.map(([t, label]) => `<button class="sq${type === t ? ' on' : ''}" data-type="${t}"><b>${t === 'rock' ? '🪨' : t === 'cactus' ? '🌵' : t === 'round' ? '🌳' : '🌲'}</b>${label}</button>`).join('')}</div>` : ''}
-        <div class="opts">${tool === 'select' ? '<p>Clic en un árbol o roca y arrástralo. <b>Q / E</b> giran, <b>+ / −</b> cambian el tamaño y <b>Supr</b> lo borra.</p>'
+        <div class="opts">${tool === 'select' ? '<p>Clic en un árbol o roca y arrástralo. <b>R / Shift R</b> giran, <b>+ / −</b> cambian el tamaño y <b>Supr</b> lo borra.</p>'
         : slider('radius', 'Tamaño del pincel', 4, 80, 1, ' m') + (tool === 'place' ? slider('scale', 'Escala', 0.4, 3, 0.1) +
             `<label class="check"><input type="checkbox" id="random"${set.random ? ' checked' : ''}>Variar tamaño y giro</label>` : '')}</div>`;
 }
@@ -590,7 +674,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 });
 renderer.domElement.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !items || !tool) return;
+    if (e.button !== 0 || !items || !tool || gizmo.dragging || gizmo.axis) return;
     mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     hit = pick();
     if (!hit) return;
@@ -640,12 +724,11 @@ addEventListener('keydown', (e) => {
     const n = +e.key;
     if (n >= 1 && n <= TOOL_KEYS.length) { const t = TOOL_KEYS[n - 1]; setTool(t, false); openPage(n <= 4 ? 'relief' : 'nature'); }
     if (e.code === 'KeyG') setGrid(!gridOn);
-    if (e.code === 'KeyQ') editSelected(it => { it[7] -= Math.PI / 12; });
-    if (e.code === 'KeyE') editSelected(it => { it[7] += Math.PI / 12; });
+    if (e.code === 'KeyR') editSelected(it => { it[7] += (e.shiftKey ? -1 : 1) * Math.PI / 12; });
     const grow = e.key === '+' ? 1.1 : e.key === '-' ? 1 / 1.1 : 0;
     if (grow) editSelected(it => { for (const c of [3, 4, 5]) it[c] = Math.max(0.3, Math.min(4, it[c] * grow)); });
     if (e.code === 'Delete' || e.code === 'Backspace') editSelected((it, list) => { list.splice(list.indexOf(it), 1); selected = null; });
-    if ((e.code === 'Enter' || e.code === 'Escape') && adding) { adding = false; renderPage(); return; }
+    if ((e.code === 'Enter' || e.code === 'Escape') && (adding || addPoint)) { adding = false; addPoint = null; renderPage(); return; }
     if ((e.code === 'Delete' || e.code === 'Backspace') && sel?.node != null && (tool === 'river' || tool === 'lake')) waterAction('del-node');
     if (e.code === 'Escape') openPage(null);
 });
@@ -730,6 +813,8 @@ function frame() {
     if (down.has('KeyS')) move.sub(fwd);
     if (down.has('KeyD')) move.add(side);
     if (down.has('KeyA')) move.sub(side);
+    if (down.has('KeyE')) move.y += 1;
+    if (down.has('KeyQ')) move.y -= 1;
     if (move.lengthSq()) {
         const speed = Math.max(25, camera.position.distanceTo(controls.target) * 0.8) * (down.has('ShiftLeft') ? 2.5 : 1);
         move.normalize().multiplyScalar(speed * dt);
@@ -758,8 +843,9 @@ function frame() {
     mark.visible = !!selected;
     if (selected) drawCircle(mark, selected[0], selected[1], 2.2 * selected[3]);
     updateGrid();
+    updateFloats();
     // (los marcadores de los nodos, del mismo tamaño en pantalla a cualquier distancia)
-    for (const c of handles.children) if (c.isMesh) c.scale.setScalar(Math.max(1, camera.position.distanceTo(c.position) / 45));
+    for (const c of handles.children) if (c.isMesh) c.scale.setScalar(Math.max(1, camera.position.distanceTo(c.position) / 70));
     atmosphere.update(dt, controls.target);
     atmosphere.render();
 }

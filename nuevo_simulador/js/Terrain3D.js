@@ -224,7 +224,7 @@ export function applySeaLevel(level) {
 let sculpted = null;
 let bodies = { rivers: [], lakes: [] }, bodyCache = { rivers: [], lakes: [] };
 let bodyMask = null;   // 1 donde hay agua de un río o lago del editor
-const RIVER_SUB = 8;   // tramos de curva entre dos nodos
+export const RIVER_SUB = 8;   // tramos de curva entre dos nodos
 const riverBank = (w) => Math.max(6, w * 0.6);   // metros de orilla que se adaptan
 export const getSculpted = () => sculpted;
 export const getWaterBodies = () => bodies;
@@ -302,20 +302,28 @@ export function waterBodyBox(kind, body) {
     return body.nodes.length >= 3 ? vbox(boxOf(body.nodes, 6)) : null;
 }
 // Relieve final en una zona de vértices: lo esculpido más los cauces y orillas de los ríos
+// Donde se tocan dos ríos, o un río y un lago, no se levanta orilla: el cauce de uno no se rellena con la
+// orilla del otro y dentro de un lago el río solo puede ahondar.
 export function recomputeHeights(i0, j0, i1, j1) {
+    const banks = [];
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const k = j * NV + i, mx = i / K, my = j / K;
-        let h = sculpted[k];
+        let h = sculpted[k], chan = Infinity;
+        banks.length = 0;
         for (const r of bodyCache.rivers) {
             if (mx < r.box[0] || mx > r.box[2] || my < r.box[1] || my > r.box[3]) continue;
             const { d, w, h: s } = riverNear(r.pts, mx, my), hw = w / 2, bank = riverBank(w);
-            let P, f = 1;
-            if (d < hw) P = s - 0.3 - 1.2 * (1 - (d / hw) ** 2);           // cauce (1,5 m en el centro)
-            else if (d < hw + 2) P = s - 0.3 + 0.8 * (d - hw) / 2;          // borde
-            else if (d < hw + 2 + bank) { P = s + 0.5; f = 1 - smoothstep(hw + 2, hw + 2 + bank, d); }   // orilla
-            else continue;
-            h += (P - h) * f;
+            if (d < hw) chan = Math.min(chan, s - 0.3 - 1.2 * (1 - (d / hw) ** 2));     // cauce (1,5 m en el centro)
+            else if (d < hw + 2) chan = Math.min(chan, s - 0.3 + 0.8 * (d - hw) / 2);   // borde
+            else if (d < hw + 2 + bank) banks.push(s + 0.5, 1 - smoothstep(hw + 2, hw + 2 + bank, d));   // orilla
         }
+        if (chan === Infinity && !banks.length) { heights[k] = h; continue; }
+        let inLake = false;
+        for (const l of bodyCache.lakes) {
+            if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inPolygon(l.nodes, mx, my)) { inLake = true; break; }
+        }
+        if (chan < Infinity) h = inLake ? Math.min(h, chan) : chan;
+        else if (!inLake) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
         heights[k] = h;
     }
 }
