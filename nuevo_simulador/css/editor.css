@@ -186,3 +186,10 @@ select { height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line-stro
 .thumb:not([src]) { animation: thumb-wait 1.2s ease-in-out infinite; }
 @keyframes thumb-wait { 50% { opacity: .45; } }
 .cards { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+
+/* Asa para cambiar el alto del panel de abajo */
+#sheet-grip { position: absolute; top: 0; left: 0; right: 0; height: 12px; cursor: ns-resize; z-index: 2; touch-action: none; }
+#sheet-grip::after { content: ''; position: absolute; left: 50%; top: 4px; width: 42px; height: 4px; margin-left: -21px; border-radius: 4px; background: rgba(148, 163, 184, 0.35); transition: background .15s, width .15s, margin .15s; }
+#sheet-grip:hover::after, #sheet-grip.on::after { background: var(--accent); width: 64px; margin-left: -32px; }
+#sheet > header { padding-top: 12px; }
+#sheet-body { flex: 1 1 auto; min-height: 0; }
