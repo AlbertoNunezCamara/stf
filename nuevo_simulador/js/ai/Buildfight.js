@@ -14,6 +14,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Danger from './Danger.js';
+import * as Phase from './Phase.js';
 
 const { TILE, LEVEL_H: H, DIRS, tileOf, feetLvl, bodyLvl, has, place, pickMat, stat } = Builds;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -69,7 +70,7 @@ function react(match, p, now, S) {
     const lvl = bodyLvl(pz, B), L = feetLvl(pz, B);
     let n = 0;
     const put = (kind, x, y, lv, dr, label) => {
-        const m = pickMat(p, 'fight', match.phaseIndex);
+        const m = pickMat(p, 'fight', Phase.stage(match));
         if (m && !has(match, kind, x, y, lv, dr, B) && place(match, p, kind, x, y, lv, dr, m, B, now)) { n++; act(p, label, now); return true; }
         return false;
     };
@@ -117,10 +118,10 @@ function corner(tx, ty, d, nd) {
 
 // Pone la rampa (con suelo debajo si va en el aire y pared hacia el rival en un lado libre)
 function stepUp(match, p, N, tx, ty, L, d, now) {
-    const m = pickMat(p, 'fight', match.phaseIndex);
+    const m = pickMat(p, 'fight', Phase.stage(match));
     if (!m || !place(match, p, 'ramp', tx, ty, L, d, m, N.base, now)) return false;
     const bottom = N.base + L * H;
-    const m2 = pickMat(p, 'fight', match.phaseIndex);
+    const m2 = pickMat(p, 'fight', Phase.stage(match));
     if (m2 && bottom > World.heightAt((tx + 0.5) * TILE, (ty + 0.5) * TILE) + 0.5) place(match, p, 'floor', tx, ty, L, 0, m2, N.base, now);
     // Lados libres de esta casilla: el de delante (d) y el contrario a la salida (nd+2); por
     // los otros dos se entra y se sale
@@ -132,7 +133,7 @@ function stepUp(match, p, N, tx, ty, L, d, now) {
         const k = ((t.x - (tx + 0.5) * TILE) * sx + (t.y - (ty + 0.5) * TILE) * sy) / (hyp(t.x, t.y, (tx + 0.5) * TILE, (ty + 0.5) * TILE) || 1);
         if (k > bs) { bs = k; best = s; }
     }
-    const m3 = best >= 0 && sumMats(p) >= 50 && pickMat(p, 'fight', match.phaseIndex);
+    const m3 = best >= 0 && sumMats(p) >= 50 && pickMat(p, 'fight', Phase.stage(match));
     if (m3) place(match, p, 'wall', tx, ty, L, best, m3, N.base, now);
     Object.assign(N, { tx, ty, L, d, steps: N.steps + 1, prog: now });
     act(p, "90", now);
@@ -204,7 +205,7 @@ function ninety(match, p, now, S) {
 
 // ---------- túnel en el final ----------
 function tunnel(match, p, now, S) {
-    if (match.phaseIndex < 4 || p.inStorm || p._bf || p.isBoxed || p._ninety) return false;
+    if (Phase.stage(match) < 4 || p.inStorm || p._bf || p.isBoxed || p._ninety) return false;
     const g = p.brain.goal;
     if (!g || (g.type !== 'ROTATE' && g.type !== 'STORM' && g.type !== 'HOLD')) return false;
     const vx = p.vx || 0, vy = p.vy || 0, v = Math.hypot(vx, vy);
@@ -240,7 +241,7 @@ function tunnel(match, p, now, S) {
     const order = [...sides.entries()].sort((a, b) => b[1] - a[1]).slice(0, 1);
     for (const [s] of order) {
         if ((DIRS[s][0] * vx + DIRS[s][1] * vy) / v > 0.25) continue;
-        const m = pickMat(p, 'box', match.phaseIndex);
+        const m = pickMat(p, 'box', Phase.stage(match));
         if (m && !has(match, 'wall', gx, gy, lvl, s, B) && place(match, p, 'wall', gx, gy, lvl, s, m, B, now)) n++;
     }
     if (roof && !has(match, 'floor', gx, gy, lvl + 1, 0, B) && !has(match, 'cone', gx, gy, lvl + 1, 0, B) && !has(match, 'ramp', gx, gy, lvl + 1, 0, B)) {
@@ -248,11 +249,11 @@ function tunnel(match, p, now, S) {
         if (!wallAround(match, gx, gy, lvl, B)) {
             for (let s = 0; s < 4; s++) {
                 if (Math.abs(DIRS[s][0] * vx + DIRS[s][1] * vy) / v > 0.25) continue;
-                const mw = pickMat(p, 'box', match.phaseIndex);
+                const mw = pickMat(p, 'box', Phase.stage(match));
                 if (mw && place(match, p, 'wall', gx, gy, lvl, s, mw, B, now)) { n++; break; }
             }
         }
-        const m = pickMat(p, 'box', match.phaseIndex);
+        const m = pickMat(p, 'box', Phase.stage(match));
         if (m && place(match, p, 'floor', gx, gy, lvl + 1, 0, m, B, now)) n++;
     }
     if (!n) return false;

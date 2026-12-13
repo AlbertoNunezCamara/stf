@@ -14,6 +14,7 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
+import * as Phase from './Phase.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -180,9 +181,9 @@ export function goals(match, p, b, c, add, now) {
 
     // Formación: juntos casi siempre (a ~8-12 m; al final, pegados). Repartidos solo looteando su spot
     // al principio sin rivales cerca. A ratos alguno se dispersa (más en los poco compenetrados)
-    const lootingSpot = match.phaseIndex <= 0 && p.spot && isWithinSpotArea(p.x, p.y, p.spot) && !(c.nearest && c.nearestD < 10);
+    const lootingSpot = Phase.stage(match) <= 0 && p.spot && isWithinSpotArea(p.x, p.y, p.spot) && !(c.nearest && c.nearestD < 10);
     if (!b.loner || now > b.loner.until) b.loner = { until: now + 40000 + rnd() * 30000, on: rnd() < (1 - k) * 0.5 };
-    const late = match.phaseIndex >= 4 || match.alivePlayers.length <= 14;
+    const late = Phase.stage(match) >= 4 || match.alivePlayers.length <= 14;
     const far = humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
     b.duoFar = lootingSpot || b.loner.on ? null : far;
     if (L && L !== p) {
@@ -475,7 +476,7 @@ export function coverMove(match, p, b, g, now, visibleFoe) {
         const B = Builds.gridBase(match, mate.x, mate.y, mz);
         const gx = Builds.tileOf(mate.x), gy = Builds.tileOf(mate.y), lvl = Builds.bodyLvl(mz, B);
         const dir = Math.abs(ux) > Math.abs(uy) ? (ux > 0 ? 1 : 3) : (uy > 0 ? 2 : 0);
-        const mat = Builds.pickMat(p, 'box', match.phaseIndex);
+        const mat = Builds.pickMat(p, 'box', Phase.stage(match));
         if (mat && !Builds.has(match, 'wall', gx, gy, lvl, dir, B) && Builds.place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now))
             H.say(match, p, 'coverwall', `Te tapo, cúrate`, now, 8000);
     }
@@ -571,7 +572,7 @@ function wallFor(match, p, b, mate, foe, now, text) {
     const B = Builds.gridBase(match, mate.x, mate.y, mz);
     const gx = Builds.tileOf(mate.x), gy = Builds.tileOf(mate.y), lvl = Builds.bodyLvl(mz, B);
     const dir = Math.abs(ux) > Math.abs(uy) ? (ux > 0 ? 1 : 3) : (uy > 0 ? 2 : 0);
-    const mat = Builds.pickMat(p, 'box', match.phaseIndex);
+    const mat = Builds.pickMat(p, 'box', Phase.stage(match));
     if (mat && !Builds.has(match, 'wall', gx, gy, lvl, dir, B) && Builds.place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) H.say(match, p, 'coverwall', text, now, 8000);
 }
 
@@ -581,7 +582,7 @@ function wallFor(match, p, b, mate, foe, now, text) {
 // hacia los rivales, sino al lado (fuego cruzado), más pegado en las zonas finales. Los poco
 // compenetrados se colocan a su aire (como antes: un punto cualquiera cerca)
 export function pairSpot(match, p, r, b) {
-    const k = sync(p), phase = match.phaseIndex, now = Date.now();
+    const k = sync(p), phase = Phase.stage(match), now = Date.now();
     const rnd0 = { x: r.x + (b.seedA - 0.5) * 1.2, y: r.y + (b.seedB - 0.5) * 1.2 };
     // ¿De dónde vendrá el peligro? rivales conocidos cerca del punto; si no, desde fuera de la zona
     let fx = 0, fy = 0, n = 0;

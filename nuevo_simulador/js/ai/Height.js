@@ -10,6 +10,7 @@
 // Todo según sus stats (construcción, posicionamiento, reflejos).
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import * as Phase from './Phase.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -19,7 +20,7 @@ const H = Builds.LEVEL_H;
 
 export function cap(match, p) {
     const pos = Builds.stat(p, 'positioning');
-    let floors = 2 + (pos > 0.85 ? 1 : 0) + (match.phaseIndex >= 4 ? 1 : 0);
+    let floors = 2 + (pos > 0.85 ? 1 : 0) + (Phase.stage(match) >= 4 ? 1 : 0);
     const t = p._threat;
     if (t && t.alive && typeof t.z === 'number') {
         const above = (t.z - World.heightAt(p.x, p.y)) / H;
@@ -50,7 +51,7 @@ export function tick(match, p, b, now, move) {
             F.tried = true;
             if (mats >= 10 && rnd() < 0.2 + bs * 0.7 + Builds.stat(p, 'reflexes') * 0.1) {
                 const L = Builds.feetLvl(pz, B);
-                const mat = Builds.pickMat(p, 'box', match.phaseIndex);
+                const mat = Builds.pickMat(p, 'box', Phase.stage(match));
                 if (mat && L >= 0 && Builds.place(match, p, 'floor', gx, gy, L, 0, mat, B, now)) { p.buildAction = 'Suelo al caer'; p.buildActionAt = now; }
             }
         }
@@ -65,11 +66,11 @@ export function tick(match, p, b, now, move) {
         if (d < nd) { nd = d; near = m.ref; }
     }
     const shotH = p.lastThreat && now - (p.lastThreatTime || 0) < 2000;
-    if (up > 5 && mats >= 30 && (shotH || mats > (p._matReserve || 0)) && (near || match.phaseIndex >= 4) && now >= (p._hSafeAt || 0) && !p.isHealing) {
+    if (up > 5 && mats >= 30 && (shotH || mats > (p._matReserve || 0)) && (near || Phase.stage(match) >= 4) && now >= (p._hSafeAt || 0) && !p.isHealing) {
         p._hSafeAt = now + 250 + (1 - bs) * 900 + rnd() * 200;
         if (rnd() < 0.35 + bs * 0.6) {
             const L = Builds.feetLvl(pz, B);
-            const mat = Builds.pickMat(p, 'box', match.phaseIndex);   // metal primero
+            const mat = Builds.pickMat(p, 'box', Phase.stage(match));   // metal primero
             const put = (kind, x, y, l, dir, label) => {
                 if (!mat || l < 0 || Builds.has(match, kind, x, y, l, dir, B)) return false;
                 if (!Builds.place(match, p, kind, x, y, l, dir, mat, B, now)) return false;
@@ -102,7 +103,7 @@ export function tick(match, p, b, now, move) {
                 const tx = nx !== gx || ny !== gy ? nx : gx + sx, ty = nx !== gx || ny !== gy ? ny : gy + sy;
                 if (mats >= 10 && Lf >= 1 && now >= (p._descAt || 0)) {
                     p._descAt = now + 150 + (1 - bs) * 350;
-                    const mat = Builds.pickMat(p, 'fight', match.phaseIndex);
+                    const mat = Builds.pickMat(p, 'fight', Phase.stage(match));
                     const straight = tx === gx + sx && ty === gy + sy;
                     if (mat && straight && !Builds.has(match, 'ramp', tx, ty, Lf - 1, 0, B) && Builds.place(match, p, 'ramp', tx, ty, Lf - 1, (dir + 2) % 4, mat, B, now)) {
                         p.buildAction = 'Baja rampeando'; p.buildActionAt = now;
