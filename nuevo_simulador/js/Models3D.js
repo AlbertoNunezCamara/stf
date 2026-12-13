@@ -189,3 +189,58 @@ function placeModels(group, towns, models) {
     group.add(sub);
 }
 const md0 = (list) => frameOf(list[0][1].items);
+
+// ---------- Teselas de carretera (Kenney City Kit Roads, CC0) con ?carreteras=kenney ----------
+// Cada calle de un pueblo (Towns3D: STREET_NETS) se cubre con teselas cuadradas del ancho de calzada +
+// aceras: rectas entre cruces y un cruce en cada intersección. Solo para comparar con las de siempre.
+export const KENNEY_ROADS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('carreteras') === 'kenney';
+let roadTiles = null;
+export async function attachRoadTiles(group, nets, groundAt) {
+    roadTiles ||= (async () => {
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const L = new GLTFLoader(), out = {};
+        for (const k of ['straight', 'crossroad']) out[k] = flatten((await L.loadAsync(DIR + 'carreteras/road-' + k + '.glb')).scene);
+        return out;
+    })();
+    const T = await roadTiles;
+    if (!group.parent) return;
+    const list = { straight: [], crossroad: [] }, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const put = (kind, wx, wz, sx, sz, rot) => {
+        const y = groundAt((wx + 400) / 8, (wz + 400) / 8) + 0.06;
+        list[kind].push(m4.compose(new THREE.Vector3(wx, y, wz), q.setFromAxisAngle(up, rot), new THREE.Vector3(sx, 1, sz)).clone());
+    };
+    for (const n of nets) {
+        const A = n.W + n.SW * 2, h = A / 2;
+        const run = (u, span, crossAt, isX) => {
+            const stops = [-span - h, ...crossAt.sort((a, b) => a - b), span + h];
+            for (let i = 0; i < stops.length - 1; i++) {
+                const a = stops[i] + h, b = stops[i + 1] - h, len = b - a;
+                if (len < 0.5) continue;
+                const k = Math.max(1, Math.round(len / A)), step = len / k;
+                for (let j = 0; j < k; j++) {
+                    const v = a + (j + 0.5) * step;
+                    // (la recta de Kenney va a lo largo de su eje x)
+                    if (isX) put('straight', n.wx + u, n.wz + v, step, A, Math.PI / 2);
+                    else put('straight', n.wx + v, n.wz + u, step, A, 0);
+                }
+            }
+        };
+        n.xs.forEach((u, i) => run(u, n.spanX[i], n.cross.filter(c => c[0] === u).map(c => c[1]), true));
+        n.zs.forEach((u, i) => run(u, n.spanZ[i], n.cross.filter(c => c[1] === u).map(c => c[0]), false));
+        for (const [x, z] of n.cross) put('crossroad', n.wx + x, n.wz + z, A, A, 0);
+    }
+    const sub = new THREE.Group();
+    sub.name = 'road-tiles';
+    for (const [kind, mats] of Object.entries(list)) {
+        if (!mats.length) continue;
+        for (const part of T[kind].parts) {
+            const mesh = new THREE.InstancedMesh(part.geo, part.mat, mats.length);
+            mats.forEach((m, i) => mesh.setMatrixAt(i, m));
+            mesh.userData.shared = true;
+            mesh.receiveShadow = true;
+            mesh.computeBoundingSphere();
+            sub.add(mesh);
+        }
+    }
+    group.add(sub);
+}
