@@ -428,6 +428,13 @@ function sub(b, ox, oz, ry = 0, oy = 0) {
 }
 
 const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+// Aleatorio propio de un sitio del mapa, para detalles: no gasta el rng del pueblo (si lo gastara,
+// cambiaría el reparto de lo que viene después y las ediciones guardadas en el editor dejarían de encajar)
+function localRng(b, salt = 0) {
+    const [mx, my] = b.toMap ? b.toMap(0, 0) : [0, 0];
+    let seed = (Math.abs(Math.floor(mx * 7919 + my * 104729 + salt * 31337)) % 2147483646) + 1;
+    return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------- Paletas ----------
@@ -964,6 +971,15 @@ function shell(b, rng, w, d, floors, o = {}) {
                 faceBox(face, h1, h1 + 0.12, yb + z0, yb + z1, 0.17, 0.08, frame, T);
                 if (hl === WIN_HOLE) {
                     faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame, T);
+                    if (o.shutters) {   // postigos de lamas a los lados
+                        faceBox(face, h0 - 0.68, h0 - 0.1, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.06, o.shutters, T);
+                        faceBox(face, h1 + 0.1, h1 + 0.68, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.06, o.shutters, T);
+                    }
+                    const fh2 = Math.abs(Math.sin(a * 12.9898 + f * 78.233 + face * 37.719) * 43758.5453) % 1;   // (sin gastar rng)
+                    if (o.flowers && fh2 < o.flowers) {   // jardinera con flores bajo el alféizar
+                        faceBox(face, h0 - 0.05, h1 + 0.05, yb + z0 - 0.5, yb + z0 - 0.14, 0.38, 0.34, '#7a4b2a', T);
+                        faceBox(face, h0, h1, yb + z0 - 0.14, yb + z0 + 0.12, 0.38, 0.28, ['#ef4444', '#f472b6', '#facc15', '#a855f7'][Math.floor(fh2 * 97) % 4], T);
+                    }
                     if (o.lintel) {   // dintel de piedra con clave, y ménsulas bajo el alféizar
                         faceBox(face, h0 - 0.3, h1 + 0.3, yb + z1 + 0.14, yb + z1 + 0.42, 0.2, 0.2, o.lintel, T);
                         faceBox(face, a - 0.16, a + 0.16, yb + z1 + 0.06, yb + z1 + 0.5, 0.24, 0.24, o.lintel, T);
@@ -1950,6 +1966,12 @@ const A = {
         return 0.4;
     },
     bollard(b) { b('cyl', 0, 0, 0, 0.25, 0.9, 0.25, '#3f4246', { mat: 'metal' }); return 0.3; },
+    gardenLight(b) {
+        b('box', 0, 0, 0, 0.12, 0.6, 0.12, '#1f2937', { mat: 'metal' });
+        b('box', 0, 0.6, 0, 0.22, 0.22, 0.22, '#fff1c1', { mat: 'lamp' });
+        b('pyr', 0, 0.82, 0, 0.3, 0.15, 0.3, '#1f2937', { mat: 'metal' });
+        return 0.3;
+    },
     // Farola de ciudad clásica: basa, fuste estriado de fundición, capitel y dos brazos con farol
     cityLamp(b) {
         const iron = '#23272b', M = { mat: 'metal' };
@@ -1981,7 +2003,9 @@ const A = {
         const roof = o.roof || pick(rng, PAL.roofs);
         if (o.lawn !== false) b.g('rect', 0, 0, lw - 1, ld - 1, o.lawnColor || GC.lawn);
         const brick = PAL.brick.includes(wall);
-        const { r: s, hollow, doorX } = body(sub(b, hx, 0), rng, w, d, floors, wall, { mat: brick ? 'stone' : 'wood', furn: 'home' });
+        const lr = localRng(b, 1);   // (detalles: aleatorio propio)
+        const shut = lr() < 0.45 ? pick(lr, ['#14532d', '#1e3a8a', '#7f1d1d', '#f8f5ee', '#475569', '#0f766e']) : null;
+        const { r: s, hollow, doorX } = body(sub(b, hx, 0), rng, w, d, floors, wall, { mat: brick ? 'stone' : 'wood', furn: 'home', shutters: shut, flowers: 0.3 });
         if (hollow) ring(s, w, d, 0, 0.5, '#8f8a80', 0.06);
         else s('box', 0, 0, 0, w + 0.2, 0.5, d + 0.2, '#8f8a80');
         const rh = 2.3 + rng() * 0.8;
@@ -2015,13 +2039,26 @@ const A = {
             s('box', px, 0, d / 2 + 1.2, 3.6, 0.3, 2.4, '#a8a29e');
             s('box', px, 2.7, d / 2 + 1.2, 4, 0.2, 2.6, roof);
             for (const x of [-1.7, 1.7]) s('box', px + x, 0, d / 2 + 2.25, 0.2, 2.7, 0.2, '#f8f5ee');
+            for (const x of [-1, 1]) {   // barandilla a los lados del escalón
+                s('box', px + x * 1.25, 0.3, d / 2 + 2.3, 0.9, 0.06, 0.06, '#f8f5ee');
+                s('box', px + x * 1.25, 1.0, d / 2 + 2.3, 0.9, 0.06, 0.06, '#f8f5ee');
+                for (const k of [0, 1, 2]) s('box', px + x * (0.85 + k * 0.4), 0.3, d / 2 + 2.3, 0.05, 0.75, 0.05, '#f8f5ee');
+            }
+            s('box', px, 0, d / 2 + 2.75, 1.6, 0.15, 0.6, '#a8a29e');
         }
+        s('box', px + 1.05, 2.0, d / 2 + 0.2, 0.18, 0.3, 0.18, '#1f2937', { mat: 'metal' });
+        s('box', px + 1.05, 2.04, d / 2 + 0.3, 0.12, 0.2, 0.03, '#fff1c1', { mat: 'lamp' });
+        s('box', px - 1.05, 2.2, d / 2 + 0.17, 0.4, 0.25, 0.03, '#f8f5ee');
         // Garaje adosado (una casilla de ancho, una planta) + camino de entrada hasta la calle
         const gx = hx + w / 2 + CELL / 2, gd = d >= 2 * CELL ? 2 * CELL : CELL;
         if (gx + CELL / 2 <= lw / 2 + 0.5) {
-            b('box', gx, 0, d / 2 - gd / 2, CELL, WALL_H, gd, wall);
-            b('box', gx, WALL_H, d / 2 - gd / 2, CELL + 0.4, 0.3, gd + 0.4, roof);
-            b('box', gx, 0, d / 2 + 0.05, 3.2, 2.6, 0.1, '#e5e7eb');
+            asProp('garage', () => {
+                b('box', gx, 0, d / 2 - gd / 2, CELL, WALL_H, gd, wall);
+                b('box', gx, WALL_H, d / 2 - gd / 2, CELL + 0.4, 0.3, gd + 0.4, roof);
+                b('box', gx, 0, d / 2 + 0.05, 3.2, 2.6, 0.1, '#e5e7eb');
+                for (let k = 1; k < 6; k++) b('box', gx, k * 0.43, d / 2 + 0.11, 3.2, 0.04, 0.03, '#cbd5e1');
+                b('box', gx, 2.7, d / 2 + 0.12, 3.6, 0.14, 0.08, '#f8f5ee');
+            })();
             b.g('rect', gx, (d / 2 + ld / 2) / 2, 3.4, ld / 2 - d / 2 + 0.5, GC.paving);
             if (rng() < 0.5) A.car(sub(b, gx, d / 2 + 2.8), rng, { color: pick(rng, PAL.cars) });
         }
@@ -2033,16 +2070,30 @@ const A = {
             fence(b, -lw / 2 + 0.6, fz, hx - 0.2, fz, fc, { h: 1.0 });
             fence(b, hx + 1.8, fz, gx - 2, fz, fc, { h: 1.0 });
         }
-        b('box', hx + 2.2, 0, ld / 2 - 1.2, 0.12, 1.1, 0.12, '#52525b');
-        b('box', hx + 2.2, 1.1, ld / 2 - 1.2, 0.35, 0.3, 0.55, pick(rng, ['#1d4ed8', '#dc2626', '#111827']));
+        const mbc = pick(rng, ['#1d4ed8', '#dc2626', '#111827']);
+        asProp('mailbox', () => {
+            b('box', -lw / 2 + 1.4, 0, ld / 2 - 1.4, 0.12, 1.1, 0.12, '#52525b');   // (en la esquina: lejos del paso de la puerta)
+            b('box', -lw / 2 + 1.4, 1.1, ld / 2 - 1.4, 0.35, 0.3, 0.55, mbc);
+        })();
+        // Farolillos a los lados del camino de entrada (aleatorio propio)
+        if (lr() < 0.6) for (const sd of [-1, 1]) A.gardenLight(sub(b, hx + px + sd * 2.4, ld / 2 - 1.6), lr);   // (a los lados, sin estorbar la puerta)
         if (rng() < 0.7) A.tree(sub(b, -lw / 2 + 2.4, -ld / 2 + 2.6), rng, { color: o.treeColor });
-        if (o.pool && rng() < 0.4) b.g('rect', 1, -ld / 2 + 3.2, 5, 3, GC.pool);
+        if (o.pool && rng() < 0.4) {
+            b.g('rect', 1, -ld / 2 + 3.2, 5, 3, GC.pool);
+            const pz = -ld / 2 + 3.2;
+            for (const [x, z, ww, dd] of [[1, pz - 1.65, 5.6, 0.3], [1, pz + 1.65, 5.6, 0.3], [-1.65, pz, 0.3, 3], [3.65, pz, 0.3, 3]]) b('box', x, 0, z, ww, 0.18, dd, '#e7e2d6');
+            b('box', 1, 0.02, pz, 5, 0.1, 3, '#38bdf8', { mat: 'water' });
+            for (const x of [3.1, 3.5]) b('box', x, 0.18, pz - 1.45, 0.05, 0.8, 0.05, '#d4d4d8', { mat: 'metal' });
+            asProp('picnic', () => { b('box', -2.2, 0, pz + 2.6, 1.9, 0.35, 0.7, '#f8fafc'); b('box', -2.2, 0.35, pz + 2.25, 1.9, 0.6, 0.08, '#f8fafc'); })();
+        }
         else if (ld / 2 - d / 2 > 2.8) {
             // Patio trasero: cama elástica, barbacoa o tendedero
             const bz = -(d / 2 + ld / 2) / 2, kind = rng();
+            asProp('yard', () => {
             if (kind < 0.3) { b('cylc', 1.5, 0.9, bz, 3.2, 0.08, 3.2, '#111827'); b('cylc', 1.5, 0.92, bz, 3.4, 0.05, 3.4, '#2563eb'); for (const [x, z] of [[-1.3, 0], [1.3, 0], [0, 1.3], [0, -1.3]]) b('box', 1.5 + x, 0, bz + z, 0.08, 0.9, 0.08, '#9ca3af', { mat: 'metal' }); }
             else if (kind < 0.6) { b('box', 2, 0, bz, 1.2, 0.95, 0.6, '#27272a', { mat: 'metal' }); b('box', 2, 0.95, bz, 1.25, 0.12, 0.65, '#3f3f46', { mat: 'metal' }); b('box', 0, 0, bz, 1.8, 0.75, 0.9, '#a16207'); }
             else if (kind < 0.85) { for (const x of [-1.5, 2.5]) b('box', x, 0, bz, 0.08, 1.9, 0.08, '#9ca3af', { mat: 'metal' }); b('box', 0.5, 1.85, bz, 4, 0.03, 0.03, '#e5e7eb'); for (let i = 0; i < 4; i++) b('box', -0.8 + i * 0.9, 1.15, bz, 0.6, 0.7, 0.04, pick(rng, ['#f8fafc', '#60a5fa', '#f472b6', '#facc15'])); }
+            })();
         }
         return Math.max(lw, ld) / 2 - 1;
     },
@@ -2687,9 +2738,20 @@ const A = {
         return Math.max(w, d) / 2 + 2;
     },
     gazebo(b, rng, o = {}) {
-        b('cyl', 0, 0, 0, 7, 0.5, 7, '#e7e5e4');
-        for (let k = 0; k < 6; k++) { const a = k * PI / 3; b('cyl', Math.sin(a) * 3, 0, Math.cos(a) * 3, 0.3, 3.2, 0.3, '#f8fafc'); }
-        b('cone', 0, 3.2, 0, 8, 2.6, 8, o.roof || '#b91c1c', { mat: 'flat' });
+        b('cyl', 0, 0, 0, 7.4, 0.3, 7.4, '#cfc5ae');
+        b('cyl', 0, 0.3, 0, 7, 0.25, 7, '#e7e2d6');
+        for (let k = 0; k < 6; k++) {
+            const a = k * PI / 3, a2 = a + PI / 6;
+            b('cyl', Math.sin(a) * 3, 0.55, Math.cos(a) * 3, 0.3, 2.9, 0.3, '#f8fafc');
+            if (k) {   // barandilla entre columnas (la de delante, abierta)
+                b('box', Math.sin(a2) * 2.6, 1.4, Math.cos(a2) * 2.6, 2.9, 0.08, 0.08, '#f8fafc', { ry: a2 + PI / 2 });
+                for (const t of [-1, -0.5, 0, 0.5, 1]) b('box', Math.sin(a2) * 2.6 + Math.cos(a2) * t * 1.2, 0.55, Math.cos(a2) * 2.6 - Math.sin(a2) * t * 1.2, 0.05, 0.85, 0.05, '#f8fafc');
+            }
+        }
+        b('cyl', 0, 3.4, 0, 7.2, 0.25, 7.2, '#f8fafc');
+        b('cone', 0, 3.65, 0, 8, 2.4, 8, o.roof || '#b91c1c', { mat: 'flat' });
+        b('sphere', 0, 6.1, 0, 0.35, 0.35, 0.35, '#facc15', { mat: 'metal' });
+        b('box', 0, 0.55, 0, 1.4, 0.8, 0.7, '#7a4b2a');
         return 4.5;
     },
     playground(b, rng) {
@@ -2705,6 +2767,10 @@ const A = {
         b('box', 2, 0.4, 3.5, 0.3, 0.15, 4, '#16a34a', { rx: 0.12 });
         b('box', 2, 0, 3.5, 0.4, 0.4, 0.4, '#16a34a');
         b.g('rect', -3.5, 3.5, 4, 3, GC.sand);
+        // Escalera del tobogán, cadenas de los columpios y borde del arenero
+        for (let k = 0; k < 5; k++) b('box', -3, k * 0.48, -3.15, 1.0, 0.06, 0.25, '#9ca3af', { mat: 'metal' });
+        for (const x of [2.45, 2.95, 4.05, 4.55]) b('box', x, 0.7, -2, 0.03, 2.3, 0.03, '#9ca3af', { mat: 'metal' });
+        for (const [x, z, ww, dd] of [[-3.5, 1.9, 4.3, 0.2], [-3.5, 5.1, 4.3, 0.2], [-5.6, 3.5, 0.2, 3.2], [-1.4, 3.5, 0.2, 3.2]]) b('box', x, 0, z, ww, 0.3, dd, '#a16207');
         return 7;
     },
     // Parque con caminos, estanque, fuente, cenador, columpios, bancos y arboleda
@@ -2719,12 +2785,34 @@ const A = {
         if (w > 20 && d > 20) A.playground(sub(b, -qx, qz), rng);
         // Estanque con orilla
         b.g('circle', -qx, -qz, Math.min(w / 2 - 3, 12), Math.min(d / 2 - 3, 9), '#7dab55');
-        b('cylc', -qx, 0.05, -qz, Math.min(w / 2 - 4, 10), 0.2, Math.min(d / 2 - 4, 7), '#38bdf8', { mat: 'water' });
+        const pr = localRng(b, 7), prx = Math.min(w / 2 - 4, 10) / 2, prz = Math.min(d / 2 - 4, 7) / 2;
+        // Agua a la altura del suelo más alto del estanque (en cuesta, si no, queda tapada)
+        let py = 0.05;
+        if (b.toMap && b.base) for (let u = -1; u <= 1; u += 0.5) for (let v = -1; v <= 1; v += 0.5) {
+            const [mx, my] = b.toMap(-qx + u * prx, -qz + v * prz);
+            py = Math.max(py, ENV.groundAt(mx, my) - b.base() + 0.1);
+        }
+        py = Math.min(py, 1.5);
+        b('cylc', -qx, py, -qz, prx * 2, 0.2, prz * 2, '#38bdf8', { mat: 'water' });
+        for (let k = 0; k < 22; k++) {   // orilla de piedras
+            const a = k / 22 * PI * 2, sz = 0.6 + pr() * 0.5;
+            b('ico', -qx + Math.sin(a) * (prx + 0.2), py - 0.1, -qz + Math.cos(a) * (prz + 0.2), sz, sz * 0.6, sz, pick(pr, ['#a8a29e', '#9ca3af', '#b9b2a4']), { mat: 'flat' });
+        }
+        b('box', -qx + prx * 0.6, py + 0.15, -qz, 3.2, 0.12, 1.4, '#8b5a2b');   // embarcadero
+        for (const [x, z] of [[0.4, -0.6], [0.4, 0.6], [1.9, -0.6], [1.9, 0.6]]) b('box', -qx + prx * 0.6 - 1.6 + x + 1.4, 0, -qz + z, 0.15, 0.35, 0.15, '#5b3a1e');
         b.g('rect', qx, qz, 6, 6, '#f472b6'); b.g('circle', qx, qz, 4, 4, '#facc15');
         for (const [x, z, a] of [[1.8, d / 2 - 6, -PI / 2], [-1.8, -d / 2 + 6, PI / 2], [w / 2 - 6, -1.8, 0], [-w / 2 + 6, 1.8, PI]]) A.bench(sub(b, x, z, a), rng);
         for (const [x, z] of [[-w / 2 + 2.5, -d / 2 + 2.5], [w / 2 - 2.5, d / 2 - 2.5], [-w / 2 + 2.5, d / 2 - 2.5], [w / 2 - 2.5, -d / 2 + 2.5], [-w / 2 + 2.5, 0], [w / 2 - 2.5, 0], [0, -d / 2 + 2.5], [0, d / 2 - 2.5]])
             A.tree(sub(b, x, z), rng);
         for (const [x, z] of [[2.2, 6], [-2.2, -6], [6, -2.2], [-6, 2.2]]) A.oldLamp(sub(b, x, z), rng);
+        // Parterres de flores, papeleras y mesas de merendero (aleatorio propio)
+        const fr = localRng(b, 11);
+        for (const [x, z] of [[4.3, 4.3], [-4.3, -4.3]]) {
+            b.g('circle', x, z, 2.8, 2.8, '#6b4f2e');
+            for (let k = 0; k < 7; k++) { const a = k / 7 * PI * 2; b('ico', x + Math.sin(a) * 0.9, 0.15, z + Math.cos(a) * 0.9, 0.8, 0.7, 0.8, pick(fr, ['#ef4444', '#f472b6', '#facc15', '#a855f7', '#fb923c']), { mat: 'flat' }); }
+        }
+        for (const [x, z] of [[2.2, d / 2 - 4], [-2.2, -d / 2 + 4], [w / 2 - 4, 2.2], [-w / 2 + 4, -2.2]]) A.bin(sub(b, x, z), fr);
+        if (w > 20) A.picnic(sub(b, 5.5, d / 2 - 3.5), fr);
         return Math.max(w, d) / 2;
     },
     // Árbol de fiesta en la plaza del pueblo nevado
@@ -3723,7 +3811,7 @@ const BREAKABLE = [
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
     'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
-    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
+    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
 ];
 let KIT = null, PROPS = null, propDepth = 0, PROP_ON = null;   // (PROP_ON: piezas en las que se apoya el objeto: si caen, se rompe)
 function asProp(name, fn) {
