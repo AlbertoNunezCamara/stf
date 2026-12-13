@@ -56,9 +56,9 @@ class Kit {
     // Una InstancedMesh por tipo|material y trozo de mapa de CHUNK m, para que funcione el recorte por
     // frustum (una sola malla para todo el mapa nunca se recorta). Las piezas pequeñas van aparte y se
     // ocultan de lejos (userData.cullDist, ver FpsMeter.js).
-    build(scene) {
+    build(scene, shared = null) {
         const CHUNK = 160, SMALL = 3, CULL_SMALL = 240, CULL_DETAIL = 420;
-        const geos = makeGeometries(), mats = makeMaterials();
+        const geos = shared?.geos || makeGeometries(), mats = shared?.mats || makeMaterials();
         const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
@@ -3493,6 +3493,24 @@ export function applyElementEdits(towns, edits, tagParts = false) {
     return towns;
 }
 export const elementTransform = (e, t, pivot) => makeXform(e, t, pivot);
+
+// Grupo con las cajas de un elemento (o solo de algunas de sus partes), para las miniaturas del editor.
+// Geometrías y materiales compartidos: al acabar, basta con mesh.dispose() en cada malla.
+let THUMB_KIT = null;
+export function elementGroup(e, only = null) {
+    const kit = new Kit(), P = only ? elementParts(e) : null;
+    for (const [k, it] of e.items) {
+        if (P && !only.has(P.of.get(it)?.id)) continue;
+        if (!kit.items.has(k)) kit.items.set(k, []);
+        const c = it.slice();
+        c[12] = null;
+        kit.items.get(k).push(c);
+    }
+    THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
+    const g = new THREE.Group();
+    kit.build(g, THUMB_KIT);
+    return g;
+}
 
 // Herramienta de una zona: coordenadas locales (metros) con origen en el centro del POI
 function makeTown(ctx) {

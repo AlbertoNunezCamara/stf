@@ -179,3 +179,10 @@ select { height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line-stro
 .chip:hover { background: var(--hover); border-color: var(--line-strong); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: #ffd2b0; }
 #el-pf { margin-left: 4px; }
+
+/* Miniaturas 3D de las tarjetas */
+.card > button:first-child { padding: 6px 10px 6px 6px; }
+.thumb { flex: none; width: 88px; height: 66px; border-radius: 7px; object-fit: contain; background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02) 70%); }
+.thumb:not([src]) { animation: thumb-wait 1.2s ease-in-out infinite; }
+@keyframes thumb-wait { 50% { opacity: .45; } }
+.cards { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }

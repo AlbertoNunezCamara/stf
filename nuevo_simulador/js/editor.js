@@ -11,7 +11,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
-import { applyElementEdits, buildTownMeshes, elementTransform, elementParts } from './Towns3D.js';
+import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -790,11 +790,11 @@ function prefabPage() {
     const q = elQuery.q.trim().toLowerCase();
     const mine = els.prefabs.map((p, i) => [p, i]).filter(([p]) => !q || p.name.toLowerCase().includes(q));
     const own = mine.length ? `<h4>Mis prefabricados</h4><div class="cards">${mine.map(([p, i]) => `<div class="card${placing === 'pf:' + i ? ' on' : ''}">
-        <button data-place="pf:${i}" title="Poner una copia">${ICON('pieces')}<span><b>${esc(p.name)}</b><small>${p.only.length} piezas</small></span></button>
+        <button data-place="pf:${i}" title="Poner una copia">${thumbImg(p.src, p.only)}<span><b>${esc(p.name)}</b><small>${p.only.length} piezas</small></span></button>
         <button class="icon-btn sm" data-rename="${i}" title="Cambiar el nombre">${ICON('edit')}</button>
         <button class="icon-btn sm danger" data-unpf="${i}" title="Quitar de la lista">${ICON('trash')}</button></div>`).join('')}</div><h4>Del mapa</h4>` : '';
     return `<div class="el-page">${elToolbar()}${placeNote()}${own}<div class="cards">${list.map(e => `<div class="card${placing === e.id ? ' on' : ''}">
-        <button data-place="${e.id}" title="Poner una copia">${ICON('prefab')}<span><b>${elName(e)}</b><small>${e.town || ''} · ${e.pieces.length} piezas</small></span></button>
+        <button data-place="${e.id}" title="Poner una copia">${thumbImg(e.id)}<span><b>${elName(e)}</b><small>${e.town || ''} · ${e.pieces.length} piezas</small></span></button>
         <button class="icon-btn sm" data-locate="${e.id}" title="Ver el original en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
 }
 function extrasPage() {
@@ -808,7 +808,7 @@ function folderPage() {
     const types = new Map();
     for (const e of list) { if (!types.has(e.name)) types.set(e.name, []); types.get(e.name).push(e); }
     return `<div class="el-page">${elToolbar()}${placeNote()}<div class="cards">${[...types.values()].map(g => `<div class="card${placing === g[0].id ? ' on' : ''}">
-        <button data-place="${g[0].id}" title="Poner uno">${ICON(EL_FOLDERS.find(f => f[0] === elFolder)?.[2] || 'folder')}<span><b>${elName(g[0])}</b><small>${g.length} en el mapa${elQuery.town ? '' : ` · ${new Set(g.map(e => e.town)).size} pueblos`}</small></span></button>
+        <button data-place="${g[0].id}" title="Poner uno">${thumbImg(g[0].id)}<span><b>${elName(g[0])}</b><small>${g.length} en el mapa${elQuery.town ? '' : ` · ${new Set(g.map(e => e.town)).size} pueblos`}</small></span></button>
         <button class="icon-btn sm" data-locate="${g[0].id}" title="Ver uno en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
 }
 function locateEl(id) {
@@ -818,6 +818,88 @@ function locateEl(id) {
     flyTo(p.x, p.y, p.z, info.e.grid ? 70 : 30);
     if (elInfo(id)) { elSel = id; drawElSel(); }
 }
+
+// ---------- Miniaturas 3D de las tarjetas ----------
+// Cada elemento se monta solo (Towns3D.elementGroup, con los mismos modelos que el mapa) en una escena
+// aparte y se fotografía en perspectiva; se hacen de una en una, sin parar el editor, y se guardan.
+const TW = 176, TH = 132;
+const thumbs = new Map(), thumbQueue = [];
+const thumbR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+thumbR.setPixelRatio(1);
+thumbR.setSize(TW, TH);
+thumbR.outputColorSpace = renderer.outputColorSpace;
+thumbR.toneMapping = renderer.toneMapping;
+thumbR.toneMappingExposure = renderer.toneMappingExposure;
+const thumbScene = new THREE.Scene();
+thumbScene.add(new THREE.HemisphereLight('#ffffff', '#8d8270', 1.5));
+const thumbSun = new THREE.DirectionalLight('#fff4e0', 2.4);
+thumbSun.position.set(-4, 7, 5);
+thumbScene.add(thumbSun);
+const thumbCam = new THREE.PerspectiveCamera(28, TW / TH, 0.1, 3000);
+function makeThumb(e, only) {
+    const g = elementGroup(e, only);
+    const P = only ? elementParts(e) : null, box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const [, it] of e.items) {
+        if (P && !only.has(P.of.get(it)?.id)) continue;
+        const r = Math.max(it[3], it[5]) * 0.5;
+        box.expandByPoint(v.set(it[0] - r, it[1], it[2] - r));
+        box.expandByPoint(v.set(it[0] + r, it[1] + it[4], it[2] + r));
+    }
+    thumbScene.add(g);
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const r = Math.max(0.5, Math.hypot(size.x, size.y, size.z) / 2);
+    let dist = r / Math.sin(THREE.MathUtils.degToRad(thumbCam.fov / 2)) * 0.78;
+    thumbCam.position.copy(c).add(new THREE.Vector3(0.78, 0.62, 1).normalize().multiplyScalar(dist));
+    const dir = new THREE.Vector3(0.78, 0.62, 1).normalize();
+    // Ajuste fino: que las esquinas de la caja llenen el 85% de la foto (los objetos altos y finos no se cortan)
+    for (let k = 0; k < 2; k++) {
+        thumbCam.position.copy(c).addScaledVector(dir, dist);
+        thumbCam.near = dist / 50; thumbCam.far = dist * 4;
+        thumbCam.updateProjectionMatrix();
+        thumbCam.lookAt(c);
+        thumbCam.updateMatrixWorld();
+        let ext = 0;
+        for (let n = 0; n < 8; n++) {
+            v.set(n & 1 ? box.max.x : box.min.x, n & 2 ? box.max.y : box.min.y, n & 4 ? box.max.z : box.min.z).project(thumbCam);
+            ext = Math.max(ext, Math.abs(v.x), Math.abs(v.y));
+        }
+        dist *= ext / 0.85;
+    }
+    thumbCam.position.copy(c).addScaledVector(dir, dist);
+    thumbCam.near = dist / 50; thumbCam.far = dist * 4;
+    thumbCam.updateProjectionMatrix();
+    thumbCam.lookAt(c);
+    thumbR.render(thumbScene, thumbCam);
+    const url = thumbR.domElement.toDataURL('image/png');
+    thumbScene.remove(g);
+    g.traverse(o => { if (o.isInstancedMesh) o.dispose(); });
+    return url;
+}
+// Rellena las miniaturas que se ven en el panel (las que faltan, de una en una)
+let thumbBusy = false;
+function fillThumbs() {
+    for (const img of document.querySelectorAll('#sheet-body img[data-thumb]')) {
+        const url = thumbs.get(img.dataset.thumb + '|' + (img.dataset.only || ''));
+        if (url) img.src = url; else thumbQueue.push(img);
+    }
+    if (!thumbBusy) nextThumb();
+}
+function nextThumb() {
+    const img = thumbQueue.shift();
+    if (!img) { thumbBusy = false; return; }
+    thumbBusy = true;
+    const key = img.dataset.thumb + '|' + (img.dataset.only || '');
+    if (!thumbs.has(key) && img.isConnected) {
+        const e = towns._orig.byId.get(img.dataset.thumb);
+        if (e) try { thumbs.set(key, makeThumb(e, img.dataset.only ? new Set(img.dataset.only.split(',')) : null)); } catch (err) { console.warn('[Editor] Miniatura:', err); thumbs.set(key, ''); }
+    }
+    for (const im of document.querySelectorAll(`#sheet-body img[data-thumb="${img.dataset.thumb}"]`)) {
+        const u = thumbs.get(im.dataset.thumb + '|' + (im.dataset.only || ''));
+        if (u) im.src = u;
+    }
+    setTimeout(nextThumb, 0);
+}
+const thumbImg = (id, only = null) => `<img class="thumb" data-thumb="${id}"${only ? ` data-only="${only.join(',')}"` : ''} alt="">`;
 
 // ---------- Piezas ----------
 // Cada edificio es una carpeta con sus partes (Towns3D.elementParts): paredes, suelos y escaleras (de 4 en 4 m,
@@ -935,7 +1017,7 @@ function partClick(e) {
 function piecesPage() {
     const list = elMatches(towns.elements.filter(e => e.grid || e.items.length > 6));
     return `<div class="el-page">${elToolbar()}${NOTE('Abre un edificio para ver sus piezas, o pulsa cualquier pieza del mapa: paredes, suelos y escaleras se mueven de 4 en 4 m y giran de 90 en 90°; tejados, vallas y objetos, libres. Con <kbd>Shift</kbd> eliges varias para hacer un prefabricado.')}
-        <div class="cards">${list.map(e => `<div class="card"><button data-parts="${e.id}">${ICON('folder')}<span><b>${elName(e)}</b><small>${e.town || ''} · ${elementParts(e).list.length} piezas</small></span></button>
+        <div class="cards">${list.map(e => `<div class="card"><button data-parts="${e.id}">${thumbImg(e.id)}<span><b>${elName(e)}</b><small>${e.town || ''} · ${elementParts(e).list.length} piezas</small></span></button>
         <button class="icon-btn sm" data-locate="${e.id}" title="Ver en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
 }
 function partsOfPage() {
@@ -1152,6 +1234,8 @@ function renderPage() {
     $('crumbs').innerHTML = path.map(q => `<button data-crumb="${q}">${PAGES[q].title}</button><span class="chev">›</span>`).join('') + `<b>${p.title}</b>`;
     $('back').hidden = !p.parent;
     $('sheet-body').innerHTML = p.render ? p.render() : `<div class="tiles">${p.tiles.map(tileHTML).join('')}</div>`;
+    thumbQueue.length = 0;
+    fillThumbs();
 }
 $('sheet-body').addEventListener('click', (e) => {
     const b = e.target.closest('button');
