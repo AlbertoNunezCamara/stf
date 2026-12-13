@@ -261,7 +261,7 @@ function prepBodies() {
             const pts = riverPath(r.nodes), wMax = Math.max(...pts.map(p => p[2]));
             return { pts, box: boxOf(pts, wMax / 2 + riverBank(wMax) + 6) };
         }),
-        lakes: bodies.lakes.filter(l => l.nodes.length >= 3 && Number.isFinite(l.level)).map(l => ({ nodes: l.nodes, level: l.level, box: boxOf(l.nodes, 6) })),
+        lakes: bodies.lakes.filter(l => l.nodes.length >= 3 && Number.isFinite(l.level)).map(l => ({ nodes: l.nodes, level: l.level, depth: l.depth > 0 ? l.depth : 0, islands: (l.islands || []).filter(p => p.length >= 3), box: boxOf(l.nodes, 6) })),
     };
 }
 // Punto del río más cercano: distancia (m), anchura y altura del agua ahí
@@ -283,6 +283,8 @@ function inPolygon(nodes, x, y) {
     }
     return inside;
 }
+// Dentro del lago (y fuera de sus islas)
+const inLakeWater = (l, x, y) => inPolygon(l.nodes, x, y) && !l.islands.some(p => inPolygon(p, x, y));
 function polyDist(nodes, x, y) {   // distancia (m) al borde
     let bd = Infinity;
     for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
@@ -318,10 +320,21 @@ export function recomputeHeights(i0, j0, i1, j1) {
             else if (d < hw + 2) chan = Math.min(chan, s - 0.3 + 0.8 * (d - hw) / 2);   // borde
             else if (d < hw + 2 + bank) banks.push(s + 0.5, 1 - smoothstep(hw + 2, hw + 2 + bank, d));   // orilla
         }
+        // Lagos con fondo (depth): se excava el vaso, más hondo cuanto más lejos de la orilla y de las islas
+        for (const l of bodyCache.lakes) {
+            if (mx < l.box[0] || mx > l.box[2] || my < l.box[1] || my > l.box[3]) continue;
+            // Islas: el suelo sube por encima del agua (una loma suave desde la orilla)
+            const isl = l.islands.find(p => inPolygon(p, mx, my));
+            if (isl) { h = Math.max(h, l.level + 0.6 + 2.2 * smoothstep(0, 14, polyDist(isl, mx, my))); continue; }
+            if (!l.depth || !inPolygon(l.nodes, mx, my)) continue;
+            let d = polyDist(l.nodes, mx, my);
+            for (const p of l.islands) d = Math.min(d, polyDist(p, mx, my));
+            h = Math.min(h, l.level - 0.35 - l.depth * smoothstep(0, 14, d));
+        }
         if (chan === Infinity && !banks.length) { heights[k] = h; continue; }
         let inLake = false;
         for (const l of bodyCache.lakes) {
-            if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inPolygon(l.nodes, mx, my)) { inLake = true; break; }
+            if (mx >= l.box[0] && mx <= l.box[2] && my >= l.box[1] && my <= l.box[3] && inLakeWater(l, mx, my)) { inLake = true; break; }
         }
         if (chan < Infinity) h = inLake ? Math.min(h, chan) : chan;
         else if (!inLake) for (let n = 0; n < banks.length; n += 2) h += (banks[n] - h) * banks[n + 1];
@@ -329,7 +342,7 @@ export function recomputeHeights(i0, j0, i1, j1) {
     }
 }
 export function setWaterBodies(b) {
-    bodies = { original: !!b?.original, rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level })) };
+    bodies = { original: !!b?.original, rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level, depth: +l.depth || 0, islands: (l.islands || []).map(p => p.map(n => n.slice(0, 2))) })) };
     prepBodies();
 }
 // Superficie del agua: ríos y lagos del mapa, recortados por el nivel del mar, y los del editor
@@ -355,7 +368,7 @@ export function refreshWater() {
     for (const l of bodyCache.lakes) {
         const [i0, j0, i1, j1] = vbox(l.box);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-            if (inPolygon(l.nodes, i / K, j / K)) put(j * NV + i, l.level, true);
+            if (inLakeWater(l, i / K, j / K)) put(j * NV + i, l.level, true);
             else if (polyDist(l.nodes, i / K, j / K) < cell * 1.5) put(j * NV + i, l.level, false);
         }
     }
