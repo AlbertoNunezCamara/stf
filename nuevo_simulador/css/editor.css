@@ -301,3 +301,9 @@ i.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; marg
 .rar.storm th, .rar.storm td { padding-left: 4px; padding-right: 4px; }
 .rar.storm .fld input { width: 50px; }
 .rar.storm select { max-width: 104px; }
+
+/* Áreas de ciudades */
+.areas-wrap { grid-template-columns: minmax(0, 1fr) minmax(320px, 520px); }
+.town-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#area-map { cursor: crosshair; touch-action: none; }
+.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

@@ -11,6 +11,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
+import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
 import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
@@ -277,7 +278,7 @@ function travel(from, to) {
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
     if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; partSel = []; applyEls(); renderPage(); }
-    if (step.config) { back.config = JSON.parse(JSON.stringify(cfg)); cfg = step.config; renderPage(); }
+    if (step.config) { back.config = JSON.parse(JSON.stringify(cfg)); cfg = step.config; applyAreaEdits(cfg.areas); renderPage(); }
     if (step.items) { back.items = { ...itemEd }; itemEd = step.items; applyItemEdits(itemEd); renderPage(); }
     if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
@@ -1005,6 +1006,88 @@ function surgePage() {
             ${LOBBIES.map(n => `<td class="num">${surgeCaps(pct, n)[i]}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
 }
 
+// ---------- Áreas de las ciudades (polígonos con nodos sobre el mapa en 2D) ----------
+// Arrastrar un nodo lo mueve; doble clic en un lado añade un nodo; doble clic (o clic derecho) en un
+// nodo lo quita; clic dentro de otra ciudad la elige. Se guardan en config.areas (townAreas.js).
+const TOWN_NAMES = Object.keys(SPOT_COORDS).filter(n => CITY_AREAS[n]).sort((a, b) => a.localeCompare(b, 'es'));
+let areaSel = TOWN_NAMES[0], areaDrag = null;
+applyAreaEdits(cfg.areas);
+const nodesOf = (n) => cfg.areas?.[n] || defaultArea(n);
+function areasPage() {
+    return `<div class="storm-wrap areas-wrap"><div class="el-page items-page">${NOTE('Elige una ciudad y ajusta su área sobre el mapa: arrastra los nodos, doble clic en un lado para añadir uno y doble clic (o clic derecho) en un nodo para quitarlo. Pulsa dentro de otra ciudad para elegirla. La usan la IA (dónde saquea), los cofres y, más adelante, el suelo de las ciudades.')}
+        <section class="item-card"><header><b>${esc(areaSel)}</b><small>${cfg.areas?.[areaSel] ? `${cfg.areas[areaSel].length} nodos · cambiada` : 'la de serie (un rectángulo)'}</small>${cfg.areas?.[areaSel] ? `<button class="btn sm ghost" id="area-reset">${ICON('reset')}Restablecer</button>` : ''}</header>
+        <div class="town-list">${TOWN_NAMES.map(n => `<button class="chip${n === areaSel ? ' on' : ''}" data-area="${esc(n)}">${esc(n)}${cfg.areas?.[n] ? ' •' : ''}</button>`).join('')}</div></section></div>
+        <figure class="storm-map"><canvas id="area-map" width="640" height="640"></canvas><figcaption><span>Arrastra los nodos de la ciudad elegida</span></figcaption></figure></div>`;
+}
+function drawAreas() {
+    const cv = $('area-map');
+    if (!cv) return;
+    const g = cv.getContext('2d'), k = cv.width / 100;
+    g.drawImage(mapShot(), 0, 0, cv.width, cv.height);
+    for (const n of TOWN_NAMES) {
+        const P = nodesOf(n), on = n === areaSel;
+        g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)); g.closePath();
+        g.fillStyle = on ? 'rgba(255, 122, 26, 0.22)' : 'rgba(255, 255, 255, 0.08)'; g.fill();
+        g.lineWidth = on ? 2.5 : 1.2; g.strokeStyle = on ? '#ff7a1a' : 'rgba(255, 255, 255, 0.55)'; g.setLineDash(cfg.areas?.[n] ? [] : [5, 4]); g.stroke(); g.setLineDash([]);
+        if (!on) {
+            const c = SPOT_COORDS[n];
+            g.font = '600 10px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.85)';
+            g.fillText(n, c.x * k, c.y * k);
+        }
+    }
+    for (const [x, y] of nodesOf(areaSel)) {
+        g.beginPath(); g.arc(x * k, y * k, 5.5, 0, Math.PI * 2);
+        g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#ff7a1a'; g.stroke();
+    }
+}
+const areaPt = (e) => { const cv = $('area-map'), r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.height * 100, 100 / r.width]; };
+function nearNode(x, y, px) { const P = nodesOf(areaSel); let best = -1, bd = 9 * px; P.forEach(([a, b], i) => { const d = Math.hypot(a - x, b - y); if (d < bd) { bd = d; best = i; } }); return best; }
+function nearEdge(x, y, px) {
+    const P = nodesOf(areaSel); let best = -1, bd = 8 * px;
+    for (let i = 0; i < P.length; i++) {
+        const [ax, ay] = P[i], [bx, by] = P[(i + 1) % P.length], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0, d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+function editArea(fn) { editCfg(() => { cfg.areas ||= {}; cfg.areas[areaSel] = nodesOf(areaSel).map(p => p.slice()); fn(cfg.areas[areaSel]); }); applyAreaEdits(cfg.areas); }
+const r2 = (v) => Math.round(Math.max(0, Math.min(100, v)) * 100) / 100;
+$('sheet-body').addEventListener('pointerdown', (e) => {
+    if (e.target.id !== 'area-map' || e.button !== 0) return;
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (i >= 0) { areaDrag = { i, before: JSON.parse(JSON.stringify(cfg)), id: e.pointerId }; e.target.setPointerCapture(e.pointerId); return; }
+    const other = TOWN_NAMES.find(n => n !== areaSel && inPoly(nodesOf(n), x, y));
+    if (other) { areaSel = other; renderPage(); }
+});
+$('sheet-body').addEventListener('pointermove', (e) => {
+    if (!areaDrag || e.target.id !== 'area-map') return;
+    const [x, y] = areaPt(e);
+    cfg.areas ||= {};
+    if (!cfg.areas[areaSel]) cfg.areas[areaSel] = defaultArea(areaSel);
+    cfg.areas[areaSel][areaDrag.i] = [r2(x), r2(y)];
+    drawAreas();
+});
+$('sheet-body').addEventListener('pointerup', (e) => {
+    if (!areaDrag) return;
+    const before = areaDrag.before;
+    areaDrag = null;
+    if (JSON.stringify(before) !== JSON.stringify(cfg)) { pushUndo({ config: before }); applyAreaEdits(cfg.areas); saveSoon(); renderPage(); }
+});
+$('sheet-body').addEventListener('dblclick', (e) => {
+    if (e.target.id !== 'area-map') return;
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (i >= 0) { if (nodesOf(areaSel).length > 3) editArea(P => P.splice(i, 1)); return; }
+    const j = nearEdge(x, y, px);
+    if (j >= 0) editArea(P => P.splice(j + 1, 0, [r2(x), r2(y)]));
+});
+$('sheet-body').addEventListener('contextmenu', (e) => {
+    if (e.target.id !== 'area-map') return;
+    e.preventDefault();
+    const [x, y, px] = areaPt(e), i = nearNode(x, y, px);
+    if (i >= 0 && nodesOf(areaSel).length > 3) editArea(P => P.splice(i, 1));
+});
+
 // ---------- Tamaño del panel de abajo ----------
 // Se arrastra el asa de arriba: entre SHEET_MIN px y el 85% del alto de la ventana; se recuerda
 const SHEET_MIN = 130, sheetMax = () => Math.round(innerHeight * 0.85) - 70;
@@ -1374,9 +1457,11 @@ const PAGES = {
     config: { title: 'Ajustes', tiles: [
         { go: 'storm', icon: 'storm', label: 'Tormenta' },
         { go: 'surge', icon: 'chart', label: 'Storm Surge' },
+        { go: 'areas', icon: 'storm', label: 'Áreas de ciudades' },
     ] },
     storm: { title: 'Tormenta', parent: 'config', render: stormPage },
     surge: { title: 'Storm Surge', parent: 'config', render: surgePage },
+    areas: { title: 'Áreas de ciudades', parent: 'config', render: areasPage },
 };
 let page = null;   // página abierta (null = panel cerrado)
 
@@ -1437,7 +1522,7 @@ function naturePage() {
 }
 
 const MODAL_ROOTS = { items: 'weapons', config: 'storm' };   // (en una ventana en medio: no hace falta ver el mapa; se abre la primera pestaña)
-const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge'] };
+const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge', 'areas'] };
 function openPage(id) {
     if (MODAL_ROOTS[id]) id = MODAL_ROOTS[id];
     page = id;
@@ -1469,6 +1554,7 @@ function renderPage() {
     thumbQueue.length = 0;
     fillThumbs();
     if (page === 'storm') drawStormMap();
+    if (page === 'areas') drawAreas();
 }
 $('scrim').onclick = () => openPage(null);
 $('sheet-body').addEventListener('click', (e) => {
@@ -1478,6 +1564,8 @@ $('sheet-body').addEventListener('click', (e) => {
     if (b.id === 'storm-roll') { drawStormMap(true); return; }
     if (b.id === 'storm-reset') { editCfg(() => { delete cfg.storm; if (cfg.surge) cfg.surge.pct = surgePct(cfg.surge, DEFAULT_STORM.length); }); return; }
     if (b.id === 'surge-balance') { editCfg(() => { cfg.surge = { pct: balanceSurge(stormNow()) }; }); return; }
+    if (b.dataset.area) { areaSel = b.dataset.area; renderPage(); return; }
+    if (b.id === 'area-reset') { editCfg(() => { delete cfg.areas[areaSel]; if (!Object.keys(cfg.areas).length) delete cfg.areas; }); applyAreaEdits(cfg.areas); drawAreas(); return; }
     if (b.id === 'surge-reset') { editCfg(() => { delete cfg.surge; }); return; }
     if (b.dataset.phaseAdd !== undefined) { addPhase(+b.dataset.phaseAdd); return; }
     if (b.dataset.phaseDel !== undefined) { delPhase(+b.dataset.phaseDel); return; }
@@ -1760,7 +1848,7 @@ async function currentWorld() {
         elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
         items: Object.keys(itemEd).length ? itemEd : null,
-        config: cfg.storm || cfg.surge ? cfg : null,
+        config: cfg.storm || cfg.surge || cfg.areas ? cfg : null,
     };
 }
 let saveTimer = null;
