@@ -1410,9 +1410,13 @@ applyEls(false);   // (los pueblos, ya con los cambios del borrador y con cada p
 // una función que pinta su contenido. Las que aún no están hechas salen desactivadas.
 const SOON = 'Próximamente';
 const NOTE = (t) => `<p class="note">${ICON('info')}<span>${t}</span></p>`;
+const STIR = 99;   // (Remover: no es una textura)
 const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
-    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [6, 'Remover', null, 'stir'], [0, 'Quitar pintura', null],
+    [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt],
+    [6, 'Grava', TERRAIN_LAYERS.textures.gravel], [7, 'Fondo', TERRAIN_LAYERS.textures.ground], [8, 'Adoquines', TERRAIN_LAYERS.textures.paving],
+    [9, 'Asfalto', TERRAIN_LAYERS.textures.asphalt], [10, 'Ladrillos', TERRAIN_LAYERS.textures.bricks],
+    [STIR, 'Remover', null, 'stir'], [0, 'Quitar pintura', null],
 ];
 const TOOL_NAMES = { pick: 'Seleccionar', part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
@@ -1478,7 +1482,7 @@ function reliefPage() {
         <div class="opts">${slider('radius', 'Tamaño del pincel', 4, 80, 1, ' m')}${slider('strength', 'Fuerza', 1, 10, 1)}</div>
         ${NOTE('En los pueblos también se puede: las casas y los objetos se quedan donde están, en su sitio de la cuadrícula.')}`;
 }
-const paintBrush = (mx, my) => paintIdx === 6 ? stirPaint(mx, my, set.paintRadius, stroke.paint) : paintCircle(mx, my, set.paintRadius, paintIdx, stroke.paint);
+const paintBrush = (mx, my) => paintIdx === STIR ? stirPaint(mx, my, set.paintRadius, stroke.paint) : paintCircle(mx, my, set.paintRadius, paintIdx, stroke.paint);
 function paintPage() {
     return `<div class="tiles">${TEXTURES.map(([i, label, src, icon]) => `<button class="tex${paintIdx === i ? ' on' : ''}" data-paint="${i}"${icon === 'stir' ? ' title="Mezcla lo pintado con lo de alrededor y quita pintura suelta: bordes irregulares y más natural"' : ''}>
         ${src ? `<img src="${src}" alt="">` : `<i>${ICON(icon || 'noPaint')}</i>`}${label}</button>`).join('')}</div>

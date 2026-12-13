@@ -7,3 +7,8 @@ ambientCG (ambientcg.com), licencia CC0. Solo el mapa de color (1K).
 - nieve.jpg: Snow010A
 - arena.jpg: Ground093C
 - tierra.jpg: Ground051
+- grava.jpg: Gravel020 (fondo de los ríos; se puede pintar)
+- fondo.jpg: Ground108 (fondo del mar y de los lagos; se puede pintar)
+- adoquines.jpg: PavingStones151 (plazas; se puede pintar)
+- asfalto.jpg: Road012B (calles de los pueblos; se puede pintar)
+- ladrillos.jpg: Bricks113A (aceras; se puede pintar)

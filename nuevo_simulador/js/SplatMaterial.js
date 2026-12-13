@@ -19,6 +19,12 @@ import * as THREE from 'three';
 
 export const SPLAT_LAYERS = ['grass', 'rock', 'snow', 'sand']; // orden = canales R, G, B, A del splat
 export const TEXTURE_LAYERS = [...SPLAT_LAYERS, 'dirt'];       // la tierra sale de la hierba (ruido + pendiente)
+// Capas que solo salen pintadas (editor) o puestas solas (fondos del agua, calles y plazas de los pueblos).
+// Van con la tierra en una textura de varias capas (una sola unidad de textura en la GPU).
+export const EXTRA_LAYERS = ['gravel', 'ground', 'paving', 'asphalt', 'bricks'];
+const ARRAY_LAYERS = ['dirt', ...EXTRA_LAYERS];
+const ARRAY_RES = 1024;
+const EXTRA_TILE = [3.5, 6, 4, 9, 3];   // metros por repetición: grava, fondo, adoquines, asfalto, ladrillos
 
 // ---------- Texturas repetibles procedurales ----------
 const TILE_RES = 512;
@@ -60,6 +66,11 @@ const LAYER_GEN = {
         color: new THREE.Color(1, 0.72, 0.35), range: [0.72, 0.92],
         lum: (u, v) => 0.72 + tileFbm(u, v, 5) * 0.14 + (Math.sin((u * 10 + tileFbm(u, v, 2, 3) * 2.5) * Math.PI * 2) * 0.5 + 0.5) * 0.06,
     },
+    gravel: { color: new THREE.Color(0.45, 0.45, 0.43), range: [0.3, 0.75], lum: (u, v, x, y) => 0.4 + tileFbm(u, v, 24, 3) * 0.3 + (hash(x * 3, y * 5) > 0.9 ? 0.15 : 0) },
+    ground: { color: new THREE.Color(0.55, 0.47, 0.36), range: [0.35, 0.7], lum: (u, v) => 0.45 + tileFbm(u, v, 8) * 0.2 },
+    paving: { color: new THREE.Color(0.55, 0.52, 0.48), range: [0.3, 0.8], lum: (u, v) => 0.5 + tileFbm(u, v, 6) * 0.1 - ((u * 16 % 1) < 0.06 || (v * 16 % 1) < 0.06 ? 0.2 : 0) },
+    asphalt: { color: new THREE.Color(0.3, 0.3, 0.3), range: [0.3, 0.6], lum: (u, v, x, y) => 0.4 + tileFbm(u, v, 32, 2) * 0.12 + (hash(x, y) > 0.97 ? 0.08 : 0) },
+    bricks: { color: new THREE.Color(0.6, 0.5, 0.42), range: [0.3, 0.8], lum: (u, v) => 0.5 + tileFbm(u, v, 6) * 0.1 - ((v * 16 % 1) < 0.08 || ((u * 8 + (Math.floor(v * 16) % 2) * 0.5) % 1) < 0.04 ? 0.22 : 0) },
     // Tierra: grumos y piedrecillas
     dirt: {
         color: new THREE.Color(0.62, 0.43, 0.27), range: [0.3, 0.7],
@@ -83,7 +94,7 @@ function layerTexture(data, n, srgb = true) {
 export function createProceduralLayers(res = TILE_RES) {
     const toSRGB = (l) => Math.round(Math.pow(Math.max(0, Math.min(1, l)), 1 / 2.2) * 255);
     const layers = {};
-    for (const name of TEXTURE_LAYERS) {
+    for (const name of [...TEXTURE_LAYERS, ...EXTRA_LAYERS]) {
         const { color, lum, range } = LAYER_GEN[name], data = new Uint8Array(res * res * 4);
         for (let y = 0; y < res; y++) for (let x = 0; x < res; x++) {
             const l = lum(x / res, y / res, x, y), lin = Math.pow(Math.max(0, Math.min(1, l)), 2.2), o = (y * res + x) * 4;
@@ -128,12 +139,12 @@ export function createNormalTexture(res = 256, base = 4, strength = 2.5) {
 // Las fotos (JPG sin alfa) se ajustan al tono de la capa generada (la hierba del todo: el tono por bioma
 // la recolorea respecto a GRASS_REF; el resto a medias, conservando algo de su color) y el relieve para
 // la mezcla sale de su luminosidad.
-const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5 };
+const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5, gravel: 0, ground: 0, paving: 0, asphalt: 0, bricks: 0 };
 export async function loadSplatLayers(urls = {}) {
     const loader = new THREE.ImageLoader(), layers = createProceduralLayers();
     const lin = (v) => Math.pow(v / 255, 2.2), srgb = (l) => Math.round(Math.pow(Math.max(0, Math.min(1, l)), 1 / 2.2) * 255);
     const avgLin = (d) => { const a = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) a[c] += lin(d[i + c]); const n = d.length / 4; return a.map(v => v / n); };
-    await Promise.all(TEXTURE_LAYERS.filter(n => urls[n]).map(async (name) => {
+    await Promise.all([...TEXTURE_LAYERS, ...EXTRA_LAYERS].filter(n => urls[n]).map(async (name) => {
         try {
             const img = await loader.loadAsync(urls[name]);
             const n = Math.min(1024, img.width), cv = document.createElement('canvas');
@@ -141,7 +152,7 @@ export async function loadSplatLayers(urls = {}) {
             const cx = cv.getContext('2d', { willReadFrequently: true });
             cx.drawImage(img, 0, 0, n, n);
             const data = new Uint8Array(cx.getImageData(0, 0, n, n).data.buffer);
-            const want = avgLin(layers[name].image.data), have = avgLin(data), k = MATCH_TONE[name] ?? 0.5;
+            const k = MATCH_TONE[name] ?? 0.5, want = k ? avgLin(layers[name].image.data) : [1, 1, 1], have = k ? avgLin(data) : [1, 1, 1];
             const fac = want.map((w, c) => Math.pow(w / Math.max(1e-4, have[c]), k));
             let lo = 1, hi = 0;
             const L = new Float32Array(n * n);
@@ -158,7 +169,28 @@ export async function loadSplatLayers(urls = {}) {
             console.warn(`[Terreno] No se pudo cargar la textura de ${name} (${urls[name]}), se usa la generada`, e);
         }
     }));
+    layers.extra = buildArray(layers);
     return layers;
+}
+// Tierra + capas extra en una DataArrayTexture (todas a ARRAY_RES; las generadas, de 512, se amplían)
+function buildArray(layers) {
+    const N = ARRAY_RES, out = new Uint8Array(N * N * 4 * ARRAY_LAYERS.length);
+    ARRAY_LAYERS.forEach((name, l) => {
+        const t = layers[name] || layers.sand, src = t.image.data, n = t.image.width, o0 = l * N * N * 4;
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const si = ((Math.floor(y * n / N)) * n + Math.floor(x * n / N)) * 4, di = o0 + (y * N + x) * 4;
+            out[di] = src[si]; out[di + 1] = src[si + 1]; out[di + 2] = src[si + 2]; out[di + 3] = src[si + 3];
+        }
+    });
+    const tex = new THREE.DataArrayTexture(out, N, N, ARRAY_LAYERS.length);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
 }
 
 // ---------- Material ----------
@@ -176,7 +208,9 @@ vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
 const FRAG_PARS = /* glsl */`
-uniform sampler2D tSplat, tGrass, tRock, tSnow, tSand, tDirt, tNoise;
+uniform sampler2D tSplat, tGrass, tRock, tSnow, tSand, tNoise;
+uniform highp sampler2DArray tExtra;   // 0 tierra, 1 grava, 2 fondo, 3 adoquines, 4 asfalto, 5 ladrillos
+uniform float uExtraScale[6];
 uniform vec4 uTileScale;   // repeticiones por metro de cada capa (hierba, roca, nieve, arena)
 uniform float uDirtScale;
 uniform float uBlendDepth; // anchura de la transición en la mezcla por altura
@@ -197,7 +231,7 @@ uniform vec3 uGrassRef, uDesertRock;
 uniform sampler2D tOverlay;
 #endif
 #ifdef USE_SPLAT_PAINT
-uniform sampler2D tPaint, tPaintDirt;
+uniform sampler2D tPaint, tPaintDirt, tPaint2;
 #endif
 #ifdef USE_SPLAT_AO
 uniform sampler2D tTerrainAO;
@@ -211,6 +245,11 @@ varying vec3 vTerrainNormal;
 vec4 splatLayer(sampler2D t, vec2 p, float far) {
     vec4 a = texture(t, p);
     vec4 b = texture(t, mat2(0.8, -0.6, 0.6, 0.8) * p * 0.21 + vec2(0.37, 0.71));
+    return mix(a, b, 0.35 + 0.65 * far);
+}
+vec4 splatLayerA(float layer, vec2 p, float far) {
+    vec4 a = texture(tExtra, vec3(p, layer));
+    vec4 b = texture(tExtra, vec3(mat2(0.8, -0.6, 0.6, 0.8) * p * 0.21 + vec2(0.37, 0.71), layer));
     return mix(a, b, 0.35 + 0.65 * far);
 }
 // Proyección triplanar (para la roca de las laderas: desde arriba se estiraría)
@@ -246,11 +285,14 @@ float splatHeight = 0.0;
 float splatRough = uRoughness.x;
 vec3 ground = vec3(0.0);
 vec4 pw = vec4(0.0);
-float pd = 0.0, painted = 0.0;
+float pd = 0.0, pb = 0.0, painted = 0.0, manual = 0.0;
+vec4 px = vec4(0.0);   // grava, fondo, adoquines, asfalto (pb: ladrillos)
 #ifdef USE_SPLAT_PAINT
 pw = texture(tPaint, splatUv);
-pd = texture(tPaintDirt, splatUv).r;
-painted = clamp(dot(pw, vec4(1.0)) + pd, 0.0, 1.0);
+vec3 pdb = texture(tPaintDirt, splatUv).rgb;
+pd = pdb.r; pb = pdb.g; manual = pdb.b;
+px = texture(tPaint2, splatUv);
+painted = clamp(dot(pw, vec4(1.0)) + pd + dot(px, vec4(1.0)) + pb, 0.0, 1.0);
 #endif
 #ifdef USE_SPLAT_OVERLAY
 vec4 ov = texture(tOverlay, vTerrainUv);
@@ -262,7 +304,7 @@ if (ov.a > 0.01 && ov.a < 0.985) {
     ov.rgb = mix(uDirtColor * (0.8 + 0.4 * nFine.g), ov.rgb, smoothstep(0.45, 0.95, e + (nFine.a - 0.5) * 0.3));
     ov.a = smoothstep(0.12, 0.7, e + (nFine.a - 0.5) * 0.45);
 }
-ov.a *= 1.0 - painted;   // lo pintado tapa carreteras, suelo de los pueblos y fondos
+ov.a *= 1.0 - manual;   // lo pintado a mano tapa carreteras y suelo de los pueblos (el automático va debajo)
 if (ov.a < 0.995) {
 #endif
     float far = smoothstep(uFarRange.x, uFarRange.y, distance(cameraPosition, vTerrainPos));
@@ -286,17 +328,29 @@ if (ov.a < 0.995) {
     if (sw.y > 0.003) c1 = slope > 0.22 ? triplanar(tRock, vTerrainPos, tN, uTileScale.y) : splatLayer(tRock, wp * uTileScale.y, far);
     if (sw.z > 0.003) c2 = splatLayer(tSnow, wp * uTileScale.z, far);
     if (sw.w > 0.003) c3 = splatLayer(tSand, wp * uTileScale.w, far);
-    if (wDirt > 0.003) c4 = splatLayer(tDirt, wp * uDirtScale, far);
+    if (wDirt > 0.003) c4 = splatLayerA(0.0, wp * uDirtScale, far);
+    vec4 e0 = vec4(0.0), e1 = vec4(0.0), e2 = vec4(0.0), e3 = vec4(0.0), e4 = vec4(0.0);
+    if (px.x > 0.003) e0 = splatLayerA(1.0, wp * uExtraScale[1], far);
+    if (px.y > 0.003) e1 = splatLayerA(2.0, wp * uExtraScale[2], far);
+    if (px.z > 0.003) e2 = splatLayerA(3.0, wp * uExtraScale[3], far);
+    if (px.w > 0.003) e3 = splatLayerA(4.0, wp * uExtraScale[4], far);
+    if (pb > 0.003) e4 = splatLayerA(5.0, wp * uExtraScale[5], far);
     // Mezcla por altura: peso + relieve de la capa; solo cuentan las capas a menos de uBlendDepth de la
     // más alta (transición suave, sin el "fundido" borroso de una mezcla lineal)
     vec4 present = step(vec4(0.003), sw);
     float presentD = step(0.003, wDirt);
     vec4 h = (sw + vec4(c0.a, c1.a, c2.a, c3.a) * uHeightBlend) * present - (1.0 - present) * 10.0;
     float hD = (wDirt + c4.a * uHeightBlend) * presentD - (1.0 - presentD) * 10.0;
-    float top = max(max(max(h.x, h.y), max(h.z, h.w)), hD) - uBlendDepth;
+    vec4 presentX = step(vec4(0.003), px);
+    float presentB = step(0.003, pb);
+    vec4 hX = (px + vec4(e0.a, e1.a, e2.a, e3.a) * uHeightBlend) * presentX - (1.0 - presentX) * 10.0;
+    float hB = (pb + e4.a * uHeightBlend) * presentB - (1.0 - presentB) * 10.0;
+    float top = max(max(max(max(h.x, h.y), max(h.z, h.w)), hD), max(max(max(hX.x, hX.y), max(hX.z, hX.w)), hB)) - uBlendDepth;
     vec4 b = max(h - top, 0.0);
     float bD = max(hD - top, 0.0);
-    float bSum = max(dot(b, vec4(1.0)) + bD, 1e-5);
+    vec4 bX = max(hX - top, 0.0);
+    float bB = max(hB - top, 0.0);
+    float bSum = max(dot(b, vec4(1.0)) + bD + dot(bX, vec4(1.0)) + bB, 1e-5);
     vec3 col0 = c0.rgb * uLayerColors[0], col1 = c1.rgb * uLayerColors[1];
 #ifdef USE_SPLAT_TINT
     vec4 tn = texture(tTint, splatUv);
@@ -305,9 +359,10 @@ if (ov.a < 0.995) {
 #endif
     col0 *= mix(vec3(1.0), uDarkGrass, darkT);        // hierba clara / oscura
     vec3 col4 = c4.rgb * mix(vec3(1.0), vec3(1.08, 0.95, 0.85), nMid.r);
-    ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD) / bSum;
-    splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD) / bSum;
-    splatRough = (uRoughness.x * b.x + uRoughness.y * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD) / bSum;
+    ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD
+        + e0.rgb * bX.x + e1.rgb * bX.y + e2.rgb * bX.z + e3.rgb * bX.w + e4.rgb * bB) / bSum;
+    splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD + e0.a * bX.x + e1.a * bX.y + e2.a * bX.z + e3.a * bX.w + e4.a * bB) / bSum;
+    splatRough = (uRoughness.x * b.x + uRoughness.y * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
     // Variación sutil de brillo, saturación y tono a gran escala (sin zonas uniformes)
     float lum = dot(ground, vec3(0.2126, 0.7152, 0.0722));
     ground = mix(vec3(lum), ground, 1.0 + (nMacro.b - 0.5) * 0.5 * uVariation);
@@ -373,7 +428,8 @@ export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4
         uTerrainSize: { value: size.clone() },
         tSplat: { value: splat },
         tGrass: { value: layers.grass }, tRock: { value: layers.rock }, tSnow: { value: layers.snow }, tSand: { value: layers.sand },
-        tDirt: { value: layers.dirt || layers.sand },
+        tExtra: { value: layers.extra || buildArray(layers) },
+        uExtraScale: { value: [1 / (tileMeters[4] || 4), ...(EXTRA_TILE).map(m => 1 / m)] },
         tNoise: { value: createNoiseTexture() },
         uTileScale: { value: new THREE.Vector4(...tileMeters.slice(0, 4).map(m => 1 / m)) },
         uDirtScale: { value: 1 / (tileMeters[4] || 4) },
@@ -406,6 +462,7 @@ export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4
     if (paint) {
         uniforms.tPaint = { value: paint.weights };
         uniforms.tPaintDirt = { value: paint.dirt };
+        uniforms.tPaint2 = { value: paint.extra };
         defines.USE_SPLAT_PAINT = '';
     }
     if (ao) defines.USE_SPLAT_AO = '';
