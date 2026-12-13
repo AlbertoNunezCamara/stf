@@ -40,8 +40,79 @@ float stfNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(stfHash(i), stfHash(i + vec2(1, 0)), f.x), mix(stfHash(i + vec2(0, 1)), stfHash(i + vec2(1, 1)), f.x), f.y);
 }`;
+
+// ---------- Relieve (mapas de normales generados, sin descargas) ----------
+// Cada clase de superficie tiene una textura de relieve repetible, en metros del mundo (PERIOD), que
+// casa con el dibujo de color del shader: revoco con grano y desconchones, ladrillos con llaga
+// hundida, tablas con junta y veta, y tejas con su escalón.
+const RELIEF_PERIOD = { wall: [2, 2], brick: [1.2, 1.0], wood: [2.0, 1.1], roof: [0.42, 0.64] };
+const RELIEF_STRENGTH = { wall: 0.12, brick: 0.45, wood: 0.35, roof: 0.55 };
+const reliefCache = {};
+function rHash(x, y, s = 0) { const h = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return h - Math.floor(h); }
+// Ruido de valor repetible con periodo p (enteros) en cada eje
+function rNoise(x, y, px, py, s = 0) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const h = (a, b) => rHash(((a % px) + px) % px, ((b % py) + py) % py, s);
+    return (h(xi, yi) * (1 - u) + h(xi + 1, yi) * u) * (1 - v) + (h(xi, yi + 1) * (1 - u) + h(xi + 1, yi + 1) * u) * v;
+}
+function rFbm(x, y, px, py, oct, s = 0) {
+    let a = 0, amp = 0.5, f = 1;
+    for (let o = 0; o < oct; o++) { a += amp * rNoise(x * f, y * f, px * f, py * f, s + o); amp *= 0.5; f *= 2; }
+    return a;
+}
+function reliefHeight(kind, u, v) {   // u, v en [0, 1): altura 0..1
+    const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    if (kind === 'brick') {
+        const row = v * 4, ri = Math.floor(row), col = (u * 1.2 + (ri % 2) * 0.3) / 0.6, ci = Math.floor(col);
+        const fr = row - ri, fc = col - ci;
+        const e = Math.min(sm(0, 0.12, fr), sm(0, 0.12, 1 - fr), sm(0, 0.06, fc), sm(0, 0.06, 1 - fc));
+        return 0.2 + 0.8 * e * (0.85 + 0.15 * rFbm(u * 24, v * 20, 24, 20, 3, ci + ri * 7)) - 0.05 * rHash(ci, ri, 3);
+    }
+    if (kind === 'wood') {
+        const row = v * 5, fr = row - Math.floor(row);
+        const seam = Math.min(sm(0, 0.07, fr), sm(0, 0.04, 1 - fr));
+        const grain = rFbm(u * 6, v * 90, 6, 90, 3, Math.floor(row));
+        return 0.3 + 0.55 * seam + 0.15 * grain * seam;
+    }
+    if (kind === 'roof') {
+        const row = v * 2, ri = Math.floor(row), fr = row - ri;
+        const col = u + (ri % 2) * 0.5, fc = col - Math.floor(col);
+        const gap = Math.min(sm(0, 0.05, fc), sm(0, 0.05, 1 - fc));
+        // cada teja es más gruesa abajo (donde monta sobre la de debajo): escalón en fr = 0
+        return (0.25 + 0.75 * (1 - fr) * sm(0, 0.08, fr)) * (0.6 + 0.4 * gap) + 0.05 * rFbm(u * 8, v * 12, 8, 12, 2, 5);
+    }
+    // Revoco: grano, ondulación suave y algún desconchón
+    const base = rFbm(u * 8, v * 8, 8, 8, 4, 1) * 0.6 + rFbm(u * 40, v * 40, 40, 40, 2, 2) * 0.4;
+    const chip = sm(0.72, 0.78, rFbm(u * 5, v * 5, 5, 5, 3, 9));
+    return base * 0.8 - chip * 0.35;
+}
+function reliefTexture(kind) {
+    if (reliefCache[kind]) return reliefCache[kind];
+    const [pw, ph] = RELIEF_PERIOD[kind], res = 256, rx = res, ry = Math.max(64, Math.round(res * ph / pw / 8) * 8);
+    const h = new Float32Array(rx * ry);
+    for (let y = 0; y < ry; y++) for (let x = 0; x < rx; x++) h[y * rx + x] = reliefHeight(kind, x / rx, y / ry);
+    const at = (x, y) => h[((y + ry) % ry) * rx + (x + rx) % rx];
+    const data = new Uint8Array(rx * ry * 4), k = RELIEF_STRENGTH[kind] * 6;
+    // (pendiente por metro: la textura mide pw × ph metros)
+    const sx = k * rx / pw / 64, sy = k * ry / ph / 64;
+    for (let y = 0; y < ry; y++) for (let x = 0; x < rx; x++) {
+        const dx = (at(x + 1, y) - at(x - 1, y)) * sx, dy = (at(x, y + 1) - at(x, y - 1)) * sy;
+        const l = Math.hypot(dx, dy, 1), o = (y * rx + x) * 4;
+        data[o] = (-dx / l * 0.5 + 0.5) * 255; data[o + 1] = (-dy / l * 0.5 + 0.5) * 255; data[o + 2] = (1 / l * 0.5 + 0.5) * 255; data[o + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, rx, ry, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+    return (reliefCache[kind] = t);
+}
+
 function surfaceDetail(mat, kind) {
+    const relief = reliefTexture(kind), period = RELIEF_PERIOD[kind];
     mat.onBeforeCompile = (sh) => {
+        sh.uniforms.tStfRelief = { value: relief };
+        sh.uniforms.uStfPeriod = { value: new THREE.Vector2(...period) };
         sh.vertexShader = sh.vertexShader
             .replace('#include <common>', '#include <common>\nattribute float aStfBox; varying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;')
             .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -62,10 +133,25 @@ function surfaceDetail(mat, kind) {
                     vStfAx = normalize(stfM[0].xyz); vStfAy = normalize(stfM[1].xyz); vStfAz = normalize(stfM[2].xyz);
                 }`);
         sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;' + SURF_GLSL)
+            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;\nuniform sampler2D tStfRelief; uniform vec2 uStfPeriod;' + SURF_GLSL)
             // Aristas biseladas (de 6 cm en el mundo, aunque la caja esté escalada): cerca de una arista
             // la normal se inclina hacia la cara de al lado, y la luz dibuja el canto redondeado
             .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+                {
+                    // Relieve: normal de la textura (u a lo largo de la cara, v hacia arriba por la cara)
+                    vec3 Nw = normalize(vStfN), an = abs(Nw);
+                    vec3 T, Bt; vec2 ruv;
+                    if (${kind === 'roof' ? 'false' : 'an.y > 0.6'}) { T = vec3(1.0, 0.0, 0.0); Bt = vec3(0.0, 0.0, 1.0); ruv = vStfW.xz; }
+                    else {
+                        T = an.x > an.z ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+                        Bt = normalize(vec3(0.0, 1.0, 0.0) - Nw * Nw.y);
+                        ruv = vec2(an.x > an.z ? vStfW.z : vStfW.x, vStfW.y);
+                    }
+                    vec3 tn = texture2D(tStfRelief, ruv / uStfPeriod).xyz * 2.0 - 1.0;
+                    ${kind === 'roof' ? '' : 'if (an.y > 0.6) tn.xy *= 0.4;'}
+                    tn.xy *= smoothstep(0.3, 1.2, vStfSize);   // (marcos, barandillas…: casi lisos)
+                    normal = normalize(mat3(viewMatrix) * normalize(T * tn.x + Bt * tn.y + Nw * tn.z));
+                }
                 if (vStfBox > 0.5) {
                     vec3 p = (vStfL - vec3(0.0, 0.5, 0.0)) * vStfS, hs = vStfS * 0.5;
                     vec3 d = hs - abs(p);
