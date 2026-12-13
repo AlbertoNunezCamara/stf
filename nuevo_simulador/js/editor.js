@@ -11,7 +11,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
-import { applyElementEdits, buildTownMeshes, elementTransform } from './Towns3D.js';
+import { applyElementEdits, buildTownMeshes, elementTransform, elementParts } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -273,7 +273,7 @@ function travel(from, to) {
     if (step.paint) back.paint = restorePaint(step.paint);
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
-    if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; applyEls(); renderPage(); }
+    if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; partSel = []; applyEls(); renderPage(); }
     if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
         back.relief = new Map();
@@ -546,8 +546,9 @@ function nodeWidth(d) {
 // mueven de 4 en 4 m y giran de 90 en 90°; los demás, libres.
 const towns = world.towns;
 let els = JSON.parse(JSON.stringify(info.edits?.elements || { edits: {}, add: [] }));
-els.edits ||= {}; els.add ||= [];
+els.edits ||= {}; els.add ||= []; els.prefabs ||= [];
 let elSel = null, placing = null, elFolder = null, elDirty = false;
+let partSel = [], partsEl = null;   // piezas seleccionadas [{ id, pid }] y edificio abierto en Piezas
 const elQuery = { q: '', town: '', sort: 'name' };
 const EL_NAMES = {
     officeTower: 'Torre de oficinas', apartment: 'Bloque de pisos', midrise: 'Edificio', shop: 'Tienda', supermarket: 'Supermercado',
@@ -606,7 +607,7 @@ const snapEls = () => JSON.parse(JSON.stringify(els));
 // Vuelve a montar los pueblos con los cambios (y el suelo pintado de debajo, si hace falta)
 let groundTimer = null;
 function applyEls(ground = true) {
-    applyElementEdits(towns, els);
+    applyElementEdits(towns, els, true);
     buildTownMeshes(scene, towns);
     if (ground) { clearTimeout(groundTimer); groundTimer = setTimeout(() => refreshTerrainAll(), 250); }
     drawElSel();
@@ -630,7 +631,7 @@ function pickElement(cx, cy) {
     if (!g) return null;
     for (const h of elRay.intersectObject(g, true)) {
         const it = h.object.userData.items?.[h.instanceId];
-        if (it?.el) return { id: it.el, point: h.point };
+        if (it?.el) return { id: it.el, part: it.part || null, point: h.point };
         if (it) return null;   // (calles, suelos de plaza...: no se pueden mover)
     }
     return null;
@@ -661,6 +662,7 @@ function elPivot(info) {
     return new THREE.Vector3(X.px + info.t[0], info.e.y + info.t[1], X.pz + info.t[2]);
 }
 function drawElSel() {
+    if (tool === 'part') return drawPartSel();
     const info = tool === 'element' && elInfo(elSel);
     if (!info) { elSel = tool === 'element' ? null : elSel; selBox.visible = false; if (egizmo.object === eObj && !chestSel()) egizmo.detach(); return; }
     selBox.box.copy(elBounds(elSel));
@@ -673,15 +675,16 @@ egizmo.addEventListener('dragging-changed', (e) => {
     if (e.value) {
         const ch = chestSel();
         if (ch) { eDrag = { chest: true, start: eObj.position.clone(), snap: snapChests() }; return; }
-        const info = elInfo(elSel);
+        const ps = tool === 'part' && partSel.length === 1 && partInfo(partSel[0]);
+        const info = ps ? ps.info : elInfo(elSel);
         if (!info) return;
-        const inst = [];
+        const inst = [], mine = ps ? (it) => it.el === ps.info.id && it.part === ps.part.id : (it) => it.el === elSel;
         towns._groups.get(scene)?.traverse(o => {
             const list = o.userData.items;
             if (!list) return;
-            list.forEach((it, k) => { if (it.el === elSel) { const m = new THREE.Matrix4(); o.getMatrixAt(k, m); inst.push([o, k, m]); o.frustumCulled = false; } });
+            list.forEach((it, k) => { if (mine(it)) { const m = new THREE.Matrix4(); o.getMatrixAt(k, m); inst.push([o, k, m]); o.frustumCulled = false; } });
         });
-        eDrag = { info, start: eObj.position.clone(), inst, box: selBox.box.clone() };
+        eDrag = { info, ps, grid: ps ? ps.part.grid : info.e.grid, start: eObj.position.clone(), inst, box: selBox.box.clone() };
         return;
     }
     const d = eDrag;
@@ -690,6 +693,7 @@ egizmo.addEventListener('dragging-changed', (e) => {
     if (d.chest) { pushUndo({ chests: d.snap }); saveSoon(); renderPage(); return; }
     const off = eObj.position.clone().sub(d.start);
     if (off.lengthSq() < 1e-6) return;
+    if (d.ps) { movePart(d.ps, off); return; }
     const t = d.info.t;
     editEls(() => setElT(d.info, [t[0] + off.x, t[1] + off.y, t[2] + off.z, t[3]]));
 });
@@ -704,7 +708,7 @@ egizmo.addEventListener('objectChange', () => {
     }
     // De 4 en 4 m (las de la rejilla), libre las demás
     const off = p.clone().sub(d.start);
-    if (d.info.e.grid) for (const ax of ['x', 'y', 'z']) off[ax] = Math.round(off[ax] / TILE_M) * TILE_M;
+    if (d.grid) for (const ax of ['x', 'y', 'z']) off[ax] = Math.round(off[ax] / TILE_M) * TILE_M;
     p.copy(d.start).add(off);
     const m4 = new THREE.Matrix4().makeTranslation(off.x, off.y, off.z), m = new THREE.Matrix4();
     for (const [mesh, k, orig] of d.inst) { mesh.setMatrixAt(k, m.multiplyMatrices(m4, orig)); mesh.instanceMatrix.needsUpdate = true; }
@@ -734,17 +738,19 @@ function deleteEl() {
 }
 // Poner una copia de src en el punto del mapa (mx, my)
 function placeEl(src, mx, my) {
-    const e = towns._orig.byId.get(src);
+    const pf = src.startsWith('pf:') ? els.prefabs[+src.slice(3)] : null;
+    const e = towns._orig.byId.get(pf ? pf.src : src);
     if (!e) return;
     const X = elementTransform(e, [0, 0, 0, 0]);
     let dx = toWorldX(mx) - X.px, dz = toWorldZ(my) - X.pz, dy;
     if (e.grid) {
         dx = Math.round(dx / TILE_M) * TILE_M; dz = Math.round(dz / TILE_M) * TILE_M;
-        const F = Math.min(...e.pieces.map(q => q.base));
+        const F = Math.min(...e.pieces.map(q => q.base));   // (el suelo de abajo del edificio original)
         dy = gridLevel(groundAt(mx, my) + 1) - F;   // (el suelo del edificio en la rejilla, a ras del terreno)
         if (gridLevel(groundAt(mx, my) + 1) < groundAt(mx, my) - 0.2) dy += LEVEL_M;
     } else dy = groundAt(mx, my) - 0.1 - e.y;
-    editEls(() => { els.add.push({ src, t: [dx, dy, dz, 0] }); elSel = 'add:' + (els.add.length - 1); });
+    const extra = pf ? { only: pf.only.slice(), parts: JSON.parse(JSON.stringify(pf.parts || {})) } : {};
+    editEls(() => { els.add.push({ src: pf ? pf.src : src, t: [dx, dy, dz, 0], ...extra }); elSel = 'add:' + (els.add.length - 1); });
 }
 function flyTo(wx, wy, wz, dist = 60) {
     const dir = camera.position.clone().sub(controls.target).normalize();
@@ -752,10 +758,11 @@ function flyTo(wx, wy, wz, dist = 60) {
     camera.position.set(wx, wy, wz).addScaledVector(dir, dist);
     controls.update();
 }
-$('el-rotl').onclick = () => chestSel() ? rotateChest(-1) : rotateEl(-1);
-$('el-rotr').onclick = () => chestSel() ? rotateChest(1) : rotateEl(1);
-$('el-dup').onclick = () => duplicateEl();
-$('el-del').onclick = () => chestSel() ? deleteChest() : deleteEl();
+$('el-rotl').onclick = () => chestSel() ? rotateChest(-1) : tool === 'part' ? rotatePart(-1) : rotateEl(-1);
+$('el-rotr').onclick = () => chestSel() ? rotateChest(1) : tool === 'part' ? rotatePart(1) : rotateEl(1);
+$('el-dup').onclick = () => tool === 'part' ? duplicatePart() : duplicateEl();
+$('el-del').onclick = () => chestSel() ? deleteChest() : tool === 'part' ? deleteParts() : deleteEl();
+$('el-pf').onclick = () => makePrefab();
 
 // Lista de elementos (con buscador, filtro por pueblo y orden)
 function elToolbar() {
@@ -774,11 +781,19 @@ function elMatches(list) {
         : (a, b) => elName(a).localeCompare(elName(b), 'es') || (a.town || '').localeCompare(b.town || '', 'es'));
     return out;
 }
-const placeNote = () => placing ? NOTE(`Haz clic en el mapa para poner <b>${elName(towns._orig.byId.get(placing))}</b>. <kbd>Esc</kbd> para cancelar.`)
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const placingName = () => placing.startsWith('pf:') ? esc(els.prefabs[+placing.slice(3)]?.name || '') : elName(towns._orig.byId.get(placing));
+const placeNote = () => placing ? NOTE(`Haz clic en el mapa para poner <b>${placingName()}</b>. <kbd>Esc</kbd> para cancelar.`)
     : NOTE('Pulsa una tarjeta para poner una copia en el mapa, o pulsa cualquier casa u objeto del mapa para moverlo con las flechas, girarlo, copiarlo o quitarlo.');
 function prefabPage() {
     const list = elMatches(towns.elements.filter(e => e.grid));
-    return `<div class="el-page">${elToolbar()}${placeNote()}<div class="cards">${list.map(e => `<div class="card${placing === e.id ? ' on' : ''}">
+    const q = elQuery.q.trim().toLowerCase();
+    const mine = els.prefabs.map((p, i) => [p, i]).filter(([p]) => !q || p.name.toLowerCase().includes(q));
+    const own = mine.length ? `<h4>Mis prefabricados</h4><div class="cards">${mine.map(([p, i]) => `<div class="card${placing === 'pf:' + i ? ' on' : ''}">
+        <button data-place="pf:${i}" title="Poner una copia">${ICON('pieces')}<span><b>${esc(p.name)}</b><small>${p.only.length} piezas</small></span></button>
+        <button class="icon-btn sm" data-rename="${i}" title="Cambiar el nombre">${ICON('edit')}</button>
+        <button class="icon-btn sm danger" data-unpf="${i}" title="Quitar de la lista">${ICON('trash')}</button></div>`).join('')}</div><h4>Del mapa</h4>` : '';
+    return `<div class="el-page">${elToolbar()}${placeNote()}${own}<div class="cards">${list.map(e => `<div class="card${placing === e.id ? ' on' : ''}">
         <button data-place="${e.id}" title="Poner una copia">${ICON('prefab')}<span><b>${elName(e)}</b><small>${e.town || ''} · ${e.pieces.length} piezas</small></span></button>
         <button class="icon-btn sm" data-locate="${e.id}" title="Ver el original en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
 }
@@ -802,6 +817,143 @@ function locateEl(id) {
     const p = elPivot(info);
     flyTo(p.x, p.y, p.z, info.e.grid ? 70 : 30);
     if (elInfo(id)) { elSel = id; drawElSel(); }
+}
+
+// ---------- Piezas ----------
+// Cada edificio es una carpeta con sus partes (Towns3D.elementParts): paredes, suelos y escaleras (de 4 en 4 m,
+// giran de 90 en 90° dentro de su casilla), tejados, vallas y objetos (libres). Con Shift se eligen varias
+// para hacer un prefabricado propio.
+const plabel = (p) => p.label === p.kind ? EL_NAMES[p.kind] || p.kind : p.label;
+function partInfo(s) {
+    const info = elInfo(s.id);
+    if (!info) return null;
+    const part = elementParts(info.e).byId.get(s.pid);
+    if (!part) return null;
+    const holder = info.add != null ? els.add[info.add] : els.edits[s.id];
+    const ed = holder?.parts?.[s.pid];
+    if (ed?.del || (info.add != null && els.add[info.add].only && !els.add[info.add].only.includes(s.pid))) return null;
+    return { info, part, t: ed?.t || [0, 0, 0, 0] };
+}
+function partHolder(info) {
+    if (info.add != null) return els.add[info.add];
+    els.edits[info.id] ||= {};
+    return els.edits[info.id];
+}
+function setPartT(ps, t) {
+    const h = partHolder(ps.info);
+    h.parts ||= {};
+    if (t.every(v => Math.abs(v) < 1e-6)) delete h.parts[ps.part.id]; else h.parts[ps.part.id] = { t };
+    if (!Object.keys(h.parts).length) delete h.parts;
+    if (ps.info.add == null && !h.t && !h.parts && !h.del) delete els.edits[ps.info.id];
+}
+// Punto de giro de la pieza en el mundo (donde va el gizmo)
+function partPivot(ps) {
+    const X = elementTransform(ps.info.e, ps.info.t);
+    const [x, z] = X.w(ps.part.px + ps.t[0], ps.part.pz + ps.t[2]);
+    return new THREE.Vector3(x, ps.part.y + ps.t[1] + ps.info.t[1] + (ps.part.grid ? 0 : 0.2), z);
+}
+// Desplazamiento en el mundo -> en el sistema del edificio original (si el edificio está girado)
+function toSource(ps, off) {
+    const a = ps.info.t[3] || 0, c = Math.cos(a), s = Math.sin(a);
+    return [off.x * c - off.z * s, off.y, off.x * s + off.z * c];
+}
+function movePart(ps, off) {
+    const [dx, dy, dz] = toSource(ps, off);
+    editEls(() => setPartT(ps, [ps.t[0] + dx, ps.t[1] + dy, ps.t[2] + dz, ps.t[3]]));
+}
+function rotatePart(sign) {
+    const ps = partSel.length === 1 && partInfo(partSel[0]);
+    if (!ps) return;
+    editEls(() => setPartT(ps, [ps.t[0], ps.t[1], ps.t[2], ps.t[3] + sign * (ps.part.grid ? Math.PI / 2 : Math.PI / 12)]));
+}
+function deleteParts() {
+    const list = partSel.map(partInfo).filter(Boolean);
+    if (!list.length) return;
+    editEls(() => {
+        const drop = new Set();
+        for (const ps of list) {
+            const h = partHolder(ps.info);
+            if (ps.info.add != null && h.only) { h.only = h.only.filter(p => p !== ps.part.id); if (!h.only.length) drop.add(ps.info.add); continue; }
+            h.parts ||= {};
+            h.parts[ps.part.id] = { del: 1 };
+        }
+        els.add = els.add.filter((_, i) => !drop.has(i));
+        partSel = [];
+    });
+}
+function duplicatePart() {
+    const ps = partSel.length === 1 && partInfo(partSel[0]);
+    if (!ps) return;
+    const src = ps.info.add != null ? els.add[ps.info.add].src : ps.info.id, t = ps.info.t, off = TILE_M;
+    editEls(() => {
+        els.add.push({ src, t: [t[0] + off, t[1], t[2] + off, t[3]], only: [ps.part.id], parts: { [ps.part.id]: { t: ps.t.slice() } } });
+        partSel = [{ id: 'add:' + (els.add.length - 1), pid: ps.part.id }];
+    });
+}
+// Prefabricado propio con las piezas elegidas (de un mismo edificio)
+function makePrefab() {
+    const list = partSel.map(partInfo).filter(Boolean);
+    if (!list.length) return;
+    const info = list[0].info, src = info.add != null ? els.add[info.add].src : info.id;
+    const parts = {};
+    for (const ps of list) if (ps.t.some(v => Math.abs(v) > 1e-6)) parts[ps.part.id] = { t: ps.t.slice() };
+    const n = els.prefabs.filter(p => p.src === src).length + 1;
+    editEls(() => els.prefabs.push({ name: `${elName(info.e)} a piezas${n > 1 ? ' ' + n : ''}`, src, only: list.map(ps => ps.part.id), parts }));
+    status(`Prefabricado creado: está en Elementos › Prefabricados › Mis prefabricados.`);
+}
+function partBounds(sels) {
+    const box = new THREE.Box3(), v = new THREE.Vector3(), want = new Set(sels.map(s => s.id + '|' + s.pid));
+    for (const l of towns.kit.items.values()) for (const it of l) if (it.el && want.has(it.el + '|' + it.part)) {
+        const r = Math.max(it[3], it[5]) * 0.5;
+        box.expandByPoint(v.set(it[0] - r, it[1], it[2] - r));
+        box.expandByPoint(v.set(it[0] + r, it[1] + it[4], it[2] + r));
+    }
+    return box;
+}
+function drawPartSel() {
+    partSel = partSel.filter(s => partInfo(s));
+    selBox.visible = false;
+    if (!partSel.length) { if (egizmo.object === eObj) egizmo.detach(); return; }
+    selBox.box.copy(partBounds(partSel));
+    selBox.visible = !selBox.box.isEmpty();
+    const ps = partSel.length === 1 && partInfo(partSel[0]);
+    if (ps) { if (!eDrag) eObj.position.copy(partPivot(ps)); if (egizmo.object !== eObj) egizmo.attach(eObj); }
+    else if (egizmo.object === eObj) egizmo.detach();
+}
+function partClick(e) {
+    const p = pickElement(e.clientX, e.clientY);
+    const s = p && p.part ? { id: p.id, pid: p.part } : null;
+    if (e.shiftKey && s) {
+        const i = partSel.findIndex(q => q.id === s.id && q.pid === s.pid);
+        if (i >= 0) partSel.splice(i, 1);
+        else if (partSel.length && partSel[0].id !== s.id) { partSel = [s]; status('Solo se pueden juntar piezas del mismo edificio.'); }
+        else partSel.push(s);
+    } else partSel = s ? [s] : [];
+    drawPartSel();
+    renderPage();
+}
+function piecesPage() {
+    const list = elMatches(towns.elements.filter(e => e.grid || e.items.length > 6));
+    return `<div class="el-page">${elToolbar()}${NOTE('Abre un edificio para ver sus piezas, o pulsa cualquier pieza del mapa: paredes, suelos y escaleras se mueven de 4 en 4 m y giran de 90 en 90°; tejados, vallas y objetos, libres. Con <kbd>Shift</kbd> eliges varias para hacer un prefabricado.')}
+        <div class="cards">${list.map(e => `<div class="card"><button data-parts="${e.id}">${ICON('folder')}<span><b>${elName(e)}</b><small>${e.town || ''} · ${elementParts(e).list.length} piezas</small></span></button>
+        <button class="icon-btn sm" data-locate="${e.id}" title="Ver en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
+}
+function partsOfPage() {
+    const info = elInfo(partsEl) || { id: partsEl, e: towns._orig.byId.get(partsEl), t: [0, 0, 0, 0] };
+    if (!info.e) return '<p class="empty">Ese edificio ya no está.</p>';
+    const P = elementParts(info.e), groups = new Map(), on = new Set(partSel.filter(s => s.id === info.id).map(s => s.pid));
+    for (const part of P.list) {
+        if (!partInfo({ id: info.id, pid: part.id })) continue;
+        if (!groups.has(plabel(part))) groups.set(plabel(part), []);
+        groups.get(plabel(part)).push(part);
+    }
+    const sel = partSel.length;
+    return `<div class="el-page"><div class="el-tools">
+        <button class="btn sm" data-locate="${info.id}">${ICON('locate')}Ver en el mapa</button>
+        <button class="btn sm primary" id="pf-make" ${sel ? '' : 'disabled'}>${ICON('pieces')}Crear prefabricado${sel ? ` (${sel})` : ''}</button></div>
+        ${NOTE('Pulsa una pieza para elegirla (<kbd>Shift</kbd> para añadir más). Luego muévela con las flechas, gírala, cópiala o quítala.')}
+        ${[...groups].map(([label, parts]) => `<h4>${label} <small>${parts.length}</small></h4><div class="chips">${parts.map((p, n) =>
+            `<button class="chip${on.has(p.id) ? ' on' : ''}" data-part="${info.id}|${p.id}">${p.grid ? `${label} ${n + 1}<small>planta ${p.lvl}</small>` : `${p.kind === 'object' ? label + ' ' + (n + 1) : label}`}</button>`).join('')}</div>`).join('')}</div>`;
 }
 
 // ---------- Cofres ----------
@@ -886,7 +1038,7 @@ const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
     [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [0, 'Quitar pintura', null],
 ];
-const TOOL_NAMES = { element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
+const TOOL_NAMES = { part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
     terrain: { title: 'Terreno', tiles: [
         { go: 'water', icon: 'water', label: 'Agua' },
@@ -906,11 +1058,13 @@ const PAGES = {
     relief: { title: 'Relieve', parent: 'terrain', render: reliefPage, tool: 'raise' },
     elements: { title: 'Elementos', tiles: [
         { go: 'prefabs', icon: 'prefab', label: 'Prefabricados' },
-        { icon: 'pieces', label: 'Piezas', soon: true },
+        { go: 'pieces', icon: 'pieces', label: 'Piezas' },
         { go: 'extras', icon: 'folder', label: 'Extras' },
         { go: 'chests', icon: 'chest', label: 'Cofres' },
     ] },
     prefabs: { title: 'Prefabricados', parent: 'elements', render: prefabPage, tool: 'element' },
+    pieces: { title: 'Piezas', parent: 'elements', render: piecesPage, tool: 'part' },
+    partsOf: { get title() { const e = towns._orig.byId.get(partsEl) || elInfo(partsEl)?.e; return e ? elName(e) : 'Piezas'; }, parent: 'pieces', render: partsOfPage, tool: 'part' },
     extras: { title: 'Extras', parent: 'elements', render: extrasPage },
     folder: { get title() { return elFolder === 'other' ? 'Construcciones' : EL_FOLDERS.find(f => f[0] === elFolder)?.[1] || 'Extras'; }, parent: 'extras', render: folderPage, tool: 'element' },
     chests: { title: 'Cofres', parent: 'elements', render: chestsPage, tool: 'chest' },
@@ -1004,6 +1158,20 @@ $('sheet-body').addEventListener('click', (e) => {
     if (!b || b.disabled) return;
     if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
     if (b.dataset.locate) { locateEl(b.dataset.locate); return; }
+    if (b.dataset.parts) { partsEl = b.dataset.parts; openPage('partsOf'); locateEl(partsEl); return; }
+    if (b.dataset.part) {
+        const [id, pid] = b.dataset.part.split('|'), s = { id, pid };
+        if (e.shiftKey) { const i = partSel.findIndex(q => q.id === id && q.pid === pid); if (i >= 0) partSel.splice(i, 1); else partSel.push(s); }
+        else { partSel = [s]; const ps = partInfo(s); if (ps) { const p = partPivot(ps); flyTo(p.x, p.y, p.z, 22); } }
+        drawPartSel(); renderPage(); return;
+    }
+    if (b.id === 'pf-make') { makePrefab(); return; }
+    if (b.dataset.unpf) { const i = +b.dataset.unpf; editEls(() => { els.prefabs.splice(i, 1); }); return; }   // (las copias ya puestas se quedan)
+    if (b.dataset.rename) {
+        const i = +b.dataset.rename, name = prompt('Nombre del prefabricado', els.prefabs[i].name);
+        if (name && name.trim()) editEls(() => { els.prefabs[i].name = name.trim().slice(0, 60); });
+        return;
+    }
     if (b.dataset.water?.startsWith('chest-')) { chestAction(b.dataset.water); return; }
     if (b.dataset.go) { if (b.dataset.folder) elFolder = b.dataset.folder; openPage(b.dataset.go); }
     else if (b.dataset.toggle === 'grid') setGrid(!gridOn);
@@ -1094,6 +1262,7 @@ function setTool(t, render = true) {
     $('tool-name').textContent = t ? TOOL_NAMES[t] : '';
     if (t !== 'river' && t !== 'lake') { adding = false; addPoint = null; }
     if (t !== 'element') placing = null;
+    if (t !== 'part') partSel = [];
     if (t !== 'chest') { addingChest = false; chestIdx = null; }
     if (sel && sel.kind !== t) sel = null;
     drawHandles();
@@ -1118,6 +1287,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
         return;
     }
     if (tool === 'chest') { chestClick(e); return; }
+    if (tool === 'part') { partClick(e); return; }
     if (!hit) return;
     renderer.domElement.setPointerCapture(e.pointerId);
     stroke = { before: new Map(), box: [NV, NV, 0, 0], veg: false, items: copy(), vegChanged, target: sculptedAt(hit.mx, hit.my), placed: false, wait: 0, paint: new Map() };
@@ -1156,6 +1326,12 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 const TOOL_KEYS = ['raise', 'lower', 'flatten', 'smooth', 'place', 'erase', 'select'];
 addEventListener('keydown', (e) => {
     if ((e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target.tagName === 'SELECT') return;
+    if (tool === 'part') {
+        if ((e.code === 'Delete' || e.code === 'Backspace') && partSel.length) { e.preventDefault(); deleteParts(); return; }
+        if (e.code === 'KeyR' && !e.ctrlKey && partSel.length === 1) { rotatePart(e.shiftKey ? -1 : 1); return; }
+        if (e.code === 'KeyD' && (e.ctrlKey || e.metaKey) && partSel.length === 1) { e.preventDefault(); duplicatePart(); return; }
+        if (e.code === 'Escape' && partSel.length) { partSel = []; drawPartSel(); renderPage(); return; }
+    }
     if (tool === 'element' || tool === 'chest') {
         const chest = tool === 'chest';
         if ((e.code === 'Delete' || e.code === 'Backspace') && (chest ? chestSel() : elSel)) { e.preventDefault(); chest ? deleteChest() : deleteEl(); return; }
@@ -1195,7 +1371,7 @@ async function currentWorld() {
         sea: sea === BASE_SEA ? null : sea,
         paint: await encodePaint(getPaintCells(), PAINT_RES),
         water: waterJSON(),
-        elements: Object.keys(els.edits).length || els.add.length ? els : null,
+        elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
     };
 }
@@ -1298,14 +1474,17 @@ function frame() {
     updateGrid();
     updateFloats();
     {
-        const ch = chestSel(), el = !ch && tool === 'element' && elInfo(elSel);
+        const ch = chestSel(), el = !ch && tool === 'element' && elInfo(elSel), parts = tool === 'part' && partSel.length;
+        const one = parts === 1 && partInfo(partSel[0]);
         let at = null;
         if (ch) at = [toWorldX(ch.c[0]), ch.c[2] + 1.6, toWorldZ(ch.c[1])];
-        else if (el && selBox.visible) { const b = selBox.box; at = [(b.min.x + b.max.x) / 2, b.max.y + 1, (b.min.z + b.max.z) / 2]; }
+        else if ((el || parts) && selBox.visible) { const b = selBox.box; at = [(b.min.x + b.max.x) / 2, b.max.y + 1, (b.min.z + b.max.z) / 2]; }
         placeFloat($('el-bar'), at && !eDrag ? at : null, -70, -56);
         if (at) {
-            $('el-name').textContent = ch ? 'Cofre' : elName(el.e) + (el.e.town ? ` · ${el.e.town}` : '');
-            $('el-dup').hidden = !!ch;
+            $('el-name').textContent = ch ? 'Cofre' : one ? `${plabel(one.part)} · ${elName(one.info.e)}` : parts ? `${parts} piezas` : elName(el.e) + (el.e.town ? ` · ${el.e.town}` : '');
+            $('el-dup').hidden = !!ch || (parts && !one);
+            $('el-rotl').hidden = $('el-rotr').hidden = parts > 1;
+            $('el-pf').hidden = !parts;
         }
     }
     // (los marcadores de los nodos, del mismo tamaño en pantalla a cualquier distancia)
@@ -1314,4 +1493,4 @@ function frame() {
     atmosphere.render();
 }
 renderer.setAnimationLoop(frame);
-window.__editor = { get els() { return els; }, applyEls, pickElement, placeEl, elInfo, get elSel() { return elSel; }, set elSel(v) { elSel = v; drawElSel(); }, towns, get chests() { return chests; }, scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
+window.__editor = { get partSel() { return partSel; }, set partSel(v) { partSel = v; drawPartSel(); }, partInfo, elementParts, get els() { return els; }, applyEls, pickElement, placeEl, elInfo, get elSel() { return elSel; }, set elSel(v) { elSel = v; drawElSel(); }, towns, get chests() { return chests; }, scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };

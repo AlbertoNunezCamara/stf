@@ -3289,6 +3289,7 @@ function snapshotElements(towns) {
     }
     const base = new Map();
     for (const [k, l] of towns.kit.items) base.set(k, l.filter(it => !mine.has(it)));
+    for (const e of towns.elements) for (const [, it] of e.items) it._p0 = it[12];
     towns._orig = {
         base,
         pieces: towns.mapPieces.filter(q => !pieceSet.has(q)),
@@ -3299,29 +3300,36 @@ function snapshotElements(towns) {
     };
 }
 
-// Giro (a, radianes) alrededor de (px, pz) y traslado (dx, dy, dz) en metros de mundo
-function makeXform(e, t) {
+// Giro (a, radianes) alrededor de (px, pz) y traslado (dx, dy, dz) en metros de mundo. Sin pivote, el
+// origen del elemento (en los de la rejilla, la esquina de casilla más cercana); con pivote { px, pz },
+// ese punto (en las piezas, el centro de su casilla: girar una pared la pasa a otro lado de la casilla).
+function makeXform(e, t, pivot) {
     const [dx = 0, dy = 0, dz = 0, a = 0] = t || [];
     const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0), S = ENV.S;
-    let px = ENV.toWorldX(e.mx), pz = ENV.toWorldZ(e.my);
-    if (e.grid) { px = X0 + Math.round((px - X0) / CELL) * CELL; pz = Z0 + Math.round((pz - Z0) / CELL) * CELL; }
+    let px, pz;
+    if (pivot) ({ px, pz } = pivot);
+    else {
+        px = ENV.toWorldX(e.mx); pz = ENV.toWorldZ(e.my);
+        if (e.grid) { px = X0 + Math.round((px - X0) / CELL) * CELL; pz = Z0 + Math.round((pz - Z0) / CELL) * CELL; }
+    }
     const c = Math.cos(a), s = Math.sin(a);
     const w = (x, z) => [px + (x - px) * c + (z - pz) * s + dx, pz - (x - px) * s + (z - pz) * c + dz];
     const m = (mx, my) => { const [x, z] = w(X0 + mx * S, Z0 + my * S); return [(x - X0) / S, (z - Z0) / S]; };
     const q = ((Math.round(a / (PI / 2)) % 4) + 4) % 4;
-    const cx = Math.round((px - X0) / CELL), cy = Math.round((pz - Z0) / CELL), tx = Math.round(dx / CELL), ty = Math.round(dz / CELL);
-    // Pieza de la rejilla (casillas de 4 m): giros de 90° alrededor de la esquina (cx, cy)
+    const cx = (px - X0) / CELL, cy = (pz - Z0) / CELL, tx = Math.round(dx / CELL), ty = Math.round(dz / CELL);
+    // Pieza de la rejilla (casillas de 4 m): giros de 90° alrededor de (cx, cy), esquina o centro de casilla
+    const R = Math.round;
     const piece = (o) => {
         const p = { ...o };
         for (let k = 0; k < q; k++) {
             if (p.kind === 'wall') {
                 const ex = p.ex, ey = p.ey;
-                if (p.ax === 'h') { p.ax = 'v'; p.ex = cx + ey - cy; p.ey = cy - (ex - cx) - 1; p.dir = 3; }
-                else { p.ax = 'h'; p.ex = cx + ey - cy; p.ey = cy - (ex - cx); p.dir = 0; }
+                if (p.ax === 'h') { p.ax = 'v'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx) - 1); p.dir = 3; }
+                else { p.ax = 'h'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx)); p.dir = 0; }
                 p.gx = p.ex; p.gy = p.ey;
             } else {
                 const gx = p.gx, gy = p.gy;
-                p.gx = cx + (gy - cy); p.gy = cy - (gx - cx) - 1;
+                p.gx = R(cx + (gy - cy)); p.gy = R(cy - (gx - cx) - 1);
                 if (p.kind === 'ramp') p.dir = (p.dir + 3) % 4;
             }
         }
@@ -3333,25 +3341,109 @@ function makeXform(e, t) {
     };
     return { w, m, a, dy, piece, px, pz };
 }
-function placeElement(e, t, out, pieceMap) {
-    const X = makeXform(e, t);
-    const groups = new Map();
-    const pieces = e.pieces.map(q => { const p = X.piece(q); pieceMap.set(q, p); return p; });
+
+// ---------- Partes de un elemento (editor: Piezas) ----------
+// Cada pieza física (pared, suelo, escalera) con todo lo que dibuja; cada objeto rompible de dentro
+// (tejado, valla...); y cada grupo de cajas que se tocan (muebles, adornos). Siempre en el mismo orden:
+// los ids (p3, g0, o12...) valen entre sesiones.
+const partsCache = new WeakMap();
+const PART_NAMES = { wall: 'Pared', floor: 'Suelo', ramp: 'Escalera', roof: 'Tejado', fence: 'Valla', object: 'Objeto' };
+export function elementParts(e) {
+    let P = partsCache.get(e.items);
+    if (P) return P;
+    const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0);
+    const list = [], of = new Map(), byPiece = new Map();
+    e.pieces.forEach((q, i) => {
+        const part = { id: 'p' + i, kind: q.kind, grid: true, piece: q, items: [], lvl: q.lvl };
+        // (centro de la casilla de la pieza; la de una pared, la de su lado sur o este)
+        part.px = X0 + (q.gx + 0.5) * CELL; part.pz = Z0 + (q.gy + 0.5) * CELL;
+        list.push(part); byPiece.set(q, part);
+    });
+    const groups = new Map(), rest = [];
     for (const [k, it] of e.items) {
+        const p0 = it._p0 !== undefined ? it._p0 : it[12];
+        if (p0 && byPiece.has(p0)) { byPiece.get(p0).items.push(it); continue; }
+        if (it.prop && it.prop.name !== e.name) {
+            if (!groups.has(it.prop)) { const part = { id: 'g' + groups.size, kind: it.prop.name, grid: false, items: [] }; groups.set(it.prop, part); list.push(part); }
+            groups.get(it.prop).items.push(it);
+            continue;
+        }
+        rest.push(it);
+    }
+    // Cajas que se tocan: un mismo objeto (unión de conjuntos con sus cajas alineadas)
+    const box = (it) => {
+        const quarter = Math.abs(it[8] / (PI / 2) - Math.round(it[8] / (PI / 2))) < 1e-3, odd = quarter && Math.round(it[8] / (PI / 2)) % 2 !== 0;
+        const hx = quarter ? (odd ? it[5] : it[3]) / 2 : Math.max(it[3], it[5]) / 2, hz = quarter ? (odd ? it[3] : it[5]) / 2 : hx;
+        return [it[0] - hx, it[1], it[2] - hz, it[0] + hx, it[1] + it[4], it[2] + hz];
+    };
+    const bx = rest.map(box), up = rest.map((_, i) => i);
+    const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+    const T = 0.03;
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
+        const a = bx[i], b = bx[j];
+        if (a[0] - T <= b[3] && b[0] - T <= a[3] && a[1] - T <= b[4] && b[1] - T <= a[4] && a[2] - T <= b[5] && b[2] - T <= a[5]) up[find(i)] = find(j);
+    }
+    const clusters = new Map();
+    rest.forEach((it, i) => { const r = find(i); if (!clusters.has(r)) { const part = { id: 'o' + clusters.size, kind: 'object', grid: false, items: [] }; clusters.set(r, part); list.push(part); } clusters.get(r).items.push(it); });
+    for (const part of list) {
+        for (const it of part.items) of.set(it, part);
+        if (part.grid) continue;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, y0 = Infinity;
+        for (const it of part.items) { x0 = Math.min(x0, it[0]); x1 = Math.max(x1, it[0]); z0 = Math.min(z0, it[2]); z1 = Math.max(z1, it[2]); y0 = Math.min(y0, it[1]); }
+        part.px = (x0 + x1) / 2; part.pz = (z0 + z1) / 2; part.y = y0;
+    }
+    for (const part of list) if (part.grid) part.y = part.piece.base + part.piece.lvl * WALL_H;
+    for (const part of list) part.label = PART_NAMES[part.kind] || part.kind;
+    P = { list, of, byPiece, byId: new Map(list.map(p => [p.id, p])) };
+    partsCache.set(e.items, P);
+    return P;
+}
+
+// Coloca un elemento con su transformación t; parts = { idParte: { del: 1 } | { t } } (respecto al sitio
+// original de la parte, antes de mover el elemento) y only = las partes que se ponen (un prefabricado
+// hecho con piezas sueltas: sin interior ni suelo pintado)
+function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
+    const X = makeXform(e, t);
+    const P = parts || only || tagParts ? elementParts(e) : null;
+    const PX = new Map();   // parte -> transformación propia
+    if (P && parts) for (const [id, ed] of Object.entries(parts)) {
+        const part = P.byId.get(id);
+        if (part && !ed.del && ed.t) PX.set(part, makeXform(e, ed.t, part));
+    }
+    const skip = (part) => part && ((only && !only.has(part.id)) || parts?.[part.id]?.del);
+    const groups = new Map();
+    const pieces = [];
+    for (const q of e.pieces) {
+        const part = P ? P.byPiece.get(q) : null;
+        if (skip(part)) continue;
+        const px = part && PX.get(part);
+        const p = X.piece(px ? px.piece(q) : q);
+        pieceMap.set(q, p);
+        pieces.push(p);
+    }
+    for (const [k, it] of e.items) {
+        const part = P ? P.of.get(it) : null;
+        if (skip(part)) continue;
+        const px = part && PX.get(part);
         const c = it.slice();
-        const [x, z] = X.w(it[0], it[2]);
-        c[0] = x; c[1] = it[1] + X.dy; c[2] = z; c[8] = it[8] + X.a;
-        if (it[12]) c[12] = pieceMap.get(it[12]) || null;
+        let x = it[0], z = it[2], y = it[1], ry = it[8];
+        if (px) { [x, z] = px.w(x, z); y += px.dy; ry += px.a; }
+        [x, z] = X.w(x, z);
+        c[0] = x; c[1] = y + X.dy; c[2] = z; c[8] = ry + X.a;
+        const p0 = it._p0 !== undefined ? it._p0 : it[12];
+        c[12] = p0 ? pieceMap.get(p0) || null : null;
         if (it.prop) {
             if (!groups.has(it.prop)) { const g = { name: it.prop.name, items: [] }; groups.set(it.prop, g); out.props.push(g); }
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
         c.el = e.id;
+        if (part) c.part = part.id;
         if (!out.items.has(k)) out.items.set(k, []);
         out.items.get(k).push(c);
     }
     for (const p of pieces) out.pieces.push(p);
+    if (only) return;
     const mp = (pt) => { const [x, y] = X.m(pt[0], pt[1]); return [x, y]; };
     for (const r of e.indoor) {
         const [ax, ay] = X.m(r.x0, r.y0), [bx, by] = X.m(r.x1, r.y1);
@@ -3368,10 +3460,13 @@ function placeElement(e, t, out, pieceMap) {
     for (const g of e.ground) { const [x, y] = X.m(g.x, g.y); out.ground.push({ ...g, x, y, r: g.r + X.a }); }
 }
 
-// Cambios del editor: { edits: { id: { del: 1 } | { t: [dx, dy, dz, giro] } }, add: [{ src: id, t }] }
-// (metros de mundo y radianes, respecto al sitio original del elemento). Siempre desde la copia
-// intacta: se puede llamar cuantas veces haga falta.
-export function applyElementEdits(towns, edits) {
+// Cambios del editor (metros de mundo y radianes, respecto al sitio original):
+//   edits: { id: { del: 1 } | { t: [dx, dy, dz, giro], parts: { idParte: { del: 1 } | { t } } } }
+//   add: [{ src: id, t, parts?, only?: [idParte] }]   (copias; only = solo esas partes)
+//   prefabs: [{ name, src, only, parts }]              (prefabricados hechos con piezas, para poner copias)
+// Siempre desde la copia intacta: se puede llamar cuantas veces haga falta. tagParts: marcar cada caja
+// con su parte (el editor, para poder pulsarlas).
+export function applyElementEdits(towns, edits, tagParts = false) {
     const O = towns._orig;
     if (!O) return towns;
     const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice() };
@@ -3380,11 +3475,11 @@ export function applyElementEdits(towns, edits) {
     for (const e of towns.elements) {
         const x = ed[e.id];
         if (x?.del) continue;
-        placeElement(e, x?.t, out, new Map());
+        placeElement(e, x?.t, out, new Map(), x?.parts, null, tagParts);
     }
     (edits?.add || []).forEach((a, i) => {
         const e = O.byId.get(a.src);
-        if (e) placeElement({ ...e, id: 'add:' + i }, a.t, out, new Map());
+        if (e) placeElement({ ...e, id: 'add:' + i }, a.t, out, new Map(), a.parts, a.only ? new Set(a.only) : null, tagParts);
     });
     towns.kit.items = out.items;
     towns.parts = out.items;
@@ -3397,7 +3492,7 @@ export function applyElementEdits(towns, edits) {
     towns._slabs = false;
     return towns;
 }
-export const elementTransform = (e, t) => makeXform(e, t);
+export const elementTransform = (e, t, pivot) => makeXform(e, t, pivot);
 
 // Herramienta de una zona: coordenadas locales (metros) con origen en el centro del POI
 function makeTown(ctx) {
