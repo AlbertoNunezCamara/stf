@@ -6,11 +6,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
     applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS,
-    gridLevel, LEVEL_M, getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
+    gridLevel, LEVEL_M, POI_VISUAL_SCALE, getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath, RIVER_SUB } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
+import { applyElementEdits, buildTownMeshes, elementTransform } from './Towns3D.js';
+import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
 const $ = (id) => document.getElementById(id);
 const MIN_H = -2.2, MAX_H = 90;
@@ -271,6 +273,8 @@ function travel(from, to) {
     if (step.paint) back.paint = restorePaint(step.paint);
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
+    if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; applyEls(); renderPage(); }
+    if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
         back.relief = new Map();
         back.box = step.box;
@@ -534,6 +538,345 @@ function nodeWidth(d) {
     if (w !== b.nodes[sel.node][2]) editBody(() => { bodyOf(sel)[0].nodes[sel.node][2] = w; });
 }
 
+
+// ---------- Elementos (casas, edificios y objetos de los pueblos) ----------
+// Cada casa, coche, farola... es un elemento (Towns3D: asElement). Los cambios se guardan como
+// els = { edits: { id: { del: 1 } | { t: [dx, dy, dz, giro] } }, add: [{ src: id, t }] } y se aplican
+// siempre desde lo generado (applyElementEdits). Los de la rejilla (con piezas: paredes, suelos...) se
+// mueven de 4 en 4 m y giran de 90 en 90°; los demás, libres.
+const towns = world.towns;
+let els = JSON.parse(JSON.stringify(info.edits?.elements || { edits: {}, add: [] }));
+els.edits ||= {}; els.add ||= [];
+let elSel = null, placing = null, elFolder = null, elDirty = false;
+const elQuery = { q: '', town: '', sort: 'name' };
+const EL_NAMES = {
+    officeTower: 'Torre de oficinas', apartment: 'Bloque de pisos', midrise: 'Edificio', shop: 'Tienda', supermarket: 'Supermercado',
+    stripMall: 'Galería comercial', hotel: 'Hotel', parkingGarage: 'Aparcamiento', cinema: 'Cine', fireStation: 'Parque de bomberos',
+    dumpster: 'Contenedor', pallets: 'Palés', planter: 'Jardinera', clockTower: 'Torre del reloj', fountain: 'Fuente', plaza: 'Plaza',
+    kiosk: 'Quiosco', bench: 'Banco', streetTree: 'Árbol de calle', lamp: 'Farola', oldLamp: 'Farol', trafficLight: 'Semáforo',
+    busStop: 'Parada de autobús', newsBox: 'Buzón de prensa', bikeRack: 'Aparcabicis', phoneBooth: 'Cabina', streetSign: 'Señal',
+    stopSign: 'Stop', bollard: 'Bolardo', bin: 'Papelera', house: 'Casa', townhouse: 'Casa adosada', chalet: 'Chalé', villa: 'Villa',
+    adobe: 'Casa de adobe', spookyHouse: 'Casa encantada', deadTree: 'Árbol seco', cabin: 'Cabaña', farmhouse: 'Granja', barn: 'Establo',
+    silo: 'Silo', greenhouse: 'Invernadero', tractor: 'Tractor', hayBales: 'Balas de paja', waterTower: 'Depósito de agua',
+    windmill: 'Molino', fieldRows: 'Cultivos', warehouse: 'Nave', car: 'Coche', truck: 'Camión', plane: 'Avioneta', boat: 'Barca',
+    pier: 'Embarcadero', tree: 'Árbol', poplar: 'Chopo', pine: 'Pino', palm: 'Palmera', picnic: 'Mesa de pícnic', campfire: 'Hoguera',
+    hangar: 'Hangar', controlTower: 'Torre de control', fuelTank: 'Tanque de combustible', radar: 'Radar', windsock: 'Manga de viento',
+    containerStack: 'Contenedores', gantry: 'Grúa pórtico', crane: 'Grúa', forklift: 'Carretilla', junkPile: 'Chatarra',
+    carStack: 'Coches apilados', tires: 'Neumáticos', crusher: 'Trituradora', containerBar: 'Bar contenedor', officeTrailer: 'Caseta de obra',
+    mineEntrance: 'Entrada de mina', headframe: 'Castillete', shed: 'Cobertizo', crates: 'Cajas', logPile: 'Troncos', sawmill: 'Aserradero',
+    watchtower: 'Torre de vigía', grave: 'Tumba', chapel: 'Capilla', mansion: 'Mansión', formalGarden: 'Jardín', tennisCourt: 'Pista de tenis',
+    pool: 'Piscina', gazebo: 'Cenador', playground: 'Parque infantil', park: 'Parque', festiveTree: 'Árbol de fiesta',
+    marketStall: 'Puesto de mercado', saltworks: 'Salinas', saltPile: 'Montón de sal', craterDiner: 'Restaurante del cráter',
+    rigTower: 'Torre de perforación', roadSign: 'Cartel', gasTank: 'Depósito de gas', longhouse: 'Casa comunal', palisade: 'Empalizada',
+    ship: 'Barco', runeStone: 'Piedra rúnica', disco: 'Discoteca', giantChair: 'Silla gigante', workshop: 'Taller',
+    iceCastle: 'Castillo de hielo', driveInScreen: 'Pantalla de autocine', snackBar: 'Chiringuito', gasStation: 'Gasolinera',
+    billboard: 'Valla publicitaria', motel: 'Motel', pitch: 'Campo de fútbol', grandstand: 'Grada', pitGarages: 'Boxes',
+    startGantry: 'Pórtico de salida', raceCar: 'Coche de carreras', tireWall: 'Muro de neumáticos', caravan: 'Caravana',
+    darkManor: 'Mansión oscura', tomatoDiner: 'Restaurante', lanternTower: 'Torre farol', teaHouse: 'Casa de té',
+    stoneLantern: 'Linterna de piedra', archBridge: 'Puente', bunker: 'Búnker', dish: 'Antena parabólica', labModule: 'Laboratorio',
+    antennaMast: 'Antena', floodlight: 'Foco', lighthouse: 'Faro', boathouse: 'Caseta de barcas',
+};
+const elName = (e) => EL_NAMES[e.name] || e.name;
+// Carpetas de Extras (lo que no es de la rejilla)
+const EL_FOLDERS = [
+    ['city', 'Ciudad', 'city', 'dumpster planter kiosk bench streetTree lamp oldLamp trafficLight busStop newsBox bikeRack phoneBooth streetSign stopSign bollard bin fountain clockTower billboard roadSign marketStall floodlight stoneLantern plaza park playground formalGarden pool tennisCourt gazebo pitch grandstand'],
+    ['vehicles', 'Vehículos', 'car', 'car truck plane boat tractor forklift raceCar caravan ship carStack'],
+    ['nature', 'Naturaleza', 'nature', 'deadTree tree poplar pine palm festiveTree logPile campfire picnic grave runeStone'],
+    ['industry', 'Industria y campo', 'pieces', 'containerStack gantry crane junkPile tires crusher fuelTank gasTank crates pallets hayBales fieldRows windsock radar tireWall rigTower saltPile'],
+];
+const folderOf = (e) => e.grid ? 'prefab' : (EL_FOLDERS.find(f => f[3].split(' ').includes(e.name))?.[0] || 'other');
+const TOWNS = [...new Set(towns.elements.map(e => e.town).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+
+// Elemento por id ('add:i' = copia i), con su transformación actual
+function elInfo(id) {
+    if (!id) return null;
+    if (id.startsWith('add:')) {
+        const i = +id.slice(4), a = els.add[i], e = a && towns._orig.byId.get(a.src);
+        return e ? { id, e, t: a.t, add: i } : null;
+    }
+    const e = towns._orig.byId.get(id);
+    return e && !els.edits[id]?.del ? { id, e, t: els.edits[id]?.t || [0, 0, 0, 0] } : null;
+}
+function setElT(info, t) {
+    if (info.add != null) els.add[info.add].t = t;
+    else if (t.every(v => Math.abs(v) < 1e-6)) delete els.edits[info.id];
+    else els.edits[info.id] = { t };
+}
+const snapEls = () => JSON.parse(JSON.stringify(els));
+// Vuelve a montar los pueblos con los cambios (y el suelo pintado de debajo, si hace falta)
+let groundTimer = null;
+function applyEls(ground = true) {
+    applyElementEdits(towns, els);
+    buildTownMeshes(scene, towns);
+    if (ground) { clearTimeout(groundTimer); groundTimer = setTimeout(() => refreshTerrainAll(), 250); }
+    drawElSel();
+    if (tool === 'chest') drawChests();
+}
+function editEls(fn) {
+    const snap = snapEls();
+    fn();
+    pushUndo({ elements: snap });
+    elDirty = true;
+    applyEls();
+    saveSoon();
+    renderPage();
+}
+
+// Elemento bajo el ratón (lo que tapa al terreno)
+const elRay = new THREE.Raycaster();
+function pickElement(cx, cy) {
+    elRay.setFromCamera(new THREE.Vector2(cx / innerWidth * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
+    const g = towns._groups.get(scene);
+    if (!g) return null;
+    for (const h of elRay.intersectObject(g, true)) {
+        const it = h.object.userData.items?.[h.instanceId];
+        if (it?.el) return { id: it.el, point: h.point };
+        if (it) return null;   // (calles, suelos de plaza...: no se pueden mover)
+    }
+    return null;
+}
+// Caja de la selección
+const selBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff7a1a'));
+selBox.material.depthTest = false;
+selBox.material.transparent = true;
+selBox.renderOrder = 12;
+selBox.visible = false;
+scene.add(selBox);
+function elBounds(id) {
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const l of towns.kit.items.values()) for (const it of l) if (it.el === id) {
+        const r = Math.max(it[3], it[5]) * 0.5;
+        box.expandByPoint(v.set(it[0] - r, it[1], it[2] - r));
+        box.expandByPoint(v.set(it[0] + r, it[1] + it[4], it[2] + r));
+    }
+    return box;
+}
+const egizmo = new TransformControls(camera, renderer.domElement);
+egizmo.setSize(0.9);
+const eObj = new THREE.Object3D();
+scene.add(eObj, egizmo);
+let eDrag = null;   // { info, start, inst: [[mesh, k, Matrix4]], chest }
+function elPivot(info) {
+    const X = elementTransform(info.e, info.t);
+    return new THREE.Vector3(X.px + info.t[0], info.e.y + info.t[1], X.pz + info.t[2]);
+}
+function drawElSel() {
+    const info = tool === 'element' && elInfo(elSel);
+    if (!info) { elSel = tool === 'element' ? null : elSel; selBox.visible = false; if (egizmo.object === eObj && !chestSel()) egizmo.detach(); return; }
+    selBox.box.copy(elBounds(elSel));
+    selBox.visible = !selBox.box.isEmpty();
+    if (!eDrag) eObj.position.copy(elPivot(info));
+    if (egizmo.object !== eObj) egizmo.attach(eObj);
+}
+egizmo.addEventListener('dragging-changed', (e) => {
+    controls.enabled = !e.value;
+    if (e.value) {
+        const ch = chestSel();
+        if (ch) { eDrag = { chest: true, start: eObj.position.clone(), snap: snapChests() }; return; }
+        const info = elInfo(elSel);
+        if (!info) return;
+        const inst = [];
+        towns._groups.get(scene)?.traverse(o => {
+            const list = o.userData.items;
+            if (!list) return;
+            list.forEach((it, k) => { if (it.el === elSel) { const m = new THREE.Matrix4(); o.getMatrixAt(k, m); inst.push([o, k, m]); o.frustumCulled = false; } });
+        });
+        eDrag = { info, start: eObj.position.clone(), inst, box: selBox.box.clone() };
+        return;
+    }
+    const d = eDrag;
+    eDrag = null;
+    if (!d) return;
+    if (d.chest) { pushUndo({ chests: d.snap }); saveSoon(); renderPage(); return; }
+    const off = eObj.position.clone().sub(d.start);
+    if (off.lengthSq() < 1e-6) return;
+    const t = d.info.t;
+    editEls(() => setElT(d.info, [t[0] + off.x, t[1] + off.y, t[2] + off.z, t[3]]));
+});
+egizmo.addEventListener('objectChange', () => {
+    const d = eDrag;
+    if (!d) return;
+    const p = eObj.position;
+    if (d.chest) {
+        const s = chestSel();
+        if (s) { s.c[0] = Math.max(0, Math.min(100, (p.x + HALF) / S)); s.c[1] = Math.max(0, Math.min(100, (p.z + HALF) / S)); s.c[2] = p.y; drawChests(); }
+        return;
+    }
+    // De 4 en 4 m (las de la rejilla), libre las demás
+    const off = p.clone().sub(d.start);
+    if (d.info.e.grid) for (const ax of ['x', 'y', 'z']) off[ax] = Math.round(off[ax] / TILE_M) * TILE_M;
+    p.copy(d.start).add(off);
+    const m4 = new THREE.Matrix4().makeTranslation(off.x, off.y, off.z), m = new THREE.Matrix4();
+    for (const [mesh, k, orig] of d.inst) { mesh.setMatrixAt(k, m.multiplyMatrices(m4, orig)); mesh.instanceMatrix.needsUpdate = true; }
+    selBox.box.copy(d.box).translate(off);
+});
+// Girar (de 90 en 90° los de la rejilla; de 15 en 15° los demás) y copiar
+function rotateEl(sign) {
+    const info = elInfo(elSel);
+    if (!info) return;
+    const step = info.e.grid ? Math.PI / 2 : Math.PI / 12;
+    editEls(() => setElT(info, [info.t[0], info.t[1], info.t[2], info.t[3] + sign * step]));
+}
+function duplicateEl() {
+    const info = elInfo(elSel);
+    if (!info) return;
+    const src = info.add != null ? els.add[info.add].src : info.id, off = info.e.grid ? 4 * TILE_M : 6;
+    editEls(() => { els.add.push({ src, t: [info.t[0] + off, info.t[1], info.t[2] + off, info.t[3]] }); elSel = 'add:' + (els.add.length - 1); });
+}
+function deleteEl() {
+    const info = elInfo(elSel);
+    if (!info) return;
+    editEls(() => {
+        if (info.add != null) els.add.splice(info.add, 1);
+        else els.edits[info.id] = { del: 1 };
+        elSel = null;
+    });
+}
+// Poner una copia de src en el punto del mapa (mx, my)
+function placeEl(src, mx, my) {
+    const e = towns._orig.byId.get(src);
+    if (!e) return;
+    const X = elementTransform(e, [0, 0, 0, 0]);
+    let dx = toWorldX(mx) - X.px, dz = toWorldZ(my) - X.pz, dy;
+    if (e.grid) {
+        dx = Math.round(dx / TILE_M) * TILE_M; dz = Math.round(dz / TILE_M) * TILE_M;
+        const F = Math.min(...e.pieces.map(q => q.base));
+        dy = gridLevel(groundAt(mx, my) + 1) - F;   // (el suelo del edificio en la rejilla, a ras del terreno)
+        if (gridLevel(groundAt(mx, my) + 1) < groundAt(mx, my) - 0.2) dy += LEVEL_M;
+    } else dy = groundAt(mx, my) - 0.1 - e.y;
+    editEls(() => { els.add.push({ src, t: [dx, dy, dz, 0] }); elSel = 'add:' + (els.add.length - 1); });
+}
+function flyTo(wx, wy, wz, dist = 60) {
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    controls.target.set(wx, wy, wz);
+    camera.position.set(wx, wy, wz).addScaledVector(dir, dist);
+    controls.update();
+}
+$('el-rotl').onclick = () => chestSel() ? rotateChest(-1) : rotateEl(-1);
+$('el-rotr').onclick = () => chestSel() ? rotateChest(1) : rotateEl(1);
+$('el-dup').onclick = () => duplicateEl();
+$('el-del').onclick = () => chestSel() ? deleteChest() : deleteEl();
+
+// Lista de elementos (con buscador, filtro por pueblo y orden)
+function elToolbar() {
+    return `<div class="el-tools">
+        <label class="search">${ICON('search')}<input id="el-q" type="search" placeholder="Buscar…" value="${elQuery.q.replace(/"/g, '&quot;')}"></label>
+        <select id="el-town"><option value="">Todos los pueblos</option>${TOWNS.map(t => `<option${elQuery.town === t ? ' selected' : ''}>${t}</option>`).join('')}</select>
+        <select id="el-sort">${[['name', 'Nombre'], ['town', 'Pueblo'], ['size', 'Tamaño']].map(([v, l]) => `<option value="${v}"${elQuery.sort === v ? ' selected' : ''}>Ordenar: ${l}</option>`).join('')}</select>
+    </div>`;
+}
+function elMatches(list) {
+    const q = elQuery.q.trim().toLowerCase();
+    const out = list.filter(e => (!elQuery.town || e.town === elQuery.town) && (!q || elName(e).toLowerCase().includes(q) || (e.town || '').toLowerCase().includes(q)));
+    const size = (e) => e.pieces.length || e.items.length;
+    out.sort(elQuery.sort === 'size' ? (a, b) => size(b) - size(a)
+        : elQuery.sort === 'town' ? (a, b) => (a.town || '').localeCompare(b.town || '', 'es') || elName(a).localeCompare(elName(b), 'es')
+        : (a, b) => elName(a).localeCompare(elName(b), 'es') || (a.town || '').localeCompare(b.town || '', 'es'));
+    return out;
+}
+const placeNote = () => placing ? NOTE(`Haz clic en el mapa para poner <b>${elName(towns._orig.byId.get(placing))}</b>. <kbd>Esc</kbd> para cancelar.`)
+    : NOTE('Pulsa una tarjeta para poner una copia en el mapa, o pulsa cualquier casa u objeto del mapa para moverlo con las flechas, girarlo, copiarlo o quitarlo.');
+function prefabPage() {
+    const list = elMatches(towns.elements.filter(e => e.grid));
+    return `<div class="el-page">${elToolbar()}${placeNote()}<div class="cards">${list.map(e => `<div class="card${placing === e.id ? ' on' : ''}">
+        <button data-place="${e.id}" title="Poner una copia">${ICON('prefab')}<span><b>${elName(e)}</b><small>${e.town || ''} · ${e.pieces.length} piezas</small></span></button>
+        <button class="icon-btn sm" data-locate="${e.id}" title="Ver el original en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
+}
+function extrasPage() {
+    return `<div class="tiles">${[...EL_FOLDERS.map(([id, label, icon]) => ({ go: 'folder', folder: id, icon, label })),
+        { go: 'folder', folder: 'other', icon: 'folder', label: 'Construcciones' }, { go: 'nature', icon: 'tree', label: 'Árboles y rocas' }]
+        .map(t => tileHTML(t).replace('data-go="folder"', `data-go="folder" data-folder="${t.folder}"`)).join('')}</div>
+        ${NOTE('Objetos sueltos de los pueblos, por carpetas. Se mueven libres por los tres ejes y giran a cualquier ángulo.')}`;
+}
+function folderPage() {
+    const list = elMatches(towns.elements.filter(e => folderOf(e) === elFolder));
+    const types = new Map();
+    for (const e of list) { if (!types.has(e.name)) types.set(e.name, []); types.get(e.name).push(e); }
+    return `<div class="el-page">${elToolbar()}${placeNote()}<div class="cards">${[...types.values()].map(g => `<div class="card${placing === g[0].id ? ' on' : ''}">
+        <button data-place="${g[0].id}" title="Poner uno">${ICON(EL_FOLDERS.find(f => f[0] === elFolder)?.[2] || 'folder')}<span><b>${elName(g[0])}</b><small>${g.length} en el mapa${elQuery.town ? '' : ` · ${new Set(g.map(e => e.town)).size} pueblos`}</small></span></button>
+        <button class="icon-btn sm" data-locate="${g[0].id}" title="Ver uno en el mapa">${ICON('locate')}</button></div>`).join('') || '<p class="empty">No hay nada con ese filtro.</p>'}</div></div>`;
+}
+function locateEl(id) {
+    const info = elInfo(id) || { e: towns._orig.byId.get(id), t: [0, 0, 0, 0] };
+    if (!info.e) return;
+    const p = elPivot(info);
+    flyTo(p.x, p.y, p.z, info.e.grid ? 70 : 30);
+    if (elInfo(id)) { elSel = id; drawElSel(); }
+}
+
+// ---------- Cofres ----------
+// chests = { pueblo: { n: cofres por partida, spots: [[x, y, z, giro]] } }. Sin spots, salen en los sitios
+// de siempre (Towns3D: pegados a las paredes de dentro de las casas) y el juego elige n bien repartidos.
+let chests = JSON.parse(JSON.stringify(info.edits?.chests || {}));
+let chestTown = TOWNS[0], chestIdx = null, addingChest = false;
+const snapChests = () => JSON.parse(JSON.stringify(chests));
+const defaultCount = (t) => CITY_AREAS[t]?.chests || 5;
+function inSpot(t, x, y) {
+    const co = SPOT_COORDS[t], k = POI_VISUAL_SCALE || 1;
+    return co && isWithinSpotArea(co.x + (x - co.x) / k, co.y + (y - co.y) / k, t);
+}
+function chestSpotsOf(t) {
+    if (chests[t]?.spots) return chests[t].spots;
+    const out = [];
+    for (const r of towns.indoor) for (const s of r.slots || []) if (r.nav?.doors?.length && inSpot(t, s.x, s.y)) out.push([s.x, s.y, s.z, s.rot]);
+    return out;
+}
+const chestSel = () => tool === 'chest' && chestIdx != null && chests[chestTown]?.spots?.[chestIdx] ? { c: chests[chestTown].spots[chestIdx] } : null;
+function ownChests() { chests[chestTown] ||= {}; if (!chests[chestTown].spots) chests[chestTown].spots = chestSpotsOf(chestTown).map(s => s.slice()); return chests[chestTown].spots; }
+function editChests(fn) { const snap = snapChests(); fn(); pushUndo({ chests: snap }); saveSoon(); drawChests(); renderPage(); }
+const chestGroup = new THREE.Group();
+scene.add(chestGroup);
+const chestGeo = new THREE.BoxGeometry(1.4, 0.9, 0.9), chestMats = ['#f5b83d', '#ff7a1a'].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.9 }));   // (se ven a través de las paredes)
+function drawChests() {
+    for (const c of [...chestGroup.children]) chestGroup.remove(c);
+    if (tool !== 'chest') { if (egizmo.object === eObj && !elInfo(elSel)) egizmo.detach(); return; }
+    chestSpotsOf(chestTown).forEach((s, i) => {
+        const m = new THREE.Mesh(chestGeo, chestMats[i === chestIdx ? 1 : 0]);
+        m.position.set(toWorldX(s[0]), s[2] + 0.45, toWorldZ(s[1]));
+        m.rotation.y = s[3] || 0;
+        m.userData.chest = i;
+        m.renderOrder = 12;
+        chestGroup.add(m);
+    });
+    const s = chestSel();
+    if (s) { if (!eDrag) eObj.position.set(toWorldX(s.c[0]), s.c[2], toWorldZ(s.c[1])); if (egizmo.object !== eObj) egizmo.attach(eObj); }
+    else if (egizmo.object === eObj) egizmo.detach();
+}
+function pickChest(cx, cy) {
+    elRay.setFromCamera(new THREE.Vector2(cx / innerWidth * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
+    const h = elRay.intersectObject(chestGroup, true)[0];
+    return h ? h.object.userData.chest : null;
+}
+function rotateChest(sign) { const s = chestSel(); if (s) editChests(() => { s.c[3] = (s.c[3] || 0) + sign * Math.PI / 2; }); }
+function deleteChest() { if (chestSel()) editChests(() => { ownChests().splice(chestIdx, 1); chestIdx = null; }); }
+function chestClick(e) {
+    const i = pickChest(e.clientX, e.clientY);
+    if (i != null && !addingChest) { ownChests(); chestIdx = i; drawChests(); renderPage(); return; }
+    if (addingChest && hit) {
+        const p = pickElement(e.clientX, e.clientY);   // (encima de lo que haya: un suelo de una casa, una plaza...)
+        const z = p ? p.point.y : groundAt(hit.mx, hit.my);
+        editChests(() => { const l = ownChests(); l.push([hit.mx, hit.my, z, 0]); chestIdx = l.length - 1; });
+        return;
+    }
+    chestIdx = null;
+    drawChests();
+    renderPage();
+}
+function chestsPage() {
+    const n = chests[chestTown]?.n ?? defaultCount(chestTown), spots = chestSpotsOf(chestTown), custom = !!chests[chestTown]?.spots;
+    return `<div class="opts"><label>Pueblo<select id="chest-town">${TOWNS.map(t => `<option${t === chestTown ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Cofres por partida <output>${n}</output><input type="range" id="chest-n" min="0" max="40" step="1" value="${n}"></label>
+        <p>${spots.length} sitios ${custom ? 'puestos a mano' : 'de siempre'}. En cada partida salen ${Math.min(n, spots.length) || 0}${n > spots.length ? ` (y ${n - spots.length} fuera, junto a los edificios)` : ''}, bien repartidos.</p></div>
+        <div class="tiles">${[
+        { water: 'chest-add', icon: 'chest', label: 'Añadir cofre', on: addingChest, title: 'Clic en el mapa para poner un sitio de cofre' },
+        { water: 'chest-see', icon: 'locate', label: 'Ver el pueblo' },
+        { water: 'chest-reset', icon: 'reset', label: 'Como al principio', off: !chests[chestTown], danger: true },
+    ].map(tileHTML).join('')}</div>
+        ${NOTE('Pulsa un cofre para moverlo con las flechas, girarlo o quitarlo. Los cofres se ven solo en esta página.')}`;
+}
+
+applyEls(false);   // (los pueblos, ya con los cambios del borrador y con cada pieza marcada con su elemento)
+
 // ---------- Menú y panel de abajo ----------
 // Cada página: título, padre (para «Atrás»), y casillas (go: otra página; tool: herramienta; toggle) o
 // una función que pinta su contenido. Las que aún no están hechas salen desactivadas.
@@ -543,7 +886,7 @@ const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
     [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [0, 'Quitar pintura', null],
 ];
-const TOOL_NAMES = { river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
+const TOOL_NAMES = { element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
     terrain: { title: 'Terreno', tiles: [
         { go: 'water', icon: 'water', label: 'Agua' },
@@ -562,16 +905,16 @@ const PAGES = {
     paint: { title: 'Pintar', parent: 'terrain', render: paintPage, tool: 'paint' },
     relief: { title: 'Relieve', parent: 'terrain', render: reliefPage, tool: 'raise' },
     elements: { title: 'Elementos', tiles: [
-        { icon: 'prefab', label: 'Prefabricados', soon: true },
+        { go: 'prefabs', icon: 'prefab', label: 'Prefabricados' },
         { icon: 'pieces', label: 'Piezas', soon: true },
         { go: 'extras', icon: 'folder', label: 'Extras' },
-        { icon: 'chest', label: 'Cofres', soon: true },
+        { go: 'chests', icon: 'chest', label: 'Cofres' },
     ] },
-    extras: { title: 'Extras', parent: 'elements', tiles: [
-        { go: 'nature', icon: 'nature', label: 'Naturaleza' },
-        { icon: 'city', label: 'Ciudad', soon: true },
-    ] },
-    nature: { title: 'Naturaleza', parent: 'extras', render: naturePage, tool: 'place' },
+    prefabs: { title: 'Prefabricados', parent: 'elements', render: prefabPage, tool: 'element' },
+    extras: { title: 'Extras', parent: 'elements', render: extrasPage },
+    folder: { get title() { return elFolder === 'other' ? 'Construcciones' : EL_FOLDERS.find(f => f[0] === elFolder)?.[1] || 'Extras'; }, parent: 'extras', render: folderPage, tool: 'element' },
+    chests: { title: 'Cofres', parent: 'elements', render: chestsPage, tool: 'chest' },
+    nature: { title: 'Árboles y rocas', parent: 'extras', render: naturePage, tool: 'place' },
     items: { title: 'Items', tiles: [{ icon: 'plus', label: 'Crear', soon: true }] },
     config: { title: 'Ajustes', tiles: [
         { icon: 'storm', label: 'Tormenta', soon: true },
@@ -659,7 +1002,10 @@ function renderPage() {
 $('sheet-body').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
-    if (b.dataset.go) openPage(b.dataset.go);
+    if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
+    if (b.dataset.locate) { locateEl(b.dataset.locate); return; }
+    if (b.dataset.water?.startsWith('chest-')) { chestAction(b.dataset.water); return; }
+    if (b.dataset.go) { if (b.dataset.folder) elFolder = b.dataset.folder; openPage(b.dataset.go); }
     else if (b.dataset.toggle === 'grid') setGrid(!gridOn);
     else if (b.dataset.tool) setTool(b.dataset.tool);
     else if (b.dataset.type) { type = b.dataset.type; renderPage(); }
@@ -673,6 +1019,13 @@ $('sheet-body').addEventListener('input', (e) => {
         set[el.dataset.set] = +el.value;
         el.parentElement.querySelector('output').textContent = el.value + el.dataset.unit;
     } else if (el.id === 'random') set.random = el.checked;
+    else if (el.id === 'el-q') {
+        elQuery.q = el.value;
+        const pos = el.selectionStart;
+        renderPage();
+        const n = $('el-q');
+        if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+    } else if (el.id === 'chest-n') el.parentElement.querySelector('output').textContent = el.value;
     else if (el.id === 'sea' || el.dataset.node || el.dataset.level !== undefined) {
         el.parentElement.querySelector('output').textContent = `${(+el.value).toFixed(el.dataset.node === '2' ? 0 : 1)} m`;
         if (el.id !== 'sea') liveBody(el);
@@ -695,6 +1048,9 @@ function liveBody(el) {
 $('sheet-body').addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'sea') changeSea(+el.value);
+    else if (el.id === 'el-town' || el.id === 'el-sort') { elQuery[el.id === 'el-town' ? 'town' : 'sort'] = el.value; renderPage(); }
+    else if (el.id === 'chest-town') { chestTown = el.value; chestIdx = null; addingChest = false; drawChests(); renderPage(); }
+    else if (el.id === 'chest-n') editChests(() => { chests[chestTown] ||= {}; chests[chestTown].n = +el.value; });
     else if (el.dataset.node || el.dataset.level !== undefined) {
         const l = live;
         live = null;
@@ -708,6 +1064,15 @@ $('sheet-body').addEventListener('change', (e) => {
         renderPage();
     }
 });
+function chestAction(a) {
+    if (a === 'chest-add') addingChest = !addingChest;
+    else if (a === 'chest-see') {
+        const co = SPOT_COORDS[chestTown];
+        if (co) flyTo(toWorldX(co.x), groundAt(co.x, co.y), toWorldZ(co.y), 140);
+    } else if (a === 'chest-reset') editChests(() => { delete chests[chestTown]; chestIdx = null; });
+    drawChests();
+    renderPage();
+}
 function changeSea(v) {
     if (v === sea) return;
     pushUndo({ sea });
@@ -728,8 +1093,12 @@ function setTool(t, render = true) {
     if (t !== 'select') selected = null;
     $('tool-name').textContent = t ? TOOL_NAMES[t] : '';
     if (t !== 'river' && t !== 'lake') { adding = false; addPoint = null; }
+    if (t !== 'element') placing = null;
+    if (t !== 'chest') { addingChest = false; chestIdx = null; }
     if (sel && sel.kind !== t) sel = null;
     drawHandles();
+    drawElSel();
+    drawChests();
     if (render) renderPage();
 }
 
@@ -739,9 +1108,16 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 });
 renderer.domElement.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !items || !tool || gizmo.dragging || gizmo.axis) return;
+    if (e.button !== 0 || !items || !tool || gizmo.dragging || gizmo.axis || egizmo.dragging || egizmo.axis) return;
     mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     hit = pick();
+    if (tool === 'element') {
+        if (placing && hit) { const src = placing; placing = null; placeEl(src, hit.mx, hit.my); return; }
+        elSel = pickElement(e.clientX, e.clientY)?.id || null;
+        drawElSel();
+        return;
+    }
+    if (tool === 'chest') { chestClick(e); return; }
     if (!hit) return;
     renderer.domElement.setPointerCapture(e.pointerId);
     stroke = { before: new Map(), box: [NV, NV, 0, 0], veg: false, items: copy(), vegChanged, target: sculptedAt(hit.mx, hit.my), placed: false, wait: 0, paint: new Map() };
@@ -779,7 +1155,15 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const TOOL_KEYS = ['raise', 'lower', 'flatten', 'smooth', 'place', 'erase', 'select'];
 addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if ((e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target.tagName === 'SELECT') return;
+    if (tool === 'element' || tool === 'chest') {
+        const chest = tool === 'chest';
+        if ((e.code === 'Delete' || e.code === 'Backspace') && (chest ? chestSel() : elSel)) { e.preventDefault(); chest ? deleteChest() : deleteEl(); return; }
+        if (e.code === 'KeyR' && !e.ctrlKey && (chest ? chestSel() : elSel)) { chest ? rotateChest(e.shiftKey ? -1 : 1) : rotateEl(e.shiftKey ? -1 : 1); return; }
+        if (e.code === 'KeyD' && (e.ctrlKey || e.metaKey) && elSel && !chest) { e.preventDefault(); duplicateEl(); return; }
+        if (e.code === 'Escape' && (placing || addingChest)) { placing = null; addingChest = false; renderPage(); return; }
+        if (e.code === 'Escape' && (elSel || chestIdx != null)) { elSel = null; chestIdx = null; drawElSel(); drawChests(); return; }
+    }
     if (e.target.tagName === 'INPUT' && e.target.type === 'range' && /^(Arrow|Page|Home|End)/.test(e.code)) return;
     if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
         e.preventDefault();
@@ -811,6 +1195,8 @@ async function currentWorld() {
         sea: sea === BASE_SEA ? null : sea,
         paint: await encodePaint(getPaintCells(), PAINT_RES),
         water: waterJSON(),
+        elements: Object.keys(els.edits).length || els.add.length ? els : null,
+        chests: Object.keys(chests).length ? chests : null,
     };
 }
 let saveTimer = null;
@@ -905,16 +1291,27 @@ function frame() {
             if (n && Math.hypot(n[0] - hit.mx, n[1] - hit.my) > 0.02) { n[0] = hit.mx; n[1] = hit.my; stroke.moved = true; drawHandles(); }
         } else sculpt(dt);
     }
-    ring.visible = !!hit && !!tool && !['select', 'river', 'lake'].includes(tool);
+    ring.visible = !!hit && !!tool && !['select', 'river', 'lake', 'element', 'chest'].includes(tool);
     if (ring.visible) drawCircle(ring, hit.mx, hit.my, tool === 'paint' ? set.paintRadius : set.radius);
     mark.visible = !!selected;
     if (selected) drawCircle(mark, selected[0], selected[1], 2.2 * selected[3]);
     updateGrid();
     updateFloats();
+    {
+        const ch = chestSel(), el = !ch && tool === 'element' && elInfo(elSel);
+        let at = null;
+        if (ch) at = [toWorldX(ch.c[0]), ch.c[2] + 1.6, toWorldZ(ch.c[1])];
+        else if (el && selBox.visible) { const b = selBox.box; at = [(b.min.x + b.max.x) / 2, b.max.y + 1, (b.min.z + b.max.z) / 2]; }
+        placeFloat($('el-bar'), at && !eDrag ? at : null, -70, -56);
+        if (at) {
+            $('el-name').textContent = ch ? 'Cofre' : elName(el.e) + (el.e.town ? ` · ${el.e.town}` : '');
+            $('el-dup').hidden = !!ch;
+        }
+    }
     // (los marcadores de los nodos, del mismo tamaño en pantalla a cualquier distancia)
     for (const c of handles.children) if (c.isMesh) c.scale.setScalar(Math.max(1, camera.position.distanceTo(c.position) / 70));
     atmosphere.update(dt, controls.target);
     atmosphere.render();
 }
 renderer.setAnimationLoop(frame);
-window.__editor = { scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
+window.__editor = { get els() { return els; }, applyEls, pickElement, placeEl, elInfo, get elSel() { return elSel; }, set elSel(v) { elSel = v; drawElSel(); }, towns, get chests() { return chests; }, scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };

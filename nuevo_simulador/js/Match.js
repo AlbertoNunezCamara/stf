@@ -271,7 +271,7 @@ export class Match {
         for (let cityName in CITY_AREAS) {
             const area = CITY_AREAS[cityName];
             const coords = SPOT_COORDS[cityName];
-            const count = area.chests || 5;
+            const count = World.chestCount?.(cityName) ?? (area.chests || 5);   // (editor de mundo: Cofres)
 
             for (let i = 0; i < count; i++) {
                 let cx, cy;
@@ -925,7 +925,7 @@ export class Match {
             // (con la escala visual de los pueblos: sus casas ocupan más que la zona lógica del spot)
             const k = World.poiScale || 1;
             const inSpot = (x, y) => isWithinSpotArea(co.x + (x - co.x) / k, co.y + (y - co.y) / k, spot);
-            const spots = spot && co ? World.chestSpots(list.length, inSpot, co.x, co.y) : [];
+            const spots = spot && co ? World.chestSpots(list.length, inSpot, co.x, co.y, spot) : [];
             list.forEach((c, i) => {
                 const s = spots[i] || World.placeChest(c.x, c.y);
                 if (!s) return;

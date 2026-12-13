@@ -6,7 +6,7 @@
 //    y con eso se generan el heightmap, el splat map de materiales y la capa de calles.
 import * as THREE from 'three';
 import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
-import { layoutTowns, buildTownMeshes, getGroundPlan } from './Towns3D.js';
+import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits } from './Towns3D.js';
 import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
@@ -1527,6 +1527,8 @@ export function generateWorldData() {
             let vegetation = await loadVegetation(towns.isOccupied);
             const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
             const edits = await loadWorldEdits();
+            // Casas y objetos movidos, copiados o quitados en el editor
+            if (edits?.elements) try { applyElementEdits(towns, edits.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
             try {
                 const delta = await decodeRelief(edits?.relief, NV);
                 if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];

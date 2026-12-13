@@ -389,7 +389,12 @@ export const World = {
     // (Towns3D: pegados a una pared, en cualquier planta) y bien repartidos; si no hay bastantes,
     // el resto fuera, junto a algo que tape. accept(x, y): ¿dentro del spot? (cx, cy): su centro.
     // Devuelve [{ x, y, z, rot? }].
-    chestSpots(n, accept, cx, cy) {
+    // Cofres por partida de un pueblo si se cambiaron en el editor (si no, null)
+    chestCount(spot) {
+        const n = this.chestEdits?.[spot]?.n;
+        return Number.isFinite(n) ? n : null;
+    },
+    chestSpots(n, accept, cx, cy, spot) {
         const pick = (cand, out, want) => {
             const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) / S);
             const minD = cand.map(c => out.length ? Math.min(...out.map(o => dist(c, o))) : -Math.hypot(c.x - cx, c.y - cy));
@@ -404,7 +409,9 @@ export const World = {
             return out;
         };
         const inside = [];
-        for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
+        const own = spot && this.chestEdits?.[spot]?.spots;
+        if (own) for (const [x, y, z, rot] of own) inside.push({ x, y, z, rot: rot || 0 });
+        else for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
         const out = pick(inside, [], n);
         if (out.length < n) {
             const outside = [];
@@ -941,6 +948,7 @@ export function initWorld() {
         W.indoor = new Uint16Array(NN);
         W.indoorTop = new Float32Array(NN);
         W.mapMatch = { builds: data.towns.mapPieces || [] };
+        W.chestEdits = data.edits?.chests || null;   // sitios y número de cofres puestos en el editor
         (data.towns.indoor || []).forEach((r, n) => {
             const i0 = cellX(r.x0 + 1e-4), i1 = cellX(r.x1 - 1e-4), j0 = cellX(r.y0 + 1e-4), j1 = cellX(r.y1 - 1e-4);
             for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {

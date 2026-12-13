@@ -75,6 +75,7 @@ class Kit {
             const toned = mat === 'std' || mat === 'flat' || mat === 'metal';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], mats[mat], list.length);
+                mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
                 fresh.add(mesh);
                 list.forEach((it, k) => {
                     const [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece] = it;
@@ -3127,6 +3128,32 @@ fence = asProp('fence', fence);
 gableRoof = asProp('roof', gableRoof);
 hipRoof = asProp('roof', hipRoof);   // (los tejados se rompen enteros)
 
+// ---------- Elementos (editor de mundo) ----------
+// Cada llamada de fuera a un arquetipo (una casa, un coche, una farola...) es un elemento: se apunta
+// todo lo que dibuja (cajas del kit, piezas físicas, interiores, suelo pintado) con su origen y giro,
+// para poder moverlo, girarlo, copiarlo o quitarlo (applyElementEdits).
+let ELS = null, elDepth = 0, elTown = null;
+function asElement(name, fn) {
+    return function (b, ...rest) {
+        if (!ELS || elDepth || typeof b !== 'function' || !b.toMap) return fn.call(this, b, ...rest);
+        const k0 = new Map();
+        for (const [k, l] of KIT.items) k0.set(k, l.length);
+        const p0 = MAP.pieces.length, i0 = MAP.indoor.length, g0 = groundPlan.length;
+        elDepth++;
+        let r;
+        try { r = fn.call(this, b, ...rest); } finally { elDepth--; }
+        const items = [];
+        for (const [k, l] of KIT.items) for (let i = k0.get(k) || 0; i < l.length; i++) items.push([k, l[i]]);
+        if (items.length) {
+            const [ox, oy] = b.toMap(0, 0), [ux, uy] = b.toMap(1, 0);
+            ELS.push({ name, town: elTown, mx: ox, my: oy, y: b.base(), rot: Math.atan2(-(uy - oy), ux - ox),
+                items, pieces: MAP.pieces.slice(p0), indoor: MAP.indoor.slice(i0), ground: groundPlan.slice(g0) });
+        }
+        return r;
+    };
+}
+for (const n of Object.keys(A)) A[n] = asElement(n, A[n]);
+
 const WATER_OK = new Set([A.pier, A.boat, A.lighthouse, A.ship]);
 
 // ---------- Construcción ----------
@@ -3137,7 +3164,7 @@ export function layoutTowns(env) {
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
-    KIT = kit; PROPS = [];
+    KIT = kit; PROPS = []; ELS = [];
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -3185,7 +3212,9 @@ export function layoutTowns(env) {
         for (const ch of name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
         const T = makeTown({ kit, rng: mulberry32(seed), S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
         const n0 = kit.count();
+        elTown = name;
         recipe(T);
+        elTown = null;
         townStats[name] = kit.count() - n0;
     }
 
@@ -3230,11 +3259,145 @@ export function layoutTowns(env) {
         for (const g of drop) for (const it of g.items) gone.add(it);
         for (const [k, l] of kit.items) kit.items.set(k, l.filter(it => !gone.has(it)));
         PROPS = PROPS.filter(g => !drop.has(g));
+        for (const e of ELS) e.items = e.items.filter(([, it]) => !gone.has(it));
     }
-    const props = PROPS;
-    KIT = PROPS = null;
-    return { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props };
+    const props = PROPS, elements = ELS.filter(e => e.items.length);
+    KIT = PROPS = ELS = null;
+    // Identificador estable de cada elemento: arquetipo y sitio (no depende del orden de generación)
+    const seen = new Map();
+    for (const e of elements) {
+        let id = `${e.name}@${e.mx.toFixed(2)},${e.my.toFixed(2)}`;
+        const n = seen.get(id) || 0;
+        seen.set(id, n + 1);
+        if (n) id += '#' + n;
+        e.id = id;
+        e.grid = e.pieces.length > 0;
+    }
+    const towns = { kit, parts: kit.items, isOccupied, ground: groundPlan, mapPieces: MAP.pieces, indoor: MAP.indoor, props, elements };
+    snapshotElements(towns);
+    return towns;
 }
+
+// Copia intacta de lo generado, para aplicar los cambios del editor siempre desde el original
+function snapshotElements(towns) {
+    const mine = new Set(), pieceSet = new Set(), indoorSet = new Set(), groundSet = new Set();
+    for (const e of towns.elements) {
+        for (const [, it] of e.items) mine.add(it);
+        for (const q of e.pieces) pieceSet.add(q);
+        for (const r of e.indoor) indoorSet.add(r);
+        for (const g of e.ground) groundSet.add(g);
+    }
+    const base = new Map();
+    for (const [k, l] of towns.kit.items) base.set(k, l.filter(it => !mine.has(it)));
+    towns._orig = {
+        base,
+        pieces: towns.mapPieces.filter(q => !pieceSet.has(q)),
+        indoor: towns.indoor.filter(r => !indoorSet.has(r)),
+        ground: towns.ground.filter(g => !groundSet.has(g)),
+        props: towns.props.filter(g => !g.items.some(it => mine.has(it))),
+        byId: new Map(towns.elements.map(e => [e.id, e])),
+    };
+}
+
+// Giro (a, radianes) alrededor de (px, pz) y traslado (dx, dy, dz) en metros de mundo
+function makeXform(e, t) {
+    const [dx = 0, dy = 0, dz = 0, a = 0] = t || [];
+    const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0), S = ENV.S;
+    let px = ENV.toWorldX(e.mx), pz = ENV.toWorldZ(e.my);
+    if (e.grid) { px = X0 + Math.round((px - X0) / CELL) * CELL; pz = Z0 + Math.round((pz - Z0) / CELL) * CELL; }
+    const c = Math.cos(a), s = Math.sin(a);
+    const w = (x, z) => [px + (x - px) * c + (z - pz) * s + dx, pz - (x - px) * s + (z - pz) * c + dz];
+    const m = (mx, my) => { const [x, z] = w(X0 + mx * S, Z0 + my * S); return [(x - X0) / S, (z - Z0) / S]; };
+    const q = ((Math.round(a / (PI / 2)) % 4) + 4) % 4;
+    const cx = Math.round((px - X0) / CELL), cy = Math.round((pz - Z0) / CELL), tx = Math.round(dx / CELL), ty = Math.round(dz / CELL);
+    // Pieza de la rejilla (casillas de 4 m): giros de 90° alrededor de la esquina (cx, cy)
+    const piece = (o) => {
+        const p = { ...o };
+        for (let k = 0; k < q; k++) {
+            if (p.kind === 'wall') {
+                const ex = p.ex, ey = p.ey;
+                if (p.ax === 'h') { p.ax = 'v'; p.ex = cx + ey - cy; p.ey = cy - (ex - cx) - 1; p.dir = 3; }
+                else { p.ax = 'h'; p.ex = cx + ey - cy; p.ey = cy - (ex - cx); p.dir = 0; }
+                p.gx = p.ex; p.gy = p.ey;
+            } else {
+                const gx = p.gx, gy = p.gy;
+                p.gx = cx + (gy - cy); p.gy = cy - (gx - cx) - 1;
+                if (p.kind === 'ramp') p.dir = (p.dir + 3) % 4;
+            }
+        }
+        p.gx += tx; p.gy += ty;
+        if (p.kind === 'wall') { p.ex += tx; p.ey += ty; }
+        p.base += dy;
+        delete p._vis; delete p._setVis;
+        return p;
+    };
+    return { w, m, a, dy, piece, px, pz };
+}
+function placeElement(e, t, out, pieceMap) {
+    const X = makeXform(e, t);
+    const groups = new Map();
+    const pieces = e.pieces.map(q => { const p = X.piece(q); pieceMap.set(q, p); return p; });
+    for (const [k, it] of e.items) {
+        const c = it.slice();
+        const [x, z] = X.w(it[0], it[2]);
+        c[0] = x; c[1] = it[1] + X.dy; c[2] = z; c[8] = it[8] + X.a;
+        if (it[12]) c[12] = pieceMap.get(it[12]) || null;
+        if (it.prop) {
+            if (!groups.has(it.prop)) { const g = { name: it.prop.name, items: [] }; groups.set(it.prop, g); out.props.push(g); }
+            c.prop = groups.get(it.prop);
+            c.prop.items.push(c);
+        }
+        c.el = e.id;
+        if (!out.items.has(k)) out.items.set(k, []);
+        out.items.get(k).push(c);
+    }
+    for (const p of pieces) out.pieces.push(p);
+    const mp = (pt) => { const [x, y] = X.m(pt[0], pt[1]); return [x, y]; };
+    for (const r of e.indoor) {
+        const [ax, ay] = X.m(r.x0, r.y0), [bx, by] = X.m(r.x1, r.y1);
+        out.indoor.push({
+            ...r, x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by), lo: r.lo + X.dy, top: r.top + X.dy,
+            nav: {
+                nodes: r.nav.nodes.map(n => { const [x, y] = X.m(n.x, n.y); return { ...n, x, y, z: n.z + X.dy }; }),
+                edges: r.nav.edges.map(([a, b, path]) => [a, b, path && path.map(p => [...mp(p), p[2] + X.dy])]),
+                doors: r.nav.doors.map(d => ({ ...d, in: mp(d.in), out: mp(d.out) })),
+            },
+            slots: (r.slots || []).map(sl => { const [x, y] = X.m(sl.x, sl.y); return { ...sl, x, y, z: sl.z + X.dy, rot: sl.rot + X.a }; }),
+        });
+    }
+    for (const g of e.ground) { const [x, y] = X.m(g.x, g.y); out.ground.push({ ...g, x, y, r: g.r + X.a }); }
+}
+
+// Cambios del editor: { edits: { id: { del: 1 } | { t: [dx, dy, dz, giro] } }, add: [{ src: id, t }] }
+// (metros de mundo y radianes, respecto al sitio original del elemento). Siempre desde la copia
+// intacta: se puede llamar cuantas veces haga falta.
+export function applyElementEdits(towns, edits) {
+    const O = towns._orig;
+    if (!O) return towns;
+    const out = { items: new Map(), pieces: O.pieces.slice(), indoor: O.indoor.slice(), ground: O.ground.slice(), props: O.props.slice() };
+    for (const [k, l] of O.base) out.items.set(k, l.slice());
+    const ed = edits?.edits || {};
+    for (const e of towns.elements) {
+        const x = ed[e.id];
+        if (x?.del) continue;
+        placeElement(e, x?.t, out, new Map());
+    }
+    (edits?.add || []).forEach((a, i) => {
+        const e = O.byId.get(a.src);
+        if (e) placeElement({ ...e, id: 'add:' + i }, a.t, out, new Map());
+    });
+    towns.kit.items = out.items;
+    towns.parts = out.items;
+    towns.mapPieces = out.pieces;
+    towns.indoor = out.indoor;
+    towns.props = out.props;
+    groundPlan.length = 0;
+    groundPlan.push(...out.ground);
+    towns.ground = groundPlan;
+    towns._slabs = false;
+    return towns;
+}
+export const elementTransform = (e, t) => makeXform(e, t);
 
 // Herramienta de una zona: coordenadas locales (metros) con origen en el centro del POI
 function makeTown(ctx) {
@@ -3640,7 +3803,23 @@ function makeTown(ctx) {
 
 export function buildTownMeshes(scene, towns) {
     if (!towns._slabs) { towns._slabs = true; linkRoofSlabs(towns.kit, towns.mapPieces || []); }
-    towns.kit.build(scene);
+    // (en un grupo: el editor lo quita y lo vuelve a montar al mover, copiar o quitar elementos)
+    // (uno por escena: el simulador monta a la vez la vista de espectador y la del jugador)
+    towns._groups ||= new WeakMap();
+    const old = towns._groups.get(scene);
+    if (old) {
+        old.removeFromParent();
+        const geos = new Set(), mats = new Set();
+        old.traverse(o => { if (o.isInstancedMesh) { geos.add(o.geometry); mats.add(o.material); o.dispose(); } });
+        for (const g of geos) g.dispose();
+        for (const m of mats) m.dispose();
+    }
+    const group = new THREE.Group();
+    group.name = 'towns';
+    towns.kit.build(group);
+    scene.add(group);
+    towns._groups.set(scene, group);
+    return group;
 }
 
 // Losas de azotea, cornisas anchas y tapas que se pusieron enteras encima de los forjados de un
@@ -3682,6 +3861,7 @@ function linkRoofSlabs(kit, pieces) {
                 if (a1 - a0 < 1e-3 || b1 - b0 < 1e-3) continue;
                 const q = pieceAt(gx, gz, y, y + sy);
                 const c = [(a0 + a1) / 2 - H0, y, (b0 + b1) / 2 - H0, a1 - a0, sy, b1 - b0, color, 0, 0, 0, tone, nr, q || null];
+                if (it.el) c.el = it.el;
                 out.push(c);
             }
             split++;
