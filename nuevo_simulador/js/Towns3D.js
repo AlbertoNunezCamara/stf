@@ -837,7 +837,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     const wall = o.wall || '#d6d3d1', inner = o.inner || pick(rng, INNER), floorC = o.floor || pick(rng, FLOOR_C);
     const frame = o.frame || '#f8f5ee', mat = o.mat || 'stone';
     const NR = { nr: true };
-    const pieces = [], wallMap = new Map(), roofMap = new Map();   // (wallMap: 'cara,casilla,planta' → pared, para colgarle adornos)
+    const pieces = [], wallMap = new Map(), roofMap = new Map(), floorMap = new Map();   // (wallMap: 'cara,casilla,planta' → pared, para colgarle adornos)
 
     // --- Piezas físicas (coordenadas de mapa) ---
     const tileC = (i, j) => [-w / 2 + (i + 0.5) * CELL, -d / 2 + (j + 0.5) * CELL];
@@ -911,6 +911,7 @@ function shell(b, rng, w, d, floors, o = {}) {
         if (f === 0 && face === 1 && k === backI) return DOOR_HOLE;
         if (o.frontOnly && face !== 0) return null;
         if (o.noSides && face >= 2) return null;
+        if (o.open) return o.open;   // (aparcamiento: hueco ancho sin cristal en cada casilla)
         return rng() < winP ? WIN_HOLE : null;
     };
     // Caja pegada a una fachada: a = posición a lo largo, off = desplazamiento hacia fuera
@@ -929,7 +930,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             for (let k = 0; k < n; k++) {
                 const a = -along / 2 + (k + 0.5) * CELL;
                 const hl = holeAt(face, k, f);
-                if (hl && hl !== WIN_HOLE) doors.push({ face, a, w: hl.w, top: hl.z1 });
+                if (hl && hl !== WIN_HOLE && !hl.open) doors.push({ face, a, w: hl.w, top: hl.z1 });
                 const a0 = a - CELL / 2, a1 = a + CELL / 2;
                 const q = face < 2 ? wallP(a0, sgn[face] * d / 2, a1, sgn[face] * d / 2, f, hl)
                     : wallP(sgn[face] * w / 2, a0, sgn[face] * w / 2, a1, f, hl);
@@ -955,7 +956,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             }
             // Marcos, alféizares, cristales y puertas abiertas
             for (const { a, hl, T } of tiles) {
-                if (!hl) continue;
+                if (!hl || hl.open) continue;
                 const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
                 const z0 = Math.max(0.2, hl.z0), z1 = hl.z1;
                 faceBox(face, h0 - 0.12, h1 + 0.12, yb + z1, yb + z1 + 0.14, 0.17, 0.08, frame, T);
@@ -1007,6 +1008,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (hole.has(key(i, j) + ',' + lv)) continue;
             const T = { nr: true, piece: floorP(i, j, lv) };    // cada casilla, rompible por separado
             if (lv === floors) roofMap.set(i + ',' + j, T.piece);
+            floorMap.set(key(i, j) + ',' + lv, T.piece);
             const [x, z] = tileC(i, j);
             if (lv) b('box', x, y, z, CELL, 0.18, CELL, inner, T);
             if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
@@ -1085,37 +1087,39 @@ function shell(b, rng, w, d, floors, o = {}) {
 
     // --- Lámparas y mobiliario (solo decorado) ---
     const wood = '#8b5a2b';
+    let FP = null;   // suelo de la casilla del mueble: si cae, el mueble desaparece con él
     const item = (cxl, yb, czl, rot, kind) => {
         CUR_FURN = { name: 'f_' + kind };
         try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
     };
+    const FNR = () => (FP ? { nr: true, piece: FP } : NR);
     const itemBoxes = (cxl, yb, czl, rot, kind) => {
         const s = sub(b, cxl, czl, rot, yb);
         if (kind === 'bed') {
-            s('box', 0, 0.2, 0, 1.6, 0.35, 2.1, wood, NR); s('box', 0, 0.55, 0.1, 1.5, 0.15, 1.8, '#f8fafc', NR);
-            s('box', 0, 0.7, -0.7, 1.2, 0.15, 0.4, '#e2e8f0', NR); s('box', 0, 0.2, -1.0, 1.6, 1.0, 0.1, wood, NR);
-            s('box', 0, 0.62, 0.35, 1.52, 0.1, 1.1, pick(rng, ['#2563eb', '#be123c', '#15803d', '#a16207', '#6d28d9']), NR);
+            s('box', 0, 0.2, 0, 1.6, 0.35, 2.1, wood, FNR()); s('box', 0, 0.55, 0.1, 1.5, 0.15, 1.8, '#f8fafc', FNR());
+            s('box', 0, 0.7, -0.7, 1.2, 0.15, 0.4, '#e2e8f0', FNR()); s('box', 0, 0.2, -1.0, 1.6, 1.0, 0.1, wood, FNR());
+            s('box', 0, 0.62, 0.35, 1.52, 0.1, 1.1, pick(rng, ['#2563eb', '#be123c', '#15803d', '#a16207', '#6d28d9']), FNR());
         } else if (kind === 'sofa') {
             const c = pick(rng, ['#475569', '#7c2d12', '#334155', '#166534', '#9a3412']);
-            s('box', 0, 0.2, 0, 2.2, 0.45, 0.9, c, NR); s('box', 0, 0.2, -0.38, 2.2, 0.95, 0.2, c, NR);
-            for (const x of [-1.05, 1.05]) s('box', x, 0.2, 0, 0.2, 0.7, 0.9, c, NR);
+            s('box', 0, 0.2, 0, 2.2, 0.45, 0.9, c, FNR()); s('box', 0, 0.2, -0.38, 2.2, 0.95, 0.2, c, FNR());
+            for (const x of [-1.05, 1.05]) s('box', x, 0.2, 0, 0.2, 0.7, 0.9, c, FNR());
         } else if (kind === 'table') {
-            s('box', 0, 0.95, 0, 1.6, 0.08, 1.0, wood, NR);
-            for (const [x, z] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) s('box', x, 0.2, z, 0.08, 0.75, 0.08, wood, NR);
-            for (const z of [-0.8, 0.8]) { s('box', 0, 0.62, z, 0.5, 0.06, 0.5, '#a16207', NR); s('box', 0, 0.62, z + Math.sign(z) * 0.22, 0.5, 0.6, 0.06, '#a16207', NR); }
+            s('box', 0, 0.95, 0, 1.6, 0.08, 1.0, wood, FNR());
+            for (const [x, z] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) s('box', x, 0.2, z, 0.08, 0.75, 0.08, wood, FNR());
+            for (const z of [-0.8, 0.8]) { s('box', 0, 0.62, z, 0.5, 0.06, 0.5, '#a16207', FNR()); s('box', 0, 0.62, z + Math.sign(z) * 0.22, 0.5, 0.6, 0.06, '#a16207', FNR()); }
         } else if (kind === 'shelf') {
-            s('box', 0, 0.2, 0, 1.8, 2.0, 0.4, wood, NR);
-            for (let k = 0; k < 3; k++) s('box', 0, 0.55 + k * 0.6, 0.05, 1.6, 0.3, 0.32, pick(rng, ['#dc2626', '#2563eb', '#16a34a', '#facc15', '#f8fafc']), NR);
+            s('box', 0, 0.2, 0, 1.8, 2.0, 0.4, wood, FNR());
+            for (let k = 0; k < 3; k++) s('box', 0, 0.55 + k * 0.6, 0.05, 1.6, 0.3, 0.32, pick(rng, ['#dc2626', '#2563eb', '#16a34a', '#facc15', '#f8fafc']), FNR());
         } else if (kind === 'counter') {
-            s('box', 0, 0.2, 0, 2.6, 1.0, 0.8, pick(rng, ['#e5e7eb', '#a16207', '#334155']), NR);
-            s('box', 0, 1.2, 0, 2.7, 0.06, 0.9, '#f8fafc', NR);
+            s('box', 0, 0.2, 0, 2.6, 1.0, 0.8, pick(rng, ['#e5e7eb', '#a16207', '#334155']), FNR());
+            s('box', 0, 1.2, 0, 2.7, 0.06, 0.9, '#f8fafc', FNR());
         } else if (kind === 'crates') {
-            s('box', 0, 0.2, 0, 1.2, 1.2, 1.2, '#a0522d', NR);
-            if (rng() < 0.6) s('box', 0.1, 1.4, 0, 0.9, 0.9, 0.9, '#8b5a2b', NR);
+            s('box', 0, 0.2, 0, 1.2, 1.2, 1.2, '#a0522d', FNR());
+            if (rng() < 0.6) s('box', 0.1, 1.4, 0, 0.9, 0.9, 0.9, '#8b5a2b', FNR());
         } else if (kind === 'hay') {
-            s('box', 0, 0.2, 0, 1.6, 0.9, 1.0, '#eab308', NR); s('box', 0.2, 1.1, 0, 1.4, 0.8, 0.9, '#ca8a04', NR);
+            s('box', 0, 0.2, 0, 1.6, 0.9, 1.0, '#eab308', FNR()); s('box', 0.2, 1.1, 0, 1.4, 0.8, 0.9, '#ca8a04', FNR());
         } else if (kind === 'rug') {
-            s('box', 0, 0.21, 0, 2.2, 0.02, 1.5, pick(rng, ['#9f1239', '#1e3a8a', '#92400e', '#3f6212']), NR);
+            s('box', 0, 0.21, 0, 2.2, 0.02, 1.5, pick(rng, ['#9f1239', '#1e3a8a', '#92400e', '#3f6212']), FNR());
         }
     };
     const SETS = {
@@ -1123,6 +1127,7 @@ function shell(b, rng, w, d, floors, o = {}) {
         shop: ['counter', 'shelf', 'shelf', 'table', 'shelf'],
         store: ['crates', 'shelf', 'crates', 'counter'],
         barn: ['hay', 'crates', 'hay', 'hay'],
+        none: [],
     }[o.furn || 'home'] || ['table'];
     const CENTER_OK = new Set(['table', 'rug', 'crates', 'hay']);
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
@@ -1130,11 +1135,12 @@ function shell(b, rng, w, d, floors, o = {}) {
         const yb = L + f * WALL_H;
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
             const [tx, tz] = tileC(i, j);
-            if ((i + j) % 2 === 0 && !hole.has(key(i, j) + ',' + (f + 1))) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp' });
+            if ((i + j) % 2 === 0 && !hole.has(key(i, j) + ',' + (f + 1))) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp', piece: floorMap.get(key(i, j) + ',' + (f + 1)) || null });
             if (stairT.has(key(i, j) + ',' + f) || hole.has(key(i, j) + ',' + f)) continue;
             if (f === 0 && j === nz - 1 && i === doorI) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
             if (rng() > 0.55) continue;
+            if (!SETS.length) continue;
             const kind = pick(rng, SETS);
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
             if (j === 0) { oz = -CELL / 2 + 0.75; rot = 0; }
@@ -1143,7 +1149,9 @@ function shell(b, rng, w, d, floors, o = {}) {
             else if (i === nx - 1) { ox = CELL / 2 - 0.75; rot = PI / 2; }
             else if (!CENTER_OK.has(kind)) continue;
             if (kind === 'rug' || kind === 'table') { ox = 0; oz = 0; }
+            FP = floorMap.get(key(i, j) + ',' + f) || null;
             item(tx + ox, yb, tz + oz, rot, kind);
+            FP = null;
             furnished.add(key(i, j) + ',' + f);
         }
     }
@@ -1157,7 +1165,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
-    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0], walls: wallMap, roof: roofMap };
+    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0], walls: wallMap, roof: roofMap, floors: floorMap };
 }
 
 // Cuerpo principal de un edificio: hueco y con interior si cae en la cuadrícula; si no, macizo.
@@ -1176,14 +1184,14 @@ function wallFinder(walls, w, d, floors) {
 }
 // Envuelve el sistema de un edificio hueco para que todo lo que se dibuje pegado a él cuelgue de una
 // pieza física: lo de las fachadas (hasta 2,6 m fuera) de la pared de detrás y lo de encima de la
-// azotea de su casilla. Al romperse la pieza, desaparece con ella. Lo de más lejos queda igual.
+// azotea de su casilla. Al romperse la pieza, desaparece con ella. Lo de más lejos (4,6 m) queda igual.
 function glue(b, info, w, d, floors) {
     if (!info.hollow || !info.wallAt) return b;
     const h = floors * WALL_H;
     const f = (type, x, y, z, sx, sy, sz, color, o = {}) => {
         if (o.piece) return b(type, x, y, z, sx, sy, sz, color, o);
         const out = Math.max(Math.abs(x) - w / 2, Math.abs(z) - d / 2);
-        if (out > 2.6) return b(type, x, y, z, sx, sy, sz, color, o);
+        if (propDepth || out > 4.6 || (out < -0.5 && y < h - 0.3)) return b(type, x, y, z, sx, sy, sz, color, o);   // (objetos rompibles, lejos, o dentro del edificio)
         // Losa o remate que cubre toda la azotea: por casillas, cada trozo con la suya
         if (type === 'box' && y >= h - 0.4 && sx >= w - 0.6 && sz >= d - 0.6 && Math.abs(x) < 0.3 && Math.abs(z) < 0.3) {
             const nx = Math.round(w / CELL), nz = Math.round(d / CELL), ex = (sx - w) / 2, ez = (sz - d) / 2;
@@ -1206,8 +1214,18 @@ function glue(b, info, w, d, floors) {
 }
 function body(b, rng, w, d, floors, color, o = {}) {
     const sh = shell(b, rng, w, d, floors, { wall: color, ...o });
-    if (sh) return {
+    if (sh) {
+        const info = body2(sh, w, d, floors);
+        info.r = glue(sh.s, info, w, d, floors);   // (todo lo que se dibuje pegado al edificio cuelga de su pieza)
+        return info;
+    }
+    b('box', 0, 0, 0, w, floors * WALL_H, d, color);
+    return { r: b, hollow: false, doorX: o.doorX ?? 0 };
+}
+function body2(sh, w, d, floors) {
+    return {
         r: sh.s, hollow: true, doorX: sh.doorX, wallAt: wallFinder(sh.walls, w, d, floors),
+        floorAt: (lx, lz, lv) => sh.floors.get(clamp(Math.floor((lx + w / 2) / CELL), 0, Math.round(w / CELL) - 1) + ',' + clamp(Math.floor((lz + d / 2) / CELL), 0, Math.round(d / CELL) - 1) + ',' + lv) || null,
         // Casillas de la azotea bajo un rectángulo local (para lo que se apoya en ella)
         roofUnder: (x0, z0, x1, z1) => {
             const out = [];
@@ -1216,8 +1234,6 @@ function body(b, rng, w, d, floors, color, o = {}) {
             return out;
         },
     };
-    b('box', 0, 0, 0, w, floors * WALL_H, d, color);
-    return { r: b, hollow: false, doorX: o.doorX ?? 0 };
 }
 
 const A = {
@@ -1510,20 +1526,45 @@ const A = {
         const d0 = Math.min(D * 0.48, 24), bz = -D / 2 + d0 / 2 + 1;
         const [w, d] = b.fit(Math.min(W - 2, 40), d0 - 2, 0, bz), h = 2 * WALL_H;
         b.g('rect', 0, 0, W, D, GC.asphaltDark);
-        const { r: m, hollow } = body(sub(b, 0, bz), rng, w, d, 2, '#e7e5e4', { mat: 'stone', furn: 'shop', winP: 0.6, frame: '#dc2626', bigDoor: 3.4, doorColor: '#475569' });
-        if (hollow) ring(m, w, d, h - 1.4, 1.4, '#dc2626', 0.15);
-        else {
-            b('box', 0, 0, bz, w, h, d, '#e7e5e4');
-            b('box', 0, h - 1.4, bz, w + 0.3, 1.4, d + 0.3, '#dc2626');
-            b('box', 0, 0, bz + d / 2 + 0.06, w * 0.35, 3.6, 0.12, PAL.glass, { mat: 'glass' });
+        const brand = pick(rng, ['#dc2626', '#16a34a', '#2563eb', '#ea580c']);
+        const info = body(sub(b, 0, bz), rng, w, d, 2, '#e7e5e4', { mat: 'stone', furn: 'shop', winP: 0.6, frame: brand, bigDoor: 3.4, doorColor: '#475569', wallF: ['#cfc5ae'] }), { hollow } = info;
+        const m = glue(info.r, info, w, d, 2);   // (todo lo pegado al edificio cuelga de su pared o de su azotea)
+        if (!hollow) {
+            m('box', 0, 0, 0, w, h, d, '#e7e5e4');
+            m('box', 0, 0, d / 2 + 0.06, w * 0.35, 3.6, 0.12, PAL.glass, { mat: 'glass' });
         }
-        b('box', 0, 3.7, bz + d / 2 + 2.2, w * 0.45, 0.4, 4.4, '#f8fafc');
-        for (const x of [-w * 0.2, w * 0.2]) b('cyl', x, 0, bz + d / 2 + 4.1, 0.45, 3.7, 0.45, '#9ca3af', { mat: 'metal' });
-        m('box', 0, h, d / 2 - 0.6, w * 0.45, 2.6, 0.5, '#fde047', { mat: 'neon' });
-        m('box', 0, h + 0.5, d / 2 - 0.3, w * 0.38, 1.6, 0.3, '#dc2626', { mat: 'neon' });
-        for (let i = 0; i < 4; i++) m('box', -w * 0.3 + i * w * 0.2, h, -d * 0.1, 3, 1.4, 2.2, '#c9ccd1', { mat: 'metal' });
-        // Muelles de carga detrás
-        for (const x of [-8, 0, 8]) b('box', x, 0.2, bz - d / 2 - 0.05, 3.2, 3.2, 0.1, '#475569');
+        // Zócalo de piedra, faja de la marca, cornisa y escaparates corridos en la planta baja
+        ring(m, w, d, 0, 0.5, '#8c8578', 0.08);
+        ring(m, w, d, h - 1.4, 1.4, brand, 0.15);
+        ring(m, w, d, h - 0.1, 0.3, '#f8fafc', 0.3);
+        const nT = Math.round(w / CELL);
+        for (let k = 0; k < nT; k++) {
+            const x = -w / 2 + (k + 0.5) * CELL;
+            if (Math.abs(x - (info.doorX || 0)) < 2.5) continue;
+            m('box', x, 0.5, d / 2 + 0.22, CELL - 0.5, 2.7, 0.06, '#9ec5e0', { mat: 'glass' });
+            m('box', x, 3.2, d / 2 + 0.3, CELL - 0.3, 0.12, 0.2, '#e7e5e4');
+        }
+        // Marquesina de la entrada con pilares y rótulo con letras
+        m('box', info.doorX || 0, 3.7, d / 2 + 2.2, w * 0.45, 0.4, 4.4, '#f8fafc');
+        m('box', info.doorX || 0, 3.55, d / 2 + 4.35, w * 0.45, 0.15, 0.1, brand);
+        for (const x of [-w * 0.2, w * 0.2]) m('cyl', (info.doorX || 0) + x, 0, d / 2 + 4.1, 0.45, 3.7, 0.45, '#9ca3af', { mat: 'metal' });
+        m('box', 0, h, d / 2 - 0.6, w * 0.45, 2.6, 0.5, '#f8fafc');
+        for (let k = 0; k < 6; k++) m('box', -w * 0.18 + k * w * 0.072, h + 0.5, d / 2 - 0.3, w * 0.05, 1.6, 0.2, brand, { mat: 'neon' });
+        // Azotea: máquinas de clima, conductos y claraboyas
+        for (let i = 0; i < 4; i++) {
+            m('box', -w * 0.3 + i * w * 0.2, h, -d * 0.1, 3, 1.4, 2.2, '#c9ccd1', { mat: 'metal' });
+            m('cylc', -w * 0.3 + i * w * 0.2, h + 1.42, -d * 0.1, 1.2, 0.05, 1.2, '#3f3f46', { mat: 'metal' });
+        }
+        m('box', 0, h + 0.4, -d * 0.1 - 1.5, w * 0.62, 0.6, 0.6, '#a1a1aa', { mat: 'metal' });
+        for (const x of [-w * 0.3, 0, w * 0.3]) { m('box', x, h, d * 0.25, 2.2, 0.4, 2.2, '#d4d4d8'); m('pyr', x, h + 0.4, d * 0.25, 2.0, 0.6, 2.0, '#8fb4d0', { mat: 'glass' }); }
+        // Muelles de carga detrás: portones, topes y un camión (rompible)
+        for (const x of [-8, 0, 8]) {
+            m('box', x, 0.2, -d / 2 - 0.1, 3.2, 3.2, 0.1, '#475569');
+            for (let k = 0; k < 5; k++) m('box', x, 0.5 + k * 0.6, -d / 2 - 0.16, 3.2, 0.05, 0.04, '#64748b');
+            for (const sx of [-1.75, 1.75]) m('box', x + sx, 0.2, -d / 2 - 0.25, 0.3, 0.5, 0.35, '#111827');
+            m('box', x, 3.5, -d / 2 - 0.6, 3.6, 0.15, 1.2, '#475569');
+        }
+        A.truck(sub(b, 8, bz - d / 2 - 6, PI), rng);
         // Aparcamiento: plazas y coches
         // Bandas de 16 m: fila de plazas (5 m), pasillo (6 m) y otra fila de plazas mirando al pasillo.
         // Plazas de 2,6 m con líneas en 3D (nítidas), línea de fondo, flechas en el pasillo y plaza
@@ -1551,17 +1592,24 @@ const A = {
                 b.g('rect', x + dir * 1.1, zt + 8, 0.9, 0.3, GC.dash, { ...DECAL, ry: -PI / 4 });
             }
         }
-        // Carros de la compra
-        for (let i = 0; i < 6; i++) b('box', w * 0.32, 0, bz + d / 2 + 3 + i * 0.9, 0.7, 1.0, 0.8, '#94a3b8', { mat: 'metal' });
+        // Carros de la compra en su caseta (rompible) y bolardos delante de la entrada
+        asProp('carts', () => {
+            const cx = w * 0.34, cz = bz + d / 2 + 4;
+            b('box', cx, 2.2, cz + 2.4, 1.6, 0.1, 6.2, brand);
+            for (const z of [-0.6, 5.4]) for (const x of [-0.7, 0.7]) b('box', cx + x, 0, cz + z, 0.08, 2.2, 0.08, '#9ca3af', { mat: 'metal' });
+            for (let i = 0; i < 6; i++) { b('box', cx, 0.35, cz + i * 0.85, 0.7, 0.65, 0.8, '#94a3b8', { mat: 'metal' }); b('box', cx, 0, cz + i * 0.85, 0.6, 0.35, 0.05, '#334155', { mat: 'metal' }); }
+        })();
+        for (let k = -3; k <= 3; k++) if (k) A.bollard(sub(b, (info.doorX || 0) + k * 1.6, bz + d / 2 + 5.2), rng);
         return Math.max(W, D) / 2;
     },
     // Galería comercial de una planta con soportales
     stripMall(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 40, 44), Math.min(o.d || 14, 12)), h = WALL_H;
         const n = Math.max(2, Math.floor(w / 8));
-        const { r, hollow } = body(b, rng, w, d, 1, '#f5f5f4', { mat: 'stone', furn: 'shop', winP: 0.85, frame: '#d6d3d1', doorColor: '#1f2937' });
-        const g0 = b; b = r;
+        const info = body(b, rng, w, d, 1, '#f5f5f4', { mat: 'stone', furn: 'shop', winP: 0.85, frame: '#d6d3d1', doorColor: '#1f2937', wallF: ['#e7e2d6'] }), { hollow } = info;
+        const g0 = b; b = glue(info.r, info, w, d, 1);
         b('box', 0, h, 0, w + 0.3, 0.6, d + 0.3, '#78716c');
+        ring(b, w, d, 0, 0.45, '#8c8578', 0.08);
         for (let i = 0; i < n; i++) {
             const x = -w / 2 + (i + 0.5) * w / n, uw = w / n;
             const acc = pick(rng, PAL.awnings);
@@ -1569,6 +1617,11 @@ const A = {
             b('box', x, h - 1.1, d / 2 + 0.08, uw - 0.6, 1.0, 0.12, acc);
             b('box', x, h - 0.95, d / 2 + 0.16, uw * 0.6, 0.6, 0.06, pick(rng, PAL.signs), { mat: 'neon' });
             b('box', x - uw / 2, 0, d / 2 + 0.1, 0.4, h, 0.4, '#d6d3d1');
+            // Escaparate corrido con perfiles y un aplique sobre el rótulo
+            b('box', x, 0.45, d / 2 + 0.22, uw - 1.2, 2.3, 0.05, '#a9cfe3', { mat: 'glass' });
+            for (const sx of [-1, 0, 1]) b('box', x + sx * (uw - 1.2) / 2, 0.45, d / 2 + 0.26, 0.08, 2.3, 0.08, '#334155', { mat: 'metal' });
+            b('box', x, 2.75, d / 2 + 0.26, uw - 1.2, 0.08, 0.08, '#334155', { mat: 'metal' });
+            b('box', x, h - 0.2, d / 2 + 0.45, 0.6, 0.12, 0.5, '#1f2937', { mat: 'metal' });
         }
         b('box', 0, 2.6, d / 2 + 1.5, w, 0.3, 3, '#a8a29e');
         for (let i = 0; i <= n; i++) b('cyl', -w / 2 + i * w / n, 0, d / 2 + 2.8, 0.4, 2.6, 0.4, '#e7e5e4');
@@ -1617,27 +1670,45 @@ const A = {
     // Aparcamiento de varias plantas: forjados abiertos sobre pilares, rampa, coches y gran "P"
     parkingGarage(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 24, 28), Math.min(o.d || 18, 20));
-        const levels = o.levels || 3 + Math.floor(rng() * 2), fh = WALL_H;
-        const conc = '#b8b5ad';
-        for (let l = 0; l <= levels; l++) {
-            b('box', 0, l * fh, 0, w, l ? 0.45 : 0.15, d, l === levels ? '#8d8a82' : conc);
-            if (l) for (const sz of [-1, 1]) b('box', 0, l * fh + 0.45, sz * (d / 2 - 0.15), w, 1.0, 0.3, conc);
-            if (l) for (const sx of [-1, 1]) b('box', sx * (w / 2 - 0.15), l * fh + 0.45, 0, 0.3, 1.0, d, conc);
-            if (l) b('box', 0, l * fh + 0.95, d / 2 + 0.02, w - 0.6, 0.14, 0.05, '#f59e0b');
+        const levels = o.levels || 3 + Math.floor(rng() * 2), fh = WALL_H, h = levels * fh;
+        const conc = '#b8b5ad', stripe = pick(rng, ['#f59e0b', '#2563eb', '#dc2626']);
+        // Hueco y visitable: forjados de hormigón por casilla, antepechos con huecos corridos (sin cristal),
+        // escalera dentro; todo rompible por piezas
+        const info = body(b, rng, w, d, levels, conc, { mat: 'stone', furn: 'none', inner: conc, floor: '#9a978f', open: { w: 3.5, z0: 1.1, z1: 3.55, open: true }, bigDoor: 3.6, doorColor: '#3f3f46', backDoor: false });
+        b = glue(info.r, info, w, d, levels);
+        if (!info.hollow) {
+            for (let l = 0; l <= levels; l++) b('box', 0, l * fh, 0, w, l ? 0.45 : 0.15, d, conc);
+            for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', sx * (w / 2 - 0.3), 0, sz * (d / 2 - 0.3), 0.6, h, 0.6, conc);
         }
-        const nx = Math.max(2, Math.round(w / 8)), nz = Math.max(2, Math.round(d / 8));
-        for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) b('box', -w / 2 + 0.3 + i * (w - 0.6) / nx, 0, -d / 2 + 0.3 + j * (d - 0.6) / nz, 0.6, levels * fh, 0.6, conc);
-        // Coches aparcados en cada planta (en los lados largos)
-        for (let l = 0; l < levels; l++) for (let x = -w / 2 + 3; x < w / 2 - 3; x += 3.2) for (const sz of [-1, 1]) {
-            const y = l ? l * fh + 0.45 : 0.15;
-            if (rng() < 0.45) A.car(sub(b, x + 1.6, sz * (d / 2 - 3.2), sz > 0 ? 0 : PI, y), rng, {});
-            b('box', x, y, sz * (d / 2 - 3.2), 0.1, 0.02, 4.6, '#f8fafc');
+        // Franja de color en el antepecho de cada planta y pilares marcados en las juntas
+        for (let l = 1; l < levels; l++) ring(b, w, d, l * fh + 0.75, 0.22, stripe, 0.06);
+        for (const [face, len] of [[0, w], [1, w], [2, d], [3, d]]) {
+            const n = Math.round(len / CELL), sg = face % 2 ? -1 : 1, off = (face < 2 ? d : w) / 2 + 0.25;
+            for (let k = 0; k <= n; k++) for (let l = 0; l < levels; l++) {
+                const t = clamp(-len / 2 + k * CELL, -len / 2 + 0.25, len / 2 - 0.25);
+                face < 2 ? b('box', t, l * fh, sg * off, 0.5, fh, 0.2, '#a8a49b') : b('box', sg * off, l * fh, t, 0.2, fh, 0.5, '#a8a49b');
+            }
         }
-        // Escalera exterior y rótulo P
-        b('box', w / 2 + 1.4, 0, -d / 2 + 2.5, 2.8, levels * fh + 2, 5, '#9a958c');
-        b('box', w / 2 + 2.85, levels * fh - 3, -d / 2 + 2.5, 0.1, 2.6, 2.6, '#1d4ed8', { mat: 'neon' });
-        b('box', w / 2 + 2.92, levels * fh - 2.4, -d / 2 + 2.5, 0.06, 1.6, 1.1, '#f8fafc', { mat: 'neon' });
-        b('box', 0, 0, d / 2 + 0.05, 6, 0.3, 0.3, '#facc15'); // barrera
+        // Coches aparcados en cada planta (rompibles; caen si cae su suelo) y plazas pintadas
+        const L = info.hollow ? 0.2 : 0.45;
+        for (let l = 0; l < levels; l++) for (let x = -w / 2 + 3; x < w / 2 - 4; x += 3.2) for (const sz of [-1, 1]) {
+            const y = l * fh + (l || info.hollow ? L : 0.15), z = sz * (d / 2 - 3.2);
+            if (sz > 0 && l === 0 && Math.abs(x + 1.6 - (info.doorX || 0)) < 4) continue;   // (la entrada, libre)
+            b('box', x, y, z, 0.1, 0.02, 4.6, '#f8fafc', { nr: true, piece: info.floorAt ? info.floorAt(x, z, l) : null });
+            if (rng() < 0.45) {
+                PROP_ON = info.floorAt ? [info.floorAt(x + 1.6, z, l)].filter(Boolean) : null;
+                try { A.car(sub(b, x + 1.6, z, sz > 0 ? 0 : PI, y), rng, {}); } finally { PROP_ON = null; }
+            }
+        }
+        // Rótulo P y barrera de la entrada
+        b('box', w / 2 + 0.25, h - 3, -d / 2 + 2.5, 0.1, 2.6, 2.6, '#1d4ed8', { mat: 'neon' });
+        b('box', w / 2 + 0.32, h - 2.4, -d / 2 + 2.5, 0.06, 1.6, 1.1, '#f8fafc', { mat: 'neon' });
+        b('box', (info.doorX || 0) + 1.2, 0.9, d / 2 + 0.5, 3.2, 0.12, 0.12, '#facc15');
+        b('box', (info.doorX || 0) + 2.9, 0, d / 2 + 0.5, 0.35, 1.1, 0.35, '#374151', { mat: 'metal' });
+        // Azotea: losa, pretil y farolas
+        b('box', 0, h, 0, w, 0.12, d, '#8d8a82');
+        parapet(b, w, d, h, conc, 1.0);
+        for (const [x, z] of [[-w / 4, 0], [w / 4, 0]]) b('cyl', x, h, z, 0.18, 4.5, 0.18, '#3f4246', { mat: 'metal' }), b('box', x, h + 4.4, z, 0.8, 0.2, 0.5, '#fff7da', { mat: 'lamp' });
         return Math.max(w, d) / 2 + 2;
     },
     // Cine con marquesina de bombillas, carteleras y rótulo vertical
@@ -3210,12 +3281,14 @@ const RECIPES = {
             for (const lot of T.lots(bk, { front: 14, depth: 11.5, perimeter: true })) {
                 let [, fn, opts] = lotPick(T.rng, [[5, A.shop, {}], [2, A.apartment, { floors: 3 + Math.floor(T.rng() * 2) }], [1, A.midrise, { floors: 3 }], [2, A.cinema, {}], [2, A.parkingGarage, { levels: 3 }]]);
                 if ((fn === A.cinema || fn === A.parkingGarage) && (used.has(fn) || lot.w < 13)) [fn, opts] = [A.shop, {}];
+                if (!used.has(A.parkingGarage) && lot.w >= 9 && lot.d >= 9) [fn, opts] = [A.parkingGarage, { levels: 3 }];   // (siempre un aparcamiento)
                 used.add(fn);
                 T.build(lot, fn, opts);
             }
             T.backfill(bk, { p: 0.5, buildings: [[3, A.shop, {}], [1, A.apartment, { floors: 3 }]] });
         });
-        T.furnish({ lamps: 18, trees: 'green', cars: 0.45, lights: true, extras: 0.6, dress: 1 });
+        T.furnish({ lamps: 18, trees: 'green', cars: 0.45, lights: true, extras: 0.6, dress: 1,
+            dressProps: [[3, A.bench], [3, A.planter], [2, A.newsBox], [2, A.bikeRack], [1, A.phoneBooth], [3, A.bin], [2, A.hydrant]] });
     },
     // Oasis de lujo: laguna con palmeras en el centro y villas modernas con piscina alrededor
     'Oasis Ostentoso': (T) => {

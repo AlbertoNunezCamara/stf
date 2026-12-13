@@ -756,7 +756,7 @@ const PROP_MAT = {
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
     roof: 'wood', campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
-    fountain: 'stone', roofHut: 'stone', waterTower: 'wood', acUnit: 'metal', vents: 'metal', lamp: 'metal', oldLamp: 'metal', cityLamp: 'metal', clockTower: 'stone', hydrant: 'metal', bin: 'metal',
+    fountain: 'stone', roofHut: 'stone', waterTower: 'wood', acUnit: 'metal', vents: 'metal', lamp: 'metal', oldLamp: 'metal', cityLamp: 'metal', clockTower: 'stone', carts: 'metal', hydrant: 'metal', bin: 'metal',
     trafficLight: 'metal', streetSign: 'metal', stopSign: 'metal', bollard: 'metal',
 };
 
