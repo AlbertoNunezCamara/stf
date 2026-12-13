@@ -29,7 +29,8 @@ export const MODEL_NAMES = new Set(Object.keys(SWAP));
 const off = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('modelos') === 'antes';
 
 // ---------- Carga (una vez) ----------
-let loading = null;
+let loading = null, loaded = null;
+export const preloadModels = () => (off() ? Promise.resolve(null) : loadAll());
 function loadAll() {
     if (loading) return loading;
     loading = (async () => {
@@ -49,7 +50,7 @@ function loadAll() {
                 out.set(f, flatten(root));
             } catch (e) { console.warn('[Modelos] No se pudo cargar', f, e); }
         }));
-        return out;
+        return (loaded = out);
     })();
     return loading;
 }
@@ -129,6 +130,13 @@ export async function attachTownModels(group, towns) {
     if (off()) return;
     const models = await loadAll();
     if (!group.parent || !models.size) return;
+    placeModels(group, towns, models);
+}
+// Lo mismo sin esperar (si los modelos ya están cargados): miniaturas del editor (Towns3D.elementGroup)
+export function attachModelsNow(group, towns) {
+    if (!off() && loaded?.size) placeModels(group, towns, loaded);
+}
+function placeModels(group, towns, models) {
     const groups = swapGroups(towns);
     const hide = new Set(), batches = new Map();   // archivo -> [[matriz, grupo]]
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);

@@ -5,7 +5,7 @@
 // Además cada pueblo genera un "plano de suelo" (calles, aceras, césped, piscinas, campos...)
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
-import { attachTownModels } from './Models3D.js';
+import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
@@ -3540,11 +3540,13 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
+        c.prop = it.prop; c.el = it.el;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
     const g = new THREE.Group();
     kit.build(g, THUMB_KIT);
+    attachModelsNow(g, { kit, elements: [e] });   // (coches, silos… con su modelo, como en el mapa)
     return g;
 }
 

@@ -15,6 +15,7 @@ import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
 import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
+import { preloadModels } from './Models3D.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
@@ -1274,6 +1275,8 @@ addEventListener('resize', () => { if (sheetH) setSheetH(sheetH); });
 // aparte y se fotografía en perspectiva; se hacen de una en una, sin parar el editor, y se guardan.
 const TW = 176, TH = 132;
 const thumbs = new Map(), thumbQueue = [];
+// (cuando acaben de cargar los modelos de los packs, las miniaturas se rehacen con ellos)
+preloadModels().then((m) => { if (m?.size) { thumbs.clear(); fillThumbs(); } });
 const thumbR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 thumbR.setPixelRatio(1);
 thumbR.setSize(TW, TH);
