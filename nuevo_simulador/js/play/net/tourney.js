@@ -340,6 +340,16 @@ function hostDo(h, m) {
     // Carrera: con su pantalla a la vista en el anfitrión (los botones son los de esa pantalla)
     const c = activeCareer();
     if (S.mode !== 'carrera' || liveTour || !c) return;
+    // Torneo terminado sin cerrar (p. ej. Upper 3 acabado y nadie ha pulsado «Finalizar»): antes se
+    // pasaba a la pantalla de la carrera con el evento aún «en juego» (Jugar y Avanzar bloqueados y el
+    // torneo escondido) y no había forma de jugar el siguiente (Lower 3). Se cierra y luego se hace.
+    if (s && s._completed && gameUi && gameUi.style.display !== 'none') {
+        if (!click('btn-finish-tournament')) return;
+        say(`🏁 ${who} ha cerrado el torneo`);
+        setTimeout(() => hostDo(h, m), 900);   // (la carrera vuelve a su pantalla a los 500 ms)
+        return;
+    }
+    if (c.state === 'EVENT_RUNNING') return;   // (torneo en marcha: sin tocar la pantalla)
     const ui = $('career-ui');
     if (!ui || ui.style.display === 'none') { const menu = $('menu-ui'); if (menu) menu.style.display = 'none'; c.showCareerScreen(); }
     if (m.what === 'advance') {
