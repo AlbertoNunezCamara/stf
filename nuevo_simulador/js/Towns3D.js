@@ -387,7 +387,7 @@ function anchor(kit, mx, my, gy, rot) {
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
         kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
-        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}) });
+        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
     let fitted = false;
     b.toMap = (dx, dz) => [(wx + dx * c + dz * s - ENV.toWorldX(0)) / S, (wz - dx * s + dz * c - ENV.toWorldZ(0)) / S];
@@ -413,6 +413,14 @@ function anchor(kit, mx, my, gy, rot) {
     return b;
 }
 
+// Sub-sistema escalado en horizontal (posiciones y tamaños en x/z por k; las alturas no cambian)
+function scaleSub(b, k) {
+    if (k === 1) return b;
+    const r = (type, x, y, z, sx, sy, sz, color, o) => b(type, x * k, y, z * k, sx * k, sy, sz * k, color, o);
+    for (const key of Object.keys(b)) r[key] = b[key];
+    r.g = (t, x, z, w, d, color, o) => b.g(t, x * k, z * k, w * k, d * k, color, o);
+    return r;
+}
 // Sub-sistema local dentro de otro (desplazado ox, oz, elevado oy y girado ry)
 function sub(b, ox, oz, ry = 0, oy = 0) {
     const c = Math.cos(ry), s = Math.sin(ry);
@@ -2081,8 +2089,8 @@ const A = {
         if (o.pool && rng() < 0.4) {
             b.g('rect', 1, -ld / 2 + 3.2, 5, 3, GC.pool);
             const pz = -ld / 2 + 3.2;
-            for (const [x, z, ww, dd] of [[1, pz - 1.65, 5.6, 0.3], [1, pz + 1.65, 5.6, 0.3], [-1.65, pz, 0.3, 3], [3.65, pz, 0.3, 3]]) b('box', x, 0, z, ww, 0.18, dd, '#e7e2d6');
-            b('box', 1, 0.02, pz, 5, 0.1, 3, '#38bdf8', { mat: 'water' });
+            for (const [x, z, ww, dd] of [[1, pz - 1.65, 5.6, 0.3], [1, pz + 1.65, 5.6, 0.3], [-1.65, pz, 0.3, 3], [3.65, pz, 0.3, 3]]) b('box', x, 0, z, ww, 0.32, dd, '#e7e2d6');
+            b('box', 1, 0.02, pz, 5, 0.24, 3, '#38bdf8', { mat: 'water' });
             for (const x of [3.1, 3.5]) b('box', x, 0.18, pz - 1.45, 0.05, 0.8, 0.05, '#d4d4d8', { mat: 'metal' });
             asProp('picnic', () => { b('box', -2.2, 0, pz + 2.6, 1.9, 0.35, 0.7, '#f8fafc'); b('box', -2.2, 0.35, pz + 2.25, 1.9, 0.6, 0.08, '#f8fafc'); })();
         }
@@ -2151,30 +2159,83 @@ const A = {
     },
     // Villa moderna del desierto: volúmenes blancos escalonados, grandes cristaleras, piscina y palmeras
     villa(b, rng, o = {}) {
-        const W = Math.min(o.w || 26, 26), D = Math.min(o.d || 24, 24);
+        const W = Math.min(o.w || 26, 26), D = Math.min(o.d || 24, 24), lr = localRng(b, 3);
         const d0 = Math.min(D * 0.45, 10), bz = -D / 2 + d0 / 2 + 1.5, wall = pick(rng, ['#fafaf9', '#f5f5f4', '#fef3c7']);
         const [w, d] = b.fit(Math.min(W - 6, 15), d0, 0, bz);
-        // Planta alta: volumen más pequeño (también en casillas enteras) alineado con la esquina trasera derecha
-        const uw = gridLen(w * 0.6), ud = Math.max(CELL, d - CELL), ux = w / 2 - uw / 2, uz = bz - d / 2 + ud / 2;
-        b.g('rect', 0, 0, W, D, GC.sandDark);
-        const { r: v, hollow } = body(sub(b, 0, bz), rng, w, d, 1, wall, { mat: 'stone', furn: 'home', frame: '#e7e5e4', winP: 0.85, glass: '#9fd4ea', doorColor: '#8b5a2b' });
+        const uw = gridLen(w * 0.6), ud = Math.max(CELL, d - CELL), ux = w / 2 - uw / 2, uz = -d / 2 + ud / 2;   // (planta alta, local del edificio)
+        const alu = '#3f3f46', slab = '#ece9e2', wood = pick(lr, ['#8b5a2b', '#7a4b2a', '#a16207']);
+        // Suelo: parcela de grava, césped delante, losas hasta la puerta y entrada de coches de adoquín
+        b.g('rect', 0, 0, W, D, GC.gravel, { tex: 6 });
+        b.g('rect', -W / 4, D / 2 - 3, W / 2 - 1, 4.4, '#7cb84f');
+        b.g('rect', W / 2 - 2.2, D / 4, 3.6, D / 2, GC.paving, { tex: 8 });
+        const bb = sub(b, 0, bz);
+        const { r: v, hollow, doorX = 0, roofUnder } = body(bb, rng, w, d, 1, wall, { mat: 'stone', furn: 'home', frame: alu, winP: 0.9, glass: '#9fd4ea', doorColor: wood });
         if (!hollow) b('box', 0, 0.2, bz + d / 2 + 0.05, w * 0.7, 3.2, 0.1, PAL.glass, { mat: 'glass' });
-        v('box', 0, WALL_H, 0, w + 2.4, 0.3, d + 1.6, '#e7e5e4');
-        v('box', ux, WALL_H, uz - bz, uw, WALL_H, ud, wall);
-        v('box', ux, WALL_H + 0.5, uz - bz + ud / 2 + 0.05, uw * 0.8, 3.0, 0.1, PAL.glass, { mat: 'glass' });
-        v('box', ux, 2 * WALL_H, uz - bz, uw + 1.6, 0.3, ud + 1.4, '#e7e5e4');
-        b('box', -w / 2 + 1.2, 0, bz + d / 2 + 0.1, 2.2, 3.4, 0.25, '#8b5a2b'); // listones de madera
-        b('box', -w / 2 - 0.15, 0, bz, 0.3, 3.4, d * 0.6, '#a16207');
-        // Piscina con solárium
-        const pz = bz + d / 2 + 5;
-        b.g('rect', 0, pz, w * 0.8 + 3, 7, GC.poolDeck);
-        b('box', 0, 0.02, pz, w * 0.8, 0.22, 4.2, '#38bdf8', { mat: 'water' });
-        for (const x of [-3, -1, 1]) b('box', x * 1.6 + w * 0.3, 0, pz + 3, 0.8, 0.4, 1.9, '#f8fafc');
-        b('cyl', w * 0.4 + 2, 0, pz + 3.1, 0.08, 2.2, 0.08, '#e5e7eb');
-        b('cone', w * 0.4 + 2, 2.0, pz + 3.1, 2.6, 0.6, 2.6, pick(rng, ['#f97316', '#0ea5e9', '#f43f5e']));
-        for (const [x, z] of [[-W / 2 + 2.5, D / 2 - 2.5], [W / 2 - 2.5, -D / 2 + 3], [W / 2 - 2.5, D / 2 - 3]]) A.palm(sub(b, x, z), rng);
-        // Muro bajo con puerta
-        fence(b, -W / 2 + 0.3, D / 2 - 0.3, W / 2 - 0.3, D / 2 - 0.3, '#e7d3ae', { h: 1.2, post: 0.4, solid: true, gap: 0.3, gapW: 4, rails: [] });
+        b.g('rect', doorX * 0 + (doorX || 0), (bz + d / 2 + D / 2) / 2, 1.6, D / 2 - bz - d / 2, GC.tiles, { tex: 8 });
+        // Losa volada con canto fino, zócalo oscuro y paños de lamas de madera junto a la puerta
+        v('box', 0, WALL_H, 0, w + 2.4, 0.3, d + 1.6, slab);
+        v('box', 0, WALL_H + 0.3, 0, w + 2.5, 0.08, d + 1.7, '#d6d3d1');
+        ring(v, w, d, 0, 0.35, '#57534e', 0.06);
+        const sx = doorX > 0 ? -1 : 1;   // (las lamas, del lado contrario a la puerta)
+        v('box', sx * (w / 2 - 1.3), 0, d / 2 + 0.12, 2.2, 3.4, 0.12, wood);
+        for (let k = 0; k < 8; k++) v('box', sx * (w / 2 - 2.3) + k * 0.28 * sx, 0, d / 2 + 0.2, 0.1, 3.4, 0.06, shade(wood, 0.75));
+        v('box', -w / 2 - 0.15, 0, 0, 0.3, 3.4, d * 0.6, '#a8a29e');   // muro de piedra en el costado
+        for (let k = 0; k < 5; k++) v('box', -w / 2 - 0.31, 0.3 + k * 0.62, 0, 0.02, 0.05, d * 0.6, '#8c8578');
+        // Barandilla de vidrio en el borde de la terraza (cuelga de la losa: si cae, cae con ella)
+        for (const [x0, x1] of [[-w / 2 - 1.1, ux - uw / 2 - 0.2]]) if (x1 - x0 > 1) {
+            v('box', (x0 + x1) / 2, WALL_H + 0.38, d / 2 + 0.7, x1 - x0, 1.0, 0.05, '#bfe3f2', { mat: 'glass' });
+            v('box', (x0 + x1) / 2, WALL_H + 1.38, d / 2 + 0.7, x1 - x0, 0.06, 0.08, alu, { mat: 'metal' });
+        }
+        v('box', w / 2 + 0.1, WALL_H + 0.38, d / 2 + 0.7 - (d + 1.4 - ud) / 2, 0.05, 1.0, d + 1.4 - ud, '#bfe3f2', { mat: 'glass' });
+        // Planta alta: volumen sobre la azotea (un objeto: se rompe a golpes o si cae la azotea de debajo)
+        PROP_ON = roofUnder ? roofUnder(ux - uw / 2, uz - ud / 2, ux + uw / 2, uz + ud / 2) : null;
+        try {
+            asProp('villaTop', () => {
+                bb('box', ux, WALL_H + 0.3, uz, uw, WALL_H - 0.3, ud, wall);
+                bb('box', ux, WALL_H + 0.6, uz + ud / 2 + 0.05, uw * 0.84, 3.0, 0.1, PAL.glass, { mat: 'glass' });
+                for (let k = 0; k <= 3; k++) bb('box', ux - uw * 0.42 + k * uw * 0.28, WALL_H + 0.6, uz + ud / 2 + 0.1, 0.08, 3.0, 0.06, alu, { mat: 'metal' });
+                bb('box', ux, 2 * WALL_H, uz, uw + 1.6, 0.3, ud + 1.4, slab);
+                bb('box', ux, 2 * WALL_H + 0.3, uz, uw + 1.7, 0.08, ud + 1.5, '#d6d3d1');
+                bb('box', ux + uw / 2 - 1.2, 2 * WALL_H + 0.38, uz - ud / 2 + 1.2, 1.2, 0.8, 1.0, '#c9ccd1', { mat: 'metal' });   // aire
+                for (let k = 0; k < 3; k++) bb('box', ux - uw / 2 + 1.4 + k * 1.2, 2 * WALL_H + 0.38, uz, 1.0, 0.08, 2.0, '#1e3a8a', { mat: 'glass', rx: -0.25 });   // placas solares
+            })();
+        } finally { PROP_ON = null; }
+        // Piscina desbordante con borde de piedra, escalones, tumbonas, sombrilla y pérgola
+        const pz = bz + d / 2 + 5, pw = w * 0.8;
+        b.g('rect', 0, pz, pw + 3, 7, GC.poolDeck);
+        for (const [x, z, ww, dd] of [[0, pz - 2.25, pw + 0.6, 0.3], [0, pz + 2.25, pw + 0.6, 0.3], [-pw / 2 - 0.15, pz, 0.3, 4.2], [pw / 2 + 0.15, pz, 0.3, 4.2]]) b('box', x, 0, z, ww, 0.32, dd, '#e7e2d6');
+        b('box', 0, 0.02, pz, pw, 0.24, 4.2, '#38bdf8', { mat: 'water' });
+        b('box', -pw / 2 + 0.9, 0.02, pz, 1.2, 0.25, 4.2, '#7dd3fc', { mat: 'water' });   // (escalones: agua más clara)
+        for (const x of [-3, -1, 1]) asProp('lounger', () => {
+            const lx = x * 1.6 + w * 0.3, lz = pz + 3;
+            b('box', lx, 0.25, lz, 0.75, 0.12, 1.9, '#f8fafc');
+            b('box', lx, 0.37, lz - 0.85, 0.75, 0.5, 0.14, '#f8fafc');
+            for (const [a, c] of [[-0.3, -0.8], [0.3, -0.8], [-0.3, 0.8], [0.3, 0.8]]) b('box', lx + a, 0, lz + c, 0.06, 0.25, 0.06, '#9ca3af', { mat: 'metal' });
+        })();
+        const umb = pick(rng, ['#f97316', '#0ea5e9', '#f43f5e']);
+        asProp('parasol', () => {
+            b('cyl', w * 0.4 + 2, 0, pz + 3.1, 0.08, 2.2, 0.08, '#e5e7eb');
+            b('cone', w * 0.4 + 2, 2.0, pz + 3.1, 2.6, 0.6, 2.6, umb);
+            b('cyl', w * 0.4 + 2, 0, pz + 3.1, 0.5, 0.1, 0.5, '#57534e');
+        })();
+        const gx = -pw / 2 - 2.2;
+        if (gx - 1.6 > -W / 2 + 0.6) asProp('pergola', () => {   // pérgola de madera con sofá a un lado de la piscina
+            for (const [x, z] of [[-1.4, -1.6], [1.4, -1.6], [-1.4, 1.6], [1.4, 1.6]]) b('box', gx + x * 0.6, 0, pz + z, 0.18, 2.6, 0.18, wood);
+            for (let k = 0; k < 7; k++) b('box', gx, 2.6, pz - 1.7 + k * 0.57, 2.2, 0.12, 0.12, wood);
+            for (const x of [-0.84, 0.84]) b('box', gx + x, 2.48, pz, 0.12, 0.14, 3.6, wood);
+            b('box', gx, 0, pz, 1.2, 0.45, 2.4, '#e7e5e4');
+            b('box', gx - 0.5, 0.45, pz, 0.25, 0.5, 2.4, '#e7e5e4');
+        })();
+        // Palmeras, macetones, coche en la entrada, farolillos y muro con puerta (y hueco para el coche)
+        for (const [x, z] of [[-W / 2 + 2.5, D / 2 - 2.5], [W / 2 - 2.5, -D / 2 + 3]]) A.palm(sub(b, x, z), rng);
+        for (const x of [(doorX || 0) - 1.6, (doorX || 0) + 1.6]) asProp('planter', () => {
+            b('box', x, 0, bz + d / 2 + 1.2, 0.8, 0.8, 0.8, '#57534e');
+            b('ico', x, 0.8, bz + d / 2 + 1.2, 0.9, 0.9, 0.9, '#3f8a35', { mat: 'flat' });
+        })();
+        if (rng() < 0.7) A.car(sub(b, W / 2 - 2.2, D / 2 - 4), rng, { color: pick(rng, ['#111827', '#f8fafc', '#b91c1c', '#9ca3af']) });
+        const fz = D / 2 - 0.3, fx1 = W / 2 - 4.2;
+        fence(b, -W / 2 + 0.3, fz, fx1, fz, '#e7d3ae', { h: 1.2, post: 0.4, solid: true, gap: ((doorX || 0) - (-W / 2 + 0.3)) / (fx1 + W / 2 - 0.3), gapW: 2.4, rails: [] });
+        for (const x of [-W / 2 + 0.3, fx1]) A.gardenLight(sub(b, x, fz + 0.5), lr);
         return Math.max(W, D) / 2;
     },
     // Casa de adobe con vigas asomando y escalera a la azotea
@@ -2685,56 +2746,136 @@ const A = {
     },
     // ===== Lugares concretos =====
     mansion(b, rng, o = {}) {
-        const wall = o.wall || pick(rng, PAL.posh), roof = o.roof || '#57534e';
-        // Cuerpo central de 6×3 casillas y 2 plantas; alas de 2×3 casillas y 1 planta
-        b.fit(40, 12);
-        const W = 24, D = 12, h = 2 * WALL_H, ww = 8, wx = W / 2 + ww / 2;
-        const { r: m, hollow } = body(b, rng, W, D, 2, wall, { mat: 'stone', furn: 'home', frame: '#ffffff', inner: '#f5f0e6', doorColor: '#78350f' });
-        if (hollow) { ring(b, W, D, 0, 0.8, '#d6d3d1', 0.2); ring(m, W, D, WALL_H - 0.1, 0.3, '#e7e5e4', 0.15); }
-        else { b('box', 0, 0, 0, W + 0.4, 0.8, D + 0.4, '#d6d3d1'); b('box', 0, WALL_H - 0.1, 0, W + 0.3, 0.3, D + 0.3, '#e7e5e4'); }
-        hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
-        for (const s of [-1, 1]) {
-            b('box', s * wx, 0, 0, ww, WALL_H, D, wall);
-            hipRoof(b, s * wx, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
-            windowGrid(sub(b, s * wx, 0), ww, D, 1, WALL_H, 0, { spacing: 2.8, ww: 1.3, wh: 2.2, frame: '#ffffff' });
+        const lr = localRng(b, 5);
+        const wall = o.wall || pick(rng, PAL.posh), roof = o.roof || '#57534e', stone = '#ece6d8', trim = '#ffffff';
+        const shut = lr() < 0.5 ? pick(lr, ['#14532d', '#1e3a8a', '#f8f5ee']) : null;
+        // Cuerpo central de 6×3 casillas y 2 plantas; alas de 2×3 casillas y 1 planta, separadas una casilla
+        // y unidas por columnatas
+        b.fit(48, 12);
+        const W = 24, D = 12, h = 2 * WALL_H, ww = 8, wx = W / 2 + CELL + ww / 2;
+        b.g('rect', 0, D / 2 + 5, 30, 7, GC.gravel, { tex: 6 });   // explanada de grava delante
+        const opts = { mat: 'stone', furn: 'home', frame: trim, inner: '#f5f0e6', doorColor: '#78350f', lintel: stone, shutters: shut };
+        const { r: m, hollow, wallAt } = body(b, rng, W, D, 2, wall, opts);
+        if (hollow) { ring(m, W, D, 0, 0.8, '#d6d3d1', 0.2); ring(m, W, D, WALL_H - 0.1, 0.3, stone, 0.15); }
+        else { b('box', 0, 0, 0, W + 0.4, 0.8, D + 0.4, '#d6d3d1'); b('box', 0, WALL_H - 0.1, 0, W + 0.3, 0.3, D + 0.3, stone); }
+        // Sillares en las esquinas y cornisa con canecillos (cuelgan de su pared)
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let k = 0, y = 0.9; y < h - 0.9; k++, y += 0.6) {
+            const lx = k % 2 ? 0.95 : 0.55, lz = k % 2 ? 0.55 : 0.95;
+            m('box', sx * (W / 2 + 0.08 - lx / 2), y, sz * (D / 2 + 0.08 - lz / 2), lx, 0.55, lz, stone, { mat: 'ashlar' });
         }
-        if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: '#ffffff', skipDoor: true });
-        for (const x of [-4.5, -1.5, 1.5, 4.5]) b('cyl', x, 0, D / 2 + 1.6, 0.9, h, 0.9, '#f5f5f4');
-        m('gable', 0, h, D / 2 + 1.6, 11, 2.6, 2.6, wall, { mat: 'flat' });   // frontón del pórtico
-        b('box', 0, 0, D / 2 + 1.6, 11, 0.5, 3, '#d6d3d1');
-        if (!hollow) b('box', 0, 0, D / 2 + 0.05, 2.2, 3.4, 0.15, '#78350f');
+        ring(m, W, D, h - 0.7, 0.45, stone, 0.2);
+        ring(m, W, D, h - 0.25, 0.25, stone, 0.5);
+        for (let i = 0; i < 15; i++) for (const sg of [-1, 1]) m('box', -W / 2 + 0.8 + i * (W - 1.6) / 14, h - 0.55, sg * (D / 2 + 0.35), 0.22, 0.25, 0.4, stone);
+        hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
         for (const s of [-1, 1]) m('box', s * 6, h, -2, 1.2, 4.6, 1.2, '#a8a29e');
-        return 20;
+        for (const s of [-1, 1]) m('box', s * 6, h + 4.6, -2, 1.4, 0.25, 1.4, stone);
+        if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: trim, skipDoor: true });
+        if (!hollow) b('box', 0, 0, D / 2 + 0.05, 2.2, 3.4, 0.15, '#78350f');
+        // Pórtico (objeto de piedra: escalinata, columnas con basa y capitel, entablamento y frontón)
+        PROP_ON = wallAt ? [wallAt(0, WALL_H + 1, D / 2)].filter(Boolean) : null;
+        try {
+            asProp('portico', () => {
+                b('box', 0, 0, D / 2 + 1.7, 11, 0.25, 3.4, '#d6d3d1', { nr: true });
+                b('box', 0, 0.25, D / 2 + 1.5, 10.4, 0.25, 3.0, '#e7e5e4', { nr: true });
+                for (const x of [-4.5, -1.5, 1.5, 4.5]) {
+                    b('box', x, 0.5, D / 2 + 2.4, 1.1, 0.3, 1.1, stone);
+                    b('cyl', x, 0.8, D / 2 + 2.4, 0.8, h - 1.4, 0.8, '#f5f5f4');
+                    b('box', x, h - 0.6, D / 2 + 2.4, 1.1, 0.3, 1.1, stone);
+                }
+                b('box', 0, h - 0.3, D / 2 + 1.6, 11, 0.6, 3.2, stone);
+                b('gable', 0, h + 0.3, D / 2 + 1.6, 11, 2.3, 3.2, wall, { mat: 'flat' });
+                b('box', 0, h + 0.3, D / 2 + 3.22, 11.2, 0.2, 0.1, stone);
+                b('cylc', 0, h + 1.0, D / 2 + 3.25, 1.2, 0.05, 1.2, stone);   // óculo del frontón
+            })();
+        } finally { PROP_ON = null; }
+        // Alas: huecas (se entra y tienen cofres), con su tejado
+        for (const s of [-1, 1]) {
+            const wb = sub(b, s * wx, 0);
+            const { r: wr, hollow: wh } = body(wb, rng, ww, D, 1, wall, opts);
+            if (wh) { ring(wr, ww, D, 0, 0.6, '#d6d3d1', 0.15); ring(wr, ww, D, WALL_H - 0.45, 0.4, stone, 0.25); }
+            else windowGrid(wb, ww, D, 1, WALL_H, 0, { spacing: 2.8, ww: 1.3, wh: 2.2, frame: trim });
+            hipRoof(wr, 0, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
+            // Columnata entre el cuerpo central y el ala
+            const cx = s * (W / 2 + CELL / 2);
+            asProp('colonnade', () => {
+                for (const z of [-D / 2 + 1, D / 2 - 1]) for (const dx of [-1.2, 1.2]) b('cyl', cx + dx, 0, z, 0.5, WALL_H - 0.5, 0.5, '#f5f5f4');
+                b('box', cx, WALL_H - 0.5, 0, CELL, 0.5, D - 1, stone);
+                b('box', cx, WALL_H, 0, CELL + 0.3, 0.25, D - 0.6, '#a8a29e');
+                for (let k = 0; k < 6; k++) b('cyl', cx - 1.5 + k * 0.6, WALL_H + 0.25, D / 2 - 0.6, 0.18, 0.6, 0.18, stone);
+                b('box', cx, WALL_H + 0.85, D / 2 - 0.6, CELL, 0.15, 0.3, stone);
+            })();
+        }
+        // Urnas en pedestales y faroles a los lados de la escalinata
+        for (const x of [-7, 7]) asProp('planter', () => {
+            b('box', x, 0, D / 2 + 3.6, 1.0, 1.1, 1.0, stone);
+            b('cyl', x, 1.1, D / 2 + 3.6, 0.7, 0.5, 0.7, '#a8a29e');
+            b('ico', x, 1.5, D / 2 + 3.6, 1.0, 0.9, 1.0, '#3f8a35', { mat: 'flat' });
+        })();
+        for (const x of [-9.5, 9.5]) A.cityLamp(sub(b, x, D / 2 + 3.6), lr);
+        return 24;
     },
     // Jardín formal: parterres, setos bajos, fuente central y estatuas
     formalGarden(b, rng, o = {}) {
-        const w = o.w || 34, d = o.d || 24;
-        b.g('rect', 0, 0, w, d, GC.gravel);
+        const w = o.w || 34, d = o.d || 24, lr = localRng(b, 9);
+        b.g('rect', 0, 0, w, d, GC.gravel, { tex: 6 });
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-            const pw = w / 2 - 4, pd = d / 2 - 4;
-            b.g('rect', sx * (pw / 2 + 2), sz * (pd / 2 + 2), pw, pd, GC.lawnDark);
-            b.g('circle', sx * (pw / 2 + 2), sz * (pd / 2 + 2), pd * 0.6, pd * 0.6, pick(rng, ['#f472b6', '#facc15', '#f87171', '#a78bfa']));
-            for (const [x, z, ww, dd] of [[0, pd / 2, pw, 0.9], [0, -pd / 2, pw, 0.9], [pw / 2, 0, 0.9, pd], [-pw / 2, 0, 0.9, pd]])
-                b('box', sx * (pw / 2 + 2) + x, 0, sz * (pd / 2 + 2) + z, ww, 0.9, dd, GC.hedge);
-            b('cone', sx * (w / 2 - 1.5), 0, sz * (d / 2 - 1.5), 1.8, 3.6, 1.8, '#166534');
+            const pw = w / 2 - 4, pd = d / 2 - 4, px = sx * (pw / 2 + 2), pz = sz * (pd / 2 + 2);
+            b.g('rect', px, pz, pw, pd, GC.lawnDark);
+            const fc = pick(rng, ['#f472b6', '#facc15', '#f87171', '#a78bfa']);
+            b.g('circle', px, pz, pd * 0.6, pd * 0.6, fc);
+            asProp('hedge', () => {   // seto recortado del parterre
+                for (const [x, z, ww, dd] of [[0, pd / 2, pw, 0.9], [0, -pd / 2, pw, 0.9], [pw / 2, 0, 0.9, pd], [-pw / 2, 0, 0.9, pd]])
+                    if (Math.abs(z) > 0 ? true : true) b('box', px + x, 0, pz + z, ww, 0.9, dd, GC.hedge);
+            })();
+            for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; b('ico', px + Math.sin(a) * pd * 0.18, 0, pz + Math.cos(a) * pd * 0.18, 0.7, 0.55, 0.7, fc, { mat: 'flat' }); }
+            asProp('hedge', () => {   // ciprés recortado en la esquina
+                b('cone', sx * (w / 2 - 1.5), 0, sz * (d / 2 - 1.5), 1.8, 3.6, 1.8, '#166534');
+                b('cyl', sx * (w / 2 - 1.5), 0, sz * (d / 2 - 1.5), 0.9, 0.5, 0.9, '#a8a29e');
+            })();
+            asProp('statue', () => {   // estatua en la esquina interior del parterre
+                const x = sx * 2.6, z = sz * 2.6 + sz * (pd / 2 + 2) * 0;
+                const zz = sz * (d / 2 - 2.2);
+                b('box', x, 0, zz, 1.0, 1.2, 1.0, '#e7e5e4');
+                b('box', x, 1.2, zz, 1.2, 0.15, 1.2, '#d6d3d1');
+                b('cyl', x, 1.35, zz, 0.55, 1.3, 0.45, '#f5f5f4');
+                b('sphere', x, 2.85, zz, 0.42, 0.45, 0.42, '#f5f5f4');
+                b('box', x + 0.35, 1.9, zz, 0.18, 0.7, 0.18, '#f5f5f4', { rz: 0.5 });
+            })();
         }
+        for (const sx of [-1, 1]) A.bench(sub(b, sx * (w / 2 - 1.2), 0, sx * PI / 2), lr);
         A.fountain(sub(b, 0, 0), rng, { r: 7 });
         return Math.max(w, d) / 2;
     },
-    tennisCourt(b, rng) {
+    tennisCourt(b, rng, o = {}) {
+        const k = o.k || 1;
+        b = scaleSub(b, k);
         b.g('rect', 0, 0, 20, 36, '#2f7d5b');
         b.g('rect', 0, 0, 11, 24, '#3b82f6');
         for (const [x, z, w, d] of [[0, 12, 11, 0.12], [0, -12, 11, 0.12], [5.5, 0, 0.12, 24], [-5.5, 0, 0.12, 24], [4.1, 0, 0.12, 24], [-4.1, 0, 0.12, 24], [0, 6.4, 8.2, 0.12], [0, -6.4, 8.2, 0.12], [0, 0, 0.12, 12.8]]) b.g('rect', x, z, w, d, '#f8fafc');
-        b('box', 0, 0, 0, 12.8, 1.0, 0.06, '#f8fafc');
-        for (const x of [-6.4, 6.4]) b('cyl', x, 0, 0, 0.12, 1.1, 0.12, '#334155');
+        asProp('tennisNet', () => {
+            b('box', 0, 0.1, 0, 12.8, 0.9, 0.08, '#1f2937', { mat: 'metal' });
+            b('box', 0, 0.95, 0, 12.8, 0.08, 0.06, '#f8fafc');
+            for (const x of [-6.4, 6.4]) b('cyl', x, 0, 0, 0.12, 1.1, 0.12, '#334155', { mat: 'metal' });
+        })();
+        asProp('lounger', () => {   // silla del juez
+            for (const [x, z] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) b('box', 7.6 + x, 0, z, 0.08, 1.8, 0.08, '#14532d', { mat: 'metal' });
+            b('box', 7.6, 1.8, 0, 0.9, 0.1, 0.9, '#14532d'); b('box', 7.95, 1.9, 0, 0.1, 0.8, 0.9, '#14532d');
+        })();
         fenceRect(b, 20, 36, '#14532d', { h: 3, step: 3, rails: [2.9], post: 0.12, mat: 'metal', gap: 0.85 });
         return 18;
     },
     pool(b, rng, o = {}) {
         const w = o.w || 12, d = o.d || 6;
         b.g('rect', 0, 0, w + 4, d + 4, GC.poolDeck);
-        b('box', 0, 0.02, 0, w, 0.22, d, '#38bdf8', { mat: 'water' });
-        for (let k = 0; k < 3; k++) b('box', -w / 2 + 2 + k * 2, 0, d / 2 + 1.4, 0.8, 0.4, 1.9, '#f8fafc');
+        for (const [x, z, ww, dd] of [[0, -d / 2 - 0.15, w + 0.6, 0.3], [0, d / 2 + 0.15, w + 0.6, 0.3], [-w / 2 - 0.15, 0, 0.3, d], [w / 2 + 0.15, 0, 0.3, d]]) b('box', x, 0, z, ww, 0.32, dd, '#e7e2d6');
+        b('box', 0, 0.02, 0, w, 0.24, d, '#38bdf8', { mat: 'water' });
+        for (const x of [w / 2 - 1.2, w / 2 - 0.8]) b('box', x, 0.16, -d / 2 + 0.2, 0.05, 0.8, 0.05, '#d4d4d8', { mat: 'metal' });
+        for (let k = 0; k < 3; k++) asProp('lounger', () => {
+            const lx = -w / 2 + 2 + k * 2, lz = d / 2 + 1.4;
+            b('box', lx, 0.25, lz, 0.8, 0.12, 1.9, '#f8fafc');
+            b('box', lx, 0.37, lz - 0.85, 0.8, 0.5, 0.14, '#f8fafc');
+            for (const [a, c] of [[-0.3, -0.8], [0.3, -0.8], [-0.3, 0.8], [0.3, 0.8]]) b('box', lx + a, 0, lz + c, 0.06, 0.25, 0.06, '#9ca3af', { mat: 'metal' });
+        })();
         return Math.max(w, d) / 2 + 2;
     },
     gazebo(b, rng, o = {}) {
@@ -3380,20 +3521,42 @@ const RECIPES = {
     },
     // Oasis de lujo: laguna con palmeras en el centro y villas modernas con piscina alrededor
     'Oasis Ostentoso': (T) => {
-        T.base(GC.sand);
-        T.ring(0, 0, 44, 44, GC.asphalt, 7);
-        T.disc(0, 0, 34, 28, '#7dab55');
-        T.disc(0, 0, 26, 20, GC.sandDark);
-        T.put(0, 0, (b) => { b('cylc', 0, 0.12, 0, 22, 0.25, 16, '#2fb3c9', { mat: 'water' }); return 12; }, {}, 0, true);
-        for (let k = 0; k < 10; k++) { const a = k / 10 * PI * 2; T.put(Math.sin(a) * 14.5, Math.cos(a) * 11.5, A.palm); }
-        T.put(4, 1, A.boat, { color: '#f8fafc' }, 0.8, true);
+        let sd = 4711; const lr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;   // (detalles: no gastan el rng del pueblo)
+        T.base(GC.sand, 4);
+        T.ring(0, 0, 40, 40, GC.asphalt, 6);
+        T.ring(0, 0, 31.6, 31.6, GC.sidewalk, 1.6);
+        T.disc(0, 0, 30, 26, '#7dab55');
+        T.disc(0, 0, 25, 20, GC.sandDark, 4);
+        T.put(0, 0, (b) => {
+            b('cylc', 0, 0.12, 0, 22, 0.25, 16, '#2fb3c9', { mat: 'water' });
+            b('cylc', 0, 0.1, 0, 23.2, 0.2, 17.2, '#2a9db1', { mat: 'water' });
+            // Orilla con piedras y juncos
+            for (let k = 0; k < 30; k++) {
+                const a = k / 30 * PI * 2, sz = 0.6 + lr() * 0.7;
+                b('ico', Math.sin(a) * 11.6, 0, Math.cos(a) * 8.6, sz, sz * 0.55, sz, pick(lr, ['#b9a888', '#a8977a', '#c8b898']), { mat: 'flat' });
+                if (lr() < 0.35) for (let j = 0; j < 4; j++) b('box', Math.sin(a) * 10.8 + (lr() - 0.5), 0, Math.cos(a) * 7.9 + (lr() - 0.5), 0.06, 1.0 + lr() * 0.8, 0.06, '#4d7c0f', { rx: (lr() - 0.5) * 0.4, rz: (lr() - 0.5) * 0.4 });
+            }
+            // Embarcadero de madera
+            b('box', 7.5, 0.3, 2.5, 6, 0.14, 1.8, '#8b5a2b');
+            for (const x of [5, 7, 9.8]) for (const z of [1.7, 3.3]) b('box', x, 0, z, 0.18, 0.45, 0.18, '#5b3a1e');
+            return 12;
+        }, {}, 0, true);
+        for (let k = 0; k < 10; k++) { const a = k / 10 * PI * 2; T.put(Math.sin(a) * 14, Math.cos(a) * 11.6, A.palm, {}, 0, true); }
+        T.put(5, 1, A.boat, { color: '#f8fafc' }, 0.8, true);
+        // Playa: tumbonas y sombrillas, y farolas alrededor del paseo
+        for (const a of [0.6, 1.0, 3.6, 4.0, 5.4]) T.put(Math.sin(a) * 12.8, Math.cos(a) * 10.2, (b) => {
+            asProp('lounger', () => { b('box', 0, 0.25, 0, 0.8, 0.12, 1.9, '#f8fafc'); b('box', 0, 0.37, -0.85, 0.8, 0.5, 0.14, '#f8fafc'); })();
+            const c = pick(lr, ['#f97316', '#0ea5e9', '#f43f5e', '#facc15']);
+            asProp('parasol', () => { b('cyl', 1.2, 0, 0, 0.08, 2.2, 0.08, '#e5e7eb'); b('cone', 1.2, 2.0, 0, 2.6, 0.6, 2.6, c); })();
+            return 1.5;
+        }, {}, a + PI, true);
+        for (let k = 0; k < 8; k++) { const a = (k + 0.5) / 8 * PI * 2; T.put(Math.sin(a) * 15.2, Math.cos(a) * 15.2, A.lamp, {}, a, true); }
         for (let k = 0; k < 6; k++) {
             const a = k / 6 * PI * 2 + 0.5, r = 32;
-            T.putFacing(Math.sin(a) * r, Math.cos(a) * r * 0.95, A.villa, { w: 22, d: 20 });
+            T.putFacing(Math.sin(a) * r, Math.cos(a) * r * 0.95, A.villa, { w: 22, d: 18 });
         }
         T.scatterRing(6, 40, A.palm);
     },
-    // Barrio residencial con un gran parque central (estanque, columpios, cenador)
     'Parque Placentero': (T) => {
         T.base(GC.lawnDark);
         T.streets({ minBlock: 22, maxBlock: 34, width: 7.5 });
@@ -3584,14 +3747,32 @@ const RECIPES = {
     },
     // Finca de lujo: mansión, jardín formal con fuente, pista de tenis, piscina y puerta de entrada
     'Sociedad Sibarita': (T) => {
-        T.base(GC.lawnDark);
-        T.paintLocal(0, T.hz * 0.6, 7, T.hz * 0.9, GC.gravel);
-        T.put(0, -T.hz + 12, A.mansion, {}, 0, true);
-        T.put(0, T.hz * 0.35, A.formalGarden, { w: 30, d: 20 }, 0, true);
-        T.put(T.hx - 6, 4, A.tennisCourt, {}, 0, true);
-        T.put(-T.hx + 9, 6, A.pool, { w: 11, d: 6 }, PI / 2, true);
-        T.put(-T.hx + 9, -6, A.shed, { w: 6, d: 5, wall: '#f8fafc', roof: '#57534e' }, PI / 2);
-        for (const x of [-4.5, 4.5]) T.put(x, T.hz - 1, (b) => { b('box', 0, 0, 0, 1.4, 3.4, 1.4, '#e7e5e4'); b('sphere', 0, 3.8, 0, 1, 1, 1, '#e7e5e4'); return 1; }, {}, 0, true);
+        T.base(GC.lawnDark, 1);
+        T.paintLocal(0, T.hz * 0.6, 7, T.hz * 0.9, GC.gravel, 0, 6);
+        T.put(0, -T.hz + 8.5, A.mansion, {}, 0, true);
+        T.put(0, T.hz * 0.35 + 3, A.formalGarden, { w: 22, d: 18 }, 0, true);
+        T.put(T.hx - 8, 7, A.tennisCourt, { k: 0.78 }, 0, true);
+        T.put(-T.hx + 9, 9, A.pool, { w: 11, d: 6 }, PI / 2, true);
+        T.put(-T.hx + 5, -2, A.shed, { w: 6, d: 5, wall: '#f8fafc', roof: '#57534e' }, PI / 2);
+        for (const x of [-4.5, 4.5]) T.put(x, T.hz - 1, (b) => {
+            asProp('gatePost', () => {   // pilar de la verja con remate y farol
+                b('box', 0, 0, 0, 1.6, 0.5, 1.6, '#d6d3d1');
+                b('box', 0, 0.5, 0, 1.4, 2.9, 1.4, '#e7e5e4', { mat: 'ashlar' });
+                b('box', 0, 3.4, 0, 1.7, 0.25, 1.7, '#d6d3d1');
+                b('sphere', 0, 3.65, 0, 1, 1, 1, '#e7e5e4');
+                b('box', -Math.sign(x) * 0.75, 2.2, 0.75, 0.3, 0.5, 0.3, '#fff1c1', { mat: 'lamp' });
+            })();
+            return 1;
+        }, {}, 0, true);
+        // Verja de hierro entre los pilares (dos hojas abiertas)
+        T.put(0, T.hz - 1, (b) => {
+            for (const s of [-1, 1]) asProp('fence', () => {
+                const x0 = s * 3.75, ang = s * 1.1, L = 3.4;
+                for (let k = 0; k <= 10; k++) { const t = k / 10 * L; b('box', x0 - s * Math.cos(ang) * t, 0, Math.sin(ang) * t, 0.05, 2.6, 0.05, '#1f2937', { mat: 'metal' }); }
+                for (const y of [0.3, 2.3]) b('box', x0 - s * Math.cos(ang) * L / 2, y, Math.sin(ang) * L / 2, L, 0.08, 0.06, '#1f2937', { mat: 'metal', ry: s * ang });
+            })();
+            return 0;
+        }, {}, 0, true);
         T.put(0, T.hz - 1, (b) => { fence(b, -T.hx + 1, 0, -6, 0, GC.hedge, { h: 1.4, post: 0.9, solid: true, rails: [] }); fence(b, 6, 0, T.hx - 1, 0, GC.hedge, { h: 1.4, post: 0.9, solid: true, rails: [] }); return 0; }, {}, 0, true);
         T.scatterRing(8, T.hx + 2, A.tree, { color: '#3f8a35' });
     },
@@ -3961,13 +4142,22 @@ export function layoutTowns(env) {
         const t = Math.max(0, Math.min(1, ((px - a[0]) * ux + (py - a[1]) * uy) / L2));
         return Math.hypot(px - a[0] - ux * t, py - a[1] - uy * t);
     };
+    // (distancia, en u. de mapa, del paso de una puerta al rectángulo de una pieza: antes se medía con un
+    //  círculo del lado más largo y una columnata o una red a 8 m de una puerta se quitaban)
+    const rectD = (it, a, c) => {
+        const cx = (it[0] - X0) / S, cz = (it[2] - Z0) / S, hw = it[3] / 2 / S, hd = it[5] / 2 / S, co = Math.cos(it[8] || 0), si = Math.sin(it[8] || 0);
+        let best = Infinity;
+        for (let k = 0; k <= 10; k++) {
+            const t = k / 10, px = a[0] + (c[0] - a[0]) * t - cx, pz = a[1] + (c[1] - a[1]) * t - cz;
+            const lx = px * co - pz * si, lz = px * si + pz * co;
+            best = Math.min(best, Math.hypot(Math.max(0, Math.abs(lx) - hw), Math.max(0, Math.abs(lz) - hd)));
+        }
+        return best;
+    };
     const drop = new Set();
     for (const g of PROPS) {
-        if (g.name === 'roof') continue;   // (está en lo alto, no estorba)
-        const hit = g.items.some(it => {
-            const mx = (it[0] - X0) / S, my = (it[2] - Z0) / S, rad = Math.max(it[3], it[5]) / 2 / S;
-            return doorSegs.some(dd => segD(mx, my, dd.in, dd.out) < 0.2 + rad);
-        });
+        if (g.name === 'roof' || g.name === 'villaTop' || g.name === 'portico') continue;   // (en lo alto, o dejan paso a la puerta: no estorban)
+        const hit = g.items.some(it => doorSegs.some(dd => rectD(it, dd.in, dd.out) < 0.2));
         if (hit) drop.add(g);
     }
     if (drop.size) {
@@ -4288,10 +4478,12 @@ function makeTown(ctx) {
             return w < 0 ? -1 : 1;
         },
         // Pintura del suelo
-        paintLocal: (lx, lz, w, d, color, ry = 0) => root.g('rect', lx, lz, w, d, color, { ry }),
-        disc: (lx, lz, w, d, color) => root.g('circle', lx, lz, w, d, color),
-        ring: (lx, lz, w, d, color, lw) => root.g('ring', lx, lz, w, d, color, { lw }),
-        base: (color) => R ? root.g('circle', 0, 0, R * 2, R * 2, color) : root.g('rect', 0, 0, hx * 2, hz * 2, color),
+        // (tex: textura del terreno en vez del color, índice de PAINT_COLORS: 1 hierba, 4 arena, 5 tierra,
+        //  6 grava, 8 adoquines, 9 asfalto, 10 ladrillos)
+        paintLocal: (lx, lz, w, d, color, ry = 0, tex) => root.g('rect', lx, lz, w, d, color, { ry, tex }),
+        disc: (lx, lz, w, d, color, tex) => root.g('circle', lx, lz, w, d, color, { tex }),
+        ring: (lx, lz, w, d, color, lw, tex) => root.g('ring', lx, lz, w, d, color, { lw, tex }),
+        base: (color, tex) => R ? root.g('circle', 0, 0, R * 2, R * 2, color, { tex }) : root.g('rect', 0, 0, hx * 2, hz * 2, color, { tex }),
 
         // Coloca una pieza en (lx, lz) girada rot. Devuelve false si cae al agua (salvo embarcaderos y
         // barcos) o, sin force, si el sitio ya está ocupado.

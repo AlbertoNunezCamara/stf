@@ -1079,7 +1079,7 @@ function paintGroundPlan(ctx, size, mode = 'overlay') {
     const pu = size / 100, ppm = pu / S;
     for (const p of getGroundPlan()) {
         if (p.decal) continue;   // (marcas viales en 3D: Towns3D.buildRoadDecals)
-        const w = p.w * ppm, h = p.h * ppm, cls = p.t === 'ring' ? 0 : groundClass(p.c);
+        const w = p.w * ppm, h = p.h * ppm, cls = p.tex ?? (p.t === 'ring' ? 0 : groundClass(p.c));
         let col = p.c;
         if (mode === 'auto') col = `rgb(${cls * 20},0,0)`;
         ctx.globalCompositeOperation = mode === 'overlay' && cls ? 'destination-out' : 'source-over';
@@ -1097,7 +1097,8 @@ function paintGroundPlan(ctx, size, mode = 'overlay') {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 // Textura del suelo de los pueblos según el color de la figura: gris oscuro asfalto (9), gris claro
-// adoquines (8), marrón tierra (5); el resto (marcas blancas, césped, pistas de colores…) se queda con su color
+// adoquines (8), marrón tierra (5), arena (4); el resto (marcas blancas, césped, pistas de colores…) se
+// queda con su color. Una figura con `tex` (índice de PAINT_COLORS, 0 = su color) manda sobre esto.
 const GC_CACHE = new Map(), _hsl = {};
 function groundClass(hex) {
     if (GC_CACHE.has(hex)) return GC_CACHE.get(hex);
@@ -1107,7 +1108,9 @@ function groundClass(hex) {
     if (s < 0.14 && l < 0.4) c = 9;
     else if (s < 0.2 && l >= 0.55 && l < 0.86) c = 8;
     else if (h > 0.05 && h < 0.13 && s < 0.35 && l < 0.45) c = 5;
+    else if (h > 0.09 && h < 0.13 && s > 0.45 && l > 0.6 && l < 0.85) c = 4;
     GC_CACHE.set(hex, c);
+    return c;
     return c;
 }
 
@@ -1312,7 +1315,7 @@ function computeAutoPaint() {
         }
         if (gp && h > SEA_LEVEL + 0.2 && !(waterSurf && waterSurf.inland[vk])) {
             const o = (j * n + i) * 4;
-            if (gp[o + 3] >= 128) { const cls = Math.round(gp[o] / 20 * 255 / gp[o + 3]); v = cls === 5 || cls === 8 || cls === 9 ? cls : 0; }
+            if (gp[o + 3] >= 128) { const cls = Math.round(gp[o] / 20 * 255 / gp[o + 3]); v = cls >= 1 && cls <= 10 ? cls : 0; }
         }
         auto[j * n + i] = v;
     }
