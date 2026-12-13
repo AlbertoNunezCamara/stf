@@ -213,11 +213,149 @@ function buildWaterSurface(h) {
 let baseWater = null;   // { surf, inland } de ríos y lagos con el mar en su nivel original
 export function applySeaLevel(level) {
     SEA_LEVEL = level;
-    if (!waterSurf) return;
+    if (waterSurf) refreshWater();
+}
+
+// ---------- Ríos y lagos del editor ----------
+// Se guardan como nodos (mundo.json: water). Ríos: [x, y, anchura m, altura del agua m] por nodo, unidos
+// con una curva suave; el terreno se adapta solo (cauce y orillas). Lagos: un polígono de nodos [x, y] y
+// una sola altura de agua; el terreno no se toca (lo que quede por encima del agua son islas).
+// `sculpted` es el relieve con los cambios del pincel; `heights` = sculpted + los cauces de los ríos.
+let sculpted = null;
+let bodies = { rivers: [], lakes: [] }, bodyCache = { rivers: [], lakes: [] };
+let bodyMask = null;   // 1 donde hay agua de un río o lago del editor
+const RIVER_SUB = 8;   // tramos de curva entre dos nodos
+const riverBank = (w) => Math.max(6, w * 0.6);   // metros de orilla que se adaptan
+export const getSculpted = () => sculpted;
+export const getWaterBodies = () => bodies;
+export function sculptedAt(mx, my) {
+    if (!sculpted) return groundAt(mx, my);
+    const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    return (sculpted[j * NV + i] * (1 - fx) + sculpted[j * NV + i + 1] * fx) * (1 - fy) + (sculpted[(j + 1) * NV + i] * (1 - fx) + sculpted[(j + 1) * NV + i + 1] * fx) * fy;
+}
+// Curva del río (Catmull-Rom por los nodos): puntos [x, y, w, h]
+export function riverPath(nodes) {
+    const out = [], n = nodes.length, P = (i) => nodes[Math.max(0, Math.min(n - 1, i))];
+    for (let i = 0; i < n - 1; i++) {
+        const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+        for (let s = 0; s < RIVER_SUB; s++) {
+            const t = s / RIVER_SUB, t2 = t * t, t3 = t2 * t;
+            const cr = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+            out.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), p1[2] + (p2[2] - p1[2]) * t, p1[3] + (p2[3] - p1[3]) * t]);
+        }
+    }
+    if (n) out.push(nodes[n - 1].slice(0, 4));
+    return out;
+}
+function boxOf(pts, padM) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+    const pad = padM / S;
+    return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+function prepBodies() {
+    bodyCache = {
+        rivers: bodies.rivers.filter(r => r.nodes.length >= 2).map(r => {
+            const pts = riverPath(r.nodes), wMax = Math.max(...pts.map(p => p[2]));
+            return { pts, box: boxOf(pts, wMax / 2 + riverBank(wMax) + 6) };
+        }),
+        lakes: bodies.lakes.filter(l => l.nodes.length >= 3 && Number.isFinite(l.level)).map(l => ({ nodes: l.nodes, level: l.level, box: boxOf(l.nodes, 6) })),
+    };
+}
+// Punto del río más cercano: distancia (m), anchura y altura del agua ahí
+function riverNear(pts, mx, my) {
+    let best = null, bd = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(mx - a[0] - dx * t, my - a[1] - dy * t) * S, w = a[2] + (b[2] - a[2]) * t;
+        if (d - w / 2 < bd) { bd = d - w / 2; best = { d, w, h: a[3] + (b[3] - a[3]) * t }; }
+    }
+    return best;
+}
+function inPolygon(nodes, x, y) {
+    let inside = false;
+    for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
+        const [xi, yi] = nodes[i], [xj, yj] = nodes[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+function polyDist(nodes, x, y) {   // distancia (m) al borde
+    let bd = Infinity;
+    for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
+        const a = nodes[j], b = nodes[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
+        bd = Math.min(bd, Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t));
+    }
+    return bd * S;
+}
+const vbox = (b) => [Math.max(0, Math.floor(b[0] * K)), Math.max(0, Math.floor(b[1] * K)), Math.min(RES, Math.ceil(b[2] * K)), Math.min(RES, Math.ceil(b[3] * K))];
+// Vértices que toca un río o lago (para repintar solo esa zona), o null
+export function waterBodyBox(kind, body) {
+    if (kind === 'river') {
+        if (body.nodes.length < 2) return null;
+        const pts = riverPath(body.nodes), wMax = Math.max(...pts.map(p => p[2]));
+        return vbox(boxOf(pts, wMax / 2 + riverBank(wMax) + 6));
+    }
+    return body.nodes.length >= 3 ? vbox(boxOf(body.nodes, 6)) : null;
+}
+// Relieve final en una zona de vértices: lo esculpido más los cauces y orillas de los ríos
+export function recomputeHeights(i0, j0, i1, j1) {
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * NV + i, mx = i / K, my = j / K;
+        let h = sculpted[k];
+        for (const r of bodyCache.rivers) {
+            if (mx < r.box[0] || mx > r.box[2] || my < r.box[1] || my > r.box[3]) continue;
+            const { d, w, h: s } = riverNear(r.pts, mx, my), hw = w / 2, bank = riverBank(w);
+            let P, f = 1;
+            if (d < hw) P = s - 0.3 - 1.2 * (1 - (d / hw) ** 2);           // cauce (1,5 m en el centro)
+            else if (d < hw + 2) P = s - 0.3 + 0.8 * (d - hw) / 2;          // borde
+            else if (d < hw + 2 + bank) { P = s + 0.5; f = 1 - smoothstep(hw + 2, hw + 2 + bank, d); }   // orilla
+            else continue;
+            h += (P - h) * f;
+        }
+        heights[k] = h;
+    }
+}
+export function setWaterBodies(b) {
+    bodies = { rivers: (b?.rivers || []).map(r => ({ nodes: r.nodes.map(n => n.slice(0, 4)) })), lakes: (b?.lakes || []).map(l => ({ nodes: l.nodes.map(n => n.slice(0, 2)), level: l.level })) };
+    prepBodies();
+}
+// Superficie del agua: ríos y lagos del mapa, recortados por el nivel del mar, y los del editor
+export function refreshWater() {
     waterSurf.set(baseWater.surf);
     waterSurf.inland.set(baseWater.inland);
-    if (level <= BASE_SEA) return;
-    for (let k = 0; k < waterSurf.length; k++) if (waterSurf[k] <= level) { waterSurf[k] = NaN; waterSurf.inland[k] = 0; }
+    if (SEA_LEVEL > BASE_SEA) for (let k = 0; k < waterSurf.length; k++) if (waterSurf[k] <= SEA_LEVEL) { waterSurf[k] = NaN; waterSurf.inland[k] = 0; }
+    bodyMask = new Uint8Array(NV * NV);
+    const cell = 100 * S / RES;
+    const put = (k, v, wet) => {
+        if (v <= SEA_LEVEL) return;
+        if (wet) { waterSurf[k] = v; waterSurf.inland[k] = 1; bodyMask[k] = 1; }
+        else if (!waterSurf.inland[k]) waterSurf[k] = v;   // anillo: que la malla del agua se meta bajo la orilla
+    };
+    for (const r of bodyCache.rivers) {
+        const [i0, j0, i1, j1] = vbox(r.box);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const { d, w, h } = riverNear(r.pts, i / K, j / K);
+            if (d < w / 2 + cell * 0.5) put(j * NV + i, h, true);
+            else if (d < w / 2 + 2 + cell) put(j * NV + i, h, false);
+        }
+    }
+    for (const l of bodyCache.lakes) {
+        const [i0, j0, i1, j1] = vbox(l.box);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            if (inPolygon(l.nodes, i / K, j / K)) put(j * NV + i, l.level, true);
+            else if (polyDist(l.nodes, i / K, j / K) < cell * 1.5) put(j * NV + i, l.level, false);
+        }
+    }
+}
+// Agua de un río o lago del editor en (mx, my): su altura, o NaN
+export function bodyWaterAt(mx, my) {
+    if (!bodyMask) return NaN;
+    const i = Math.max(0, Math.min(RES, Math.round(mx * K))), j = Math.max(0, Math.min(RES, Math.round(my * K))), k = j * NV + i;
+    return bodyMask[k] ? waterSurf[k] : NaN;
 }
 
 // Altura del agua de ríos y lagos en (mx, my), o NaN si ahí no hay (el mar: SEA_LEVEL)
@@ -1171,9 +1309,13 @@ export function generateWorldData() {
                 const delta = await decodeRelief(edits?.relief, NV);
                 if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];
             } catch (e) { console.warn('[Mundo] Relieve editado ilegible:', e); }
+            sculpted = heights.slice();
+            setWaterBodies(edits?.water);
+            const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0;
+            if (hasBodies) recomputeHeights(0, 0, RES, RES);
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
-            } else if (edits?.relief) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
+            } else if (edits?.relief || hasBodies) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
             try {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);
                 if (cells) paintCells = cells;
@@ -1182,8 +1324,8 @@ export function generateWorldData() {
             const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
-            if (sea > BASE_SEA && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6);
-            return { heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
+            return { bodyWaterAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }

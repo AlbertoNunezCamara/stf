@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
-    applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS } from './Terrain3D.js';
+    applySeaLevel, BASE_SEA, PAINT_RES, getPaintCells, paintCircle, restorePaint, TERRAIN_LAYERS,
+    getSculpted, sculptedAt, recomputeHeights, getWaterBodies, setWaterBodies, waterBodyBox, refreshWater, riverPath } from './Terrain3D.js';
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
@@ -38,7 +39,7 @@ addEventListener('resize', () => {
 
 // ---------- Estado ----------
 setEditsSource('draft');
-const set = { radius: 20, strength: 4, scale: 1.1, random: true, paintRadius: 12 };
+const set = { radius: 20, strength: 4, scale: 1.1, random: true, paintRadius: 12, riverWidth: 10 };
 let world = null, NV = 0, K = 0, models = null, veg = null;
 let items = null;              // { tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz]] }
 let vegChanged = false;        // si no, mundo.json no guarda la vegetación (se sigue generando)
@@ -136,7 +137,7 @@ function setGrid(on) {
 // ---------- Relieve ----------
 // (en los pueblos también: casas y objetos no se mueven, se quedan en su sitio de la cuadrícula)
 function sculpt(dt) {
-    const { radius, strength } = set, h = world.heights, r = radius / S * K, cx = hit.mx * K, cy = hit.my * K;
+    const { radius, strength } = set, h = getSculpted(), r = radius / S * K, cx = hit.mx * K, cy = hit.my * K;
     const i0 = Math.max(0, Math.floor(cx - r)), i1 = Math.min(NV - 1, Math.ceil(cx + r));
     const j0 = Math.max(0, Math.floor(cy - r)), j1 = Math.min(NV - 1, Math.ceil(cy + r));
     const src = tool === 'smooth' ? h.slice() : null;
@@ -166,12 +167,14 @@ function sculpt(dt) {
     }
     if (!changed) return;
     grow(stroke.box, i0, j0, i1, j1);
+    recomputeHeights(i0, j0, i1, j1);   // (los cauces de los ríos se mantienen)
     refreshTerrainShape(i0, j0, i1, j1);
 }
 const grow = (box, i0, j0, i1, j1) => { box[0] = Math.min(box[0], i0); box[1] = Math.min(box[1], j0); box[2] = Math.max(box[2], i1); box[3] = Math.max(box[3], j1); };
 
 // Tras cambiar el relieve en una zona: texturas, y los árboles y rocas de encima siguen el suelo
 function settle([i0, j0, i1, j1]) {
+    recomputeHeights(i0, j0, i1, j1);
     refreshTerrainShape(i0, j0, i1, j1);
     refreshTerrainPaint(i0, j0, i1, j1);
     for (const list of Object.values(items)) for (const it of list) {
@@ -253,15 +256,165 @@ function travel(from, to) {
     const back = {};
     if (step.veg) { back.veg = copy(); back.vegChanged = vegChanged; items = step.veg; vegChanged = step.vegChanged; selected = null; }
     if (step.paint) back.paint = restorePaint(step.paint);
+    if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
     if (step.relief) {
         back.relief = new Map();
         back.box = step.box;
-        for (const [k, v] of step.relief) { back.relief.set(k, world.heights[k]); world.heights[k] = v; }
+        const sc = getSculpted();
+        for (const [k, v] of step.relief) { back.relief.set(k, sc[k]); sc[k] = v; }
         settle(step.box);
     } else if (step.veg) rebuildVegetation();
     to.push(back);
     saveSoon();
+}
+
+// ---------- Ríos y lagos ----------
+// water = { rivers: [{ nodes: [[x, y, anchura, altura]] }], lakes: [{ nodes: [[x, y]], level }] } (Terrain3D)
+let water = getWaterBodies(), sel = null, adding = false;   // sel = { kind, i, node }
+const cloneWater = () => JSON.parse(JSON.stringify(water));
+const waterJSON = () => (water.rivers.length || water.lakes.length) ? cloneWater() : null;
+const bodyOf = (s) => s ? [s.kind === 'river' ? water.rivers[s.i] : water.lakes[s.i], s.kind] : [null, null];
+const allBoxes = (w) => [...w.rivers.map(r => waterBodyBox('river', r)), ...w.lakes.map(l => waterBodyBox('lake', l))];
+function unionBox(boxes) {
+    const b = [NV, NV, -1, -1];
+    for (const x of boxes) if (x) grow(b, ...x);
+    return b[2] < 0 ? null : b;
+}
+// Aplica los cambios de ríos y lagos: relieve de la zona, agua y marcadores
+function applyWater(boxes) {
+    setWaterBodies(water);
+    water = getWaterBodies();
+    const box = unionBox(boxes);
+    if (box) settle(box);
+    refreshWater();
+    atmosphere.createWater(world);
+    drawHandles();
+}
+function setWater(w) {
+    const before = allBoxes(water);
+    water = w;
+    sel = null;
+    adding = false;
+    applyWater([...before, ...allBoxes(w)]);
+    renderPage();
+}
+// Cambio en el río o lago seleccionado, con deshacer
+function editBody(fn, snap = cloneWater()) {
+    const [b, kind] = bodyOf(sel);
+    if (!b) return;
+    const old = waterBodyBox(kind, b);
+    fn(b);
+    const nb = bodyOf(sel)[0];
+    applyWater([old, nb && waterBodyBox(kind, nb)]);
+    pushUndo({ water: snap });
+    saveSoon();
+    renderPage();
+}
+function waterAction(a) {
+    const kind = tool;
+    if (a === 'new') {
+        const list = kind === 'river' ? water.rivers : water.lakes;
+        list.push(kind === 'river' ? { nodes: [] } : { nodes: [], level: null });
+        sel = { kind, i: list.length - 1, node: null };
+        adding = true;
+    } else if (a === 'add') adding = !adding;
+    else if (a === 'del-node') editBody((b) => { b.nodes.splice(sel.node, 1); sel.node = null; });
+    else if (a === 'del') {
+        editBody(() => { (kind === 'river' ? water.rivers : water.lakes).splice(sel.i, 1); });
+        sel = null;
+        adding = false;
+    }
+    renderPage();
+    drawHandles();
+}
+// Clic con la herramienta de río o lago
+function waterClick(e) {
+    const kind = tool, list = kind === 'river' ? water.rivers : water.lakes;
+    const h = pickHandle(e.clientX, e.clientY, kind);
+    if (h) {
+        sel = h;
+        adding = false;
+        stroke.water = cloneWater();
+        stroke.dragNode = true;
+        stroke.oldBox = waterBodyBox(kind, list[h.i]);
+    } else if (adding && sel && sel.kind === kind) {
+        const b = list[sel.i], snap = cloneWater();
+        editBody(() => {
+            if (kind === 'river') {
+                const last = b.nodes[b.nodes.length - 1];
+                const g = sculptedAt(hit.mx, hit.my) - 0.8;
+                b.nodes.push([hit.mx, hit.my, last ? last[2] : set.riverWidth, last ? Math.min(last[3], g) : g]);
+            } else {
+                if (!b.nodes.length) b.level = Math.round((sculptedAt(hit.mx, hit.my) + 1) * 10) / 10;
+                b.nodes.push([hit.mx, hit.my]);
+            }
+            sel.node = b.nodes.length - 1;
+        }, snap);
+        return;
+    } else {
+        // ¿en un río o dentro de un lago? se selecciona entero
+        sel = null;
+        list.forEach((b, i) => {
+            if (kind === 'river' && b.nodes.length >= 2) {
+                const pts = riverPath(b.nodes);
+                for (const p of pts) if (Math.hypot(p[0] - hit.mx, p[1] - hit.my) * S < p[2] / 2 + 3) { sel = { kind, i, node: null }; break; }
+            } else if (kind === 'lake' && b.nodes.length >= 3 && pointInPoly(b.nodes, hit.mx, hit.my)) sel = { kind, i, node: null };
+        });
+        adding = false;
+    }
+    renderPage();
+    drawHandles();
+}
+function pointInPoly(nodes, x, y) {
+    let inside = false;
+    for (let i = 0, j = nodes.length - 1; i < nodes.length; j = i++) {
+        const [xi, yi] = nodes[i], [xj, yj] = nodes[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+const nodeY = (kind, b, n) => kind === 'river' ? n[3] + 0.6 : (b.level ?? sculptedAt(n[0], n[1])) + 0.6;
+function pickHandle(cx, cy, kind) {
+    const list = kind === 'river' ? water.rivers : water.lakes, v = new THREE.Vector3();
+    let best = null, bd = 14;
+    list.forEach((b, i) => b.nodes.forEach((n, j) => {
+        v.set(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1])).project(camera);
+        if (v.z > 1) return;
+        const d = Math.hypot((v.x + 1) / 2 * innerWidth - cx, (1 - v.y) / 2 * innerHeight - cy);
+        if (d < bd) { bd = d; best = { kind, i, node: j }; }
+    }));
+    return best;
+}
+// Marcadores: bolas en los nodos y la línea del río o el borde del lago
+const handles = new THREE.Group();
+handles.renderOrder = 11;
+scene.add(handles);
+const ballGeo = new THREE.SphereGeometry(1.3, 12, 8);
+const ballMat = (c) => new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true });
+const MAT = { node: ballMat('#38bdf8'), sel: ballMat('#f97316'), body: ballMat('#ffffff') };
+const lineMat = { river: new THREE.LineBasicMaterial({ color: '#38bdf8', depthTest: false, transparent: true }), sel: new THREE.LineBasicMaterial({ color: '#f97316', depthTest: false, transparent: true }) };
+function drawHandles() {
+    for (const c of [...handles.children]) { handles.remove(c); if (c.isLine) c.geometry.dispose(); }
+    const kind = tool === 'river' || tool === 'lake' ? tool : null;
+    if (!kind) return;
+    const list = kind === 'river' ? water.rivers : water.lakes;
+    list.forEach((b, i) => {
+        const isSel = sel && sel.kind === kind && sel.i === i;
+        b.nodes.forEach((n, j) => {
+            const m = new THREE.Mesh(ballGeo, isSel && sel.node === j ? MAT.sel : isSel ? MAT.body : MAT.node);
+            m.position.set(toWorldX(n[0]), nodeY(kind, b, n), toWorldZ(n[1]));
+            m.renderOrder = 11;
+            handles.add(m);
+        });
+        const pts = kind === 'river' ? riverPath(b.nodes).map(p => [p[0], p[1], p[3] + 0.3]) : b.nodes.map(n => [n[0], n[1], nodeY(kind, b, n) - 0.3]);
+        if (kind === 'lake' && pts.length > 2) pts.push(pts[0]);
+        if (pts.length < 2) return;
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(toWorldX(p[0]), p[2], toWorldZ(p[1])))), isSel ? lineMat.sel : lineMat.river);
+        line.renderOrder = 11;
+        line.frustumCulled = false;
+        handles.add(line);
+    });
 }
 
 // ---------- Menú y panel de abajo ----------
@@ -272,7 +425,7 @@ const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
     [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [0, 'Quitar pintura', null],
 ];
-const TOOL_NAMES = { raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
+const TOOL_NAMES = { river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
     terrain: { title: 'Terreno', tiles: [
         { go: 'water', icon: '💧', label: 'Agua' },
@@ -281,11 +434,13 @@ const PAGES = {
         { toggle: 'grid', icon: '▦', label: 'Cuadrícula', sub: 'Tecla G' },
     ] },
     water: { title: 'Agua', parent: 'terrain', tiles: [
-        { icon: '〰', label: 'Río', soon: true },
-        { icon: '◍', label: 'Lago', soon: true },
+        { go: 'river', icon: '〰', label: 'Río' },
+        { go: 'lake', icon: '◍', label: 'Lago' },
         { go: 'sea', icon: '🌊', label: 'Nivel del mar' },
     ] },
     sea: { title: 'Nivel del mar', parent: 'water', render: seaPage },
+    river: { title: 'Río', parent: 'water', render: () => bodyPage('river'), tool: 'river' },
+    lake: { title: 'Lago', parent: 'water', render: () => bodyPage('lake'), tool: 'lake' },
     paint: { title: 'Pintar', parent: 'terrain', render: paintPage, tool: 'paint' },
     relief: { title: 'Relieve', parent: 'terrain', render: reliefPage, tool: 'raise' },
     elements: { title: 'Elementos', tiles: [
@@ -331,6 +486,24 @@ function seaPage() {
         <p class="note">Lo que quede por debajo se llena de agua y lo que quede por encima se queda seco (salvo ríos y lagos).
         El fondo del mar sigue bajo el agua. Se aplica al soltar el control.</p>`;
 }
+function bodyPage(kind) {
+    const list = kind === 'river' ? water.rivers : water.lakes, name = kind === 'river' ? 'río' : 'lago';
+    const b = sel && sel.kind === kind ? list[sel.i] : null, node = b && sel.node != null ? b.nodes[sel.node] : null;
+    const tiles = `<div class="tiles">
+        <button class="sq${adding && b && !b.nodes.length ? ' on' : ''}" data-water="new"><b>＋</b>Nuevo ${name}</button>
+        <button class="sq${adding && b && b.nodes.length ? ' on' : ''}" data-water="add" ${b ? '' : 'disabled'}><b>⊕</b>Añadir nodos<small>${adding ? 'Enter: terminar' : ''}</small></button>
+        <button class="sq" data-water="del-node" ${node ? '' : 'disabled'}><b>⊖</b>Borrar nodo</button>
+        <button class="sq" data-water="del" ${b ? '' : 'disabled'}><b>🗑</b>Borrar ${name}</button></div>`;
+    let opts;
+    if (kind === 'river' && node) opts = `<label>Anchura <output>${node[2].toFixed(0)} m</output><input type="range" data-node="2" min="2" max="60" step="1" value="${node[2]}"></label>
+        <label>Altura del agua <output>${node[3].toFixed(1)} m</output><input type="range" data-node="3" min="-2" max="60" step="0.1" value="${node[3]}"></label>`;
+    else if (kind === 'lake' && b && Number.isFinite(b.level)) opts = `<label>Altura del agua <output>${b.level.toFixed(1)} m</output><input type="range" data-level min="-2" max="60" step="0.1" value="${b.level}"></label>`;
+    else opts = `<p>${b ? 'Pulsa en un nodo para cambiarlo o arrástralo para moverlo.' : `Pulsa en un ${name} para editarlo o crea uno nuevo.`}</p>`;
+    const help = kind === 'river'
+        ? 'Cada clic añade un nodo; el cauce y las orillas se hacen solos. Cada nodo tiene su anchura y su altura del agua (el agua va bajando entre ellos).'
+        : 'Los nodos marcan el borde del lago. Tiene una sola altura de agua y el terreno no cambia: lo que quede por encima son islas. Sube el terreno del borde si el agua se ve cortada.';
+    return `${tiles}<div class="opts">${opts}</div><p class="note">${help}${sel?.node != null ? '' : ''}</p>`;
+}
 function naturePage() {
     const types = [['pine', 'Pino'], ['round', 'Árbol'], ['snowPine', 'Pino nevado'], ['cactus', 'Cactus'], ['rock', 'Roca']];
     return `<div class="tiles">${[['place', '➕', 'Poner', '5'], ['erase', '🧹', 'Borrar', '6'], ['select', '✋', 'Mover', '7']]
@@ -371,6 +544,7 @@ $('sheet-body').addEventListener('click', (e) => {
     else if (b.dataset.type) { type = b.dataset.type; renderPage(); }
     else if (b.dataset.paint) { paintIdx = +b.dataset.paint; renderPage(); }
     else if (b.id === 'sea-reset') changeSea(BASE_SEA);
+    else if (b.dataset.water) waterAction(b.dataset.water);
 });
 $('sheet-body').addEventListener('input', (e) => {
     const el = e.target;
@@ -378,9 +552,14 @@ $('sheet-body').addEventListener('input', (e) => {
         set[el.dataset.set] = +el.value;
         el.parentElement.querySelector('output').textContent = el.value + el.dataset.unit;
     } else if (el.id === 'random') set.random = el.checked;
-    else if (el.id === 'sea') el.parentElement.querySelector('output').textContent = `${(+el.value).toFixed(1)} m`;
+    else if (el.id === 'sea' || el.dataset.node || el.dataset.level !== undefined) el.parentElement.querySelector('output').textContent = `${(+el.value).toFixed(el.dataset.node === '2' ? 0 : 1)} m`;
 });
-$('sheet-body').addEventListener('change', (e) => { if (e.target.id === 'sea') changeSea(+e.target.value); });
+$('sheet-body').addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'sea') changeSea(+el.value);
+    else if (el.dataset.node) editBody(() => { bodyOf(sel)[0].nodes[sel.node][+el.dataset.node] = +el.value; });
+    else if (el.dataset.level !== undefined) editBody(() => { bodyOf(sel)[0].level = +el.value; });
+});
 function changeSea(v) {
     if (v === sea) return;
     pushUndo({ sea });
@@ -399,6 +578,9 @@ function setTool(t, render = true) {
     tool = t;
     if (t !== 'select') selected = null;
     $('tool-name').innerHTML = t ? `Herramienta: <b>${TOOL_NAMES[t]}</b>` : '';
+    if (t !== 'river' && t !== 'lake') adding = false;
+    if (sel && sel.kind !== t) sel = null;
+    drawHandles();
     if (render) renderPage();
 }
 
@@ -413,8 +595,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     hit = pick();
     if (!hit) return;
     renderer.domElement.setPointerCapture(e.pointerId);
-    stroke = { before: new Map(), box: [NV, NV, 0, 0], veg: false, items: copy(), vegChanged, target: groundAt(hit.mx, hit.my), placed: false, wait: 0, paint: new Map() };
-    if (tool === 'select') { select(hit.mx, hit.my); stroke.drag = !!selected; }
+    stroke = { before: new Map(), box: [NV, NV, 0, 0], veg: false, items: copy(), vegChanged, target: sculptedAt(hit.mx, hit.my), placed: false, wait: 0, paint: new Map() };
+    if (tool === 'river' || tool === 'lake') waterClick(e);
+    else if (tool === 'select') { select(hit.mx, hit.my); stroke.drag = !!selected; }
     else if (tool === 'place' || tool === 'erase') { paintVegetation(); stroke.wait = 0.3; }   // (un clic, un ejemplar)
     else if (tool === 'paint') paintCircle(hit.mx, hit.my, set.paintRadius, paintIdx, stroke.paint);
 });
@@ -422,7 +605,13 @@ function endStroke() {
     if (!stroke) return;
     const s = stroke;
     stroke = null;
-    if (s.before.size) {
+    if (s.dragNode && s.moved) {
+        const [b, kind] = bodyOf(sel);
+        applyWater([s.oldBox, waterBodyBox(kind, b)]);
+        pushUndo({ water: s.water });
+        saveSoon();
+        renderPage();
+    } else if (s.before.size) {
         // La vegetación se guarda con el paso: al deshacer, vuelve a su altura
         pushUndo({ relief: s.before, box: s.box });
         settle(s.box);
@@ -456,19 +645,22 @@ addEventListener('keydown', (e) => {
     const grow = e.key === '+' ? 1.1 : e.key === '-' ? 1 / 1.1 : 0;
     if (grow) editSelected(it => { for (const c of [3, 4, 5]) it[c] = Math.max(0.3, Math.min(4, it[c] * grow)); });
     if (e.code === 'Delete' || e.code === 'Backspace') editSelected((it, list) => { list.splice(list.indexOf(it), 1); selected = null; });
+    if ((e.code === 'Enter' || e.code === 'Escape') && adding) { adding = false; renderPage(); return; }
+    if ((e.code === 'Delete' || e.code === 'Backspace') && sel?.node != null && (tool === 'river' || tool === 'lake')) waterAction('del-node');
     if (e.code === 'Escape') openPage(null);
 });
 addEventListener('keyup', (e) => down.delete(e.code));
 
 // ---------- Guardar ----------
 async function currentWorld() {
-    const delta = Float32Array.from(world.heights, (v, k) => v - world.baseHeights[k]);
+    const delta = Float32Array.from(getSculpted(), (v, k) => v - world.baseHeights[k]);
     return {
         version: 1,
         relief: await encodeRelief(delta, NV),
         vegetation: vegChanged ? itemsToJSON(items, world.vegEnv) : null,
         sea: sea === BASE_SEA ? null : sea,
         paint: await encodePaint(getPaintCells(), PAINT_RES),
+        water: waterJSON(),
     };
 }
 let saveTimer = null;
@@ -556,9 +748,12 @@ function frame() {
                 touchVegetation();
             }
         } else if (tool === 'paint') paintCircle(hit.mx, hit.my, set.paintRadius, paintIdx, stroke.paint);
-        else sculpt(dt);
+        else if (tool === 'river' || tool === 'lake') {
+            const n = stroke.dragNode && bodyOf(sel)[0]?.nodes[sel.node];
+            if (n && Math.hypot(n[0] - hit.mx, n[1] - hit.my) > 0.02) { n[0] = hit.mx; n[1] = hit.my; stroke.moved = true; drawHandles(); }
+        } else sculpt(dt);
     }
-    ring.visible = !!hit && !!tool && tool !== 'select';
+    ring.visible = !!hit && !!tool && !['select', 'river', 'lake'].includes(tool);
     if (ring.visible) drawCircle(ring, hit.mx, hit.my, tool === 'paint' ? set.paintRadius : set.radius);
     mark.visible = !!selected;
     if (selected) drawCircle(mark, selected[0], selected[1], 2.2 * selected[3]);
@@ -567,4 +762,4 @@ function frame() {
     atmosphere.render();
 }
 renderer.setAnimationLoop(frame);
-window.__editor = { world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
+window.__editor = { get water() { return water; }, get sel() { return sel; }, applyWater, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };
