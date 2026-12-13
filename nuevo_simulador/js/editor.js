@@ -11,6 +11,8 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, encodeRelief, encodePaint } from './WorldEdits.js';
 import { ICON } from './editorIcons.js';
+import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
+import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
@@ -274,6 +276,7 @@ function travel(from, to) {
     if (step.water) { back.water = cloneWater(); setWater(step.water); }
     if (step.sea !== undefined) { back.sea = sea; setSea(step.sea); renderPage(); }
     if (step.elements) { back.elements = snapEls(); els = step.elements; elSel = null; partSel = []; applyEls(); renderPage(); }
+    if (step.items) { back.items = { ...itemEd }; itemEd = step.items; applyItemEdits(itemEd); renderPage(); }
     if (step.chests) { back.chests = snapChests(); chests = step.chests; chestIdx = null; drawChests(); renderPage(); }
     if (step.relief) {
         back.relief = new Map();
@@ -823,6 +826,65 @@ function locateEl(id) {
     if (elInfo(id)) { elSel = id; drawElSel(); }
 }
 
+// ---------- Items: armas, curas y probabilidades ----------
+// itemEd = { ruta: valor } (ver itemEdits.js); solo lo que cambia respecto al original
+let itemEd = { ...(info.edits?.items || {}) };
+applyItemEdits(itemEd);
+function setItem(path, v) {
+    const before = { ...itemEd };
+    const o = originalValue(path);
+    if (typeof o === 'number') { v = +v; if (!Number.isFinite(v)) return; }
+    if (v === o || (typeof o === 'string' && !String(v).trim())) delete itemEd[path]; else itemEd[path] = v;
+    if (JSON.stringify(before) === JSON.stringify(itemEd)) return;
+    applyItemEdits(itemEd);
+    pushUndo({ items: before });
+    saveSoon();
+}
+function resetItems(prefix) {
+    const before = { ...itemEd };
+    for (const k of Object.keys(itemEd)) if (k === prefix || k.startsWith(prefix + '.')) delete itemEd[k];
+    if (JSON.stringify(before) === JSON.stringify(itemEd)) return;
+    applyItemEdits(itemEd); pushUndo({ items: before }); saveSoon(); renderPage();
+}
+const ITEM_IMG = (key) => `img/items/${key.toLowerCase()}.png`;
+const RARITY_KEYS = Object.keys(RARITIES);
+// Campo numérico (o de texto) de una ruta; marcado si no es el original
+function field(path, label, o = {}) {
+    const v = itemValue(path), changed = path in itemEd, text = typeof originalValue(path) === 'string';
+    const orig = originalValue(path);
+    return `<label class="fld${changed ? ' changed' : ''}" title="${changed ? 'Original: ' + esc(orig) : ''}"><span>${label}</span>
+        <input data-item="${path}" ${text ? 'type="text" maxlength="40"' : `type="number" min="0" step="${o.step || 1}"`} value="${esc(o.pct ? Math.round(v * 1000) / 10 : v)}"${o.pct ? ' data-pct="1"' : ''}>${o.unit ? `<em>${o.unit}</em>` : ''}</label>`;
+}
+const resetBtn = (prefix) => Object.keys(itemEd).some(k => k === prefix || k.startsWith(prefix + '.'))
+    ? `<button class="btn sm ghost" data-item-reset="${prefix}">${ICON('reset')}Original</button>` : '';
+function weaponsPage() {
+    return `<div class="el-page items-page">${NOTE('Cambia el nombre, la cadencia, el cargador y el daño de cada rareza. Lo que cambies sale en las partidas (bots y jugador) y en el simulador. El valor original se ve al pasar el ratón por un campo cambiado.')}
+        ${Object.entries(WEAPONS).map(([k, w]) => `<section class="item-card">
+            <header><img src="${ITEM_IMG(k)}" alt=""><b>${esc(w.name)}</b>${resetBtn('weapons.' + k) || resetBtn('mag.' + k)}</header>
+            <div class="fields">${field(`weapons.${k}.name`, 'Nombre')}${field(`weapons.${k}.fireRate`, 'Cadencia', { step: 0.1, unit: 'disparos/s' })}${field(`mag.${k}`, 'Cargador', { unit: 'balas' })}</div>
+            <table class="rar"><thead><tr><th></th><th>Daño</th><th title="Daño por segundo a paredes y construcciones">A construcciones</th><th>Cabeza ×</th></tr></thead><tbody>
+            ${RARITY_KEYS.filter(r => w.stats[r]).map(r => `<tr><th><i style="background:${RARITIES[r].color}"></i>${RARITIES[r].name}</th>
+                <td>${field(`weapons.${k}.stats.${r}.dmg`, '')}</td><td>${field(`weapons.${k}.stats.${r}.dps`, '', { unit: '/s' })}</td><td>${field(`weapons.${k}.stats.${r}.hs`, '', { step: 0.05 })}</td></tr>`).join('')}
+            </tbody></table></section>`).join('')}</div>`;
+}
+const HEAL_FIELDS = [['healAmount', 'Cura', { unit: 'pts' }], ['maxCap', 'Tope', { unit: 'pts' }], ['maxStack', 'Máx. en la ranura'], ['timeToUse', 'Tiempo de uso', { unit: 'ms', step: 50 }], ['radius', 'Radio', { unit: 'm', step: 0.5 }], ['breakDist', 'Rompe en', { unit: 'm', step: 0.5 }]];
+const HEAL_TYPES = { HEAL_SHIELD: 'Escudo', HEAL_HP: 'Vida', HEAL_BOTH: 'Vida y escudo', UTILITY: 'Utilidad' };
+function healsPage() {
+    return `<div class="el-page items-page">${NOTE('Cuánto cura cada objeto, cuánto tarda y cuántos caben en una ranura.')}
+        ${Object.entries(ITEMS).map(([k, it]) => `<section class="item-card">
+            <header><img src="${ITEM_IMG(k)}" alt=""><b>${esc(it.name)}</b><small>${HEAL_TYPES[it.type] || ''}</small>${resetBtn('items.' + k)}</header>
+            <div class="fields">${field(`items.${k}.name`, 'Nombre')}${HEAL_FIELDS.filter(([f]) => f in it).map(([f, l, o]) => field(`items.${k}.${f}`, l, o)).join('')}</div></section>`).join('')}</div>`;
+}
+function oddsPage() {
+    const sumR = RARITY_KEYS.reduce((a, r) => a + RARITIES[r].chance, 0), sumP = ITEM_POOL.reduce((a, e) => a + e.chance, 0);
+    const warn = (s) => Math.abs(s - 1) > 0.001 ? `<em class="warn">Suman ${Math.round(s * 1000) / 10}% (deberían sumar 100%; ${s < 1 ? 'lo que falta sale como el primero' : 'los últimos salen menos'})</em>` : `<em class="ok">Suman 100%</em>`;
+    return `<div class="el-page items-page">${NOTE('Probabilidad de cada rareza en las armas de los cofres y del consumible que sale con ellas.')}
+        <section class="item-card"><header><b>Rarezas</b>${warn(sumR)}${resetBtn('rarities')}</header>
+            <div class="fields">${RARITY_KEYS.map(r => field(`rarities.${r}.chance`, `<i style="background:${RARITIES[r].color}"></i>${RARITIES[r].name}`, { pct: 1, step: 0.5, unit: '%' })).join('')}</div></section>
+        <section class="item-card"><header><b>Consumible del cofre</b>${warn(sumP)}${resetBtn('pool')}</header>
+            <div class="fields">${ITEM_POOL.map(e => field(`pool.${e.name}`, `<img src="${ITEM_IMG(e.name)}" alt="">${esc(ITEMS[e.name]?.name || e.name)}`, { pct: 1, step: 0.5, unit: '%' })).join('')}</div></section></div>`;
+}
+
 // ---------- Tamaño del panel de abajo ----------
 // Se arrastra el asa de arriba: entre SHEET_MIN px y el 85% del alto de la ventana; se recuerda
 const SHEET_MIN = 130, sheetMax = () => Math.round(innerHeight * 0.85) - 70;
@@ -1180,7 +1242,15 @@ const PAGES = {
     folder: { get title() { return elFolder === 'other' ? 'Construcciones' : EL_FOLDERS.find(f => f[0] === elFolder)?.[1] || 'Extras'; }, parent: 'extras', render: folderPage, tool: 'element' },
     chests: { title: 'Cofres', parent: 'elements', render: chestsPage, tool: 'chest' },
     nature: { title: 'Árboles y rocas', parent: 'extras', render: naturePage, tool: 'place' },
-    items: { title: 'Items', tiles: [{ icon: 'plus', label: 'Crear', soon: true }] },
+    items: { title: 'Items', tiles: [
+        { go: 'weapons', icon: 'items', label: 'Armas' },
+        { go: 'heals', icon: 'plus', label: 'Curas y objetos' },
+        { go: 'odds', icon: 'chart', label: 'Probabilidades' },
+        { icon: 'plus', label: 'Crear', soon: true },
+    ] },
+    weapons: { title: 'Armas', parent: 'items', render: weaponsPage },
+    heals: { title: 'Curas y objetos', parent: 'items', render: healsPage },
+    odds: { title: 'Probabilidades', parent: 'items', render: oddsPage },
     config: { title: 'Ajustes', tiles: [
         { icon: 'storm', label: 'Tormenta', soon: true },
         { icon: 'chart', label: 'Storm Surge', soon: true },
@@ -1270,6 +1340,7 @@ $('sheet-body').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.place) { placing = placing === b.dataset.place ? null : b.dataset.place; elSel = null; drawElSel(); renderPage(); return; }
+    if (b.dataset.itemReset) { resetItems(b.dataset.itemReset); return; }
     if (b.dataset.locate) { locateEl(b.dataset.locate); return; }
     if (b.dataset.parts) { partsEl = b.dataset.parts; openPage('partsOf'); locateEl(partsEl); return; }
     if (b.dataset.part) {
@@ -1330,6 +1401,7 @@ $('sheet-body').addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'sea') changeSea(+el.value);
     else if (el.id === 'el-town' || el.id === 'el-sort') { elQuery[el.id === 'el-town' ? 'town' : 'sort'] = el.value; renderPage(); }
+    else if (el.dataset.item) { setItem(el.dataset.item, el.type === 'number' ? (el.dataset.pct ? +el.value / 100 : +el.value) : el.value); renderPage(); }
     else if (el.id === 'chest-town') { chestTown = el.value; chestIdx = null; addingChest = false; drawChests(); renderPage(); }
     else if (el.id === 'chest-n') editChests(() => { chests[chestTown] ||= {}; chests[chestTown].n = +el.value; });
     else if (el.dataset.node || el.dataset.level !== undefined) {
@@ -1486,6 +1558,7 @@ async function currentWorld() {
         water: waterJSON(),
         elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
+        items: Object.keys(itemEd).length ? itemEd : null,
     };
 }
 let saveTimer = null;

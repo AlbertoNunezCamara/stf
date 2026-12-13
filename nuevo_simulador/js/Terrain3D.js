@@ -12,6 +12,7 @@ import { installRenderHooks } from './FpsMeter.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
+import { applyItemEdits } from './itemEdits.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -1527,6 +1528,7 @@ export function generateWorldData() {
             let vegetation = await loadVegetation(towns.isOccupied);
             const baseHeights = heights.slice(), baseVegetation = copyItems(vegetation);
             const edits = await loadWorldEdits();
+            try { applyItemEdits(edits?.items); } catch (e) { console.warn('[Mundo] Items editados ilegibles:', e); }
             // Casas y objetos movidos, copiados o quitados en el editor
             if (edits?.elements) try { applyElementEdits(towns, edits.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
             try {
