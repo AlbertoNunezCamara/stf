@@ -389,7 +389,12 @@ export const World = {
     // (Towns3D: pegados a una pared, en cualquier planta) y bien repartidos; si no hay bastantes,
     // el resto fuera, junto a algo que tape. accept(x, y): ¿dentro del spot? (cx, cy): su centro.
     // Devuelve [{ x, y, z, rot? }].
-    chestSpots(n, accept, cx, cy) {
+    // Cofres por partida de un pueblo si se cambiaron en el editor (si no, null)
+    chestCount(spot) {
+        const n = this.chestEdits?.[spot]?.n;
+        return Number.isFinite(n) ? n : null;
+    },
+    chestSpots(n, accept, cx, cy, spot) {
         const pick = (cand, out, want) => {
             const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) / S);
             const minD = cand.map(c => out.length ? Math.min(...out.map(o => dist(c, o))) : -Math.hypot(c.x - cx, c.y - cy));
@@ -404,7 +409,9 @@ export const World = {
             return out;
         };
         const inside = [];
-        for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
+        const own = spot && this.chestEdits?.[spot]?.spots;
+        if (own) for (const [x, y, z, rot] of own) inside.push({ x, y, z, rot: rot || 0 });
+        else for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
         const out = pick(inside, [], n);
         if (out.length < n) {
             const outside = [];
@@ -822,6 +829,7 @@ let initPromise = null;
 // Vista cenital del mundo 3D para el mapa 2D: el mismo terreno, agua, caminos, pueblos y
 // bosques que se ven en 3D (con menos detalle: sin construcciones ni objetos pequeños).
 const BIOME_RGB = [[60, 130, 200], [232, 238, 242], [227, 210, 154], [111, 184, 74], [181, 165, 96], [79, 150, 58], [150, 150, 150]];
+const PAINT_RGB = [null, [108, 191, 71], [154, 148, 140], [238, 244, 248], [226, 204, 143], [138, 106, 72]];
 function renderTopDown(data, W, size = 800) {
     const c = document.createElement('canvas');
     c.width = c.height = size;
@@ -832,13 +840,15 @@ function renderTopDown(data, W, size = 800) {
         const mx = (x + 0.5) * step, my = (y + 0.5) * step, o = (y * size + x) * 4;
         const t = data.terrainAt(mx, my);
         let r, gg, b;
-        if (t < -0.5) {
+        if (t < (data.seaLevel ?? -0.4) - 0.1) {
             // Agua: más oscura cuanto más profunda
-            const d = Math.min(1, (-t - 0.5) / 12);
+            const d = Math.min(1, ((data.seaLevel ?? -0.4) - 0.1 - t) / 12);
             r = 70 - 40 * d; gg = 160 - 70 * d; b = 215 - 60 * d;
         } else {
             [r, gg, b] = BIOME_RGB[data.biomeAt(mx, my)] || BIOME_RGB[3];
             if (data.roadAt(mx, my)) { r = 138; gg = 131; b = 120; }
+            const painted = data.paintAt ? data.paintAt(mx, my) : 0;
+            if (painted) [r, gg, b] = PAINT_RGB[painted];
             // Sombreado del relieve (luz del noroeste) y un poco más claro en lo alto
             const e = 0.3;
             const dzx = data.groundAt(mx + e, my) - data.groundAt(mx - e, my);
@@ -887,7 +897,11 @@ export function initWorld() {
             const k = j * N + i, mx = centerOf(i), my = centerOf(j);
             W.ground[k] = data.groundAt(mx, my);
             const t = data.terrainAt(mx, my);
-            W.water[k] = t < -2.8 ? 2 : t < -0.5 ? 1 : 0;
+            const sea = data.seaLevel ?? -0.4;
+            W.water[k] = t < sea - 2.4 ? 2 : t < sea - 0.1 ? 1 : 0;
+            // ríos y lagos del editor: hondo (más de 2,4 m) no se cruza, poco hondo frena
+            const bw = data.bodyWaterAt ? data.bodyWaterAt(mx, my) : NaN;
+            if (bw === bw) W.water[k] = Math.max(W.water[k], bw - t > 2.4 ? 2 : bw - t > 0.1 ? 1 : 0);
         }
 
         // Edificios y objetos de los pueblos
@@ -934,6 +948,8 @@ export function initWorld() {
         W.indoor = new Uint16Array(NN);
         W.indoorTop = new Float32Array(NN);
         W.mapMatch = { builds: data.towns.mapPieces || [] };
+        W.chestEdits = data.edits?.chests || null;   // sitios y número de cofres puestos en el editor
+        W.worldConfig = data.edits?.config || null;  // tormenta y Storm Surge del editor (Match.js)
         (data.towns.indoor || []).forEach((r, n) => {
             const i0 = cellX(r.x0 + 1e-4), i1 = cellX(r.x1 - 1e-4), j0 = cellX(r.y0 + 1e-4), j1 = cellX(r.y1 - 1e-4);
             for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {

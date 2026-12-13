@@ -15,7 +15,6 @@ const SUN_ELEVATION = 42;   // grados
 const SUN_AZIMUTH = 135;    // grados
 const FOG_COLOR = '#b4d6ee';
 import { SEA_LEVEL } from './Terrain3D.js';
-const WATER_LEVEL = SEA_LEVEL;
 
 // Color grading ligero sobre la imagen final (sRGB, después del tone mapping ACES): algo más de
 // contraste y saturación, sombras un poco frías, luces un poco cálidas y una viñeta suave.
@@ -140,6 +139,15 @@ export class Atmosphere {
     createWater(terrainInfo) {
         const { heights, NV, HALF, waterSurf } = terrainInfo;
         const inland = waterSurf && waterSurf.inland;
+        // (el editor la vuelve a crear al cambiar el relieve o el nivel del mar)
+        for (const old of [this.water, this.inlandWater]) {
+            if (!old) continue;
+            this.scene.remove(old);
+            old.geometry.dispose();
+            old.material.uniforms.uDepth.value.dispose();
+            old.material.dispose();
+        }
+        this.water = this.inlandWater = null;
         // Profundidad del agua codificada en una textura (0 = orilla, 1 = 10 m o más). Donde hay río o
         // lago de interior el mar no se ve (profundidad 0): ahí va su propia superficie (más abajo)
         const depthTexOf = (fn) => {
@@ -151,7 +159,7 @@ export class Atmosphere {
             tex.needsUpdate = true;
             return tex;
         };
-        const depthTex = depthTexOf((k) => inland && inland[k] ? 0 : WATER_LEVEL - heights[k]);
+        const depthTex = depthTexOf((k) => inland && inland[k] ? 0 : SEA_LEVEL - heights[k]);
 
         const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
             uTime: { value: 0 },
@@ -241,7 +249,7 @@ export class Atmosphere {
         });
         const water = this.water = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), mat);
         water.rotation.x = -Math.PI / 2;
-        water.position.y = WATER_LEVEL;
+        water.position.y = SEA_LEVEL;
         water.renderOrder = 1;
         this.scene.add(water);
         if (waterSurf) this.createInlandWater(terrainInfo, mat, depthTexOf((k) => waterSurf[k] === waterSurf[k] ? (waterSurf[k] - heights[k]) * 2.6 : 0));   // (x2,6: color de agua aunque sea poco honda)
