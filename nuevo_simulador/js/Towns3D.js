@@ -45,8 +45,8 @@ float stfNoise(vec2 p) {
 // Cada clase de superficie tiene una textura de relieve repetible, en metros del mundo (PERIOD), que
 // casa con el dibujo de color del shader: revoco con grano y desconchones, ladrillos con llaga
 // hundida, tablas con junta y veta, y tejas con su escalón.
-const RELIEF_PERIOD = { wall: [2, 2], brick: [1.2, 1.0], wood: [2.0, 1.1], roof: [0.42, 0.64] };
-const RELIEF_STRENGTH = { wall: 0.12, brick: 0.45, wood: 0.35, roof: 0.55 };
+const RELIEF_PERIOD = { ashlar: [2.0, 1.0], wall: [2, 2], brick: [1.2, 1.0], wood: [2.0, 1.1], roof: [0.42, 0.64] };
+const RELIEF_STRENGTH = { ashlar: 0.4, wall: 0.12, brick: 0.45, wood: 0.35, roof: 0.55 };
 const reliefCache = {};
 function rHash(x, y, s = 0) { const h = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return h - Math.floor(h); }
 // Ruido de valor repetible con periodo p (enteros) en cada eje
@@ -68,6 +68,13 @@ function reliefHeight(kind, u, v) {   // u, v en [0, 1): altura 0..1
         const fr = row - ri, fc = col - ci;
         const e = Math.min(sm(0, 0.12, fr), sm(0, 0.12, 1 - fr), sm(0, 0.06, fc), sm(0, 0.06, 1 - fc));
         return 0.2 + 0.8 * e * (0.85 + 0.15 * rFbm(u * 24, v * 20, 24, 20, 3, ci + ri * 7)) - 0.05 * rHash(ci, ri, 3);
+    }
+    if (kind === 'ashlar') {
+        // Sillares de 1 × 0,5 m a matajuntas, con la cara algo abombada y labrada
+        const row = v * 2, ri = Math.floor(row), col = (u * 2 + (ri % 2) * 0.5), ci = Math.floor(col);
+        const fr = row - ri, fc = col - ci;
+        const e = Math.min(sm(0, 0.08, fr), sm(0, 0.08, 1 - fr), sm(0, 0.04, fc), sm(0, 0.04, 1 - fc));
+        return 0.15 + 0.85 * e * (0.8 + 0.2 * rFbm(u * 30, v * 15, 30, 15, 3, ci + ri * 5));
     }
     if (kind === 'wood') {
         const row = v * 5, fr = row - Math.floor(row);
@@ -173,7 +180,20 @@ function surfaceDetail(mat, kind) {
                     float big = stfNoise(uv * 0.35) * 0.55 + stfNoise(uv * 1.3) * 0.3 + stfNoise(uv * 4.0) * 0.15;   // manchas
                     float fine = stfNoise(uv * 14.0);                                     // grano
                     float v = 0.78 + 0.26 * big + 0.1 * (fine - 0.5);
-                    ${kind === 'wood' ? `
+                    ${kind === 'ashlar' ? `
+                    if (n.y < 0.5) {
+                        float along = n.x > n.z ? vStfW.z : vStfW.x;
+                        float row = vStfW.y / 0.5;
+                        float col = (along + mod(floor(row), 2.0) * 0.5) / 1.0;
+                        float bv = stfHash(vec2(floor(row), floor(col)));
+                        vec2 f = vec2(fract(col), fract(row));
+                        vec2 fw = max(fwidth(vec2(col, row)), vec2(1e-4));
+                        vec2 j = smoothstep(vec2(0.0), fw * 1.5 + vec2(0.012, 0.025), min(f, 1.0 - f));
+                        float joint = 1.0 - j.x * j.y;
+                        float fade = 1.0 - smoothstep(0.25, 0.5, max(fw.x, fw.y));
+                        v *= mix(1.0, (0.9 + 0.14 * bv) * mix(1.0, 0.78, joint), fade);
+                        if (vStfSize > 0.9) v *= mix(0.72, 1.0, smoothstep(0.0, 0.9, vStfH));
+                    }` : kind === 'wood' ? `
                     // Madera: tablas horizontales de 0,22 m con su tono, juntas oscuras y veta alargada
                     if (n.y < 0.5) {
                         float along = n.x > n.z ? vStfW.z : vStfW.x;
@@ -229,6 +249,7 @@ function makeMaterials() {
     return {
         std: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0 }), 'wall'),
         wood: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'wood'),
+        ashlar: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'ashlar'),
         brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
         roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
         flat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }),
@@ -243,6 +264,7 @@ function makeMaterials() {
 }
 
 const BRICK_COLORS = new Set(['#8a4b38', '#9c5a43', '#7a3f31', '#a8664b', '#6f4a3b']);   // (= PAL.brick)
+const ASHLAR_COLORS = new Set(['#d9d0bc', '#cfc5ae', '#c4b9a3', '#e2dccd', '#b9b2a4', '#8c8578', '#7d776c']);   // (piedra de los bloques clásicos)
 const WOOD_COLORS = new Set(['#8b5a2b', '#a0522d', '#6b4226', '#7a4b2a', '#a16207', '#3f2a1d']);   // (PAL.wood y maderas sueltas)
 class Kit {
     constructor() { this.items = new Map(); }
@@ -253,6 +275,7 @@ class Kit {
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
         if (mat === 'std' && type === 'box') {   // (fachadas de ladrillo y de madera: con hileras / tablas)
             if (BRICK_COLORS.has(color)) mat = 'brick';
+            else if (ASHLAR_COLORS.has(color)) mat = 'ashlar';
             else if (WOOD_COLORS.has(color)) mat = 'wood';
         }
         const key = type + '|' + mat;
@@ -281,7 +304,7 @@ class Kit {
                 if (!chunks.has(ck)) chunks.set(ck, []);
                 chunks.get(ck).push(it);
             }
-            const toned = mat === 'std' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood';
+            const toned = mat === 'std' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood' || mat === 'ashlar';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || mats[mat], list.length);
                 mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
@@ -939,6 +962,11 @@ function shell(b, rng, w, d, floors, o = {}) {
                 faceBox(face, h1, h1 + 0.12, yb + z0, yb + z1, 0.17, 0.08, frame, T);
                 if (hl === WIN_HOLE) {
                     faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame, T);
+                    if (o.lintel) {   // dintel de piedra con clave, y ménsulas bajo el alféizar
+                        faceBox(face, h0 - 0.3, h1 + 0.3, yb + z1 + 0.14, yb + z1 + 0.42, 0.2, 0.2, o.lintel, T);
+                        faceBox(face, a - 0.16, a + 0.16, yb + z1 + 0.06, yb + z1 + 0.5, 0.24, 0.24, o.lintel, T);
+                        for (const x of [h0 - 0.1, h1 + 0.1]) faceBox(face, x - 0.07, x + 0.07, yb + z0 - 0.34, yb + z0 - 0.12, 0.2, 0.22, o.lintel, T);
+                    }
                     faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
                     if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS), T);
                 } else {
@@ -1178,6 +1206,96 @@ const A = {
             b('sphere', -cw * 0.25, top + 7.5, -cd * 0.2, 0.6, 0.6, 0.6, '#ef4444', { mat: 'neon' });
         }
         return Math.max(w, d) / 2 + 1;
+    },
+
+    // Bloque clásico (Pisos Picados): piedra sillar o ladrillo, zócalo, esquinas de sillares, imposta
+    // por planta, ventanas con dintel y clave, cornisa con canecillos, escalera de incendios y azotea
+    // con depósito de agua, aparatos de aire y caseta de escalera
+    tenement(b, rng, o = {}) {
+        const [w, d] = b.fit(Math.min(o.w || 18, 12 + rng() * 6), Math.min(o.d || 14, 10 + rng() * 4));
+        const floors = o.floors || 4 + Math.floor(rng() * 3), fh = WALL_H, h = floors * fh;
+        let seed = Math.floor(rng() * 2147483646) + 1;
+        const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // (detalles: no gastan el rng del pueblo)
+        const brick = r() < 0.4;
+        const col = o.wall || (brick ? pick(r, PAL.brick) : pick(r, ['#d9d0bc', '#cfc5ae', '#c4b9a3', '#e2dccd', '#b9b2a4']));
+        const stone = '#e2dccd', plinth = pick(r, ['#8c8578', '#7d776c']), dark = '#2b2b2b';
+        const { r: s, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: r() < 0.5 ? 'home' : 'shop', wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
+        b = s;
+        const ringOr = (y, hh, color, out) => hollow ? ring(b, w, d, y, hh, color, out) : b('box', 0, y, 0, w + 2 * out, hh, d + 2 * out, color);
+        if (!hollow) { b('box', 0, 0, 0, w + 0.1, h, d + 0.1, col); windowGrid(b, w, d, floors, fh, 0, { frame: stone, skipDoor: true }); }
+        // Zócalo y cornisa de la planta baja
+        ringOr(0, 0.7, '#7d776c', 0.08);
+        ringOr(fh - 0.3, 0.45, stone, 0.2);
+        // Impostas
+        for (let f = 2; f < floors; f++) ringOr(f * fh - 0.12, 0.2, stone, 0.1);
+        // Sillares en las esquinas (alternos, largo y corto), desde la primera planta
+        if (!brick || r() < 0.8) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+            for (let k = 0, y = fh + 0.15; y < h - 1.2; k++, y += 0.6) {
+                const lx = k % 2 ? 0.95 : 0.55, lz = k % 2 ? 0.55 : 0.95;
+                b('box', sx * (w / 2 + 0.03 - lx / 2 + 0.05), y, sz * (d / 2 + 0.03 - lz / 2 + 0.05), lx, 0.55, lz, stone, { nr: true });
+            }
+        }
+        // Cornisa: friso, canecillos y vuelo
+        ringOr(h - 0.9, 0.5, stone, 0.12);
+        ringOr(h - 0.4, 0.4, stone, 0.45);
+        for (const [face, len] of [[0, w], [1, d]]) {
+            const n = Math.floor(len / 0.8);
+            for (let i = 0; i < n; i++) {
+                const t = -len / 2 + (i + 0.5) * len / n;
+                for (const sg of [-1, 1]) face === 0
+                    ? b('box', t, h - 0.62, sg * (d / 2 + 0.3), 0.22, 0.24, 0.42, stone, { nr: true })
+                    : b('box', sg * (w / 2 + 0.3), h - 0.62, t, 0.42, 0.24, 0.22, stone, { nr: true });
+            }
+        }
+        // Azotea
+        b('box', 0, h, 0, w, 0.2, d, '#4a4844');
+        parapet(b, w, d, h, stone, 0.8);
+        const y = h + 0.2;
+        // Caseta de la escalera, con su puerta
+        const kx = -w / 2 + 2.6, kz = -d / 2 + 2.4;
+        b('box', kx, y, kz, 3.2, 2.7, 2.8, col);
+        b('box', kx, y + 2.7, kz, 3.5, 0.2, 3.1, stone);
+        b('box', kx + 0.4, y, kz + 1.42, 1.0, 2.1, 0.08, '#57534e');
+        // Depósito de agua de madera sobre patas
+        if (r() < 0.75) {
+            const tx = w / 2 - 2.8, tz = (r() - 0.5) * (d - 6);
+            for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', tx + lx * 0.95, y, tz + lz * 0.95, 0.16, 3.0, 0.16, dark, { mat: 'metal' });
+            for (const yy of [1.0, 2.0]) for (const [lx, lz, rx] of [[0, -0.95, 0], [0, 0.95, 0]]) b('box', tx + lx, y + yy, tz + lz, 2.0, 0.08, 0.08, dark, { mat: 'metal', rx });
+            b('box', tx, y + 3.0, tz, 2.6, 0.15, 2.6, '#57534e');
+            b('cyl', tx, y + 3.15, tz, 2.6, 2.6, 2.6, '#8b6a46');
+            for (const yy of [0.5, 1.4, 2.3]) b('cyl', tx, y + 3.15 + yy, tz, 2.68, 0.1, 2.68, dark, { mat: 'metal' });
+            b('cone', tx, y + 5.75, tz, 2.9, 1.0, 2.9, '#57534e');
+            b('box', tx + 1.3, y + 3.2, tz, 0.06, 2.4, 0.4, dark, { mat: 'metal' });   // escalerilla
+        }
+        // Aparatos de aire acondicionado con su ventilador
+        const nAc = 2 + Math.floor(r() * 3);
+        for (let i = 0; i < nAc; i++) {
+            const ax = -w / 2 + 5 + r() * (w - 10), az = -d / 2 + 2 + r() * (d - 4);
+            b('box', ax, y, az, 1.5, 1.1, 1.2, '#c9ccd1', { mat: 'metal' });
+            b('cylc', ax, y + 1.12, az, 0.9, 0.04, 0.9, '#3f3f46', { mat: 'metal' });
+            b('box', ax, y + 0.2, az + 0.61, 1.2, 0.7, 0.02, '#71717a', { mat: 'metal' });
+        }
+        // Tubos de ventilación y antena
+        for (let i = 0; i < 3; i++) b('cyl', w / 2 - 1.2 - i * 0.7, y, -d / 2 + 1.2, 0.28, 0.9 + i * 0.3, 0.28, '#a1a1aa', { mat: 'metal' });
+        if (r() < 0.6) { b('box', kx, y + 2.9, kz, 0.06, 2.6, 0.06, '#52525b', { mat: 'metal' }); b('box', kx, y + 4.6, kz, 1.4, 0.05, 0.05, '#52525b', { mat: 'metal' }); }
+        // Escalera de incendios en un costado: rellano con barandilla por planta y tramos en zigzag
+        if (floors >= 3) {
+            const sg = r() < 0.5 ? -1 : 1, x = sg * (w / 2 + 0.75), L = Math.min(5, d - 2);
+            for (let f = 1; f < floors; f++) {
+                const yy = f * fh;
+                b('box', x, yy - 0.1, 0, 1.4, 0.1, L, dark, { mat: 'metal', nr: true });
+                b('box', x + sg * 0.68, yy, 0, 0.05, 1.0, L, dark, { mat: 'metal', nr: true });
+                for (const zz of [-L / 2, L / 2]) b('box', x, yy, zz, 1.4, 1.0, 0.05, dark, { mat: 'metal', nr: true });
+                for (let k = 0; k < Math.floor(L / 0.5); k++) b('box', x + sg * 0.68, yy, -L / 2 + 0.25 + k * 0.5, 0.04, 1.0, 0.04, dark, { mat: 'metal', nr: true });
+                b('box', x + sg * 0.68, yy + 0.95, 0, 0.07, 0.06, L, dark, { mat: 'metal', nr: true });
+                if (f < floors - 1) b('box', x - sg * 0.1, yy + fh / 2 - 0.1, f % 2 ? 0.6 : -0.6, 0.7, 0.07, L * 0.8, dark, { mat: 'metal', nr: true, rx: f % 2 ? 0.72 : -0.72 });
+            }
+            b('box', x, fh - 0.4, L / 2 - 0.4, 0.5, 0.06, 0.8, dark, { mat: 'metal', nr: true });   // escalerilla plegada
+        }
+        // Puerta: marquesina, apliques y número
+        b('box', doorX, 2.85, d / 2 + 0.7, 2.6, 0.16, 1.3, pick(r, ['#1f3b2f', '#3b1f1f', '#1e293b', '#3f3f46']));
+        for (const sx of [-1.6, 1.6]) { b('box', doorX + sx, 2.2, d / 2 + 0.2, 0.25, 0.35, 0.2, dark, { mat: 'metal' }); b('box', doorX + sx, 2.25, d / 2 + 0.31, 0.16, 0.22, 0.04, '#fff1c1', { mat: 'lamp' }); }
+        return Math.max(w, d) / 2 + 1.5;
     },
     // Bloque de pisos: bajos comerciales con toldos, balcones, impostas y azotea con depósitos
     apartment(b, rng, o = {}) {
@@ -2919,13 +3037,13 @@ const RECIPES = {
             for (const lot of T.lots(bk, { front: 16, depth: 14, gap: 4.5, perimeter: true })) {
                 const dist = Math.hypot(lot.x, lot.z) / T.R0;
                 let [, fn, opts] = lotPick(T.rng, dist < 0.55
-                    ? [[5, A.officeTower, {}], [3, A.apartment, { floors: 6 + Math.floor(T.rng() * 3) }], [1, A.midrise, { floors: 5 }], [3, A.hotel, {}]]
-                    : [[2, A.officeTower, { floors: 7 }], [4, A.apartment, {}], [3, A.midrise, {}], [2, A.shop, {}], [2, A.cinema, {}], [2, A.fireStation, {}], [2, A.parkingGarage, {}]]);
-                if (once.has(fn) && (used.has(fn) || lot.w < 14)) [fn, opts] = [A.apartment, {}];
+                    ? [[3, A.officeTower, {}], [5, A.tenement, { floors: 6 + Math.floor(T.rng() * 2) }], [3, A.hotel, {}]]
+                    : [[1, A.officeTower, { floors: 7 }], [7, A.tenement, {}], [2, A.shop, {}], [2, A.cinema, {}], [2, A.fireStation, {}], [2, A.parkingGarage, {}]]);
+                if (once.has(fn) && (used.has(fn) || lot.w < 14)) [fn, opts] = [A.tenement, {}];
                 used.add(fn);
                 T.build(lot, fn, opts);
             }
-            T.backfill(bk, { p: 0.55, buildings: [[3, A.midrise, { floors: 3 }], [2, A.shop, {}], [2, A.apartment, { floors: 4 }]] });
+            T.backfill(bk, { p: 0.55, buildings: [[4, A.tenement, { floors: 4 }], [2, A.shop, {}]] });
         }
         T.furnish({ lamps: 16, trees: 'autumn', cars: 0.4, lights: true, extras: 0.5, dress: 1 });
     },
