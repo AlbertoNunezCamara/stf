@@ -48,6 +48,7 @@ const P = {
     noPaint: '<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.5"/>',
     minus: '<path d="M5 12h14"/>',
+    cursor: '<path d="M5 3l14 7-6 1.8L10.5 19z"/><path d="M13 12l5 6"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     locate: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/>',

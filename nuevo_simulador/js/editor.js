@@ -1211,7 +1211,7 @@ const TEXTURES = [
     [1, 'Hierba', TERRAIN_LAYERS.textures.grass], [2, 'Roca', TERRAIN_LAYERS.textures.rock], [3, 'Nieve', TERRAIN_LAYERS.textures.snow],
     [4, 'Arena', TERRAIN_LAYERS.textures.sand], [5, 'Tierra', TERRAIN_LAYERS.textures.dirt], [0, 'Quitar pintura', null],
 ];
-const TOOL_NAMES = { part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
+const TOOL_NAMES = { pick: 'Seleccionar', part: 'Piezas', element: 'Elementos', chest: 'Cofres', river: 'Río', lake: 'Lago', raise: 'Subir', lower: 'Bajar', flatten: 'Aplanar', smooth: 'Suavizar', paint: 'Pintar', place: 'Poner', erase: 'Borrar', select: 'Mover' };
 const PAGES = {
     terrain: { title: 'Terreno', tiles: [
         { go: 'water', icon: 'water', label: 'Agua' },
@@ -1318,7 +1318,7 @@ function openPage(id) {
     const p = id && PAGES[id];
     if (p?.tool && !(PAGES[id].render === reliefPage && ['raise', 'lower', 'flatten', 'smooth'].includes(tool))
         && !(PAGES[id].render === naturePage && ['place', 'erase', 'select'].includes(tool))) setTool(p.tool, false);
-    else if (!p?.tool && tool) setTool(null, false);   // (al salir de una herramienta, fuera el pincel)
+    else if (!p?.tool && tool && !picking) setTool(null, false);   // (al salir de una herramienta, fuera el pincel)
     renderPage();
 }
 function renderPage() {
@@ -1441,10 +1441,13 @@ $('close').onclick = () => openPage(null);
 $('crumbs').onclick = (e) => { const b = e.target.closest('[data-crumb]'); if (b) openPage(b.dataset.crumb); };
 $('back').onclick = () => openPage(PAGES[page].parent);
 
-function setTool(t, render = true) {
+let picking = false;   // herramienta Seleccionar (de arriba): cada clic elige la herramienta de lo que se pulsa
+function setTool(t, render = true, keepPick = false) {
+    if (!keepPick) picking = false;
+    $('pick').classList.toggle('on', picking);
     tool = t;
     if (t !== 'select') selected = null;
-    $('tool-name').textContent = t ? TOOL_NAMES[t] : '';
+    $('tool-name').textContent = picking ? 'Seleccionar' : t ? TOOL_NAMES[t] : '';
     if (t !== 'river' && t !== 'lake') { adding = false; addPoint = null; }
     if (t !== 'element') placing = null;
     if (t !== 'part') partSel = [];
@@ -1456,6 +1459,55 @@ function setTool(t, render = true) {
     if (render) renderPage();
 }
 
+// ---------- Seleccionar ----------
+// Edificio u objeto: un clic lo elige; otro clic en el mismo, la pieza pulsada (Shift: añade piezas)
+function smartElClick(e) {
+    const p = pickElement(e.clientX, e.clientY);
+    if (!p) return false;
+    const same = (tool === 'element' && elSel === p.id) || (tool === 'part' && partSel.length && partSel[0].id === p.id);
+    if (same && p.part) {
+        const s = { id: p.id, pid: p.part };
+        let list = tool === 'part' ? partSel.slice() : [];
+        const i = list.findIndex(q => q.id === s.id && q.pid === s.pid);
+        if (e.shiftKey && tool === 'part') { if (i >= 0) list.splice(i, 1); else list.push(s); }
+        else list = [s];
+        if (tool !== 'part') setTool('part', false, true);
+        partSel = list;
+        elSel = p.id;
+        drawPartSel();
+    } else {
+        if (tool !== 'element') setTool('element', false, true);
+        elSel = p.id;
+        drawElSel();
+    }
+    renderPage();
+    return true;
+}
+// Seleccionar (de arriba): lo que haya en el sitio pulsado, por orden: casas y objetos, nodos del río
+// o lago elegido, árboles y rocas, ríos y lagos. true si ya está resuelto (si no, sigue la herramienta)
+function pickAny(e) {
+    if (pickElement(e.clientX, e.clientY)) { selected = null; sel = null; drawHandles(); return smartElClick(e); }
+    if ((tool === 'river' || tool === 'lake') && sel && pickHandle(e.clientX, e.clientY) != null) return false;   // (arrastrar el nodo)
+    if (!hit) return true;
+    let near = null, bd = 0.8;
+    for (const list of Object.values(items)) for (const it of list) { const d = Math.hypot(it[0] - hit.mx, it[1] - hit.my); if (d < bd) { bd = d; near = it; } }
+    const clearEls = () => { elSel = null; partSel = []; drawElSel(); };
+    if (near) { if (tool !== 'select') setTool('select', false, true); clearEls(); return false; }
+    for (const kind of ['river', 'lake']) {
+        const s = bodyAt(kind, kind === 'river' ? water.rivers : water.lakes, hit.mx, hit.my);
+        if (s) { if (tool !== kind) setTool(kind, false, true); clearEls(); sel = s; adding = false; addPoint = null; drawHandles(); renderPage(); return true; }
+    }
+    setTool('pick', false, true);   // (nada: se deselecciona todo)
+    elSel = null; partSel = []; selected = null; sel = null;
+    drawHandles(); drawElSel();
+    return true;
+}
+$('pick').onclick = () => {
+    if (picking) { setTool(null); return; }
+    picking = true;
+    setTool('pick', true, true);
+};
+
 // ---------- Ratón y teclado ----------
 const down = new Set();
 renderer.domElement.addEventListener('pointermove', (e) => {
@@ -1465,15 +1517,15 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !items || !tool || gizmo.dragging || gizmo.axis || egizmo.dragging || egizmo.axis) return;
     mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     hit = pick();
+    if (picking && pickAny(e)) return;
     if (tool === 'element') {
         if (placing && hit) { const src = placing; placing = null; placeEl(src, hit.mx, hit.my); return; }
-        elSel = pickElement(e.clientX, e.clientY)?.id || null;
-        drawElSel();
+        if (!smartElClick(e)) { elSel = null; drawElSel(); }
         return;
     }
     if (tool === 'chest') { chestClick(e); return; }
-    if (tool === 'part') { partClick(e); return; }
-    if (!hit) return;
+    if (tool === 'part') { if (page === 'pieces' || page === 'partsOf' || !smartElClick(e)) partClick(e); return; }
+    if (!hit || tool === 'pick') return;
     renderer.domElement.setPointerCapture(e.pointerId);
     stroke = { before: new Map(), box: [NV, NV, 0, 0], veg: false, items: copy(), vegChanged, target: sculptedAt(hit.mx, hit.my), placed: false, wait: 0, paint: new Map() };
     if (tool === 'river' || tool === 'lake') waterClick(e);
@@ -1535,6 +1587,7 @@ addEventListener('keydown', (e) => {
     const n = +e.key;
     if (n >= 1 && n <= TOOL_KEYS.length) { const t = TOOL_KEYS[n - 1]; setTool(t, false); openPage(n <= 4 ? 'relief' : 'nature'); }
     if (e.code === 'KeyG') setGrid(!gridOn);
+    if (e.code === 'KeyV' && !e.ctrlKey && !e.metaKey) $('pick').click();
     if (e.code === 'KeyR') editSelected(it => { it[7] += (e.shiftKey ? -1 : 1) * Math.PI / 12; });
     const grow = e.key === '+' ? 1.1 : e.key === '-' ? 1 / 1.1 : 0;
     if (grow) editSelected(it => { for (const c of [3, 4, 5]) it[c] = Math.max(0.3, Math.min(4, it[c] * grow)); });
@@ -1653,7 +1706,7 @@ function frame() {
             if (n && Math.hypot(n[0] - hit.mx, n[1] - hit.my) > 0.02) { n[0] = hit.mx; n[1] = hit.my; stroke.moved = true; drawHandles(); }
         } else sculpt(dt);
     }
-    ring.visible = !!hit && !!tool && !['select', 'river', 'lake', 'element', 'chest'].includes(tool);
+    ring.visible = !!hit && !!tool && !picking && !['select', 'river', 'lake', 'element', 'chest', 'part', 'pick'].includes(tool);
     if (ring.visible) drawCircle(ring, hit.mx, hit.my, tool === 'paint' ? set.paintRadius : set.radius);
     mark.visible = !!selected;
     if (selected) drawCircle(mark, selected[0], selected[1], 2.2 * selected[3]);
