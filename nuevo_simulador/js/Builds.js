@@ -841,7 +841,7 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
         if (z < b || z > b + (q.h || LEVEL_H)) return null;
         // Hueco de puerta o ventana (paredes de los edificios del mapa): se pasa por él
         const o = q.hole;
-        if (o && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;
+        if (o && !q.shut && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;   // (q.shut: puerta cerrada, Towns3D)
         return t;
     }
     const span = tileSpan(q.gx, q.gy, ax, ay, bx, by);

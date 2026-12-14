@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
+import { World } from './World.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
 const PI = Math.PI;
@@ -283,7 +284,8 @@ class Kit {
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
-        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }
+        if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward };   // (pieza con su propio modelo: Models3D, models/muebles/k)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -325,6 +327,11 @@ class Kit {
                         it.vis.push(v);
                         if (it._ob && !it._ob.alive) { v.orig = Float32Array.from(m4.elements); mesh.setMatrixAt(k, ZERO_M4); }
                     }
+                    if (it.door) {
+                        it.door.v = (it.door.v || []).filter(live);
+                        it.door.v.push([mesh, k]);
+                        addDoor(it);
+                    }
                     if (piece) {
                         const v = [mesh, k, null];
                         piece._vis = (piece._vis || []).filter(live);
@@ -359,6 +366,67 @@ function setPieceVisible(q, on) {
     }
 }
 
+// ---------- Puertas que se abren y cierran ----------
+// Cada hoja es una caja del kit (it.door = { inward, v: [[mesh, k]...] }) que se dibuja cerrada en el
+// hueco de su pared; abrir la gira 90° hacia dentro sobre su bisagra (el extremo -x de la caja) con una
+// animación corta. Mientras está cerrada, la pared (q.shut) no deja pasar ni a jugadores ni disparos
+// (Builds.hitShape). Una puerta = las hojas de una pared (las anchas tienen dos).
+const DOORS = new Map();   // pared -> { x, y (mapa), z (m), leaves, open, t }
+const DOOR_T = 0.35;       // s que tarda en abrirse o cerrarse
+function addDoor(it) {
+    const q = it[12];
+    if (!q) return;
+    let d = DOORS.get(q);
+    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], open: false, t: 0 });
+    if (!d.leaves.includes(it)) d.leaves.push(it);
+    d.x = d.leaves.reduce((s, l) => s + l[0], 0) / d.leaves.length / 8 + 50;
+    d.y = d.leaves.reduce((s, l) => s + l[2], 0) / d.leaves.length / 8 + 50;
+    if (d.t) setLeaves(d);
+}
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function setLeaves(d) {
+    if (d.q.hp <= 0) return;   // (pared rota: sus cajas están ocultas)
+    const k = d.t * d.t * (3 - 2 * d.t);
+    for (const it of d.leaves) {
+        const a = it[8] || 0, L = it[3], ca = Math.cos(a), sa = Math.sin(a);
+        const hx = it[0] - ca * L / 2, hz = it[2] + sa * L / 2;   // bisagra
+        const a2 = a - it.door.inward * k * Math.PI / 2;
+        _p.set(hx + Math.cos(a2) * L / 2, it[1], hz - Math.sin(a2) * L / 2);
+        _m4.compose(_p, _q.setFromAxisAngle(_up, a2), _s.set(it[3], it[4], it[5]));
+        for (const [mesh, i] of it.door.v || []) { mesh.setMatrixAt(i, _m4); mesh.instanceMatrix.needsUpdate = true; }
+    }
+}
+let animating = new Set(), rafOn = false, lastT = 0;
+function animateDoors(now) {
+    const dt = Math.min(0.1, (now - lastT) / 1000 || 0);
+    lastT = now;
+    for (const d of animating) {
+        d.t = Math.max(0, Math.min(1, d.t + (d.open ? 1 : -1) * dt / DOOR_T));
+        setLeaves(d);
+        if (d.t === (d.open ? 1 : 0)) { animating.delete(d); if (!d.open) d.q.shut = true; }
+    }
+    if (animating.size) requestAnimationFrame(animateDoors); else rafOn = false;
+}
+// Puertas (para la tecla de interactuar: Human.nearestInteract)
+export const townDoors = () => DOORS.values();
+export function toggleDoor(d) {
+    if (!d || d.q.hp <= 0) return;
+    d.open = !d.open;
+    if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
+    animating.add(d);
+    if (!rafOn && typeof requestAnimationFrame !== 'undefined') { rafOn = true; lastT = performance.now(); requestAnimationFrame(animateDoors); }
+}
+// Al empezar la partida, todas cerradas
+export function closeAllDoors() {
+    animating.clear();
+    for (const d of DOORS.values()) {
+        d.q.shut = true;
+        if (d.open || d.t) { d.open = false; d.t = 0; setLeaves(d); }
+    }
+}
+
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors };   // (Human: tecla de interactuar)
+
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
@@ -366,6 +434,7 @@ let groundPlan = [];
 // Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
 const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
 let CUR_MDLK = 1;
+let CUR_DOOR = null;   // hoja de puerta de la próxima caja ({ inward }: ver doorLeaves)
 let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
@@ -1002,11 +1071,18 @@ function shell(b, rng, w, d, floors, o = {}) {
                     faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
                     if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS), T);
                 } else {
-                    // Hoja de la puerta abierta hacia dentro, pegada a la pared
-                    const leaf = o.doorColor || '#5b3a1e', lw = hl.w;
-                    const nn = sgn[face] * (half[face] - 0.15 - lw / 2);
-                    if (face < 2) b('box', h0 + 0.05, yb + 0.2, nn, 0.06, z1 - 0.25, lw, leaf, T);
-                    else b('box', nn, yb + 0.2, h0 + 0.05, lw, z1 - 0.25, 0.06, leaf, T);
+                    // Hoja (u hojas, si es ancha) cerrada en el hueco: se abre hacia dentro con E (doorLeaves)
+                    const leaf = o.doorColor || '#5b3a1e', n2 = hl.w > 2 ? 2 : 1, lw = hl.w / n2 - 0.05, nn = sgn[face] * half[face];
+                    T.piece.shut = true;
+                    for (let j = 0; j < n2; j++) {
+                        const m = n2 === 1 ? a : a + (j ? 1 : -1) * hl.w / 4;
+                        const flip = j === 1, ry = (face < 2 ? 0 : PI / 2) + (flip ? PI : 0);
+                        CUR_DOOR = { inward: (flip ? 1 : -1) * sgn[face] };
+                        try {
+                            if (face < 2) b('box', m, yb + 0.22, nn, lw, z1 - 0.25, 0.07, leaf, { ...T, ry });
+                            else b('box', nn, yb + 0.22, m, lw, z1 - 0.25, 0.07, leaf, { ...T, ry });
+                        } finally { CUR_DOOR = null; }
+                    }
                 }
             }
         }
@@ -5195,6 +5271,7 @@ export function layoutTowns(env) {
     groundPlan = [];
     const kit = new Kit();
     KIT = kit; PROPS = []; ELS = []; TREES = [];
+    DOORS.clear();   // (puertas de la generación anterior)
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -5485,6 +5562,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop.items.push(c);
         }
         if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
+        if (it.door) c.door = { inward: it.door.inward };
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);

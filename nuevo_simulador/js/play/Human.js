@@ -103,6 +103,7 @@ export function makeHuman(p) {
     p.shootTarget = null;
     p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
     Builds.restoreMap();   // partida nueva: los edificios del mapa vuelven a estar enteros
+    World.doors?.closeAll();   // y con todas las puertas cerradas (Towns3D)
     return p;
 }
 
@@ -934,11 +935,13 @@ export function interact(match, p) {
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
+    else if (t.kind === 'door') World.doors?.toggle(t.ref);
     else pickup(match, p, t.ref);
 }
 
 const PICK_R = 0.25;    // unidades de mapa (2 m) para coger loot del suelo
 const CHEST_R = 0.3;    // y 2,4 m para abrir un cofre
+const DOOR_R = 0.28;    // 2,2 m para abrir o cerrar una puerta
 const LOOK_COS = Math.cos(40 * Math.PI / 180);   // hay que mirarlo: como mucho 40° a un lado
 const footZ = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
@@ -960,6 +963,7 @@ export function nearestInteract(match, p) {
     for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
+    if (!best || best.kind !== 'loot') for (const d of World.doors?.list() || []) if (d.q.hp > 0 && Math.abs(d.z - z) < 2.5 && Math.abs(d.x - p.x) < DOOR_R && Math.abs(d.y - p.y) < DOOR_R) consider('door', d, DOOR_R);
     return best;
 }
 
