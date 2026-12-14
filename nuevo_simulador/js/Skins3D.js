@@ -8,7 +8,7 @@
 // personaje (derribado, caída libre…) y sus brazos marcan dónde van las manos con el arma (las manos
 // del esqueleto se llevan allí con IK de dos huesos).
 import * as THREE from 'three';
-import { getSkin, listSkins, mySkinId, botSkinMode } from './SkinStore.js';
+import { getSkin, activeList } from './SkinStore.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
 export const SKIN_H = 2.7;          // altura del personaje (en unidades del muñeco, antes de CHAR_SCALE)
@@ -128,8 +128,7 @@ const baseReady = (async () => {
 export const skinsReady = (async () => {
     await baseReady;
     if (lib.ready) {
-        const ids = new Set([mySkinId()]);
-        if (botSkinMode() === 'todas') (await listSkins()).forEach(s => ids.add(s.id));
+        const ids = new Set([...await activeList('skins', 'me'), ...await activeList('skins', 'bots')]);
         for (const id of ids) if (!lib.skins.has(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
     }
     lib.all = true;

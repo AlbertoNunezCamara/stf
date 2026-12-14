@@ -37,6 +37,35 @@ export const getSkin = (id) => tx('readonly', st => st.get(id));
 export const putSkin = (skin) => tx('readwrite', st => st.put(skin));
 export const deleteSkin = (id) => tx('readwrite', st => st.delete(id));
 
+// Skins y picos activos, por separado para ti ('me') y para los bots ('bots'): en cada partida cada
+// jugador lleva uno al azar de los activos. Listas de ids en localStorage (stf_play_skins_me, …);
+// 'm' / 'f' = maniquíes del juego, 'default' = el pico del juego.
+const SETS = {
+    skins: { me: () => [localStorage.getItem('stf_play_skin') || 'm'], bots: () => localStorage.getItem('stf_play_bot_skins') === 'todas' ? null : ['m', 'f'] },
+    picks: { me: () => [localStorage.getItem('stf_play_pick') || 'default'], bots: () => ['default'] },
+};
+// null = «todas» (lo que había antes con el modo «al azar entre todas»)
+export function activeIds(kind, who) {
+    try { const v = JSON.parse(localStorage.getItem(`stf_play_${kind}_${who}`)); if (Array.isArray(v)) return v; } catch (e) { /* por defecto */ }
+    return SETS[kind][who]();
+}
+export async function activeList(kind, who) {
+    const ids = activeIds(kind, who);
+    if (ids) return ids;
+    return kind === 'skins' ? ['m', 'f', ...(await listSkins()).map(s => s.id)] : ['default', ...(await listPicks()).map(p => p.id)];
+}
+export async function setActive(kind, who, id, on) {
+    const ids = new Set(await activeList(kind, who));
+    if (on) ids.add(id); else ids.delete(id);
+    localStorage.setItem(`stf_play_${kind}_${who}`, JSON.stringify([...ids]));
+}
+// Elige uno de los activos para un jugador (mismo resultado durante toda la partida: seed de la partida)
+export function pickActive(list, pid, seed) {
+    if (!list.length) return null;
+    const h = Math.abs(Math.imul((pid | 0) ^ (seed | 0), 2654435761) ^ (seed >>> 7)) >>> 0;
+    return list[h % list.length];
+}
+
 export const mySkinId = () => localStorage.getItem('stf_play_skin') || 'm';
 export const setMySkinId = (id) => localStorage.setItem('stf_play_skin', id);
 export const botSkinMode = () => localStorage.getItem('stf_play_bot_skins') || 'maniqui';

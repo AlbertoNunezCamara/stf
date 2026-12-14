@@ -10,7 +10,9 @@ import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf } from './Skins3D.js';
-import { mySkinId, botSkinMode, myPickId, botPickMode } from './SkinStore.js';
+import { activeList, pickActive } from './SkinStore.js';
+const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] } };
+for (const k of ['skins', 'picks']) for (const w of ['me', 'bots']) activeList(k, w).then(l => { ACTIVE[k][w] = l; });
 import { pickModel, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
@@ -990,13 +992,16 @@ export class Viewer3D {
     }
 
     // ---------- Personajes con esqueleto (Skins3D.js) ----------
-    // Skin de cada jugador: tú, la tuya; los bots, maniquí del color de su equipo o, con «todas», una al azar
+    // Skin de cada jugador: una al azar de las activas (las tuyas o las de los bots, en el editor → Skins),
+    // la misma toda la partida. Los maniquíes del juego van del color de su equipo.
     skinFor(p) {
         const ids = loadedSkinIds();
-        if (p.isHuman) return ids.includes(mySkinId()) ? mySkinId() : 'm';
-        const h = Math.abs((p.id * 2654435761) | 0);
-        if (botSkinMode() === 'todas') return ids[h % ids.length];
-        return h % 3 === 0 ? 'f' : 'm';
+        const list = ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(id => ids.includes(id));
+        return pickActive(list, p.id, this.skinSeed()) || 'm';
+    }
+    skinSeed() {
+        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; }
+        return this._seed;
     }
 
     // Va después de updateActors (y de lo que PlayView hace con tu muñeco): el muñeco de cajas, ya
@@ -1202,15 +1207,12 @@ export class Viewer3D {
         }
     }
 
-    // Pico subido (Picks3D.js): tú, el tuyo; los bots, con «todas», uno al azar de los subidos
+    // Pico (Picks3D.js): uno al azar de los activos, como las skins
     applyPick(a, p) {
         if (!picksLoaded) return;
-        let id = 'default';
-        if (p.isHuman) id = myPickId();
-        else if (botPickMode() === 'todas') {
-            const ids = loadedPickIds();
-            if (ids.length) id = ids[Math.abs((p.id * 40503 + 7) | 0) % ids.length];
-        }
+        const ids = loadedPickIds();
+        const list = ACTIVE.picks[p.isHuman ? 'me' : 'bots'].filter(id => id === 'default' || ids.includes(id));
+        const id = pickActive(list, p.id * 7 + 3, this.skinSeed()) || 'default';
         if (id === 'default') { a.pickDone = true; return; }
         const model = pickModel(id);
         if (!model) return;                    // aún cargando

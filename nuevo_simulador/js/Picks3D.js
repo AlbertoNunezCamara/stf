@@ -3,7 +3,7 @@
 // mango), la cabeza en +Z y extendida a lo largo de Y. Si sale al revés, en el editor se puede dar la
 // vuelta (flip) o girar 90° (roll); se guarda con el pico.
 import * as THREE from 'three';
-import { getSkin, listPicks, myPickId, botPickMode } from './SkinStore.js';
+import { getSkin, activeList } from './SkinStore.js';
 
 const PICK_LEN = 1.1, GRIP = 0.2;     // largo total y dónde se agarra (unidades del muñeco); el del juego, con la cabeza ancha, se ve parecido
 const cache = new Map();             // id -> Group normalizado
@@ -92,8 +92,7 @@ export const loadedPickIds = () => [...cache.keys()];
 
 // Los picos que se van a usar en la partida (el tuyo y, con «todas», los de los bots)
 export const picksReady = (async () => {
-    const ids = new Set();
-    if (myPickId() !== 'default') ids.add(myPickId());
-    if (botPickMode() === 'todas') (await listPicks()).forEach(p => ids.add(p.id));
+    const ids = new Set([...await activeList('picks', 'me'), ...await activeList('picks', 'bots')]);
+    ids.delete('default');
     for (const id of ids) await loadPick(id).catch(e => console.warn('Pico no válido', id, e));
 })();
