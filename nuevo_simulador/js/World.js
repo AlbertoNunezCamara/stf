@@ -833,7 +833,7 @@ let initPromise = null;
 // Vista cenital del mundo 3D para el mapa 2D: el mismo terreno, agua, caminos, pueblos y
 // bosques que se ven en 3D (con menos detalle: sin construcciones ni objetos pequeños).
 const BIOME_RGB = [[60, 130, 200], [232, 238, 242], [227, 210, 154], [111, 184, 74], [181, 165, 96], [79, 150, 58], [150, 150, 150]];
-const PAINT_RGB = [null, [108, 191, 71], [154, 148, 140], [238, 244, 248], [226, 204, 143], [138, 106, 72]];
+const PAINT_RGB = [null, [108, 191, 71], [154, 148, 140], [238, 244, 248], [226, 204, 143], [138, 106, 72], [150, 142, 128], [96, 104, 92], [176, 170, 160], [82, 84, 88], [150, 84, 64]];   // (1 hierba … 6 grava, 7 fondo, 8 adoquines, 9 asfalto, 10 ladrillos)
 function renderTopDown(data, W, size = 800) {
     const c = document.createElement('canvas');
     c.width = c.height = size;
@@ -852,7 +852,7 @@ function renderTopDown(data, W, size = 800) {
             [r, gg, b] = BIOME_RGB[data.biomeAt(mx, my)] || BIOME_RGB[3];
             if (data.roadAt(mx, my)) { r = 138; gg = 131; b = 120; }
             const painted = data.paintAt ? data.paintAt(mx, my) : 0;
-            if (painted) [r, gg, b] = PAINT_RGB[painted];
+            if (painted && PAINT_RGB[painted]) [r, gg, b] = PAINT_RGB[painted];
             // Sombreado del relieve (luz del noroeste) y un poco más claro en lo alto
             const e = 0.3;
             const dzx = data.groundAt(mx + e, my) - data.groundAt(mx - e, my);
