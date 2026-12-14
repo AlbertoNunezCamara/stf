@@ -9,7 +9,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo } from './Skins3D.js';
+import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers } from './Skins3D.js';
 import { mySkinId, botSkinMode } from './SkinStore.js';
 import { BuildsView } from './Builds3D.js';
 
@@ -1059,16 +1059,49 @@ export class Viewer3D {
             const h = sk.bones['hand_' + side].getWorldPosition(new V()), l = sk.bones['lowerarm_' + side].getWorldPosition(new V());
             return h.add(h.clone().sub(l).normalize().multiplyScalar(0.07));
         };
+        const reachPalm = (side, t) => {     // la palma (no la muñeca) al punto t
+            const h = sk.bones['hand_' + side].getWorldPosition(new V()), l = sk.bones['lowerarm_' + side].getWorldPosition(new V());
+            reachTo(sk, side, t.clone().sub(h.sub(l).normalize().multiplyScalar(0.07)));
+        };
+        const c = a.gripC;
+        if (isGun(kind) && c && c.item === item && item.position.equals(c.pos)) {
+            // El arma no se ha vuelto a colocar desde la última vez: solo las manos
+            reachPalm('r', c.grip); reachPalm('l', c.support);
+            curlFingers(sk, 'r'); curlFingers(sk, 'l');
+            return;
+        }
         if (isGun(kind)) {
-            const grip = end(a.armL), support = end(a.armR);
-            reachTo(sk, 'r', grip);
-            const delta = palm('r').sub(grip);                       // cuánto se queda corta la mano
-            const p0 = item.parent.worldToLocal(grip.clone()), p1 = item.parent.worldToLocal(grip.clone().add(delta));
-            item.position.add(p1.sub(p0));
+            // El muñeco coloca el arma para sus hombros y sus brazos (más largos): se lleva esa postura a
+            // los hombros del personaje y se encoge en proporción a sus brazos
+            const body = a.body, L = (o) => body.worldToLocal(o.getWorldPosition(new V()));
+            const sR = L(sk.bones.upperarm_r), sL = L(sk.bones.upperarm_l);
+            const armLen = sR.distanceTo(L(sk.bones.lowerarm_r)) + L(sk.bones.lowerarm_r).distanceTo(L(sk.bones.hand_r));
+            const k = armLen / 0.86, midS = sR.clone().add(sL).multiplyScalar(0.5);
+            const midP = a.armL.position.clone().add(a.armR.position).multiplyScalar(0.5);
+            const map = (pl) => pl.sub(midP).multiplyScalar(k).add(midS);
+            const grip = body.localToWorld(map(body.worldToLocal(end(a.armL))));
+            const support = body.localToWorld(map(body.worldToLocal(end(a.armR))));
+            map(item.position);
             item.updateMatrixWorld(true);
-            reachTo(sk, 'l', support.add(delta));
+            // Las dos manos al arma: si una no llega, el arma se acerca a medio camino entre las dos
+            const move = (w) => {          // mueve el arma (y sus puntos) w metros en el mundo
+                const p0 = item.parent.worldToLocal(grip.clone()), p1 = item.parent.worldToLocal(grip.clone().add(w));
+                item.position.add(p1.sub(p0));
+                grip.add(w); support.add(w);
+            };
+            for (let it = 0; it < 4; it++) {
+                reachPalm('r', grip); reachPalm('l', support);
+                const eR = palm('r').sub(grip), eL = palm('l').sub(support);
+                if (eR.lengthSq() + eL.lengthSq() < 0.0004) break;
+                move(it < 3 ? eR.add(eL).multiplyScalar(0.5) : eR);   // la última, que el gatillo quede en la mano
+            }
+            reachPalm('l', support);
+            item.updateMatrixWorld(true);
+            curlFingers(sk, 'r'); curlFingers(sk, 'l');
+            a.gripC = { item, pos: item.position.clone(), grip, support };
         } else {
             reachTo(sk, 'l', end(a.armR));
+            curlFingers(sk, 'l');
             item.position.copy(item.parent.worldToLocal(palm('l')));
             item.updateMatrixWorld(true);
         }

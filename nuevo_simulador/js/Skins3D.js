@@ -98,7 +98,7 @@ let loaderP = null;
 const gltfLoader = () => loaderP || (loaderP = import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader()));
 let SkeletonUtils = null;
 
-const lib = { clips: {}, src: null, srcMap: null, skins: new Map(), ready: false };
+const lib = { grip: {}, clips: {}, src: null, srcMap: null, skins: new Map(), ready: false };
 export const skinsReady = (async () => {
     try {
         SkeletonUtils = await import('three/addons/utils/SkeletonUtils.js');
@@ -108,6 +108,12 @@ export const skinsReady = (async () => {
         for (const [k, name] of Object.entries(CLIPS)) {
             const c = all.find(x => x.name === name);
             if (c) lib.clips[k] = c; else console.warn('Skins: falta la animación', name);
+        }
+        // Dedos cerrados (agarrando un mango): los del primer fotograma de talar un árbol
+        const chop = all.find(x => x.name === 'TreeChopping_Loop');
+        if (chop) for (const t of chop.tracks) {
+            const [bone, prop] = t.name.split('.');
+            if (prop === 'quaternion' && /^(index|middle|ring|pinky|thumb)_0[123]_[lr]$/.test(bone)) lib.grip[bone] = new THREE.Quaternion().fromArray(t.values, 0);
         }
         lib.src = prepare(a.scene);                 // maniquí (y esqueleto de referencia)
         lib.skins.set('m', { ...lib.src, clips: lib.clips, tintable: true });
@@ -265,7 +271,12 @@ export function makeSkinned(skinId, tint) {
         });
     }
     const mixer = new THREE.AnimationMixer(root);
-    return { root, bones, mixer, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
+    const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
+    for (const [name, q] of Object.entries(lib.grip)) {
+        const b = root.getObjectByName(name);
+        if (b) fingers[name.slice(-1)].push([b, q]);
+    }
+    return { root, bones, mixer, fingers, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
 }
 
 // Cambia lo que suena en una ranura (lower/upper) con fundido
@@ -328,4 +339,12 @@ export function reachTo(sk, side, target, poleHint) {
     const T = S.clone().addScaledVector(dir, d);
     _q.setFromUnitVectors(H1.sub(E1).normalize(), T.sub(E1).normalize());
     rotateWorld(lo, _q);
+}
+
+// Cierra los dedos de una mano alrededor de un mango (después de la animación)
+export function curlFingers(sk, side) {
+    const f = sk.fingers && sk.fingers[side];
+    if (!f || !f.length) return;
+    for (const [b, q] of f) b.quaternion.copy(q);
+    sk.bones['hand_' + side].updateMatrixWorld(true);
 }
