@@ -1181,19 +1181,48 @@ function shell(b, rng, w, d, floors, o = {}) {
         barn: ['heno', 'cajas', 'heno', 'heno'],
         none: [],
     }[o.furn || 'home'] || ['table'];
+    // Plantas pensadas como una vivienda, oficina u hotel: cada planta lleva su lista de estancias (sin
+    // repetir hasta que se acaben) en lugar de muebles al azar
+    const one = (...l) => pick(rng, l);
+    const HOME = () => [one('cocina', 'cocinita', 'barra'), one('salon', 'salongrande', 'salonvintage'), one('dormitorio', 'armario'),
+        one('bano', 'ducha'), 'comedor', one('individual', 'infantil'), 'tele', one('escritorio', 'estudio', 'lectura'), 'libreria',
+        'lavadero', one('recibidor', 'musica'), one('dormitorio', 'individual')];
+    const PLAN = {
+        home: () => HOME(),
+        flats: (f) => (f === 0 && o.shopFloor ? shuffle(['escaparate', 'trastienda', 'cafeteria', 'libreria', 'cajas']) : HOME()),
+        office: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'lectura', 'oficina', 'libreria']
+            : [...shuffle(['oficina', 'oficina', 'oficina', 'estudio', 'escritorio']), 'libreria', 'trastienda', 'barra', 'oficina', 'escritorio']),
+        hotel: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'salongrande', 'barra', 'lectura', 'musica', 'comedor']
+            : shuffle([one('dormitorio', 'armario'), one('bano', 'ducha'), one('dormitorio', 'armario'), 'individual', one('bano', 'ducha'), 'tele', 'escritorio', 'salon'])),
+    }[o.furn];
+    function shuffle(l) { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; }
     const CENTER_OK = new Set(['comedor', 'cajas', 'heno', 'barra']);
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
+        const plan = PLAN ? PLAN(f) : null;
+        let pk = 0;
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
             const [tx, tz] = tileC(i, j);
             if ((i + j) % 2 === 0 && !hole.has(key(i, j) + ',' + (f + 1))) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp', piece: floorMap.get(key(i, j) + ',' + (f + 1)) || null });
             if (stairT.has(key(i, j) + ',' + f) || hole.has(key(i, j) + ',' + f)) continue;
             if (f === 0 && j === nz - 1 && i === doorI) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
-            if (rng() > 0.55) continue;
-            if (!SETS.length) continue;
-            const kind = pick(rng, SETS);
+            const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
+            if (rng() > (plan ? (edge ? 0.85 : 0.5) : 0.55)) continue;
+            let kind;
+            if (plan) {   // (en el centro solo lo que no estorba: el siguiente de la lista que valga, sin gastarlo)
+                if (!edge) {
+                    const c = plan.indexOf('comedor');
+                    if (c >= 0) { plan.splice(c, 1); kind = 'comedor'; }
+                    else if (o.furn === 'office' && rng() < 0.4) kind = 'cajas';
+                    else continue;
+                }
+                else { kind = plan[pk % plan.length]; pk++; }
+            } else {
+                if (!SETS.length) continue;
+                kind = pick(rng, SETS);
+            }
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
             const fd = FURN_SETS[kind] ? FURN_SETS[kind].d : KIT_FURN[kind] ? KIT_FURN[kind][1] : 0;
             const fk = FURN_SETS[kind] ? Math.min(1.45, (CELL - 0.3) / FURN_SETS[kind].w, (CELL - 0.3) / fd, (WALL_H - 0.3) / FURN_SETS[kind].h) : 1;
@@ -1315,7 +1344,7 @@ const A = {
         const gl = pick(rng, ['#5b86b0', '#4f7da3', '#6a9cc0', '#3e6f8f', '#7aa6c2']);
         const stone = '#e2dccd', spand = pick(rng, ['#334155', '#1e293b', '#475569']);
         // Hueca en toda su altura: cada casilla de pared se rompe sola (con sus montantes y antepechos)
-        const info = body(b, rng, w, d, floors, core, { mat: 'stone', furn: 'shop', winP: 0.97, glass: gl, frame: spand, doorColor: '#1e293b', wallF: ['#c4b9a3'] });
+        const info = body(b, rng, w, d, floors, core, { mat: 'stone', furn: 'office', winP: 0.97, glass: gl, frame: spand, doorColor: '#1e293b', wallF: ['#c4b9a3'] });
         b = glue(info.r, info, w, d, floors);
         if (!info.hollow) {
             b('box', 0, 0, 0, w, h, d, core);
@@ -1379,7 +1408,7 @@ const A = {
         const brick = r() < 0.4;
         const col = o.wall || (brick ? pick(r, PAL.brick) : pick(r, ['#d9d0bc', '#cfc5ae', '#c4b9a3', '#e2dccd', '#b9b2a4']));
         const stone = '#e2dccd', plinth = pick(r, ['#8c8578', '#7d776c']), dark = '#2b2b2b';
-        const { r: s, hollow, doorX, wallAt, roofUnder } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: r() < 0.5 ? 'home' : 'shop', wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
+        const { r: s, hollow, doorX, wallAt, roofUnder } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', shopFloor: r() < 0.5, wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
         b = s;
         if (!hollow) { b('box', 0, 0, 0, w + 0.1, h, d + 0.1, col); windowGrid(b, w, d, floors, fh, 0, { frame: stone, skipDoor: true }); }
         // Todo lo de la fachada cuelga de la pared que tiene detrás: si se rompe, desaparece con ella
@@ -1709,7 +1738,7 @@ const A = {
         const floors = o.floors || 8 + Math.floor(rng() * 3), fh = WALL_H, h = floors * fh;
         const col = pick(rng, ['#f5efe0', '#e8dccb', '#dfe7ee', '#f3e2d3']), acc = pick(rng, ['#9f1239', '#1e3a8a', '#0f766e', '#7c2d12']);
         const stone = '#e2dccd';
-        const info = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'home', winP: 0.9, glass: '#5b7a99', frame: '#ffffff', lintel: stone, doorColor: acc, wallF: ['#d9d0bc', '#d9d0bc'] });
+        const info = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'hotel', winP: 0.9, glass: '#5b7a99', frame: '#ffffff', lintel: stone, doorColor: acc, wallF: ['#d9d0bc', '#d9d0bc'] });
         b = glue(info.r, info, w, d, floors);
         if (!info.hollow) { b('box', 0, 0, 0, w, h, d, col); windowGrid(b, w, d, floors, fh, 0, { frame: '#ffffff', skipDoor: true }); }
         // Basamento de dos plantas con cornisa, impostas finas encima
