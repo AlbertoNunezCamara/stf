@@ -1061,7 +1061,9 @@ export class Viewer3D {
         };
         const reachPalm = (side, t) => {     // la palma (no la muñeca) al punto t
             const h = sk.bones['hand_' + side].getWorldPosition(new V()), l = sk.bones['lowerarm_' + side].getWorldPosition(new V());
-            reachTo(sk, side, t.clone().sub(h.sub(l).normalize().multiplyScalar(0.07)));
+            // Codo hacia abajo, hacia fuera y algo atrás (si no, sigue el de la animación y puede doblarse al revés)
+            const pole = new V(side === 'r' ? -0.6 : 0.6, -1, -0.35).applyQuaternion(a.body.getWorldQuaternion(new THREE.Quaternion()));
+            reachTo(sk, side, t.clone().sub(h.sub(l).normalize().multiplyScalar(0.07)), pole);
         };
         const c = a.gripC;
         if (isGun(kind) && c && c.item === item && item.position.equals(c.pos)) {
@@ -1100,7 +1102,7 @@ export class Viewer3D {
             curlFingers(sk, 'r'); curlFingers(sk, 'l');
             a.gripC = { item, pos: item.position.clone(), grip, support };
         } else {
-            reachTo(sk, 'l', end(a.armR));
+            reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
             item.position.copy(item.parent.worldToLocal(palm('l')));
             item.updateMatrixWorld(true);
