@@ -1234,6 +1234,15 @@ export function act(match, p, now) {
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    // Grands antes de la zona 3: se juega a colocación y a dar balas, no a rematar. Al que va casi
+    // muerto se le deja (salvo que le esté disparando a él, o sea de los pocos muy agresivos)
+    const e = p.shootTarget;
+    if (e && match.lobbyType === 'closed' && Phase.stage(match) <= 2 && !e.isKnocked) {
+        if (b.grandsFinisher === undefined) b.grandsFinisher = Math.random() < Math.max(0, st(p, 'aggression') - 0.75) * 0.8;
+        const hpE = (e.hp || 0) + (e.shield || 0);
+        const selfDef = e.shootTarget === p && (p.lastAttacker === e && now - (p.lastAttackerTime || 0) < 4000);
+        if (hpE < 75 && !selfDef && !b.grandsFinisher) { p.shootTarget = null; p._tagPick = null; }
+    }
     return watchdog(match, p, b, now, move);
 }
 
