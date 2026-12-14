@@ -2699,7 +2699,7 @@ const A = {
     // Palé (o una pila de n palés, que se rompe entera)
     pallet(b, rng, o = {}) {
         const n = o.n || 1;
-        asProp(n > 1 ? 'palletStack' : 'pallet', () => b('box', 0, 0, 0, 1.2, Math.max(0.8, 0.3 * n), 1.0, '#c8a36a'))();
+        asProp(n > 1 ? 'palletStack' : 'pallet', () => b('box', 0, 0, 0, 2.4, Math.max(0.4, 0.15 * n), 1.2, '#c8a36a'))();   // (2,4 × 1,2 m)
         return 1;
     },
     // Estantería metálica alta con cajas (modelo del kit de muebles)
