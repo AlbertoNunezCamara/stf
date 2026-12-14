@@ -41,6 +41,13 @@ const SWAP = {
     shipContainerOpen: { files: CONT.map(c => `almacen/contenedor_${c}_abierto.glb`), fit: 'long', turn: Math.PI, double: true, byColor: true },   // (por dentro se ven las caras de atrás)
     shipContainerThru: { files: CONT.map(c => `almacen/contenedor_${c}_pasante.glb`), fit: 'long', double: true, byColor: true },
     // Conjuntos de muebles (models/muebles: Furniture Kit de Kenney, CC0, montados en Blender)
+    // Fondo de Socavón (models/socavon, hechos en Blender)
+    meteorito: { files: ['socavon/meteorito.glb'], fit: 'long' },
+    meteorShard: { files: ['socavon/fragmento_1.glb', 'socavon/fragmento_2.glb'], fit: 'long' },
+    fieldLab: { files: ['socavon/laboratorio.glb'], fit: 'long' },
+    generator: { files: ['socavon/generador.glb'], fit: 'long' },
+    probe: { files: ['socavon/instrumento.glb'], fit: 'height' },
+    cableReel: { files: ['socavon/bobina.glb'], fit: 'long' },
     f_heno: { files: ['muebles/heno.glb'], fit: 'long', turn: Math.PI },
     pallet: { files: ['almacen/pale.glb'], fit: 'long' },
     palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },

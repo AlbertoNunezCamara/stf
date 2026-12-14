@@ -79,7 +79,7 @@ const SEA_FLOOR = '#1d5a80';
 export const POI_VISUAL_SCALE = 1.35;
 // Socavón Soterrado (u. de mapa desde su centro): fondo llano hasta floor, pared hasta el borde
 // (rise metros por encima del fondo) y fuera, hasta out, vuelta al terreno de alrededor
-export const CRATER = { floor: 1.4, rim: 3.4, out: 6.2, rise: 8, shelf: [3.0, 7.2, 3.6] };   // shelf: explanada llana del almacén al norte (distancia al norte desde, hasta, medio ancho en x; u. de mapa)
+export const CRATER = { floor: 1.7, rim: 3.4, out: 6.2, rise: 8, shelf: [3.0, 7.2, 3.6] };   // shelf: explanada llana del almacén al norte (distancia al norte desde, hasta, medio ancho en x; u. de mapa)
 
 export const toWorldX = (mx) => mx * S - HALF;
 export const toWorldZ = (my) => my * S - HALF;
@@ -1698,6 +1698,7 @@ export function generateWorldData() {
             if (hasBodies) recomputeHeights(0, 0, RES, RES);
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
+                for (const k of Object.keys(vegetation)) vegetation[k] = vegetation[k].filter(it => vegAllowed(it[0], it[1]));   // (nada en el cráter)
             } else if (edits?.relief || hasBodies) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
             try {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);

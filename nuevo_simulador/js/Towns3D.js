@@ -393,7 +393,7 @@ function anchor(kit, mx, my, gy, rot) {
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
         kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
-        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
+        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.glow ? { glow: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
     let fitted = false;
     b.toMap = (dx, dz) => [(wx + dx * c + dz * s - ENV.toWorldX(0)) / S, (wz - dx * s + dz * c - ENV.toWorldZ(0)) / S];
@@ -2599,6 +2599,43 @@ const A = {
         b('box', 0, 0, 0, 1.0, 0.8, 1.0, '#57534e');
         return 1;
     },
+    // Fondo de Socavón (models/socavon, hechos en Blender): cajas de choque con la forma del modelo
+    // Meteorito medio enterrado, con vetas y cristales que brillan (≈ 7 m, asoma 3 m)
+    meteorCore(b, rng) {
+        asProp('meteorito', () => {
+            b('box', 0, -1.6, 0, 6.45, 2.9, 7, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 1.3, 0, 5.1, 1.2, 5.6, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 2.5, 0, 3, 0.6, 3.3, '#1c1a22', { mat: 'stone' });
+        })();
+        return 5;
+    },
+    // Trozo del meteorito (2,5–4 m), algo hundido en el suelo
+    meteorShard(b, rng) {
+        const k = 2.5 + rng() * 1.5;
+        asProp('meteorShard', () => b('box', 0, -0.35 * k / 2.2, 0, k, 1.55 * k / 2.2, k * 0.96, '#1c1a22', { mat: 'stone' }))();
+        return k / 2;
+    },
+    // Laboratorio prefabricado (6 × 2,7 m) con escalón delante (+z)
+    fieldLab(b, rng) {
+        asProp('fieldLab', () => {
+            b('box', 0, 0, 0, 6.1, 3.1, 2.7, '#e5e7eb', { mat: 'metal' });
+            b('box', -0.1, 0, 1.9, 1.4, 0.5, 1.05, '#64748b', { mat: 'metal' });
+        })();
+        return 3.4;
+    },
+    generator(b, rng) {
+        asProp('generator', () => b('box', 0, 0, 0, 2.3, 1.4, 1.2, '#eab308', { mat: 'metal' }))();
+        return 1.3;
+    },
+    // Instrumento de medida sobre trípode, con la lente hacia delante (+z)
+    probe(b, rng) {
+        asProp('probe', () => b('box', 0, 0, 0, 0.8, 2.15, 0.95, '#e5e7eb', { mat: 'metal' }))();
+        return 0.6;
+    },
+    cableReel(b, rng) {
+        asProp('cableReel', () => b('box', 0, 0, 0, 0.9, 1.2, 1.2, '#7c4a21'))();
+        return 0.7;
+    },
     // Roca de meteorito oscura
     meteorRock(b, rng) {
         const h = 2.4 + rng() * 0.8;   // (ico centrado: se sube para que asome y cuente como objeto)
@@ -4795,29 +4832,53 @@ const RECIPES = {
     },
     // Estación de investigación en el cráter: cúpula, laboratorios, parabólica, antena y focos
     'Socavón Soterrado': (T) => {
-        // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
-        // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
-        // borde y pista de tierra para bajar; en el borde este, una pequeña instalación con nave,
-        // torre de perforación, cafetería y letrero
-        const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
+        // Cráter (el relieve lo hace Terrain3D: CRATER): en el centro del fondo llano, el meteorito
+        // medio enterrado con grietas moradas alrededor, vallado y rodeado de instrumentos; alrededor,
+        // el campamento de investigación (laboratorios, cúpula, remolque, generadores, antena);
+        // trozos del meteorito por las paredes; focos y torre de vigía en el borde y pista de tierra
+        // para bajar por el oeste; al norte, el almacén
+        const R = 3.4 * T.S, RF = 1.7 * T.S;     // borde y fondo (m)
+        const face = (x, z) => Math.atan2(-x, -z);   // (giro para que el +z local mire al centro)
         T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
         T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
         T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
         // Pista de tierra que baja desde el borde oeste
         T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
-        // Campamento vallado en el fondo, con la puerta mirando a la pista
+        // Campamento vallado en el fondo (puerta hacia la pista) con el meteorito en el centro: grietas
+        // moradas que salen de él, cúpulas, remolques, banderas e instrumentos apuntándole
         T.paintLocal(0, 0, 20, 14, '#78716c');
+        T.put(0, 0, (b) => {
+            for (let k = 0; k < 11; k++) {
+                const a = k * 0.571 + (k % 3) * 0.13, L = 2 + (k * 7 % 4), r0 = 3.6 + L / 2;
+                b.g('rect', Math.sin(a) * r0, Math.cos(a) * r0, 0.45, L, '#a855f7', { ...DECAL, glow: true, ry: a });
+                b.g('rect', Math.sin(a + 0.1) * (r0 + L / 2), Math.cos(a + 0.1) * (r0 + L / 2), 0.28, 1.6, '#7c3aed', { ...DECAL, glow: true, ry: a + 0.5 });   // (rama)
+            }
+            return 0;
+        }, {}, 0, true);
         T.put(0, 0, (b) => { fenceRect(b, 20, 14, '#a1a1aa', { h: 2.2, step: 2.5, post: 0.12, mat: 'metal', gapW: 5 }); return 0; }, {}, -PI / 2, true);
-        T.put(0, 0, A.scaffoldTower, {}, 0, true);
+        T.put(0, 0, A.meteorCore, {}, 0.4, true);
         T.put(-3.6, -6.4, A.researchDome, {}, 0, true);
         T.put(3.6, 6.4, A.researchDome, {}, PI, true);
         T.put(4.6, -6.2, A.siteTrailer, {}, 0, true);
         T.put(-4.6, 6.2, A.siteTrailer, {}, 0, true);
-        T.put(4.8, 1.5, A.dish, {}, 0.6, true);
-        T.put(-5.2, 0.5, A.crates, {}, 0, true);
         for (const [x, z] of [[-6.6, -9.6], [6.6, -9.6], [-6.6, 9.6], [6.6, 9.6]]) T.put(x, z, A.siteFlag, {}, 0, true);
-        // Rocas de meteorito por el fondo y las paredes
-        for (let k = 0; k < 16; k++) { const a = k * 2.4, rr = (0.42 + (k * 37 % 50) / 200) * R; T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorRock, {}, a, true); }
+        for (const [x, z] of [[5.4, 1.2], [-5.4, -1.2], [1.6, 4.8], [-1.6, -4.8]]) T.put(x, z, A.probe, {}, face(x, z), true);
+        // Fuera de la valla: torre de andamios, laboratorios, generadores, antena y cajas (el oeste, libre para la pista)
+        T.put(10.8, 0, A.scaffoldTower, {}, 0, true);
+        T.put(9.8, -9.6, A.fieldLab, {}, face(9.8, -9.6), true);
+        T.put(-6.4, -11.4, A.generator, {}, 0.3, true);
+        T.put(6.2, -11.6, A.cableReel, {}, 0.2, true);
+        T.put(9.8, 9.6, A.fieldLab, {}, face(9.8, 9.6), true);
+        T.put(7.2, 11.2, A.generator, {}, PI - 0.4, true);
+        T.put(-5.6, 12.2, A.cableReel, {}, 1.1, true);
+        T.put(-9.6, -8.6, A.dish, {}, 0.6, true);
+        T.put(-9.6, 8.8, A.crates, {}, 0.2, true);
+        // Trozos del meteorito por el fondo y las paredes (no en la pista del oeste)
+        for (let k = 0; k < 16; k++) {
+            const a = k * 2.4, rr = (0.55 + (k * 37 % 50) / 200) * R;
+            if (Math.abs(Math.sin(a)) < 0.3 && Math.cos(a) < 0) continue;
+            T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorShard, {}, a, true);
+        }
         // Cajas sueltas por el fondo y la pared
         for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
         // Focos y torre de vigía en el borde, mirando hacia dentro
@@ -5969,33 +6030,40 @@ export function buildTownMeshes(scene, towns) {
 
 // Marcas viales nítidas: planos blancos pegados al suelo (los trazos largos, en trozos de 4 m para
 // seguir el relieve). La textura del terreno no tiene resolución para líneas de 20-50 cm.
-let decalMat = null;
+// (cada una con su color; las que llevan glow, que brillan: las grietas del meteorito de Socavón)
+let decalMat = null, glowMat = null;
 function buildRoadDecals(group, towns) {
+    for (const glow of [false, true]) buildDecals(group, towns, glow);
+}
+function buildDecals(group, towns, glow) {
     const list = [];
     for (const p of towns.ground || []) {
-        if (!p.decal) continue;
+        if (!p.decal || !!p.glow !== glow) continue;
         const long = Math.max(p.w, p.h), n = Math.max(1, Math.ceil(long / 4)), alongW = p.w >= p.h;
         const c = Math.cos(p.r), s = Math.sin(p.r);
         for (let k = 0; k < n; k++) {
             const t = (k + 0.5) / n - 0.5, dx = alongW ? t * p.w : 0, dz = alongW ? 0 : t * p.h;
             const wx = tWX(p.x) + dx * c + dz * s, wz = tWZ(p.y) - dx * s + dz * c;
-            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r]);
+            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r, p.c]);
         }
     }
     if (!list.length) return;
-    decalMat ||= new THREE.MeshStandardMaterial({ color: '#f1eee4', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const off = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+    decalMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, ...off });
+    glowMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5, emissive: '#9333ea', emissiveIntensity: 1.1, ...off });
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(geo, decalMat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, glow ? glowMat : decalMat, list.length), col = new THREE.Color();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const S = 8, H = 400;
-    list.forEach(([wx, wz, w, h, r], i) => {
+    list.forEach(([wx, wz, w, h, r, c], i) => {
         const gy = terrainGroundAt((wx + H) / S, (wz + H) / S);
         q.setFromAxisAngle(up, r); v.set(wx, gy + 0.03, wz); sc.set(w, 1, h);
         mesh.setMatrixAt(i, m.compose(v, q, sc));
+        mesh.setColorAt(i, col.set(typeof c === 'string' ? c : '#f1eee4'));
     });
     mesh.receiveShadow = true;
     mesh.userData.shared = false;
-    mesh.name = 'marcas-viales';
+    mesh.name = glow ? 'grietas' : 'marcas-viales';
     group.add(mesh);
 }
 
