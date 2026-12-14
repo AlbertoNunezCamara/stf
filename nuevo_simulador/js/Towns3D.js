@@ -284,8 +284,8 @@ class Kit {
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
-        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }
-        if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward };   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward, leaf: CUR_DOOR.leaf, main: !!CUR_DOOR.main };   // (hoja de puerta: doorLeaves)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -299,6 +299,8 @@ class Kit {
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
         const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
+        // (las puertas son las de lo que se dibuja ahora: el editor rehace los elementos con copias)
+        for (const l of this.items.values()) if (l.some(it => it.door && it[12])) { DOORS.clear(); break; }
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -372,31 +374,56 @@ function setPieceVisible(q, on) {
 // animación corta. Mientras está cerrada, la pared (q.shut) no deja pasar ni a jugadores ni disparos
 // (Builds.hitShape). Una puerta = las hojas de una pared (las anchas tienen dos).
 const DOORS = new Map();   // pared -> { x, y (mapa), z (m), leaves, open, t }
+let animating = new Set(), rafOn = false, lastT = 0;
 const DOOR_T = 0.35;       // s que tarda en abrirse o cerrarse
 function addDoor(it) {
     const q = it[12];
     if (!q) return;
     let d = DOORS.get(q);
-    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], open: false, t: 0 });
-    if (!d.leaves.includes(it)) d.leaves.push(it);
-    d.x = d.leaves.reduce((s, l) => s + l[0], 0) / d.leaves.length / 8 + 50;
-    d.y = d.leaves.reduce((s, l) => s + l[2], 0) / d.leaves.length / 8 + 50;
+    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0 });
+    if (!d.open && !animating.has(d)) q.shut = true;   // (sin vista 3D no hay hojas: el hueco queda abierto)
+    if (!d.parts.includes(it)) d.parts.push(it);
+    if (it.door.main && !d.leaves.includes(it)) {
+        d.leaves.push(it);
+        d.z = Math.min(d.z, it[1]);
+        d.x = d.leaves.reduce((s, l) => s + l[0], 0) / d.leaves.length / 8 + 50;
+        d.y = d.leaves.reduce((s, l) => s + l[2], 0) / d.leaves.length / 8 + 50;
+    }
+    // Sitio de cada pieza respecto a la bisagra de su hoja (a lo largo u y hacia fuera w)
+    for (const p of d.parts) {
+        const m = d.leaves.find(l => l.door.leaf === p.door.leaf);
+        if (!m) continue;
+        const a = m[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
+        const hx = m[0] - ca * m[3] / 2, hz = m[2] + sa * m[3] / 2, dx = p[0] - hx, dz = p[2] - hz;
+        p.door.rel = { m, hx, hz, a, u: dx * ca - dz * sa, w: dx * sa + dz * ca };
+    }
     if (d.t) setLeaves(d);
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 function setLeaves(d) {
-    if (d.q.hp <= 0) return;   // (pared rota: sus cajas están ocultas)
+    if (d.q.hp <= 0) { d.thin = null; doorThin(); return; }   // (pared rota: sus cajas están ocultas)
     const k = d.t * d.t * (3 - 2 * d.t);
-    for (const it of d.leaves) {
-        const a = it[8] || 0, L = it[3], ca = Math.cos(a), sa = Math.sin(a);
-        const hx = it[0] - ca * L / 2, hz = it[2] + sa * L / 2;   // bisagra
-        const a2 = a - it.door.inward * k * Math.PI / 2;
-        _p.set(hx + Math.cos(a2) * L / 2, it[1], hz - Math.sin(a2) * L / 2);
-        _m4.compose(_p, _q.setFromAxisAngle(_up, a2), _s.set(it[3], it[4], it[5]));
+    for (const it of d.parts) {
+        const r = it.door.rel;
+        if (!r) continue;
+        const f = -it.door.inward * k * Math.PI / 2, a2 = r.a + f, c = Math.cos(a2), s = Math.sin(a2);
+        _p.set(r.hx + r.u * c + r.w * s, it[1], r.hz - r.u * s + r.w * c);
+        _m4.compose(_p, _q.setFromAxisAngle(_up, (it[8] || 0) + f), _s.set(it[3], it[4], it[5]));
         for (const [mesh, i] of it.door.v || []) { mesh.setMatrixAt(i, _m4); mesh.instanceMatrix.needsUpdate = true; }
     }
+    // Abierta (o abriéndose), la hoja choca como una caja fina girada (World.thinBlocked)
+    d.thin = d.t > 0 ? d.leaves.map(m => {
+        const a2 = (m[8] || 0) - m.door.inward * k * Math.PI / 2, r = m.door.rel;
+        const c = Math.cos(a2), s = Math.sin(a2);
+        return { ob: d.q, x: (r.hx + c * m[3] / 2 + 400) / 8, y: (r.hz - s * m[3] / 2 + 400) / 8, hx: m[3] / 16, hy: m[5] / 16, c, s, lo: m[1], hi: m[1] + m[4] };
+    }) : null;
+    doorThin();
 }
-let animating = new Set(), rafOn = false, lastT = 0;
+function doorThin() {
+    const list = [];
+    for (const d of DOORS.values()) if (d.thin && d.q.hp > 0) list.push(...d.thin);
+    World.doorThin = list;
+}
 function animateDoors(now) {
     const dt = Math.min(0.1, (now - lastT) / 1000 || 0);
     lastT = now;
@@ -423,9 +450,17 @@ export function closeAllDoors() {
         d.q.shut = true;
         if (d.open || d.t) { d.open = false; d.t = 0; setLeaves(d); }
     }
+    World.doorThin = [];
 }
 
-World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors };   // (Human: tecla de interactuar)
+// Un bot que va a cruzar una puerta cerrada la abre (Builds.mapMoveBlocked)
+function openDoorOf(q) {
+    const d = DOORS.get(q);
+    if (!d || d.open || q.hp <= 0) return false;
+    toggleDoor(d);
+    return true;
+}
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf };   // (Human: tecla de interactuar)
 
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
@@ -1073,14 +1108,25 @@ function shell(b, rng, w, d, floors, o = {}) {
                 } else {
                     // Hoja (u hojas, si es ancha) cerrada en el hueco: se abre hacia dentro con E (doorLeaves)
                     const leaf = o.doorColor || '#5b3a1e', n2 = hl.w > 2 ? 2 : 1, lw = hl.w / n2 - 0.05, nn = sgn[face] * half[face];
-                    T.piece.shut = true;
                     for (let j = 0; j < n2; j++) {
                         const m = n2 === 1 ? a : a + (j ? 1 : -1) * hl.w / 4;
                         const flip = j === 1, ry = (face < 2 ? 0 : PI / 2) + (flip ? PI : 0);
-                        CUR_DOOR = { inward: (flip ? 1 : -1) * sgn[face] };
+                        const [cx, cz] = face < 2 ? [m, nn] : [nn, m], c = Math.cos(ry), s2 = Math.sin(ry);
+                        // Caja en el sistema de la hoja (x a lo largo desde el centro, z hacia fuera de la pared)
+                        const at = (lx, y, lz, sx, sy, sz, col, mat) => b('box', cx + lx * c + lz * s2, y, cz - lx * s2 + lz * c, sx, sy, sz, col, { ...T, ry, ...(mat ? { mat } : {}) });
+                        const y0 = yb + 0.22, hh = z1 - 0.25, dk = shade(leaf, 0.78), lt = shade(leaf, 1.18);
+                        const leafObj = {};
                         try {
-                            if (face < 2) b('box', m, yb + 0.22, nn, lw, z1 - 0.25, 0.07, leaf, { ...T, ry });
-                            else b('box', nn, yb + 0.22, m, lw, z1 - 0.25, 0.07, leaf, { ...T, ry });
+                            CUR_DOOR = { inward: (flip ? 1 : -1) * sgn[face], leaf: leafObj, main: true };
+                            at(0, y0, 0, lw, hh, 0.14, leaf);
+                            CUR_DOOR = { inward: CUR_DOOR.inward, leaf: leafObj };
+                            for (const sd of [-1, 1]) {
+                                at(0, y0 + 0.22, sd * 0.08, lw * 0.66, hh * 0.38, 0.03, dk);         // cuarterón de abajo
+                                at(0, y0 + hh * 0.55, sd * 0.08, lw * 0.66, hh * 0.33, 0.03, dk);     // y de arriba
+                                at(0, y0 + hh * 0.5, sd * 0.08, lw * 0.8, 0.06, 0.02, lt);           // moldura
+                                at(lw / 2 - 0.13, y0 + 0.98, sd * 0.1, 0.07, 0.16, 0.05, '#a1a1aa', 'metal');   // placa
+                                at(lw / 2 - 0.2, y0 + 1.03, sd * 0.14, 0.16, 0.04, 0.04, '#d4d4d8', 'metal');  // manilla
+                            }
                         } finally { CUR_DOOR = null; }
                     }
                 }
@@ -5562,7 +5608,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop.items.push(c);
         }
         if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
-        if (it.door) c.door = { inward: it.door.inward };
+        if (it.door) c.door = { inward: it.door.inward, leaf: it.door.leaf, main: it.door.main };
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);

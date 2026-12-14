@@ -841,7 +841,7 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
         if (z < b || z > b + (q.h || LEVEL_H)) return null;
         // Hueco de puerta o ventana (paredes de los edificios del mapa): se pasa por él
         const o = q.hole;
-        if (o && !q.shut && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;   // (q.shut: puerta cerrada, Towns3D)
+        if (o && (!q.shut || World._allDoorsOpen) && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;   // (q.shut: puerta cerrada, Towns3D)
         return t;
     }
     const span = tileSpan(q.gx, q.gy, ax, ay, bx, by);
@@ -1182,7 +1182,11 @@ export function mapSurfaceAt(x, y, zRef) {
     return World.mapMatch ? surfaceAt(World.mapMatch, x, y, zRef) : -Infinity;
 }
 export function mapMoveBlocked(p, x0, y0, x1, y1) {
-    return World.mapMatch ? moveBlocked(World.mapMatch, p, x0, y0, x1, y1) : null;
+    if (!World.mapMatch) return null;
+    const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
+    if (w && w.shut && !p.isHuman && World.doors?.openOf(w)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 
