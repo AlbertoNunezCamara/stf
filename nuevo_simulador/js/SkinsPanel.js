@@ -35,11 +35,12 @@ function ensure() {
         <button class="x" data-act="close" title="Cerrar">✕</button>
         <div class="tabs"><button data-tab="skins" class="on">🧍 Skins</button><button data-tab="picks">⛏️ Picos</button></div>
         <div class="pane" data-pane="skins">
-        <p class="hint">Sube personajes en <b>.glb</b> (o .gltf con todo dentro) que tengan <b>esqueleto humanoide</b>.
+        <p class="hint">Sube personajes en <b>.glb</b>, o con <b>Subir carpeta…</b> los que vienen en varios archivos (scene.gltf + scene.bin + texturas), que tengan <b>esqueleto humanoide</b>.
         Las animaciones del juego (correr, saltar, disparar, construir, caer, planear…) se adaptan solas a su esqueleto.
         Se guardan en este navegador y las usa el modo Jugar.</p>
         <div class="row">
-            <label class="file">Subir skin…<input type="file" accept=".glb,.gltf" multiple hidden></label>
+            <label class="file">Subir skin…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label>
+            <label class="file" title="Para los modelos que vienen en varios archivos (scene.gltf + scene.bin + texturas)">Subir carpeta…<input type="file" webkitdirectory multiple hidden></label>
             <span>Bots:</span>
             <select data-act="bots">
                 <option value="maniqui">Maniquíes del color de su equipo</option>
@@ -53,7 +54,8 @@ function ensure() {
         <p class="hint">Sube picos en <b>.glb</b>. Se colocan solos en la mano (mango abajo, cabeza arriba) y se ajustan al tamaño
         del pico del juego. Si alguno sale al revés o de lado, usa <b>Dar la vuelta</b> o <b>Girar 90°</b>.</p>
         <div class="row">
-            <label class="file">Subir pico…<input type="file" accept=".glb,.gltf" multiple hidden></label>
+            <label class="file">Subir pico…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label>
+            <label class="file" title="Para los modelos que vienen en varios archivos (scene.gltf + scene.bin + texturas)">Subir carpeta…<input type="file" webkitdirectory multiple hidden></label>
             <span>Bots:</span>
             <select data-act="botpicks">
                 <option value="default">El pico del juego</option>
@@ -68,9 +70,9 @@ function ensure() {
     dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.dataset.act === 'close') dlg.hidden = true; });
     const pane = (n) => dlg.querySelector(`[data-pane=${n}]`);
     pane('skins').querySelector('select').onchange = (e) => setBotSkinMode(e.target.value);
-    pane('skins').querySelector('input[type=file]').onchange = (e) => upload([...e.target.files]).finally(() => { e.target.value = ''; });
+    for (const inp of pane('skins').querySelectorAll('input[type=file]')) inp.onchange = (e) => upload([...e.target.files]).finally(() => { e.target.value = ''; });
     pane('picks').querySelector('select').onchange = (e) => setBotPickMode(e.target.value);
-    pane('picks').querySelector('input[type=file]').onchange = (e) => uploadPicks([...e.target.files]).finally(() => { e.target.value = ''; });
+    for (const inp of pane('picks').querySelectorAll('input[type=file]')) inp.onchange = (e) => uploadPicks([...e.target.files]).finally(() => { e.target.value = ''; });
     for (const b of dlg.querySelectorAll('[data-tab]')) b.onclick = () => {
         for (const o of dlg.querySelectorAll('[data-tab]')) o.classList.toggle('on', o === b);
         for (const pn of dlg.querySelectorAll('[data-pane]')) pn.hidden = pn.dataset.pane !== b.dataset.tab;
@@ -82,21 +84,37 @@ function ensure() {
 const msg = (t, pn = 'skins') => { dlg.querySelector(`[data-pane=${pn}] .msg`).textContent = t || ''; };
 const fmt = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
 
+// Archivos elegidos -> modelos { name, data: ArrayBuffer }. Un .gltf con sus .bin y texturas (o una
+// carpeta) se junta en un solo .glb; cada .glb suelto es un modelo.
+async function modelsOf(files) {
+    const { gltfOf, packGltf } = await import('./GltfPack.js');
+    const out = [];
+    const g = gltfOf(files);
+    if (g) {
+        const folder = (g.webkitRelativePath || '').split('/')[0];
+        out.push({ name: folder || g.name.replace(/\.gltf$/i, ''), file: g.name, data: () => packGltf(files) });
+    }
+    for (const f of files) if (/\.glb$/i.test(f.name)) out.push({ name: f.name.replace(/\.glb$/i, ''), file: f.name, data: () => f.arrayBuffer() });
+    if (!out.length) throw new Error('No hay ningún .glb ni .gltf entre los archivos');
+    return out;
+}
+
 async function upload(files) {
     const { parseSkin } = await import('./Skins3D.js');
-    for (const f of files) {
+    let models;
+    try { models = await modelsOf(files); } catch (err) { msg('✖ ' + err.message); return; }
+    for (const f of models) {
         msg(`Comprobando ${f.name}…`);
         try {
-            const data = /\.gltf$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
-            const s = await parseSkin(data);    // lanza un error si no tiene esqueleto o le faltan huesos
+            const bin = await f.data();
+            const s = await parseSkin(bin);    // lanza un error si no tiene esqueleto o le faltan huesos
             const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-            const bin = typeof data === 'string' ? new TextEncoder().encode(data).buffer : data;
-            await putSkin({ id, name: f.name.replace(/\.(glb|gltf)$/i, ''), data: bin, size: bin.byteLength, date: Date.now(), retarget: !s.native });
+            await putSkin({ id, name: f.name, data: bin, size: bin.byteLength, date: Date.now(), retarget: !s.native });
             msg(`✔ ${f.name} lista${s.native ? '' : ' (animaciones adaptadas a su esqueleto)'}`);
         } catch (err) {
             console.warn('Skin no válida', f.name, err);
             const m = String(err && err.message || err);
-            msg(`✖ ${f.name}: ${/huesos|esqueleto|animaciones/.test(m) ? m : 'no se pudo leer como modelo 3D (' + m + ')'}`);
+            msg(`✖ ${f.name}: ${/huesos|esqueleto|animaciones|Falta/.test(m) ? m : 'no se pudo leer como modelo 3D (' + m + ')'}`);
         }
     }
     render();
@@ -139,17 +157,19 @@ async function render() {
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 async function uploadPicks(files) {
     const { parsePick } = await import('./Picks3D.js');
-    for (const f of files) {
+    let models;
+    try { models = await modelsOf(files); } catch (err) { msg('✖ ' + err.message, 'picks'); return; }
+    for (const f of models) {
         msg(`Comprobando ${f.name}…`, 'picks');
         try {
-            const data = /\.gltf$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
-            await parsePick(data);
-            const bin = typeof data === 'string' ? new TextEncoder().encode(data).buffer : data;
-            await putSkin({ id: newId('p'), kind: 'pick', name: f.name.replace(/\.(glb|gltf)$/i, ''), data: bin, size: bin.byteLength, date: Date.now(), flip: false, roll: false });
+            const bin = await f.data();
+            await parsePick(bin);
+            await putSkin({ id: newId('p'), kind: 'pick', name: f.name, data: bin, size: bin.byteLength, date: Date.now(), flip: false, roll: false });
             msg(`✔ ${f.name} listo`, 'picks');
         } catch (err) {
             console.warn('Pico no válido', f.name, err);
-            msg(`✖ ${f.name}: no se pudo leer como modelo 3D (${err && err.message || err})`, 'picks');
+            const m = String(err && err.message || err);
+            msg(`✖ ${f.name}: ${/Falta/.test(m) ? m : 'no se pudo leer como modelo 3D (' + m + ')'}`, 'picks');
         }
     }
     renderPicks();

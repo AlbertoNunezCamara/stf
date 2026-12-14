@@ -279,8 +279,11 @@ export function makeSkinned(skinId, tint) {
     }
     const mixer = new THREE.AnimationMixer(root);
     const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
+    // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
+    const byName = new Map();
+    root.traverse(o => { if (o.isBone) { const n = o.name.replace(/_\d+$/, ''); if (lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
     for (const [name, q] of Object.entries(lib.grip)) {
-        const b = root.getObjectByName(name);
+        const b = root.getObjectByName(name) || byName.get(name);
         if (b) fingers[name.slice(-1)].push([b, q]);
     }
     return { root, bones, mixer, fingers, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
