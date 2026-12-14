@@ -653,7 +653,7 @@ function fightValue(match, p, b, m, c, now) {
     if (!free) v -= Lessons.amount(b, 'fight');   // (perdió peleas así en otras partidas)
     // Grands (lobby cerrada): en las primeras zonas casi nadie entra a pelear de verdad (se juega a
     // colocación y a dar balas); solo kills fáciles. Los agresivos, algo menos
-    if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.4 - Phase.stage(match) * 0.07) * (1 - agr * 0.5);
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.8 - Phase.stage(match) * 0.08) * (1 - agr * 0.6);   // (el que recibe balas se tapa y se va; el que las da se retira si le contestan)
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
     v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
