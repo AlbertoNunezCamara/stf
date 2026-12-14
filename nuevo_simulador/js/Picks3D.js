@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { getSkin, listPicks, myPickId, botPickMode } from './SkinStore.js';
 
-const PICK_LEN = 1.3, GRIP = 0.25;    // largo total y dónde se agarra (unidades del muñeco)
+const PICK_LEN = 1.1, GRIP = 0.2;     // largo total y dónde se agarra (unidades del muñeco); el del juego, con la cabeza ancha, se ve parecido
 const cache = new Map();             // id -> Group normalizado
 
 let loaderP = null;
@@ -24,7 +24,7 @@ function points(root) {
     return out;
 }
 
-// Deja el modelo orientado y a escala. opts: { flip, roll } (correcciones a mano)
+// Deja el modelo orientado y a escala. opts: { flip, roll, size } (correcciones a mano; size: 1 = largo normal)
 export function normalizePick(scene, opts = {}) {
     const pts = points(scene);
     if (pts.length < 4) throw new Error('El modelo no tiene mallas');
@@ -53,7 +53,8 @@ export function normalizePick(scene, opts = {}) {
     q.premultiply(extra);
     P = P.map(p => p.applyQuaternion(extra));
     const fb = new THREE.Box3().setFromPoints(P);
-    const k = PICK_LEN / Math.max(0.001, fb.max.z - fb.min.z);
+    const sc = Math.max(0.4, Math.min(2, opts.size || 1));
+    const k = PICK_LEN * sc / Math.max(0.001, fb.max.z - fb.min.z);
     // Grupo final: escena girada, escalada y con el agarre en el origen
     const inner = new THREE.Group();
     inner.add(scene);
@@ -64,7 +65,7 @@ export function normalizePick(scene, opts = {}) {
     const out = new THREE.Group();
     out.add(pivot);
     out.scale.setScalar(k);
-    out.position.set(-(fb.min.x + fb.max.x) / 2 * k, -(fb.min.y + fb.max.y) / 2 * k, -(fb.min.z * k) - GRIP);
+    out.position.set(-(fb.min.x + fb.max.x) / 2 * k, -(fb.min.y + fb.max.y) / 2 * k, -(fb.min.z * k) - GRIP * Math.min(1, sc));
     const wrap = new THREE.Group();
     wrap.add(out);
     wrap.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
@@ -81,7 +82,7 @@ export async function loadPick(id) {
     if (cache.has(id)) return cache.get(id);
     const rec = await getSkin(id);
     if (!rec) throw new Error('No existe el pico ' + id);
-    const g = await parsePick(rec.data, { flip: rec.flip, roll: rec.roll });
+    const g = await parsePick(rec.data, { flip: rec.flip, roll: rec.roll, size: rec.scale || 1 });
     cache.set(id, g);
     return g;
 }

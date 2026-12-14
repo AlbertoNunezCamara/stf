@@ -188,9 +188,11 @@ async function renderPicks() {
         card.className = 'card' + (s.id === mine ? ' on' : '');
         card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
             <div class="row"><button class="primary" data-act="use">${s.id === mine ? 'Lo llevas tú' : 'Usarlo yo'}</button>
-            ${s.builtin ? '' : '<button data-act="flip" title="Cambiar qué extremo es la cabeza">Dar la vuelta</button><button data-act="roll">Girar 90°</button><button class="danger" data-act="del">Borrar</button>'}</div>`;
+            ${s.builtin ? '' : '<button data-act="flip" title="Cambiar qué extremo es la cabeza">Dar la vuelta</button><button data-act="roll">Girar 90°</button><button data-act="del" class="danger">Borrar</button></div><div class="row"><span>Tamaño:</span><button data-act="smaller" title="Más pequeño">−</button><b data-act="size"></b><button data-act="bigger" title="Más grande">+</button>'}</div>`;
         card.querySelector('.name').textContent = s.name;
         card.querySelector('.meta').textContent = s.builtin ? 'Del juego' : fmt(s.size || 0);
+        const sizeEl = card.querySelector('[data-act=size]');
+        if (sizeEl) sizeEl.textContent = Math.round((s.scale || 1) * 100) + ' %';
         card.querySelector('[data-act=use]').onclick = () => { setMyPickId(s.id); renderPicks(); };
         const fix = (key) => async () => {
             const rec = await getSkin(s.id);
@@ -202,6 +204,15 @@ async function renderPicks() {
         if (!s.builtin) {
             card.querySelector('[data-act=flip]').onclick = fix('flip');
             card.querySelector('[data-act=roll]').onclick = fix('roll');
+            const resize = (d) => async () => {
+                const rec = await getSkin(s.id);
+                rec.scale = Math.round(Math.max(0.5, Math.min(1.6, (rec.scale || 1) + d)) * 100) / 100;
+                await putSkin(rec);
+                P.forgetPick(s.id);
+                renderPicks();
+            };
+            card.querySelector('[data-act=smaller]').onclick = resize(-0.1);
+            card.querySelector('[data-act=bigger]').onclick = resize(0.1);
             card.querySelector('[data-act=del]').onclick = async () => {
                 if (!confirm(`¿Borrar el pico «${s.name}»?`)) return;
                 await deleteSkin(s.id);
