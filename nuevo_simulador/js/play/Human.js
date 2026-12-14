@@ -846,9 +846,10 @@ function swing(match, p, ray, now) {
         hit(match, p, e, 20, now, false);
         const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
         p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.5, e.y * S] };
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
-    if (h.kind === 'build') { Builds.damage(match, h.piece, 50); return; }
+    if (h.kind === 'build') { Builds.damage(match, h.piece, 50); p._lastFarm = null; return; }
     // Pieza de un edificio del mapa a tiro de pico: se daña (y da material, abajo)
     if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50);
     // Recurso delante (o pegado)
@@ -859,8 +860,12 @@ function swing(match, p, ray, now) {
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
     const gain = { wood: 21, stone: 15, metal: 12 }[mat];   // (×2 y luego ×1,5 respecto al original)
-    p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
-    p._lastFarm = { at: now, mat, gain };
+    const before = p.materials[mat] || 0;
+    p.materials[mat] = Math.min(p.maxMaterials, before + gain);
+    // key: qué se está picando (el HUD suma mientras sea lo mismo); gain: lo que de verdad ha entrado
+    const mp = h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 ? h.mapPiece : null;
+    const key = ob ? `o${ob.x},${ob.y}` : mp ? `m${mp.gx},${mp.gy},${mp.lvl},${mp.dir},${mp.kind}` : `r${mat}`;
+    p._lastFarm = { at: now, mat, gain: p.materials[mat] - before, key };
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
 }
 

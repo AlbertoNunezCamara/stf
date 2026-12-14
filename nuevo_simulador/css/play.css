@@ -8,6 +8,8 @@
 .ph-cross i:nth-child(4) { width: 8px; height: 2px; top: -1px; left: var(--gap); }
 .ph-cross.hitting i { background: #f87171; }
 .ph-hit { position: absolute; left: 50%; top: calc(50% - 46px); transform: translateX(-50%); font-weight: 900; font-size: 1.15rem; white-space: nowrap; }
+.ph-farm { position: absolute; left: 50%; top: calc(50% + 54px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 1.35rem; white-space: nowrap; pointer-events: none; text-shadow: 0 2px 4px #000, 0 0 2px #000; }
+.ph-farm .farm-img { width: 30px; height: 30px; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.7)); }
 .ph-hit .shield { color: #7dd3fc; } .ph-hit .head { color: #facc15; font-size: 1.4rem; } .ph-hit .kill { color: #f87171; font-size: 1rem; }
 .ph-prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 1rem; background: rgba(0,0,0,0.45); padding: 4px 12px; border-radius: 6px; white-space: nowrap; }
 .ph-prompt:empty { display: none; }

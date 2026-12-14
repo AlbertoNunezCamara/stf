@@ -489,6 +489,7 @@ export class PlayView extends Viewer3D {
         this.feed = [];
         this._hudCache = {};
         this._ev = null;
+        this._farm = null;
         this._inv = null;
         this.picks = [];
         this.dmgMarks = [];
@@ -830,6 +831,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-reload" data-el="reload"></div>
                 <div class="ph-ammo" data-el="ammo"></div>
                 <div class="ph-hit" data-el="hit"></div>
+                <div class="ph-farm" data-el="farm"></div>
                 <div class="ph-prompt" data-el="prompt"></div>
                 <div class="ph-heal" data-el="heal"><div data-el="healbar"></div><span data-el="healtxt"></span></div>
                 <div class="ph-note" data-el="note"></div>
@@ -866,7 +868,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1359,6 +1361,7 @@ export class PlayView extends Viewer3D {
         if (p._lastKill && now - p._lastKill.at < 2200) hit = `<span class="kill">✖ Has eliminado a ${esc(p._lastKill.name)}</span>`;
         this.setHtml('hit', hit);
         this.updateCrosshair(match, p, now);
+        this.updateFarm(p, now);
 
         // Notas (sin materiales, cura inútil...) y recogidas
         let note = '';
@@ -1417,6 +1420,22 @@ export class PlayView extends Viewer3D {
     }
 
     // Sonidos, indicadores de daño y viñetas a partir de lo que ha cambiado desde el último frame
+    // Material que llevas sacado de lo que estás picando, en el centro. Vuelve a 0 a los 3 s sin darle
+    // o al pegarle a otra cosa. (Se cuenta con el reloj de aquí: el del anfitrión puede no coincidir)
+    updateFarm(p, now) {
+        const f = p._lastFarm;
+        if (f === null) this._farm = null;
+        else if (f && f.at !== this._farmSeen) {
+            this._farmSeen = f.at;
+            const c = this._farm;
+            const same = c && c.key === f.key && c.mat === f.mat && now - c.at < 3000;
+            this._farm = { key: f.key, mat: f.mat, at: now, total: (same ? c.total : 0) + (f.gain || 0) };
+        }
+        const c = this._farm;
+        this.setHtml('farm', c && c.total > 0 && now - c.at < 3000 && !this.buildKind
+            ? `${itemIconHtml(c.mat, 'farm-img')}<b>+${c.total}</b>` : '');
+    }
+
     updateEvents(match, p, now) {
         const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield, noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
