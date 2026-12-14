@@ -835,9 +835,9 @@ function hit(match, p, e, dmg, now, head) {
 
 // ---------- Punto débil del pico ----------
 // Al picar algo aparece un circulito en su superficie: darle con el siguiente golpe (antes de 3 s)
-// hace el doble de daño y da el doble de materiales, y sale otro
+// hace el doble de daño y da el doble de materiales. Con cada golpe al objeto se mueve un poco
 export const WEAK_MS = 3000;
-const WEAK_HIT_R = 0.35;   // m: margen de la mira respecto al centro del círculo
+const WEAK_HIT_R = 0.3;    // m: margen de la mira respecto al centro del círculo
 // Lo rompible que toca el golpe: una construcción, una pieza de edificio o un objeto del mapa
 const weakTarget = (h) => h.kind === 'build' ? h.piece : ((h.t < RANGE_M.PICKAXE - 0.01 && (h.mapPiece || h.obj)) || null);
 const weakAlive = (p, target, now) => !!p._weak && p._weakRef === target && now < p._weak.until;
@@ -848,31 +848,37 @@ function offAim(pt, eye, dir) {
     return along > 0 ? Math.hypot(v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along) : Infinity;
 }
 const onWeak = (p, target, eye, dir, now) => weakAlive(p, target, now) && offAim([p._weak.x, p._weak.y, p._weak.z], eye, dir) < WEAK_HIT_R;
-// Sitio nuevo: cerca de donde has dado, pero encima de lo mismo y a la vista
+// Cada golpe lo mueve un poco: un paso corto desde donde estaba (o desde donde has dado, si es
+// nuevo), siempre encima de lo mismo, a la vista y a una altura a la que llegas
 function placeWeak(match, p, eye, dir, t, target, now) {
     const hitAt = [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t];
+    const old = weakAlive(p, target, now) ? [p._weak.x, p._weak.y, p._weak.z] : null;
+    // (si has rodeado el objeto, el de antes se ha quedado lejos: se parte de donde has dado)
+    const base = old && Math.hypot(old[0] - hitAt[0], old[1] - hitAt[1], old[2] - hitAt[2]) < 1.2 ? old : hitAt;
     const l = Math.hypot(dir[0], dir[2]) || 1, side = [-dir[2] / l, 0, dir[0] / l];
     const up = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
+    const feet = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     let pos = null;
-    for (let i = 0; i < 24 && !pos; i++) {
-        const a = Math.random() * Math.PI * 2, r = 0.45 + Math.random() * 0.4;
-        const v = [0, 1, 2].map(k => hitAt[k] + (side[k] * Math.cos(a) + up[k] * Math.sin(a)) * r - eye[k]);
+    for (let i = 0; i < 30 && !pos; i++) {
+        const a = Math.random() * Math.PI * 2, r = 0.34 + Math.random() * 0.2;
+        const v = [0, 1, 2].map(k => base[k] + (side[k] * Math.cos(a) + up[k] * Math.sin(a)) * r - eye[k]);
         const L = Math.hypot(...v) || 1, d = v.map(x => x / L);
         const h = castRay(match, p, eye, d, 0.2, RANGE_M.PICKAXE, now);
         if (weakTarget(h) !== target) continue;
         const c = [0, 1, 2].map(k => eye[k] + d[k] * (h.t - 0.08));
-        if (offAim(c, eye, dir) > WEAK_HIT_R + 0.08) pos = c;      // hay que mover la mira para darle
+        if (c[1] < feet + 0.35 || c[1] > feet + 2.7) continue;        // ni a ras de suelo ni fuera de alcance
+        if (offAim(c, eye, dir) > WEAK_HIT_R + 0.02) pos = c;         // hay que mover la mira para darle
     }
-    if (!pos) { p._weak = p._weakRef = null; return; }             // no hay hueco: en el siguiente golpe
+    pos = pos || old || [0, 1, 2].map(k => hitAt[k] - dir[k] * 0.08); // (algo muy fino: se queda)
     p._weakRef = target;
     p._weak = { x: pos[0], y: pos[1], z: pos[2], n: (p._weakN = (p._weakN || 0) + 1), until: now + WEAK_MS };
 }
-// Tras el golpe: si se ha roto, fuera; si has dado en el círculo (o no había), sale otro
+// Tras el golpe: si se ha roto, fuera; si no, se mueve, le hayas dado al círculo o no
 function afterWeak(match, p, eye, dir, h, target, crit, broken, now) {
     if (!target) return;
     if (crit) p._critAt = now;
     if (broken) { p._weak = p._weakRef = null; return; }
-    if (crit || !weakAlive(p, target, now)) placeWeak(match, p, eye, dir, h.t, target, now);
+    placeWeak(match, p, eye, dir, h.t, target, now);
 }
 
 // Pico: picar árboles, rocas, coches... (materiales), romper construcciones o golpear a alguien
