@@ -31,6 +31,11 @@ const SWAP = {
     f_shelf: { files: ['interior/Bookshelf.obj'], fit: 'height' },
     // Almacén (models/almacen, hechos en Blender: estantería con cajas del Furniture Kit de Kenney, CC0)
     rackShelf: { files: ['almacen/estanteria.glb'], fit: 'long' },
+    // (contenedor: modelo de Clint Chilcott en poly.pizza, coloreado y abierto en Blender; palés hechos en Blender)
+    shipContainer: { files: ['rojo', 'azul', 'verde', 'gris', 'naranja'].map(c => `almacen/contenedor_${c}.glb`), fit: 'long' },
+    shipContainerOpen: { files: ['rojo', 'azul', 'verde'].map(c => `almacen/contenedor_${c}_abierto.glb`), fit: 'long', turn: Math.PI, double: true },   // (por dentro se ven las caras de atrás)
+    pallet: { files: ['almacen/pale.glb'], fit: 'long' },
+    palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },
     f_counter: { files: ['interior/Kitchen_2Drawers.obj', 'interior/Kitchen_3Drawers.obj'], fit: 'long' },
 };
 export const MODEL_NAMES = new Set(Object.keys(SWAP));
@@ -55,7 +60,9 @@ function loadAll() {
                     mtl.preload();
                     root = await new OBJLoader().setMaterials(mtl).setPath(DIR).loadAsync(f);
                 } else root = (await gltf.loadAsync(DIR + f)).scene;
-                out.set(f, flatten(root));
+                const md = flatten(root);
+                if (Object.values(SWAP).some(s => s.double && s.files.includes(f))) for (const p of md.parts) for (const m of [p.mat].flat()) m.side = THREE.DoubleSide;
+                out.set(f, md);
             } catch (e) { console.warn('[Modelos] No se pudo cargar', f, e); }
         }));
         return (loaded = out);
@@ -156,7 +163,7 @@ function placeModels(group, towns, models) {
         if (!md) continue;
         // El lado largo del modelo con el lado largo de las cajas
         const boxLong = f.w >= f.d ? 'x' : 'z', mdLong = md.size.x >= md.size.z ? 'x' : 'z';
-        const turn = boxLong === mdLong ? 0 : Math.PI / 2;
+        const turn = (boxLong === mdLong ? 0 : Math.PI / 2) + (sw.turn || 0);
         const k = (sw.k || 1) * (sw.fit === 'height' ? f.h / Math.max(0.01, md.size.y) : Math.max(f.w, f.d) / Math.max(0.01, md.size.x, md.size.z));
         if (!(k > 0) || !isFinite(k)) continue;
         m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a + turn), s.set(k, k, k));

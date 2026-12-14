@@ -2651,9 +2651,11 @@ const A = {
     // de chapa clara con tres ventanas en cada faldón y puerta grande en el piñón; o.broken: un trozo del
     // tejado hundido junto a la cumbrera
     metalBarn(b, rng, o = {}) {
-        const [w, d] = b.fit(o.w || 20, o.d || 12), h = 2 * WALL_H, wall = o.wall || '#4b5563', roof = o.roof || '#c7ccd1';
-        const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'metal', furn: 'store', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
+        // (una sola planta, para que dentro quepan contenedores y estanterías; encima, una franja de chapa)
+        const [w, d] = b.fit(o.w || 20, o.d || 12), h = WALL_H + 1.4, wall = o.wall || '#4b5563', roof = o.roof || '#c7ccd1';
+        const { r, hollow } = body(b, rng, w, d, 1, wall, { mat: 'metal', furn: 'store', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
         if (!hollow) b('box', 0, 0, 0, w, h, d, wall);
+        ring(r, w, d, WALL_H, h - WALL_H, wall, 0.06);
         for (let x = -w / 2; x <= w / 2 + 0.01; x += 2) for (const sg of [-1, 1]) r('box', x, 0, sg * (d / 2 + 0.06), 0.14, h, 0.08, '#374151', { mat: 'metal' });
         ring(r, w, d, h - 0.3, 0.3, '#9ca3af', 0.12);
         const RH = 4.2, gap = o.broken ? [w / 2 - 7.5, w / 2 - 4.5] : null;
@@ -2680,7 +2682,11 @@ const A = {
     shipContainer(b, rng, o = {}) {
         asProp(o.open ? 'shipContainerOpen' : 'shipContainer', () => {
             const c = o.color || pick(rng, ['#b91c1c', '#1d4ed8', '#15803d', '#ea580c', '#64748b']);
-            b('box', 0, 0, 0, 2.45, 2.6, 6.1, c, { mat: 'metal' });
+            if (!o.open) { b('box', 0, 0, 0, 2.45, 2.6, 6.1, c, { mat: 'metal' }); return; }
+            // Abierto (sin puertas en +z): paredes, fondo y techo, para poder entrar
+            for (const sg of [-1, 1]) b('box', sg * 1.15, 0, 0, 0.15, 2.6, 6.1, c, { mat: 'metal' });
+            b('box', 0, 0, -2.98, 2.45, 2.6, 0.15, c, { mat: 'metal' });
+            b('box', 0, 2.45, 0, 2.45, 0.15, 6.1, c, { mat: 'metal' });
         })();
         return 3.4;
     },
