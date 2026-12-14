@@ -20,7 +20,8 @@ export const PLAYER_SKIP = ['brain', 'globalPlayer', 'input', 'netSend', 'timeAl
 // la vista, el HUD o las funciones de Human.js que el invitado llama en local
 const UNDER_OK = new Set(['_lastHit', '_lastKill', '_swingAt', '_vel', '_note', '_ammo', '_threat', '_slideAt', '_reloadUntil',
     '_buildAt', '_mantle', '_lastMuzzle', '_lastFarm', '_healTotal', '_healStart', '_impacts', '_shotSeq', '_slide', '_switchAt',
-    '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit']);
+    '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit',
+    '_weak', '_critAt']);
 const playerFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || UNDER_OK.has(f));
 const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k in o) r[k] = typeof o[k] === 'number' ? Math.floor(o[k]) : o[k]; return r; };
 

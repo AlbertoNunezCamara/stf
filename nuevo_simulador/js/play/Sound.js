@@ -201,6 +201,14 @@ export function hit(head) {
     if (head) tone(d, t + 0.05, 0.18, 2400, 2400, 'sine', 0.35);
 }
 
+// Golpe en el punto débil del pico: campanita
+export function weak() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.5, 0);
+    tone(d, t, 0.09, 1320, 1320, 'triangle', 0.5);
+    tone(d, t + 0.05, 0.2, 1980, 1980, 'sine', 0.45);
+}
+
 export function kill() {
     if (!ready()) return;
     if (sample('kill', 0.7, 0, { jitter: 0 })) return;
