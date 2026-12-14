@@ -29,6 +29,8 @@ const SWAP = {
     f_sofa: { files: ['interior/Couch_Medium1.obj', 'interior/Couch_Medium2.obj', 'interior/Couch_Large1.obj'], fit: 'long' },
     f_table: { files: ['interior/Table_RoundLarge.obj'], fit: 'long', k: 0.7 },   // (las cajas incluyen las sillas)
     f_shelf: { files: ['interior/Bookshelf.obj'], fit: 'height' },
+    // Almacén (models/almacen, hechos en Blender: estantería con cajas del Furniture Kit de Kenney, CC0)
+    rackShelf: { files: ['almacen/estanteria.glb'], fit: 'long' },
     f_counter: { files: ['interior/Kitchen_2Drawers.obj', 'interior/Kitchen_3Drawers.obj'], fit: 'long' },
 };
 export const MODEL_NAMES = new Set(Object.keys(SWAP));

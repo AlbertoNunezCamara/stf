@@ -2647,6 +2647,54 @@ const A = {
         r('box', w / 2 - 1.5, WALL_H + 0.6, -d / 2 + 1.5, 1.4, 1.0, 1.4, '#9ca3af', { mat: 'metal' });
         return Math.max(w, d) / 2 + 2;
     },
+    // Nave de chapa del almacén: paredes de chapa oscura, alta (dos plantas sin forjado), tejado a dos aguas
+    // de chapa clara con tres ventanas en cada faldón y puerta grande en el piñón; o.broken: un trozo del
+    // tejado hundido junto a la cumbrera
+    metalBarn(b, rng, o = {}) {
+        const [w, d] = b.fit(o.w || 20, o.d || 12), h = 2 * WALL_H, wall = o.wall || '#4b5563', roof = o.roof || '#c7ccd1';
+        const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'metal', furn: 'store', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
+        if (!hollow) b('box', 0, 0, 0, w, h, d, wall);
+        for (let x = -w / 2; x <= w / 2 + 0.01; x += 2) for (const sg of [-1, 1]) r('box', x, 0, sg * (d / 2 + 0.06), 0.14, h, 0.08, '#374151', { mat: 'metal' });
+        ring(r, w, d, h - 0.3, 0.3, '#9ca3af', 0.12);
+        const RH = 4.2, gap = o.broken ? [w / 2 - 7.5, w / 2 - 4.5] : null;
+        if (gap) {   // (dos tramos de tejado con el hueco entre ellos)
+            const l1 = gap[0] + w / 2, l2 = w / 2 - gap[1];
+            gableRoof(r, -w / 2 + l1 / 2 - 0.2, h, 0, l1 + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+            gableRoof(r, w / 2 - l2 / 2 + 0.2, h, 0, l2 + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+            const gx = (gap[0] + gap[1]) / 2;   // faldones a medio caer a los lados del hueco
+            for (const sg of [-1, 1]) r('box', gx, h + 1.3, sg * (d / 4 + 0.6), 3.1, 0.14, d / 2 - 1.6, roof, { mat: 'metal', rx: sg * 0.62, rz: 0.25 * sg });
+            for (const sg of [-1, 1]) r('box', gx + sg * 1.6, h + 2.2, 0, 0.2, 1.0, 1.6, '#e5e7eb', { mat: 'metal', rz: sg * 0.5 });
+        } else gableRoof(r, 0, h, 0, w + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+        // Ventanas del tejado (tres por faldón) y caballete
+        const sl = Math.atan2(RH, d / 2 + 0.5);
+        for (const sg of [-1, 1]) for (const x of [-w / 4 - 1, 0, w / 4 + 1]) {
+            if (gap && x > gap[0] - 1.2 && x < gap[1] + 1.2) continue;
+            const zz = sg * (d / 4 + 0.25), yy = h + RH / 2 + 0.05;
+            r('box', x, yy, zz, 1.9, 0.14, 1.7, '#9ca3af', { mat: 'metal', rx: -sg * sl });
+            r('box', x, yy + 0.05, zz, 1.5, 0.12, 1.3, '#3f2a1d', { rx: -sg * sl });
+        }
+        r('box', 0, h + RH - 0.1, 0, w + 0.5, 0.25, 0.5, '#e5e7eb', { mat: 'metal' });
+        return Math.max(w, d) / 2 + 2;
+    },
+    // Contenedor marítimo (se dibuja con modelo: Models3D 'shipContainer'); o.open: sin puertas
+    shipContainer(b, rng, o = {}) {
+        asProp(o.open ? 'shipContainerOpen' : 'shipContainer', () => {
+            const c = o.color || pick(rng, ['#b91c1c', '#1d4ed8', '#15803d', '#ea580c', '#64748b']);
+            b('box', 0, 0, 0, 2.45, 2.6, 6.1, c, { mat: 'metal' });
+        })();
+        return 3.4;
+    },
+    // Palé (o una pila de n palés, que se rompe entera)
+    pallet(b, rng, o = {}) {
+        const n = o.n || 1;
+        asProp(n > 1 ? 'palletStack' : 'pallet', () => b('box', 0, 0, 0, 1.2, Math.max(0.8, 0.3 * n), 1.0, '#c8a36a'))();
+        return 1;
+    },
+    // Estantería metálica alta con cajas (modelo del kit de muebles)
+    rackShelf(b, rng, o = {}) {
+        asProp('rackShelf', () => b('box', 0, 0, 0, o.w || 3, 2.6, 0.9, '#64748b', { mat: 'metal' }))();
+        return 2;
+    },
     // Bloque bajo de hormigón del desierto: 1-2 plantas, ventanas corridas oscuras, impostas, pretil,
     // marquesina con letrero luminoso, franja de color y máquinas en la azotea (rompibles)
     desertBlock(b, rng, o = {}) {
@@ -4677,20 +4725,28 @@ const RECIPES = {
         // Focos y torre de vigía en el borde, mirando hacia dentro
         for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
         T.put(0, -(R + 3), A.watchtower, {}, 0, true);
-        // Instalación del borde este (mirando al cráter): nave, cafetería, torre y su explanada
-        const E = R + 13;
-        T.paintLocal(E + 3, 0, 22, 32, '#5d6168');
-        T.paintLocal(E - 7.5, 9, 3, 6, GC.sidewalk);
-        T.put(E + 4, -7, A.warehouse, { w: 12, d: 8, wall: '#9a4f3f', sign: '#f59e0b' }, -PI / 2, true);
-        T.put(E, 7, A.craterDiner, {}, -PI / 2, true);
-        T.put(E + 9, 6, A.rigTower, {}, 0, true);
-        T.put(E - 7, 14, A.roadSign, {}, -PI / 2, true);
-        T.put(E + 7, 13.5, A.gasTank, {}, 0, true);
-        T.put(E + 11, -6, A.crates, {}, 0.2, true);
-        T.put(E + 11, -13, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
-        T.put(E - 6, -13, A.car, { color: '#7dd3fc' }, 1.3, true);
-        T.put(E - 4, 1, A.forklift, {}, 0.8, true);
-        for (const z of [-15, 15]) T.put(E - 8, z, A.lamp, {}, 0, true);
+        // Almacén del borde este: dos naves de chapa (una con el tejado hundido) sobre una explanada de tierra,
+        // patio de hormigón con muro bajo, y dentro contenedores (alguno abierto), estanterías y palés
+        const E = 44;   // (las naves caen en la cuadrícula de 4 m: así su contenido queda centrado)
+        T.paintLocal(E + 4, 0, 34, 44, '#6b4a33', 0, 5);
+        T.paintLocal(E - 14, 14, 10, 16, '#8b8b86', 0, 8);
+        T.put(E - 14, 14, (b) => { fenceRect(b, 10, 16, '#6b7280', { h: 1.3, step: 2.4, post: 0.3, solid: true, rails: [], gapW: 4 }); return 0; }, {}, PI / 2, true);
+        const barns = [[E + 6, -10, false], [E - 2, 14, true]];
+        for (const [x, z, broken] of barns) {
+            T.put(x, z, A.metalBarn, { w: 20, d: 12, broken }, PI / 2, true);
+            // Dentro (la nave va girada: su largo es z): contenedores a un lado, estanterías al otro, palés
+            T.put(x - 2.6, z - 4.5, A.shipContainer, { open: !broken }, 0, true);
+            T.put(x - 2.6, z + 3.5, A.shipContainer, { open: broken }, 0, true);
+            for (const dz of [-7.4, -4, 4, 7.4]) T.put(x + 4.4, z + dz, A.rackShelf, { w: 3.2 }, PI / 2, true);
+            T.put(x + 1.2, z - 6.5, A.pallet, { n: 3 }, 0.3, true);
+            T.put(x + 1.4, z + 6.8, A.pallet, { n: 1 }, -0.2, true);
+        }
+        // Fuera: contenedor verde, palés y bidones
+        T.put(E + 14, 6, A.shipContainer, { color: '#15803d' }, 0.1, true);
+        for (const [x, z, n] of [[E + 13, -18, 2], [E + 15, -16, 1], [E - 8, -16, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
+        T.put(E - 14, -4, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
+        T.put(E - 6, -20, A.forklift, {}, 0.8, true);
+        for (const z of [-22, 22]) T.put(E - 12, z, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {
