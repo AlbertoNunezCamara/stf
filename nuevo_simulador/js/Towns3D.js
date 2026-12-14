@@ -4735,28 +4735,28 @@ const RECIPES = {
         // Cajas sueltas por el fondo y la pared
         for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
         // Focos y torre de vigía en el borde, mirando hacia dentro
-        for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
-        T.put(0, -(R + 3), A.watchtower, {}, 0, true);
-        // Almacén del borde este: dos naves de chapa (una con el tejado hundido) sobre una explanada de tierra,
-        // y dentro contenedores (alguno abierto), estanterías y palés
-        // (las naves caen en la cuadrícula de 4 m: centros en x, z ≡ 2 (mód. 4) para que su contenido quede centrado)
-        T.paintLocal(46, 2, 36, 52, '#6b4a33', 0, 5);
-        const barns = [[38, 2, true], [54, 2, false]];   // (en paralelo, la primera pegada al borde del socavón)
-        for (const [x, z, broken] of barns) {
-            T.put(x, z, A.metalBarn, { w: 20, d: 12, broken }, PI / 2, true);
-            // Dentro (la nave va girada: su largo es z): contenedores a un lado, estanterías al otro, palés
-            T.put(x - 2.6, z - 4.5, A.shipContainer, { open: broken ? null : 'both' }, 0, true);
-            T.put(x - 2.6, z + 3.5, A.shipContainer, { open: broken ? 'one' : null }, 0, true);
-            for (const dz of [-7.4, -4, 4, 7.4]) T.put(x + 4.4, z + dz, A.rackShelf, { w: 3.2 }, PI / 2, true);
-            T.put(x + 1.2, z - 6.5, A.pallet, { n: 3 }, 0.3, true);
-            T.put(x + 1.4, z + 6.8, A.pallet, { n: 1 }, -0.2, true);
+        for (const a of [0.1, 1.0, 2.1, 3.1]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
+        T.put(0, R + 3, A.watchtower, {}, PI, true);   // (al sur: al norte está el almacén)
+        // Almacén del borde norte: dos naves de chapa en paralelo sobre una explanada de tierra; la de delante,
+        // con el tejado hundido, medio colgando sobre el cráter. Dentro contenedores, estanterías y palés
+        // (las naves caen en la cuadrícula de 4 m: centros ≡ 2 (mód. 4) para que su contenido quede centrado)
+        T.paintLocal(0, -40, 50, 34, '#6b4a33', 0, 5);
+        const barns = [[2, -26, true], [2, -42, false]];   // (largo en x; la primera, con el borde del socavón por la mitad)
+        for (const [x, z, edge] of barns) {
+            T.put(x, z, A.metalBarn, { w: 20, d: 12, broken: edge }, 0, true);
+            // Contenedores contra la pared norte (en la que cuelga, lejos del hueco); estanterías y palés
+            T.put(x - 4.5, z - 2.6, A.shipContainer, { open: edge ? 'one' : 'both' }, PI / 2, true);
+            T.put(x + 3.5, z - 2.6, A.shipContainer, { open: edge ? null : 'one' }, PI / 2, true);
+            if (!edge) for (const dx of [-7.4, -4, 4, 7.4]) T.put(x + dx, z + 4.4, A.rackShelf, { w: 3.2 }, 0, true);
+            T.put(x - 6.5, z + 1.2, A.pallet, { n: 3 }, 0.3, true);
+            T.put(x + 6.8, z + 1.4, A.pallet, { n: 1 }, -0.2, true);
         }
         // Fuera: contenedor verde, palés, camión, carretilla y farolas
-        T.put(46, 21, A.shipContainer, { color: '#15803d', open: 'one' }, PI / 2 + 0.05, true);
-        for (const [x, z, n] of [[38, 20, 2], [40, 23, 1], [55, 21, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
-        T.put(46, -17, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI / 2, true);
-        T.put(57, -18, A.forklift, {}, 0.8, true);
-        for (const z of [-22, 24]) T.put(62, z, A.lamp, {}, 0, true);
+        T.put(-17, -36, A.shipContainer, { color: '#15803d', open: 'one' }, 0.05, true);
+        for (const [x, z, n] of [[17, -30, 2], [19, -34, 1], [17, -44, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
+        T.put(-16, -50, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, 0, true);
+        T.put(18, -50, A.forklift, {}, 0.8, true);
+        for (const x of [-22, 22]) T.put(x, -24, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {

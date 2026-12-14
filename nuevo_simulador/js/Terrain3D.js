@@ -79,7 +79,7 @@ const SEA_FLOOR = '#1d5a80';
 export const POI_VISUAL_SCALE = 1.35;
 // Socavón Soterrado (u. de mapa desde su centro): fondo llano hasta floor, pared hasta el borde
 // (rise metros por encima del fondo) y fuera, hasta out, vuelta al terreno de alrededor
-export const CRATER = { floor: 1.4, rim: 3.4, out: 6.2, rise: 8, shelf: [3.9, 8.2, 3.4] };   // shelf: explanada llana del almacén al este (x desde, x hasta, medio ancho en y; u. de mapa)
+export const CRATER = { floor: 1.4, rim: 3.4, out: 6.2, rise: 8, shelf: [3.0, 7.2, 3.6] };   // shelf: explanada llana del almacén al norte (distancia al norte desde, hasta, medio ancho en x; u. de mapa)
 
 export const toWorldX = (mx) => mx * S - HALF;
 export const toWorldZ = (my) => my * S - HALF;
@@ -960,8 +960,8 @@ function fitToGame(h) {
         const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
         const crater = name === 'Socavón Soterrado';
         const M = crater ? CRATER.out : FLAT_PAD + BLEND;
-        const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + (crater ? CRATER.shelf[1] + 1.2 : M)) * K));
-        const j0 = Math.max(0, Math.floor((c.y - ry - M) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
+        const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + M) * K));
+        const j0 = Math.max(0, Math.floor((c.y - ry - (crater ? CRATER.shelf[1] + 1.2 : M)) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
         let sum = 0, n = 0;
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K;
@@ -983,8 +983,8 @@ function fitToGame(h) {
             if (crater) {
                 // Fondo llano (en la rejilla), pared hasta el borde levantado y fuera vuelve al terreno
                 const d = Math.hypot(mx - c.x, my - c.y);
-                // Explanada del almacén (al este, a la altura del borde): llana, y se funde con lo de alrededor
-                const [s0, s1, sh] = CRATER.shelf, sx = mx - c.x, sy = Math.abs(my - c.y);
+                // Explanada del almacén (al norte, a la altura del borde): llana, y se funde con lo de alrededor
+                const [s0, s1, sh] = CRATER.shelf, sx = c.y - my, sy = Math.abs(mx - c.x);
                 const out = Math.hypot(Math.max(0, s0 - sx, sx - s1), Math.max(0, sy - sh));
                 if (d > CRATER.rim && out < 1.2) {
                     const ws = 1 - smoothstep(0, 1.2, out);
