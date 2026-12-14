@@ -136,7 +136,11 @@ export function need(match, p) {
     // (prisa: el daño que le falta entre el tiempo que queda; hacer daño lleva su tiempo, así que
     // un corte alto lejano también aprieta)
     const soon = clamp(0.3 + (left / Math.max(30, F.secs)) / 1.1, 0.3, 1);
-    return clamp(gap, 0, 1) * (0.3 + k * 0.45) * soon * (0.5 + F.prob * 0.5);
+    let v = clamp(gap, 0, 1) * (0.3 + k * 0.45) * soon * (0.5 + F.prob * 0.5);
+    // Grands: nadie quiere llegar al surge sin daño (las primeras balas, en las esperas de las
+    // primeras zonas); los que leen mejor la partida, más
+    if (match.lobbyType === 'closed' && myDamage(match, p) <= 0 && Phase.stage(match) >= 1) v = Math.max(v, 0.3 + k * 0.25);
+    return v;
 }
 
 // ---------- plan de surge (por fase) ----------
@@ -243,7 +247,8 @@ export function goals(match, p, b, c, add, now, zoneOk) {
 
     const P = plan(match, p, b, now);
     const need = c.surge;
-    if (!hasSurge(match) || need < 0.12 || !rifle || c.inStorm || c.hpT < 90) return;
+    const closed = match.lobbyType === 'closed';
+    if (!hasSurge(match) || need < 0.12 || !rifle || c.inStorm || c.hpT < (closed ? 60 : 90)) return;
 
     // ¿Hay rivales sabidos a tiro más o menos? ¿Ve a alguien?
     let inReach = 0, seen = 0;
@@ -291,15 +296,18 @@ export function goals(match, p, b, c, add, now, zoneOk) {
 
     // Visita a un spot donde sabe que ha caído gente (los de su plan, antes): con torre cerca del
     // pueblo o a escondidas por el borde
-    if (sg <= 3 && c.rotUrgency < 0.5 && c.hpT >= 120 && now > (b.raidCd || 0)) {
+    if (sg <= 3 && c.rotUrgency < 0.5 && c.hpT >= (closed ? 75 : 120) && now > (b.raidCd || 0)) {
+        // (en grands: con poca vida o mats no se queda sin plan, va igual con cuidado)
+        const boost = closed ? 0.18 : 0;
         let best = null, bv = -Infinity;
-        for (const o of nearSpots(match, p, 34)) {
+        for (const o of nearSpots(match, p, match.lobbyType === 'closed' ? 45 : 34)) {
             if (!zoneOk(o.sc.x, o.sc.y)) continue;
             const v = Math.min(o.n, 3) * 0.1 - o.d / 60 + (P && P.cities.includes(o.k) ? 0.15 : 0);
             if (v > bv) { bv = v; best = o; }
         }
         if (best) {
-            const mode = P ? P.mode : (st(p, 'build') > st(p, 'movement') ? 'tower' : 'sneak');
+            let mode = P ? P.mode : (st(p, 'build') > st(p, 'movement') ? 'tower' : 'sneak');
+            if (mode === 'tower' && mats < 150) mode = 'sneak';
             if (mode === 'tower' && mats >= 150) {
                 const pr = perchObj(b, 'raid', () => {
                     const ux = (p.x - best.sc.x) / best.d, uy = (p.y - best.sc.y) / best.d;
@@ -311,7 +319,7 @@ export function goals(match, p, b, c, add, now, zoneOk) {
                     }
                     return { x, y, hill, floors: hill ? 0 : 2 + (st(p, 'build') > 0.7 ? 1 : 0), until: now + 120000, kind: 'raid', spot: best.k };
                 }, now, zoneOk);
-                if (pr && pr.spot === best.k) add('SURGE_POS', need * 0.75 + pos * 0.15 + agr * 0.08 + bv - c.rotUrgency * 0.8 - stale(pr), {
+                if (pr && pr.spot === best.k) add('SURGE_POS', need * 0.75 + pos * 0.15 + agr * 0.08 + bv + boost - c.rotUrgency * 0.8 - stale(pr), {
                     x: pr.x, y: pr.y, perch: pr, why: `Se hace una torre cerca de ${best.k} para dar balas al que cayó allí y a los de alrededor`
                 });
             } else if (mode === 'sneak') {
@@ -323,7 +331,7 @@ export function goals(match, p, b, c, add, now, zoneOk) {
                     if (World.ready) { const w = World.nearestWalkable(x, y, 3); if (w) { x = w.x; y = w.y; } }
                     return { spot: best.k, sx: best.sc.x, sy: best.sc.y, x, y, at: 0, lastSeen: 0 };
                 })();
-                if (zoneOk(r.x, r.y)) add('RAID', need * 0.7 + st(p, 'movement') * 0.08 + pick * 0.12 + bv - c.rotUrgency * 0.8 - stale(r), {
+                if (zoneOk(r.x, r.y)) add('RAID', need * 0.7 + st(p, 'movement') * 0.08 + pick * 0.12 + bv + boost - c.rotUrgency * 0.8 - stale(r), {
                     x: r.x, y: r.y, raid: r, why: `Se acerca a escondidas por el borde de ${best.k} para dar balas sin que le vean`
                 });
             }
@@ -391,7 +399,9 @@ export function pickTag(match, p, b, now, maxD, only) {
     for (const m of b.mem.values()) {
         if (!isFoe(p, m.ref) || m.ref.isKnocked || !H.memVisible(m, now) || (only && !only(m.ref))) continue;
         const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
-        if (d < maxD) cands.push([d, m.ref]);
+        // (mejor los fáciles: quietos, picando, curándose, abriendo un cofre o peleando con otro)
+        const q = m.ref, easy = q.isFarming || q.isHealing || q.isOpeningChest || (q.shootTarget && q.shootTarget !== p) || Math.hypot(q.vx || 0, q.vy || 0) < 0.01;
+        if (d < maxD) cands.push([d - (easy ? 3 : 0), q]);
     }
     cands.sort((a, c) => a[0] - c[0]);
     let e = null, blocked = cands.length > 0;

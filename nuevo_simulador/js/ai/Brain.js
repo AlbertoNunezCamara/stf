@@ -651,6 +651,9 @@ function fightValue(match, p, b, m, c, now) {
     const free = e.isKnocked || hisHp < 60 || (busyWith && hisHp < 100) || (memVisible(m, now) && d < 6 && unawareOf(e, p, now));
     if (cau && !free) v -= cau * (0.45 + Math.max(0, Phase.stage(match) - 1) * 0.08);
     if (!free) v -= Lessons.amount(b, 'fight');   // (perdió peleas así en otras partidas)
+    // Grands (lobby cerrada): en las primeras zonas casi nadie entra a pelear de verdad (se juega a
+    // colocación y a dar balas); solo kills fáciles. Los agresivos, algo menos
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.4 - Phase.stage(match) * 0.07) * (1 - agr * 0.5);
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
     v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
@@ -1097,6 +1100,9 @@ export function think(match, p, now) {
     // curas que dejó (ai/Surge.js)
     Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
+    // Grands: con fusil, curas y unos mats, el loot y el farmeo de más dejan paso al plan de surge
+    if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
+        for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
