@@ -885,6 +885,10 @@ export class Match {
                                     }
                                 }
                                 p.hp -= damage;
+                                // El surge no corta las curas (como la tormenta): se descuenta de la vida
+                                // de referencia con la que Human.js y MatchPlayer.js notan que te han dado
+                                if (p._lastTotal !== undefined) p._lastTotal -= 25;
+                                if (p._lastHealthTotal !== undefined) p._lastHealthTotal -= 25;
                                 if (p.hp <= 0 && p.alive) {
                                     // Defer death processing: Match.js must log cause before cleanup.
                                     p.pendingDeath = true;
