@@ -1129,7 +1129,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     // mueble (planta, lámpara, ordenador) es parte de ese mueble y se rompe con él. Lo muy bajo (alfombras)
     // no se puede romper: desaparece con el suelo.
     const kitSet = (cxl, yb, czl, rot, name) => {
-        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb);
+        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb + 0.2);   // (encima del forjado, como el resto de muebles)
         // (a la escala del jugador, que mide 2,85 m: más grande, hasta lo que quepa en la casilla)
         const K = Math.min(1.45, (CELL - 0.3) / set.w, (CELL - 0.3) / set.d, (WALL_H - 0.3) / set.h);
         const kids = set.p.map(() => []);
