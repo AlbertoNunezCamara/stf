@@ -172,7 +172,7 @@ function placeModels(group, towns, models) {
         if (g.one) {   // (pieza de mueble: tal cual, sin ajustar)
             const it = g.one, file = kitFile(it.mdl);
             if (!models.get(file)) continue;
-            m4.compose(p.set(it[0], it[1], it[2]), q.setFromAxisAngle(up, it[8] || 0), s.set(1, 1, 1));
+            m4.compose(p.set(it[0], it[1], it[2]), q.setFromAxisAngle(up, it[8] || 0), s.setScalar(it.mdlK || 1));
             if (!batches.has(file)) batches.set(file, []);
             batches.get(file).push([m4.clone(), g]);
             hide.add(it);

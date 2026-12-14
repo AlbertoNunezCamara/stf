@@ -283,7 +283,7 @@ class Kit {
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
-        if (CUR_MDL) a.mdl = CUR_MDL;      // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -365,6 +365,7 @@ function setPieceVisible(q, on) {
 let groundPlan = [];
 // Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
 const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
+let CUR_MDLK = 1;
 let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
@@ -1129,18 +1130,20 @@ function shell(b, rng, w, d, floors, o = {}) {
     // no se puede romper: desaparece con el suelo.
     const kitSet = (cxl, yb, czl, rot, name) => {
         const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb);
+        // (a la escala del jugador, que mide 2,85 m: más grande, hasta lo que quepa en la casilla)
+        const K = Math.min(1.45, (CELL - 0.3) / set.w, (CELL - 0.3) / set.d, (WALL_H - 0.3) / set.h);
         const kids = set.p.map(() => []);
         set.p.forEach((p, i) => { if (p.on >= 0) kids[p.on].push(i); });
         const tree = (i, opt) => {
             const p = set.p[i], d = FURN_DIMS[p.m];
-            CUR_MDL = p.m;
-            try { s('box', p.x, p.y, p.z, d[0], Math.max(0.02, d[1]), d[2], '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; }
+            CUR_MDL = p.m; CUR_MDLK = K;
+            try { s('box', p.x * K, p.y * K, p.z * K, d[0] * K, Math.max(0.02, d[1] * K), d[2] * K, '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; CUR_MDLK = 1; }
             for (const k of kids[i]) tree(k, opt.piece ? opt : { nr: true });
         };
         set.p.forEach((p, i) => {
             if (p.on >= 0) return;
             const d = FURN_DIMS[p.m];
-            if (d[1] < 0.45 || Math.min(d[0], d[2]) < 0.1) { tree(i, FNR()); return; }
+            if (d[1] * K < 0.45 || Math.min(d[0], d[2]) * K < 0.1) { tree(i, FNR()); return; }
             PROP_ON = FP ? [FP] : null;
             try { asProp('mueble', () => tree(i, {}))(); } finally { PROP_ON = null; }
         });
@@ -1193,7 +1196,8 @@ function shell(b, rng, w, d, floors, o = {}) {
             const kind = pick(rng, SETS);
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
             const fd = FURN_SETS[kind] ? FURN_SETS[kind].d : KIT_FURN[kind] ? KIT_FURN[kind][1] : 0;
-            const off = fd ? Math.max(0, CELL / 2 - fd / 2 - 0.15) : CELL / 2 - 0.75;
+            const fk = FURN_SETS[kind] ? Math.min(1.45, (CELL - 0.3) / FURN_SETS[kind].w, (CELL - 0.3) / fd, (WALL_H - 0.3) / FURN_SETS[kind].h) : 1;
+            const off = fd ? Math.max(0, CELL / 2 - fd * fk / 2 - 0.15) : CELL / 2 - 0.75;
             if (j === 0) { oz = -off; rot = 0; }
             else if (j === nz - 1) { oz = off; rot = PI; }
             else if (i === 0) { ox = -off; rot = PI / 2; }
@@ -5365,7 +5369,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
-        if (it.mdl) c.mdl = it.mdl;
+        if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);
@@ -5455,7 +5459,7 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
-        c.prop = it.prop; c.el = it.el; c.furn = it.furn; c.mdl = it.mdl;   // (para saber qué lleva modelo)
+        c.prop = it.prop; c.el = it.el; c.furn = it.furn; c.mdl = it.mdl; c.mdlK = it.mdlK;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
