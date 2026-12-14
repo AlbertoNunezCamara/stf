@@ -9,6 +9,8 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
+import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo } from './Skins3D.js';
+import { mySkinId, botSkinMode } from './SkinStore.js';
 import { BuildsView } from './Builds3D.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
@@ -173,6 +175,7 @@ function makeCharacter(color, skin) {
     const skinMat = new THREE.MeshStandardMaterial({ color: skin });
     const dark = new THREE.MeshStandardMaterial({ color: '#111827' });
 
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#3f2a1d' });
     const body = new THREE.Group(); // todo lo que se inclina al ser derribado
     g.add(body);
 
@@ -184,7 +187,7 @@ function makeCharacter(color, skin) {
     head.position.y = 2.4;
     body.add(head);
 
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#3f2a1d' }));
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), hairMat);
     hair.position.y = 2.45;
     body.add(hair);
 
@@ -236,7 +239,7 @@ function makeCharacter(color, skin) {
     healRing.visible = false;
 
     body.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    return { group: g, body, legL, legR, armL, armR, glider, box, healRing, held, heldKind: null };
+    return { group: g, body, legL, legR, armL, armR, glider, box, healRing, held, heldKind: null, color, proxyMats: [shirt, pants, skinMat, hairMat] };
 }
 
 // Etiqueta (cajita de Storm Surge + nombre + vida/escudo) como sprite de tamaño constante en pantalla
@@ -778,6 +781,7 @@ export class Viewer3D {
         this.updateEffects(dt);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
+        this.updateSkins(dt, now);
         this.updateFreeMove(dt);
         this.atmosphere.update(dt, this.controls.target);
 
@@ -977,6 +981,83 @@ export class Viewer3D {
             const col = RARITY_COLORS[rarityOf(p, kind)] || '#9ca3af';
             g.userData.strip.material = itemMat(col, { emissive: col, emissiveIntensity: 0.35 });
         }
+    }
+
+    // ---------- Personajes con esqueleto (Skins3D.js) ----------
+    // Skin de cada jugador: tú, la tuya; los bots, maniquí del color de su equipo o, con «todas», una al azar
+    skinFor(p) {
+        const ids = loadedSkinIds();
+        if (p.isHuman) return ids.includes(mySkinId()) ? mySkinId() : 'm';
+        const h = Math.abs((p.id * 2654435761) | 0);
+        if (botSkinMode() === 'todas') return ids[h % ids.length];
+        return h % 3 === 0 ? 'f' : 'm';
+    }
+
+    // Va después de updateActors (y de lo que PlayView hace con tu muñeco): el muñeco de cajas, ya
+    // invisible, sigue diciendo hacia dónde se inclina el cuerpo y dónde van las manos con el arma
+    updateSkins(dt, now) {
+        if (!skinsLoaded()) return;
+        let created = 0;
+        const cam = this.camera.position, v = this._skV || (this._skV = new THREE.Vector3()), m = this._skM || (this._skM = new THREE.Matrix4());
+        for (const a of this.actors.values()) {
+            const p = a.p;
+            if (!a.sk) {
+                if (created >= 8) continue;
+                const id = this.skinFor(p);
+                a.sk = makeSkinned(id, id === 'm' || id === 'f' ? a.color : null);
+                if (!a.sk) continue;
+                created++;
+                a.body.add(a.sk.root);
+                a.proxyMats.forEach(mt => { mt.visible = false; });
+                a.skLast = a.group.position.clone(); a.skAcc = 0; a.skSpeed = 0;
+            }
+            if (!a.group.visible) { a.skLast.copy(a.group.position); continue; }
+            // Lejos se anima menos a menudo
+            const d = cam.distanceTo(a.group.position);
+            a.skAcc += dt;
+            if (a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) continue;
+            const sdt = a.skAcc; a.skAcc = 0;
+            v.copy(a.group.position).sub(a.skLast); v.y = 0;
+            a.skLast.copy(a.group.position);
+            const sp = Math.min(20, v.length() / Math.max(sdt, 1e-3));
+            a.skSpeed += (sp - a.skSpeed) * Math.min(1, sdt * 8);
+            const st = this.skinState(a, p, a.skSpeed, now);
+            animateSkinned(a.sk, st, sdt);
+            // El cuerpo solo inclina al personaje derribado o en caída libre: lo demás ya lo hace la animación
+            if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
+            else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); }
+            a.sk.root.updateMatrixWorld(true);
+            // Manos al arma (o al objeto) que coloca el muñeco de cajas
+            if (st.glide && d < 90) {      // agarrado al planeador, brazos arriba
+                reachTo(a.sk, 'l', a.group.localToWorld(v.set(0.55, 3.7, 0.15)).clone());
+                reachTo(a.sk, 'r', a.group.localToWorld(v.set(-0.55, 3.7, 0.15)).clone());
+            } else if (d < 90 && !st.noHands) {
+                const kind = a.heldKind, item = kind && a.held[kind];
+                if (item && item.visible) {
+                    const hand = (arm) => arm.localToWorld(v.set(0, -0.86, 0)).clone();
+                    if (isGun(kind)) { reachTo(a.sk, 'r', hand(a.armL)); reachTo(a.sk, 'l', hand(a.armR)); }
+                    else reachTo(a.sk, 'l', hand(a.armR));
+                }
+            }
+        }
+    }
+
+    // Qué animación toca: st = { loco, upper, speed, tilt, noHands }
+    skinState(a, p, speed, now) {
+        if (p.isKnocked) return { loco: speed > 0.4 ? 'knocked' : 'knockedIdle', speed: 0.8, tilt: true, noHands: true };
+        if (p.isFlying) return p.glider === false ? { loco: 'skydive', tilt: true, noHands: true } : { loco: 'glide', noHands: true, glide: true };
+        if (p._mantle) return { loco: 'climb', noHands: true };
+        if (p._slide || p.sliding) return { loco: 'slide' };
+        const kind = a.heldKind;
+        const upper = isGun(kind) ? 'gun' : kind === 'BUILD' ? 'build' : null;
+        const air = !!(p.airborne || p.isShockwaving);
+        if (air) { a.skAirAt = now; return { loco: 'air', upper }; }
+        if (a.skAirAt && now - a.skAirAt < 260 && speed < 2) return { loco: 'land', upper };
+        if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(1.6, Math.max(0.6, speed / 2.2)) } : { loco: 'crouchIdle', upper };
+        if (speed < 0.4) return { loco: 'idle', upper };
+        if (speed < 3) return { loco: 'walk', upper, speed: Math.max(0.6, speed / 1.6) };
+        if (p.sprint || p.sprinting || speed > 7.5) return { loco: 'sprint', upper, speed: Math.min(1.5, Math.max(0.7, speed / 7)) };
+        return { loco: 'jog', upper, speed: Math.min(1.5, Math.max(0.7, speed / 4.5)) };
     }
 
     // ¿Lo dibuja otro con luz propia / lo anima la vista? (PlayView: tu jugador)
