@@ -1187,8 +1187,16 @@ function shell(b, rng, w, d, floors, o = {}) {
     const HOME = () => [one('cocina', 'cocinita', 'barra'), one('salon', 'salongrande', 'salonvintage'), one('dormitorio', 'armario'),
         one('bano', 'ducha'), 'comedor', one('individual', 'infantil'), 'tele', one('escritorio', 'estudio', 'lectura'), 'libreria',
         'lavadero', one('recibidor', 'musica'), one('dormitorio', 'individual')];
+    // Casa de varias plantas: abajo la zona de día, arriba los dormitorios
+    const DAY = () => shuffle([one('cocina', 'cocinita', 'barra'), one('salon', 'salongrande', 'salonvintage'), 'comedor', one('bano', 'ducha'),
+        'recibidor', 'tele', one('lectura', 'musica'), 'lavadero', 'libreria']);
+    const NIGHT = () => shuffle([one('dormitorio', 'armario'), one('individual', 'infantil'), one('bano', 'ducha'), one('escritorio', 'estudio'),
+        one('dormitorio', 'armario', 'individual'), 'libreria', 'tele', 'lectura']);
     const PLAN = {
-        home: () => HOME(),
+        home: (f) => (floors === 1 ? HOME() : f === 0 ? DAY() : NIGHT()),
+        shop: (f) => (f === 0 ? shuffle(['escaparate', 'trastienda', 'escaparate', 'cajas', 'libreria', 'cafeteria', 'escaparate'])
+            : shuffle(['oficina', 'trastienda', 'cajas', 'escritorio', 'trastienda', 'estudio'])),
+        cinema: (f) => (f === 0 ? ['recibidor', 'barra', 'cafeteria', 'salongrande', 'lectura', 'barra', 'comedor'] : shuffle(['oficina', 'trastienda', 'cajas', 'salon', 'musica'])),
         flats: (f) => (f === 0 && o.shopFloor ? shuffle(['escaparate', 'trastienda', 'cafeteria', 'libreria', 'cajas']) : HOME()),
         office: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'lectura', 'oficina', 'libreria']
             : [...shuffle(['oficina', 'oficina', 'oficina', 'estudio', 'escritorio']), 'libreria', 'trastienda', 'barra', 'oficina', 'escritorio']),
@@ -1525,7 +1533,7 @@ const A = {
         const floors = o.floors || 4 + Math.floor(rng() * 4), fh = WALL_H, h = floors * fh;
         const col = o.wall || pick(rng, PAL.stucco), trim = pick(rng, ['#f8f5ee', '#e7e2d6', '#cbbfa8', '#ffffff']);
         const plinth = pick(rng, ['#6b7280', '#78716c', '#57534e', '#a8a29e', '#7c6f64']);
-        const { r, hollow } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'home', wallF: [plinth], frame: trim, doorColor: '#3b2f2a' });
+        const { r, hollow } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', wallF: [plinth], frame: trim, doorColor: '#3b2f2a' });
         const g0 = b; b = r;
         if (!hollow) b('box', 0, 0, 0, w + 0.3, fh, d + 0.3, plinth);
         const nShops = Math.max(1, Math.round(w / 7));
@@ -1561,7 +1569,7 @@ const A = {
         const [w, d] = b.fit(Math.min(o.w || 17, 11 + rng() * 6), Math.min(o.d || 15, 10 + rng() * 5)), h = floors * fh;
         const col = o.wall || (rng() < 0.6 ? pick(rng, PAL.brick) : pick(rng, PAL.city));
         const trim = '#d8d2c4';
-        const { r, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: rng() < 0.5 ? 'home' : 'shop', frame: trim, doorColor: '#3b2f2a' });
+        const { r, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', shopFloor: rng() < 0.5, frame: trim, doorColor: '#3b2f2a' });
         b = r;
         if (hollow) {
             ring(b, w, d, 0, 0.6, '#8f8a80', 0.06);
@@ -1813,7 +1821,7 @@ const A = {
     cinema(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 18, 20), Math.min(o.d || 16, 20)), h = 3 * WALL_H;
         const wall = pick(rng, ['#7f1d1d', '#1e3a8a', '#4c1d95', '#831843']), trim = '#fde68a';
-        const info = body(b, rng, w, d, 3, wall, { mat: 'stone', furn: 'shop', winP: 0.35, frame: trim, inner: '#3f3f46', doorColor: '#111827' }), { hollow } = info;
+        const info = body(b, rng, w, d, 3, wall, { mat: 'stone', furn: 'cinema', winP: 0.35, frame: trim, inner: '#3f3f46', doorColor: '#111827' }), { hollow } = info;
         const g0 = b; b = glue(info.r, info, w, d, 3);
         b('box', 0, h, 0, w + 0.4, 0.8, d + 0.4, trim);
         for (let i = 0; i < 4; i++) b('box', -w / 2 + (i + 0.5) * w / 4, h - 3, d / 2 + 0.05, 0.4, 3, 0.1, trim);
