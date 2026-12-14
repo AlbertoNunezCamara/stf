@@ -1196,6 +1196,13 @@ function shell(b, rng, w, d, floors, o = {}) {
         home: (f) => (floors === 1 ? HOME() : f === 0 ? DAY() : NIGHT()),
         shop: (f) => (f === 0 ? shuffle(['escaparate', 'trastienda', 'escaparate', 'cajas', 'libreria', 'cafeteria', 'escaparate'])
             : shuffle(['oficina', 'trastienda', 'cajas', 'escritorio', 'trastienda', 'estudio'])),
+        store: () => shuffle(['cajas', 'trastienda', 'oficina', 'cajas', 'lavadero', 'trastienda', 'escritorio', 'cajas']),
+        // Edificios especiales
+        chapel: () => shuffle(['libreria', 'lectura', 'recibidor', 'libreria', 'comedor', 'musica']),
+        castle: (f) => (f === 0 ? shuffle(['comedor', 'salonvintage', 'libreria', 'barra', 'cocina', 'lectura', 'comedor'])
+            : shuffle([one('dormitorio', 'armario'), 'libreria', 'lectura', one('bano', 'ducha'), 'armario', 'escritorio'])),
+        hall: () => shuffle(['comedor', 'barra', 'cajas', 'comedor', 'cocina', 'trastienda', 'comedor', 'cajas']),
+        tower: (f) => shuffle(f === 0 ? ['recibidor', 'cajas', 'trastienda', 'oficina'] : ['oficina', 'escritorio', 'estudio', 'libreria', 'cajas', 'lectura']),
         cinema: (f) => (f === 0 ? ['recibidor', 'barra', 'cafeteria', 'salongrande', 'lectura', 'barra', 'comedor'] : shuffle(['oficina', 'trastienda', 'cajas', 'salon', 'musica'])),
         flats: (f) => (f === 0 && o.shopFloor ? shuffle(['escaparate', 'trastienda', 'cafeteria', 'libreria', 'cajas']) : HOME()),
         office: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'lectura', 'oficina', 'libreria']
@@ -1223,7 +1230,7 @@ function shell(b, rng, w, d, floors, o = {}) {
                 if (!edge) {
                     const c = plan.indexOf('comedor');
                     if (c >= 0) { plan.splice(c, 1); kind = 'comedor'; }
-                    else if (o.furn === 'office' && rng() < 0.4) kind = 'cajas';
+                    else if ((o.furn === 'office' && rng() < 0.4) || (o.furn === 'store' && rng() < 0.6)) kind = 'cajas';
                     else continue;
                 }
                 else { kind = plan[pk % plan.length]; pk++; }
@@ -2302,7 +2309,7 @@ const A = {
         b.g('rect', 0, 0, W, D, '#5c5146', { tex: 5 });
         // Torre del homenaje (hueca, 3 plantas)
         const kb = sub(b, 0, -4);
-        const { r: k, hollow } = body(kb, rng, 8, 8, 3, st, { mat: 'stone', furn: 'home', winP: 0.45, frame: dk, glass: '#1f2937', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', partition: false });
+        const { r: k, hollow } = body(kb, rng, 8, 8, 3, st, { mat: 'stone', furn: 'castle', winP: 0.45, frame: dk, glass: '#1f2937', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', partition: false });
         if (!hollow) kb('box', 0, 0, 0, 8, 12, 8, st);
         ring(k, 8, 8, 0, 1.0, dk, 0.15);
         ring(k, 8, 8, 12 - 0.6, 0.6, lt, 0.3);
@@ -2527,7 +2534,7 @@ const A = {
         const lr = localRng(b, 43);
         const [w, d] = b.fit(o.w || 8, o.d || 12);
         const wood = pick(lr, ['#4a2f1d', '#5b3a1e', '#3f2a1d']), thatch = pick(lr, ['#c9a24a', '#b8913f', '#d1ab55']);
-        const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'home', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
+        const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'hall', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, wood);
         ring(r, w, d, 0, 0.9, '#6b6862', 0.25);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0, z, 0.6, WALL_H, 0.6, '#2b1c12');
@@ -3332,7 +3339,7 @@ const A = {
         // Edificio bajo de 3×3 casillas y fuste de 1×1 casillas y 4 plantas con la cabina encima
         b.fit(12, 12);
         const TW = '#a3261f';
-        const { r, hollow } = body(b, rng, 12, 12, 1, TW, { mat: 'metal', furn: 'shop', partition: false, frame: '#e5e7eb' });
+        const { r, hollow } = body(b, rng, 12, 12, 1, TW, { mat: 'metal', furn: 'office', partition: false, frame: '#e5e7eb' });
         if (!hollow) windowGrid(b, 12, 12, 1, WALL_H, 0, { spacing: 3 });
         const th = 4 * WALL_H;
         if (hollow) r('box', 4, WALL_H, 0, CELL, th - WALL_H, CELL, TW); // el fuste arranca en la azotea
@@ -3537,7 +3544,7 @@ const A = {
     },
     chapel(b, rng) {
         const [w, d] = b.fit(12, 16), h = 2 * WALL_H, th = 3 * WALL_H;
-        const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'home', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
+        const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'chapel', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
         gableRoof(r, 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { ridge: 'z' });
         // Campanario: hueco por dentro el edificio, arranca del tejado (dentro está la puerta)
         if (hollow) r('box', 0, h, d / 2 - CELL / 2, CELL, th - h, CELL, '#57534e');
