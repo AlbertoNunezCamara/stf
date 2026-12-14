@@ -129,6 +129,7 @@ const smooth01 = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2
 const easeOut = (t) => 1 - (1 - t) * (1 - t);
 const easeIn = (t) => t * t * t;
 export const SWING_MS = 420;       // = Human.SWING_MS (duración de un golpe de pico)
+const PICK_ANIM_MS = 640;          // lo que dura la animación del golpe con el personaje animado (más pausada)
 // st: { item, aim (objetivo 0..1: arma bajada / encarada), ads, pitch (rad, + arriba), shotAt,
 //       swingT (0..1 dentro de un golpe de pico o null), swing (paso), dt }
 export function poseUpper(a, st, now) {
@@ -1125,7 +1126,13 @@ export class Viewer3D {
     // puño, con el pulgar hacia la cabeza del pico.
     pickPose(a, item, reachPalm) {
         const sk = a.sk, V = THREE.Vector3, body = a.body;
-        const t = a.swingT;
+        // La animación dura PICK_ANIM_MS aunque el golpe (daño, materiales) vaya cada SWING_MS: cada golpe
+        // nuevo la empieza otra vez desde la postura en la que estaba (sin saltos al picar seguido)
+        const raw = a.swingT, now = Date.now();
+        if (raw != null && (a.pkPrev == null || raw < a.pkPrev - 0.05)) { a.pkStart = now - raw * SWING_MS; a.pkFrom = a.pkLast || null; }
+        a.pkPrev = raw;
+        let t = a.pkStart != null ? (now - a.pkStart) / PICK_ANIM_MS : null;
+        if (t != null && t >= 1) { t = null; a.pkStart = null; }
         // Arco: el agarre gira alrededor de un punto delante del pecho; phi = ángulo del agarre (0 = al frente,
         // + arriba), cock = cuánto se queda atrás la cabeza del pico respecto al agarre (muñeca)
         const arc = (phi, cock) => {
@@ -1142,7 +1149,7 @@ export class Viewer3D {
             const mix = (p0, p1, u) => ({ g: p0.g.clone().lerp(p1.g, u), h: p0.h.clone().lerp(p1.h, u).normalize() });
             if (t < 0.28) {                                   // coger impulso: de la mano a por encima del hombro
                 const u = easeOut(t / 0.28);
-                pose = mix(carry, arc(115 * D, 75 * D), u); lean = -0.1 * u; twist = 0.25 * u;
+                pose = mix(a.pkFrom || carry, arc(115 * D, 75 * D), u); lean = -0.1 * u; twist = 0.25 * u;
             } else if (t < 0.47) {                            // golpe: arco rápido hacia delante y abajo
                 const u = easeIn((t - 0.28) / 0.19);
                 pose = arc((115 - 145 * u) * D, (75 - 65 * u) * D); lean = -0.1 + 0.32 * u; twist = 0.25 - 0.4 * u;
@@ -1154,6 +1161,7 @@ export class Viewer3D {
                 pose = mix(arc(-50 * D, 15 * D), carry, u); lean = 0.22 * (1 - u); twist = -0.15 * (1 - u);
             }
         }
+        a.pkLast = { g: pose.g.clone(), h: pose.h.clone() };
         // Tronco (una vez por fotograma de animación)
         const sp = sk.bones.spine_01;
         if (sp && (lean || twist) && a.leanFrame !== a.skFrame) {
