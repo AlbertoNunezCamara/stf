@@ -457,6 +457,8 @@ export const World = {
             for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
             for (const s of this.openSlots || []) if (accept(s.x, s.y)) inside.push(s);   // (y fuera, en lo importante)
         }
+        // (ningún cofre metido en un mueble, caja, contenedor, coche...: chestClear)
+        if (!own) for (let i = inside.length - 1; i >= 0; i--) if (!this.chestClear(inside[i])) inside.splice(i, 1);
         const out = pick(inside, [], n);
         if (out.length < n) {
             const outside = [];
@@ -464,11 +466,39 @@ export const World = {
                 const k = j * N + i;
                 if (this.cover[k] !== 1 || this.water[k] || this.blocked[k] || this.indoor[k]) continue;
                 const x = centerOf(i), y = centerOf(j);
-                if (accept(x, y)) outside.push({ x, y, z: this.ground[k] });
+                if (accept(x, y) && this.chestClear({ x, y, z: this.ground[k] })) outside.push({ x, y, z: this.ground[k] });
             }
             pick(outside, out, n);
         }
         return out;
+    },
+
+    // ¿Cabe un cofre (≈ 1 × 1 m, 1 m de alto) en el sitio s sin meterse en ninguna caja de un objeto?
+    // Las cajas de los objetos, por casillas de 1 unidad, se apuntan la primera vez
+    chestClear(s) {
+        if (!this._chestBoxes) {
+            const g = this._chestBoxes = new Map();
+            for (const ob of this.objects || []) {
+                if (ob.kind !== 'prop' || !ob.items) continue;
+                for (const it of ob.items) {
+                    if (it[4] < 0.15 || it[3] < 0.05 || it[5] < 0.05) continue;
+                    const x = (it[0] + HALF) / S, y = (it[2] + HALF) / S, k = Math.floor(x) + ',' + Math.floor(y);
+                    if (!g.has(k)) g.set(k, []);
+                    g.get(k).push({ ob, it });
+                }
+            }
+        }
+        const R = 0.5, z0 = s.z ?? this.ground[idxOf(s.x, s.y)];
+        for (let j = Math.floor(s.y) - 1; j <= Math.floor(s.y) + 1; j++) for (let i = Math.floor(s.x) - 1; i <= Math.floor(s.x) + 1; i++) {
+            for (const { ob, it } of this._chestBoxes.get(i + ',' + j) || []) {
+                if (ob.alive === false || (s.inBox && ob.name.startsWith('shipContainer'))) continue;   // (dentro de un contenedor: los de al lado no estorban)
+                if (it[1] > z0 + 1.0 || it[1] + it[4] < z0 + 0.15) continue;   // (encima o por debajo)
+                const a = it[8] || 0, dx = (s.x - (it[0] + HALF) / S) * S, dz = (s.y - (it[2] + HALF) / S) * S;
+                const lx = dx * Math.cos(a) - dz * Math.sin(a), lz = dx * Math.sin(a) + dz * Math.cos(a);
+                if (Math.abs(lx) < it[3] / 2 + R && Math.abs(lz) < it[5] / 2 + R) return false;
+            }
+        }
+        return true;
     },
 
     // --- Interiores (los bots entran: Towns3D.indoorNav) ---
@@ -1073,7 +1103,7 @@ export function initWorld() {
             const a = big[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
             const ox = (big[0] + HALF) / S, oy = (big[2] + HALF) / S;
             if (ob.thin) {   // (contenedor abierto: en el suelo de dentro)
-                if (!near(ox, oy)) W.openSlots.push({ x: ox, y: oy, z: big[1] + 0.2, rot: a });
+                if (!near(ox, oy)) W.openSlots.push({ x: ox, y: oy, z: big[1] + 0.2, rot: a, inBox: true });
                 continue;
             }
             // Lados de la caja más grande (los largos primero), a 1 m de ella
@@ -1086,6 +1116,7 @@ export function initWorld() {
                 const k = idxOf(x, y);
                 if (!W.isWalkable(x, y) || W.indoor[k] || W.water[k] || W.thinAt(x, y) || near(x, y)) continue;
                 if (Math.abs(W.ground[k] - big[1]) > 1.2) continue;   // (no en una cuesta)
+                if (!W.chestClear({ x, y, z: W.ground[k] })) continue;   // (ni contra otro objeto)
                 W.openSlots.push({ x, y, z: W.ground[k], rot: Math.atan2(x - ox, y - oy) });
                 break;
             }
