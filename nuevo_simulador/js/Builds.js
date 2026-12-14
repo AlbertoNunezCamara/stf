@@ -1673,7 +1673,7 @@ export function think(match, p, now) {
         const b = p.brain;
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
-        const wantUp = hill ? 0 : 2 + (skill > 0.7 ? 1 : 0);
+        const wantUp = hill ? 0 : b.perch.floors ?? 2 + (skill > 0.7 ? 1 : 0);   // (floors: ai/Surge.js)
         if (levelsUp < wantUp && sumMats(p) > 90 && pz - ground < (p._heightCap ?? Infinity)) { climbStep(b, 'Torre para el surge'); return; }
         p._buildGoal = null;
         // El cubo / lo alto de la torre se fija donde empieza (la rampa le sube y no debe

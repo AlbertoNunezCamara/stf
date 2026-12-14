@@ -31,6 +31,7 @@ import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Heal from './Heal.js';
 import * as Shock from './Shock.js';
+import * as Surge from './Surge.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -57,9 +58,9 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', RAID: 'Dando balas a un spot (surge)', WATCH: 'Vigila mientras su compañero lootea'
 };
-const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
+const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -393,7 +394,8 @@ function heardReboot(match, p, b, m, n, d, now) {
 
 // Storm surge: ¿le toca dar daño? (+1 muy por debajo, 0 tranquilo, <0 bien por encima)
 function surgeNeed(match, p) {
-    const v = surgeNeed0(match, p);
+    // (y el objetivo de daño: no basta con ir justo por encima del corte; ai/Surge.js)
+    const v = Math.max(surgeNeed0(match, p), Surge.need(match, p));
     // Dúos: el que está mejor para dar daño tira más; el otro, menos (ai/Duo.js)
     return v > 0 && match.teamsInMatch && p.teammate ? clamp(v * Duo.surgeRole(match, p)) : v;
 }
@@ -1040,7 +1042,7 @@ export function think(match, p, now) {
         add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12) + cauF * 0.25
             + NoMats.level(p) * ((m.ref.totalMaterials || 0) >= 100 ? 0.3 : 0.1) * NoMats.sense(p), { target: m.ref, why: NoMats.level(p) > 0.5 && (m.ref.totalMaterials || 0) >= 100 ? `Sin materiales contra ${m.ref.nombre}: se retira de cobertura en cobertura` : dWhy });
         // Surge: dar alguna bala sin comprometerse
-        if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
+        if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < rangeOf('RIFLE') * 0.92 && now > b.tagCd) {
             // (en un torneo importante, tagear es cosa del que está por debajo del corte: el que va
             // salvado no regala su posición)
             add('TAG', c.surge * 0.95 + 0.1 + cauF * (p.surgeStatus === 'BELOW' ? 0.25 : -0.2) - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
@@ -1089,6 +1091,9 @@ export function think(match, p, now) {
         if (dm > 7) add('REGROUP', 0.2 + Math.min(0.5, (dm - 7) / 25), { x: mate.x, y: mate.y, why: `Se ha separado de ${mate.nombre} (${Math.round(dm * 8)} m)` });
     }
     Duo.goals(match, p, b, c, add, now);   // IGL, ayudar, cubrir, órdenes del jugador (ai/Duo.js)
+    // Surge: torre en su spot, visita a un spot con gente, peleas que oye, entrada de la zona y
+    // curas que dejó (ai/Surge.js)
+    Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     Duo.filter(match, p, b, opts, c, now);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
@@ -1196,7 +1201,7 @@ function setGoal(match, p, b, g, now) {
     if (changed) {
         b.history.unshift({ t: now, text: b.thought });
         if (b.history.length > 6) b.history.length = 6;
-        if (g.type === 'TAG') { b.tagShots = 3 + Math.floor(rnd() * 5); b.tagUntil = now + 5000; }
+        if (g.type === 'TAG') { b.tagShots = 3 + Math.floor(rnd() * 5); b.tagUntil = now + 5000 + (g.approach ? 10000 : 0); }
         if (g.type === 'FIGHT' || g.type === 'THIRD') {
             const bd = boardOf(match, p);
             if (bd) { bd.focus = g.target; bd.focusT = now; }
@@ -1229,7 +1234,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH']);
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1652,7 +1657,7 @@ function actInner(match, p, now) {
         case 'PICKUP': {
             selfDefense();
             const it = g.item;
-            if (!it || !match.floorLoot.includes(it) || now - g.since > 6000) {
+            if (!it || !match.floorLoot.includes(it) || now - g.since > (g.stash ? 20000 : 6000)) {
                 if (it && match.floorLoot.includes(it)) b.pickBlock = now + 5000; // no llega: deja de intentarlo
                 g.done = true; return null;
             }
@@ -1718,19 +1723,17 @@ function actInner(match, p, now) {
         }
         case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
+        case 'RAID': return Surge.raidMove(match, p, b, g, now, visibleFoe, selfDefense);
         case 'SURGE_POS': {
+            // (posición elegida por ai/Surge.js: torre en su spot o entrada de la zona)
+            if (g.perch && b.perch !== g.perch) { b.perch = g.perch; p._surgePerch = 0; }
             if (hyp(p.x, p.y, g.x, g.y) > 0.6 && !p._surgePerch) { selfDefense(); return { x: g.x, y: g.y }; }
             if (!p._surgePerch) p._surgePerch = now; // ya está: Builds levanta el cubo / la torre
             p.isBoxed = false;
             selfDefense();
-            if (!p.shootTarget) {
-                // Desde arriba: al visible más cercano a tiro, solo para hacer daño
-                let tgt = null, best = rangeOf('RIFLE');
-                for (const m of b.mem.values()) {
-                    if (!memVisible(m, now) || m.ref.isKnocked) continue;
-                    const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
-                    if (d < best) { best = d; tgt = m.ref; }
-                }
+            if (!p.shootTarget || p.shootMode === 'tag') {
+                // Desde arriba: al más cercano a tiro con la vista despejada, solo para hacer daño (ai/Surge.js)
+                const tgt = Surge.pickTag(match, p, b, now, rangeOf('RIFLE'));
                 if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; }
             }
             return null;
@@ -2232,7 +2235,10 @@ function tagMove(match, p, b, g, now, inZone, visibleFoe) {
     const d = hyp(p.x, p.y, e.x, e.y);
     const range = rangeOf('RIFLE') * 0.92;
     if (m && d <= range) {
-        p.shootTarget = e; p.shootMode = 'tag';
+        // (con algo en medio no sale el tiro: a otro despejado, o un paso a un lado; ai/Surge.js)
+        const clear = Surge.pickTag(match, p, b, now, range);
+        if (!clear) { p.shootTarget = e; p.shootMode = 'tag'; const sd = Surge.sidestep(p, now, e); return inZone(sd.x, sd.y) ? sd : null; }
+        p.shootTarget = clear; p.shootMode = 'tag';
         if (p.lastShotTime && now - p.lastShotTime < 60) b.tagShots--;
         // A distancia, sin acercarse más (no quiere la pelea entera)
         if (d < range * 0.7) { const ux = (p.x - e.x) / (d || 1), uy = (p.y - e.y) / (d || 1); const x = p.x + ux * 1.5, y = p.y + uy * 1.5; return inZone(x, y) ? { x, y } : null; }
@@ -2488,3 +2494,4 @@ export function describe(p) {
 }
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
 Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });
+Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage });
