@@ -1202,6 +1202,10 @@ function shell(b, rng, w, d, floors, o = {}) {
         junk: () => shuffle(['oficina', 'escritorio', 'cajas', 'trastienda', 'tele', 'barra', 'cajas']),
         snack: () => shuffle(['barra', 'cafeteria', 'cocinita', 'comedor', 'barra', 'cajas']),
         gas: () => shuffle(['escaparate', 'trastienda', 'cafeteria', 'barra', 'cajas', 'escaparate']),
+        disco: () => shuffle(['barra', 'musica', 'salongrande', 'cafeteria', 'barra', 'tele', 'musica']),
+        tea: () => shuffle(['comedor', 'cafeteria', 'lectura', 'musica', 'barra', 'libreria']),
+        sport: () => shuffle(['ducha', 'bano', 'lavadero', 'cajas', 'recibidor', 'comedor', 'ducha', 'oficina']),   // (vestuarios)
+        motel: (f) => shuffle([one('dormitorio', 'armario'), one('bano', 'ducha'), 'tele', 'individual', one('bano', 'ducha'), f === 0 ? 'recibidor' : 'escritorio']),
         // Edificios especiales
         chapel: () => shuffle(['libreria', 'lectura', 'recibidor', 'libreria', 'comedor', 'musica']),
         castle: (f) => (f === 0 ? shuffle(['comedor', 'salonvintage', 'libreria', 'barra', 'cocina', 'lectura', 'comedor'])
@@ -2748,7 +2752,7 @@ const A = {
     metalBarn(b, rng, o = {}) {
         // (una sola planta, para que dentro quepan contenedores y estanterías; encima, una franja de chapa)
         const [w, d] = b.fit(o.w || 20, o.d || 12), h = WALL_H + 1.4, wall = o.wall || '#4b5563', roof = o.roof || '#c7ccd1';
-        const { r, hollow } = body(b, rng, w, d, 1, wall, { mat: 'metal', furn: 'store', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
+        const { r, hollow } = body(b, rng, w, d, 1, wall, { mat: 'metal', furn: 'none', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
         if (!hollow) b('box', 0, 0, 0, w, h, d, wall);
         ring(r, w, d, WALL_H, h - WALL_H, wall, 0.06);
         for (let x = -w / 2; x <= w / 2 + 0.01; x += 2) for (const sg of [-1, 1]) r('box', x, 0, sg * (d / 2 + 0.06), 0.14, h, 0.08, '#374151', { mat: 'metal' });
@@ -2930,7 +2934,7 @@ const A = {
         const lr = localRng(b, 19);
         const [w, d] = b.fit(12, 8);
         const wall = pick(lr, ['#facc15', '#fb923c', '#f9a8d4']), acc = pick(lr, ['#16a34a', '#dc2626', '#2563eb']);
-        const { r, hollow, doorX = 0 } = body(b, rng, w, d, 1, wall, { mat: 'stone', furn: 'shop', winP: 0.95, frame: '#f8fafc', doorColor: acc });
+        const { r, hollow, doorX = 0 } = body(b, rng, w, d, 1, wall, { mat: 'stone', furn: 'snack', winP: 0.95, frame: '#f8fafc', doorColor: acc });
         ring(r, w, d, 0, 0.6, '#57534e', 0.08);
         ring(r, w, d, WALL_H - 0.1, 0.9, acc, 0.15);
         r('box', 0, WALL_H, 0, w, 0.2, d, '#57534e');
@@ -3898,7 +3902,7 @@ const A = {
     disco(b, rng) {
         b.fit(24, 16);
         const h = 2 * WALL_H, g0 = b;
-        const { r, hollow } = body(b, rng, 24, 16, 2, '#1e1b4b', { mat: 'stone', furn: 'shop', frame: '#312e81', inner: '#312e81', floor: '#18181b', glass: '#e879f9', winP: 0.2, doorColor: '#111827' });
+        const { r, hollow } = body(b, rng, 24, 16, 2, '#1e1b4b', { mat: 'stone', furn: 'disco', frame: '#312e81', inner: '#312e81', floor: '#18181b', glass: '#e879f9', winP: 0.2, doorColor: '#111827' });
         b = r;
         if (hollow) ring(g0, 24, 16, 0, 0.8, '#312e81', 0.15);
         else b('box', 0, 0, 0, 24.3, 0.8, 16.3, '#312e81');
@@ -3959,7 +3963,7 @@ const A = {
             b('cone', x, 13, z, 7, 7, 7, '#e0f2fe');
             b('box', x, 9, z + 3, 1, 2, 0.1, '#7dd3fc', { mat: 'neon' });
         }
-        const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'home', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
+        const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'castle', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
         hipRoof(k, 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd');
         for (const x of [-3, 3]) k('box', x, 6, hollow ? 6.1 : 5.6, 1.4, 4, 0.1, '#38bdf8', { mat: 'neon' });
         for (let k = 0; k < 6; k++) b('ico', -9 + k * 3.6, 0.6, W / 2 + 4, 1.6, 2.4, 1.6, '#e0f2fe', { mat: 'flat' });
@@ -4014,7 +4018,7 @@ const A = {
         // En L: bloque de 8×2 casillas y ala de 2×7 casillas, ambos de 2 plantas
         const wall = '#fca5a5', h = 2 * WALL_H;
         b.fit(40, 28, -4, 10);
-        const MO = { mat: 'stone', furn: 'home', backDoor: false, frame: '#f8fafc', doorColor: '#0ea5e9' };
+        const MO = { mat: 'stone', furn: 'motel', backDoor: false, frame: '#f8fafc', doorColor: '#0ea5e9' };
         const { r: m, hollow } = body(b, rng, 32, 8, 2, wall, { ...MO, noSides: true });
         if (hollow) {
             // Ala (2×5 casillas) girada hacia el patio y esquina maciza que cierra la L
@@ -4077,7 +4081,7 @@ const A = {
             b('cyl', x * (W / 2 + 3), 0, z * (L / 2 + 3), 0.6, 18, 0.6, '#9ca3af', { mat: 'metal' });
             b('box', x * (W / 2 + 3), 18, z * (L / 2 + 3), 3.6, 2.2, 0.6, '#f8fafc', { mat: 'lamp', ry: Math.atan2(-x, -z) });
         }
-        const { r: vs, hollow } = body(sub(b, 0, -L / 2 - 9), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'shop', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false }); // vestuarios
+        const { r: vs, hollow } = body(sub(b, 0, -L / 2 - 9), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'sport', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false }); // vestuarios
         vs('box', 0, WALL_H, 0, 16.4, 0.4, 8.4, '#1e3a8a');
         if (!hollow) {
             b('box', 0, 0, -L / 2 - 4.95, 2, 2.6, 0.12, '#1e3a8a');
@@ -4176,7 +4180,7 @@ const A = {
     tomatoDiner(b, rng) {
         b.fit(16, 12);
         const H = WALL_H;
-        const { r, hollow, roofUnder } = body(b, rng, 16, 12, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.9, frame: '#16a34a', doorColor: '#dc2626' });
+        const { r, hollow, roofUnder } = body(b, rng, 16, 12, 1, '#fef3c7', { mat: 'stone', furn: 'snack', winP: 0.9, frame: '#16a34a', doorColor: '#dc2626' });
         if (!hollow) b('box', 0, 0.4, 6.05, 11, 2.6, 0.12, PAL.glass, { mat: 'glass' });
         ring(r, 16, 12, 0, 0.7, '#0f766e', 0.1);
         r('box', 0, H, 0, 16.4, 0.6, 12.4, '#0e7490');
@@ -4218,7 +4222,7 @@ const A = {
     },
     teaHouse(b, rng) {
         b.fit(8, 8);
-        const { r, hollow } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'home', frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
+        const { r, hollow } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'tea', frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
         if (hollow) ring(b, 8, 8, 0, 0.6, '#78716c', 0.3);
         else b('box', 0, 0, 0, 9, 0.6, 9, '#78716c');
         for (const x of [-3, 0, 3]) if (!hollow || x) r('box', x, 0.6, 4.05, 0.25, WALL_H - 0.6, 0.15, '#7f1d1d');
