@@ -1477,12 +1477,14 @@ export class PlayView extends Viewer3D {
             this.dmgNums.push({ el, at: now, pos: new THREE.Vector3(h[0] - HALF + (Math.random() - 0.5) * 0.6, h[1], h[2] - HALF + (Math.random() - 0.5) * 0.6) });
         }
         this.updateNums(now);
+        this.updateWeak(p, now);
         this.updateHpTags(match, p, now);
         this.updatePickups(p, now);
         this.updateSteps(match, p, now);
         if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
         if (p._lastKill && p._lastKill.at !== ev.kill) { ev.kill = p._lastKill.at; Sound.kill(); }
         if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(Human.buildMat(p)); }
+        if (p._critAt && p._critAt !== ev.crit) { ev.crit = p._critAt; Sound.weak(); }
         if ((p._swingAt || 0) !== ev.swing) {
             ev.swing = p._swingAt;
             const farm = p._lastFarm && p._lastFarm.at === p._swingAt;
@@ -1760,6 +1762,30 @@ export class PlayView extends Viewer3D {
             n.el.style.opacity = (t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4).toFixed(2);
             return true;
         });
+    }
+
+    // Punto débil del pico (Human.js): círculo sobre lo que estás picando; el aro es el tiempo que
+    // queda. La cuenta va con el reloj local (el del anfitrión online puede ir distinto)
+    updateWeak(p, now) {
+        const w = p && p.alive && !p.isKnocked && p.held === 'PICKAXE' && !this.buildKind && !this.spectating ? p._weak : null;
+        if (w && w.n !== this._weakN) { this._weakN = w.n; this._weakT = now; }
+        const left = w ? 1 - (now - this._weakT) / Human.WEAK_MS : 0;
+        let el = this._weakEl;
+        if (!(left > 0)) { if (el) el.style.display = 'none'; return; }
+        if (!el || !el.isConnected) {
+            el = this._weakEl = document.createElement('div');
+            el.className = 'ph-weak';
+            this.el.nums.appendChild(el);
+        }
+        const pos = new THREE.Vector3(w.x - HALF, w.y, w.z - HALF);
+        const far = pos.distanceTo(this.camera.position);
+        pos.project(this.camera);
+        if (pos.z > 1) { el.style.display = 'none'; return; }
+        const W = this.renderer.domElement.clientWidth, H = this.renderer.domElement.clientHeight;
+        const size = Math.max(0.6, Math.min(1.4, 6 / Math.max(1, far)));
+        el.style.display = '';
+        el.style.transform = `translate(${((pos.x + 1) / 2 * W).toFixed(0)}px, ${((1 - pos.y) / 2 * H).toFixed(0)}px) translate(-50%, -50%) scale(${size.toFixed(2)})`;
+        el.style.setProperty('--left', `${(left * 360).toFixed(0)}deg`);
     }
 
     // ---------- Mapas ----------

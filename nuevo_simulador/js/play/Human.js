@@ -833,6 +833,54 @@ function hit(match, p, e, dmg, now, head) {
     if (p.kills > kills) p._lastKill = { at: now, name: e.nombre };
 }
 
+// ---------- Punto débil del pico ----------
+// Al picar algo aparece un circulito en su superficie: darle con el siguiente golpe (antes de 3 s)
+// hace el doble de daño y da el doble de materiales. Con cada golpe al objeto se mueve un poco
+export const WEAK_MS = 3000;
+const WEAK_HIT_R = 0.3;    // m: margen de la mira respecto al centro del círculo
+// Lo rompible que toca el golpe: una construcción, una pieza de edificio o un objeto del mapa
+const weakTarget = (h) => h.kind === 'build' ? h.piece : ((h.t < RANGE_M.PICKAXE - 0.01 && (h.mapPiece || h.obj)) || null);
+const weakAlive = (p, target, now) => !!p._weak && p._weakRef === target && now < p._weak.until;
+// Metros de un punto a la línea de la mira (Infinity si queda detrás)
+function offAim(pt, eye, dir) {
+    const v = [pt[0] - eye[0], pt[1] - eye[1], pt[2] - eye[2]];
+    const along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    return along > 0 ? Math.hypot(v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along) : Infinity;
+}
+const onWeak = (p, target, eye, dir, now) => weakAlive(p, target, now) && offAim([p._weak.x, p._weak.y, p._weak.z], eye, dir) < WEAK_HIT_R;
+// Cada golpe lo mueve un poco: un paso corto desde donde estaba (o desde donde has dado, si es
+// nuevo), siempre encima de lo mismo, a la vista y a una altura a la que llegas
+function placeWeak(match, p, eye, dir, t, target, now) {
+    const hitAt = [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t];
+    const old = weakAlive(p, target, now) ? [p._weak.x, p._weak.y, p._weak.z] : null;
+    // (si has rodeado el objeto, el de antes se ha quedado lejos: se parte de donde has dado)
+    const base = old && Math.hypot(old[0] - hitAt[0], old[1] - hitAt[1], old[2] - hitAt[2]) < 1.2 ? old : hitAt;
+    const l = Math.hypot(dir[0], dir[2]) || 1, side = [-dir[2] / l, 0, dir[0] / l];
+    const up = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
+    const feet = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    let pos = null;
+    for (let i = 0; i < 30 && !pos; i++) {
+        const a = Math.random() * Math.PI * 2, r = 0.34 + Math.random() * 0.2;
+        const v = [0, 1, 2].map(k => base[k] + (side[k] * Math.cos(a) + up[k] * Math.sin(a)) * r - eye[k]);
+        const L = Math.hypot(...v) || 1, d = v.map(x => x / L);
+        const h = castRay(match, p, eye, d, 0.2, RANGE_M.PICKAXE, now);
+        if (weakTarget(h) !== target) continue;
+        const c = [0, 1, 2].map(k => eye[k] + d[k] * (h.t - 0.08));
+        if (c[1] < feet + 0.35 || c[1] > feet + 2.7) continue;        // ni a ras de suelo ni fuera de alcance
+        if (offAim(c, eye, dir) > WEAK_HIT_R + 0.02) pos = c;         // hay que mover la mira para darle
+    }
+    pos = pos || old || [0, 1, 2].map(k => hitAt[k] - dir[k] * 0.08); // (algo muy fino: se queda)
+    p._weakRef = target;
+    p._weak = { x: pos[0], y: pos[1], z: pos[2], n: (p._weakN = (p._weakN || 0) + 1), until: now + WEAK_MS };
+}
+// Tras el golpe: si se ha roto, fuera; si no, se mueve, le hayas dado al círculo o no
+function afterWeak(match, p, eye, dir, h, target, crit, broken, now) {
+    if (!target) return;
+    if (crit) p._critAt = now;
+    if (broken) { p._weak = p._weakRef = null; return; }
+    placeWeak(match, p, eye, dir, h.t, target, now);
+}
+
 // Pico: picar árboles, rocas, coches... (materiales), romper construcciones o golpear a alguien
 function swing(match, p, ray, now) {
     if (now - (p._swingAt || 0) < SWING_MS) return;
@@ -849,17 +897,25 @@ function swing(match, p, ray, now) {
         p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
-    if (h.kind === 'build') { Builds.damage(match, h.piece, 50); p._lastFarm = null; return; }
+    const target = weakTarget(h), crit = !!target && onWeak(p, target, eye, dir, now);
+    const k = crit ? 2 : 1;   // en el punto débil: doble de daño y de materiales
+    if (h.kind === 'build') {
+        Builds.damage(match, h.piece, 50 * k);
+        afterWeak(match, p, eye, dir, h, target, crit, h.piece.hp <= 0, now);
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
+        return;
+    }
     // Pieza de un edificio del mapa a tiro de pico: se daña (y da material, abajo)
-    if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50);
+    if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50 * k);
     // Recurso delante (o pegado)
     const fx = (eye[0] + dir[0] * 1.8) / S, fy = (eye[2] + dir[2] * 1.8) / S;
     // Objeto rompible delante (árbol, roca, coche...): le quita vida y da su material
     const ob = (h.obj && h.t < RANGE_M.PICKAXE - 0.01 && h.obj) || (!h.mapPiece && World.objectNear && World.objectNear(fx, fy, 0.2));
-    if (ob) World.damageObject(ob, 50);
+    if (ob) World.damageObject(ob, 50 * k);
+    if (target) afterWeak(match, p, eye, dir, h, target, crit, target === h.mapPiece ? target.hp <= 0 : !target.alive, now);
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
-    const gain = { wood: 21, stone: 15, metal: 12 }[mat];   // (×2 y luego ×1,5 respecto al original)
+    const gain = { wood: 21, stone: 15, metal: 12 }[mat] * k;   // (×2 y luego ×1,5 respecto al original)
     const before = p.materials[mat] || 0;
     p.materials[mat] = Math.min(p.maxMaterials, before + gain);
     // key: qué se está picando (el HUD suma mientras sea lo mismo); gain: lo que de verdad ha entrado
