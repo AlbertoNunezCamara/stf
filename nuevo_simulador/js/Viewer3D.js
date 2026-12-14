@@ -9,7 +9,7 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers } from './Skins3D.js';
+import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf } from './Skins3D.js';
 import { mySkinId, botSkinMode, myPickId, botPickMode } from './SkinStore.js';
 import { pickModel, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
@@ -312,21 +312,7 @@ function drawLabel(label, p, followed, surge) {
 }
 
 // ---------- Visor ----------
-const blendPose = (p0, p1, u) => ({
-    g: p0.g.clone().lerp(p1.g, u),
-    h: p0.h.clone().normalize().lerp(p1.h.clone().normalize(), u).normalize(),
-    lean: (p0.lean || 0) + ((p1.lean || 0) - (p0.lean || 0)) * u,
-});
-const pickPoseOf = (g, h, lean = 0) => ({ g: new THREE.Vector3(...g), h: new THREE.Vector3(...h).normalize(), lean });
-
 export class Viewer3D {
-    static PICK_POSES = {
-        carry: pickPoseOf([-0.32, -0.72, 0.22], [0.05, 0.5, 0.85]),          // en la mano, cabeza delante a la altura del pecho
-        sprint: pickPoseOf([-0.34, -0.67, 0.09], [0.1, 0.85, -0.5]),         // corriendo: mango hacia atrás
-        wind: pickPoseOf([-0.1, 0.25, -0.05], [0.1, 0.35, -0.93], -0.12),    // impulso: por encima del hombro, cabeza detrás
-        hit: pickPoseOf([-0.08, -0.42, 0.49], [0.05, -0.25, 0.97], 0.22),    // golpe: delante, cabeza al frente
-        follow: pickPoseOf([-0.08, -0.57, 0.39], [0.05, -0.7, 0.7], 0.16),   // acompañar hacia abajo
-    };
 
     constructor(container, getMatch) {
         this.container = container;
@@ -1124,7 +1110,7 @@ export class Viewer3D {
             curlFingers(sk, 'r'); curlFingers(sk, 'l');
             a.gripC = { item, pos: item.position.clone(), grip, support };
         } else if (kind === 'PICKAXE') {
-            this.pickPose(a, item, reachPalm, palm);
+            this.pickPose(a, item, reachPalm);
         } else {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
@@ -1133,61 +1119,79 @@ export class Viewer3D {
         }
     }
 
-    // Pico con el personaje animado: se lleva en la mano derecha y se golpea a dos manos (coger impulso
-    // por encima del hombro, golpe, acompañar, recuperar). Posturas respecto al centro del pecho (entre
-    // los hombros), en unidades del muñeco: { g: agarre (mano derecha), h: dirección del mango hacia la
-    // cabeza, lean: inclinación del tronco }. La izquierda coge el mango un poco más arriba al golpear.
-    pickPose(a, item, reachPalm, palm) {
+    // Pico con el personaje animado: se lleva en la mano derecha y se golpea a dos manos describiendo un
+    // arco por encima de la cabeza (coger impulso, golpe, acompañar y volver). Todo respecto al centro del
+    // pecho (entre los hombros), en unidades del muñeco. La mano se gira para que el mango pase por el
+    // puño, con el pulgar hacia la cabeza del pico.
+    pickPose(a, item, reachPalm) {
         const sk = a.sk, V = THREE.Vector3, body = a.body;
-        const P = Viewer3D.PICK_POSES;
         const t = a.swingT;
-        let pose;
-        if (t == null) pose = a.skLoco === 'sprint' ? P.sprint : P.carry;
-        else {
-            const seg = (k0, k1, u) => blendPose(k0, k1, u);
-            if (t < 0.3) pose = seg(P.carry, P.wind, easeOut(t / 0.3));
-            else if (t < 0.46) pose = seg(P.wind, P.hit, easeIn((t - 0.3) / 0.16));
-            else if (t < 0.62) pose = seg(P.hit, P.follow, easeOut((t - 0.46) / 0.16));
-            else pose = seg(P.follow, P.carry, smooth01((t - 0.62) / 0.38));
+        // Arco: el agarre gira alrededor de un punto delante del pecho; phi = ángulo del agarre (0 = al frente,
+        // + arriba), cock = cuánto se queda atrás la cabeza del pico respecto al agarre (muñeca)
+        const arc = (phi, cock) => {
+            const g = new V(-0.1, Math.sin(phi) * 0.5 - 0.12, Math.cos(phi) * 0.5 + 0.08);
+            const ang = phi + cock;
+            return { g, h: new V(0.03, Math.sin(ang), Math.cos(ang)).normalize() };
+        };
+        const D = Math.PI / 180;
+        const carry = a.skLoco === 'sprint'
+            ? { g: new V(-0.34, -0.66, 0.05), h: new V(0.12, 0.9, -0.42).normalize(), lean: 0 }     // corriendo: mango hacia atrás
+            : { g: new V(-0.33, -0.7, 0.2), h: new V(0.08, 0.28, 0.96).normalize(), lean: 0 };       // en la mano, cabeza al frente
+        let pose = carry, lean = 0, twist = 0;
+        if (t != null) {
+            const mix = (p0, p1, u) => ({ g: p0.g.clone().lerp(p1.g, u), h: p0.h.clone().lerp(p1.h, u).normalize() });
+            if (t < 0.28) {                                   // coger impulso: de la mano a por encima del hombro
+                const u = easeOut(t / 0.28);
+                pose = mix(carry, arc(115 * D, 75 * D), u); lean = -0.1 * u; twist = 0.25 * u;
+            } else if (t < 0.47) {                            // golpe: arco rápido hacia delante y abajo
+                const u = easeIn((t - 0.28) / 0.19);
+                pose = arc((115 - 145 * u) * D, (75 - 65 * u) * D); lean = -0.1 + 0.32 * u; twist = 0.25 - 0.4 * u;
+            } else if (t < 0.62) {                            // acompañar
+                const u = easeOut((t - 0.47) / 0.15);
+                pose = arc((-30 - 20 * u) * D, (10 + 5 * u) * D); lean = 0.22; twist = -0.15;
+            } else {                                          // volver a llevarlo
+                const u = smooth01((t - 0.62) / 0.38);
+                pose = mix(arc(-50 * D, 15 * D), carry, u); lean = 0.22 * (1 - u); twist = -0.15 * (1 - u);
+            }
         }
-        // Tronco: atrás al coger impulso, adelante al golpear
+        // Tronco (una vez por fotograma de animación)
         const sp = sk.bones.spine_01;
-        if (sp && pose.lean && a.leanFrame !== a.skFrame) {
+        if (sp && (lean || twist) && a.leanFrame !== a.skFrame) {
             a.leanFrame = a.skFrame;
-            const axis = new V(1, 0, 0).transformDirection(body.matrixWorld);
-            const q = new THREE.Quaternion().setFromAxisAngle(axis, pose.lean), pq = sp.parent.getWorldQuaternion(new THREE.Quaternion());
-            sp.quaternion.premultiply(pq).premultiply(q).premultiply(pq.invert());
+            const pq = sp.parent.getWorldQuaternion(new THREE.Quaternion()), bq = body.getWorldQuaternion(new THREE.Quaternion());
+            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, twist, 0, 'YXZ'));
+            const qw = bq.clone().multiply(q).multiply(bq.clone().invert());       // giro en ejes del cuerpo
+            sp.quaternion.premultiply(pq).premultiply(qw).premultiply(pq.invert());
             sp.updateMatrixWorld(true);
         }
-        // Pico colocado en el cuerpo
         const L = (o) => body.worldToLocal(o.getWorldPosition(new V()));
         const C = L(sk.bones.upperarm_r).add(L(sk.bones.upperarm_l)).multiplyScalar(0.5);
         const grip = C.add(pose.g);
-        const z = pose.h.clone().normalize(), y = new V().crossVectors(z, new V(1, 0, 0));
+        const z = pose.h, y = new V().crossVectors(z, new V(1, 0, 0));
         if (y.lengthSq() < 1e-4) y.set(0, 1, 0);
         y.normalize();
         const x = new V().crossVectors(y, z);
-        const Mb = new THREE.Matrix4().makeBasis(x, y, z).setPosition(grip);
-        const place = () => {
+        const Mb = new THREE.Matrix4().makeBasis(x, y, z);
+        const place = (gl) => {
+            Mb.setPosition(gl);
             const M = new THREE.Matrix4().copy(item.parent.matrixWorld).invert().multiply(body.matrixWorld).multiply(Mb);
             M.decompose(item.position, item.quaternion, item.scale);
             item.updateMatrixWorld(true);
         };
-        place();
-        // Mano derecha al agarre; si no llega, el pico va a la mano
-        const gw = body.localToWorld(grip.clone());
-        reachPalm('r', gw);
-        const miss = body.worldToLocal(palm('r')).sub(grip);
-        Mb.setPosition(grip.add(miss));
-        place();
-        // Mano izquierda: al mango mientras golpea (fundido al empezar y al acabar)
-        const w = t == null ? 0 : smooth01(Math.min(t / 0.12, (1 - t) / 0.25));
-        if (w > 0.01) {
-            const hp = body.localToWorld(grip.clone().addScaledVector(z, 0.22));
-            reachPalm('l', palm('l').lerp(hp, w));
-            curlFingers(sk, 'l');
-        }
+        const hw = z.clone().transformDirection(body.matrixWorld);           // mango en el mundo
+        // Mano derecha: al agarre, girada con el mango; el pico se ajusta a donde quede la palma
+        reachPalm('r', body.localToWorld(grip.clone()));
+        alignHand(sk, 'r', hw);
         curlFingers(sk, 'r');
+        const gR = body.worldToLocal(palmOf(sk, 'r'));
+        place(gR);
+        // Mano izquierda: coge el mango por encima de la derecha mientras golpea (fundido al entrar y salir)
+        const w = t == null ? 0 : smooth01(Math.min(t / 0.14, (1 - t) / 0.3));
+        if (w > 0.01) {
+            const hp = body.localToWorld(gR.clone().addScaledVector(z, 0.2));
+            reachPalm('l', palmOf(sk, 'l').lerp(hp, w));
+            if (w > 0.5) { alignHand(sk, 'l', hw); curlFingers(sk, 'l'); }
+        }
     }
 
     // Pico subido (Picks3D.js): tú, el tuyo; los bots, con «todas», uno al azar de los subidos

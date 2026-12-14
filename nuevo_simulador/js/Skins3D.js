@@ -295,7 +295,17 @@ export function makeSkinned(skinId, tint) {
         const b = root.getObjectByName(name) || byName.get(name);
         if (b) fingers[name.slice(-1)].push([b, q]);
     }
-    return { root, bones, mixer, fingers, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
+    // Dedo corazón y pulgar de cada mano (para orientar la mano alrededor de un mango)
+    const hand = { l: {}, r: {} };
+    root.traverse(o => {
+        if (!o.isBone) return;
+        const t = tokens(o.name), side = t.includes('l') || t.includes('left') ? 'l' : t.includes('r') || t.includes('right') ? 'r' : null;
+        if (!side || t.includes('metacarpal')) return;
+        const first = t.includes('01') || t.includes('1');
+        if (t.some(w => w.startsWith('middle')) && first && !hand[side].mid) hand[side].mid = o;
+        if (t.some(w => w.startsWith('thumb')) && first && !hand[side].thumb) hand[side].thumb = o;
+    });
+    return { root, bones, mixer, fingers, hand, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
 }
 
 // Cambia lo que suena en una ranura (lower/upper) con fundido
@@ -330,7 +340,7 @@ export function animateSkinned(sk, st, dt) {
 // ---------- IK de dos huesos: lleva la mano a un punto del mundo ----------
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3(), _n = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion();
-function rotateWorld(bone, q) {
+export function rotateWorld(bone, q) {
     bone.parent.getWorldQuaternion(_pq);
     const pinv = _pq.clone().invert();
     bone.quaternion.premultiply(_pq).premultiply(q).premultiply(pinv);
@@ -366,4 +376,34 @@ export function curlFingers(sk, side) {
     if (!f || !f.length) return;
     for (const [b, q] of f) b.quaternion.copy(q);
     sk.bones['hand_' + side].updateMatrixWorld(true);
+}
+
+// Gira la mano para que un mango con dirección h (mundo) pase por el puño: dedos alrededor del mango
+// (perpendiculares a él, siguiendo el antebrazo) y el pulgar hacia la cabeza (h)
+const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+export function alignHand(sk, side, h) {
+    const hb = sk.hand && sk.hand[side], hand = sk.bones['hand_' + side], lo = sk.bones['lowerarm_' + side];
+    if (!hb || !hb.mid || !hb.thumb || !hand || !lo) return false;
+    const H = hand.getWorldPosition(new THREE.Vector3());
+    const f = hb.mid.getWorldPosition(new THREE.Vector3()).sub(H).normalize();
+    const t = hb.thumb.getWorldPosition(new THREE.Vector3()).sub(H);
+    t.addScaledVector(f, -t.dot(f)).normalize();
+    const hn = h.clone().normalize();
+    const f2 = H.clone().sub(lo.getWorldPosition(new THREE.Vector3())).normalize();   // antebrazo
+    f2.addScaledVector(hn, -f2.dot(hn));
+    if (f2.lengthSq() < 1e-6) return false;
+    f2.normalize();
+    _m1.makeBasis(f, t, new THREE.Vector3().crossVectors(f, t));
+    _m2.makeBasis(f2, hn, new THREE.Vector3().crossVectors(f2, hn));
+    const q = new THREE.Quaternion().setFromRotationMatrix(_m2.multiply(_m1.transpose()));
+    rotateWorld(hand, q);
+    return true;
+}
+// Centro de la palma (entre la muñeca y el nudillo del corazón), o un poco más allá de la muñeca
+export function palmOf(sk, side) {
+    const hand = sk.bones['hand_' + side], mid = sk.hand && sk.hand[side] && sk.hand[side].mid;
+    const H = hand.getWorldPosition(new THREE.Vector3());
+    if (mid) return H.lerp(mid.getWorldPosition(new THREE.Vector3()), 0.6);
+    const l = sk.bones['lowerarm_' + side].getWorldPosition(new THREE.Vector3());
+    return H.add(H.clone().sub(l).normalize().multiplyScalar(0.07));
 }
