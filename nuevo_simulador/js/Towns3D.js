@@ -6,6 +6,7 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
+import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
@@ -282,6 +283,7 @@ class Kit {
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
+        if (CUR_MDL) a.mdl = CUR_MDL;      // (pieza con su propio modelo: Models3D, models/muebles/k)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -362,7 +364,8 @@ function setPieceVisible(q, on) {
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
 // Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
-const KIT_FURN = { cocina: [3.55, 0.93, 2.26], dormitorio: [3.73, 2.32, 1.44], salon: [3.24, 2.55, 1.35], escritorio: [2.81, 1.16, 1.78], libreria: [2.19, 0.52, 1.85], tele: [2.46, 0.52, 1.58], cajas: [1.77, 0.99, 1.16], bano: [4.11, 1.16, 1.16], heno: [2.45, 1.0, 1.43] };
+const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
+let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
@@ -1115,10 +1118,33 @@ function shell(b, rng, w, d, floors, o = {}) {
     const wood = '#8b5a2b';
     let FP = null;   // suelo de la casilla del mueble: si cae, el mueble desaparece con él
     const item = (cxl, yb, czl, rot, kind) => {
+        if (FURN_SETS[kind]) { kitSet(cxl, yb, czl, rot, kind); return; }
         CUR_FURN = { name: 'f_' + kind };
         try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
     };
     const FNR = () => (FP ? { nr: true, piece: FP } : NR);
+    // Conjunto del Furniture Kit (furnitureSets.js) pieza a pieza: cada mueble es un objeto rompible con
+    // su modelo, apoyado en el suelo de la casilla (si el suelo cae, se rompe); lo que va encima de otro
+    // mueble (planta, lámpara, ordenador) es parte de ese mueble y se rompe con él. Lo muy bajo (alfombras)
+    // no se puede romper: desaparece con el suelo.
+    const kitSet = (cxl, yb, czl, rot, name) => {
+        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb);
+        const kids = set.p.map(() => []);
+        set.p.forEach((p, i) => { if (p.on >= 0) kids[p.on].push(i); });
+        const tree = (i, opt) => {
+            const p = set.p[i], d = FURN_DIMS[p.m];
+            CUR_MDL = p.m;
+            try { s('box', p.x, p.y, p.z, d[0], Math.max(0.02, d[1]), d[2], '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; }
+            for (const k of kids[i]) tree(k, opt.piece ? opt : { nr: true });
+        };
+        set.p.forEach((p, i) => {
+            if (p.on >= 0) return;
+            const d = FURN_DIMS[p.m];
+            if (d[1] < 0.45 || Math.min(d[0], d[2]) < 0.1) { tree(i, FNR()); return; }
+            PROP_ON = FP ? [FP] : null;
+            try { asProp('mueble', () => tree(i, {}))(); } finally { PROP_ON = null; }
+        });
+    };
     const itemBoxes = (cxl, yb, czl, rot, kind) => {
         const s = sub(b, cxl, czl, rot, yb);
         if (kind === 'bed') {
@@ -1145,13 +1171,14 @@ function shell(b, rng, w, d, floors, o = {}) {
         }
     };
     const SETS = {
-        home: ['dormitorio', 'salon', 'cocina', 'escritorio', 'libreria', 'tele', 'bano', 'table', 'bed', 'sofa'],
-        shop: ['counter', 'shelf', 'libreria', 'cajas', 'escritorio', 'shelf'],
-        store: ['cajas', 'shelf', 'cajas', 'counter', 'escritorio'],
+        home: ['dormitorio', 'salon', 'cocina', 'escritorio', 'libreria', 'tele', 'bano', 'comedor', 'infantil', 'individual', 'cocinita',
+            'barra', 'lavadero', 'ducha', 'lectura', 'salongrande', 'recibidor', 'estudio', 'musica', 'salonvintage', 'armario'],
+        shop: ['libreria', 'escaparate', 'trastienda', 'oficina', 'cafeteria', 'cajas', 'escritorio', 'estudio', 'escaparate'],
+        store: ['cajas', 'trastienda', 'oficina', 'cajas', 'trastienda'],
         barn: ['heno', 'cajas', 'heno', 'heno'],
         none: [],
     }[o.furn || 'home'] || ['table'];
-    const CENTER_OK = new Set(['table', 'cajas', 'heno']);
+    const CENTER_OK = new Set(['comedor', 'cajas', 'heno', 'barra']);
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
@@ -1165,13 +1192,14 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (!SETS.length) continue;
             const kind = pick(rng, SETS);
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
-            const fd = KIT_FURN[kind] ? KIT_FURN[kind][1] : 0, off = KIT_FURN[kind] ? CELL / 2 - fd / 2 - 0.15 : CELL / 2 - 0.75;
+            const fd = FURN_SETS[kind] ? FURN_SETS[kind].d : KIT_FURN[kind] ? KIT_FURN[kind][1] : 0;
+            const off = fd ? Math.max(0, CELL / 2 - fd / 2 - 0.15) : CELL / 2 - 0.75;
             if (j === 0) { oz = -off; rot = 0; }
             else if (j === nz - 1) { oz = off; rot = PI; }
-            else if (i === 0) { ox = -off; rot = -PI / 2; }
-            else if (i === nx - 1) { ox = off; rot = PI / 2; }
+            else if (i === 0) { ox = -off; rot = PI / 2; }
+            else if (i === nx - 1) { ox = off; rot = -PI / 2; }
             else if (!CENTER_OK.has(kind)) continue;
-            if (kind === 'table') { ox = 0; oz = 0; }
+            if (kind === 'table' || (CENTER_OK.has(kind) && i > 0 && i < nx - 1 && j > 0 && j < nz - 1)) { ox = 0; oz = 0; }
             FP = floorMap.get(key(i, j) + ',' + f) || null;
             item(tx + ox, yb, tz + oz, rot, kind);
             FP = null;
@@ -5337,6 +5365,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
+        if (it.mdl) c.mdl = it.mdl;
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);
@@ -5426,7 +5455,7 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
-        c.prop = it.prop; c.el = it.el; c.furn = it.furn;   // (para saber qué lleva modelo)
+        c.prop = it.prop; c.el = it.el; c.furn = it.furn; c.mdl = it.mdl;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
