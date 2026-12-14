@@ -35,3 +35,27 @@ export async function renderPreview(skinId, { w = 900, h = 360, anims = PREVIEW_
     renderer.render(scene, cam);
     return renderer.domElement.toDataURL('image/png');
 }
+
+// Un objeto suelto (p. ej. un pico ya colocado como en la mano: mango en Z, cabeza arriba en +Z)
+export async function renderObject(obj, { w = 500, h = 240 } = {}) {
+    if (!renderer) {
+        renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+    }
+    renderer.setSize(w, h, false);
+    renderer.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight('#ffffff', '#556070', 1.6));
+    const sun = new THREE.DirectionalLight('#ffffff', 1.8); sun.position.set(3, 6, 5); scene.add(sun);
+    // De pie (mango abajo), visto de lado
+    obj.rotation.x = -Math.PI / 2;
+    const holder = new THREE.Group(); holder.add(obj); holder.rotation.y = Math.PI / 2 + 0.35;
+    scene.add(holder);
+    const box = new THREE.Box3().setFromObject(holder), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+    const cam = new THREE.PerspectiveCamera(30, w / h, 0.01, 100);
+    const d = Math.max(sz.y, sz.x / (w / h)) / (2 * Math.tan(15 * Math.PI / 180)) * 1.25;
+    cam.position.set(c.x, c.y + d * 0.15, c.z + d);
+    cam.lookAt(c);
+    renderer.render(scene, cam);
+    return renderer.domElement.toDataURL('image/png');
+}

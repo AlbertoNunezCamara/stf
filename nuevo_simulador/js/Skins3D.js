@@ -129,6 +129,7 @@ export const skinsReady = (async () => {
 export const skinsLoaded = () => lib.ready;
 export const loadedSkinIds = () => [...lib.skins.keys()];
 
+const REF = { head: 0 };   // altura del hueso de la cabeza del maniquí (unidades del muñeco)
 // Normaliza una escena con esqueleto: de pie, mirando a +Z (la izquierda en +X), pies en 0, altura SKIN_H
 function prepare(scene) {
     const holder = new THREE.Group();
@@ -150,7 +151,13 @@ function prepare(scene) {
     // Altura y pies en el suelo (con la pose de reposo)
     const box = new THREE.Box3();
     scene.traverse(o => { if (o.isSkinnedMesh) { o.computeBoundingBox?.(); box.union(new THREE.Box3().setFromObject(o, true)); } });
-    const h = Math.max(0.01, box.max.y - box.min.y), k = SKIN_H / h;
+    // Todas las skins con la cabeza a la misma altura (las hitboxes son iguales para todas): se escala por
+    // la altura del hueso de la cabeza, no por la del modelo (un sombrero o un peinado alto no la encogen).
+    // El maniquí, que es la referencia, se escala para medir SKIN_H.
+    const headY = map.Head.getWorldPosition(new THREE.Vector3()).y - box.min.y;
+    const h = Math.max(0.01, box.max.y - box.min.y);
+    const k = REF.head ? REF.head / Math.max(0.01, headY) : SKIN_H / h;
+    if (!REF.head) REF.head = headY * k;
     scene.scale.multiplyScalar(k);
     holder.updateMatrixWorld(true);
     const box2 = new THREE.Box3();

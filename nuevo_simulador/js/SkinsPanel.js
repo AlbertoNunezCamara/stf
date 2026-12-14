@@ -1,6 +1,7 @@
-// Editor de mundo → «Skins»: subir personajes .glb, elegir el tuyo y qué llevan los bots.
-// Las skins se guardan en este navegador (IndexedDB, SkinStore.js) y las usa el modo Jugar.
-import { BUILTIN_SKINS, listSkins, putSkin, deleteSkin, mySkinId, setMySkinId, botSkinMode, setBotSkinMode } from './SkinStore.js';
+// Editor de mundo → «Skins»: subir personajes y picos .glb, elegir los tuyos y qué llevan los bots.
+// Se guardan en este navegador (IndexedDB, SkinStore.js) y los usa el modo Jugar.
+import { BUILTIN_SKINS, listSkins, listPicks, getSkin, putSkin, deleteSkin, mySkinId, setMySkinId, botSkinMode, setBotSkinMode,
+    myPickId, setMyPickId, botPickMode, setBotPickMode } from './SkinStore.js';
 
 const css = `
 #skins-dlg{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,10,20,.45)}
@@ -19,7 +20,10 @@ const css = `
 #skins-dlg button.primary,#skins-dlg label.file{background:#0284c7;border-color:#0284c7}
 #skins-dlg button.danger{color:#fca5a5}
 #skins-dlg .msg{min-height:18px;color:#fbbf24}
-#skins-dlg .x{float:right}`;
+#skins-dlg .x{float:right}
+#skins-dlg .tabs{display:flex;gap:6px;margin:0 0 10px}
+#skins-dlg .tabs button.on{background:#0284c7;border-color:#0284c7}
+#skins-dlg .pane[hidden]{display:none}`;
 
 let dlg = null;
 function ensure() {
@@ -29,7 +33,8 @@ function ensure() {
     dlg.id = 'skins-dlg'; dlg.hidden = true;
     dlg.innerHTML = `<div class="box">
         <button class="x" data-act="close" title="Cerrar">✕</button>
-        <h2>Skins</h2>
+        <div class="tabs"><button data-tab="skins" class="on">🧍 Skins</button><button data-tab="picks">⛏️ Picos</button></div>
+        <div class="pane" data-pane="skins">
         <p class="hint">Sube personajes en <b>.glb</b> (o .gltf con todo dentro) que tengan <b>esqueleto humanoide</b>.
         Las animaciones del juego (correr, saltar, disparar, construir, caer, planear…) se adaptan solas a su esqueleto.
         Se guardan en este navegador y las usa el modo Jugar.</p>
@@ -43,15 +48,38 @@ function ensure() {
         </div>
         <div class="msg"></div>
         <div class="list"></div>
+        </div>
+        <div class="pane" data-pane="picks" hidden>
+        <p class="hint">Sube picos en <b>.glb</b>. Se colocan solos en la mano (mango abajo, cabeza arriba) y se ajustan al tamaño
+        del pico del juego. Si alguno sale al revés o de lado, usa <b>Dar la vuelta</b> o <b>Girar 90°</b>.</p>
+        <div class="row">
+            <label class="file">Subir pico…<input type="file" accept=".glb,.gltf" multiple hidden></label>
+            <span>Bots:</span>
+            <select data-act="botpicks">
+                <option value="default">El pico del juego</option>
+                <option value="todas">Al azar entre los picos subidos</option>
+            </select>
+        </div>
+        <div class="msg"></div>
+        <div class="list"></div>
+        </div>
     </div>`;
     document.body.appendChild(dlg);
     dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.dataset.act === 'close') dlg.hidden = true; });
-    dlg.querySelector('select').onchange = (e) => setBotSkinMode(e.target.value);
-    dlg.querySelector('input[type=file]').onchange = (e) => upload([...e.target.files]).finally(() => { e.target.value = ''; });
+    const pane = (n) => dlg.querySelector(`[data-pane=${n}]`);
+    pane('skins').querySelector('select').onchange = (e) => setBotSkinMode(e.target.value);
+    pane('skins').querySelector('input[type=file]').onchange = (e) => upload([...e.target.files]).finally(() => { e.target.value = ''; });
+    pane('picks').querySelector('select').onchange = (e) => setBotPickMode(e.target.value);
+    pane('picks').querySelector('input[type=file]').onchange = (e) => uploadPicks([...e.target.files]).finally(() => { e.target.value = ''; });
+    for (const b of dlg.querySelectorAll('[data-tab]')) b.onclick = () => {
+        for (const o of dlg.querySelectorAll('[data-tab]')) o.classList.toggle('on', o === b);
+        for (const pn of dlg.querySelectorAll('[data-pane]')) pn.hidden = pn.dataset.pane !== b.dataset.tab;
+        (b.dataset.tab === 'picks' ? renderPicks : render)();
+    };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlg.hidden) { dlg.hidden = true; e.stopPropagation(); } }, true);
     return dlg;
 }
-const msg = (t) => { dlg.querySelector('.msg').textContent = t || ''; };
+const msg = (t, pn = 'skins') => { dlg.querySelector(`[data-pane=${pn}] .msg`).textContent = t || ''; };
 const fmt = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
 
 async function upload(files) {
@@ -75,8 +103,8 @@ async function upload(files) {
 }
 
 async function render() {
-    const list = dlg.querySelector('.list');
-    dlg.querySelector('select').value = botSkinMode();
+    const list = dlg.querySelector('[data-pane=skins] .list');
+    dlg.querySelector('[data-pane=skins] select').value = botSkinMode();
     const skins = [...BUILTIN_SKINS, ...(await listSkins())];
     const mine = mySkinId();
     list.innerHTML = '';
@@ -103,6 +131,69 @@ async function render() {
         try {
             if (!s.builtin) await S.loadStoredSkin(s.id);
             card.querySelector('img').src = await renderPreview(s.id, { w: 500, h: 240, anims: ['idle', 'jog', 'gun'] });
+        } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
+    }
+}
+
+// ---------- Picos ----------
+const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+async function uploadPicks(files) {
+    const { parsePick } = await import('./Picks3D.js');
+    for (const f of files) {
+        msg(`Comprobando ${f.name}…`, 'picks');
+        try {
+            const data = /\.gltf$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
+            await parsePick(data);
+            const bin = typeof data === 'string' ? new TextEncoder().encode(data).buffer : data;
+            await putSkin({ id: newId('p'), kind: 'pick', name: f.name.replace(/\.(glb|gltf)$/i, ''), data: bin, size: bin.byteLength, date: Date.now(), flip: false, roll: false });
+            msg(`✔ ${f.name} listo`, 'picks');
+        } catch (err) {
+            console.warn('Pico no válido', f.name, err);
+            msg(`✖ ${f.name}: no se pudo leer como modelo 3D (${err && err.message || err})`, 'picks');
+        }
+    }
+    renderPicks();
+}
+
+async function renderPicks() {
+    const pn = dlg.querySelector('[data-pane=picks]'), list = pn.querySelector('.list');
+    pn.querySelector('select').value = botPickMode();
+    const picks = [{ id: 'default', name: 'Pico del juego', builtin: true }, ...(await listPicks())];
+    const mine = myPickId();
+    list.innerHTML = '';
+    const P = await import('./Picks3D.js');
+    const { renderObject } = await import('./SkinPreview.js');
+    for (const s of picks) {
+        const card = document.createElement('div');
+        card.className = 'card' + (s.id === mine ? ' on' : '');
+        card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
+            <div class="row"><button class="primary" data-act="use">${s.id === mine ? 'Lo llevas tú' : 'Usarlo yo'}</button>
+            ${s.builtin ? '' : '<button data-act="flip" title="Cambiar qué extremo es la cabeza">Dar la vuelta</button><button data-act="roll">Girar 90°</button><button class="danger" data-act="del">Borrar</button>'}</div>`;
+        card.querySelector('.name').textContent = s.name;
+        card.querySelector('.meta').textContent = s.builtin ? 'Del juego' : fmt(s.size || 0);
+        card.querySelector('[data-act=use]').onclick = () => { setMyPickId(s.id); renderPicks(); };
+        const fix = (key) => async () => {
+            const rec = await getSkin(s.id);
+            rec[key] = !rec[key];
+            await putSkin(rec);
+            P.forgetPick(s.id);
+            renderPicks();
+        };
+        if (!s.builtin) {
+            card.querySelector('[data-act=flip]').onclick = fix('flip');
+            card.querySelector('[data-act=roll]').onclick = fix('roll');
+            card.querySelector('[data-act=del]').onclick = async () => {
+                if (!confirm(`¿Borrar el pico «${s.name}»?`)) return;
+                await deleteSkin(s.id);
+                P.forgetPick(s.id);
+                if (myPickId() === s.id) setMyPickId('default');
+                renderPicks();
+            };
+        }
+        list.appendChild(card);
+        try {
+            if (s.builtin) card.querySelector('img').outerHTML = '<div style="height:120px;display:flex;align-items:center;justify-content:center;font-size:64px;background:linear-gradient(#1f2937,#111827);border-radius:8px">⛏️</div>';
+            else card.querySelector('img').src = await renderObject((await P.loadPick(s.id)).clone(true), { w: 500, h: 240 });
         } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
     }
 }

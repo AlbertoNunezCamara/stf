@@ -10,7 +10,10 @@ import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers } from './Skins3D.js';
-import { mySkinId, botSkinMode } from './SkinStore.js';
+import { mySkinId, botSkinMode, myPickId, botPickMode } from './SkinStore.js';
+import { pickModel, loadedPickIds, picksReady } from './Picks3D.js';
+let picksLoaded = false;
+picksReady.then(() => { picksLoaded = true; });
 import { BuildsView } from './Builds3D.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
@@ -1011,6 +1014,7 @@ export class Viewer3D {
                 a.proxyMats.forEach(mt => { mt.visible = false; });
                 a.skLast = a.group.position.clone(); a.skAcc = 0; a.skSpeed = 0;
             }
+            if (!a.pickDone) this.applyPick(a, p);
             if (!a.group.visible) { a.skLast.copy(a.group.position); continue; }
             // Lejos se anima menos a menudo
             const d = cam.distanceTo(a.group.position);
@@ -1107,6 +1111,24 @@ export class Viewer3D {
             item.position.copy(item.parent.worldToLocal(palm('l')));
             item.updateMatrixWorld(true);
         }
+    }
+
+    // Pico subido (Picks3D.js): tú, el tuyo; los bots, con «todas», uno al azar de los subidos
+    applyPick(a, p) {
+        if (!picksLoaded) return;
+        let id = 'default';
+        if (p.isHuman) id = myPickId();
+        else if (botPickMode() === 'todas') {
+            const ids = loadedPickIds();
+            if (ids.length) id = ids[Math.abs((p.id * 40503 + 7) | 0) % ids.length];
+        }
+        if (id === 'default') { a.pickDone = true; return; }
+        const model = pickModel(id);
+        if (!model) return;                    // aún cargando
+        const g = a.held.PICKAXE;
+        g.clear();
+        g.add(model.clone(true));
+        a.pickDone = true;
     }
 
     // Qué animación toca: st = { loco, upper, speed, tilt, noHands }
