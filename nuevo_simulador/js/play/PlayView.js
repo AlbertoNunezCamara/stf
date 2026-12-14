@@ -1108,6 +1108,7 @@ export class PlayView extends Viewer3D {
     interactPrompt(p, t, key) {
         const k = `<b>${esc(key)}</b>`;
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
+        if (t.kind === 'door') return `Pulsa ${k} para ${t.ref.open ? 'cerrar' : 'abrir'} la puerta`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;

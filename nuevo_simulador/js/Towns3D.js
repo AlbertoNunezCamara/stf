@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
+import { World } from './World.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
 const PI = Math.PI;
@@ -284,6 +285,7 @@ class Kit {
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
         if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward, leaf: CUR_DOOR.leaf, main: !!CUR_DOOR.main };   // (hoja de puerta: doorLeaves)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -297,6 +299,8 @@ class Kit {
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
         const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
+        // (las puertas son las de lo que se dibuja ahora: el editor rehace los elementos con copias)
+        for (const l of this.items.values()) if (l.some(it => it.door && it[12])) { DOORS.clear(); break; }
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -324,6 +328,11 @@ class Kit {
                         it.vis = (it.vis || []).filter(live);
                         it.vis.push(v);
                         if (it._ob && !it._ob.alive) { v.orig = Float32Array.from(m4.elements); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
+                    if (it.door) {
+                        it.door.v = (it.door.v || []).filter(live);
+                        it.door.v.push([mesh, k]);
+                        addDoor(it);
                     }
                     if (piece) {
                         const v = [mesh, k, null];
@@ -359,6 +368,100 @@ function setPieceVisible(q, on) {
     }
 }
 
+// ---------- Puertas que se abren y cierran ----------
+// Cada hoja es una caja del kit (it.door = { inward, v: [[mesh, k]...] }) que se dibuja cerrada en el
+// hueco de su pared; abrir la gira 90° hacia dentro sobre su bisagra (el extremo -x de la caja) con una
+// animación corta. Mientras está cerrada, la pared (q.shut) no deja pasar ni a jugadores ni disparos
+// (Builds.hitShape). Una puerta = las hojas de una pared (las anchas tienen dos).
+const DOORS = new Map();   // pared -> { x, y (mapa), z (m), leaves, open, t }
+let animating = new Set(), rafOn = false, lastT = 0;
+const DOOR_T = 0.35;       // s que tarda en abrirse o cerrarse
+function addDoor(it) {
+    const q = it[12];
+    if (!q) return;
+    let d = DOORS.get(q);
+    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0 });
+    if (!d.open && !animating.has(d)) q.shut = true;   // (sin vista 3D no hay hojas: el hueco queda abierto)
+    if (!d.parts.includes(it)) d.parts.push(it);
+    if (it.door.main && !d.leaves.includes(it)) {
+        d.leaves.push(it);
+        d.z = Math.min(d.z, it[1]);
+        d.x = d.leaves.reduce((s, l) => s + l[0], 0) / d.leaves.length / 8 + 50;
+        d.y = d.leaves.reduce((s, l) => s + l[2], 0) / d.leaves.length / 8 + 50;
+    }
+    // Sitio de cada pieza respecto a la bisagra de su hoja (a lo largo u y hacia fuera w)
+    for (const p of d.parts) {
+        const m = d.leaves.find(l => l.door.leaf === p.door.leaf);
+        if (!m) continue;
+        const a = m[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
+        const hx = m[0] - ca * m[3] / 2, hz = m[2] + sa * m[3] / 2, dx = p[0] - hx, dz = p[2] - hz;
+        p.door.rel = { m, hx, hz, a, u: dx * ca - dz * sa, w: dx * sa + dz * ca };
+    }
+    if (d.t) setLeaves(d);
+}
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function setLeaves(d) {
+    if (d.q.hp <= 0) { d.thin = null; doorThin(); return; }   // (pared rota: sus cajas están ocultas)
+    const k = d.t * d.t * (3 - 2 * d.t);
+    for (const it of d.parts) {
+        const r = it.door.rel;
+        if (!r) continue;
+        const f = -it.door.inward * k * Math.PI / 2, a2 = r.a + f, c = Math.cos(a2), s = Math.sin(a2);
+        _p.set(r.hx + r.u * c + r.w * s, it[1], r.hz - r.u * s + r.w * c);
+        _m4.compose(_p, _q.setFromAxisAngle(_up, (it[8] || 0) + f), _s.set(it[3], it[4], it[5]));
+        for (const [mesh, i] of it.door.v || []) { mesh.setMatrixAt(i, _m4); mesh.instanceMatrix.needsUpdate = true; }
+    }
+    // Abierta (o abriéndose), la hoja choca como una caja fina girada (World.thinBlocked)
+    d.thin = d.t > 0 ? d.leaves.map(m => {
+        const a2 = (m[8] || 0) - m.door.inward * k * Math.PI / 2, r = m.door.rel;
+        const c = Math.cos(a2), s = Math.sin(a2);
+        return { ob: d.q, x: (r.hx + c * m[3] / 2 + 400) / 8, y: (r.hz - s * m[3] / 2 + 400) / 8, hx: m[3] / 16, hy: m[5] / 16, c, s, lo: m[1], hi: m[1] + m[4] };
+    }) : null;
+    doorThin();
+}
+function doorThin() {
+    const list = [];
+    for (const d of DOORS.values()) if (d.thin && d.q.hp > 0) list.push(...d.thin);
+    World.doorThin = list;
+}
+function animateDoors(now) {
+    const dt = Math.min(0.1, (now - lastT) / 1000 || 0);
+    lastT = now;
+    for (const d of animating) {
+        d.t = Math.max(0, Math.min(1, d.t + (d.open ? 1 : -1) * dt / DOOR_T));
+        setLeaves(d);
+        if (d.t === (d.open ? 1 : 0)) { animating.delete(d); if (!d.open) d.q.shut = true; }
+    }
+    if (animating.size) requestAnimationFrame(animateDoors); else rafOn = false;
+}
+// Puertas (para la tecla de interactuar: Human.nearestInteract)
+export const townDoors = () => DOORS.values();
+export function toggleDoor(d) {
+    if (!d || d.q.hp <= 0) return;
+    d.open = !d.open;
+    if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
+    animating.add(d);
+    if (!rafOn && typeof requestAnimationFrame !== 'undefined') { rafOn = true; lastT = performance.now(); requestAnimationFrame(animateDoors); }
+}
+// Al empezar la partida, todas cerradas
+export function closeAllDoors() {
+    animating.clear();
+    for (const d of DOORS.values()) {
+        d.q.shut = true;
+        if (d.open || d.t) { d.open = false; d.t = 0; setLeaves(d); }
+    }
+    World.doorThin = [];
+}
+
+// Un bot que va a cruzar una puerta cerrada la abre (Builds.mapMoveBlocked)
+function openDoorOf(q) {
+    const d = DOORS.get(q);
+    if (!d || d.open || q.hp <= 0) return false;
+    toggleDoor(d);
+    return true;
+}
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf };   // (Human: tecla de interactuar)
+
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
@@ -366,6 +469,7 @@ let groundPlan = [];
 // Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
 const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
 let CUR_MDLK = 1;
+let CUR_DOOR = null;   // hoja de puerta de la próxima caja ({ inward }: ver doorLeaves)
 let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
@@ -393,7 +497,7 @@ function anchor(kit, mx, my, gy, rot) {
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
         kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
-        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
+        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.glow ? { glow: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
     let fitted = false;
     b.toMap = (dx, dz) => [(wx + dx * c + dz * s - ENV.toWorldX(0)) / S, (wz - dx * s + dz * c - ENV.toWorldZ(0)) / S];
@@ -1002,11 +1106,29 @@ function shell(b, rng, w, d, floors, o = {}) {
                     faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
                     if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS), T);
                 } else {
-                    // Hoja de la puerta abierta hacia dentro, pegada a la pared
-                    const leaf = o.doorColor || '#5b3a1e', lw = hl.w;
-                    const nn = sgn[face] * (half[face] - 0.15 - lw / 2);
-                    if (face < 2) b('box', h0 + 0.05, yb + 0.2, nn, 0.06, z1 - 0.25, lw, leaf, T);
-                    else b('box', nn, yb + 0.2, h0 + 0.05, lw, z1 - 0.25, 0.06, leaf, T);
+                    // Hoja (u hojas, si es ancha) cerrada en el hueco: se abre hacia dentro con E (doorLeaves)
+                    const leaf = o.doorColor || '#5b3a1e', n2 = hl.w > 2 ? 2 : 1, lw = hl.w / n2 - 0.05, nn = sgn[face] * half[face];
+                    for (let j = 0; j < n2; j++) {
+                        const m = n2 === 1 ? a : a + (j ? 1 : -1) * hl.w / 4;
+                        const flip = j === 1, ry = (face < 2 ? 0 : PI / 2) + (flip ? PI : 0);
+                        const [cx, cz] = face < 2 ? [m, nn] : [nn, m], c = Math.cos(ry), s2 = Math.sin(ry);
+                        // Caja en el sistema de la hoja (x a lo largo desde el centro, z hacia fuera de la pared)
+                        const at = (lx, y, lz, sx, sy, sz, col, mat) => b('box', cx + lx * c + lz * s2, y, cz - lx * s2 + lz * c, sx, sy, sz, col, { ...T, ry, ...(mat ? { mat } : {}) });
+                        const y0 = yb + 0.22, hh = z1 - 0.25, dk = shade(leaf, 0.78), lt = shade(leaf, 1.18);
+                        const leafObj = {};
+                        try {
+                            CUR_DOOR = { inward: (flip ? 1 : -1) * sgn[face], leaf: leafObj, main: true };
+                            at(0, y0, 0, lw, hh, 0.14, leaf);
+                            CUR_DOOR = { inward: CUR_DOOR.inward, leaf: leafObj };
+                            for (const sd of [-1, 1]) {
+                                at(0, y0 + 0.22, sd * 0.08, lw * 0.66, hh * 0.38, 0.03, dk);         // cuarterón de abajo
+                                at(0, y0 + hh * 0.55, sd * 0.08, lw * 0.66, hh * 0.33, 0.03, dk);     // y de arriba
+                                at(0, y0 + hh * 0.5, sd * 0.08, lw * 0.8, 0.06, 0.02, lt);           // moldura
+                                at(lw / 2 - 0.13, y0 + 0.98, sd * 0.1, 0.07, 0.16, 0.05, '#a1a1aa', 'metal');   // placa
+                                at(lw / 2 - 0.2, y0 + 1.03, sd * 0.14, 0.16, 0.04, 0.04, '#d4d4d8', 'metal');  // manilla
+                            }
+                        } finally { CUR_DOOR = null; }
+                    }
                 }
             }
         }
@@ -2598,6 +2720,43 @@ const A = {
         b('box', 0.8, 4.9, 0, 1.6, 1.0, 0.04, pick(rng, ['#f8fafc', '#dc2626', '#facc15']));
         b('box', 0, 0, 0, 1.0, 0.8, 1.0, '#57534e');
         return 1;
+    },
+    // Fondo de Socavón (models/socavon, hechos en Blender): cajas de choque con la forma del modelo
+    // Meteorito medio enterrado, con vetas y cristales que brillan (≈ 7 m, asoma 3 m)
+    meteorCore(b, rng) {
+        asProp('meteorito', () => {
+            b('box', 0, -1.6, 0, 6.45, 2.9, 7, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 1.3, 0, 5.1, 1.2, 5.6, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 2.5, 0, 3, 0.6, 3.3, '#1c1a22', { mat: 'stone' });
+        })();
+        return 5;
+    },
+    // Trozo del meteorito (2,5–4 m), algo hundido en el suelo
+    meteorShard(b, rng) {
+        const k = 2.5 + rng() * 1.5;
+        asProp('meteorShard', () => b('box', 0, -0.35 * k / 2.2, 0, k, 1.55 * k / 2.2, k * 0.96, '#1c1a22', { mat: 'stone' }))();
+        return k / 2;
+    },
+    // Laboratorio prefabricado (6 × 2,7 m) con escalón delante (+z)
+    fieldLab(b, rng) {
+        asProp('fieldLab', () => {
+            b('box', 0, 0, 0, 6.1, 3.1, 2.7, '#e5e7eb', { mat: 'metal' });
+            b('box', -0.1, 0, 1.9, 1.4, 0.5, 1.05, '#64748b', { mat: 'metal' });
+        })();
+        return 3.4;
+    },
+    generator(b, rng) {
+        asProp('generator', () => b('box', 0, 0, 0, 2.3, 1.4, 1.2, '#eab308', { mat: 'metal' }))();
+        return 1.3;
+    },
+    // Instrumento de medida sobre trípode, con la lente hacia delante (+z)
+    probe(b, rng) {
+        asProp('probe', () => b('box', 0, 0, 0, 0.8, 2.15, 0.95, '#e5e7eb', { mat: 'metal' }))();
+        return 0.6;
+    },
+    cableReel(b, rng) {
+        asProp('cableReel', () => b('box', 0, 0, 0, 0.9, 1.2, 1.2, '#7c4a21'))();
+        return 0.7;
     },
     // Roca de meteorito oscura
     meteorRock(b, rng) {
@@ -4795,29 +4954,53 @@ const RECIPES = {
     },
     // Estación de investigación en el cráter: cúpula, laboratorios, parabólica, antena y focos
     'Socavón Soterrado': (T) => {
-        // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
-        // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
-        // borde y pista de tierra para bajar; en el borde este, una pequeña instalación con nave,
-        // torre de perforación, cafetería y letrero
-        const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
+        // Cráter (el relieve lo hace Terrain3D: CRATER): en el centro del fondo llano, el meteorito
+        // medio enterrado con grietas moradas alrededor, vallado y rodeado de instrumentos; alrededor,
+        // el campamento de investigación (laboratorios, cúpula, remolque, generadores, antena);
+        // trozos del meteorito por las paredes; focos y torre de vigía en el borde y pista de tierra
+        // para bajar por el oeste; al norte, el almacén
+        const R = 3.4 * T.S, RF = 1.7 * T.S;     // borde y fondo (m)
+        const face = (x, z) => Math.atan2(-x, -z);   // (giro para que el +z local mire al centro)
         T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
         T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
         T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
         // Pista de tierra que baja desde el borde oeste
         T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
-        // Campamento vallado en el fondo, con la puerta mirando a la pista
+        // Campamento vallado en el fondo (puerta hacia la pista) con el meteorito en el centro: grietas
+        // moradas que salen de él, cúpulas, remolques, banderas e instrumentos apuntándole
         T.paintLocal(0, 0, 20, 14, '#78716c');
+        T.put(0, 0, (b) => {
+            for (let k = 0; k < 11; k++) {
+                const a = k * 0.571 + (k % 3) * 0.13, L = 2 + (k * 7 % 4), r0 = 3.6 + L / 2;
+                b.g('rect', Math.sin(a) * r0, Math.cos(a) * r0, 0.45, L, '#a855f7', { ...DECAL, glow: true, ry: a });
+                b.g('rect', Math.sin(a + 0.1) * (r0 + L / 2), Math.cos(a + 0.1) * (r0 + L / 2), 0.28, 1.6, '#7c3aed', { ...DECAL, glow: true, ry: a + 0.5 });   // (rama)
+            }
+            return 0;
+        }, {}, 0, true);
         T.put(0, 0, (b) => { fenceRect(b, 20, 14, '#a1a1aa', { h: 2.2, step: 2.5, post: 0.12, mat: 'metal', gapW: 5 }); return 0; }, {}, -PI / 2, true);
-        T.put(0, 0, A.scaffoldTower, {}, 0, true);
+        T.put(0, 0, A.meteorCore, {}, 0.4, true);
         T.put(-3.6, -6.4, A.researchDome, {}, 0, true);
         T.put(3.6, 6.4, A.researchDome, {}, PI, true);
         T.put(4.6, -6.2, A.siteTrailer, {}, 0, true);
         T.put(-4.6, 6.2, A.siteTrailer, {}, 0, true);
-        T.put(4.8, 1.5, A.dish, {}, 0.6, true);
-        T.put(-5.2, 0.5, A.crates, {}, 0, true);
         for (const [x, z] of [[-6.6, -9.6], [6.6, -9.6], [-6.6, 9.6], [6.6, 9.6]]) T.put(x, z, A.siteFlag, {}, 0, true);
-        // Rocas de meteorito por el fondo y las paredes
-        for (let k = 0; k < 16; k++) { const a = k * 2.4, rr = (0.42 + (k * 37 % 50) / 200) * R; T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorRock, {}, a, true); }
+        for (const [x, z] of [[5.4, 1.2], [-5.4, -1.2], [1.6, 4.8], [-1.6, -4.8]]) T.put(x, z, A.probe, {}, face(x, z), true);
+        // Fuera de la valla: torre de andamios, laboratorios, generadores, antena y cajas (el oeste, libre para la pista)
+        T.put(10.8, 0, A.scaffoldTower, {}, 0, true);
+        T.put(9.8, -9.6, A.fieldLab, {}, face(9.8, -9.6), true);
+        T.put(-6.4, -11.4, A.generator, {}, 0.3, true);
+        T.put(6.2, -11.6, A.cableReel, {}, 0.2, true);
+        T.put(9.8, 9.6, A.fieldLab, {}, face(9.8, 9.6), true);
+        T.put(7.2, 11.2, A.generator, {}, PI - 0.4, true);
+        T.put(-5.6, 12.2, A.cableReel, {}, 1.1, true);
+        T.put(-9.6, -8.6, A.dish, {}, 0.6, true);
+        T.put(-9.6, 8.8, A.crates, {}, 0.2, true);
+        // Trozos del meteorito por el fondo y las paredes (no en la pista del oeste)
+        for (let k = 0; k < 16; k++) {
+            const a = k * 2.4, rr = (0.55 + (k * 37 % 50) / 200) * R;
+            if (Math.abs(Math.sin(a)) < 0.3 && Math.cos(a) < 0) continue;
+            T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorShard, {}, a, true);
+        }
         // Cajas sueltas por el fondo y la pared
         for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
         // Focos y torre de vigía en el borde, mirando hacia dentro
@@ -5134,6 +5317,7 @@ export function layoutTowns(env) {
     groundPlan = [];
     const kit = new Kit();
     KIT = kit; PROPS = []; ELS = []; TREES = [];
+    DOORS.clear();   // (puertas de la generación anterior)
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -5424,6 +5608,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop.items.push(c);
         }
         if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
+        if (it.door) c.door = { inward: it.door.inward, leaf: it.door.leaf, main: it.door.main };
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);
@@ -5969,33 +6154,40 @@ export function buildTownMeshes(scene, towns) {
 
 // Marcas viales nítidas: planos blancos pegados al suelo (los trazos largos, en trozos de 4 m para
 // seguir el relieve). La textura del terreno no tiene resolución para líneas de 20-50 cm.
-let decalMat = null;
+// (cada una con su color; las que llevan glow, que brillan: las grietas del meteorito de Socavón)
+let decalMat = null, glowMat = null;
 function buildRoadDecals(group, towns) {
+    for (const glow of [false, true]) buildDecals(group, towns, glow);
+}
+function buildDecals(group, towns, glow) {
     const list = [];
     for (const p of towns.ground || []) {
-        if (!p.decal) continue;
+        if (!p.decal || !!p.glow !== glow) continue;
         const long = Math.max(p.w, p.h), n = Math.max(1, Math.ceil(long / 4)), alongW = p.w >= p.h;
         const c = Math.cos(p.r), s = Math.sin(p.r);
         for (let k = 0; k < n; k++) {
             const t = (k + 0.5) / n - 0.5, dx = alongW ? t * p.w : 0, dz = alongW ? 0 : t * p.h;
             const wx = tWX(p.x) + dx * c + dz * s, wz = tWZ(p.y) - dx * s + dz * c;
-            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r]);
+            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r, p.c]);
         }
     }
     if (!list.length) return;
-    decalMat ||= new THREE.MeshStandardMaterial({ color: '#f1eee4', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const off = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+    decalMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, ...off });
+    glowMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5, emissive: '#9333ea', emissiveIntensity: 1.1, ...off });
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(geo, decalMat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, glow ? glowMat : decalMat, list.length), col = new THREE.Color();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const S = 8, H = 400;
-    list.forEach(([wx, wz, w, h, r], i) => {
+    list.forEach(([wx, wz, w, h, r, c], i) => {
         const gy = terrainGroundAt((wx + H) / S, (wz + H) / S);
         q.setFromAxisAngle(up, r); v.set(wx, gy + 0.03, wz); sc.set(w, 1, h);
         mesh.setMatrixAt(i, m.compose(v, q, sc));
+        mesh.setColorAt(i, col.set(typeof c === 'string' ? c : '#f1eee4'));
     });
     mesh.receiveShadow = true;
     mesh.userData.shared = false;
-    mesh.name = 'marcas-viales';
+    mesh.name = glow ? 'grietas' : 'marcas-viales';
     group.add(mesh);
 }
 

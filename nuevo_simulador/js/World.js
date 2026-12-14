@@ -18,6 +18,11 @@ const MAX_EXPANSIONS = 30000;
 const clampI = (v) => v < 0 ? 0 : v >= N ? N - 1 : v;
 const cellX = (mx) => clampI(Math.floor(mx / CELL));
 const idxOf = (mx, my) => cellX(my) * N + cellX(mx);
+// Piezas junto a las que va un sitio de cofre aunque estén al aire libre (World.openSlots)
+const OPEN_CHEST = new Set(['meteorito', 'researchDome', 'siteTrailer', 'fieldLab', 'scaffoldTower', 'generator',
+    'shipContainer', 'shipContainerOpen', 'shipContainerThru', 'gantry', 'forklift', 'plane', 'fuelTank', 'raceCar',
+    'carStack', 'carCubes', 'crane', 'crusher', 'truck', 'caravan', 'treeFort', 'boat', 'driveInScreen', 'runeStone',
+    'campfire', 'deck', 'bigTomato']);
 const centerOf = (i) => (i + 0.5) * CELL;
 
 export const World = {
@@ -40,10 +45,10 @@ export const World = {
     },
 
     // Piezas de contenedor abierto que tocan (mx, my) con un margen r (unidades de mapa)
-    _thinHits(mx, my, r = 0) {
+    _thinHits(mx, my, r = 0, list = this.thin) {
         const out = [];
-        if (this.thin) for (const t of this.thin) {
-            if (!t.ob.alive) continue;
+        if (list) for (const t of list) {
+            if (t.ob.alive === false || t.ob.hp <= 0) continue;
             const dx = mx - t.x, dy = my - t.y;
             const u = dx * t.c - dy * t.s, v = dx * t.s + dy * t.c;   // (a los ejes de la pieza)
             if (Math.abs(u) <= t.hx + r && Math.abs(v) <= t.hy + r) out.push(t);
@@ -66,11 +71,13 @@ export const World = {
     },
     // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z mete el cuerpo en una pared de un contenedor abierto?
     thinBlocked(x0, y0, x1, y1, z) {
-        if (!this.thin || !this.thin.length) return false;
+        // (y las hojas de las puertas abiertas: World.doorThin, de Towns3D)
+        const L = this.doorThin && this.doorThin.length ? [...(this.thin || []), ...this.doorThin] : this.thin;
+        if (!L || !L.length) return false;
         const R = 0.045;   // (0,35 m: dentro caben, entre las paredes)
         const wall = (t) => t.lo < z + 2.2 && t.hi > z + 0.5;
-        const was = new Set(this._thinHits(x0, y0, R).filter(wall));
-        return this._thinHits(x1, y1, R).some(t => wall(t) && !was.has(t));
+        const was = new Set(this._thinHits(x0, y0, R, L).filter(wall));
+        return this._thinHits(x1, y1, R, L).some(t => wall(t) && !was.has(t));
     },
 
     // Altura de la superficie de un objeto sólido o roca en (mx, my) si zRef está cerca o encima
@@ -446,7 +453,10 @@ export const World = {
         const inside = [];
         const own = spot && this.chestEdits?.[spot]?.spots;
         if (own) for (const [x, y, z, rot] of own) inside.push({ x, y, z, rot: rot || 0 });
-        else for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
+        else {
+            for (const B of this.buildings || []) for (const s of B.slots) if (accept(s.x, s.y)) inside.push(s);
+            for (const s of this.openSlots || []) if (accept(s.x, s.y)) inside.push(s);   // (y fuera, en lo importante)
+        }
         const out = pick(inside, [], n);
         if (out.length < n) {
             const outside = [];
@@ -789,6 +799,7 @@ function roofHeight(roof, mx, my, pad = 0) {
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {
     mueble: 'wood',
+    meteorito: 'stone', meteorShard: 'stone', fieldLab: 'metal', generator: 'metal', probe: 'metal', cableReel: 'wood',
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
     roof: 'wood', campfire: 'wood', planter: 'stone', grave: 'stone', runeStone: 'stone', stoneLantern: 'stone', saltPile: 'stone',
@@ -1050,6 +1061,36 @@ export function initWorld() {
             }
         }
 
+        // Sitios de cofre fuera de los edificios, en lo importante de las zonas abiertas: uno junto a cada
+        // pieza grande (meteorito y campamento de Socavón, contenedores, aviones, coches de carreras,
+        // chatarra, caravanas...), de espaldas a ella; en los contenedores abiertos, dentro
+        W.openSlots = [];
+        const near = (x, y) => W.openSlots.some(o => Math.hypot(o.x - x, o.y - y) < 0.35);
+        for (const ob of propObj.values()) {
+            if (!OPEN_CHEST.has(ob.name) || !ob.items.length) continue;
+            let big = ob.items[0];
+            for (const it of ob.items) if (it[3] * it[4] * it[5] > big[3] * big[4] * big[5]) big = it;
+            const a = big[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
+            const ox = (big[0] + HALF) / S, oy = (big[2] + HALF) / S;
+            if (ob.thin) {   // (contenedor abierto: en el suelo de dentro)
+                if (!near(ox, oy)) W.openSlots.push({ x: ox, y: oy, z: big[1] + 0.2, rot: a });
+                continue;
+            }
+            // Lados de la caja más grande (los largos primero), a 1 m de ella
+            const hx = big[3] / 2 + 1.0, hz = big[5] / 2 + 1.0;
+            const sides = [[0, hz], [0, -hz], [hx, 0], [-hx, 0]];
+            if (big[3] > big[5]) sides.sort((p, q) => Math.abs(q[1]) - Math.abs(p[1])); else sides.sort((p, q) => Math.abs(q[0]) - Math.abs(p[0]));
+            for (const [lx, lz] of sides) {
+                const x = ox + (lx * ca + lz * sa) / S, y = oy + (-lx * sa + lz * ca) / S;
+                if (x < 1 || y < 1 || x > 99 || y > 99) continue;
+                const k = idxOf(x, y);
+                if (!W.isWalkable(x, y) || W.indoor[k] || W.water[k] || W.thinAt(x, y) || near(x, y)) continue;
+                if (Math.abs(W.ground[k] - big[1]) > 1.2) continue;   // (no en una cuesta)
+                W.openSlots.push({ x, y, z: W.ground[k], rot: Math.atan2(x - ox, y - oy) });
+                break;
+            }
+        }
+
         // Vegetación: rocas sólidas, copas de árbol que tapan la vista (cada ejemplar es un objeto rompible)
         const veg = data.vegetation;
         const addCanopy = (ob, x, y, dens, lo, hi) => {
@@ -1124,10 +1165,12 @@ export function initWorld() {
             }
             // Puertas que de verdad se pueden cruzar (alguna da contra la pared maciza del edificio de al
             // lado) y su punto de fuera en suelo transitable
+            W._allDoorsOpen = true;   // (las hojas cerradas no cuentan: se abren)
             nav.doors = nav.doors.filter(d => {
                 const z = nav.nodes[d.node].z + 1.0;
                 return !(W.mapHit && W.mapHit(d.out[0], d.out[1], z, d.in[0], d.in[1], z));
             });
+            W._allDoorsOpen = false;
             for (const d of nav.doors) {
                 const w = W.nearestWalkable(d.out[0], d.out[1], 1);
                 if (w) d.out = [w.x, w.y];
