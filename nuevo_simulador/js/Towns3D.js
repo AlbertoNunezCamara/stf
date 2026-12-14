@@ -1197,6 +1197,11 @@ function shell(b, rng, w, d, floors, o = {}) {
         shop: (f) => (f === 0 ? shuffle(['escaparate', 'trastienda', 'escaparate', 'cajas', 'libreria', 'cafeteria', 'escaparate'])
             : shuffle(['oficina', 'trastienda', 'cajas', 'escritorio', 'trastienda', 'estudio'])),
         store: () => shuffle(['cajas', 'trastienda', 'oficina', 'cajas', 'lavadero', 'trastienda', 'escritorio', 'cajas']),
+        barn: () => shuffle(['heno', 'cajas', 'heno', 'trastienda', 'heno', 'lavadero', 'cajas']),
+        greenhouse: () => shuffle(['escaparate', 'cajas', 'escaparate', 'libreria', 'trastienda']),   // (estantes con plantas)
+        junk: () => shuffle(['oficina', 'escritorio', 'cajas', 'trastienda', 'tele', 'barra', 'cajas']),
+        snack: () => shuffle(['barra', 'cafeteria', 'cocinita', 'comedor', 'barra', 'cajas']),
+        gas: () => shuffle(['escaparate', 'trastienda', 'cafeteria', 'barra', 'cajas', 'escaparate']),
         // Edificios especiales
         chapel: () => shuffle(['libreria', 'lectura', 'recibidor', 'libreria', 'comedor', 'musica']),
         castle: (f) => (f === 0 ? shuffle(['comedor', 'salonvintage', 'libreria', 'barra', 'cocina', 'lectura', 'comedor'])
@@ -1230,7 +1235,8 @@ function shell(b, rng, w, d, floors, o = {}) {
                 if (!edge) {
                     const c = plan.indexOf('comedor');
                     if (c >= 0) { plan.splice(c, 1); kind = 'comedor'; }
-                    else if ((o.furn === 'office' && rng() < 0.4) || (o.furn === 'store' && rng() < 0.6)) kind = 'cajas';
+                    else if ((o.furn === 'office' && rng() < 0.4) || ((o.furn === 'store' || o.furn === 'junk') && rng() < 0.6)) kind = 'cajas';
+                    else if (o.furn === 'barn' && rng() < 0.7) kind = rng() < 0.6 ? 'heno' : 'cajas';
                     else continue;
                 }
                 else { kind = plan[pk % plan.length]; pk++; }
@@ -2452,7 +2458,7 @@ const A = {
     // Oficina de ladrillo del desguace: dos plantas, arco de ventana, peto con remate y claraboyas
     junkOffice(b, rng) {
         const [w, d] = b.fit(8, 8), h = 2 * WALL_H, brick = '#8a4b3c', trim = '#a8a29e';
-        const { r, hollow } = body(b, rng, w, d, 2, brick, { mat: 'stone', furn: 'store', frame: '#3f3f46', inner: '#c8b8a6', floor: '#6b6258', doorColor: '#3f3f46', winP: 0.55, partition: false });
+        const { r, hollow } = body(b, rng, w, d, 2, brick, { mat: 'stone', furn: 'junk', frame: '#3f3f46', inner: '#c8b8a6', floor: '#6b6258', doorColor: '#3f3f46', winP: 0.55, partition: false });
         if (!hollow) b('box', 0, 0, 0, w, h, d, brick);
         ring(r, w, d, 0, 0.6, '#5b3a30', 0.1);
         ring(r, w, d, h, 0.9, brick, 0.3);
@@ -3154,7 +3160,7 @@ const A = {
     },
     greenhouse(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 8, 8), Math.min(o.d || 18, 18));
-        const { r, hollow } = body(b, rng, w, d, 1, '#e0f2fe', { mat: 'metal', furn: 'barn', winP: 1, glass: '#dbeafe', frame: '#f8fafc', inner: '#f0f9ff', floor: '#65a30d', partition: false, doorColor: '#f8fafc' });
+        const { r, hollow } = body(b, rng, w, d, 1, '#e0f2fe', { mat: 'metal', furn: 'greenhouse', winP: 1, glass: '#dbeafe', frame: '#f8fafc', inner: '#f0f9ff', floor: '#65a30d', partition: false, doorColor: '#f8fafc' });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, '#dbeafe', { mat: 'glass' });
         r('gable', 0, WALL_H, 0, w, 1.8, d, '#dbeafe', { mat: 'glass' });
         for (let z = -d / 2; z <= d / 2 + 0.01; z += CELL) r('box', 0, WALL_H - 0.1, z, w + 0.1, 0.1, 0.1, '#f8fafc', { mat: 'metal' });
@@ -3969,7 +3975,7 @@ const A = {
     },
     snackBar(b, rng) {
         b.fit(12, 8);
-        const { r, hollow } = body(b, rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.8, frame: '#dc2626', doorColor: '#1f2937', partition: false });
+        const { r, hollow } = body(b, rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'snack', winP: 0.8, frame: '#dc2626', doorColor: '#1f2937', partition: false });
         r('box', 0, WALL_H, 0, 12.6, 0.4, 8.6, '#dc2626');
         if (!hollow) b('box', 0, 0.9, 4.05, 7, 1.4, 0.1, '#1f2937', { mat: 'glass' });
         r('box', 0, 2.5, 4.9, 9, 0.15, 1.8, '#dc2626', { rx: -0.2 });
@@ -3987,7 +3993,7 @@ const A = {
         for (const x of [-4, 0, 4]) { b('box', x, 0, 0, 1, 1.7, 0.7, '#ef4444'); b('box', x, 0, 0, 1.6, 0.25, 4, '#9ca3af'); b('box', x, 1.2, 0.36, 0.6, 0.35, 0.02, '#a3e635', { mat: 'neon' }); }
         b.g('rect', 0, 0, 22, 16, GC.paving);
         b.g('rect', 0, -11, 14, 10, GC.pavingDark);
-        const { r: t, hollow } = body(sub(b, 0, -12), rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.9, frame: '#e5e7eb', doorColor: '#1f2937', partition: false });
+        const { r: t, hollow } = body(sub(b, 0, -12), rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'gas', winP: 0.9, frame: '#e5e7eb', doorColor: '#1f2937', partition: false });
         if (!hollow) b('box', 0, 0.3, -7.95, 8, 2.6, 0.12, PAL.glass, { mat: 'glass' });
         t('box', 0, WALL_H, 3.7, 8, 1.2, 0.4, '#f43f5e', { mat: 'neon' });
         t('box', 0, WALL_H, 0, 12.4, 0.35, 8.4, '#dc2626');
