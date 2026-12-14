@@ -45,7 +45,7 @@ function objSurfaceAt(x, y, zRef = Infinity) {
     let best = -Infinity;
     if (list) for (const c of list) {
         const ob = World.objects[c.obj];
-        if (!ob || !ob.alive || ob.kind === 'tree' || c.hi == null) continue;
+        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt)
         if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
     }
     return best;
@@ -328,7 +328,7 @@ function vertical(p, match, inp, dt, now) {
         if (wantJump) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
-            const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z));
+            const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z), World.thinCeilingAt(p.x, p.y, z));
             if (c < z + JUMP_V * JUMP_V / (2 * GRAVITY) + HEAD_H) underLip(p, match, inp, z);
         }
         if (p.airborne) p._fallFrom = z;
@@ -345,7 +345,7 @@ function vertical(p, match, inp, dt, now) {
         z += p.vz * dt;
         // Techo (construcción o planta de un edificio): la cabeza choca y empieza a caer
         if (p.vz > 0) {
-            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0));
+            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0), World.thinCeilingAt(p.x, p.y, z0));
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
@@ -432,8 +432,8 @@ function stepMove(p, match, v, dt) {
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
-    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }

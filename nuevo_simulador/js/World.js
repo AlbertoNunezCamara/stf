@@ -39,9 +39,44 @@ export const World = {
         return !this.blocked[k] && this.water[k] !== 2;
     },
 
+    // Piezas de contenedor abierto que tocan (mx, my) con un margen r (unidades de mapa)
+    _thinHits(mx, my, r = 0) {
+        const out = [];
+        if (this.thin) for (const t of this.thin) {
+            if (!t.ob.alive) continue;
+            const dx = mx - t.x, dy = my - t.y;
+            const u = dx * t.c - dy * t.s, v = dx * t.s + dy * t.c;   // (a los ejes de la pieza)
+            if (Math.abs(u) <= t.hx + r && Math.abs(v) <= t.hy + r) out.push(t);
+        }
+        return out;
+    },
+    // ¿Dentro (en planta) de un contenedor abierto que sigue en pie?
+    thinAt(mx, my) { return this._thinHits(mx, my).length > 0; },
+    // Lo más alto que se pisa ahí (suelo, techo) sin pasar de zRef + 0,6
+    thinSurfaceAt(mx, my, zRef = Infinity) {
+        let best = -Infinity;
+        for (const t of this._thinHits(mx, my)) if (t.hi <= zRef + 0.6 && t.hi > best) best = t.hi;
+        return best;
+    },
+    // Lo más bajo por encima de la cabeza (techo del contenedor) para unos pies en z
+    thinCeilingAt(mx, my, z) {
+        let best = Infinity;
+        for (const t of this._thinHits(mx, my)) if (t.lo >= z + 0.5 && t.lo < best) best = t.lo;
+        return best;
+    },
+    // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z mete el cuerpo en una pared de un contenedor abierto?
+    thinBlocked(x0, y0, x1, y1, z) {
+        if (!this.thin || !this.thin.length) return false;
+        const R = 0.045;   // (0,35 m: dentro caben, entre las paredes)
+        const wall = (t) => t.lo < z + 2.2 && t.hi > z + 0.5;
+        const was = new Set(this._thinHits(x0, y0, R).filter(wall));
+        return this._thinHits(x1, y1, R).some(t => wall(t) && !was.has(t));
+    },
+
     // Altura de la superficie de un objeto sólido o roca en (mx, my) si zRef está cerca o encima
     solidSurfaceAt(mx, my, zRef) {
         if (!this.ready || mx < 0 || my < 0 || mx > 100 || my > 100) return -Infinity;
+        if (this.thinAt(mx, my)) return this.thinSurfaceAt(mx, my, typeof zRef === 'number' ? zRef : Infinity);
         const k = idxOf(mx, my);
         // Tejados a dos aguas: la altura exacta del faldón (en la rejilla solo cabe la de la cumbrera)
         const rl = this.roofCells && this.roofCells.get(k);
@@ -999,6 +1034,18 @@ export function initWorld() {
                 const k = j * N + i;
                 if (!W.roofCells.has(k)) W.roofCells.set(k, []);
                 W.roofCells.get(k).push(ob);
+            }
+        }
+
+        // Contenedores abiertos: se entra (el humano). Sus piezas como cajas giradas, en unidades de mapa:
+        // paredes que cortan el paso, suelo y techo que se pisan (thinAt / thinSurfaceAt / thinBlocked)
+        W.thin = [];
+        for (const ob of propObj.values()) {
+            if (ob.name !== 'shipContainerOpen' && ob.name !== 'shipContainerThru') continue;
+            ob.thin = true;
+            for (const it of ob.items) {
+                const a = it[8] || 0;
+                W.thin.push({ ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] });
             }
         }
 

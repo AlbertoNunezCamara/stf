@@ -4738,12 +4738,10 @@ const RECIPES = {
         for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
         T.put(0, -(R + 3), A.watchtower, {}, 0, true);
         // Almacén del borde este: dos naves de chapa (una con el tejado hundido) sobre una explanada de tierra,
-        // patio de hormigón con muro bajo, y dentro contenedores (alguno abierto), estanterías y palés
-        const E = 44;   // (las naves caen en la cuadrícula de 4 m: así su contenido queda centrado)
-        T.paintLocal(E + 4, 0, 34, 44, '#6b4a33', 0, 5);
-        T.paintLocal(E - 14, 14, 10, 16, '#8b8b86', 0, 8);
-        T.put(E - 14, 14, (b) => { fenceRect(b, 10, 16, '#6b7280', { h: 1.3, step: 2.4, post: 0.3, solid: true, rails: [], gapW: 4 }); return 0; }, {}, PI / 2, true);
-        const barns = [[E + 6, -10, false], [E - 2, 14, true]];
+        // y dentro contenedores (alguno abierto), estanterías y palés
+        // (las naves caen en la cuadrícula de 4 m: centros en x, z ≡ 2 (mód. 4) para que su contenido quede centrado)
+        T.paintLocal(46, 2, 36, 52, '#6b4a33', 0, 5);
+        const barns = [[38, 2, true], [54, 2, false]];   // (en paralelo, la primera pegada al borde del socavón)
         for (const [x, z, broken] of barns) {
             T.put(x, z, A.metalBarn, { w: 20, d: 12, broken }, PI / 2, true);
             // Dentro (la nave va girada: su largo es z): contenedores a un lado, estanterías al otro, palés
@@ -4753,12 +4751,12 @@ const RECIPES = {
             T.put(x + 1.2, z - 6.5, A.pallet, { n: 3 }, 0.3, true);
             T.put(x + 1.4, z + 6.8, A.pallet, { n: 1 }, -0.2, true);
         }
-        // Fuera: contenedor verde, palés y bidones
-        T.put(E + 14, 6, A.shipContainer, { color: '#15803d' }, 0.1, true);
-        for (const [x, z, n] of [[E + 13, -18, 2], [E + 15, -16, 1], [E - 8, -16, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
-        T.put(E - 14, -4, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
-        T.put(E - 6, -20, A.forklift, {}, 0.8, true);
-        for (const z of [-22, 22]) T.put(E - 12, z, A.lamp, {}, 0, true);
+        // Fuera: contenedor verde, palés, camión, carretilla y farolas
+        T.put(46, 21, A.shipContainer, { color: '#15803d', open: 'one' }, PI / 2 + 0.05, true);
+        for (const [x, z, n] of [[38, 20, 2], [40, 23, 1], [55, 21, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
+        T.put(46, -17, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI / 2, true);
+        T.put(57, -18, A.forklift, {}, 0.8, true);
+        for (const z of [-22, 24]) T.put(62, z, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {
