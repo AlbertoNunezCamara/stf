@@ -1015,7 +1015,12 @@ export class Viewer3D {
             // Lejos se anima menos a menudo
             const d = cam.distanceTo(a.group.position);
             a.skAcc += dt;
-            if (a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) continue;
+            if (a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) {
+                // Entre una actualización y otra el muñeco vuelve a colocar el arma: se pega otra vez a la mano
+                const kind = a.heldKind, item = kind && a.held[kind];
+                if (a.skHands && d < 160 && item && item.visible) this.gripItem(a, kind, item);
+                continue;
+            }
             const sdt = a.skAcc; a.skAcc = 0;
             v.copy(a.group.position).sub(a.skLast); v.y = 0;
             a.skLast.copy(a.group.position);
@@ -1031,14 +1036,41 @@ export class Viewer3D {
             if (st.glide && d < 90) {      // agarrado al planeador, brazos arriba
                 reachTo(a.sk, 'l', a.group.localToWorld(v.set(0.55, 3.7, 0.15)).clone());
                 reachTo(a.sk, 'r', a.group.localToWorld(v.set(-0.55, 3.7, 0.15)).clone());
-            } else if (d < 90 && !st.noHands) {
-                const kind = a.heldKind, item = kind && a.held[kind];
-                if (item && item.visible) {
-                    const hand = (arm) => arm.localToWorld(v.set(0, -0.86, 0)).clone();
-                    if (isGun(kind)) { reachTo(a.sk, 'r', hand(a.armL)); reachTo(a.sk, 'l', hand(a.armR)); }
-                    else reachTo(a.sk, 'l', hand(a.armR));
-                }
             }
+            a.skHands = !st.glide && !st.noHands;
+            // Trepando, derribado o planeando no se lleva nada en la mano (no puede quedar flotando)
+            const held = a.heldKind && a.held[a.heldKind];
+            if (!a.skHands && held && held.visible && !isGun(a.heldKind)) { held.visible = false; a.skHid = held; }
+            else if (a.skHands && a.skHid) { if (a.skHid === held) held.visible = true; a.skHid = null; }
+            if (a.skHands && d < 160) {
+                const kind = a.heldKind, item = kind && a.held[kind];
+                if (item && item.visible) this.gripItem(a, kind, item);
+            }
+        }
+    }
+
+    // Manos al objeto y objeto a la mano: los brazos del personaje no miden lo mismo que los del muñeco
+    // de cajas, así que primero se estiran hacia donde el muñeco pone el objeto (IK) y luego el objeto
+    // se mueve hasta donde ha quedado la mano de verdad (sin cambiar hacia dónde apunta)
+    gripItem(a, kind, item) {
+        const sk = a.sk, V = THREE.Vector3;
+        const end = (arm) => arm.localToWorld(new V(0, -0.86, 0));
+        const palm = (side) => {     // un poco más allá de la muñeca, en la palma
+            const h = sk.bones['hand_' + side].getWorldPosition(new V()), l = sk.bones['lowerarm_' + side].getWorldPosition(new V());
+            return h.add(h.clone().sub(l).normalize().multiplyScalar(0.07));
+        };
+        if (isGun(kind)) {
+            const grip = end(a.armL), support = end(a.armR);
+            reachTo(sk, 'r', grip);
+            const delta = palm('r').sub(grip);                       // cuánto se queda corta la mano
+            const p0 = item.parent.worldToLocal(grip.clone()), p1 = item.parent.worldToLocal(grip.clone().add(delta));
+            item.position.add(p1.sub(p0));
+            item.updateMatrixWorld(true);
+            reachTo(sk, 'l', support.add(delta));
+        } else {
+            reachTo(sk, 'l', end(a.armR));
+            item.position.copy(item.parent.worldToLocal(palm('l')));
+            item.updateMatrixWorld(true);
         }
     }
 
