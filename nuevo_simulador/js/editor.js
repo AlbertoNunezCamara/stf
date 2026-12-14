@@ -1553,7 +1553,7 @@ function chestClick(e) {
 function chestsPage() {
     const n = chests[chestTown]?.n ?? defaultCount(chestTown), spots = chestSpotsOf(chestTown), custom = !!chests[chestTown]?.spots;
     return `<div class="opts"><label>Pueblo<select id="chest-town">${TOWNS.map(t => `<option${t === chestTown ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label>Cofres por partida <output>${n}</output><input type="range" id="chest-n" min="0" max="40" step="1" value="${n}"></label>
+        <label>Cofres por partida <output>${n}</output><input type="range" id="chest-n" min="0" max="150" step="1" value="${n}"></label>
         <p>${spots.length} sitios ${custom ? 'puestos a mano' : 'de siempre'}. En cada partida salen ${Math.min(n, spots.length) || 0}${n > spots.length ? ` (y ${n - spots.length} fuera, junto a los edificios)` : ''}, bien repartidos.</p></div>
         <div class="tiles">${[
         { water: 'chest-add', icon: 'chest', label: 'Añadir cofre', on: addingChest, title: 'Clic en el mapa para poner un sitio de cofre' },
