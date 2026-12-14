@@ -11,6 +11,9 @@ import * as THREE from 'three';
 const DIR = new URL('../models/', import.meta.url).href;
 // nombre del arquetipo -> modelos (se elige uno por objeto, siempre el mismo) y cómo ajustarlo:
 //   fit 'long': el lado largo del modelo = el de las cajas; 'height': la altura; turn: giro extra (rad)
+// Colores de los contenedores (modelos) y su color de referencia, para elegir el más parecido
+const CONT = ['rojo', 'azul', 'verde', 'gris', 'naranja'];
+const CONT_RGB = [[0.55, 0.06, 0.04], [0.05, 0.16, 0.45], [0.06, 0.3, 0.1], [0.32, 0.35, 0.38], [0.85, 0.25, 0.05]];
 const SWAP = {
     car: { files: ['ciudad/coche_1.glb', 'ciudad/coche_2.glb', 'ciudad/todoterreno.glb', 'ciudad/deportivo_1.glb', 'ciudad/deportivo_2.glb', 'ciudad/furgoneta.glb', 'ciudad/pickup.glb', 'ciudad/policia.glb'], fit: 'long' },
     bench: { files: ['ciudad/banco.glb'], fit: 'long' },
@@ -32,8 +35,12 @@ const SWAP = {
     // Almacén (models/almacen, hechos en Blender: estantería con cajas del Furniture Kit de Kenney, CC0)
     rackShelf: { files: ['almacen/estanteria.glb'], fit: 'long' },
     // (contenedor: modelo de Clint Chilcott en poly.pizza, coloreado y abierto en Blender; palés hechos en Blender)
-    shipContainer: { files: ['rojo', 'azul', 'verde', 'gris', 'naranja'].map(c => `almacen/contenedor_${c}.glb`), fit: 'long' },
-    shipContainerOpen: { files: ['rojo', 'azul', 'verde'].map(c => `almacen/contenedor_${c}_abierto.glb`), fit: 'long', turn: Math.PI, double: true },   // (por dentro se ven las caras de atrás)
+    // (byColor: el modelo del color más parecido al de las cajas)
+    shipContainer: { files: CONT.map(c => `almacen/contenedor_${c}.glb`), fit: 'long', byColor: true },
+    shipContainerOpen: { files: CONT.map(c => `almacen/contenedor_${c}_abierto.glb`), fit: 'long', turn: Math.PI, double: true, byColor: true },   // (por dentro se ven las caras de atrás)
+    shipContainerThru: { files: CONT.map(c => `almacen/contenedor_${c}_pasante.glb`), fit: 'long', double: true, byColor: true },
+    // Conjuntos de muebles (models/muebles: Furniture Kit de Kenney, CC0, montados en Blender)
+    ...Object.fromEntries(['cocina', 'dormitorio', 'salon', 'escritorio', 'libreria', 'tele', 'cajas', 'bano', 'heno'].map(n => ['f_' + n, { files: [`muebles/${n}.glb`], fit: 'long', turn: Math.PI }])),
     pallet: { files: ['almacen/pale.glb'], fit: 'long' },
     palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },
     f_counter: { files: ['interior/Kitchen_2Drawers.obj', 'interior/Kitchen_3Drawers.obj'], fit: 'long' },
@@ -159,7 +166,13 @@ function placeModels(group, towns, models) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (const g of groups) {
         const sw = SWAP[g.name], f = frameOf(g.items);
-        const file = sw.files[hash((g.id || '') + f.x.toFixed(1) + f.z.toFixed(1)) % sw.files.length], md = models.get(file);
+        let fi = hash((g.id || '') + f.x.toFixed(1) + f.z.toFixed(1)) % sw.files.length;
+        if (sw.byColor && typeof g.items[0][6] === 'string') {   // (color de la caja más parecido)
+            const c = new THREE.Color(g.items[0][6]);
+            let bd = Infinity;
+            CONT_RGB.forEach((q, i) => { const d = (c.r - q[0]) ** 2 + (c.g - q[1]) ** 2 + (c.b - q[2]) ** 2; if (d < bd) { bd = d; fi = i; } });
+        }
+        const file = sw.files[fi], md = models.get(file);
         if (!md) continue;
         // El lado largo del modelo con el lado largo de las cajas
         const boxLong = f.w >= f.d ? 'x' : 'z', mdLong = md.size.x >= md.size.z ? 'x' : 'z';

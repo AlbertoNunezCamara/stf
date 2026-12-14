@@ -361,6 +361,8 @@ function setPieceVisible(q, on) {
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
+// Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
+const KIT_FURN = { cocina: [3.55, 0.93, 2.26], dormitorio: [3.73, 2.32, 1.44], salon: [3.24, 2.55, 1.35], escritorio: [2.81, 1.16, 1.78], libreria: [2.19, 0.52, 1.85], tele: [2.46, 0.52, 1.58], cajas: [1.77, 0.99, 1.16], bano: [4.11, 1.16, 1.16], heno: [2.45, 1.0, 1.43] };
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
@@ -1137,23 +1139,19 @@ function shell(b, rng, w, d, floors, o = {}) {
         } else if (kind === 'counter') {
             s('box', 0, 0.2, 0, 2.6, 1.0, 0.8, pick(rng, ['#e5e7eb', '#a16207', '#334155']), FNR());
             s('box', 0, 1.2, 0, 2.7, 0.06, 0.9, '#f8fafc', FNR());
-        } else if (kind === 'crates') {
-            s('box', 0, 0.2, 0, 1.2, 1.2, 1.2, '#a0522d', FNR());
-            if (rng() < 0.6) s('box', 0.1, 1.4, 0, 0.9, 0.9, 0.9, '#8b5a2b', FNR());
-        } else if (kind === 'hay') {
-            s('box', 0, 0.2, 0, 1.6, 0.9, 1.0, '#eab308', FNR()); s('box', 0.2, 1.1, 0, 1.4, 0.8, 0.9, '#ca8a04', FNR());
-        } else if (kind === 'rug') {
-            s('box', 0, 0.21, 0, 2.2, 0.02, 1.5, pick(rng, ['#9f1239', '#1e3a8a', '#92400e', '#3f6212']), FNR());
+        } else if (KIT_FURN[kind]) {   // (conjunto del Furniture Kit: una caja de su tamaño, que se dibuja con el modelo)
+            const [fw, fd, fh] = KIT_FURN[kind];
+            s('box', 0, 0.2, 0, fw, fh, fd, '#a8a29e', FNR());
         }
     };
     const SETS = {
-        home: ['bed', 'sofa', 'table', 'shelf', 'rug', 'table', 'sofa'],
-        shop: ['counter', 'shelf', 'shelf', 'table', 'shelf'],
-        store: ['crates', 'shelf', 'crates', 'counter'],
-        barn: ['hay', 'crates', 'hay', 'hay'],
+        home: ['dormitorio', 'salon', 'cocina', 'escritorio', 'libreria', 'tele', 'bano', 'table', 'bed', 'sofa'],
+        shop: ['counter', 'shelf', 'libreria', 'cajas', 'escritorio', 'shelf'],
+        store: ['cajas', 'shelf', 'cajas', 'counter', 'escritorio'],
+        barn: ['heno', 'cajas', 'heno', 'heno'],
         none: [],
     }[o.furn || 'home'] || ['table'];
-    const CENTER_OK = new Set(['table', 'rug', 'crates', 'hay']);
+    const CENTER_OK = new Set(['table', 'cajas', 'heno']);
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
@@ -1167,12 +1165,13 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (!SETS.length) continue;
             const kind = pick(rng, SETS);
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
-            if (j === 0) { oz = -CELL / 2 + 0.75; rot = 0; }
-            else if (j === nz - 1) { oz = CELL / 2 - 0.75; rot = PI; }
-            else if (i === 0) { ox = -CELL / 2 + 0.75; rot = -PI / 2; }
-            else if (i === nx - 1) { ox = CELL / 2 - 0.75; rot = PI / 2; }
+            const fd = KIT_FURN[kind] ? KIT_FURN[kind][1] : 0, off = KIT_FURN[kind] ? CELL / 2 - fd / 2 - 0.15 : CELL / 2 - 0.75;
+            if (j === 0) { oz = -off; rot = 0; }
+            else if (j === nz - 1) { oz = off; rot = PI; }
+            else if (i === 0) { ox = -off; rot = -PI / 2; }
+            else if (i === nx - 1) { ox = off; rot = PI / 2; }
             else if (!CENTER_OK.has(kind)) continue;
-            if (kind === 'rug' || kind === 'table') { ox = 0; oz = 0; }
+            if (kind === 'table') { ox = 0; oz = 0; }
             FP = floorMap.get(key(i, j) + ',' + f) || null;
             item(tx + ox, yb, tz + oz, rot, kind);
             FP = null;
@@ -1235,6 +1234,20 @@ function glue(b, info, w, d, floors) {
     };
     Object.assign(f, b);
     return f;
+}
+// Contenedor marítimo alto (3,4 m: cabe el jugador, que mide 2,85), un objeto rompible que se dibuja con modelo
+// (Models3D: shipContainer…). open: null (cerrado), 'one' (sin puertas en +z) o 'both' (abierto por los dos
+// extremos); los abiertos tienen suelo, paredes y techo para poder entrar y subirse encima.
+const CONT_H = 3.4;
+function shipBox(b, x, y, z, color, open = null, ry = 0) {
+    const s = sub(b, x, z, ry, y);
+    asProp(open === 'both' ? 'shipContainerThru' : open ? 'shipContainerOpen' : 'shipContainer', () => {
+        if (!open) { s('box', 0, 0, 0, 2.45, CONT_H, 6.1, color, { mat: 'metal' }); return; }
+        for (const sg of [-1, 1]) s('box', sg * 1.15, 0, 0, 0.15, CONT_H, 6.1, color, { mat: 'metal' });
+        s('box', 0, CONT_H - 0.15, 0, 2.45, 0.15, 6.1, color, { mat: 'metal' });
+        s('box', 0, 0, 0, 2.3, 0.2, 6.1, '#4b3b2c', { mat: 'metal' });   // (suelo)
+        if (open === 'one') s('box', 0, 0, -2.98, 2.45, CONT_H, 0.15, color, { mat: 'metal' });
+    })();
 }
 function body(b, rng, w, d, floors, color, o = {}) {
     const sh = shell(b, rng, w, d, floors, { wall: color, ...o });
@@ -2680,14 +2693,7 @@ const A = {
     },
     // Contenedor marítimo (se dibuja con modelo: Models3D 'shipContainer'); o.open: sin puertas
     shipContainer(b, rng, o = {}) {
-        asProp(o.open ? 'shipContainerOpen' : 'shipContainer', () => {
-            const c = o.color || pick(rng, ['#b91c1c', '#1d4ed8', '#15803d', '#ea580c', '#64748b']);
-            if (!o.open) { b('box', 0, 0, 0, 2.45, 2.6, 6.1, c, { mat: 'metal' }); return; }
-            // Abierto (sin puertas en +z): paredes, fondo y techo, para poder entrar
-            for (const sg of [-1, 1]) b('box', sg * 1.15, 0, 0, 0.15, 2.6, 6.1, c, { mat: 'metal' });
-            b('box', 0, 0, -2.98, 2.45, 2.6, 0.15, c, { mat: 'metal' });
-            b('box', 0, 2.45, 0, 2.45, 0.15, 6.1, c, { mat: 'metal' });
-        })();
+        shipBox(b, 0, 0, 0, o.color || pick(rng, PAL.containers), o.open === true ? 'one' : o.open || null);
         return 3.4;
     },
     // Palé (o una pila de n palés, que se rompe entera)
@@ -3305,9 +3311,9 @@ const A = {
         for (let i = 0; i < n; i++) {
             const layers = 1 + Math.floor(rng() * maxL);
             for (let l = 0; l < layers; l++) {
-                const c = pick(rng, o.colors || PAL.containers);
-                b('box', i * 2.7 - (n - 1) * 1.35, l * 2.62, (rng() - 0.5) * 0.4, 2.45, 2.6, 6.1, c);
-                b('box', i * 2.7 - (n - 1) * 1.35, l * 2.62 + 0.3, 3.07, 2.2, 2.0, 0.05, '#1f2937');
+                const c = pick(rng, o.colors || PAL.containers), r = rng();
+                // (los de abajo, a veces abiertos; los de encima, cerrados o abiertos por un lado: tienen suelo)
+                shipBox(b, i * 2.7 - (n - 1) * 1.35, l * (CONT_H + 0.02), (rng() - 0.5) * 0.4, c, r < 0.25 ? 'one' : r < 0.35 && l === 0 ? 'both' : null, r < 0.3 ? 0 : PI);
             }
         }
         return n * 1.4 + 2;
@@ -3320,7 +3326,7 @@ const A = {
         for (const z of [-3, 3]) b('box', 0, h, z, span + 6, 1.4, 1.2, gc);
         b('box', 3, h - 1.4, 0, 3.4, 2, 5, '#334155');
         b('box', 3, 6, 0, 0.1, 8.6, 0.1, '#111827');
-        b('box', 3, 3.4, 0, 2.6, 2.6, 6.1, pick(rng, PAL.containers));
+        shipBox(b, 3, 3.4, 0, pick(rng, PAL.containers));
         return span / 2 + 2;
     },
     crane(b, rng) {
@@ -4741,8 +4747,8 @@ const RECIPES = {
         for (const [x, z, broken] of barns) {
             T.put(x, z, A.metalBarn, { w: 20, d: 12, broken }, PI / 2, true);
             // Dentro (la nave va girada: su largo es z): contenedores a un lado, estanterías al otro, palés
-            T.put(x - 2.6, z - 4.5, A.shipContainer, { open: !broken }, 0, true);
-            T.put(x - 2.6, z + 3.5, A.shipContainer, { open: broken }, 0, true);
+            T.put(x - 2.6, z - 4.5, A.shipContainer, { open: broken ? null : 'both' }, 0, true);
+            T.put(x - 2.6, z + 3.5, A.shipContainer, { open: broken ? 'one' : null }, 0, true);
             for (const dz of [-7.4, -4, 4, 7.4]) T.put(x + 4.4, z + dz, A.rackShelf, { w: 3.2 }, PI / 2, true);
             T.put(x + 1.2, z - 6.5, A.pallet, { n: 3 }, 0.3, true);
             T.put(x + 1.4, z + 6.8, A.pallet, { n: 1 }, -0.2, true);
@@ -4974,7 +4980,7 @@ const BREAKABLE = [
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
     'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
-    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'containerStack', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'fireTower', 'willow', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
+    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'fireTower', 'willow', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
 ];
 let KIT = null, PROPS = null, propDepth = 0, PROP_ON = null;   // (PROP_ON: piezas en las que se apoya el objeto: si caen, se rompe)
 function asProp(name, fn) {
