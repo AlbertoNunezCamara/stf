@@ -98,8 +98,9 @@ let loaderP = null;
 const gltfLoader = () => loaderP || (loaderP = import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader()));
 let SkeletonUtils = null;
 
-const lib = { grip: {}, clips: {}, src: null, srcMap: null, skins: new Map(), ready: false };
-export const skinsReady = (async () => {
+const lib = { grip: {}, clips: {}, src: null, srcMap: null, skins: new Map(), ready: false, all: false };
+// Librería (animaciones y maniquíes)
+const baseReady = (async () => {
     try {
         SkeletonUtils = await import('three/addons/utils/SkeletonUtils.js');
         const loader = await gltfLoader();
@@ -119,14 +120,22 @@ export const skinsReady = (async () => {
         lib.skins.set('m', { ...lib.src, clips: lib.clips, tintable: true });
         lib.skins.set('f', { ...prepare(f.scene), clips: lib.clips, tintable: true });
         lib.ready = true;
-        // Skins subidas que se van a usar
-        const ids = new Set([mySkinId()]);
-        if (botSkinMode() === 'todas') (await listSkins()).forEach(s => ids.add(s.id));
-        for (const id of ids) if (!lib.skins.has(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
     } catch (e) { console.error('Skins: no se pudieron cargar las animaciones', e); }
     return lib.ready;
 })();
-export const skinsLoaded = () => lib.ready;
+// …y además las skins subidas que se van a usar (la tuya y, con «todas», las de los bots).
+// (Antes de esto no se crea ningún personaje: si no, tú salías con el maniquí)
+export const skinsReady = (async () => {
+    await baseReady;
+    if (lib.ready) {
+        const ids = new Set([mySkinId()]);
+        if (botSkinMode() === 'todas') (await listSkins()).forEach(s => ids.add(s.id));
+        for (const id of ids) if (!lib.skins.has(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
+    }
+    lib.all = true;
+    return lib.ready;
+})();
+export const skinsLoaded = () => lib.ready && lib.all;
 export const loadedSkinIds = () => [...lib.skins.keys()];
 
 const REF = { head: 0 };   // altura del hueso de la cabeza del maniquí (unidades del muñeco)
@@ -233,7 +242,7 @@ function retarget(dst) {
 
 // Carga una skin subida (ArrayBuffer .glb) y la deja lista. Lanza un Error con el motivo si no vale.
 export async function parseSkin(data) {
-    await skinsReady;
+    await baseReady;
     if (!lib.ready) throw new Error('No se cargó la librería de animaciones');
     const loader = await gltfLoader();
     const gltf = await new Promise((res, rej) => loader.parse(data, DIR, res, rej));
