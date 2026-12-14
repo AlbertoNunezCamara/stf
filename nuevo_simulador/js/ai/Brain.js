@@ -507,7 +507,8 @@ function planRotation(match, p, b) {
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
-    if (p.teammate) margin += Duo.teamMargin(match, p);   // (el dúo sale a la vez: manda el que va peor)
+    if (p.teammate) margin += Duo.teamMargin(match, p);
+    margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
@@ -742,6 +743,7 @@ function myAmmo(p, now) {
 export function think(match, p, now) {
     const b = brainOf(p);
     const s = match.storm, phase = Phase.stage(match);
+    Surge.plan(match, p, b, now);   // (plan de surge de esta fase, antes de planear la rotación)
 
     // Tilt: baja con el tiempo (más rápido cuanto más compostura); sube al perder vida a lo tonto
     const hpT = p.hp + p.shield;
@@ -2494,4 +2496,4 @@ export function describe(p) {
 }
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
 Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });
-Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage });
+Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage, unawareOf });
