@@ -22,6 +22,15 @@
 .ph-feed div { background: rgba(0,0,0,0.45); padding: 2px 8px; border-radius: 4px; }
 /* Tarjeta del compañero de dúo; el feed de bajas baja para dejarle sitio */
 /* Caído en dúos: ves la pantalla de tu compañero, con quién es arriba */
+/* Elimination Cup: aviso grande al empezar y luego el indicador pequeño junto al minimapa */
+.ph-elimbig { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); text-align: center; pointer-events: none; white-space: nowrap; }
+.ph-elimbig > div { display: inline-flex; flex-direction: column; gap: 3px; padding: 12px 30px; border-radius: 10px; background: rgba(76,5,25,0.88); border: 2px solid #f43f5e; box-shadow: 0 0 26px rgba(244,63,94,0.5); animation: ph-sw-in 0.3s ease-out; }
+.ph-elimbig b { font-family: Outfit, sans-serif; font-size: 1.7rem; color: #fff; }
+.ph-elimbig small { font-size: 0.85rem; color: #fecdd3; }
+.ph-elim { position: absolute; top: 12px; right: 204px; pointer-events: none; }
+.ph-elim:empty { display: none; }
+.ph-elim span { display: inline-block; padding: 4px 10px; border-radius: 6px; background: rgba(76,5,25,0.85); border: 1px solid #f43f5e; font-weight: 900; font-size: 0.95rem; }
+.ph-mate:not(:empty) ~ .ph-elim { right: 406px; }
 .ph-watch { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); text-align: center; pointer-events: none; white-space: nowrap; }
 .ph-watch > div { display: inline-flex; flex-direction: column; gap: 2px; padding: 7px 18px; border-radius: 8px; background: rgba(8,12,24,0.8); border: 1px solid rgba(56,189,248,0.7); font-size: 1rem; font-weight: 700; }
 .ph-watch b { color: #38bdf8; }
