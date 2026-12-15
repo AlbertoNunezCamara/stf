@@ -30,7 +30,7 @@ export const TOURNAMENT_PRESETS = {
         color: '#10b981',
         playersPerMatch: 16,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 16 },
         scoring: {
@@ -70,7 +70,7 @@ export const TOURNAMENT_PRESETS = {
         color: '#8b5cf6',
         playersPerMatch: 16,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 48 },
         scoring: {
@@ -90,7 +90,7 @@ export const TOURNAMENT_PRESETS = {
         color: '#a78bfa',
         playersPerMatch: 16,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 16 },
         scoring: {
@@ -251,7 +251,7 @@ export const TOURNAMENT_PRESETS = {
         color: '#f43f5e',
         playersPerMatch: 16,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 16 },
         scoring: {
@@ -312,7 +312,7 @@ export const TOURNAMENT_PRESETS = {
         color: '#ec4899',
         playersPerMatch: 16,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 32 },
         scoring: {
@@ -375,7 +375,7 @@ export const TOURNAMENT_PRESETS = {
         isDuos: true,
         playersPerMatch: 24,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 12 },
         scoring: {
@@ -417,7 +417,7 @@ export const TOURNAMENT_PRESETS = {
         lobbyType: 'open',
         playersPerMatch: 20,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 20 },
         scoring: {
@@ -459,7 +459,7 @@ export const TOURNAMENT_PRESETS = {
         lobbyType: 'open',
         playersPerMatch: 20,
         maxGames: 6,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: false, top: 0 },
         scoring: {
@@ -502,7 +502,7 @@ export const TOURNAMENT_PRESETS = {
         isDuos: true,
         playersPerMatch: 24,
         maxGames: 10,
-        maxTime: 25,
+        maxTime: 35,
         rebootMode: false,
         cutoff: { enabled: true, top: 12 },
         scoring: {

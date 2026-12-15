@@ -678,7 +678,7 @@ function updateSetupSummary() {
     const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
 
     const maxMatches = document.getElementById('config-max-matches')?.value || '10';
-    const maxTime = document.getElementById('config-max-time')?.value || '30';
+    const maxTime = document.getElementById('config-max-time')?.value || '40';
     setVal('summary-max-matches', maxMatches);
     setVal('summary-max-time', `${maxTime} min`);
 
@@ -1413,7 +1413,7 @@ function updateHeaderSetupStats() {
 function startTournament() {
     const playersPerMatchConfig = parseInt(document.getElementById('config-players-per-match').value) || 16;
     const max = parseInt(document.getElementById('config-max-matches').value) || 10;
-    const maxTime = parseInt(document.getElementById('config-max-time').value) || 30;
+    const maxTime = parseInt(document.getElementById('config-max-time').value) || 40;
 
     // El corte (Ascenso 1/2, Descenso) ya está al día en cutoffConfig: se edita
     // exclusivamente desde su propio modal ("🎯 Corte" → botón "Configurar Corte").
