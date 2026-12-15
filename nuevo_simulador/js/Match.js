@@ -7,6 +7,7 @@ import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Buildfight from './ai/Buildfight.js';
+import * as Targets from './ai/Targets.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { buildStorm, phaseKind, surgePct, surgeCaps } from './stormConfig.js';
@@ -773,7 +774,7 @@ export class Match {
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
                 if (mine) {
                     if (!p.isHuman) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
-                } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3)) {
+                } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3) || Targets.pressWall(this, p, piece, e, dist, now)) {
                     this.shootBuild(p, piece, now);
                 }
                 continue;

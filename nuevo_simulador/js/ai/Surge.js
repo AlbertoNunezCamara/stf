@@ -19,6 +19,7 @@
 import { World } from '../World.js';
 import { ITEMS, SPOT_COORDS } from '../constants_utils.js';
 import * as Phase from './Phase.js';
+import * as Targets from './Targets.js';
 
 let H = null;   // { st, memVisible, say, rangeOf, teamDamage, unawareOf }
 export function init(helpers) { H = helpers; }
@@ -54,7 +55,7 @@ export function forecast(match, now = Date.now()) {
     const F0 = match._sgF;
     if (F0 && now - F0.at < 1000) return F0;
     const S = match.STORM_CONFIG, i = match.phaseIndex;
-    const F = { at: now, cut: 0, prob: 0, secs: Infinity, slope: 0, phase: -1 };
+    const F = { at: now, cut: 0, cutNow: 0, prob: 0, secs: Infinity, slope: 0, phase: -1 };
     match._sgF = F;
     if (!S || i < 0 || !hasSurge(match)) return F;
     if (!match._sgStart) match._sgStart = now;
@@ -98,7 +99,7 @@ export function forecast(match, now = Date.now()) {
         const cut = Math.max(0, now0) + slope * Math.min(secs, 120);
         // (la más exigente, pesando lo segura y lo cercana que es)
         const w = cut * prob * (1 - clamp(secs / 400) * 0.5);
-        if (w >= F.cut * F.prob * (1 - clamp(F.secs / 400) * 0.5)) Object.assign(F, { cut, prob, secs, slope, phase: j });
+        if (w >= F.cut * F.prob * (1 - clamp(F.secs / 400) * 0.5)) Object.assign(F, { cut, cutNow: Math.max(0, now0), prob, secs, slope, phase: j });
     }
     return F;
 }
@@ -121,9 +122,13 @@ export function target(match, p) {
     if (!F.prob) return 0;
     const st = match.stormSurge && match.stormSurge.status;
     if (!planner(match, p, b) && (!st || st === 'INACTIVE')) return 0;   // (no lo ve venir)
+    return F.cut + margin(match, p, F.cut, F);
+}
+// Colchón que quiere sobre un corte (crece con el corte y con lo rápido que sube; cuanto mejor lee
+// la partida, más se deja)
+function margin(match, p, cut, F) {
     const k = senseOf(p) + (match.lobbyType === 'closed' ? 0.15 : 0);
-    const margin = (10 + F.cut * 0.22 + F.slope * 25) * (0.5 + k * 0.9);
-    return F.cut + margin;
+    return (10 + cut * 0.22 + F.slope * 25) * (0.5 + k * 0.9);
 }
 export function need(match, p) {
     const t = target(match, p);
@@ -142,6 +147,71 @@ export function need(match, p) {
     if (match.lobbyType === 'closed' && myDamage(match, p) <= 0 && Phase.stage(match) >= 1) v = Math.max(v, 0.3 + k * 0.25);
     return v;
 }
+
+// ---------- situación respecto al corte ----------
+// Dónde está cada uno (con el mismo objetivo de daño de target: corte previsto + margen) y cuánto
+// riesgo acepta por ello. Se recalcula cada medio segundo, así que si el corte sube lo nota enseguida.
+//  · band: 'none' (no ve surge venir) · 'below' (por debajo con el surge en marcha) · 'near' (rozando
+//    el corte) · 'thin' (por encima pero sin su colchón) · 'safe' (con su colchón) · 'comfy' (de sobra)
+//  · risk 0..1: lo que está dispuesto a arriesgar para sacar daño. Crece con lo que le falta y con
+//    el poco tiempo que tiene (por debajo, cada 5 s el surge le quita 25: su vida es su reloj). Los
+//    agresivos arriesgan más; los prudentes menos, pero por debajo del corte nadie se queda quieto.
+export function situation(match, p, now = Date.now()) {
+    const b = p.brain || {};
+    const S0 = b.sgSit;
+    if (S0 && now - S0.at < 500 && now >= S0.at) return S0;
+    const ss = match.stormSurge, status = ss && ss.status;
+    const on = status === 'ACTIVE' || status === 'WARNING';
+    const F = forecast(match, now);
+    const have = Math.max(0, myDamage(match, p));
+    const want = target(match, p);
+    // (la banda se mide contra el corte de AHORA por puestos (el que quedaría fuera si saltase ya), con
+    // su colchón encima: compararse con el corte previsto dentro de un par de minutos hace que todos
+    // se vean cortos a la vez, cuando el daño de los demás también va a subir)
+    const cut = on && Number.isFinite(ss.threshold) ? ss.threshold : F.cutNow;
+    let band = 'none';
+    if (on && p.surgeStatus === 'BELOW') band = 'below';
+    else if (want > 0 || on) {
+        const diff = on && p.surgeStatus === 'SAFE' && cut > 0 ? (p.surgeDiff || 0) : have - cut;
+        const cush = margin(match, p, cut, F);
+        if (diff <= 8 + cut * 0.06) band = 'near';
+        else if (diff < cush) band = 'thin';
+        else if (diff < cush * 2.5 + 30) band = 'safe';
+        else band = 'comfy';
+    }
+    const need0 = need(match, p);
+    const hpT = (p.hp || 0) + (p.shield || 0);
+    let urg = 0;
+    if (band === 'below') {
+        // (con el surge activo, la vida que le queda es el tiempo que tiene; avisado, hasta que cierre)
+        const secs = status === 'ACTIVE' ? Math.max(5, hpT / 25 * 5) : Math.max(5, F.secs);
+        const short = -(p.surgeDiff || -1);
+        urg = clamp(0.45 + (1 - clamp(secs / 50)) * 0.35 + clamp(short / 150) * 0.2);
+    } else {
+        // (por encima: la prisa solo cuenta con el surge cerca; a minutos vista no se juega la vida)
+        const prox = on ? 1 : 1 - clamp((F.secs - 25) / 120);
+        if (band === 'near') urg = clamp(0.2 + need0 * 0.45 + (1 - clamp(F.secs / 90)) * 0.2) * prox;
+        else if (band === 'thin') urg = clamp(need0 * 0.55) * prox;
+    }
+    const agr = H.st(p, 'aggression'), surv = H.st(p, 'survival');
+    let risk = clamp(urg * (0.75 + agr * 0.5 - surv * 0.15));
+    if (band === 'below') risk = Math.max(risk, 0.3 + urg * 0.3);
+    // (grands, antes de la zona 3 — o de la 4 si el surge solo se ve venir, sin aviso —: nadie se juega
+    // la partida por unas balas si no va por debajo)
+    else if (match.lobbyType === 'closed' && (Phase.stage(match) < 2 || (!on && Phase.stage(match) < 3))) risk = Math.min(risk, 0.12);
+    // El corte ha subido y ya no le basta lo que llevaba: vuelve a buscar daño en cuanto lo ve
+    const prev = S0 && S0.band;
+    const early = match.lobbyType === 'closed' && !on && Phase.stage(match) < 3;
+    if (!early && prev && (prev === 'safe' || prev === 'comfy') && (band === 'thin' || band === 'near' || band === 'below')) {
+        b.tagCd = 0; b.raidCd = 0;
+        if (b.history && now - (b.sgCutSaid || 0) > 12000) { b.sgCutSaid = now; b.history.unshift({ t: now, text: `El corte sube a ~${Math.round(cut)}: su colchón ya no basta, vuelve a por daño` }); if (b.history.length > 6) b.history.length = 6; }
+    }
+    const S = b.sgSit = { at: now, band, risk, urg, have, want, cut, on };
+    p._sgRisk = risk;
+    return S;
+}
+// Vida mínima con la que se pone a dar balas (la de siempre; con prisa, menos)
+const hpGate = (base, risk) => base * (1 - risk * 0.85);
 
 // ---------- plan de surge (por fase) ----------
 function nearSpots(match, p, maxD) {
@@ -248,7 +318,8 @@ export function goals(match, p, b, c, add, now, zoneOk) {
     const P = plan(match, p, b, now);
     const need = c.surge;
     const closed = match.lobbyType === 'closed';
-    if (!hasSurge(match) || need < 0.12 || !rifle || c.inStorm || c.hpT < (closed ? 60 : 90)) return;
+    const sit = situation(match, p, now);
+    if (!hasSurge(match) || need < 0.12 || !rifle || c.inStorm || c.hpT < hpGate(closed ? 60 : 90, sit.risk)) return;
 
     // ¿Hay rivales sabidos a tiro más o menos? ¿Ve a alguien?
     let inReach = 0, seen = 0;
@@ -301,7 +372,7 @@ export function goals(match, p, b, c, add, now, zoneOk) {
 
     // Visita a un spot donde sabe que ha caído gente (los de su plan, antes): con torre cerca del
     // pueblo o a escondidas por el borde
-    if (sg <= 3 && c.rotUrgency < 0.5 && c.hpT >= (closed ? 75 : 120) && now > (b.raidCd || 0)) {
+    if (sg <= 3 && c.rotUrgency < 0.5 && c.hpT >= hpGate(closed ? 75 : 120, sit.risk) && now > (b.raidCd || 0)) {
         // (en grands: con poca vida o mats no se queda sin plan, va igual con cuidado)
         const boost = closed ? 0.18 : 0;
         let best = null, bv = -Infinity;
@@ -395,26 +466,26 @@ export function goals(match, p, b, c, add, now, zoneOk) {
     }
 }
 
-// Blanco para dar balas: el más cercano a tiro con la vista DESPEJADA (sin terreno, casas ni
-// construcciones en medio: con algo en medio el tiro no sale y se pierde el rato). Con filtro
-// opcional (p. ej. solo a los que no le ven). Cada poco
+// Blanco para dar balas (ai/Targets.js): el que más rente a tiro (fácil de dar, vulnerable, sin
+// demasiados encima...). Con la vista despejada; tapado por una construcción del rival solo si le
+// hace falta el daño y romperla compensa (lo decide Targets.pressWall). Con filtro opcional (p. ej.
+// solo a los que no le ven). Cada poco. p._tagPick.mode: 'tag' o 'press' (romper la pared)
 export function pickTag(match, p, b, now, maxD, only) {
-    if (p._tagPick && now < p._tagPick.until && p._tagPick.e && p._tagPick.e.alive && !p._tagPick.e.isKnocked && (!only || only(p._tagPick.e))) return p._tagPick.e;
-    const cands = [];
-    for (const m of b.mem.values()) {
-        if (!isFoe(p, m.ref) || m.ref.isKnocked || !H.memVisible(m, now) || (only && !only(m.ref))) continue;
-        const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
-        // (mejor los fáciles: quietos, picando, curándose, abriendo un cofre o peleando con otro)
-        const q = m.ref, easy = q.isFarming || q.isHealing || q.isOpeningChest || (q.shootTarget && q.shootTarget !== p) || Math.hypot(q.vx || 0, q.vy || 0) < 0.01;
-        if (d < maxD) cands.push([d - (easy ? 3 : 0), q]);
-    }
-    cands.sort((a, c) => a[0] - c[0]);
-    let e = null, blocked = cands.length > 0;
-    for (const [, q] of cands.slice(0, 4)) {
-        const sg = match.sightBetween ? match.sightBetween(p, q, now) : { visible: true };
-        if (sg.visible && !sg.piece) { e = q; blocked = false; break; }
-    }
-    p._tagPick = { e, until: now + (e ? 1200 : 500), blocked };
+    const sit = situation(match, p, now);
+    const e = pickTag0(match, p, b, now, maxD, only, sit);
+    // (por ráfagas: ai/Targets.js)
+    if (e && !Targets.burstOk(p, b, e, now, sit.risk, sit.band)) { p._tagPick = { e: null, until: now + 300, blocked: false, mode: 'tag' }; return null; }
+    return e;
+}
+function pickTag0(match, p, b, now, maxD, only, sit) {
+    const T = p._tagPick;
+    if (T && now < T.until && T.e && T.e.alive && !T.e.isKnocked && (!only || only(T.e))) return T.e;
+    // (presionar a uno tapado por sus construcciones: solo con el surge avisado o en marcha)
+    const allowPress = sit.on && (sit.band === 'below' || sit.band === 'near' || sit.risk > 0.25);
+    const r = Targets.pick(match, p, b, now, { maxD, only, allowPress, risk: sit.risk, band: sit.band });
+    const e = r.best ? r.best.e : null;
+    if (e && T && T.e && T.e !== e && T.e.alive) p.targetSwitches = (p.targetSwitches || 0) + 1;
+    p._tagPick = { e, until: now + (e ? 1200 : 500), blocked: !e && r.seen > 0, mode: r.best && r.best.press ? 'press' : 'tag' };
     return e;
 }
 // Sin blanco despejado pero con rivales a la vista: un paso a un lado para asomarse
@@ -444,7 +515,7 @@ export function raidMove(match, p, b, g, now, visibleFoe, selfDefense) {
     if (dc < 10) { p.crouch = true; b.crouchHold = now + 400; }
     const hidden = (e) => (H.unawareOf && H.unawareOf(e, p, now)) || (e.shootTarget && e.shootTarget !== p);
     const tgt = pickTag(match, p, b, now, H.rangeOf('RIFLE') * 0.9, hidden);
-    if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; r.lastSeen = now; }
+    if (tgt) { p.shootTarget = tgt; p.shootMode = p._tagPick.mode || 'tag'; r.lastSeen = now; }
     if (!r.at && d < 0.8) { r.at = now; r.lastSeen = now; H.say(match, p, 'raid', `En el borde de ${r.spot}: doy balas sin que me vean`, now, 20000); }
     if (d > 0.8) return { x: r.x, y: r.y };
     // Nadie a la vista un rato: bordea un poco el pueblo (otro punto del borde)
