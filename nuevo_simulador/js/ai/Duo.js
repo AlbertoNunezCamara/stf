@@ -33,7 +33,7 @@ export function chem(p) {
 // Compenetración del dúo (0..1): sobre todo el nivel de los dos (cabeza, posicionamiento y
 // construcción; tira del más flojo) y algo la química. Un dúo top sin química (~0,65) se entiende
 // mucho mejor que uno malo con la mejor química (~0,3); a igual nivel, la química se nota (±0,12)
-const raw = (q, k) => ((q.stats && q.stats[k] != null ? q.stats[k] : 50) / 100);
+const raw = (q, k) => k === 'gameSense' ? Builds.rawStat(q, k) : ((q.stats && q.stats[k] != null ? q.stats[k] : 50) / 100);
 const lvl = (q) => raw(q, 'gameSense') * 0.4 + raw(q, 'positioning') * 0.3 + raw(q, 'build') * 0.3;
 export function sync(p) {
     if (!p) return 0.5;

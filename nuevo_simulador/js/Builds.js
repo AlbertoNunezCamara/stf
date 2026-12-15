@@ -1396,7 +1396,9 @@ export const isOpen = (q, now) => !!q.openUntil && now < q.openUntil && now >= (
 // Tiempo que tarda en editar según su microGame (0,35 s un manco, ~0,05 s un pro)
 export const editDelay = (p) => Math.round(350 - 300 * stat(p, 'build'));
 // Sub-stat 0..1 del jugador tal cual (ver Stats.js); sin sub-stats, su microGame
-export const rawStat = (p, k) => Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
+export const rawStat = (p, k) => k === 'gameSense' && !(p.stats && p.stats.gameSense != null) ? gameSenseOf(p) : Math.max(0, Math.min(1, ((p.stats && p.stats[k] != null ? p.stats[k] : p.microGame) ?? 50) / 100));
+// (la lectura de partida no es un sub-stat: es la media de su grupo, como en Stats.js)
+function gameSenseOf(p) { const s = p.stats || {}; return Math.max(0, Math.min(1, ((s.perception ?? 50) + (s.fightPick ?? 50) + (s.composure ?? 50)) / 300)); }
 // Habilidad efectiva con la que juega: hasta el peor sabe jugar (un 10 rinde como ~50, un 50 como
 // ~75, un 90 como ~95). La agresividad es carácter, no habilidad: va tal cual
 // Curva muy abierta: un 5 es alguien que ha jugado dos partidas (~4 % del máximo), un 30 ~18 %,

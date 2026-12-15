@@ -32,6 +32,7 @@ import * as Duo from './Duo.js';
 import * as Heal from './Heal.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
+import * as Targets from './Targets.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -43,7 +44,7 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const rnd = Math.random;
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5; // aprox. [-1, 1], centrada
-const rawSt = (p, k) => ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);
+const rawSt = (p, k) => k === 'gameSense' ? Builds.rawStat(p, k) : ((p.stats && p.stats[k] != null ? p.stats[k] : 50) / 100);   // (gameSense: media de su grupo)
 // Habilidad efectiva (Builds.skillCurve): la diferencia entre un 30 y un 85 se nota mucho
 export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve(rawSt(p, k));
 // Nivel "pro" de un sub-stat, gradual (sin umbral): ~0,03 en 30, ~0,13 en 50, ~0,27 en 65, ~0,51 en 80,
@@ -798,6 +799,9 @@ export function think(match, p, now) {
         }
     }
     const c = { hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
+    // Dónde está respecto al corte y cuánto arriesga por ello (ai/Surge.js; también lo leen LowHp y Targets)
+    const sgSit = Surge.situation(match, p, now);
+    c.sgBand = sgSit.band; c.sgRisk = sgSit.risk;
     if (!b.mind) b.mind = mindset(match, p);
     c.mind = b.mind;
     b.ctx = c;
@@ -1053,13 +1057,13 @@ export function think(match, p, now) {
         if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < rangeOf('RIFLE') * 0.92 && now > b.tagCd) {
             // (en un torneo importante, tagear es cosa del que está por debajo del corte: el que va
             // salvado no regala su posición)
-            add('TAG', c.surge * 0.95 + 0.1 + cauF * (p.surgeStatus === 'BELOW' ? 0.25 : -0.2) - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
+            add('TAG', c.surge * 0.95 + 0.1 + cauF * (p.surgeStatus === 'BELOW' ? 0.25 : -0.2) - (hpT < 100 ? 0.25 * (1 - c.sgRisk) : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
         }
     }
 
     // Surge: ponerse alto (una montaña con un cubo y una rampa, o una torre en llano) y dar balas
     // desde arriba. Lo prefieren los que se posicionan bien; los demás van a dar balas a pie (TAG)
-    if (c.surge > 0.25 && p.inventory.rifle && !inStorm && phase >= 1 && rotUrgency < 0.65 && hpT >= 90 && mats >= 120) {
+    if (c.surge > 0.25 && p.inventory.rifle && !inStorm && phase >= 1 && rotUrgency < 0.65 && hpT >= 90 * (1 - c.sgRisk * 0.85) && mats >= 120) {
         const zoneOk = (x, y) => hyp(x, y, s.x, s.y) < s.radius - 1 && (phase < 2 || inNextZone(match, x, y, 1.0));
         if (!b.perch || (now > b.perch.until && !p._surgePerch) || !zoneOk(b.perch.x, b.perch.y)) {
             const hg = World.findHighGround(p.x, p.y, 4 + pos * 3, 2, zoneOk);
@@ -1388,7 +1392,7 @@ function lowCover(match, p, b, now, move) {
 // el tageo por el surge no se tocan
 function fireDiscipline(match, p, b, now) {
     const e = p.shootTarget;
-    if (!e || Phase.stage(match) < 4 || p.shootMode === 'commit') return;
+    if (!e || Phase.stage(match) < 4 || p.shootMode === 'commit' || p._oppSg === now) return;
     const cau = caution(match, p);
     if (cau < 0.3) return;
     const g = b.goal;
@@ -1764,7 +1768,7 @@ function actInner(match, p, now) {
             if (!p.shootTarget || p.shootMode === 'tag') {
                 // Desde arriba: al más cercano a tiro con la vista despejada, solo para hacer daño (ai/Surge.js)
                 const tgt = Surge.pickTag(match, p, b, now, rangeOf('RIFLE'));
-                if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; b.noLineSince = 0; }
+                if (tgt) { p.shootTarget = tgt; p.shootMode = p._tagPick.mode || 'tag'; b.noLineSince = 0; }
                 // Ve a gente pero ninguno con la línea despejada: no se queda mirando una pared. En el
                 // suelo o en un alto, un paso a un lado para buscar ángulo; en una torre, esto lo
                 // resuelve Surge (deja de rentar y busca otra posición)
@@ -2002,7 +2006,65 @@ function exposed(match, p, e, now) {
 //    open, al que se encierra a campear se le pushea (suele ser de los flojos)
 const OPP_GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'LOOT', 'PICKUP', 'SURGE_POS', 'FARM', 'REGROUP']);
 function opportunity(match, p, b, now) {
-    if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) return;
+    if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) { if (!p.shootTarget) b.opp = null; return; }
+    humanOpportunity(match, p, b, now);
+    if (!p.shootTarget) surgeOpportunity(match, p, b, now);
+}
+// Ocasión de tiro por el surge (entre bots y también contra el humano): rotando, aguantando, looteando,
+// picando o en su posición, si le hace falta el daño y tiene a tiro un blanco que rente (ai/Targets.js:
+// fácil de dar, vulnerable, sin demasiados encima). Lo que le tiene que rentar depende de dónde esté
+// respecto al corte (Surge.situation), del tiempo que le quede y de su carácter:
+//  · por debajo o rozando el corte: cualquier blanco razonable, también tapado (le rompe la pared)
+//  · por encima pero sin colchón: los que se dejan dar
+//  · con su colchón: solo regalos (no le ha visto, despejado, no encima) y según lo agresivo que sea
+//  · de sobra: nada (le toca sobrevivir y colocarse)
+//  · solo con el surge en juego: activo, todo lo anterior; avisado (aún hay tiempo), los de abajo solo
+//    a los que se dejan dar y los que lo rozan solo regalos. Al principio de unas grands (antes de la
+//    zona 3), si no va por debajo, nada
+function surgeOpportunity(match, p, b, now) {
+    const sit = b.sgSit;
+    // (solo con el surge en juego: avisado o activo, contra el corte real. Antes, el plan de surge de
+    // siempre — torre, tag, raid —; si todos se lían a tiros a minutos vista, se matan entre ellos y se
+    // quedan sin materiales)
+    const ss = match.stormSurge, active = ss && ss.status === 'ACTIVE', warn = ss && ss.status === 'WARNING';
+    // (avisado: aún hay tiempo; los de abajo, solo a los que se dejan dar; los demás, a lo suyo)
+    if (!sit || !(active || (warn && (sit.band === 'below' || sit.band === 'near'))) || sit.band === 'none' || sit.band === 'comfy') { b.opp = null; return; }
+    const range = p.inventory.rifle ? rangeOf('RIFLE') : rangeOf('SHOTGUN');
+    const ok = (e) => e && e.alive && !e.isKnocked && isFoe(p, e) && b.mem.get(e.id) && memVisible(b.mem.get(e.id), now) && hyp(p.x, p.y, e.x, e.y) <= range;
+    let O = b.opp;
+    if (!O || now >= O.until || (O.e && !ok(O.e))) {
+        const need = Math.max(0, (b.ctx && b.ctx.surge) || 0), agr = st(p, 'aggression');
+        // (grands antes de la zona 3: como siempre, nadie abre por las balas; ver closeCall)
+        if (match.lobbyType === 'closed' && Phase.stage(match) < 2 && sit.band !== 'below') { b.opp = { e: null, until: now + 1500 }; return; }
+        const free = sit.band === 'safe' || (warn && sit.band === 'near'), easyOnly = sit.band === 'thin' || (warn && sit.band === 'below');
+        const desire = clamp(need * 0.7 + sit.risk * 0.7 + agr * 0.15);
+        let best = null;
+        if (free || desire >= 0.2) {
+            const allowPress = sit.band === 'below' || (sit.band === 'near' && sit.risk > 0.3);
+            best = Targets.pick(match, p, b, now, { maxD: range, allowPress, risk: sit.risk, band: sit.band, minV: free ? 0.9 : 0.85 - desire * 0.6 }).best;
+            // (con su colchón, solo regalos: no le ha visto, despejado y no encima; los agresivos más)
+            if (best && free && (!best.unaware || best.press || best.d < 5 || rnd() > 0.2 + agr * 0.5)) best = null;
+            // (por encima sin colchón: los que se dejan dar — curándose, picando, peleando con otro, sin verle)
+            if (best && easyOnly && !(best.unaware || best.e.isHealing || best.e.isFarming || best.e.isOpeningChest || (best.e.shootTarget && best.e.shootTarget !== p))) best = null;
+            if (best && best.press && b.ctx && b.ctx.rotUrgency > 0.6) best = null;
+        }
+        const prev = O && O.e;
+        O = b.opp = { e: best && best.e, mode: best ? (best.press ? 'press' : best.d < 3 ? 'defend' : 'tag') : null, until: now + (best ? 1500 : 700) };
+        if (best && prev !== best.e) {
+            if (prev && prev.alive) p.targetSwitches = (p.targetSwitches || 0) + 1;
+            const e = best.e;
+            const why = e.isHealing ? 'se está curando' : (e.shootTarget && e.shootTarget !== p) ? 'está peleando con otro' : best.unaware ? 'no le ha visto' : best.press ? 'está tapado: le rompe la pared' : 'lo tiene a tiro';
+            b.history.unshift({ t: now, text: sit.band === 'below' ? `Va por debajo del surge: le da a ${e.nombre} (${why})` : `Le hace falta daño: le da a ${e.nombre} (${why})` });
+            if (b.history.length > 6) b.history.length = 6;
+        }
+    }
+    if (!O.e) return;
+    // Ráfagas: unas balas y vuelve a taparse (no se queda expuesto vaciando el cargador; ai/Targets.js)
+    if (!Targets.burstOk(p, b, O.e, now, sit.risk, sit.band)) { b.opp = { e: null, until: Math.max(now + 300, b.burstPause || 0) }; return; }
+    if (p.isFarming) { p.isFarming = false; b.farm = null; }
+    p.shootTarget = O.e; p.shootMode = O.mode; p._oppSg = now;
+}
+function humanOpportunity(match, p, b, now) {
     let m = null;
     for (const o of b.mem.values()) if (o.ref && o.ref.isHuman) { m = o; break; }
     if (!m || !memVisible(m, now)) return;
@@ -2267,10 +2329,13 @@ function healMove(match, p, b, threat, td, now, inZone) {
             if (dm < 12 && dm < td) { threat = m.ref; td = dm; }
         }
     }
+    // Le acaban de dar desde lejos (un tag a 100 m): ese también cuenta, no se cura al descubierto
+    const shotBy = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 3000 ? p.lastThreat : null;
+    if (shotBy && shotBy !== threat) { const ds = hyp(p.x, p.y, shotBy.x, shotBy.y); if (!threat || td >= 10 || ds < td) { threat = shotBy; td = ds; } }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
     p._healCtx = { at: now, phase: Phase.stage(match), danger: !!(threat && td < 7), walls: threat && td < 12 ? Builds.enclosure(match, p).walls : 4 };
-    if (threat && td < (lowC > 0.3 ? rangeOf('RIFLE') : 10)) {
+    if (threat && (td < (lowC > 0.3 ? rangeOf('RIFLE') : 10) || (threat === shotBy && td < rangeOf('RIFLE') * 1.1))) {
         const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25 + lowC * 0.4;
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
             p.isBoxed = true; p.boxTimer = 2500;
@@ -2308,7 +2373,7 @@ function tagMove(match, p, b, g, now, inZone, visibleFoe) {
         // (con algo en medio no sale el tiro: a otro despejado, o un paso a un lado; ai/Surge.js)
         const clear = Surge.pickTag(match, p, b, now, range);
         if (!clear) { p.shootTarget = e; p.shootMode = 'tag'; const sd = Surge.sidestep(p, now, e); return inZone(sd.x, sd.y) ? sd : null; }
-        p.shootTarget = clear; p.shootMode = 'tag';
+        p.shootTarget = clear; p.shootMode = p._tagPick.mode || 'tag';
         if (p.lastShotTime && now - p.lastShotTime < 60) b.tagShots--;
         // A distancia, sin acercarse más (no quiere la pelea entera)
         if (d < range * 0.7) { const ux = (p.x - e.x) / (d || 1), uy = (p.y - e.y) / (d || 1); const x = p.x + ux * 1.5, y = p.y + uy * 1.5; return inZone(x, y) ? { x, y } : null; }
