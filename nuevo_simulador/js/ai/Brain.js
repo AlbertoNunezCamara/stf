@@ -405,7 +405,7 @@ function surgeNeed0(match, p) {
     const alive = match.alivePlayers.length;
     const duo = !!(match.teamsInMatch && p.teammate);
     if (ss && ss.status !== 'INACTIVE') {
-        // (en dúos surgeDiff ya es el del equipo: daño de los dos sumado)
+        // (surgeDiff: lo que le falta o le sobra, del equipo en dúos; Below puede ser por daño recibido)
         if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / (duo ? 220 : 150)));
         return clamp(0.45 - (p.surgeDiff || 0) / (duo ? 170 : 120), -0.5, 0.45);
     }
@@ -415,9 +415,10 @@ function surgeNeed0(match, p) {
     let margin;
     if (duo) margin = Duo.surgeForecast(match, p, next.surge || 100) / 1.5;   // (daño de equipo: dos jugadores)
     else {
-        const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
-        const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
-        margin = p.damageDealt - cutDmg;
+        // (puntuación dado − recibido; el corte es la del primero que no cabe, y hacen falta sus 30)
+        const sorted = match.alivePlayers.map(q => Surge.scoreOf(match, q)).sort((a, b) => b - a);
+        const cut = sorted[Math.min(sorted.length - 1, next.surge || 100)];
+        margin = -Surge.shortOf(match, p, cut);
     }
     const soon = clamp(1 - Math.max(0, (match.STORM_CONFIG[match.phaseIndex].wait || 0) - (Date.now() - match.lastPhaseChange)) / 40000);
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);

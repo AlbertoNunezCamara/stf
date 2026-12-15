@@ -88,7 +88,10 @@ function value(match, p, m, e, d, s, now, risk, band) {
         }
     }
     // Riesgo: le está apuntando a él y va entero (los que necesitan el daño lo pesan menos)
-    if (e.shootTarget === p) v -= 0.15 * (1 - risk) * (hp >= 150 ? 1 : 0.5);
+    // Y con el surge, cada bala que recibe le resta lo mismo que le suma una que da (dado − recibido):
+    // un cambio de balas con uno que le apunta no le saca del corte; mejor el que no le ve
+    const trade = sgOn || band === 'below' || band === 'near' || band === 'thin' ? 0.32 : 0.15;
+    if (e.shootTarget === p) v -= trade * (1 - risk * 0.6) * (hp >= 150 ? 1 : 0.6);
     // Varios ya le disparan: el daño se lo reparten y se va a tapar enseguida (tapado, aún peor). Solo
     // compensa concentrar fuego por debajo del corte con el surge encima, a uno al descubierto y tocado
     // (una baja también le quita presión al surge)
@@ -134,6 +137,8 @@ export function burstOk(p, b, e, now, risk = 0, band = null) {
     let Bu = b.burst;
     if (!Bu || Bu.e !== e) Bu = b.burst = { e, n: 0, last: p.lastShotTime || 0, max: 3 + Math.round(agr * 3 + risk * 4) };
     if ((p.lastShotTime || 0) > Bu.last) { Bu.n++; Bu.last = p.lastShotTime; }
+    // (si le están devolviendo las balas, corta antes: lo que recibe le resta del surge)
+    if (p.lastAttacker === e && now - (p.lastAttackerTime || 0) < 1500 && Bu.n >= Math.ceil(Bu.max / 2)) Bu.n = Bu.max;
     if (Bu.n < Bu.max) return true;
     b.burst = null;
     (b.tagged || (b.tagged = new Map())).set(e.id, now + (band === 'below' ? 1200 : 4000 + (1 - agr) * 5000));
