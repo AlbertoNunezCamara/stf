@@ -253,7 +253,9 @@ export class Simulation {
         if (this.elimination && this.elimFinalMatchId === null && this.allPlayers.length - this.finishedPlayers.length <= this.elimination.finalSize) {
             // Quedan los de la final: se juega cuando estén todos en cola (ninguno en otra partida)
             if (this.queue.length >= this.elimination.finalSize && this.activeMatches.every(m => m.phaseIndex === -1)) {
+                this._elimCreatingFinal = true;   // (la partida ya nace marcada como final: el HUD lo lee al empezar)
                 this.createMatch();
+                this._elimCreatingFinal = false;
                 this.elimFinalMatchId = this.matchIdCounter;
                 this.logGlobal(`Partida final: los ${this.elimination.finalSize} que quedan.`);
             }
@@ -339,7 +341,10 @@ export class Simulation {
         const lobbyPlayers = this.queue.splice(0, count);
         const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
         // Elimination Cup: los que se eliminan en ESTA partida, según el minuto en que empieza
-        if (this.elimination) match.elimPerGame = this.elimPerGameAt();
+        if (this.elimination) {
+            match.elimFinal = !!this._elimCreatingFinal;
+            match.elimPerGame = match.elimFinal ? 0 : this.elimPerGameAt();
+        }
         if (!this.humanMatch()) World.doors?.closeAll();   // (partida nueva sin humano: puertas cerradas; con humano, Human.makeHuman)
         this.activeMatches.push(match);
         this.startHumanMatch(match);
