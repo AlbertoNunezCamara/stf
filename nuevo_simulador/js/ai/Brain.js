@@ -1764,7 +1764,19 @@ function actInner(match, p, now) {
             if (!p.shootTarget || p.shootMode === 'tag') {
                 // Desde arriba: al más cercano a tiro con la vista despejada, solo para hacer daño (ai/Surge.js)
                 const tgt = Surge.pickTag(match, p, b, now, rangeOf('RIFLE'));
-                if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; }
+                if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; b.noLineSince = 0; }
+                // Ve a gente pero ninguno con la línea despejada: no se queda mirando una pared. En el
+                // suelo o en un alto, un paso a un lado para buscar ángulo; en una torre, esto lo
+                // resuelve Surge (deja de rentar y busca otra posición)
+                else if (p._tagPick && p._tagPick.blocked) {
+                    if (!b.noLineSince) b.noLineSince = now;
+                    const onGround = (p.z ?? 0) - World.heightAt(p.x, p.y) < 1.2;
+                    if (onGround && now - b.noLineSince > 1500 - st(p, 'positioning') * 700) {
+                        const vis = [...b.mem.values()].find(m => isFoe(p, m.ref) && memVisible(m, now));
+                        const sd = Surge.sidestep(p, now, vis && vis.ref);
+                        if (inZone(sd.x, sd.y)) { p._visRepos = (p._visRepos || 0) + 1; b.noLineSince = now; return sd; }
+                    }
+                } else b.noLineSince = 0;
             }
             return null;
         }
@@ -2522,6 +2534,14 @@ export function motionAim(a, b, dist, now) {
     else if (b._mantle) k *= 1.1;
     if (b.crouch && lat < 0.2) k *= 0.88;
     if (b._slide) k *= 0.85;
+    // Seguimiento a distancia: los primeros tiros a un blanco nuevo van algo peor; apuntándole sin
+    // parar, la mira se asienta (los que siguen bien al blanco, antes y más). Un blanco quieto
+    // (curándose, picando, mirando) a distancia y uno mismo quieto: tiros cómodos
+    if (dist > 4) {
+        const onT = a._aimAt === b ? now - (a._reactAt || now) : 0;
+        k *= 0.88 + clamp(onT / (1800 - tr * 900)) * (0.12 + tr * 0.14);
+        if (Math.hypot(vx, vy) < 0.05 && sa < 0.1 && !b.airborne) k *= 1.06 + tr * 0.1;
+    }
     return k;
 }
 
