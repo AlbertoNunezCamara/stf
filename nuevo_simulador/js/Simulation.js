@@ -51,7 +51,7 @@ export class Simulation {
         this.killLog = []; // { killerId, victimId, matchId } — Nemesis/Víctima favorita/1v1 más repetidos
         this.matchParticipants = []; // { matchId, playerIds } — Rival más frecuente (coincidencia en lobby)
 
-        // Elimination Cup (null en el resto de torneos): { perGame, finalSize }. Ver _elimReturn.
+        // Elimination Cup (null en el resto de torneos): { perGame, finalSize, stepMin }. Ver _elimReturn.
         this.elimination = null;
         this.elimFinalMatchId = null; // id de la partida final (los que quedan), una vez creada
 
@@ -338,6 +338,8 @@ export class Simulation {
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
         const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
+        // Elimination Cup: los que se eliminan en ESTA partida, según el minuto en que empieza
+        if (this.elimination) match.elimPerGame = this.elimPerGameAt();
         if (!this.humanMatch()) World.doors?.closeAll();   // (partida nueva sin humano: puertas cerradas; con humano, Human.makeHuman)
         this.activeMatches.push(match);
         this.startHumanMatch(match);
@@ -421,7 +423,8 @@ export class Simulation {
     // vivos. Cuando ya se juega la final, todos los que vuelven terminan ahí. Devuelve true si ya
     // lo ha resuelto (el jugador no vuelve a la cola).
     _elimReturn(player, info) {
-        const { perGame, finalSize } = this.elimination;
+        const { finalSize } = this.elimination;
+        const perGame = info?.elimPerGame ?? this.elimPerGameAt();   // (los de su partida, fijados al crearla)
         if (this.finishedPlayers.includes(player)) return true;
         if (this.elimFinalMatchId !== null) { this._finishPlayer(player); return true; }
         const alive = this.allPlayers.length - this.finishedPlayers.length;
@@ -431,6 +434,36 @@ export class Simulation {
             return true;
         }
         return false;
+    }
+
+    // Tiempo de torneo jugado (sin las pausas)
+    elapsedMs() {
+        if (!this.startTime) return 0;
+        return Math.max(0, (this.isPaused && this.pauseStartTime ? this.pauseStartTime : Date.now()) - this.startTime);
+    }
+
+    // Elimination Cup: eliminados por partida para una partida que empieza en elapsedMs (perGame y uno
+    // más cada stepMin minutos). Una partida empezada en el 4:59 elimina 5 aunque acabe más tarde.
+    elimPerGameAt(elapsedMs = this.elapsedMs()) {
+        const e = this.elimination;
+        if (!e) return 0;
+        const steps = e.stepMin > 0 ? Math.floor(elapsedMs / (e.stepMin * 60000)) : 0;
+        return (e.perGame || 0) + steps;
+    }
+
+    // Próxima subida: { perGame, inMs } (null si no sube)
+    elimNextStep() {
+        const e = this.elimination;
+        if (!e || !(e.stepMin > 0)) return null;
+        const step = e.stepMin * 60000, t = this.elapsedMs();
+        return { perGame: this.elimPerGameAt(t) + 1, inMs: step - (t % step) };
+    }
+
+    // ¿Eliminado del torneo (Elimination Cup)? (en la final, los que ya han acabado no cuentan)
+    isEliminated(id) {
+        if (!this.elimination) return false;
+        const p = this.allPlayers.find(x => x.id === id);
+        return !!p && this.finishedPlayers.includes(p) && this.elimFinalMatchId === null;
     }
 
     _finishPlayer(player) {
