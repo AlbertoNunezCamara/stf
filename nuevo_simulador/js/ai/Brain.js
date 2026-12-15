@@ -651,6 +651,9 @@ function fightValue(match, p, b, m, c, now) {
     const free = e.isKnocked || hisHp < 60 || (busyWith && hisHp < 100) || (memVisible(m, now) && d < 6 && unawareOf(e, p, now));
     if (cau && !free) v -= cau * (0.45 + Math.max(0, Phase.stage(match) - 1) * 0.08);
     if (!free) v -= Lessons.amount(b, 'fight');   // (perdió peleas así en otras partidas)
+    // Grands (lobby cerrada): en las primeras zonas casi nadie entra a pelear de verdad (se juega a
+    // colocación y a dar balas); solo kills fáciles. Los agresivos, algo menos
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.8 - Phase.stage(match) * 0.08) * (1 - agr * 0.6);   // (el que recibe balas se tapa y se va; el que las da se retira si le contestan)
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
     v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
@@ -946,6 +949,9 @@ export function think(match, p, now) {
                 // zonas 3-4 de una final siempre hay alguien a 60-100 m)
                 else if (cauM && nd > 4) nearPen *= 1 - cauM * 0.55;
             }
+            // Grands: nadie sale de su spot sin materiales para taparse (sin ellos, cualquier
+            // encuentro es una muerte); los que se preparan bien, más
+            if (match.lobbyType === 'closed' && phase < 2 && mats < 200) need += clamp((200 - mats) / 200) * (0.15 + st(p, 'preparation') * 0.25);
             add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
@@ -1097,6 +1103,15 @@ export function think(match, p, now) {
     // curas que dejó (ai/Surge.js)
     Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
+    // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
+    const av = b.avoid;
+    if (av && now < av.until && av.e.alive && !av.e.isKnocked) {
+        const am = b.mem.get(av.e.id);
+        if (am && hyp(p.x, p.y, am.x, am.y) < 9) add('DISENGAGE', 0.75 + st(p, 'survival') * 0.25 - st(p, 'aggression') * 0.2 - c.rotUrgency * 0.3, { target: av.e, why: `Se cruza con ${av.e.nombre} de cerca: no le compensa la pelea, se aparta` });
+    }
+    // Grands: con fusil, curas y unos mats, el loot y el farmeo de más dejan paso al plan de surge
+    if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
+        for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1340,6 +1355,16 @@ function lowCover(match, p, b, now, move) {
         if (d < nd) { nd = d; near = m.ref; }
     }
     if (!near || LowHp.finishable(near)) { b.lowBoxSince = 0; return move; }
+    // Grands, al principio: con un rival más entero pegado (a menos de ~25 m), encajarse a curarse
+    // a su lado es que te rompa la caja y te remate. Los que leen bien la pelea se escapan de
+    // cobertura en cobertura y se curan lejos (think: b.avoid → DISENGAGE)
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 2 && nd < 3) {
+        const myHp = (p.hp || 0) + (p.shield || 0), hisHp = (near.hp || 0) + (near.shield || 0);
+        if (hisHp > myHp + 40 && rnd() < 0.3 + st(p, 'fightPick') * 0.35 + st(p, 'survival') * 0.35) {
+            if (!b.avoid || b.avoid.e !== near || now > b.avoid.until) b.avoid = { e: near, until: now + 6000 };
+            return move;
+        }
+    }
     if (now < (b.lowBoxOff || 0)) return move;
     if (rnd() > 0.5 + c * 0.6 && !p.isBoxed) return move;          // (los de menos cabeza, a veces no)
     // Sin nada con lo que curarse no se queda encajado para siempre: al rato, se va (de cobertura en cobertura)
@@ -1622,7 +1647,10 @@ function actInner(match, p, now) {
         const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
         const moving = g.type === 'ROTATE' || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(att));
-        const cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
+        let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
+        // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
+        // no se lía a tiros por reflejo, lo valora (ver closeCall); si no le compensa, se aparta
+        if (cand && cand !== att && !closeCall(match, p, b, cand, td, now)) cand = null;
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
     if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
@@ -2025,6 +2053,34 @@ function movingAway(e, p) {
 //  · Si el surge le pide daño, abre más; salvado del surge en el final de un torneo importante, menos
 //  · Uno que va tapado no es un regalo: no se abre por él
 // La decisión vale para ese cruce unos segundos; si el otro se da la vuelta o le bajan la vida, la revisa
+// Encuentro de cerca no buscado al principio de unas grands (zonas 1-3): ¿abre fuego o se aparta?
+// Se echa la cuenta como la echaría él: vida, armas, materiales para construir, si el otro le ha
+// visto... (los que eligen bien las peleas la echan bien; los demás, a ojo). Los agresivos entran
+// más, pero tampoco a cualquiera. Fuera de grands o más tarde, como siempre (true)
+function closeCall(match, p, b, e, d, now) {
+    if (match.lobbyType !== 'closed' || Phase.stage(match) > 2 || e.isKnocked) return true;
+    const k = b.close;
+    if (k && k.id === e.id && now < k.until) return k.yes;
+    const pick = st(p, 'fightPick'), agr = st(p, 'aggression');
+    const m = b.mem.get(e.id);
+    const hisHp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0);
+    const myHp = (p.hp || 0) + (p.shield || 0);
+    const noise = (rnd() - 0.5) * (1 - pick) * 0.6;              // (los que eligen mal leen mal)
+    let adv = (myHp - hisHp) / 200 + (weaponQ(p) - weaponQ(e)) * 0.5
+        + clamp(((p.totalMaterials || 0) - (e.totalMaterials || 0)) / 300, -0.3, 0.3) * 0.5 + noise;
+    if (unawareOf(e, p, now)) adv += 0.25;                        // (no le ha visto: primeras balas gratis)
+    if (!hasGun(e)) adv += 0.4;
+    // Lo que se juega: en grands, morir pronto cuesta muchos puntos (los que leen la partida lo pesan más)
+    const stake = 0.18 + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1;
+    const yes = adv * (0.7 + pick * 0.8) + agr * 0.22 - stake > 0;
+    b.close = { id: e.id, until: now + 3000 + rnd() * 2000, yes };
+    if (!yes) {
+        b.avoid = { e, until: now + 6000 };
+        if (!b.closeSaid || now - b.closeSaid > 8000) { b.closeSaid = now; b.history.unshift({ t: now, text: `Se cruza con ${e.nombre}: no le compensa, se aparta` }); if (b.history.length > 6) b.history.length = 6; }
+    }
+    return yes;
+}
+
 function openOnPasser(match, p, b, e, d, now) {
     const back = unawareOf(e, p, now) || movingAway(e, p);
     const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
