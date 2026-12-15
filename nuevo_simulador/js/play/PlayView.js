@@ -493,6 +493,7 @@ export class PlayView extends Viewer3D {
         this._hudCache = {};
         this._ev = null;
         this._farm = null;
+        this._elimAt = 0;
         this._inv = null;
         this.picks = [];
         this.dmgMarks = [];
@@ -842,6 +843,8 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
                 <div class="ph-mate" data-el="mate"></div>
+                <div class="ph-elim" data-el="elim"></div>
+                <div class="ph-elimbig" data-el="elimbig"></div>
                 <div class="ph-watch" data-el="watch"></div>
                 <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
@@ -871,7 +874,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1276,6 +1279,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
         this.updateStorm(match, p, now);
+        this.updateElim(match, now);
         this.updateMate(p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
@@ -1438,6 +1442,21 @@ export class PlayView extends Viewer3D {
         const c = this._farm;
         this.setHtml('farm', c && c.total > 0 && now - c.at < 3000 && !this.buildKind
             ? `${itemIconHtml(c.mat, 'farm-img')}<b>+${c.total}</b>` : '');
+    }
+
+    // Elimination Cup: cuántos se eliminan en esta partida. Grande los primeros 20 s y luego un
+    // indicador pequeño a la izquierda del minimapa. (match.elimPerGame solo existe en ese torneo)
+    updateElim(match, now) {
+        const sim = window.sim;
+        const final = match.elimFinal ?? !!(sim && match.id != null && sim.elimFinalMatchId === match.id);
+        const n = Number(match.elimPerGame) || 0;
+        if (!final && n <= 0) { this.setHtml('elim', ''); this.setHtml('elimbig', ''); return; }
+        if (!this._elimAt) this._elimAt = now;
+        const big = now - this._elimAt < 20000;
+        this.setHtml('elim', big ? '' : `<span title="${final ? 'Partida final' : 'Jugadores que se eliminan en esta partida'}">${final ? '🏁 Final' : `☠ ${n}`}</span>`);
+        this.setHtml('elimbig', !big ? '' : final
+            ? '<div><b>🏁 Partida final</b><small>Aquí no se elimina a nadie</small></div>'
+            : `<div><b>☠ Se ${n === 1 ? 'elimina 1 jugador' : `eliminan ${n} jugadores`}</b><small>en esta partida · los últimos en caer</small></div>`);
     }
 
     updateEvents(match, p, now) {

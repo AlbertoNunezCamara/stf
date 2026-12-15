@@ -101,6 +101,8 @@ export class HostSession {
         this.send({
             t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
             roster: records, scoring: match.scoring, snap: this.snapshot(), vans: match.rebootVans,
+            elim: match.elimPerGame ?? null,     // Elimination Cup: cuántos caen en esta partida (HUD)
+            elimFinal: !!(window.sim && match.id === window.sim.elimFinalMatchId),
         });
     }
 
