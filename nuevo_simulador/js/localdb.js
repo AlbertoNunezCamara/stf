@@ -38,7 +38,8 @@ function loadAll() {
 // nuevo; si ya hay uno con el mismo nombre, no se duplica.
 const SEED_ADDITIONS = [
     { key: 'uni', ids: [125, 126, 127, 128, 129, 130] },
-    { key: 'tanda2', ids: [131, 132, 133, 134, 135, 136, 137, 138] }
+    { key: 'tanda2', ids: [131, 132, 133, 134, 135, 136, 137, 138] },
+    { key: 'tanda3', ids: [139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151] }
 ];
 const SEED_ADDED_KEY = 'stf_jugadores_seed_added';
 
