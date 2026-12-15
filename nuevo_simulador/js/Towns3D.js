@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
-import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
+import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { World } from './World.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
@@ -5371,18 +5371,10 @@ export function layoutTowns(env) {
         townStats[name] = kit.count() - n0;
     }
 
-    // Casillas de edificio de la simulación que no caen en ningún POI:
-    // casa del estilo del bioma, para que "dentro de edificio" siga teniendo sentido en 3D
+    // (Aquí había casas sueltas en las casillas 'BUILDING' de mapGrid, pero mapGrid solo lo rellena el
+    // simulador (analyzeMap): en jugar.html y en el editor estaba vacío y el mapa salía distinto según la
+    // página. El mapa es el del editor, igual en todas)
     const poiNames = Object.keys(CITY_AREAS).filter(n => SPOT_COORDS[n] && RECIPES[n]);
-    for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) {
-        if (!(mapGrid[y] && mapGrid[y][x] === 'BUILDING')) continue;
-        const mx = x + 0.5, my = y + 0.5;
-        if (!isFree(mx, my, 3) || isWaterAt(mx, my) || poiNames.some(n => inArea(n, mx, my, 0.5))) continue;
-        const bi = biomeAt(mx, my);
-        const fn = bi === BIOME.SNOW ? A.chalet : bi === BIOME.SAND ? A.adobe : bi === BIOME.FOREST ? A.cabin : A.house;
-        const b = anchor(kit, mx, my, baseY(mx, my, 9), faceRoad(mx, my));
-        mark(mx, my, (fn(b, rng, { w: 12, d: 12, lw: 15, ld: 15, lawn: false, fence: false }) || 8) + 2);
-    }
 
     // La vegetación no crece dentro de los pueblos ni encima de lo construido
     const isOccupied = (mx, my) => {
