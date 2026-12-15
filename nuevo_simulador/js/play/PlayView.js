@@ -38,6 +38,8 @@ const HUD_SVG = {
 };
 // Mapa del HUD: resolución del fondo y colores por bioma
 const MAP_RES = 800;
+// Tejados del mapa: teja, pizarra, verde, azul, arena, marrón, blanco, burdeos...
+const ROOF_RGB = [[178, 84, 58], [96, 104, 122], [92, 128, 86], [74, 110, 160], [196, 168, 120], [128, 86, 60], [214, 210, 200], [140, 52, 60], [200, 120, 70], [70, 80, 70]];
 const MAP_LIFT = 0.06;          // mapa inclinado: unidades que sube cada metro de altura
 const BIOME_RGB = {
     [BIOME.WATER]: [70, 156, 204], [BIOME.SNOW]: [214, 224, 234], [BIOME.SAND]: [206, 178, 112],
@@ -1756,6 +1758,19 @@ export class PlayView extends Viewer3D {
         const g = c.getContext('2d');
         const img = g.createImageData(N, N), d = img.data;
         const GN = 400, st = 100 / N;                        // rejilla de World (celdas de 0,25)
+        // Cada edificio (zona de interior conectada) con su color de tejado
+        const roofId = new Uint16Array(GN * GN);
+        for (let k0 = 0, id = 0; k0 < GN * GN; k0++) {
+            if (!World.indoor[k0] || roofId[k0]) continue;
+            id++; const h = ((id * 2654435761) >>> 0) % 977 + 1, st2 = [k0]; roofId[k0] = h;
+            while (st2.length) {
+                const q = st2.pop(), qx = q % GN;
+                for (const n of [q - 1, q + 1, q - GN, q + GN]) {
+                    if (n < 0 || n >= GN * GN || (n === q - 1 && qx === 0) || (n === q + 1 && qx === GN - 1)) continue;
+                    if (World.indoor[n] && !roofId[n]) { roofId[n] = h; st2.push(n); }
+                }
+            }
+        }
         const land = new Uint8Array(N * N), hgt = new Float32Array(N * N), roof = new Uint8Array(N * N);
         for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
             const i = (y * N + x) * 4, ux = (x + 0.5) * st, uy = (y + 0.5) * st;
@@ -1779,7 +1794,9 @@ export class PlayView extends Viewer3D {
                 const road = roadAt(ux, uy);
                 if (World.indoor[k]) {                                 // tejados
                     const edge = !World.indoor[k - 1] || !World.indoor[k + 1] || !World.indoor[k - GN] || !World.indoor[k + GN];
-                    if (edge) { r = 62; gg = 66; b = 78; } else { r = 150; gg = 156; b = 170; }
+                    const rc = ROOF_RGB[roofId[k] % ROOF_RGB.length];
+                    const e2 = edge ? 0.55 : ((x + y) & 3) === 0 ? 0.92 : 1;      // borde oscuro y algo de textura
+                    r = rc[0] * e2; gg = rc[1] * e2; b = rc[2] * e2;
                 } else if (road === 1) { r = 214; gg = 208; b = 196; }
                 else if (road === 2) { r = 176; gg = 174; b = 168; }
                 else if (World.blocked[k]) { r = r * 0.55 + 40; gg = gg * 0.55 + 36; b = b * 0.55 + 34; }   // rocas, muros, coches
