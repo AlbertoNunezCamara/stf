@@ -412,7 +412,7 @@ export class Match {
                 timestamp: Date.now(),
                 timeAlive: loser.timeAlive || 0
             });
-            this.returnToQueueCallback(loser.globalPlayer, { rank, lobbySize: this.participants.length });
+            this.returnToQueueCallback(loser.globalPlayer, { rank, lobbySize: this.participants.length, elimPerGame: this.elimPerGame });   // (elimPerGame: Elimination Cup)
             return;
         }
 

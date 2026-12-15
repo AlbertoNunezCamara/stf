@@ -632,6 +632,45 @@ function sampleCutoffHistory(sortedByPoints) {
     if (sim.cutoffHistory.length > 500) sim.cutoffHistory.shift();
 }
 
+// Elimination Cup: en la tarjeta del CORTE (sin corte en este torneo) sale la eliminación: cuántos se
+// eliminan por partida ahora, cuándo sube, cuántos siguen vivos y si el jugador está vivo o eliminado.
+function updateElimPanel() {
+    const card = document.getElementById('card-cutoff');
+    if (!card) return;
+    let box = document.getElementById('elim-widget');
+    const on = !!(sim && sim.elimination && typeof sim.elimPerGameAt === 'function');
+    const title = card.querySelector('.right-card__title'), desc = card.querySelector('.right-card__desc');
+    const cut = document.getElementById('cutoff-widget');
+    if (!on) {
+        if (box) { box.remove(); if (title) title.textContent = 'CORTE'; if (desc) desc.textContent = 'Puntos necesarios para entrar en el TOP.'; if (cut) cut.style.display = ''; }
+        return;
+    }
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'elim-widget';
+        box.className = 'cutoff-card';
+        card.appendChild(box);
+    }
+    if (title) title.textContent = 'ELIMINACIÓN';
+    if (desc) desc.textContent = 'Los últimos de cada partida quedan fuera del torneo.';
+    if (cut) cut.style.display = 'none';
+    const e = sim.elimination;
+    const total = sim.allPlayers.length;
+    const final = sim.elimFinalMatchId !== null;
+    const out = final ? sim.allPlayers.length - Math.max(0, e.finalSize) : sim.finishedPlayers.length;
+    const alive = Math.max(0, total - out);
+    const next = !final && sim.isRunning ? sim.elimNextStep() : null;
+    const fmt = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    const me = sim.human;   // (el jugador que lleva el usuario, si juega)
+    const meOut = me && sim.isEliminated(me.id);
+    box.innerHTML = `
+        ${me ? `<div style="display:flex; align-items:center; justify-content:space-between; padding:0.55rem 0.7rem; border-radius:10px; margin-bottom:0.6rem; font-weight:800; background:${meOut ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'}; border:1px solid ${meOut ? 'rgba(239,68,68,0.5)' : 'rgba(16,185,129,0.5)'}; color:${meOut ? '#f87171' : '#34d399'};">
+            <span>${escapeHtml(me.nombre)}</span><span><i class="fas fa-${meOut ? 'skull' : 'heart-pulse'}"></i> ${meOut ? 'ELIMINADO' : 'VIVO'}</span></div>` : ''}
+        <div style="display:flex; justify-content:space-between; font-size:0.9rem; margin-bottom:0.35rem;"><span style="color:var(--text-secondary)">Se eliminan por partida</span><strong style="color:#f87171; font-size:1.1rem;">${final ? '—' : sim.elimPerGameAt()}</strong></div>
+        ${next ? `<div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.35rem;"><span style="color:var(--text-secondary)">Pasan a ${next.perGame}</span><strong>en ${fmt(next.inMs)}</strong></div>` : ''}
+        <div style="display:flex; justify-content:space-between; font-size:0.85rem;"><span style="color:var(--text-secondary)">${final ? 'Jugando la final' : `Vivos (final con ${e.finalSize})`}</span><strong>${alive} / ${total}</strong></div>`;
+}
+
 function updateCutoffWidgetState() {
     if (!cutoffWidget) return;
 
@@ -2167,6 +2206,7 @@ function getPlayerActiveMatchId(playerId) {
 
 function updateUI() {
     if (!sim) return;
+    updateElimPanel();
 
     // Checkpoint automático, torneo suelto o evento de Carrera por igual: cuando empieza o termina
     // una partida (como mucho cada CHECKPOINT_MIN_GAP) y, si no, cada CHECKPOINT_EVERY. Antes era
@@ -2231,6 +2271,7 @@ function updateUI() {
             <div style="margin-top:0.5rem; font-size:0.9rem; color:var(--text-secondary);">
                 ${statusText}
             </div>
+            ${sim.elimination ? `<div style="margin-top:0.3rem; font-size:0.85rem; font-weight:700; color:#f87171;"><i class="fas fa-skull"></i> ${m.id === sim.elimFinalMatchId ? 'Partida final' : `Se eliminan ${m.elimPerGame ?? sim.elimPerGameAt()}`}</div>` : ''}
             <button class="btn btn-secondary btn-view-match" data-id="${m.id}" style="width:100%; margin-top:0.5rem; padding:0.25rem;">Ver Detalles</button>
         `;
         listMatches.appendChild(card);

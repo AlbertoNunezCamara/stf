@@ -474,7 +474,7 @@ export const TOURNAMENT_PRESETS = {
         id: 'ELIMINATION_CUP',
         name: 'Elimination Cup',
         shortName: 'Elim Cup',
-        description: 'Lobbies de 20. Tras cada partida salen los 6 últimos de cada lobby hasta quedar 20; esos 20 juegan la última partida. Sin límite de partidas ni de tiempo.',
+        description: 'Lobbies de 20. Tras cada partida salen los últimos de cada lobby (5 al empezar y uno más cada 5 minutos de torneo) hasta quedar 20; esos 20 juegan la última partida. Sin límite de partidas ni de tiempo.',
         icon: 'fas fa-skull',
         color: '#8b5cf6',
         lobbyType: 'open',
@@ -489,7 +489,7 @@ export const TOURNAMENT_PRESETS = {
             surge: [20, 20, 18, 15, 12, 10, 6]
         },
         prMultiplier: 0.5, // copa especial
-        elimination: { perGame: 6, finalSize: 20 }
+        elimination: { perGame: 5, finalSize: 20, stepMin: 5 } // 5 eliminados por partida y +1 cada 5 min
     },
 
     DUOS_DREAMHACK: {
