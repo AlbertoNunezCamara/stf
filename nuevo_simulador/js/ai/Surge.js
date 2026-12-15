@@ -258,9 +258,14 @@ export function goals(match, p, b, c, add, now, zoneOk) {
         if (m.by !== 'intuición' && now - m.t < 20000 && hyp(p.x, p.y, m.x, m.y) < range * 1.4) inReach++;
     }
     // Torre / mirador que lleva un rato sin ver a nadie: cuanto más, menos le renta
+    // (rentable = está haciendo daño o tiene a alguien a tiro con la vista despejada; ver a alguien
+    // detrás de una casa no cuenta)
+    const dmgNow = p.damageDealt || 0, dealing = dmgNow > (b.sgD0 ?? dmgNow);
+    b.sgD0 = dmgNow;
+    if (dealing || (p._tagPick && p._tagPick.e && now < p._tagPick.until)) b.sgProd = now;
     const stale = (o) => {
         if (!o) return 0;
-        if (seen) o.lastSeen = now;
+        if (now - (b.sgProd || 0) < 2500) o.lastSeen = now;
         if (!o.lastSeen) o.lastSeen = now;
         return clamp((now - o.lastSeen) / patience(p, need, inReach, c.rotUrgency)) * 0.6;
     };
