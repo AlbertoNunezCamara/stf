@@ -841,7 +841,7 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
         if (z < b || z > b + (q.h || LEVEL_H)) return null;
         // Hueco de puerta o ventana (paredes de los edificios del mapa): se pasa por él
         const o = q.hole;
-        if (o && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;
+        if (o && (!q.shut || World._allDoorsOpen) && Math.abs(along - s0 - TILE / 2) < o.w / 16 && z > b + o.z0 && z < b + o.z1) return null;   // (q.shut: puerta cerrada, Towns3D)
         return t;
     }
     const span = tileSpan(q.gx, q.gy, ax, ay, bx, by);
@@ -1182,7 +1182,11 @@ export function mapSurfaceAt(x, y, zRef) {
     return World.mapMatch ? surfaceAt(World.mapMatch, x, y, zRef) : -Infinity;
 }
 export function mapMoveBlocked(p, x0, y0, x1, y1) {
-    return World.mapMatch ? moveBlocked(World.mapMatch, p, x0, y0, x1, y1) : null;
+    if (!World.mapMatch) return null;
+    const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
+    if (w && w.shut && !p.isHuman && World.doors?.openOf(w)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 
@@ -1515,8 +1519,14 @@ export function think(match, p, now) {
                 }
             }
             // Rampa o cono interior defensivo (capa extra en la caja si un rival presiona cerca)
-            if (danger && dD < 4 && skill > 0.48 && sumMats(p) >= 30) {
-                const L = feetLvl(pz, B);
+            // (una sola por caja, en el piso donde se encajó: subir por ella y encajarse otra vez un
+            // piso más arriba acababa en una torre de cubos hasta gastar los materiales)
+            const L = feetLvl(pz, B);
+            let A = p._boxAnchor;
+            if (!A || A.gx !== gx || A.gy !== gy || now - A.t > 8000) A = p._boxAnchor = { gx, gy, L, t: now };
+            A.t = now;
+            const onRamp = has(match, 'ramp', gx, gy, L - 1, 0, B) || L > A.L;
+            if (danger && dD < 4 && skill > 0.48 && sumMats(p) >= 30 && !onRamp && pz - World.heightAt(p.x, p.y) < (p._heightCap ?? Infinity) - LEVEL_H) {
                 if (!has(match, 'ramp', gx, gy, L, 0, B) && !has(match, 'cone', gx, gy, L, 0, B)) {
                     const m3 = pickMat(p, 'box', match.phaseIndex);
                     const rDir = dirToward(p, danger);
@@ -1663,7 +1673,7 @@ export function think(match, p, now) {
         const b = p.brain;
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
-        const wantUp = hill ? 0 : 2 + (skill > 0.7 ? 1 : 0);
+        const wantUp = hill ? 0 : b.perch.floors ?? 2 + (skill > 0.7 ? 1 : 0);   // (floors: ai/Surge.js)
         if (levelsUp < wantUp && sumMats(p) > 90 && pz - ground < (p._heightCap ?? Infinity)) { climbStep(b, 'Torre para el surge'); return; }
         p._buildGoal = null;
         // El cubo / lo alto de la torre se fija donde empieza (la rampa le sube y no debe

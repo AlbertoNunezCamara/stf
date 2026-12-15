@@ -31,6 +31,7 @@ import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Heal from './Heal.js';
 import * as Shock from './Shock.js';
+import * as Surge from './Surge.js';
 import { rangeOf } from './Range.js';
 import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
@@ -57,9 +58,9 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', RAID: 'Dando balas a un spot (surge)', WATCH: 'Vigila mientras su compañero lootea'
 };
-const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
+const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -393,7 +394,8 @@ function heardReboot(match, p, b, m, n, d, now) {
 
 // Storm surge: ¿le toca dar daño? (+1 muy por debajo, 0 tranquilo, <0 bien por encima)
 function surgeNeed(match, p) {
-    const v = surgeNeed0(match, p);
+    // (y el objetivo de daño: no basta con ir justo por encima del corte; ai/Surge.js)
+    const v = Math.max(surgeNeed0(match, p), Surge.need(match, p));
     // Dúos: el que está mejor para dar daño tira más; el otro, menos (ai/Duo.js)
     return v > 0 && match.teamsInMatch && p.teammate ? clamp(v * Duo.surgeRole(match, p)) : v;
 }
@@ -505,7 +507,8 @@ function planRotation(match, p, b) {
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
-    if (p.teammate) margin += Duo.teamMargin(match, p);   // (el dúo sale a la vez: manda el que va peor)
+    if (p.teammate) margin += Duo.teamMargin(match, p);
+    margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
@@ -648,6 +651,9 @@ function fightValue(match, p, b, m, c, now) {
     const free = e.isKnocked || hisHp < 60 || (busyWith && hisHp < 100) || (memVisible(m, now) && d < 6 && unawareOf(e, p, now));
     if (cau && !free) v -= cau * (0.45 + Math.max(0, Phase.stage(match) - 1) * 0.08);
     if (!free) v -= Lessons.amount(b, 'fight');   // (perdió peleas así en otras partidas)
+    // Grands (lobby cerrada): en las primeras zonas casi nadie entra a pelear de verdad (se juega a
+    // colocación y a dar balas); solo kills fáciles. Los agresivos, algo menos
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.8 - Phase.stage(match) * 0.08) * (1 - agr * 0.6);   // (el que recibe balas se tapa y se va; el que las da se retira si le contestan)
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
     v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
@@ -740,6 +746,7 @@ function myAmmo(p, now) {
 export function think(match, p, now) {
     const b = brainOf(p);
     const s = match.storm, phase = Phase.stage(match);
+    Surge.plan(match, p, b, now);   // (plan de surge de esta fase, antes de planear la rotación)
 
     // Tilt: baja con el tiempo (más rápido cuanto más compostura); sube al perder vida a lo tonto
     const hpT = p.hp + p.shield;
@@ -942,6 +949,9 @@ export function think(match, p, now) {
                 // zonas 3-4 de una final siempre hay alguien a 60-100 m)
                 else if (cauM && nd > 4) nearPen *= 1 - cauM * 0.55;
             }
+            // Grands: nadie sale de su spot sin materiales para taparse (sin ellos, cualquier
+            // encuentro es una muerte); los que se preparan bien, más
+            if (match.lobbyType === 'closed' && phase < 2 && mats < 200) need += clamp((200 - mats) / 200) * (0.15 + st(p, 'preparation') * 0.25);
             add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
@@ -1040,7 +1050,7 @@ export function think(match, p, now) {
         add('DISENGAGE', losing - st(p, 'aggression') * 0.35 + (inStorm ? -0.5 : 0) + (b.mind.type === 'closed' ? 0.1 : 0) + aliveD * (0.08 + st(p, 'survival') * 0.12) + cauF * 0.25
             + NoMats.level(p) * ((m.ref.totalMaterials || 0) >= 100 ? 0.3 : 0.1) * NoMats.sense(p), { target: m.ref, why: NoMats.level(p) > 0.5 && (m.ref.totalMaterials || 0) >= 100 ? `Sin materiales contra ${m.ref.nombre}: se retira de cobertura en cobertura` : dWhy });
         // Surge: dar alguna bala sin comprometerse
-        if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < 13 && now > b.tagCd) {
+        if (c.surge > 0.15 && memVisible(m, now) && p.inventory.rifle && f.d < rangeOf('RIFLE') * 0.92 && now > b.tagCd) {
             // (en un torneo importante, tagear es cosa del que está por debajo del corte: el que va
             // salvado no regala su posición)
             add('TAG', c.surge * 0.95 + 0.1 + cauF * (p.surgeStatus === 'BELOW' ? 0.25 : -0.2) - (hpT < 100 ? 0.25 : 0), { target: m.ref, x: m.x, y: m.y, why: p.surgeStatus === 'BELOW' ? `Está por debajo del surge (${p.surgeDiff}): necesita daño` : 'Se acerca un storm surge: va dando balas para no quedarse atrás' });
@@ -1089,7 +1099,19 @@ export function think(match, p, now) {
         if (dm > 7) add('REGROUP', 0.2 + Math.min(0.5, (dm - 7) / 25), { x: mate.x, y: mate.y, why: `Se ha separado de ${mate.nombre} (${Math.round(dm * 8)} m)` });
     }
     Duo.goals(match, p, b, c, add, now);   // IGL, ayudar, cubrir, órdenes del jugador (ai/Duo.js)
+    // Surge: torre en su spot, visita a un spot con gente, peleas que oye, entrada de la zona y
+    // curas que dejó (ai/Surge.js)
+    Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
+    // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
+    const av = b.avoid;
+    if (av && now < av.until && av.e.alive && !av.e.isKnocked) {
+        const am = b.mem.get(av.e.id);
+        if (am && hyp(p.x, p.y, am.x, am.y) < 9) add('DISENGAGE', 0.75 + st(p, 'survival') * 0.25 - st(p, 'aggression') * 0.2 - c.rotUrgency * 0.3, { target: av.e, why: `Se cruza con ${av.e.nombre} de cerca: no le compensa la pelea, se aparta` });
+    }
+    // Grands: con fusil, curas y unos mats, el loot y el farmeo de más dejan paso al plan de surge
+    if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
+        for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1196,7 +1218,7 @@ function setGoal(match, p, b, g, now) {
     if (changed) {
         b.history.unshift({ t: now, text: b.thought });
         if (b.history.length > 6) b.history.length = 6;
-        if (g.type === 'TAG') { b.tagShots = 3 + Math.floor(rnd() * 5); b.tagUntil = now + 5000; }
+        if (g.type === 'TAG') { b.tagShots = 3 + Math.floor(rnd() * 5); b.tagUntil = now + 5000 + (g.approach ? 10000 : 0); }
         if (g.type === 'FIGHT' || g.type === 'THIRD') {
             const bd = boardOf(match, p);
             if (bd) { bd.focus = g.target; bd.focusT = now; }
@@ -1229,7 +1251,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH']);
+const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1333,6 +1355,16 @@ function lowCover(match, p, b, now, move) {
         if (d < nd) { nd = d; near = m.ref; }
     }
     if (!near || LowHp.finishable(near)) { b.lowBoxSince = 0; return move; }
+    // Grands, al principio: con un rival más entero pegado (a menos de ~25 m), encajarse a curarse
+    // a su lado es que te rompa la caja y te remate. Los que leen bien la pelea se escapan de
+    // cobertura en cobertura y se curan lejos (think: b.avoid → DISENGAGE)
+    if (match.lobbyType === 'closed' && Phase.stage(match) <= 2 && nd < 3) {
+        const myHp = (p.hp || 0) + (p.shield || 0), hisHp = (near.hp || 0) + (near.shield || 0);
+        if (hisHp > myHp + 40 && rnd() < 0.3 + st(p, 'fightPick') * 0.35 + st(p, 'survival') * 0.35) {
+            if (!b.avoid || b.avoid.e !== near || now > b.avoid.until) b.avoid = { e: near, until: now + 6000 };
+            return move;
+        }
+    }
     if (now < (b.lowBoxOff || 0)) return move;
     if (rnd() > 0.5 + c * 0.6 && !p.isBoxed) return move;          // (los de menos cabeza, a veces no)
     // Sin nada con lo que curarse no se queda encajado para siempre: al rato, se va (de cobertura en cobertura)
@@ -1615,7 +1647,10 @@ function actInner(match, p, now) {
         const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
         const moving = g.type === 'ROTATE' || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(att));
-        const cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
+        let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
+        // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
+        // no se lía a tiros por reflejo, lo valora (ver closeCall); si no le compensa, se aparta
+        if (cand && cand !== att && !closeCall(match, p, b, cand, td, now)) cand = null;
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
     if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
@@ -1652,7 +1687,7 @@ function actInner(match, p, now) {
         case 'PICKUP': {
             selfDefense();
             const it = g.item;
-            if (!it || !match.floorLoot.includes(it) || now - g.since > 6000) {
+            if (!it || !match.floorLoot.includes(it) || now - g.since > (g.stash ? 20000 : 6000)) {
                 if (it && match.floorLoot.includes(it)) b.pickBlock = now + 5000; // no llega: deja de intentarlo
                 g.done = true; return null;
             }
@@ -1718,20 +1753,30 @@ function actInner(match, p, now) {
         }
         case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
+        case 'RAID': return Surge.raidMove(match, p, b, g, now, visibleFoe, selfDefense);
         case 'SURGE_POS': {
+            // (posición elegida por ai/Surge.js: torre en su spot o entrada de la zona)
+            if (g.perch && b.perch !== g.perch) { b.perch = g.perch; p._surgePerch = 0; }
             if (hyp(p.x, p.y, g.x, g.y) > 0.6 && !p._surgePerch) { selfDefense(); return { x: g.x, y: g.y }; }
             if (!p._surgePerch) p._surgePerch = now; // ya está: Builds levanta el cubo / la torre
             p.isBoxed = false;
             selfDefense();
-            if (!p.shootTarget) {
-                // Desde arriba: al visible más cercano a tiro, solo para hacer daño
-                let tgt = null, best = rangeOf('RIFLE');
-                for (const m of b.mem.values()) {
-                    if (!memVisible(m, now) || m.ref.isKnocked) continue;
-                    const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
-                    if (d < best) { best = d; tgt = m.ref; }
-                }
-                if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; }
+            if (!p.shootTarget || p.shootMode === 'tag') {
+                // Desde arriba: al más cercano a tiro con la vista despejada, solo para hacer daño (ai/Surge.js)
+                const tgt = Surge.pickTag(match, p, b, now, rangeOf('RIFLE'));
+                if (tgt) { p.shootTarget = tgt; p.shootMode = 'tag'; b.noLineSince = 0; }
+                // Ve a gente pero ninguno con la línea despejada: no se queda mirando una pared. En el
+                // suelo o en un alto, un paso a un lado para buscar ángulo; en una torre, esto lo
+                // resuelve Surge (deja de rentar y busca otra posición)
+                else if (p._tagPick && p._tagPick.blocked) {
+                    if (!b.noLineSince) b.noLineSince = now;
+                    const onGround = (p.z ?? 0) - World.heightAt(p.x, p.y) < 1.2;
+                    if (onGround && now - b.noLineSince > 1500 - st(p, 'positioning') * 700) {
+                        const vis = [...b.mem.values()].find(m => isFoe(p, m.ref) && memVisible(m, now));
+                        const sd = Surge.sidestep(p, now, vis && vis.ref);
+                        if (inZone(sd.x, sd.y)) { p._visRepos = (p._visRepos || 0) + 1; b.noLineSince = now; return sd; }
+                    }
+                } else b.noLineSince = 0;
             }
             return null;
         }
@@ -2020,6 +2065,34 @@ function movingAway(e, p) {
 //  · Si el surge le pide daño, abre más; salvado del surge en el final de un torneo importante, menos
 //  · Uno que va tapado no es un regalo: no se abre por él
 // La decisión vale para ese cruce unos segundos; si el otro se da la vuelta o le bajan la vida, la revisa
+// Encuentro de cerca no buscado al principio de unas grands (zonas 1-3): ¿abre fuego o se aparta?
+// Se echa la cuenta como la echaría él: vida, armas, materiales para construir, si el otro le ha
+// visto... (los que eligen bien las peleas la echan bien; los demás, a ojo). Los agresivos entran
+// más, pero tampoco a cualquiera. Fuera de grands o más tarde, como siempre (true)
+function closeCall(match, p, b, e, d, now) {
+    if (match.lobbyType !== 'closed' || Phase.stage(match) > 2 || e.isKnocked) return true;
+    const k = b.close;
+    if (k && k.id === e.id && now < k.until) return k.yes;
+    const pick = st(p, 'fightPick'), agr = st(p, 'aggression');
+    const m = b.mem.get(e.id);
+    const hisHp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0);
+    const myHp = (p.hp || 0) + (p.shield || 0);
+    const noise = (rnd() - 0.5) * (1 - pick) * 0.6;              // (los que eligen mal leen mal)
+    let adv = (myHp - hisHp) / 200 + (weaponQ(p) - weaponQ(e)) * 0.5
+        + clamp(((p.totalMaterials || 0) - (e.totalMaterials || 0)) / 300, -0.3, 0.3) * 0.5 + noise;
+    if (unawareOf(e, p, now)) adv += 0.25;                        // (no le ha visto: primeras balas gratis)
+    if (!hasGun(e)) adv += 0.4;
+    // Lo que se juega: en grands, morir pronto cuesta muchos puntos (los que leen la partida lo pesan más)
+    const stake = 0.18 + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1;
+    const yes = adv * (0.7 + pick * 0.8) + agr * 0.22 - stake > 0;
+    b.close = { id: e.id, until: now + 3000 + rnd() * 2000, yes };
+    if (!yes) {
+        b.avoid = { e, until: now + 6000 };
+        if (!b.closeSaid || now - b.closeSaid > 8000) { b.closeSaid = now; b.history.unshift({ t: now, text: `Se cruza con ${e.nombre}: no le compensa, se aparta` }); if (b.history.length > 6) b.history.length = 6; }
+    }
+    return yes;
+}
+
 function openOnPasser(match, p, b, e, d, now) {
     const back = unawareOf(e, p, now) || movingAway(e, p);
     const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
@@ -2232,7 +2305,10 @@ function tagMove(match, p, b, g, now, inZone, visibleFoe) {
     const d = hyp(p.x, p.y, e.x, e.y);
     const range = rangeOf('RIFLE') * 0.92;
     if (m && d <= range) {
-        p.shootTarget = e; p.shootMode = 'tag';
+        // (con algo en medio no sale el tiro: a otro despejado, o un paso a un lado; ai/Surge.js)
+        const clear = Surge.pickTag(match, p, b, now, range);
+        if (!clear) { p.shootTarget = e; p.shootMode = 'tag'; const sd = Surge.sidestep(p, now, e); return inZone(sd.x, sd.y) ? sd : null; }
+        p.shootTarget = clear; p.shootMode = 'tag';
         if (p.lastShotTime && now - p.lastShotTime < 60) b.tagShots--;
         // A distancia, sin acercarse más (no quiere la pelea entera)
         if (d < range * 0.7) { const ux = (p.x - e.x) / (d || 1), uy = (p.y - e.y) / (d || 1); const x = p.x + ux * 1.5, y = p.y + uy * 1.5; return inZone(x, y) ? { x, y } : null; }
@@ -2458,6 +2534,14 @@ export function motionAim(a, b, dist, now) {
     else if (b._mantle) k *= 1.1;
     if (b.crouch && lat < 0.2) k *= 0.88;
     if (b._slide) k *= 0.85;
+    // Seguimiento a distancia: los primeros tiros a un blanco nuevo van algo peor; apuntándole sin
+    // parar, la mira se asienta (los que siguen bien al blanco, antes y más). Un blanco quieto
+    // (curándose, picando, mirando) a distancia y uno mismo quieto: tiros cómodos
+    if (dist > 4) {
+        const onT = a._aimAt === b ? now - (a._reactAt || now) : 0;
+        k *= 0.88 + clamp(onT / (1800 - tr * 900)) * (0.12 + tr * 0.14);
+        if (Math.hypot(vx, vy) < 0.05 && sa < 0.1 && !b.airborne) k *= 1.06 + tr * 0.1;
+    }
     return k;
 }
 
@@ -2488,3 +2572,4 @@ export function describe(p) {
 }
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
 Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });
+Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage, unawareOf });

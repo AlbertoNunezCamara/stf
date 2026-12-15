@@ -182,15 +182,20 @@ export class GuestSession {
             this.mapPieces = new Map();
             for (const q of [...M.builds, ...(M.broken || [])]) this.mapPieces.set(mapKey(q), q);
         }
+        // (puertas: abiertas o cerradas como en el anfitrión)
+        const setDoor = (q, open) => { const d = World.doors?.list && [...World.doors.list()].find(x => x.q === q); if (d && d.open !== open) World.doors.toggle(d); };
         for (const k in W.ch) {
             const q = this.mapPieces.get(k), c = W.ch[k];
-            if (!q || typeof c.hp !== 'number') continue;
+            if (!q) continue;
+            if (c.door !== undefined || (c.$del && c.$del.includes('door'))) setDoor(q, c.door === 1);
+            if (typeof c.hp !== 'number') continue;
             if (c.hp < 0) { if (M.builds.includes(q)) Builds.damageMap(q, 1e9); }
             else q.hp = c.hp;
         }
         for (const k of W.gone) {
             const q = this.mapPieces.get(k);
             if (q && M.builds.includes(q)) q.hp = q.max;
+            if (q) setDoor(q, false);
         }
     }
 

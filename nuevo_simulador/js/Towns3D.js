@@ -6,7 +6,9 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
+import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS, mapGrid } from './constants_utils.js';
+import { World } from './World.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
 
 const PI = Math.PI;
@@ -282,6 +284,8 @@ class Kit {
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
         if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
+        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward, leaf: CUR_DOOR.leaf, main: !!CUR_DOOR.main };   // (hoja de puerta: doorLeaves)
         this.items.get(key).push(a);
     }
     count() { let n = 0; for (const l of this.items.values()) n += l.length; return n; }
@@ -295,6 +299,8 @@ class Kit {
         const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
         const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
+        // (las puertas son las de lo que se dibuja ahora: el editor rehace los elementos con copias)
+        for (const l of this.items.values()) if (l.some(it => it.door && it[12])) { DOORS.clear(); break; }
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -322,6 +328,11 @@ class Kit {
                         it.vis = (it.vis || []).filter(live);
                         it.vis.push(v);
                         if (it._ob && !it._ob.alive) { v.orig = Float32Array.from(m4.elements); mesh.setMatrixAt(k, ZERO_M4); }
+                    }
+                    if (it.door) {
+                        it.door.v = (it.door.v || []).filter(live);
+                        it.door.v.push([mesh, k]);
+                        addDoor(it);
                     }
                     if (piece) {
                         const v = [mesh, k, null];
@@ -357,10 +368,109 @@ function setPieceVisible(q, on) {
     }
 }
 
+// ---------- Puertas que se abren y cierran ----------
+// Cada hoja es una caja del kit (it.door = { inward, v: [[mesh, k]...] }) que se dibuja cerrada en el
+// hueco de su pared; abrir la gira 90° hacia dentro sobre su bisagra (el extremo -x de la caja) con una
+// animación corta. Mientras está cerrada, la pared (q.shut) no deja pasar ni a jugadores ni disparos
+// (Builds.hitShape). Una puerta = las hojas de una pared (las anchas tienen dos).
+const DOORS = new Map();   // pared -> { x, y (mapa), z (m), leaves, open, t }
+let animating = new Set(), rafOn = false, lastT = 0;
+const DOOR_T = 0.35;       // s que tarda en abrirse o cerrarse
+function addDoor(it) {
+    const q = it[12];
+    if (!q) return;
+    let d = DOORS.get(q);
+    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0 });
+    if (!d.open && !animating.has(d)) q.shut = true;   // (sin vista 3D no hay hojas: el hueco queda abierto)
+    if (!d.parts.includes(it)) d.parts.push(it);
+    if (it.door.main && !d.leaves.includes(it)) {
+        d.leaves.push(it);
+        d.z = Math.min(d.z, it[1]);
+        d.x = d.leaves.reduce((s, l) => s + l[0], 0) / d.leaves.length / 8 + 50;
+        d.y = d.leaves.reduce((s, l) => s + l[2], 0) / d.leaves.length / 8 + 50;
+    }
+    // Sitio de cada pieza respecto a la bisagra de su hoja (a lo largo u y hacia fuera w)
+    for (const p of d.parts) {
+        const m = d.leaves.find(l => l.door.leaf === p.door.leaf);
+        if (!m) continue;
+        const a = m[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
+        const hx = m[0] - ca * m[3] / 2, hz = m[2] + sa * m[3] / 2, dx = p[0] - hx, dz = p[2] - hz;
+        p.door.rel = { m, hx, hz, a, u: dx * ca - dz * sa, w: dx * sa + dz * ca };
+    }
+    if (d.t) setLeaves(d);
+}
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function setLeaves(d) {
+    if (d.q.hp <= 0) { d.thin = null; doorThin(); return; }   // (pared rota: sus cajas están ocultas)
+    const k = d.t * d.t * (3 - 2 * d.t);
+    for (const it of d.parts) {
+        const r = it.door.rel;
+        if (!r) continue;
+        const f = -it.door.inward * k * Math.PI / 2, a2 = r.a + f, c = Math.cos(a2), s = Math.sin(a2);
+        _p.set(r.hx + r.u * c + r.w * s, it[1], r.hz - r.u * s + r.w * c);
+        _m4.compose(_p, _q.setFromAxisAngle(_up, (it[8] || 0) + f), _s.set(it[3], it[4], it[5]));
+        for (const [mesh, i] of it.door.v || []) { mesh.setMatrixAt(i, _m4); mesh.instanceMatrix.needsUpdate = true; }
+    }
+    // Abierta (o abriéndose), la hoja choca como una caja fina girada (World.thinBlocked)
+    d.thin = d.t > 0 ? d.leaves.map(m => {
+        const a2 = (m[8] || 0) - m.door.inward * k * Math.PI / 2, r = m.door.rel;
+        const c = Math.cos(a2), s = Math.sin(a2);
+        return { ob: d.q, x: (r.hx + c * m[3] / 2 + 400) / 8, y: (r.hz - s * m[3] / 2 + 400) / 8, hx: m[3] / 16, hy: m[5] / 16, c, s, lo: m[1], hi: m[1] + m[4] };
+    }) : null;
+    doorThin();
+}
+function doorThin() {
+    const list = [];
+    for (const d of DOORS.values()) if (d.thin && d.q.hp > 0) list.push(...d.thin);
+    World.doorThin = list;
+}
+function animateDoors(now) {
+    const dt = Math.min(0.1, (now - lastT) / 1000 || 0);
+    lastT = now;
+    for (const d of animating) {
+        d.t = Math.max(0, Math.min(1, d.t + (d.open ? 1 : -1) * dt / DOOR_T));
+        setLeaves(d);
+        if (d.t === (d.open ? 1 : 0)) { animating.delete(d); if (!d.open) d.q.shut = true; }
+    }
+    if (animating.size) requestAnimationFrame(animateDoors); else rafOn = false;
+}
+// Puertas (para la tecla de interactuar: Human.nearestInteract)
+export const townDoors = () => DOORS.values();
+export function toggleDoor(d) {
+    if (!d || d.q.hp <= 0) return;
+    d.open = !d.open;
+    if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
+    animating.add(d);
+    if (!rafOn && typeof requestAnimationFrame !== 'undefined') { rafOn = true; lastT = performance.now(); requestAnimationFrame(animateDoors); }
+}
+// Al empezar la partida, todas cerradas
+export function closeAllDoors() {
+    animating.clear();
+    for (const d of DOORS.values()) {
+        d.q.shut = true;
+        if (d.open || d.t) { d.open = false; d.t = 0; setLeaves(d); }
+    }
+    World.doorThin = [];
+}
+
+// Un bot que va a cruzar una puerta cerrada la abre (Builds.mapMoveBlocked)
+function openDoorOf(q) {
+    const d = DOORS.get(q);
+    if (!d || d.open || q.hp <= 0) return false;
+    toggleDoor(d);
+    return true;
+}
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf };   // (Human: tecla de interactuar)
+
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
+// Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
+const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
+let CUR_MDLK = 1;
+let CUR_DOOR = null;   // hoja de puerta de la próxima caja ({ inward }: ver doorLeaves)
+let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
 let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
@@ -387,7 +497,7 @@ function anchor(kit, mx, my, gy, rot) {
     const b = (type, dx, dy, dz, sx, sy, sz, color, o = {}) =>
         kit.add(type, o.mat || 'std', wx + dx * c + dz * s, gy + dy, wz - dx * s + dz * c, sx, sy, sz, color, rot + (o.ry || 0), o.rx || 0, o.rz || 0, tone, !!o.nr, o.piece || null);
     b.g = (t, dx, dz, w, d, color, o = {}) =>
-        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
+        groundPlan.push({ t, x: mx + (dx * c + dz * s) / S, y: my + (-dx * s + dz * c) / S, w, h: d, r: rot + (o.ry || 0), c: color, lw: o.lw, ...(o.decal ? { decal: 1 } : {}), ...(o.glow ? { glow: 1 } : {}), ...(o.tex != null ? { tex: o.tex } : {}) });
     // Punto local -> coordenadas de mapa, altura del suelo del edificio y si ya está en la cuadrícula
     let fitted = false;
     b.toMap = (dx, dz) => [(wx + dx * c + dz * s - ENV.toWorldX(0)) / S, (wz - dx * s + dz * c - ENV.toWorldZ(0)) / S];
@@ -996,11 +1106,29 @@ function shell(b, rng, w, d, floors, o = {}) {
                     faceBox(face, h0, h1, yb + z0, yb + z1, 0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
                     if (rng() < 0.4) faceBox(face, h0 - 0.05, h0 + 0.35, yb + z0 + 0.1, yb + z1, -0.2, 0.05, pick(rng, CURTAINS), T);
                 } else {
-                    // Hoja de la puerta abierta hacia dentro, pegada a la pared
-                    const leaf = o.doorColor || '#5b3a1e', lw = hl.w;
-                    const nn = sgn[face] * (half[face] - 0.15 - lw / 2);
-                    if (face < 2) b('box', h0 + 0.05, yb + 0.2, nn, 0.06, z1 - 0.25, lw, leaf, T);
-                    else b('box', nn, yb + 0.2, h0 + 0.05, lw, z1 - 0.25, 0.06, leaf, T);
+                    // Hoja (u hojas, si es ancha) cerrada en el hueco: se abre hacia dentro con E (doorLeaves)
+                    const leaf = o.doorColor || '#5b3a1e', n2 = hl.w > 2 ? 2 : 1, lw = hl.w / n2 - 0.05, nn = sgn[face] * half[face];
+                    for (let j = 0; j < n2; j++) {
+                        const m = n2 === 1 ? a : a + (j ? 1 : -1) * hl.w / 4;
+                        const flip = j === 1, ry = (face < 2 ? 0 : PI / 2) + (flip ? PI : 0);
+                        const [cx, cz] = face < 2 ? [m, nn] : [nn, m], c = Math.cos(ry), s2 = Math.sin(ry);
+                        // Caja en el sistema de la hoja (x a lo largo desde el centro, z hacia fuera de la pared)
+                        const at = (lx, y, lz, sx, sy, sz, col, mat) => b('box', cx + lx * c + lz * s2, y, cz - lx * s2 + lz * c, sx, sy, sz, col, { ...T, ry, ...(mat ? { mat } : {}) });
+                        const y0 = yb + 0.22, hh = z1 - 0.25, dk = shade(leaf, 0.78), lt = shade(leaf, 1.18);
+                        const leafObj = {};
+                        try {
+                            CUR_DOOR = { inward: (flip ? 1 : -1) * sgn[face], leaf: leafObj, main: true };
+                            at(0, y0, 0, lw, hh, 0.14, leaf);
+                            CUR_DOOR = { inward: CUR_DOOR.inward, leaf: leafObj };
+                            for (const sd of [-1, 1]) {
+                                at(0, y0 + 0.22, sd * 0.08, lw * 0.66, hh * 0.38, 0.03, dk);         // cuarterón de abajo
+                                at(0, y0 + hh * 0.55, sd * 0.08, lw * 0.66, hh * 0.33, 0.03, dk);     // y de arriba
+                                at(0, y0 + hh * 0.5, sd * 0.08, lw * 0.8, 0.06, 0.02, lt);           // moldura
+                                at(lw / 2 - 0.13, y0 + 0.98, sd * 0.1, 0.07, 0.16, 0.05, '#a1a1aa', 'metal');   // placa
+                                at(lw / 2 - 0.2, y0 + 1.03, sd * 0.14, 0.16, 0.04, 0.04, '#d4d4d8', 'metal');  // manilla
+                            }
+                        } finally { CUR_DOOR = null; }
+                    }
                 }
             }
         }
@@ -1113,10 +1241,35 @@ function shell(b, rng, w, d, floors, o = {}) {
     const wood = '#8b5a2b';
     let FP = null;   // suelo de la casilla del mueble: si cae, el mueble desaparece con él
     const item = (cxl, yb, czl, rot, kind) => {
+        if (FURN_SETS[kind]) { kitSet(cxl, yb, czl, rot, kind); return; }
         CUR_FURN = { name: 'f_' + kind };
         try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
     };
     const FNR = () => (FP ? { nr: true, piece: FP } : NR);
+    // Conjunto del Furniture Kit (furnitureSets.js) pieza a pieza: cada mueble es un objeto rompible con
+    // su modelo, apoyado en el suelo de la casilla (si el suelo cae, se rompe); lo que va encima de otro
+    // mueble (planta, lámpara, ordenador) es parte de ese mueble y se rompe con él. Lo muy bajo (alfombras)
+    // no se puede romper: desaparece con el suelo.
+    const kitSet = (cxl, yb, czl, rot, name) => {
+        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb + 0.2);   // (encima del forjado, como el resto de muebles)
+        // (a la escala del jugador, que mide 2,85 m: más grande, hasta lo que quepa en la casilla)
+        const K = Math.min(1.45, (CELL - 0.3) / set.w, (CELL - 0.3) / set.d, (WALL_H - 0.3) / set.h);
+        const kids = set.p.map(() => []);
+        set.p.forEach((p, i) => { if (p.on >= 0) kids[p.on].push(i); });
+        const tree = (i, opt) => {
+            const p = set.p[i], d = FURN_DIMS[p.m];
+            CUR_MDL = p.m; CUR_MDLK = K;
+            try { s('box', p.x * K, p.y * K, p.z * K, d[0] * K, Math.max(0.02, d[1] * K), d[2] * K, '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; CUR_MDLK = 1; }
+            for (const k of kids[i]) tree(k, opt.piece ? opt : { nr: true });
+        };
+        set.p.forEach((p, i) => {
+            if (p.on >= 0) return;
+            const d = FURN_DIMS[p.m];
+            if (d[1] * K < 0.45 || Math.min(d[0], d[2]) * K < 0.1) { tree(i, FNR()); return; }
+            PROP_ON = FP ? [FP] : null;
+            try { asProp('mueble', () => tree(i, {}))(); } finally { PROP_ON = null; }
+        });
+    };
     const itemBoxes = (cxl, yb, czl, rot, kind) => {
         const s = sub(b, cxl, czl, rot, yb);
         if (kind === 'bed') {
@@ -1137,42 +1290,96 @@ function shell(b, rng, w, d, floors, o = {}) {
         } else if (kind === 'counter') {
             s('box', 0, 0.2, 0, 2.6, 1.0, 0.8, pick(rng, ['#e5e7eb', '#a16207', '#334155']), FNR());
             s('box', 0, 1.2, 0, 2.7, 0.06, 0.9, '#f8fafc', FNR());
-        } else if (kind === 'crates') {
-            s('box', 0, 0.2, 0, 1.2, 1.2, 1.2, '#a0522d', FNR());
-            if (rng() < 0.6) s('box', 0.1, 1.4, 0, 0.9, 0.9, 0.9, '#8b5a2b', FNR());
-        } else if (kind === 'hay') {
-            s('box', 0, 0.2, 0, 1.6, 0.9, 1.0, '#eab308', FNR()); s('box', 0.2, 1.1, 0, 1.4, 0.8, 0.9, '#ca8a04', FNR());
-        } else if (kind === 'rug') {
-            s('box', 0, 0.21, 0, 2.2, 0.02, 1.5, pick(rng, ['#9f1239', '#1e3a8a', '#92400e', '#3f6212']), FNR());
+        } else if (KIT_FURN[kind]) {   // (conjunto del Furniture Kit: una caja de su tamaño, que se dibuja con el modelo)
+            const [fw, fd, fh] = KIT_FURN[kind];
+            s('box', 0, 0.2, 0, fw, fh, fd, '#a8a29e', FNR());
         }
     };
     const SETS = {
-        home: ['bed', 'sofa', 'table', 'shelf', 'rug', 'table', 'sofa'],
-        shop: ['counter', 'shelf', 'shelf', 'table', 'shelf'],
-        store: ['crates', 'shelf', 'crates', 'counter'],
-        barn: ['hay', 'crates', 'hay', 'hay'],
+        home: ['dormitorio', 'salon', 'cocina', 'escritorio', 'libreria', 'tele', 'bano', 'comedor', 'infantil', 'individual', 'cocinita',
+            'barra', 'lavadero', 'ducha', 'lectura', 'salongrande', 'recibidor', 'estudio', 'musica', 'salonvintage', 'armario'],
+        shop: ['libreria', 'escaparate', 'trastienda', 'oficina', 'cafeteria', 'cajas', 'escritorio', 'estudio', 'escaparate'],
+        store: ['cajas', 'trastienda', 'oficina', 'cajas', 'trastienda'],
+        barn: ['heno', 'cajas', 'heno', 'heno'],
         none: [],
     }[o.furn || 'home'] || ['table'];
-    const CENTER_OK = new Set(['table', 'rug', 'crates', 'hay']);
+    // Plantas pensadas como una vivienda, oficina u hotel: cada planta lleva su lista de estancias (sin
+    // repetir hasta que se acaben) en lugar de muebles al azar
+    const one = (...l) => pick(rng, l);
+    const HOME = () => [one('cocina', 'cocinita', 'barra'), one('salon', 'salongrande', 'salonvintage'), one('dormitorio', 'armario'),
+        one('bano', 'ducha'), 'comedor', one('individual', 'infantil'), 'tele', one('escritorio', 'estudio', 'lectura'), 'libreria',
+        'lavadero', one('recibidor', 'musica'), one('dormitorio', 'individual')];
+    // Casa de varias plantas: abajo la zona de día, arriba los dormitorios
+    const DAY = () => shuffle([one('cocina', 'cocinita', 'barra'), one('salon', 'salongrande', 'salonvintage'), 'comedor', one('bano', 'ducha'),
+        'recibidor', 'tele', one('lectura', 'musica'), 'lavadero', 'libreria']);
+    const NIGHT = () => shuffle([one('dormitorio', 'armario'), one('individual', 'infantil'), one('bano', 'ducha'), one('escritorio', 'estudio'),
+        one('dormitorio', 'armario', 'individual'), 'libreria', 'tele', 'lectura']);
+    const PLAN = {
+        home: (f) => (floors === 1 ? HOME() : f === 0 ? DAY() : NIGHT()),
+        shop: (f) => (f === 0 ? shuffle(['escaparate', 'trastienda', 'escaparate', 'cajas', 'libreria', 'cafeteria', 'escaparate'])
+            : shuffle(['oficina', 'trastienda', 'cajas', 'escritorio', 'trastienda', 'estudio'])),
+        store: () => shuffle(['cajas', 'trastienda', 'oficina', 'cajas', 'lavadero', 'trastienda', 'escritorio', 'cajas']),
+        barn: () => shuffle(['heno', 'cajas', 'heno', 'trastienda', 'heno', 'lavadero', 'cajas']),
+        greenhouse: () => shuffle(['escaparate', 'cajas', 'escaparate', 'libreria', 'trastienda']),   // (estantes con plantas)
+        junk: () => shuffle(['oficina', 'escritorio', 'cajas', 'trastienda', 'tele', 'barra', 'cajas']),
+        snack: () => shuffle(['barra', 'cafeteria', 'cocinita', 'comedor', 'barra', 'cajas']),
+        gas: () => shuffle(['escaparate', 'trastienda', 'cafeteria', 'barra', 'cajas', 'escaparate']),
+        disco: () => shuffle(['barra', 'musica', 'salongrande', 'cafeteria', 'barra', 'tele', 'musica']),
+        tea: () => shuffle(['comedor', 'cafeteria', 'lectura', 'musica', 'barra', 'libreria']),
+        sport: () => shuffle(['ducha', 'bano', 'lavadero', 'cajas', 'recibidor', 'comedor', 'ducha', 'oficina']),   // (vestuarios)
+        motel: (f) => shuffle([one('dormitorio', 'armario'), one('bano', 'ducha'), 'tele', 'individual', one('bano', 'ducha'), f === 0 ? 'recibidor' : 'escritorio']),
+        // Edificios especiales
+        chapel: () => shuffle(['libreria', 'lectura', 'recibidor', 'libreria', 'comedor', 'musica']),
+        castle: (f) => (f === 0 ? shuffle(['comedor', 'salonvintage', 'libreria', 'barra', 'cocina', 'lectura', 'comedor'])
+            : shuffle([one('dormitorio', 'armario'), 'libreria', 'lectura', one('bano', 'ducha'), 'armario', 'escritorio'])),
+        hall: () => shuffle(['comedor', 'barra', 'cajas', 'comedor', 'cocina', 'trastienda', 'comedor', 'cajas']),
+        tower: (f) => shuffle(f === 0 ? ['recibidor', 'cajas', 'trastienda', 'oficina'] : ['oficina', 'escritorio', 'estudio', 'libreria', 'cajas', 'lectura']),
+        cinema: (f) => (f === 0 ? ['recibidor', 'barra', 'cafeteria', 'salongrande', 'lectura', 'barra', 'comedor'] : shuffle(['oficina', 'trastienda', 'cajas', 'salon', 'musica'])),
+        flats: (f) => (f === 0 && o.shopFloor ? shuffle(['escaparate', 'trastienda', 'cafeteria', 'libreria', 'cajas']) : HOME()),
+        office: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'lectura', 'oficina', 'libreria']
+            : [...shuffle(['oficina', 'oficina', 'oficina', 'estudio', 'escritorio']), 'libreria', 'trastienda', 'barra', 'oficina', 'escritorio']),
+        hotel: (f) => (f === 0 ? ['recibidor', 'cafeteria', 'salongrande', 'barra', 'lectura', 'musica', 'comedor']
+            : shuffle([one('dormitorio', 'armario'), one('bano', 'ducha'), one('dormitorio', 'armario'), 'individual', one('bano', 'ducha'), 'tele', 'escritorio', 'salon'])),
+    }[o.furn];
+    function shuffle(l) { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; }
+    const CENTER_OK = new Set(['comedor', 'cajas', 'heno', 'barra']);
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
+        const plan = PLAN ? PLAN(f) : null;
+        let pk = 0;
         for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
             const [tx, tz] = tileC(i, j);
             if ((i + j) % 2 === 0 && !hole.has(key(i, j) + ',' + (f + 1))) b('box', tx, yb + WALL_H - 0.12, tz, 0.7, 0.1, 0.7, '#fff7d6', { nr: true, mat: 'lamp', piece: floorMap.get(key(i, j) + ',' + (f + 1)) || null });
             if (stairT.has(key(i, j) + ',' + f) || hole.has(key(i, j) + ',' + f)) continue;
             if (f === 0 && j === nz - 1 && i === doorI) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
-            if (rng() > 0.55) continue;
-            if (!SETS.length) continue;
-            const kind = pick(rng, SETS);
+            const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
+            if (rng() > (plan ? (edge ? 0.85 : 0.5) : 0.55)) continue;
+            let kind;
+            if (plan) {   // (en el centro solo lo que no estorba: el siguiente de la lista que valga, sin gastarlo)
+                if (!edge) {
+                    const c = plan.indexOf('comedor');
+                    if (c >= 0) { plan.splice(c, 1); kind = 'comedor'; }
+                    else if ((o.furn === 'office' && rng() < 0.4) || ((o.furn === 'store' || o.furn === 'junk') && rng() < 0.6)) kind = 'cajas';
+                    else if (o.furn === 'barn' && rng() < 0.7) kind = rng() < 0.6 ? 'heno' : 'cajas';
+                    else continue;
+                }
+                else { kind = plan[pk % plan.length]; pk++; }
+            } else {
+                if (!SETS.length) continue;
+                kind = pick(rng, SETS);
+            }
             let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
-            if (j === 0) { oz = -CELL / 2 + 0.75; rot = 0; }
-            else if (j === nz - 1) { oz = CELL / 2 - 0.75; rot = PI; }
-            else if (i === 0) { ox = -CELL / 2 + 0.75; rot = -PI / 2; }
-            else if (i === nx - 1) { ox = CELL / 2 - 0.75; rot = PI / 2; }
+            const fd = FURN_SETS[kind] ? FURN_SETS[kind].d : KIT_FURN[kind] ? KIT_FURN[kind][1] : 0;
+            const fk = FURN_SETS[kind] ? Math.min(1.45, (CELL - 0.3) / FURN_SETS[kind].w, (CELL - 0.3) / fd, (WALL_H - 0.3) / FURN_SETS[kind].h) : 1;
+            const off = fd ? Math.max(0, CELL / 2 - fd * fk / 2 - 0.15) : CELL / 2 - 0.75;
+            if (j === 0) { oz = -off; rot = 0; }
+            else if (j === nz - 1) { oz = off; rot = PI; }
+            else if (i === 0) { ox = -off; rot = PI / 2; }
+            else if (i === nx - 1) { ox = off; rot = -PI / 2; }
             else if (!CENTER_OK.has(kind)) continue;
-            if (kind === 'rug' || kind === 'table') { ox = 0; oz = 0; }
+            if (kind === 'table' || (CENTER_OK.has(kind) && i > 0 && i < nx - 1 && j > 0 && j < nz - 1)) { ox = 0; oz = 0; }
             FP = floorMap.get(key(i, j) + ',' + f) || null;
             item(tx + ox, yb, tz + oz, rot, kind);
             FP = null;
@@ -1236,6 +1443,20 @@ function glue(b, info, w, d, floors) {
     Object.assign(f, b);
     return f;
 }
+// Contenedor marítimo alto (3,4 m: cabe el jugador, que mide 2,85), un objeto rompible que se dibuja con modelo
+// (Models3D: shipContainer…). open: null (cerrado), 'one' (sin puertas en +z) o 'both' (abierto por los dos
+// extremos); los abiertos tienen suelo, paredes y techo para poder entrar y subirse encima.
+const CONT_H = 3.4;
+function shipBox(b, x, y, z, color, open = null, ry = 0) {
+    const s = sub(b, x, z, ry, y);
+    asProp(open === 'both' ? 'shipContainerThru' : open ? 'shipContainerOpen' : 'shipContainer', () => {
+        if (!open) { s('box', 0, 0, 0, 2.45, CONT_H, 6.1, color, { mat: 'metal' }); return; }
+        for (const sg of [-1, 1]) s('box', sg * 1.15, 0, 0, 0.15, CONT_H, 6.1, color, { mat: 'metal' });
+        s('box', 0, CONT_H - 0.15, 0, 2.45, 0.15, 6.1, color, { mat: 'metal' });
+        s('box', 0, 0, 0, 2.3, 0.2, 6.1, '#4b3b2c', { mat: 'metal' });   // (suelo)
+        if (open === 'one') s('box', 0, 0, -2.98, 2.45, CONT_H, 0.15, color, { mat: 'metal' });
+    })();
+}
 function body(b, rng, w, d, floors, color, o = {}) {
     const sh = shell(b, rng, w, d, floors, { wall: color, ...o });
     if (sh) {
@@ -1270,7 +1491,7 @@ const A = {
         const gl = pick(rng, ['#5b86b0', '#4f7da3', '#6a9cc0', '#3e6f8f', '#7aa6c2']);
         const stone = '#e2dccd', spand = pick(rng, ['#334155', '#1e293b', '#475569']);
         // Hueca en toda su altura: cada casilla de pared se rompe sola (con sus montantes y antepechos)
-        const info = body(b, rng, w, d, floors, core, { mat: 'stone', furn: 'shop', winP: 0.97, glass: gl, frame: spand, doorColor: '#1e293b', wallF: ['#c4b9a3'] });
+        const info = body(b, rng, w, d, floors, core, { mat: 'stone', furn: 'office', winP: 0.97, glass: gl, frame: spand, doorColor: '#1e293b', wallF: ['#c4b9a3'] });
         b = glue(info.r, info, w, d, floors);
         if (!info.hollow) {
             b('box', 0, 0, 0, w, h, d, core);
@@ -1334,7 +1555,7 @@ const A = {
         const brick = r() < 0.4;
         const col = o.wall || (brick ? pick(r, PAL.brick) : pick(r, ['#d9d0bc', '#cfc5ae', '#c4b9a3', '#e2dccd', '#b9b2a4']));
         const stone = '#e2dccd', plinth = pick(r, ['#8c8578', '#7d776c']), dark = '#2b2b2b';
-        const { r: s, hollow, doorX, wallAt, roofUnder } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: r() < 0.5 ? 'home' : 'shop', wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
+        const { r: s, hollow, doorX, wallAt, roofUnder } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', shopFloor: r() < 0.5, wallF: [plinth], frame: stone, lintel: brick ? stone : '#cfc5ae', doorColor: '#3b2f2a' });
         b = s;
         if (!hollow) { b('box', 0, 0, 0, w + 0.1, h, d + 0.1, col); windowGrid(b, w, d, floors, fh, 0, { frame: stone, skipDoor: true }); }
         // Todo lo de la fachada cuelga de la pared que tiene detrás: si se rompe, desaparece con ella
@@ -1451,7 +1672,7 @@ const A = {
         const floors = o.floors || 4 + Math.floor(rng() * 4), fh = WALL_H, h = floors * fh;
         const col = o.wall || pick(rng, PAL.stucco), trim = pick(rng, ['#f8f5ee', '#e7e2d6', '#cbbfa8', '#ffffff']);
         const plinth = pick(rng, ['#6b7280', '#78716c', '#57534e', '#a8a29e', '#7c6f64']);
-        const { r, hollow } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'home', wallF: [plinth], frame: trim, doorColor: '#3b2f2a' });
+        const { r, hollow } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', wallF: [plinth], frame: trim, doorColor: '#3b2f2a' });
         const g0 = b; b = r;
         if (!hollow) b('box', 0, 0, 0, w + 0.3, fh, d + 0.3, plinth);
         const nShops = Math.max(1, Math.round(w / 7));
@@ -1487,7 +1708,7 @@ const A = {
         const [w, d] = b.fit(Math.min(o.w || 17, 11 + rng() * 6), Math.min(o.d || 15, 10 + rng() * 5)), h = floors * fh;
         const col = o.wall || (rng() < 0.6 ? pick(rng, PAL.brick) : pick(rng, PAL.city));
         const trim = '#d8d2c4';
-        const { r, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: rng() < 0.5 ? 'home' : 'shop', frame: trim, doorColor: '#3b2f2a' });
+        const { r, hollow, doorX } = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'flats', shopFloor: rng() < 0.5, frame: trim, doorColor: '#3b2f2a' });
         b = r;
         if (hollow) {
             ring(b, w, d, 0, 0.6, '#8f8a80', 0.06);
@@ -1664,7 +1885,7 @@ const A = {
         const floors = o.floors || 8 + Math.floor(rng() * 3), fh = WALL_H, h = floors * fh;
         const col = pick(rng, ['#f5efe0', '#e8dccb', '#dfe7ee', '#f3e2d3']), acc = pick(rng, ['#9f1239', '#1e3a8a', '#0f766e', '#7c2d12']);
         const stone = '#e2dccd';
-        const info = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'home', winP: 0.9, glass: '#5b7a99', frame: '#ffffff', lintel: stone, doorColor: acc, wallF: ['#d9d0bc', '#d9d0bc'] });
+        const info = body(b, rng, w, d, floors, col, { mat: 'stone', furn: 'hotel', winP: 0.9, glass: '#5b7a99', frame: '#ffffff', lintel: stone, doorColor: acc, wallF: ['#d9d0bc', '#d9d0bc'] });
         b = glue(info.r, info, w, d, floors);
         if (!info.hollow) { b('box', 0, 0, 0, w, h, d, col); windowGrid(b, w, d, floors, fh, 0, { frame: '#ffffff', skipDoor: true }); }
         // Basamento de dos plantas con cornisa, impostas finas encima
@@ -1739,7 +1960,7 @@ const A = {
     cinema(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 18, 20), Math.min(o.d || 16, 20)), h = 3 * WALL_H;
         const wall = pick(rng, ['#7f1d1d', '#1e3a8a', '#4c1d95', '#831843']), trim = '#fde68a';
-        const info = body(b, rng, w, d, 3, wall, { mat: 'stone', furn: 'shop', winP: 0.35, frame: trim, inner: '#3f3f46', doorColor: '#111827' }), { hollow } = info;
+        const info = body(b, rng, w, d, 3, wall, { mat: 'stone', furn: 'cinema', winP: 0.35, frame: trim, inner: '#3f3f46', doorColor: '#111827' }), { hollow } = info;
         const g0 = b; b = glue(info.r, info, w, d, 3);
         b('box', 0, h, 0, w + 0.4, 0.8, d + 0.4, trim);
         for (let i = 0; i < 4; i++) b('box', -w / 2 + (i + 0.5) * w / 4, h - 3, d / 2 + 0.05, 0.4, 3, 0.1, trim);
@@ -2220,7 +2441,7 @@ const A = {
         b.g('rect', 0, 0, W, D, '#5c5146', { tex: 5 });
         // Torre del homenaje (hueca, 3 plantas)
         const kb = sub(b, 0, -4);
-        const { r: k, hollow } = body(kb, rng, 8, 8, 3, st, { mat: 'stone', furn: 'home', winP: 0.45, frame: dk, glass: '#1f2937', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', partition: false });
+        const { r: k, hollow } = body(kb, rng, 8, 8, 3, st, { mat: 'stone', furn: 'castle', winP: 0.45, frame: dk, glass: '#1f2937', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', partition: false });
         if (!hollow) kb('box', 0, 0, 0, 8, 12, 8, st);
         ring(k, 8, 8, 0, 1.0, dk, 0.15);
         ring(k, 8, 8, 12 - 0.6, 0.6, lt, 0.3);
@@ -2363,7 +2584,7 @@ const A = {
     // Oficina de ladrillo del desguace: dos plantas, arco de ventana, peto con remate y claraboyas
     junkOffice(b, rng) {
         const [w, d] = b.fit(8, 8), h = 2 * WALL_H, brick = '#8a4b3c', trim = '#a8a29e';
-        const { r, hollow } = body(b, rng, w, d, 2, brick, { mat: 'stone', furn: 'store', frame: '#3f3f46', inner: '#c8b8a6', floor: '#6b6258', doorColor: '#3f3f46', winP: 0.55, partition: false });
+        const { r, hollow } = body(b, rng, w, d, 2, brick, { mat: 'stone', furn: 'junk', frame: '#3f3f46', inner: '#c8b8a6', floor: '#6b6258', doorColor: '#3f3f46', winP: 0.55, partition: false });
         if (!hollow) b('box', 0, 0, 0, w, h, d, brick);
         ring(r, w, d, 0, 0.6, '#5b3a30', 0.1);
         ring(r, w, d, h, 0.9, brick, 0.3);
@@ -2445,7 +2666,7 @@ const A = {
         const lr = localRng(b, 43);
         const [w, d] = b.fit(o.w || 8, o.d || 12);
         const wood = pick(lr, ['#4a2f1d', '#5b3a1e', '#3f2a1d']), thatch = pick(lr, ['#c9a24a', '#b8913f', '#d1ab55']);
-        const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'home', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
+        const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'hall', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, wood);
         ring(r, w, d, 0, 0.9, '#6b6862', 0.25);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0, z, 0.6, WALL_H, 0.6, '#2b1c12');
@@ -2499,6 +2720,43 @@ const A = {
         b('box', 0.8, 4.9, 0, 1.6, 1.0, 0.04, pick(rng, ['#f8fafc', '#dc2626', '#facc15']));
         b('box', 0, 0, 0, 1.0, 0.8, 1.0, '#57534e');
         return 1;
+    },
+    // Fondo de Socavón (models/socavon, hechos en Blender): cajas de choque con la forma del modelo
+    // Meteorito medio enterrado, con vetas y cristales que brillan (≈ 7 m, asoma 3 m)
+    meteorCore(b, rng) {
+        asProp('meteorito', () => {
+            b('box', 0, -1.6, 0, 6.45, 2.9, 7, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 1.3, 0, 5.1, 1.2, 5.6, '#1c1a22', { mat: 'stone' });
+            b('box', 0, 2.5, 0, 3, 0.6, 3.3, '#1c1a22', { mat: 'stone' });
+        })();
+        return 5;
+    },
+    // Trozo del meteorito (2,5–4 m), algo hundido en el suelo
+    meteorShard(b, rng) {
+        const k = 2.5 + rng() * 1.5;
+        asProp('meteorShard', () => b('box', 0, -0.35 * k / 2.2, 0, k, 1.55 * k / 2.2, k * 0.96, '#1c1a22', { mat: 'stone' }))();
+        return k / 2;
+    },
+    // Laboratorio prefabricado (6 × 2,7 m) con escalón delante (+z)
+    fieldLab(b, rng) {
+        asProp('fieldLab', () => {
+            b('box', 0, 0, 0, 6.1, 3.1, 2.7, '#e5e7eb', { mat: 'metal' });
+            b('box', -0.1, 0, 1.9, 1.4, 0.5, 1.05, '#64748b', { mat: 'metal' });
+        })();
+        return 3.4;
+    },
+    generator(b, rng) {
+        asProp('generator', () => b('box', 0, 0, 0, 2.3, 1.4, 1.2, '#eab308', { mat: 'metal' }))();
+        return 1.3;
+    },
+    // Instrumento de medida sobre trípode, con la lente hacia delante (+z)
+    probe(b, rng) {
+        asProp('probe', () => b('box', 0, 0, 0, 0.8, 2.15, 0.95, '#e5e7eb', { mat: 'metal' }))();
+        return 0.6;
+    },
+    cableReel(b, rng) {
+        asProp('cableReel', () => b('box', 0, 0, 0, 0.9, 1.2, 1.2, '#7c4a21'))();
+        return 0.7;
     },
     // Roca de meteorito oscura
     meteorRock(b, rng) {
@@ -2647,6 +2905,53 @@ const A = {
         r('box', w / 2 - 1.5, WALL_H + 0.6, -d / 2 + 1.5, 1.4, 1.0, 1.4, '#9ca3af', { mat: 'metal' });
         return Math.max(w, d) / 2 + 2;
     },
+    // Nave de chapa del almacén: paredes de chapa oscura, alta (dos plantas sin forjado), tejado a dos aguas
+    // de chapa clara con tres ventanas en cada faldón y puerta grande en el piñón; o.broken: un trozo del
+    // tejado hundido junto a la cumbrera
+    metalBarn(b, rng, o = {}) {
+        // (una sola planta, para que dentro quepan contenedores y estanterías; encima, una franja de chapa)
+        const [w, d] = b.fit(o.w || 20, o.d || 12), h = WALL_H + 1.4, wall = o.wall || '#4b5563', roof = o.roof || '#c7ccd1';
+        const { r, hollow } = body(b, rng, w, d, 1, wall, { mat: 'metal', furn: 'none', bigDoor: 4.2, winP: 0.15, frame: '#9ca3af', inner: '#6b7280', floor: '#78716c', doorColor: '#374151', partition: false, doorX: 0 });
+        if (!hollow) b('box', 0, 0, 0, w, h, d, wall);
+        ring(r, w, d, WALL_H, h - WALL_H, wall, 0.06);
+        for (let x = -w / 2; x <= w / 2 + 0.01; x += 2) for (const sg of [-1, 1]) r('box', x, 0, sg * (d / 2 + 0.06), 0.14, h, 0.08, '#374151', { mat: 'metal' });
+        ring(r, w, d, h - 0.3, 0.3, '#9ca3af', 0.12);
+        const RH = 4.2, gap = o.broken ? [w / 2 - 7.5, w / 2 - 4.5] : null;
+        if (gap) {   // (dos tramos de tejado con el hueco entre ellos)
+            const l1 = gap[0] + w / 2, l2 = w / 2 - gap[1];
+            gableRoof(r, -w / 2 + l1 / 2 - 0.2, h, 0, l1 + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+            gableRoof(r, w / 2 - l2 / 2 + 0.2, h, 0, l2 + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+            const gx = (gap[0] + gap[1]) / 2;   // faldones a medio caer a los lados del hueco
+            for (const sg of [-1, 1]) r('box', gx, h + 1.3, sg * (d / 4 + 0.6), 3.1, 0.14, d / 2 - 1.6, roof, { mat: 'metal', rx: sg * 0.62, rz: 0.25 * sg });
+            for (const sg of [-1, 1]) r('box', gx + sg * 1.6, h + 2.2, 0, 0.2, 1.0, 1.6, '#e5e7eb', { mat: 'metal', rz: sg * 0.5 });
+        } else gableRoof(r, 0, h, 0, w + 0.4, RH, d + 1.0, roof, { ridge: 'x', mat: 'metal' });
+        // Ventanas del tejado (tres por faldón) y caballete
+        const sl = Math.atan2(RH, d / 2 + 0.5);
+        for (const sg of [-1, 1]) for (const x of [-w / 4 - 1, 0, w / 4 + 1]) {
+            if (gap && x > gap[0] - 1.2 && x < gap[1] + 1.2) continue;
+            const zz = sg * (d / 4 + 0.25), yy = h + RH / 2 + 0.05;
+            r('box', x, yy, zz, 1.9, 0.14, 1.7, '#9ca3af', { mat: 'metal', rx: -sg * sl });
+            r('box', x, yy + 0.05, zz, 1.5, 0.12, 1.3, '#3f2a1d', { rx: -sg * sl });
+        }
+        r('box', 0, h + RH - 0.1, 0, w + 0.5, 0.25, 0.5, '#e5e7eb', { mat: 'metal' });
+        return Math.max(w, d) / 2 + 2;
+    },
+    // Contenedor marítimo (se dibuja con modelo: Models3D 'shipContainer'); o.open: sin puertas
+    shipContainer(b, rng, o = {}) {
+        shipBox(b, 0, 0, 0, o.color || pick(rng, PAL.containers), o.open === true ? 'one' : o.open || null);
+        return 3.4;
+    },
+    // Palé (o una pila de n palés, que se rompe entera)
+    pallet(b, rng, o = {}) {
+        const n = o.n || 1;
+        asProp(n > 1 ? 'palletStack' : 'pallet', () => b('box', 0, 0, 0, 2.4, Math.max(0.4, 0.15 * n), 1.2, '#c8a36a'))();   // (2,4 × 1,2 m)
+        return 1;
+    },
+    // Estantería metálica alta con cajas (modelo del kit de muebles)
+    rackShelf(b, rng, o = {}) {
+        asProp('rackShelf', () => b('box', 0, 0, 0, o.w || 3, 2.6, 0.9, '#64748b', { mat: 'metal' }))();
+        return 2;
+    },
     // Bloque bajo de hormigón del desierto: 1-2 plantas, ventanas corridas oscuras, impostas, pretil,
     // marquesina con letrero luminoso, franja de color y máquinas en la azotea (rompibles)
     desertBlock(b, rng, o = {}) {
@@ -2788,7 +3093,7 @@ const A = {
         const lr = localRng(b, 19);
         const [w, d] = b.fit(12, 8);
         const wall = pick(lr, ['#facc15', '#fb923c', '#f9a8d4']), acc = pick(lr, ['#16a34a', '#dc2626', '#2563eb']);
-        const { r, hollow, doorX = 0 } = body(b, rng, w, d, 1, wall, { mat: 'stone', furn: 'shop', winP: 0.95, frame: '#f8fafc', doorColor: acc });
+        const { r, hollow, doorX = 0 } = body(b, rng, w, d, 1, wall, { mat: 'stone', furn: 'snack', winP: 0.95, frame: '#f8fafc', doorColor: acc });
         ring(r, w, d, 0, 0.6, '#57534e', 0.08);
         ring(r, w, d, WALL_H - 0.1, 0.9, acc, 0.15);
         r('box', 0, WALL_H, 0, w, 0.2, d, '#57534e');
@@ -3018,7 +3323,7 @@ const A = {
     },
     greenhouse(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 8, 8), Math.min(o.d || 18, 18));
-        const { r, hollow } = body(b, rng, w, d, 1, '#e0f2fe', { mat: 'metal', furn: 'barn', winP: 1, glass: '#dbeafe', frame: '#f8fafc', inner: '#f0f9ff', floor: '#65a30d', partition: false, doorColor: '#f8fafc' });
+        const { r, hollow } = body(b, rng, w, d, 1, '#e0f2fe', { mat: 'metal', furn: 'greenhouse', winP: 1, glass: '#dbeafe', frame: '#f8fafc', inner: '#f0f9ff', floor: '#65a30d', partition: false, doorColor: '#f8fafc' });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, '#dbeafe', { mat: 'glass' });
         r('gable', 0, WALL_H, 0, w, 1.8, d, '#dbeafe', { mat: 'glass' });
         for (let z = -d / 2; z <= d / 2 + 0.01; z += CELL) r('box', 0, WALL_H - 0.1, z, w + 0.1, 0.1, 0.1, '#f8fafc', { mat: 'metal' });
@@ -3203,7 +3508,7 @@ const A = {
         // Edificio bajo de 3×3 casillas y fuste de 1×1 casillas y 4 plantas con la cabina encima
         b.fit(12, 12);
         const TW = '#a3261f';
-        const { r, hollow } = body(b, rng, 12, 12, 1, TW, { mat: 'metal', furn: 'shop', partition: false, frame: '#e5e7eb' });
+        const { r, hollow } = body(b, rng, 12, 12, 1, TW, { mat: 'metal', furn: 'office', partition: false, frame: '#e5e7eb' });
         if (!hollow) windowGrid(b, 12, 12, 1, WALL_H, 0, { spacing: 3 });
         const th = 4 * WALL_H;
         if (hollow) r('box', 4, WALL_H, 0, CELL, th - WALL_H, CELL, TW); // el fuste arranca en la azotea
@@ -3251,9 +3556,9 @@ const A = {
         for (let i = 0; i < n; i++) {
             const layers = 1 + Math.floor(rng() * maxL);
             for (let l = 0; l < layers; l++) {
-                const c = pick(rng, o.colors || PAL.containers);
-                b('box', i * 2.7 - (n - 1) * 1.35, l * 2.62, (rng() - 0.5) * 0.4, 2.45, 2.6, 6.1, c);
-                b('box', i * 2.7 - (n - 1) * 1.35, l * 2.62 + 0.3, 3.07, 2.2, 2.0, 0.05, '#1f2937');
+                const c = pick(rng, o.colors || PAL.containers), r = rng();
+                // (los de abajo, a veces abiertos; los de encima, cerrados o abiertos por un lado: tienen suelo)
+                shipBox(b, i * 2.7 - (n - 1) * 1.35, l * (CONT_H + 0.02), (rng() - 0.5) * 0.4, c, r < 0.25 ? 'one' : r < 0.35 && l === 0 ? 'both' : null, r < 0.3 ? 0 : PI);
             }
         }
         return n * 1.4 + 2;
@@ -3266,7 +3571,7 @@ const A = {
         for (const z of [-3, 3]) b('box', 0, h, z, span + 6, 1.4, 1.2, gc);
         b('box', 3, h - 1.4, 0, 3.4, 2, 5, '#334155');
         b('box', 3, 6, 0, 0.1, 8.6, 0.1, '#111827');
-        b('box', 3, 3.4, 0, 2.6, 2.6, 6.1, pick(rng, PAL.containers));
+        shipBox(b, 3, 3.4, 0, pick(rng, PAL.containers));
         return span / 2 + 2;
     },
     crane(b, rng) {
@@ -3408,7 +3713,7 @@ const A = {
     },
     chapel(b, rng) {
         const [w, d] = b.fit(12, 16), h = 2 * WALL_H, th = 3 * WALL_H;
-        const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'home', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
+        const { r, hollow } = body(b, rng, w, d, 2, '#57534e', { mat: 'stone', furn: 'chapel', winP: 0.5, glass: '#a78bfa', frame: '#3f3f46', inner: '#a8a29e', floor: '#44403c', partition: false, doorColor: '#3f2a1d' });
         gableRoof(r, 0, h, 0, w + 0.8, 5, d + 0.6, '#1c1917', { ridge: 'z' });
         // Campanario: hueco por dentro el edificio, arranca del tejado (dentro está la puerta)
         if (hollow) r('box', 0, h, d / 2 - CELL / 2, CELL, th - h, CELL, '#57534e');
@@ -3756,7 +4061,7 @@ const A = {
     disco(b, rng) {
         b.fit(24, 16);
         const h = 2 * WALL_H, g0 = b;
-        const { r, hollow } = body(b, rng, 24, 16, 2, '#1e1b4b', { mat: 'stone', furn: 'shop', frame: '#312e81', inner: '#312e81', floor: '#18181b', glass: '#e879f9', winP: 0.2, doorColor: '#111827' });
+        const { r, hollow } = body(b, rng, 24, 16, 2, '#1e1b4b', { mat: 'stone', furn: 'disco', frame: '#312e81', inner: '#312e81', floor: '#18181b', glass: '#e879f9', winP: 0.2, doorColor: '#111827' });
         b = r;
         if (hollow) ring(g0, 24, 16, 0, 0.8, '#312e81', 0.15);
         else b('box', 0, 0, 0, 24.3, 0.8, 16.3, '#312e81');
@@ -3817,7 +4122,7 @@ const A = {
             b('cone', x, 13, z, 7, 7, 7, '#e0f2fe');
             b('box', x, 9, z + 3, 1, 2, 0.1, '#7dd3fc', { mat: 'neon' });
         }
-        const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'home', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
+        const { r: k, hollow } = body(sub(b, 0, -2), rng, 16, 12, 4, '#dbeafe', { mat: 'stone', furn: 'castle', inner: '#e0f2fe', floor: '#bae6fd', frame: '#9cc9e3', glass: '#7dd3fc', winP: 0.5, backDoor: false, doorColor: '#38bdf8' });
         hipRoof(k, 0, 4 * WALL_H, 0, 17, 8, 13, '#bae6fd');
         for (const x of [-3, 3]) k('box', x, 6, hollow ? 6.1 : 5.6, 1.4, 4, 0.1, '#38bdf8', { mat: 'neon' });
         for (let k = 0; k < 6; k++) b('ico', -9 + k * 3.6, 0.6, W / 2 + 4, 1.6, 2.4, 1.6, '#e0f2fe', { mat: 'flat' });
@@ -3833,7 +4138,7 @@ const A = {
     },
     snackBar(b, rng) {
         b.fit(12, 8);
-        const { r, hollow } = body(b, rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.8, frame: '#dc2626', doorColor: '#1f2937', partition: false });
+        const { r, hollow } = body(b, rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'snack', winP: 0.8, frame: '#dc2626', doorColor: '#1f2937', partition: false });
         r('box', 0, WALL_H, 0, 12.6, 0.4, 8.6, '#dc2626');
         if (!hollow) b('box', 0, 0.9, 4.05, 7, 1.4, 0.1, '#1f2937', { mat: 'glass' });
         r('box', 0, 2.5, 4.9, 9, 0.15, 1.8, '#dc2626', { rx: -0.2 });
@@ -3851,7 +4156,7 @@ const A = {
         for (const x of [-4, 0, 4]) { b('box', x, 0, 0, 1, 1.7, 0.7, '#ef4444'); b('box', x, 0, 0, 1.6, 0.25, 4, '#9ca3af'); b('box', x, 1.2, 0.36, 0.6, 0.35, 0.02, '#a3e635', { mat: 'neon' }); }
         b.g('rect', 0, 0, 22, 16, GC.paving);
         b.g('rect', 0, -11, 14, 10, GC.pavingDark);
-        const { r: t, hollow } = body(sub(b, 0, -12), rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.9, frame: '#e5e7eb', doorColor: '#1f2937', partition: false });
+        const { r: t, hollow } = body(sub(b, 0, -12), rng, 12, 8, 1, '#fef3c7', { mat: 'stone', furn: 'gas', winP: 0.9, frame: '#e5e7eb', doorColor: '#1f2937', partition: false });
         if (!hollow) b('box', 0, 0.3, -7.95, 8, 2.6, 0.12, PAL.glass, { mat: 'glass' });
         t('box', 0, WALL_H, 3.7, 8, 1.2, 0.4, '#f43f5e', { mat: 'neon' });
         t('box', 0, WALL_H, 0, 12.4, 0.35, 8.4, '#dc2626');
@@ -3872,7 +4177,7 @@ const A = {
         // En L: bloque de 8×2 casillas y ala de 2×7 casillas, ambos de 2 plantas
         const wall = '#fca5a5', h = 2 * WALL_H;
         b.fit(40, 28, -4, 10);
-        const MO = { mat: 'stone', furn: 'home', backDoor: false, frame: '#f8fafc', doorColor: '#0ea5e9' };
+        const MO = { mat: 'stone', furn: 'motel', backDoor: false, frame: '#f8fafc', doorColor: '#0ea5e9' };
         const { r: m, hollow } = body(b, rng, 32, 8, 2, wall, { ...MO, noSides: true });
         if (hollow) {
             // Ala (2×5 casillas) girada hacia el patio y esquina maciza que cierra la L
@@ -3935,7 +4240,7 @@ const A = {
             b('cyl', x * (W / 2 + 3), 0, z * (L / 2 + 3), 0.6, 18, 0.6, '#9ca3af', { mat: 'metal' });
             b('box', x * (W / 2 + 3), 18, z * (L / 2 + 3), 3.6, 2.2, 0.6, '#f8fafc', { mat: 'lamp', ry: Math.atan2(-x, -z) });
         }
-        const { r: vs, hollow } = body(sub(b, 0, -L / 2 - 9), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'shop', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false }); // vestuarios
+        const { r: vs, hollow } = body(sub(b, 0, -L / 2 - 9), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'sport', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false }); // vestuarios
         vs('box', 0, WALL_H, 0, 16.4, 0.4, 8.4, '#1e3a8a');
         if (!hollow) {
             b('box', 0, 0, -L / 2 - 4.95, 2, 2.6, 0.12, '#1e3a8a');
@@ -4034,7 +4339,7 @@ const A = {
     tomatoDiner(b, rng) {
         b.fit(16, 12);
         const H = WALL_H;
-        const { r, hollow, roofUnder } = body(b, rng, 16, 12, 1, '#fef3c7', { mat: 'stone', furn: 'shop', winP: 0.9, frame: '#16a34a', doorColor: '#dc2626' });
+        const { r, hollow, roofUnder } = body(b, rng, 16, 12, 1, '#fef3c7', { mat: 'stone', furn: 'snack', winP: 0.9, frame: '#16a34a', doorColor: '#dc2626' });
         if (!hollow) b('box', 0, 0.4, 6.05, 11, 2.6, 0.12, PAL.glass, { mat: 'glass' });
         ring(r, 16, 12, 0, 0.7, '#0f766e', 0.1);
         r('box', 0, H, 0, 16.4, 0.6, 12.4, '#0e7490');
@@ -4076,7 +4381,7 @@ const A = {
     },
     teaHouse(b, rng) {
         b.fit(8, 8);
-        const { r, hollow } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'home', frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
+        const { r, hollow } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'tea', frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
         if (hollow) ring(b, 8, 8, 0, 0.6, '#78716c', 0.3);
         else b('box', 0, 0, 0, 9, 0.6, 9, '#78716c');
         for (const x of [-3, 0, 3]) if (!hollow || x) r('box', x, 0.6, 4.05, 0.25, WALL_H - 0.6, 0.15, '#7f1d1d');
@@ -4649,48 +4954,78 @@ const RECIPES = {
     },
     // Estación de investigación en el cráter: cúpula, laboratorios, parabólica, antena y focos
     'Socavón Soterrado': (T) => {
-        // Cráter (el relieve lo hace Terrain3D: CRATER): en el fondo llano, un campamento de
-        // investigación vallado con dos módulos; cajas por el fondo, focos y torre de vigía en el
-        // borde y pista de tierra para bajar; en el borde este, una pequeña instalación con nave,
-        // torre de perforación, cafetería y letrero
-        const R = 3.4 * T.S, RF = 1.4 * T.S;     // borde y fondo (m)
+        // Cráter (el relieve lo hace Terrain3D: CRATER): en el centro del fondo llano, el meteorito
+        // medio enterrado con grietas moradas alrededor, vallado y rodeado de instrumentos; alrededor,
+        // el campamento de investigación (laboratorios, cúpula, remolque, generadores, antena);
+        // trozos del meteorito por las paredes; focos y torre de vigía en el borde y pista de tierra
+        // para bajar por el oeste; al norte, el almacén
+        const R = 3.4 * T.S, RF = 1.7 * T.S;     // borde y fondo (m)
+        const face = (x, z) => Math.atan2(-x, -z);   // (giro para que el +z local mire al centro)
         T.disc(0, 0, R * 2 + 6, R * 2 + 6, '#7a5a3f');
         T.disc(0, 0, R * 2 - 4, R * 2 - 4, '#6b4a33');
         T.disc(0, 0, RF * 2 + 2, RF * 2 + 2, '#5a3d2b');
         // Pista de tierra que baja desde el borde oeste
         T.paintLocal(-R * 0.62, 0, R * 0.9, 4.5, '#8a6a48');
-        // Campamento vallado en el fondo, con la puerta mirando a la pista
+        // Campamento vallado en el fondo (puerta hacia la pista) con el meteorito en el centro: grietas
+        // moradas que salen de él, cúpulas, remolques, banderas e instrumentos apuntándole
         T.paintLocal(0, 0, 20, 14, '#78716c');
+        T.put(0, 0, (b) => {
+            for (let k = 0; k < 11; k++) {
+                const a = k * 0.571 + (k % 3) * 0.13, L = 2 + (k * 7 % 4), r0 = 3.6 + L / 2;
+                b.g('rect', Math.sin(a) * r0, Math.cos(a) * r0, 0.45, L, '#a855f7', { ...DECAL, glow: true, ry: a });
+                b.g('rect', Math.sin(a + 0.1) * (r0 + L / 2), Math.cos(a + 0.1) * (r0 + L / 2), 0.28, 1.6, '#7c3aed', { ...DECAL, glow: true, ry: a + 0.5 });   // (rama)
+            }
+            return 0;
+        }, {}, 0, true);
         T.put(0, 0, (b) => { fenceRect(b, 20, 14, '#a1a1aa', { h: 2.2, step: 2.5, post: 0.12, mat: 'metal', gapW: 5 }); return 0; }, {}, -PI / 2, true);
-        T.put(0, 0, A.scaffoldTower, {}, 0, true);
+        T.put(0, 0, A.meteorCore, {}, 0.4, true);
         T.put(-3.6, -6.4, A.researchDome, {}, 0, true);
         T.put(3.6, 6.4, A.researchDome, {}, PI, true);
         T.put(4.6, -6.2, A.siteTrailer, {}, 0, true);
         T.put(-4.6, 6.2, A.siteTrailer, {}, 0, true);
-        T.put(4.8, 1.5, A.dish, {}, 0.6, true);
-        T.put(-5.2, 0.5, A.crates, {}, 0, true);
         for (const [x, z] of [[-6.6, -9.6], [6.6, -9.6], [-6.6, 9.6], [6.6, 9.6]]) T.put(x, z, A.siteFlag, {}, 0, true);
-        // Rocas de meteorito por el fondo y las paredes
-        for (let k = 0; k < 16; k++) { const a = k * 2.4, rr = (0.42 + (k * 37 % 50) / 200) * R; T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorRock, {}, a, true); }
+        for (const [x, z] of [[5.4, 1.2], [-5.4, -1.2], [1.6, 4.8], [-1.6, -4.8]]) T.put(x, z, A.probe, {}, face(x, z), true);
+        // Fuera de la valla: torre de andamios, laboratorios, generadores, antena y cajas (el oeste, libre para la pista)
+        T.put(10.8, 0, A.scaffoldTower, {}, 0, true);
+        T.put(9.8, -9.6, A.fieldLab, {}, face(9.8, -9.6), true);
+        T.put(-6.4, -11.4, A.generator, {}, 0.3, true);
+        T.put(6.2, -11.6, A.cableReel, {}, 0.2, true);
+        T.put(9.8, 9.6, A.fieldLab, {}, face(9.8, 9.6), true);
+        T.put(7.2, 11.2, A.generator, {}, PI - 0.4, true);
+        T.put(-5.6, 12.2, A.cableReel, {}, 1.1, true);
+        T.put(-9.6, -8.6, A.dish, {}, 0.6, true);
+        T.put(-9.6, 8.8, A.crates, {}, 0.2, true);
+        // Trozos del meteorito por el fondo y las paredes (no en la pista del oeste)
+        for (let k = 0; k < 16; k++) {
+            const a = k * 2.4, rr = (0.55 + (k * 37 % 50) / 200) * R;
+            if (Math.abs(Math.sin(a)) < 0.3 && Math.cos(a) < 0) continue;
+            T.put(Math.cos(a) * rr, Math.sin(a) * rr, A.meteorShard, {}, a, true);
+        }
         // Cajas sueltas por el fondo y la pared
         for (const [a, r] of [[0.4, 0.75], [1.3, 0.6], [2.2, 0.8], [3.0, 0.55], [3.9, 0.72], [4.6, 0.62], [5.4, 0.85]]) T.put(Math.cos(a) * R * r, Math.sin(a) * R * r, A.crates, {}, a, true);
         // Focos y torre de vigía en el borde, mirando hacia dentro
-        for (const a of [0.9, 2.5, 4.0, 5.6]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
-        T.put(0, -(R + 3), A.watchtower, {}, 0, true);
-        // Instalación del borde este (mirando al cráter): nave, cafetería, torre y su explanada
-        const E = R + 13;
-        T.paintLocal(E + 3, 0, 22, 32, '#5d6168');
-        T.paintLocal(E - 7.5, 9, 3, 6, GC.sidewalk);
-        T.put(E + 4, -7, A.warehouse, { w: 12, d: 8, wall: '#9a4f3f', sign: '#f59e0b' }, -PI / 2, true);
-        T.put(E, 7, A.craterDiner, {}, -PI / 2, true);
-        T.put(E + 9, 6, A.rigTower, {}, 0, true);
-        T.put(E - 7, 14, A.roadSign, {}, -PI / 2, true);
-        T.put(E + 7, 13.5, A.gasTank, {}, 0, true);
-        T.put(E + 11, -6, A.crates, {}, 0.2, true);
-        T.put(E + 11, -13, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, PI, true);
-        T.put(E - 6, -13, A.car, { color: '#7dd3fc' }, 1.3, true);
-        T.put(E - 4, 1, A.forklift, {}, 0.8, true);
-        for (const z of [-15, 15]) T.put(E - 8, z, A.lamp, {}, 0, true);
+        for (const a of [0.1, 1.0, 2.1, 3.1]) T.put(Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), A.floodlight, {}, -a - PI / 2, true);
+        T.put(0, R + 3, A.watchtower, {}, PI, true);   // (al sur: al norte está el almacén)
+        // Almacén del borde norte: dos naves de chapa en paralelo sobre una explanada de tierra; la de delante,
+        // con el tejado hundido, medio colgando sobre el cráter. Dentro contenedores, estanterías y palés
+        // (las naves caen en la cuadrícula de 4 m: centros ≡ 2 (mód. 4) para que su contenido quede centrado)
+        T.paintLocal(0, -40, 50, 34, '#6b4a33', 0, 5);
+        const barns = [[2, -26, true], [2, -42, false]];   // (largo en x; la primera, con el borde del socavón por la mitad)
+        for (const [x, z, edge] of barns) {
+            T.put(x, z, A.metalBarn, { w: 20, d: 12, broken: edge }, 0, true);
+            // Contenedores contra la pared norte (en la que cuelga, lejos del hueco); estanterías y palés
+            T.put(x - 4.5, z - 2.6, A.shipContainer, { open: edge ? 'one' : 'both' }, PI / 2, true);
+            T.put(x + 3.5, z - 2.6, A.shipContainer, { open: edge ? null : 'one' }, PI / 2, true);
+            if (!edge) for (const dx of [-7.4, -4, 4, 7.4]) T.put(x + dx, z + 4.4, A.rackShelf, { w: 3.2 }, 0, true);
+            T.put(x - 6.5, z + 1.2, A.pallet, { n: 3 }, 0.3, true);
+            T.put(x + 6.8, z + 1.4, A.pallet, { n: 1 }, -0.2, true);
+        }
+        // Fuera: contenedor verde, palés, camión, carretilla y farolas
+        T.put(-17, -36, A.shipContainer, { color: '#15803d', open: 'one' }, 0.05, true);
+        for (const [x, z, n] of [[17, -30, 2], [19, -34, 1], [17, -44, 4]]) T.put(x, z, A.pallet, { n }, x * 0.3, true);
+        T.put(-16, -50, A.truck, { cab: '#f59e0b', box: '#e5e7eb' }, 0, true);
+        T.put(18, -50, A.forklift, {}, 0.8, true);
+        for (const x of [-22, 22]) T.put(x, -24, A.lamp, {}, 0, true);
     },
     // Aeródromo ártico: pista con marcas, calle de rodaje, hangares, torre, depósitos, avionetas y radar
     'Aeródromo Ártico': (T) => {
@@ -4912,7 +5247,7 @@ const BREAKABLE = [
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
     'marketStall', 'saltPile', 'runeStone', 'raceCar', 'tireWall', 'stoneLantern', 'caravan', 'fuelTank',
-    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'containerStack', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'fireTower', 'willow', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
+    'lamp', 'oldLamp', 'cityLamp', 'clockTower', 'iceBlock', 'alpineTower', 'marketHall', 'crane', 'crusher', 'driveInScreen', 'lanternTower', 'orientalGate', 'paperLantern', 'carCubes', 'cinemaSign', 'treeFort', 'utilityPole', 'fireTower', 'willow', 'scaffoldTower', 'researchDome', 'siteTrailer', 'siteFlag', 'meteorRock', 'gantry', 'gazebo', 'playground', 'gardenLight', 'trafficLight', 'streetSign', 'stopSign', 'bollard', 'fountain',
 ];
 let KIT = null, PROPS = null, propDepth = 0, PROP_ON = null;   // (PROP_ON: piezas en las que se apoya el objeto: si caen, se rompe)
 function asProp(name, fn) {
@@ -4982,6 +5317,7 @@ export function layoutTowns(env) {
     groundPlan = [];
     const kit = new Kit();
     KIT = kit; PROPS = []; ELS = []; TREES = [];
+    DOORS.clear();   // (puertas de la generación anterior)
     const rng = mulberry32(2024);
 
     // Rejilla de ocupación (celdas de 0.5 unidades de mapa)
@@ -5271,6 +5607,8 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop = groups.get(it.prop);
             c.prop.items.push(c);
         }
+        if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
+        if (it.door) c.door = { inward: it.door.inward, leaf: it.door.leaf, main: it.door.main };
         if (it.furn) {
             if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
             c.furn = groups.get(it.furn);
@@ -5360,7 +5698,7 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
-        c.prop = it.prop; c.el = it.el; c.furn = it.furn;   // (para saber qué lleva modelo)
+        c.prop = it.prop; c.el = it.el; c.furn = it.furn; c.mdl = it.mdl; c.mdlK = it.mdlK;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
@@ -5816,33 +6154,40 @@ export function buildTownMeshes(scene, towns) {
 
 // Marcas viales nítidas: planos blancos pegados al suelo (los trazos largos, en trozos de 4 m para
 // seguir el relieve). La textura del terreno no tiene resolución para líneas de 20-50 cm.
-let decalMat = null;
+// (cada una con su color; las que llevan glow, que brillan: las grietas del meteorito de Socavón)
+let decalMat = null, glowMat = null;
 function buildRoadDecals(group, towns) {
+    for (const glow of [false, true]) buildDecals(group, towns, glow);
+}
+function buildDecals(group, towns, glow) {
     const list = [];
     for (const p of towns.ground || []) {
-        if (!p.decal) continue;
+        if (!p.decal || !!p.glow !== glow) continue;
         const long = Math.max(p.w, p.h), n = Math.max(1, Math.ceil(long / 4)), alongW = p.w >= p.h;
         const c = Math.cos(p.r), s = Math.sin(p.r);
         for (let k = 0; k < n; k++) {
             const t = (k + 0.5) / n - 0.5, dx = alongW ? t * p.w : 0, dz = alongW ? 0 : t * p.h;
             const wx = tWX(p.x) + dx * c + dz * s, wz = tWZ(p.y) - dx * s + dz * c;
-            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r]);
+            list.push([wx, wz, alongW ? p.w / n : p.w, alongW ? p.h : p.h / n, p.r, p.c]);
         }
     }
     if (!list.length) return;
-    decalMat ||= new THREE.MeshStandardMaterial({ color: '#f1eee4', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const off = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+    decalMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, ...off });
+    glowMat ||= new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5, emissive: '#9333ea', emissiveIntensity: 1.1, ...off });
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(geo, decalMat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, glow ? glowMat : decalMat, list.length), col = new THREE.Color();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const S = 8, H = 400;
-    list.forEach(([wx, wz, w, h, r], i) => {
+    list.forEach(([wx, wz, w, h, r, c], i) => {
         const gy = terrainGroundAt((wx + H) / S, (wz + H) / S);
         q.setFromAxisAngle(up, r); v.set(wx, gy + 0.03, wz); sc.set(w, 1, h);
         mesh.setMatrixAt(i, m.compose(v, q, sc));
+        mesh.setColorAt(i, col.set(typeof c === 'string' ? c : '#f1eee4'));
     });
     mesh.receiveShadow = true;
     mesh.userData.shared = false;
-    mesh.name = 'marcas-viales';
+    mesh.name = glow ? 'grietas' : 'marcas-viales';
     group.add(mesh);
 }
 

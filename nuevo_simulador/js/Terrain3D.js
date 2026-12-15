@@ -79,7 +79,7 @@ const SEA_FLOOR = '#1d5a80';
 export const POI_VISUAL_SCALE = 1.35;
 // Socavón Soterrado (u. de mapa desde su centro): fondo llano hasta floor, pared hasta el borde
 // (rise metros por encima del fondo) y fuera, hasta out, vuelta al terreno de alrededor
-export const CRATER = { floor: 1.4, rim: 3.4, out: 6.2, rise: 8 };
+export const CRATER = { floor: 1.7, rim: 3.4, out: 6.2, rise: 8, shelf: [3.0, 7.2, 3.6] };   // shelf: explanada llana del almacén al norte (distancia al norte desde, hasta, medio ancho en x; u. de mapa)
 
 export const toWorldX = (mx) => mx * S - HALF;
 export const toWorldZ = (my) => my * S - HALF;
@@ -961,7 +961,7 @@ function fitToGame(h) {
         const crater = name === 'Socavón Soterrado';
         const M = crater ? CRATER.out : FLAT_PAD + BLEND;
         const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + M) * K));
-        const j0 = Math.max(0, Math.floor((c.y - ry - M) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
+        const j0 = Math.max(0, Math.floor((c.y - ry - (crater ? CRATER.shelf[1] + 1.2 : M)) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
         let sum = 0, n = 0;
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
             const mx = i / K, my = j / K;
@@ -983,6 +983,16 @@ function fitToGame(h) {
             if (crater) {
                 // Fondo llano (en la rejilla), pared hasta el borde levantado y fuera vuelve al terreno
                 const d = Math.hypot(mx - c.x, my - c.y);
+                // Explanada del almacén (al norte, a la altura del borde): llana, y se funde con lo de alrededor
+                const [s0, s1, sh] = CRATER.shelf, sx = c.y - my, sy = Math.abs(mx - c.x);
+                const out = Math.hypot(Math.max(0, s0 - sx, sx - s1), Math.max(0, sy - sh));
+                if (d > CRATER.rim && out < 1.2) {
+                    const ws = 1 - smoothstep(0, 1.2, out);
+                    t = target + CRATER.rise;
+                    w = d <= M ? Math.max(ws, 1 - smoothstep(CRATER.rim, M, d)) : ws;
+                    if (w > bestW[k]) { bestW[k] = w; bestT[k] = t; }
+                    continue;
+                }
                 if (d > M) continue;
                 t = target + CRATER.rise * smoothstep(CRATER.floor, CRATER.rim, d);
                 w = 1 - smoothstep(CRATER.rim, M, d);
@@ -1688,6 +1698,7 @@ export function generateWorldData() {
             if (hasBodies) recomputeHeights(0, 0, RES, RES);
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
+                for (const k of Object.keys(vegetation)) vegetation[k] = vegetation[k].filter(it => vegAllowed(it[0], it[1]));   // (nada en el cráter)
             } else if (edits?.relief || hasBodies) for (const list of Object.values(vegetation)) for (const it of list) it[2] = groundAt(it[0], it[1]);
             try {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);

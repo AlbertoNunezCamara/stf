@@ -316,12 +316,24 @@ export function tick(match, p, now) {
         if (q.editAt !== e.editAt) { drop(p, e); continue; } // la ha vuelto a editar otro
         // ¿Lo sigue usando?
         if (e.mode === 'peek') {
-            // Shoot & Reset (mecánica pro): en cuanto dispara el tiro, resetea la pared para taparse de inmediato
-            const justShot = p.lastShotTime && (now - p.lastShotTime < 140);
+            // Shoot & Reset (mecánica pro, con escopeta): en cuanto dispara el tiro, resetea la pared
+            // para taparse de inmediato. Con el fusil no: se deja la ventana abierta mientras dura la
+            // ráfaga (cerrarla tras cada bala obligaba a volver a editar para cada tiro) y se cierra
+            // al acabarla (abajo: sin disparar un rato), al recargar o si le dan
+            const justShot = p.lastShotTime && (now - p.lastShotTime < 140) && p.lastWeaponUsed === 'SHOTGUN';
             if (justShot && s > 0.45 && !e.closeAt) {
                 e.closeAt = now + 50 + Math.round((1 - s) * 180);
             }
             if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
+            // Recién abierta y aún sin disparar (cadencia, cambio de arma, reacción): la mantiene
+            // abierta esperando su tiro, no la cierra a los 90 ms para volver a editar (un rato: si
+            // el tiro no llega, la cierra)
+            if (!e.openedAt) e.openedAt = now;
+            if (p.shootTarget && p.shootTarget.alive && (p.lastShotTime || 0) < e.openedAt && now - e.openedAt < 700 + (1 - s) * 400) e.lastUse = now;
+            // (con el fusil, una ráfaga larga asomado es regalarse: los buenos cierran tras unas balas)
+            if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
+            if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
+            if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 60 + (1 - s) * 200;
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;

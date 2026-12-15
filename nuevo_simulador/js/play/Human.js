@@ -45,7 +45,7 @@ function objSurfaceAt(x, y, zRef = Infinity) {
     let best = -Infinity;
     if (list) for (const c of list) {
         const ob = World.objects[c.obj];
-        if (!ob || !ob.alive || ob.kind === 'tree' || c.hi == null) continue;
+        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt)
         if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
     }
     return best;
@@ -103,6 +103,7 @@ export function makeHuman(p) {
     p.shootTarget = null;
     p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
     Builds.restoreMap();   // partida nueva: los edificios del mapa vuelven a estar enteros
+    World.doors?.closeAll();   // y con todas las puertas cerradas (Towns3D)
     return p;
 }
 
@@ -328,7 +329,7 @@ function vertical(p, match, inp, dt, now) {
         if (wantJump) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
-            const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z));
+            const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z), World.thinCeilingAt(p.x, p.y, z));
             if (c < z + JUMP_V * JUMP_V / (2 * GRAVITY) + HEAD_H) underLip(p, match, inp, z);
         }
         if (p.airborne) p._fallFrom = z;
@@ -345,7 +346,7 @@ function vertical(p, match, inp, dt, now) {
         z += p.vz * dt;
         // Techo (construcción o planta de un edificio): la cabeza choca y empieza a caer
         if (p.vz > 0) {
-            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0));
+            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0), World.thinCeilingAt(p.x, p.y, z0));
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
@@ -432,8 +433,8 @@ function stepMove(p, match, v, dt) {
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
-    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
@@ -894,6 +895,7 @@ function swing(match, p, ray, now) {
         hit(match, p, e, 20, now, false);
         const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
         p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.5, e.y * S] };
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
     const target = weakTarget(h), crit = !!target && onWeak(p, target, eye, dir, now);
@@ -901,6 +903,7 @@ function swing(match, p, ray, now) {
     if (h.kind === 'build') {
         Builds.damage(match, h.piece, 50 * k);
         afterWeak(match, p, eye, dir, h, target, crit, h.piece.hp <= 0, now);
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
     // Pieza de un edificio del mapa a tiro de pico: se daña (y da material, abajo)
@@ -914,8 +917,12 @@ function swing(match, p, ray, now) {
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
     const gain = { wood: 21, stone: 15, metal: 12 }[mat] * k;   // (×2 y luego ×1,5 respecto al original)
-    p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
-    p._lastFarm = { at: now, mat, gain };
+    const before = p.materials[mat] || 0;
+    p.materials[mat] = Math.min(p.maxMaterials, before + gain);
+    // key: qué se está picando (el HUD suma mientras sea lo mismo); gain: lo que de verdad ha entrado
+    const mp = h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 ? h.mapPiece : null;
+    const key = ob ? `o${ob.x},${ob.y}` : mp ? `m${mp.gx},${mp.gy},${mp.lvl},${mp.dir},${mp.kind}` : `r${mat}`;
+    p._lastFarm = { at: now, mat, gain: p.materials[mat] - before, key };
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
 }
 
@@ -989,11 +996,13 @@ export function interact(match, p) {
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
+    else if (t.kind === 'door') World.doors?.toggle(t.ref);
     else pickup(match, p, t.ref);
 }
 
 const PICK_R = 0.25;    // unidades de mapa (2 m) para coger loot del suelo
 const CHEST_R = 0.3;    // y 2,4 m para abrir un cofre
+const DOOR_R = 0.28;    // 2,2 m para abrir o cerrar una puerta
 const LOOK_COS = Math.cos(40 * Math.PI / 180);   // hay que mirarlo: como mucho 40° a un lado
 const footZ = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
@@ -1015,6 +1024,7 @@ export function nearestInteract(match, p) {
     for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
+    if (!best || best.kind !== 'loot') for (const d of World.doors?.list() || []) if (d.q.hp > 0 && Math.abs(d.z - z) < 2.5 && Math.abs(d.x - p.x) < DOOR_R && Math.abs(d.y - p.y) < DOOR_R) consider('door', d, DOOR_R);
     return best;
 }
 
