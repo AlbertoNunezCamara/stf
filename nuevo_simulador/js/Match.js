@@ -1406,7 +1406,6 @@ export class Match {
             const dealt = Math.min(baseDamage, Math.max(0, victim.knockedHp));
             attacker.damageDealt += dealt;
             attacker.matchDamageDealt = (attacker.matchDamageDealt || 0) + dealt;
-            victim.damageTaken = (victim.damageTaken || 0) + dealt;
             victim.knockedHp -= baseDamage;
             if (victim.knockedHp <= 0) {
                 this.processKill(attacker, victim, "Remate");
@@ -1559,7 +1558,6 @@ export class Match {
                 defender.lastAttacker = attacker;
                 defender.lastAttackerTime = now;
                 defender.totalDamageTaken = (defender.totalDamageTaken || 0) + Math.min(finalDamage, defender.knockedHp);
-                defender.damageTaken = (defender.damageTaken || 0) + Math.min(finalDamage, Math.max(0, defender.knockedHp));
                 defender.knockedHp -= finalDamage;
                 if (defender.knockedHp <= 0) this.processKill(attacker, defender, 'Remate');
             }
@@ -1571,7 +1569,7 @@ export class Match {
             defender.lastAttackerTime = now;
             defender.hasHealedSinceDamage = false;
             // Storm Surge: puntúa dado - recibido (aquí se cuenta lo recibido de otros jugadores;
-            // tormenta, surge y caídas no cuentan)
+            // tormenta, surge, caídas y la vida roja de un derribado no cuentan)
             defender.damageTaken = (defender.damageTaken || 0) + finalDamage;
             if (typeof defender.takeDamage === 'function') {
                 defender.takeDamage(finalDamage);
