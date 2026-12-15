@@ -416,7 +416,7 @@ function surgeNeed0(match, p) {
     if (duo) margin = Duo.surgeForecast(match, p, next.surge || 100) / 1.5;   // (daño de equipo: dos jugadores)
     else {
         // (puntuación dado − recibido; el corte es la del primero que no cabe, y hacen falta sus 30)
-        const sorted = match.alivePlayers.map(q => Surge.scoreOf(match, q)).sort((a, b) => b - a);
+        const sorted = Surge.sortedScores(match);
         const cut = sorted[Math.min(sorted.length - 1, next.surge || 100)];
         margin = -Surge.shortOf(match, p, cut);
     }

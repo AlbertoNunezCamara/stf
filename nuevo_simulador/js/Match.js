@@ -467,6 +467,7 @@ export class Match {
 
     update() {
         if (this.phaseIndex === -1) return; // END
+        this.tickNo = (this.tickNo || 0) + 1;   // (caché de puntuaciones del surge por tick: ai/Surge.js)
 
         const now = Date.now();
         const dtSec = Math.max(0, (now - this.lastUpdateTime) / 1000);

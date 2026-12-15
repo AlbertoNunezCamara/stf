@@ -37,16 +37,36 @@ export function hasSurge(match) {
 // Puntuación del surge (Match.applySurgeStatus): daño dado − recibido de otros jugadores (en dúos,
 // la del equipo). Y una puerta aparte: para salir de Below hay que haber hecho 30 de daño (dado > 0)
 const unitOf = (match, p) => match.teamsInMatch && p.team != null ? match.participants.filter(q => q.team === p.team) : [p];
+// Caché por tick de la partida (match.tickNo): cada bot consulta las puntuaciones de todos los vivos,
+// así que se calculan una vez por tick y no una vez por bot
+const memo = new WeakMap();
+function memoOf(match) {
+    let c = memo.get(match);
+    if (!c || c.tick !== match.tickNo) { c = { tick: match.tickNo, score: new Map(), dealt: new Map(), sorted: null }; memo.set(match, c); }
+    return c;
+}
 export function scoreOf(match, p) {
+    const c = memoOf(match), key = p.team != null && match.teamsInMatch ? `t${p.team}` : p;
+    if (c.score.has(key)) return c.score.get(key);
     let s = 0;
     for (const q of unitOf(match, p)) s += (q.damageDealt ?? -30) + 30 - (q.damageTaken || 0);
+    c.score.set(key, s);
     return s;
 }
 // Daño dado con el -30 de salida (en dúos, el del equipo: el -30 una sola vez). > 0 = ya hizo sus 30
 export function dealtOf(match, p) {
+    const c = memoOf(match), key = p.team != null && match.teamsInMatch ? `t${p.team}` : p;
+    if (c.dealt.has(key)) return c.dealt.get(key);
     let s = -30;
     for (const q of unitOf(match, p)) s += (q.damageDealt ?? -30) + 30;
+    c.dealt.set(key, s);
     return s;
+}
+// Puntuaciones de todos los vivos, de mayor a menor (una vez por tick)
+export function sortedScores(match) {
+    const c = memoOf(match);
+    if (!c.sorted) c.sorted = match.alivePlayers.map(q => scoreOf(match, q)).sort((a, b) => b - a);
+    return c.sorted;
 }
 // Lo que le falta para estar a salvo con este corte (> 0: Below; < 0: lo que le sobra). Puede
 // faltarle por no haber hecho sus 30 aunque vaya bien de diferencia, o por haber recibido mucho
