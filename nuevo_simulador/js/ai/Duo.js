@@ -616,20 +616,27 @@ export function teamMargin(match, p) {
 }
 
 // ---------- Surge en dúo ----------
-// En dúos el surge va por EQUIPO: cuenta el daño de los dos sumado (Match.js)
+// En dúos el surge va por EQUIPO (Match.js): daño dado de los dos (el -30 una sola vez; > 0 = ya
+// hicieron sus 30) y la puntuación, dado − recibido de los dos
 export function teamDamage(match, team) {
+    let d = -30;
+    for (const q of match.participants) if (q.team === team) d += (q.damageDealt ?? -30) + 30;
+    return d;
+}
+export function teamScore(match, team) {
     let d = 0;
-    for (const q of match.participants) if (q.team === team) d += q.damageDealt || 0;
+    for (const q of match.participants) if (q.team === team) d += (q.damageDealt ?? -30) + 30 - (q.damageTaken || 0);
     return d;
 }
 // Previsión: margen del equipo sobre el corte que tendría el siguiente surge (limit jugadores)
 export function surgeForecast(match, p, limit) {
     const alive = match.alivePlayers;
     const teams = [...new Set(alive.map(q => q.team))];
-    const dmg = teams.map(t => teamDamage(match, t)).sort((a, b) => b - a);
+    const sc = teams.map(t => teamScore(match, t)).sort((a, b) => b - a);
     const toDie = Math.min(teams.length, Math.ceil((alive.length - limit) / 2));
-    const cut = dmg[Math.max(0, Math.min(dmg.length - 1, teams.length - toDie))];
-    return teamDamage(match, p.team) - (cut ?? 0);
+    const cut = sc[Math.max(0, Math.min(sc.length - 1, teams.length - toDie))];
+    // (lo que les sobra: sobre el corte, y con sus 30 de daño hechos)
+    return Math.min(teamScore(match, p.team) - (cut ?? 0), teamDamage(match, p.team));
 }
 // Reparto de papeles: el que está mejor para dar daño (fusil mejor, puntería, vida) es el que
 // tira; el otro le cubre y se cura. Multiplica las ganas de dar balas (los compenetrados se

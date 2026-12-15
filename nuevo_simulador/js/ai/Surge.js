@@ -34,9 +34,26 @@ export function hasSurge(match) {
     const n = match.participants ? match.participants.length : 0;
     return !!(match.STORM_CONFIG && match.STORM_CONFIG.some(ph => ph.surge && ph.surge < n));
 }
-export function myDamage(match, p) {
-    return match.teamsInMatch && p.teammate && H.teamDamage ? H.teamDamage(match, p.team) : (p.damageDealt || 0);
+// Puntuación del surge (Match.applySurgeStatus): daño dado − recibido de otros jugadores (en dúos,
+// la del equipo). Y una puerta aparte: para salir de Below hay que haber hecho 30 de daño (dado > 0)
+const unitOf = (match, p) => match.teamsInMatch && p.team != null ? match.participants.filter(q => q.team === p.team) : [p];
+export function scoreOf(match, p) {
+    let s = 0;
+    for (const q of unitOf(match, p)) s += (q.damageDealt ?? -30) + 30 - (q.damageTaken || 0);
+    return s;
 }
+// Daño dado con el -30 de salida (en dúos, el del equipo: el -30 una sola vez). > 0 = ya hizo sus 30
+export function dealtOf(match, p) {
+    let s = -30;
+    for (const q of unitOf(match, p)) s += (q.damageDealt ?? -30) + 30;
+    return s;
+}
+// Lo que le falta para estar a salvo con este corte (> 0: Below; < 0: lo que le sobra). Puede
+// faltarle por no haber hecho sus 30 aunque vaya bien de diferencia, o por haber recibido mucho
+export function shortOf(match, p, cut) {
+    return Math.max(cut - scoreOf(match, p), -dealtOf(match, p));
+}
+export const myDamage = scoreOf;
 
 // ---------- previsión del corte ----------
 // Segundos hasta que empieza a cerrar la fase j (cuando el surge pasa a contar de verdad)
@@ -70,7 +87,7 @@ export function forecast(match, now = Date.now()) {
         const t = new Map();
         for (const q of match.alivePlayers) if (!t.has(q.team)) t.set(q.team, myDamage(match, q));
         dmg = [...t.values()];
-    } else dmg = match.alivePlayers.map(q => q.damageDealt || 0);
+    } else dmg = match.alivePlayers.map(q => scoreOf(match, q));
     dmg.sort((a, b) => b - a);
     // Ritmo medio de daño de los vivos (por segundo de partida)
     const pos = dmg.filter(v => v > 0);
@@ -90,16 +107,17 @@ export function forecast(match, now = Date.now()) {
         if (prob < 0.1) continue;
         // Rango del corte: el primero que no cabe (en dúos, equipos)
         const k = duo ? Math.max(0, Math.ceil(lim / 2)) : lim;
+        // (puntuación = dado − recibido: el corte puede ser negativo)
         const now0 = dmg[Math.min(dmg.length - 1, k)] ?? 0;
-        if (j === i) { hist.push({ t: now, v: Math.max(0, now0) }); while (hist.length > 90) hist.shift(); }
+        if (j === i) { hist.push({ t: now, v: now0 }); while (hist.length > 90) hist.shift(); }
         const h0 = hist.length > 5 ? hist[0] : null;
-        const rankSlope = h0 && now - h0.t > 10000 ? Math.max(0, (Math.max(0, now0) - h0.v) / ((now - h0.t) / 1000)) : 0;
+        const rankSlope = h0 && now - h0.t > 10000 ? Math.max(0, (now0 - h0.v) / ((now - h0.t) / 1000)) : 0;
         // (y lo que va dando la gente en esta partida: en una lobby que tagea mucho, el corte subirá)
         const slope = Math.max(rankSlope, avgRate * 0.5);
-        const cut = Math.max(0, now0) + slope * Math.min(secs, 120);
+        const cut = now0 + slope * Math.min(secs, 120);
         // (la más exigente, pesando lo segura y lo cercana que es)
-        const w = cut * prob * (1 - clamp(secs / 400) * 0.5);
-        if (w >= F.cut * F.prob * (1 - clamp(F.secs / 400) * 0.5)) Object.assign(F, { cut, cutNow: Math.max(0, now0), prob, secs, slope, phase: j });
+        const wOf = (c, pr, s) => Math.max(1, c + 60) * pr * (1 - clamp(s / 400) * 0.5);
+        if (wOf(cut, prob, secs) >= wOf(F.cut, F.prob, F.secs)) Object.assign(F, { cut, cutNow: now0, prob, secs, slope, phase: j });
     }
     return F;
 }
@@ -114,27 +132,28 @@ function planner(match, p, b) {
 }
 const senseOf = (p) => H.st(p, 'gameSense') * 0.6 + H.st(p, 'survival') * 0.4;
 
-// Daño que quiere tener ahora (0 si no prevé surge): el corte previsto más un margen que crece
+// Puntuación que quiere tener ahora (null si no prevé surge): el corte previsto más un margen que crece
 // con el corte y con su ritmo de subida (cuanto mejor lee la partida, más margen se deja)
 export function target(match, p) {
     const b = p.brain || {};
     const F = forecast(match);
-    if (!F.prob) return 0;
+    if (!F.prob) return null;
     const st = match.stormSurge && match.stormSurge.status;
-    if (!planner(match, p, b) && (!st || st === 'INACTIVE')) return 0;   // (no lo ve venir)
+    if (!planner(match, p, b) && (!st || st === 'INACTIVE')) return null;   // (no lo ve venir)
     return F.cut + margin(match, p, F.cut, F);
 }
 // Colchón que quiere sobre un corte (crece con el corte y con lo rápido que sube; cuanto mejor lee
 // la partida, más se deja)
 function margin(match, p, cut, F) {
     const k = senseOf(p) + (match.lobbyType === 'closed' ? 0.15 : 0);
-    return (10 + cut * 0.22 + F.slope * 25) * (0.5 + k * 0.9);
+    return (10 + Math.max(0, cut) * 0.22 + F.slope * 25) * (0.5 + k * 0.9);
 }
 export function need(match, p) {
     const t = target(match, p);
-    if (!t) return 0;
+    if (t == null) return 0;
     const F = forecast(match);
-    const left = t - Math.max(0, myDamage(match, p));
+    // (lo que le falta: hasta el objetivo, o sus 30 de daño si aún no los ha hecho)
+    const left = Math.max(t - scoreOf(match, p), -dealtOf(match, p));
     const gap = left / Math.max(30, t);
     if (gap <= 0) return 0;
     const k = senseOf(p) + (match.lobbyType === 'closed' ? 0.15 : 0);
@@ -144,7 +163,7 @@ export function need(match, p) {
     let v = clamp(gap, 0, 1) * (0.3 + k * 0.45) * soon * (0.5 + F.prob * 0.5);
     // Grands: nadie quiere llegar al surge sin daño (las primeras balas, en las esperas de las
     // primeras zonas); los que leen mejor la partida, más
-    if (match.lobbyType === 'closed' && myDamage(match, p) <= 0 && Phase.stage(match) >= 1) v = Math.max(v, 0.3 + k * 0.25);
+    if (match.lobbyType === 'closed' && dealtOf(match, p) <= 0 && Phase.stage(match) >= 1) v = Math.max(v, 0.3 + k * 0.25);
     return v;
 }
 
@@ -163,7 +182,7 @@ export function situation(match, p, now = Date.now()) {
     const ss = match.stormSurge, status = ss && ss.status;
     const on = status === 'ACTIVE' || status === 'WARNING';
     const F = forecast(match, now);
-    const have = Math.max(0, myDamage(match, p));
+    const have = scoreOf(match, p);
     const want = target(match, p);
     // (la banda se mide contra el corte de AHORA por puestos (el que quedaría fuera si saltase ya), con
     // su colchón encima: compararse con el corte previsto dentro de un par de minutos hace que todos
@@ -171,10 +190,12 @@ export function situation(match, p, now = Date.now()) {
     const cut = on && Number.isFinite(ss.threshold) ? ss.threshold : F.cutNow;
     let band = 'none';
     if (on && p.surgeStatus === 'BELOW') band = 'below';
-    else if (want > 0 || on) {
-        const diff = on && p.surgeStatus === 'SAFE' && cut > 0 ? (p.surgeDiff || 0) : have - cut;
+    else if (want != null || on) {
+        // (lo que le sobra: con el surge en juego, el número de Match; si no, contra el corte de ahora,
+        // con la puerta de los 30 de daño)
+        const diff = on && p.surgeStatus === 'SAFE' ? (p.surgeDiff || 0) : -shortOf(match, p, cut);
         const cush = margin(match, p, cut, F);
-        if (diff <= 8 + cut * 0.06) band = 'near';
+        if (diff <= 8 + Math.max(0, cut) * 0.06) band = 'near';
         else if (diff < cush) band = 'thin';
         else if (diff < cush * 2.5 + 30) band = 'safe';
         else band = 'comfy';
@@ -195,18 +216,21 @@ export function situation(match, p, now = Date.now()) {
     }
     const agr = H.st(p, 'aggression'), surv = H.st(p, 'survival');
     let risk = clamp(urg * (0.75 + agr * 0.5 - surv * 0.15));
-    if (band === 'below') risk = Math.max(risk, 0.3 + urg * 0.3);
-    // (grands, antes de la zona 3 — o de la 4 si el surge solo se ve venir, sin aviso —: nadie se juega
-    // la partida por unas balas si no va por debajo)
-    else if (match.lobbyType === 'closed' && (Phase.stage(match) < 2 || (!on && Phase.stage(match) < 3))) risk = Math.min(risk, 0.12);
+    // La agresividad de más (arriesgar vida, abrir cajas, ir a por el ocupado) es solo con el surge
+    // ACTIVO: avisado o a la vista, se juega como siempre (plan de surge: torre, tag, raid) y se
+    // prepara; si todos se lían a tiros antes, se matan entre ellos y el surge ni salta
+    const active = status === 'ACTIVE';
+    if (!active) risk = 0;
+    else if (band === 'below') risk = Math.max(risk, 0.3 + urg * 0.3);
+    // (grands, antes de la zona 3: nadie se juega la partida por unas balas si no va por debajo)
+    else if (match.lobbyType === 'closed' && Phase.stage(match) < 2) risk = Math.min(risk, 0.12);
     // El corte ha subido y ya no le basta lo que llevaba: vuelve a buscar daño en cuanto lo ve
     const prev = S0 && S0.band;
-    const early = match.lobbyType === 'closed' && !on && Phase.stage(match) < 3;
-    if (!early && prev && (prev === 'safe' || prev === 'comfy') && (band === 'thin' || band === 'near' || band === 'below')) {
+    if (active && prev && (prev === 'safe' || prev === 'comfy') && (band === 'thin' || band === 'near' || band === 'below')) {
         b.tagCd = 0; b.raidCd = 0;
         if (b.history && now - (b.sgCutSaid || 0) > 12000) { b.sgCutSaid = now; b.history.unshift({ t: now, text: `El corte sube a ~${Math.round(cut)}: su colchón ya no basta, vuelve a por daño` }); if (b.history.length > 6) b.history.length = 6; }
     }
-    const S = b.sgSit = { at: now, band, risk, urg, have, want, cut, on };
+    const S = b.sgSit = { at: now, band, risk, urg, have, want, cut, on, active };
     p._sgRisk = risk;
     return S;
 }
@@ -481,7 +505,7 @@ function pickTag0(match, p, b, now, maxD, only, sit) {
     const T = p._tagPick;
     if (T && now < T.until && T.e && T.e.alive && !T.e.isKnocked && (!only || only(T.e))) return T.e;
     // (presionar a uno tapado por sus construcciones: solo con el surge avisado o en marcha)
-    const allowPress = sit.on && (sit.band === 'below' || sit.band === 'near' || sit.risk > 0.25);
+    const allowPress = sit.active && (sit.band === 'below' || sit.band === 'near' || sit.risk > 0.25);
     const r = Targets.pick(match, p, b, now, { maxD, only, allowPress, risk: sit.risk, band: sit.band });
     const e = r.best ? r.best.e : null;
     if (e && T && T.e && T.e !== e && T.e.alive) p.targetSwitches = (p.targetSwitches || 0) + 1;

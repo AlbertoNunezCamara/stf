@@ -405,7 +405,7 @@ function surgeNeed0(match, p) {
     const alive = match.alivePlayers.length;
     const duo = !!(match.teamsInMatch && p.teammate);
     if (ss && ss.status !== 'INACTIVE') {
-        // (en dúos surgeDiff ya es el del equipo: daño de los dos sumado)
+        // (surgeDiff: lo que le falta o le sobra, del equipo en dúos; Below puede ser por daño recibido)
         if (p.surgeStatus === 'BELOW') return clamp(0.7 + Math.min(0.3, -p.surgeDiff / (duo ? 220 : 150)));
         return clamp(0.45 - (p.surgeDiff || 0) / (duo ? 170 : 120), -0.5, 0.45);
     }
@@ -415,9 +415,10 @@ function surgeNeed0(match, p) {
     let margin;
     if (duo) margin = Duo.surgeForecast(match, p, next.surge || 100) / 1.5;   // (daño de equipo: dos jugadores)
     else {
-        const sorted = match.alivePlayers.map(q => q.damageDealt).sort((a, b) => b - a);
-        const cutDmg = sorted[Math.min(sorted.length - 1, (next.surge || 100) - 1)];
-        margin = p.damageDealt - cutDmg;
+        // (puntuación dado − recibido; el corte es la del primero que no cabe, y hacen falta sus 30)
+        const sorted = match.alivePlayers.map(q => Surge.scoreOf(match, q)).sort((a, b) => b - a);
+        const cut = sorted[Math.min(sorted.length - 1, next.surge || 100)];
+        margin = -Surge.shortOf(match, p, cut);
     }
     const soon = clamp(1 - Math.max(0, (match.STORM_CONFIG[match.phaseIndex].wait || 0) - (Date.now() - match.lastPhaseChange)) / 40000);
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);
@@ -2018,17 +2019,14 @@ function opportunity(match, p, b, now) {
 //  · por encima pero sin colchón: los que se dejan dar
 //  · con su colchón: solo regalos (no le ha visto, despejado, no encima) y según lo agresivo que sea
 //  · de sobra: nada (le toca sobrevivir y colocarse)
-//  · solo con el surge en juego: activo, todo lo anterior; avisado (aún hay tiempo), los de abajo solo
-//    a los que se dejan dar y los que lo rozan solo regalos. Al principio de unas grands (antes de la
-//    zona 3), si no va por debajo, nada
+//  · solo con el surge ACTIVO (avisado aún no: se prepara con el plan de surge de siempre). Al
+//    principio de unas grands (antes de la zona 3), si no va por debajo, nada
 function surgeOpportunity(match, p, b, now) {
     const sit = b.sgSit;
-    // (solo con el surge en juego: avisado o activo, contra el corte real. Antes, el plan de surge de
-    // siempre — torre, tag, raid —; si todos se lían a tiros a minutos vista, se matan entre ellos y se
-    // quedan sin materiales)
+    // (solo con el surge activo, contra el corte real. Antes, el plan de surge de siempre — torre, tag,
+    // raid —; si todos se lían a tiros antes, se matan entre ellos y el surge ni salta)
     const ss = match.stormSurge, active = ss && ss.status === 'ACTIVE', warn = ss && ss.status === 'WARNING';
-    // (avisado: aún hay tiempo; los de abajo, solo a los que se dejan dar; los demás, a lo suyo)
-    if (!sit || !(active || (warn && (sit.band === 'below' || sit.band === 'near'))) || sit.band === 'none' || sit.band === 'comfy') { b.opp = null; return; }
+    if (!sit || !active || sit.band === 'none' || sit.band === 'comfy') { b.opp = null; return; }
     const range = p.inventory.rifle ? rangeOf('RIFLE') : rangeOf('SHOTGUN');
     const ok = (e) => e && e.alive && !e.isKnocked && isFoe(p, e) && b.mem.get(e.id) && memVisible(b.mem.get(e.id), now) && hyp(p.x, p.y, e.x, e.y) <= range;
     let O = b.opp;
