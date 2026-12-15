@@ -2018,17 +2018,14 @@ function opportunity(match, p, b, now) {
 //  · por encima pero sin colchón: los que se dejan dar
 //  · con su colchón: solo regalos (no le ha visto, despejado, no encima) y según lo agresivo que sea
 //  · de sobra: nada (le toca sobrevivir y colocarse)
-//  · solo con el surge en juego: activo, todo lo anterior; avisado (aún hay tiempo), los de abajo solo
-//    a los que se dejan dar y los que lo rozan solo regalos. Al principio de unas grands (antes de la
-//    zona 3), si no va por debajo, nada
+//  · solo con el surge ACTIVO (avisado aún no: se prepara con el plan de surge de siempre). Al
+//    principio de unas grands (antes de la zona 3), si no va por debajo, nada
 function surgeOpportunity(match, p, b, now) {
     const sit = b.sgSit;
-    // (solo con el surge en juego: avisado o activo, contra el corte real. Antes, el plan de surge de
-    // siempre — torre, tag, raid —; si todos se lían a tiros a minutos vista, se matan entre ellos y se
-    // quedan sin materiales)
+    // (solo con el surge activo, contra el corte real. Antes, el plan de surge de siempre — torre, tag,
+    // raid —; si todos se lían a tiros antes, se matan entre ellos y el surge ni salta)
     const ss = match.stormSurge, active = ss && ss.status === 'ACTIVE', warn = ss && ss.status === 'WARNING';
-    // (avisado: aún hay tiempo; los de abajo, solo a los que se dejan dar; los demás, a lo suyo)
-    if (!sit || !(active || (warn && (sit.band === 'below' || sit.band === 'near'))) || sit.band === 'none' || sit.band === 'comfy') { b.opp = null; return; }
+    if (!sit || !active || sit.band === 'none' || sit.band === 'comfy') { b.opp = null; return; }
     const range = p.inventory.rifle ? rangeOf('RIFLE') : rangeOf('SHOTGUN');
     const ok = (e) => e && e.alive && !e.isKnocked && isFoe(p, e) && b.mem.get(e.id) && memVisible(b.mem.get(e.id), now) && hyp(p.x, p.y, e.x, e.y) <= range;
     let O = b.opp;

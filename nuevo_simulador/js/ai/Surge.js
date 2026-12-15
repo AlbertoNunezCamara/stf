@@ -195,18 +195,21 @@ export function situation(match, p, now = Date.now()) {
     }
     const agr = H.st(p, 'aggression'), surv = H.st(p, 'survival');
     let risk = clamp(urg * (0.75 + agr * 0.5 - surv * 0.15));
-    if (band === 'below') risk = Math.max(risk, 0.3 + urg * 0.3);
-    // (grands, antes de la zona 3 — o de la 4 si el surge solo se ve venir, sin aviso —: nadie se juega
-    // la partida por unas balas si no va por debajo)
-    else if (match.lobbyType === 'closed' && (Phase.stage(match) < 2 || (!on && Phase.stage(match) < 3))) risk = Math.min(risk, 0.12);
+    // La agresividad de más (arriesgar vida, abrir cajas, ir a por el ocupado) es solo con el surge
+    // ACTIVO: avisado o a la vista, se juega como siempre (plan de surge: torre, tag, raid) y se
+    // prepara; si todos se lían a tiros antes, se matan entre ellos y el surge ni salta
+    const active = status === 'ACTIVE';
+    if (!active) risk = 0;
+    else if (band === 'below') risk = Math.max(risk, 0.3 + urg * 0.3);
+    // (grands, antes de la zona 3: nadie se juega la partida por unas balas si no va por debajo)
+    else if (match.lobbyType === 'closed' && Phase.stage(match) < 2) risk = Math.min(risk, 0.12);
     // El corte ha subido y ya no le basta lo que llevaba: vuelve a buscar daño en cuanto lo ve
     const prev = S0 && S0.band;
-    const early = match.lobbyType === 'closed' && !on && Phase.stage(match) < 3;
-    if (!early && prev && (prev === 'safe' || prev === 'comfy') && (band === 'thin' || band === 'near' || band === 'below')) {
+    if (active && prev && (prev === 'safe' || prev === 'comfy') && (band === 'thin' || band === 'near' || band === 'below')) {
         b.tagCd = 0; b.raidCd = 0;
         if (b.history && now - (b.sgCutSaid || 0) > 12000) { b.sgCutSaid = now; b.history.unshift({ t: now, text: `El corte sube a ~${Math.round(cut)}: su colchón ya no basta, vuelve a por daño` }); if (b.history.length > 6) b.history.length = 6; }
     }
-    const S = b.sgSit = { at: now, band, risk, urg, have, want, cut, on };
+    const S = b.sgSit = { at: now, band, risk, urg, have, want, cut, on, active };
     p._sgRisk = risk;
     return S;
 }
@@ -481,7 +484,7 @@ function pickTag0(match, p, b, now, maxD, only, sit) {
     const T = p._tagPick;
     if (T && now < T.until && T.e && T.e.alive && !T.e.isKnocked && (!only || only(T.e))) return T.e;
     // (presionar a uno tapado por sus construcciones: solo con el surge avisado o en marcha)
-    const allowPress = sit.on && (sit.band === 'below' || sit.band === 'near' || sit.risk > 0.25);
+    const allowPress = sit.active && (sit.band === 'below' || sit.band === 'near' || sit.risk > 0.25);
     const r = Targets.pick(match, p, b, now, { maxD, only, allowPress, risk: sit.risk, band: sit.band });
     const e = r.best ? r.best.e : null;
     if (e && T && T.e && T.e !== e && T.e.alive) p.targetSwitches = (p.targetSwitches || 0) + 1;

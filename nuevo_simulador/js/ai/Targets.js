@@ -68,7 +68,7 @@ function value(match, p, m, e, d, s, now, risk, band) {
     // tocado no le hace mejor blanco para el surge: daño es daño, y rematarle acaba con el surge.
     // Ir a por el que está ocupado es cosa de quien necesita el daño ya — por debajo o rozando el corte
     // con el surge en juego —; el que solo va haciendo colchón lo pesa menos, según lo que arriesgue)
-    const sgSt = match.stormSurge && match.stormSurge.status, sgOn = sgSt === 'ACTIVE' || sgSt === 'WARNING';
+    const sgSt = match.stormSurge && match.stormSurge.status, sgOn = sgSt === 'ACTIVE';
     const vw = band === 'below' || (sgOn && (band === 'near' || band === 'thin')) ? 1 : 0.35 + clamp(risk) * 0.65;
     if (e.isHealing) vuln += 0.2 * vw;
     if (e.isFarming || e.isOpeningChest) vuln += 0.2 * vw;
@@ -146,10 +146,10 @@ export function burstOk(p, b, e, now, risk = 0, band = null) {
 export function pressWall(match, p, piece, e, dist, now) {
     if (p.isHuman || !piece || !(p.shootMode === 'press' || p.shootMode === 'tag')) return false;
     if (p._pressFail && p._pressFail.e === e && now < p._pressFail.until) return false;
-    // (romper la caja del rival es para el surge en marcha (avisado o activo): con el corte solo
-    // previsto se dan balas a quien se deje, no se abren cajas de quien se está curando)
+    // (romper la caja del rival es solo con el surge activo: antes se dan balas a quien se deje, no se
+    // abren cajas de quien se está curando)
     const sgSt = match.stormSurge && match.stormSurge.status;
-    if (sgSt !== 'ACTIVE' && sgSt !== 'WARNING') return false;
+    if (sgSt !== 'ACTIVE') return false;
     // (grands antes de la zona 3: no se ponen a romper cajas por unas balas)
     if (match.lobbyType === 'closed' && (p._sgRisk || 0) < 0.3 && Phase.stage(match) < 2) return false;
     let k = p._press;
