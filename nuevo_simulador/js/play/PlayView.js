@@ -10,6 +10,7 @@ import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Orders from './Orders.js';
+import { badgeHtml, paintBadge } from './pointsBadge.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
@@ -966,11 +967,9 @@ export class PlayView extends Viewer3D {
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
         const total = ((team || gp).totalPoints || 0) + secured;
-        // El equipo no guarda sus puntos al empezar: salen de su historial (ya eliminado) o de sus bajas
-        const done = team && team.matchHistory.find(h => h.matchId === match.id);
-        const thisMatch = !team ? total - (p.tournamentPointsAtStart || 0) : done ? done.points : kills * (sc.kill || 0) + secured;
-        this.setHtml('pts', `<span class="lbl">🏆 ${team ? 'Dúo' : 'Torneo'}</span><b>${total}</b><span class="lbl">pts</span>`
-            + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
+        // La insignia se monta una vez y luego solo cambia el número (así puede animarse)
+        this.setHtml('pts', this._badge || (this._badge = badgeHtml()));
+        paintBadge(this.el.pts, total);
         this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
         this.setHtml('ptsfeed', this.ptsFeed.map(x =>
             `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));

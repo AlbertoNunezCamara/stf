@@ -113,13 +113,16 @@
 .ph-lock label { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; margin-top: 6px; }
 .ph-lock input[type=range] { flex: 1; accent-color: #f97316; }
 .ph-lock label span { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
-.ph-pts { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: baseline; gap: 7px; background: rgba(15,23,42,0.82); border: 2px solid #fbbf24; border-radius: 10px; padding: 5px 14px; font-weight: 800; white-space: nowrap; }
+/* Puntos del torneo: insignia dorada (js/play/pointsBadge.js), siempre del mismo tamaño */
+.ph-pts { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: clamp(60px, 6vw, 78px); pointer-events: none; }
 .ph-pts:empty { display: none; }
-@media (max-width: 1150px) { .ph-pts { bottom: 104px; } }
-.ph-pts b { font-size: 1.45rem; color: #fde68a; font-variant-numeric: tabular-nums; }
-.ph-pts .lbl { font-size: 0.78rem; color: #cbd5e1; }
-.ph-pts .gain { font-size: 0.78rem; color: #94a3b8; margin-left: 4px; }
-.ph-pts .gain.up { color: #4ade80; }
+.ph-pts .pb { display: block; width: 100%; height: auto; aspect-ratio: 100 / 102; overflow: visible; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.55)); }
+.ph-pts text { font-family: Outfit, 'Arial Narrow', sans-serif; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ph-pts .pb-value { font-size: 56px; stroke: #3b2a02; stroke-width: 3.5px; stroke-linejoin: round; paint-order: stroke; transition: font-size 0.25s ease; }
+.ph-pts .pb-ruler { font-size: 100px; visibility: hidden; }
+.ph-pts .pb-num { transform-box: view-box; transform-origin: 50px 50px; }
+.ph-pts .pb-flash { opacity: 0; }
+@media (max-width: 820px) { .ph-pts { bottom: 104px; } }
 .ph-ptsfeed { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 .ph-ptsfeed div { padding: 6px 14px; border-radius: 8px; background: rgba(15,23,42,0.85); border-right: 4px solid var(--c); font-weight: 800; font-size: 1rem; animation: ph-pts-in 0.25s ease-out, ph-pts-out 0.5s ease-in 2.7s forwards; }
 .ph-ptsfeed div b { color: var(--c); }
