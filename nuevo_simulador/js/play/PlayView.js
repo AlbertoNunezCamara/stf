@@ -10,6 +10,8 @@ import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Orders from './Orders.js';
+import { badgeHtml, paintBadge } from './pointsBadge.js';
+import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
@@ -955,25 +957,21 @@ export class PlayView extends Viewer3D {
             this._ptsMatch = match; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
             this.ptsFeed = [];
         }
-        const add = (text, pts, col) => { this.ptsFeed.push({ text, pts, col, at: now }); if (this.ptsFeed.length > 5) this.ptsFeed.shift(); };
+        const add = (label, points, iconType) => this.ptsFeed.push({ id: this._ptsSeq = (this._ptsSeq || 0) + 1, label, points, iconType });
         if (kills > this._ptsKills) {
-            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add('Eliminación', sc.kill, '#f87171');
+            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add(i ? `${i + 1} eliminaciones` : '1 eliminación', sc.kill, 'kill');
             this._ptsKills = kills;
         }
         if (alive && rank < this._ptsRank) {
-            if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? '#fbbf24' : '#38bdf8');
+            if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? 'win' : 'place');
             this._ptsRank = rank;
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
         const total = ((team || gp).totalPoints || 0) + secured;
-        // El equipo no guarda sus puntos al empezar: salen de su historial (ya eliminado) o de sus bajas
-        const done = team && team.matchHistory.find(h => h.matchId === match.id);
-        const thisMatch = !team ? total - (p.tournamentPointsAtStart || 0) : done ? done.points : kills * (sc.kill || 0) + secured;
-        this.setHtml('pts', `<span class="lbl">🏆 ${team ? 'Dúo' : 'Torneo'}</span><b>${total}</b><span class="lbl">pts</span>`
-            + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
-        this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
-        this.setHtml('ptsfeed', this.ptsFeed.map(x =>
-            `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+        // La insignia se monta una vez y luego solo cambia el número (así puede animarse)
+        this.setHtml('pts', this._badge || (this._badge = badgeHtml()));
+        paintBadge(this.el.pts, total);
+        this.setHtml('ptsfeed', toastQueue(this.ptsFeed, now));   // de uno en uno (js/play/pointsToast.js)
     }
 
     // «Espectando a X» (caído en dúos) y, si hay furgonetas, que puede devolverte
