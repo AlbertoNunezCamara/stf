@@ -116,12 +116,9 @@
 /* Puntos del torneo: insignia dorada (js/play/pointsBadge.js), siempre del mismo tamaño */
 .ph-pts { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: clamp(60px, 6vw, 78px); pointer-events: none; }
 .ph-pts:empty { display: none; }
-.ph-pts .pb { display: block; width: 100%; height: auto; aspect-ratio: 100 / 102; overflow: visible; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.55)); }
-.ph-pts text { font-family: Outfit, 'Arial Narrow', sans-serif; font-weight: 800; font-variant-numeric: tabular-nums; }
-.ph-pts .pb-value { font-size: 56px; stroke: #3b2a02; stroke-width: 3.5px; stroke-linejoin: round; paint-order: stroke; transition: font-size 0.25s ease; }
-.ph-pts .pb-ruler { font-size: 100px; visibility: hidden; }
-.ph-pts .pb-num { transform-box: view-box; transform-origin: 50px 50px; }
-.ph-pts .pb-flash { opacity: 0; }
+.ph-pts .pb { display: block; width: 100%; height: auto; aspect-ratio: 860 / 923; overflow: visible; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.55)); }
+.ph-pts .pb-value { transition: transform 0.25s ease; }
+.ph-pts .pb-num { transform-box: view-box; transform-origin: 430px 448px; }
 @media (max-width: 820px) { .ph-pts { bottom: 104px; } }
 .ph-ptsfeed { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 .ph-ptsfeed div { padding: 6px 14px; border-radius: 8px; background: rgba(15,23,42,0.85); border-right: 4px solid var(--c); font-weight: 800; font-size: 1rem; animation: ph-pts-in 0.25s ease-out, ph-pts-out 0.5s ease-in 2.7s forwards; }
