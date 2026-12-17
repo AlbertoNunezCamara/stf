@@ -357,10 +357,11 @@ function vertical(p, match, inp, dt, now) {
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
-            // Daño de caída a partir de ~3 pisos (como los bots)
-            if (drop > 9) {
-                p.takeDamage(Math.round((drop - 9) * 6));
-                match.log(`${p.nombre} cae desde ${Math.round(drop)} m`, 'info');
+            // Daño de caída desde 3 pisos, solo a la vida y sin matar (Match.fallDamage, igual que los bots)
+            // (el invitado en red se mueve en su navegador: se lo pide al anfitrión, que lleva su vida)
+            if (drop >= 12) {
+                if (p.netSend) p.netSend('fall', [Math.round(drop * 10) / 10]);
+                else if (match.fallDamage) match.fallDamage(p, drop);
             }
             // Agacharse pulsado justo antes de tocar el suelo: se agacha (o se desliza si llega rápido)
             if (p._crouchQueued && now - p._crouchQueued < CROUCH_BUFFER) crouchAction(p, now);
