@@ -14,7 +14,10 @@ export const BUILD_MATS = {
     metal: { hp: 500, time: 6000, label: 'metal' },
 };
 export const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
-const MAX_PIECES = 450;         // por partida (se retiran las más antiguas)
+// Red de seguridad por partida (no se llega jugando): en partida no se retira ninguna pieza; se
+// borran todas 1 minuto después de acabar (clearLater)
+const MAX_PIECES = 20000;
+const CLEAR_AFTER_MS = 60000;
 // Direcciones: 0 = -y (norte), 1 = +x (este), 2 = +y (sur), 3 = -x (oeste)
 export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
@@ -404,6 +407,16 @@ function settle(match) {
         list.splice(i, 1);
     }
     return fallen;
+}
+
+// Al acabar la partida (Match.endMatch): todas sus construcciones (las de los jugadores y los
+// bots; no las del mapa) se borran al minuto
+export function clearLater(match, ms = CLEAR_AFTER_MS) {
+    if (!match || match === World.mapMatch || match._buildsClearAt) return;
+    match._buildsClearAt = Date.now() + ms;
+    setTimeout(() => {
+        if (match.builds && match.builds.length) match.builds = match.builds.filter(q => q.static);
+    }, ms);
 }
 
 // Las piezas se "terminan de construir" poco a poco (su vida sube hasta el máximo)

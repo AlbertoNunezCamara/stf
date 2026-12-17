@@ -1091,6 +1091,7 @@ export class Match {
     endMatch() {
         const winner = this.alivePlayers[0] || (this.deadPlayers.length > 0 ? this.deadPlayers[this.deadPlayers.length - 1] : null);
         this.phaseIndex = -1;
+        Builds.clearLater(this);   // las construcciones de la partida se borran al minuto
 
         if (winner) {
             const p = winner;

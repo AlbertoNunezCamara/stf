@@ -412,6 +412,36 @@ export class BuildsView {
         return (this.seeMeshes[key] = m);
     }
 
+    // Malla llena: se cambia por otra del doble de capacidad con lo ya puesto (antes las piezas que
+    // no cabían no se dibujaban: construcciones invisibles)
+    grow(dict, k, old) {
+        const n = old.instanceMatrix.count, cap = n * 2;
+        let geo = old.geometry;
+        const fill = geo.attributes.aFill;
+        if (fill) {
+            geo = geo.clone();
+            const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+            for (let i = 0; i < cap; i++) a.setXYZ(i, FILL_DONE, 0, 0);
+            a.array.set(fill.array);
+            geo.setAttribute('aFill', a);
+        }
+        const m = new THREE.InstancedMesh(geo, old.material, cap);
+        m.instanceMatrix.array.set(old.instanceMatrix.array);
+        if (old.instanceColor) {
+            m.setColorAt(0, this._c.setScalar(1));
+            m.instanceColor.array.set(old.instanceColor.array);
+        }
+        m.customDepthMaterial = old.customDepthMaterial;
+        m.castShadow = old.castShadow; m.receiveShadow = old.receiveShadow;
+        m.frustumCulled = old.frustumCulled; m.renderOrder = old.renderOrder;
+        m.count = old.count;
+        this.scene.remove(old);
+        this.scene.add(m);
+        if (geo !== old.geometry) old.geometry.dispose();
+        old.dispose();
+        return (dict[k] = m);
+    }
+
     // Copia de la geometría con su atributo de relleno por instancia (cada malla el suyo)
     fillGeometry(key, cap) {
         const g = this.geometry(key).clone();
@@ -446,8 +476,7 @@ export class BuildsView {
             if (b._edit) editing = b;
             const key = geoKey(b, isOpen(b, now)); // isOpen: puerta que abre un bot un momento
             const see = b._edit && (b.kind === 'ramp' || b.kind === 'cone');
-            const mesh = see ? this.seeMesh(key) : this.mesh(key, b.mat);
-            const cap = mesh.instanceMatrix.count;
+            let mesh = see ? this.seeMesh(key) : this.mesh(key, b.mat);
             let mx = (b.gx + 0.5) * TILE, my = (b.gy + 0.5) * TILE, ry = 0;
             if (b.kind === 'wall') {
                 mx += DIRS[b.dir][0] * TILE / 2;
@@ -467,7 +496,10 @@ export class BuildsView {
             } else s.set(1, 1, 1);
             m4.compose(p, q, s);
             const n = counts[mesh.uuid] || 0;
-            if (n >= cap) continue;
+            if (n >= mesh.instanceMatrix.count) {
+                mesh = see ? this.grow(this.seeMeshes, key, mesh) : this.grow(this.meshes, key + '|' + b.mat, mesh);
+                counts[mesh.uuid] = n;
+            }
             mesh.setMatrixAt(n, m4);
             if (see) { counts[mesh.uuid] = n + 1; continue; }
             const [fk, fs, fd] = fillOf(b, now);
@@ -479,13 +511,12 @@ export class BuildsView {
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
-                const bp = this.bpMesh(key, b.mat);
+                let bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
-                if (k < bp.instanceMatrix.count) {
-                    bp.setMatrixAt(k, m4);    // misma matriz que la pieza (ver withFill)
-                    bp.geometry.attributes.aFill.setXYZ(k, fk, fs, fd);
-                    bpCounts[bp.uuid] = k + 1;
-                }
+                if (k >= bp.instanceMatrix.count) bp = this.grow(this.blueprint, key + '|' + b.mat, bp);
+                bp.setMatrixAt(k, m4);    // misma matriz que la pieza (ver withFill)
+                bp.geometry.attributes.aFill.setXYZ(k, fk, fs, fd);
+                bpCounts[bp.uuid] = k + 1;
             }
         }
         for (const mesh of Object.values(this.seeMeshes)) {
