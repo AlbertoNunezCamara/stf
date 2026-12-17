@@ -847,8 +847,11 @@ export class Match {
                     // en las plazas, superando al primer equipo que no cabe (sin sorteo en empates)
                     const firstBelowTeamId = sortedTeamIds[safeTeamCount];
                     const cut = firstBelowTeamId !== undefined ? teamDiff.get(firstBelowTeamId) : -Infinity;
+                    const lastInTeamId = sortedTeamIds[safeTeamCount - 1];
+                    const lastIn = lastInTeamId !== undefined ? teamDiff.get(lastInTeamId) : Infinity;
+                    const inTeams = new Set(sortedTeamIds.slice(0, safeTeamCount));
                     this.stormSurge.threshold = isFinite(cut) ? cut : 0;
-                    this.applySurgeStatus(p => teamDamage.get(p.team) || 0, p => teamDiff.get(p.team) || 0, cut);
+                    this.applySurgeStatus(p => teamDamage.get(p.team) || 0, p => teamDiff.get(p.team) || 0, cut, lastIn, p => inTeams.has(p.team));
                 } else {
                     // Solo (comportamiento original, intacto)
                     const diffOf = (p) => p.damageDealt + 30 - (p.damageTaken || 0);
@@ -862,8 +865,11 @@ export class Match {
                     // empates). Aunque queden plazas libres, en 0 o en negativo se está por debajo.
                     const firstBelow = sortedByDmg[currentEnforcedLimit];
                     const cut = firstBelow ? diffOf(firstBelow) : -Infinity;
+                    const lastInP = sortedByDmg[currentEnforcedLimit - 1];
+                    const lastIn = lastInP ? diffOf(lastInP) : Infinity;
+                    const inSlots = new Set(sortedByDmg.slice(0, currentEnforcedLimit));
                     this.stormSurge.threshold = isFinite(cut) ? cut : 0;
-                    this.applySurgeStatus(p => p.damageDealt, diffOf, cut);
+                    this.applySurgeStatus(p => p.damageDealt, diffOf, cut, lastIn, p => inSlots.has(p));
                 }
 
                 // Apply Surge Damage (25 HP every 5 seconds) — por jugador, igual en Solo y Duos.
@@ -1613,13 +1619,17 @@ export class Match {
 
     // Estado y número del Storm Surge de cada vivo (la del equipo, en dúos).
     //   dealt(p) = daño dado con el -30 de salida (>0: ya hizo sus 30), diff(p) = dado - recibido,
-    //   cut = diff del primero que no cabe en las plazas (-Infinity si caben todos).
+    //   cut = diff del primero que no cabe en las plazas (-Infinity si caben todos),
+    //   lastIn = diff del último que cabe, inSlots(p) = si está dentro de las plazas.
     // Para estar a salvo hacen falta las dos cosas: haber hecho 30 y superar el corte.
     // El número es lo que falta de lo más lejano de las dos: max(corte - diff, 30 - dado).
     // Positivo o cero = Below (le falta eso); negativo = Above (le sobra eso).
-    applySurgeStatus(dealt, diff, cut) {
+    // El que se queda fuera de las plazas tiene que adelantar al último que cabe (si se midiera con
+    // el corte, el primero de fuera ES el corte: siempre le faltaría 0 → "1 below" aunque diera balas).
+    applySurgeStatus(dealt, diff, cut, lastIn = cut, inSlots = null) {
         this.alivePlayers.forEach(p => {
-            const need = Math.max(cut - diff(p), -dealt(p));
+            const out = inSlots && !inSlots(p) && isFinite(lastIn);
+            const need = Math.max(out ? lastIn - diff(p) : cut - diff(p), -dealt(p));
             if (need >= 0) {
                 p.surgeStatus = 'BELOW';
                 p.surgeDiff = -Math.max(1, Math.ceil(need));
