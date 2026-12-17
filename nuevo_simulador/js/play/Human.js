@@ -22,12 +22,12 @@ const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto 
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
 // Agacharse, deslizarse y trepar
 const CROUCH = 0.42;                                      // u/s agachado (3,4 m/s)
-const SLIDE_MIN = SPRINT * 0.85;                          // velocidad mínima para que agacharse sea deslizarse
+const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima para que agacharse sea deslizarse (corriendo basta, sin esprintar)
 const SLIDE_START = 1.3, SLIDE_MAX = 1.8;                 // u/s al empezar (10,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
-const MANTLE_REACH = 2.2;                                 // m por encima de los pies a los que llegan las manos
-const MANTLE_MS = 380;
+const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
+const MANTLE_GROUND_MIN = 1.0;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.8 : p.crouched ? 1.0 : 1.45;   // (jugadores al 85 %)
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
@@ -326,6 +326,8 @@ function vertical(p, match, inp, dt, now) {
     if (!p.airborne) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
+        // Saltar junto a un borde a mano (hasta 4 m): trepa en vez de saltar
+        if (wantJump && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
         if (wantJump) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
@@ -337,10 +339,11 @@ function vertical(p, match, inp, dt, now) {
         // Acaba de pisar el vacío: aún puede saltar
         jumpNow(p, inp); p._fallFrom = z;
     }
+    const jumpPressed = wantJump;
     inp.jump = false;
     if (p.airborne) {
-        // Empujando contra un borde que queda a mano: se agarra y trepa
-        if (tryMantle(p, match, inp, z, now)) { p.z = z; return; }
+        // Pulsando saltar en el aire junto a un borde que queda a mano: se agarra y trepa
+        if (jumpPressed && tryMantle(p, match, inp, z, now, 0.35)) { inp.jumpAt = 0; p.z = z; return; }
         p.vz -= GRAVITY * dt;
         const z0 = z;
         z += p.vz * dt;
@@ -429,7 +432,7 @@ function stepMove(p, match, v, dt) {
     let rise = p.airborne && p.vz > 0 ? p.vz * p.vz / (2 * GRAVITY) : 0;
     const lowRoof = (x, y) => {
         const c = Math.min(Builds.ceilingAt(match, x, y, z), Builds.mapCeilingAt(x, y, z));
-        return c < z + rise + HEAD_H && c + 0.2 <= z + rise + MANTLE_REACH;
+        return c < z + rise + HEAD_H && c + 0.2 <= z + rise + 2.2;
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
@@ -489,32 +492,34 @@ function slideStep(p, match, inp, len, dt) {
 }
 
 // ---------- Trepar ----------
-// En el aire, empujando hacia un borde (suelo construido, rampa, tejado o planta de un edificio,
-// roca, coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies), se
-// agarra y sube encima. Se mira en la dirección en la que empujas y en la que vas, a varias
-// distancias, para que no falle por llegar en diagonal o algo deprisa.
-function tryMantle(p, match, inp, z, now) {
+// Pulsando saltar junto a un borde (suelo construido, rampa, tejado o planta de un edificio, roca,
+// coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies: una pared entera),
+// se agarra y sube encima; desde el suelo o en el aire. Se mira en la dirección en la que empujas, en
+// la que vas y, quieto, en la que miras, a varias distancias. El HUD avisa cuando se puede (canClimb).
+function findMantle(p, match, inp, z, minRise) {
+    if (p.isOpeningChest || p.isHealing) return null;
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
-    if (len < 0.01 || p.isOpeningChest || p.isHealing) return false;
-    const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
-    const dirs = [[inp.dx / len, inp.dy / len]];
+    const dirs = [];
+    if (len > 0.01) dirs.push([inp.dx / len, inp.dy / len]);
     const v = p._vel, vl = v ? Math.hypot(v[0], v[1]) : 0;
     if (vl > 0.2) {
         const vx = v[0] / vl, vy = v[1] / vl;
-        if (vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
+        if (!dirs.length || vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
     }
+    if (!dirs.length && typeof p.lookYaw === 'number') dirs.push([-Math.sin(p.lookYaw), -Math.cos(p.lookYaw)]);
+    const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
     for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
         const obj = objSurfaceAt(x, y, ref);
         const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref), obj);
-        if (top <= z + 0.35 || top > z + MANTLE_REACH || top < g + 0.3) continue;
+        if (top <= z + minRise || top > z + MANTLE_REACH || top < g + 0.3) continue;
         if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
         // Sitio para la cabeza encima del borde
         if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top)) < top + HEAD_H) continue;
-        // ...y al subir. Si ha saltado pegado al borde y ya tiene el suelo encima de la cabeza, se
-        // agarra desde justo antes del borde (a menos de 0,8 m hacia atrás)
+        // ...y al subir. Si está pegado al borde y ya tiene el suelo encima de la cabeza, se agarra
+        // desde justo antes del borde (a menos de 0,8 m hacia atrás)
         const roofAt = (bx, by) => Math.min(Builds.ceilingAt(match, bx, by, z), Builds.mapCeilingAt(bx, by, z));
         let sx = p.x, sy = p.y;
         if (roofAt(sx, sy) < top + HEAD_H) {
@@ -528,12 +533,24 @@ function tryMantle(p, match, inp, z, now) {
         // Ninguna pared entre medias a la altura del cuerpo ya subido
         const up = { z: top };
         if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
-        p._mantle = { x0: sx, y0: sy, z0: z, x1: x, y1: y, z1: top, t0: now, dur: MANTLE_MS * (0.6 + 0.4 * (top - z) / MANTLE_REACH) };
-        p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
-        if (p.sliding) endSlide(p, false);
-        return true;
+        return { sx, sy, x, y, top };
     }
-    return false;
+    return null;
+}
+function tryMantle(p, match, inp, z, now, minRise) {
+    const m = findMantle(p, match, inp, z, minRise);
+    if (!m) return false;
+    // Cuanto más alto, más tarda (1 m: ~0,4 s; una pared entera: ~0,8 s)
+    p._mantle = { x0: m.sx, y0: m.sy, z0: z, x1: m.x, y1: m.y, z1: m.top, t0: now, dur: 280 + 130 * (m.top - z) };
+    p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
+    if (p.sliding) endSlide(p, false);
+    return true;
+}
+// ¿Puede trepar ahora si pulsa saltar? (para el aviso del HUD)
+export function canClimb(match, p) {
+    if (!match || !p || !p.alive || p.inBus || p.isFlying || p.isKnocked || p._mantle || p.isShockwaving) return false;
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    return !!findMantle(p, match, p.input || {}, z, p.airborne ? 0.35 : MANTLE_GROUND_MIN);
 }
 // Saltando justo debajo del borde de un suelo (hacia el que empuja): en vez de darse con la cabeza,
 // se recoloca hasta 0,8 m hacia atrás, fuera del borde, y sigue subiendo (así puede trepar)

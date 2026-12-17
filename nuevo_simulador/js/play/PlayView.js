@@ -1345,6 +1345,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
+        else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
         this.setHtml('prompt', prompt);
 
