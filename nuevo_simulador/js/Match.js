@@ -464,8 +464,17 @@ export class Match {
         this.returnToQueueCallback(team);
     }
 
+    // ¿Juega aquí una persona? (sus roturas de los edificios del mapa son las de verdad: Builds.damageMap)
+    hasHumanPlayer() {
+        return (this.participants || []).some(p => p && p.isHuman);
+    }
+
     update() {
         if (this.phaseIndex === -1) return; // END
+        World._curMatch = this;
+        try { return this._update(); } finally { World._curMatch = null; }
+    }
+    _update() {
 
         const now = Date.now();
         const dtSec = Math.max(0, (now - this.lastUpdateTime) / 1000);
