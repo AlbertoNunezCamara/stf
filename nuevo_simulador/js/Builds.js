@@ -1198,7 +1198,7 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
     if (!World.mapMatch) return null;
     const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
-    if (w && w.shut && !p.isHuman && World.doors?.openOf(w)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    if (w && w.shut && (!p.isHuman || World.autoDoors) && World.doors?.openOf(w, p)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)

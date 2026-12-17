@@ -935,7 +935,7 @@ export function interact(match, p) {
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
-    else if (t.kind === 'door') World.doors?.toggle(t.ref);
+    else if (t.kind === 'door') World.doors?.toggle(t.ref, p);
     else pickup(match, p, t.ref);
 }
 

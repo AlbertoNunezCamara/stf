@@ -198,6 +198,6 @@ function mapDamage() {
     for (const q of M.builds) if (q.hp < q.max) byK.set(q, { k: mapKey(q), hp: Math.round(q.hp) });
     for (const q of M.broken || []) byK.set(q, { k: mapKey(q), hp: -1 });
     // (y las puertas abiertas: Towns3D)
-    for (const d of World.doors?.list() || []) if (d.open && d.q.hp > 0) { const e = byK.get(d.q) || { k: mapKey(d.q), hp: Math.round(d.q.hp) }; e.door = 1; byK.set(d.q, e); }
+    for (const d of World.doors?.list() || []) if (d.open && d.q.hp > 0) { const e = byK.get(d.q) || { k: mapKey(d.q), hp: Math.round(d.q.hp) }; e.door = d.side || 1; byK.set(d.q, e); }
     return [...byK.values()];
 }
