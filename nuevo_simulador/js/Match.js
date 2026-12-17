@@ -572,7 +572,7 @@ export class Match {
                         p.airborne = false;
                     }
                     // Caída con gravedad (le rompieron la base o se tiró), como el jugador (play/Human.js):
-                    // si el suelo baja de golpe, cae acelerando; al tocar suelo, daño a partir de 9 m
+                    // si el suelo baja de golpe, cae acelerando; al tocar suelo, daño a partir de 12 m (fallDamage)
                     if (!(p._jumpUntil && now < p._jumpUntil) && (p._fall || z < prevZ - 0.7)) {
                         const F = p._fall || (p._fall = { vz: 0, from: prevZ });
                         F.vz -= 22 * dtSec;
@@ -581,10 +581,7 @@ export class Match {
                         else {
                             const drop = F.from - z;
                             p._fall = null; p.airborne = false;
-                            if (drop > 9 && !p.isKnocked) {
-                                p.takeDamage(Math.round((drop - 9) * 6));
-                                this.log(`${p.nombre} cae desde ${Math.round(drop)} m`, "info");
-                            }
+                            this.fallDamage(p, drop);
                         }
                     }
                     p.z = z;
@@ -1634,6 +1631,21 @@ export class Match {
                 p.surgeDiff = Math.max(1, Math.floor(-need));
             }
         });
+    }
+
+    // Daño de caída (bots y jugadores, en todos los modos): desde 3 pisos (12 m), solo a la vida
+    // (el escudo no lo para ni lo pierde) y nunca mata: como mucho te deja a 1 de vida.
+    // 12 m: 5 · 16 m: 17 · 20 m: 29 · 30 m: 59. No corta las curas (como la tormenta).
+    fallDamage(p, drop) {
+        if (!p || !p.alive || p.isKnocked || !(drop >= 12)) return 0;
+        const before = p.hp;
+        p.hp = Math.max(1, Math.min(p.hp, before - Math.round(5 + (drop - 12) * 3)));
+        const d = before - p.hp;
+        if (!d) return 0;
+        if (p._lastTotal !== undefined) p._lastTotal -= d;
+        if (p._lastHealthTotal !== undefined) p._lastHealthTotal -= d;
+        this.log(`${p.nombre} cae desde ${Math.round(drop)} m (-${d})`, "info");
+        return d;
     }
 
     // Duos: con el compañero en pie, nadie muere de golpe: cae derribado (da igual la causa)
