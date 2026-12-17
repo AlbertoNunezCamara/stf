@@ -634,9 +634,11 @@ export function surgeForecast(match, p, limit) {
     const teams = [...new Set(alive.map(q => q.team))];
     const sc = teams.map(t => teamScore(match, t)).sort((a, b) => b - a);
     const toDie = Math.min(teams.length, Math.ceil((alive.length - limit) / 2));
-    const cut = sc[Math.max(0, Math.min(sc.length - 1, teams.length - toDie))];
-    // (lo que les sobra: sobre el corte, y con sus 30 de daño hechos)
-    return Math.min(teamScore(match, p.team) - (cut ?? 0), teamDamage(match, p.team));
+    const ci = Math.max(0, Math.min(sc.length - 1, teams.length - toDie));
+    const cut = sc[ci] ?? 0, lastIn = sc[Math.max(0, ci - 1)] ?? cut, mine = teamScore(match, p.team);
+    // (lo que les sobra: los de dentro sobre el corte, los de fuera contra el último equipo que cabe
+    // (como Match), y con sus 30 de daño hechos)
+    return Math.min(mine - (mine <= cut ? lastIn : cut), teamDamage(match, p.team));
 }
 // Reparto de papeles: el que está mejor para dar daño (fusil mejor, puntería, vida) es el que
 // tira; el otro le cubre y se cura. Multiplica las ganas de dar balas (los compenetrados se
