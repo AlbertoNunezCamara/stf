@@ -357,7 +357,19 @@ export function restoreMap() {
     }
     M.broken = [];
 }
-export function damageMap(q, amount) { return World.mapMatch ? damage(World.mapMatch, q, amount) : false; }
+export function damageMap(q, amount) {
+    // Los edificios del mapa son uno para todas las partidas a la vez (torneo): una partida sin jugador
+    // humano los rompe solo para ella (World._curMatch._ghost), sin tocar el mapa que se ve
+    const m = World._curMatch;
+    if (m && q && q.static && !m.hasHumanPlayer()) {
+        const G = m._ghost || (m._ghost = new Map());
+        if (!q.hp || G.get(q) <= 0) return false;
+        const hp = (G.has(q) ? G.get(q) : q.hp) - amount;
+        G.set(q, hp);
+        return hp <= 0;
+    }
+    return World.mapMatch ? damage(World.mapMatch, q, amount) : false;
+}
 
 // ---------- Apoyo (como en Fortnite: nada flotando) ----------
 // Una pieza se sostiene si toca el terreno, un edificio del mapa o una construcción vecina (en su
@@ -817,6 +829,7 @@ function hitPiece(q, ax, ay, az, bx, by, bz, raw = false) {
     return solidAt(q, x / TILE - q.gx, y / TILE - q.gy) ? t : null;
 }
 function hitShape(q, ax, ay, az, bx, by, bz, raw) {
+    if (q.static) { const G = World._curMatch?._ghost; if (G && G.get(q) <= 0) return null; }   // (rota solo en esa partida)
     const b = bottomOf(q);
     const zAt = (t) => az + (bz - az) * t;
     if (q.kind === 'wall') {
@@ -1176,7 +1189,7 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
     if (!World.mapMatch) return null;
     const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
-    if (w && w.shut && !p.isHuman && World.doors?.openOf(w)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    if (w && w.shut && (!p.isHuman || World.autoDoors) && World.doors?.openOf(w, p)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)

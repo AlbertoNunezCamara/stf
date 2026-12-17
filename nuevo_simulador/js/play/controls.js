@@ -4,6 +4,7 @@
 // acción (salvo editar + reiniciar la edición, ver canShare): al asignarla a otra, las dos se
 // intercambian. Las acciones optional pueden quedarse sin tecla (Supr al asignar).
 const KEY = 'stf_play_keys';
+import { World } from '../World.js';
 
 export const ACTIONS = [
     { id: 'forward', label: 'Avanzar', group: 'Movimiento', def: 'KeyW' },
@@ -85,6 +86,15 @@ export function setEditOnRelease(v) {
     try { localStorage.setItem(EDIT_RELEASE_KEY, editRelease ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
     listeners.forEach(f => f());
 }
+// Puertas: se abren solas al chocar con ellas (World.autoDoors: Builds.mapMoveBlocked)
+const AUTO_DOOR_KEY = 'stf_play_autodoor';
+let autoDoor = (() => { try { return localStorage.getItem(AUTO_DOOR_KEY) === '1'; } catch (e) { return false; } })();
+World.autoDoors = autoDoor;
+export function setAutoDoor(v) {
+    World.autoDoors = autoDoor = !!v;
+    try { localStorage.setItem(AUTO_DOOR_KEY, autoDoor ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
+    listeners.forEach(f => f());
+}
 export function isBound(code) { return actionOf(code) != null; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
 
@@ -152,6 +162,7 @@ function render() {
         const wait = capturing === a.id;
         html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? (a.optional ? 'Tecla… (Supr = ninguna)' : 'Tecla, botón o rueda…') : keyOf(a.id)}</button></div>`;
         if (a.id === 'editReset') {
+            html += `<div class="ctl-row"><span>Abrir puertas al chocar</span><button class="ctl-key" data-act="autodoor">${autoDoor ? 'Sí' : 'No'}</button></div>`;
             html += `<div class="ctl-row"><span>Confirmar la edición</span><button class="ctl-key" data-act="editrelease">${editRelease ? 'Al soltar el clic' : 'Pulsando otra vez'}</button></div>`;
         }
     }
@@ -211,6 +222,7 @@ export function openControls() {
             if (act === 'close' && !capturing) closeControls();
             if (act === 'reset' && !capturing) { resetBinds(); render(); }
             if (act === 'editrelease' && !capturing) { setEditOnRelease(!editRelease); render(); }
+            if (act === 'autodoor' && !capturing) { setAutoDoor(!autoDoor); render(); }
             if (e.target === modal && !capturing) closeControls();
         });
         modal.addEventListener('contextmenu', (e) => e.preventDefault());

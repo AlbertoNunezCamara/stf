@@ -380,7 +380,7 @@ function addDoor(it) {
     const q = it[12];
     if (!q) return;
     let d = DOORS.get(q);
-    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0 });
+    if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0, side: 1 });
     if (!d.open && !animating.has(d)) q.shut = true;   // (sin vista 3D no hay hojas: el hueco queda abierto)
     if (!d.parts.includes(it)) d.parts.push(it);
     if (it.door.main && !d.leaves.includes(it)) {
@@ -406,14 +406,14 @@ function setLeaves(d) {
     for (const it of d.parts) {
         const r = it.door.rel;
         if (!r) continue;
-        const f = -it.door.inward * k * Math.PI / 2, a2 = r.a + f, c = Math.cos(a2), s = Math.sin(a2);
+        const f = -it.door.inward * d.side * k * Math.PI / 2, a2 = r.a + f, c = Math.cos(a2), s = Math.sin(a2);
         _p.set(r.hx + r.u * c + r.w * s, it[1], r.hz - r.u * s + r.w * c);
         _m4.compose(_p, _q.setFromAxisAngle(_up, (it[8] || 0) + f), _s.set(it[3], it[4], it[5]));
         for (const [mesh, i] of it.door.v || []) { mesh.setMatrixAt(i, _m4); mesh.instanceMatrix.needsUpdate = true; }
     }
     // Abierta (o abriéndose), la hoja choca como una caja fina girada (World.thinBlocked)
     d.thin = d.t > 0 ? d.leaves.map(m => {
-        const a2 = (m[8] || 0) - m.door.inward * k * Math.PI / 2, r = m.door.rel;
+        const a2 = (m[8] || 0) - m.door.inward * d.side * k * Math.PI / 2, r = m.door.rel;
         const c = Math.cos(a2), s = Math.sin(a2);
         return { ob: d.q, x: (r.hx + c * m[3] / 2 + 400) / 8, y: (r.hz - s * m[3] / 2 + 400) / 8, hx: m[3] / 16, hy: m[5] / 16, c, s, lo: m[1], hi: m[1] + m[4] };
     }) : null;
@@ -436,8 +436,18 @@ function animateDoors(now) {
 }
 // Puertas (para la tecla de interactuar: Human.nearestInteract)
 export const townDoors = () => DOORS.values();
-export function toggleDoor(d) {
+// Hacia qué lado se abre: lejos de quien la abre (who = { x, y } en el mapa) o side = 1 / -1
+function swingSide(d, who) {
+    const m = d.leaves[0], r = m && m.door.rel;
+    if (!r || !who || !Number.isFinite(who.x)) return d.side;
+    const a2 = (m[8] || 0) - m.door.inward * Math.PI / 2;          // (abierta con side = 1)
+    const ox = r.hx + Math.cos(a2) * m[3] / 2 - (d.x - 50) * 8, oz = r.hz - Math.sin(a2) * m[3] / 2 - (d.y - 50) * 8;
+    const px = (who.x - d.x) * 8, pz = (who.y - d.y) * 8;
+    return ox * px + oz * pz > 0 ? -1 : 1;
+}
+export function toggleDoor(d, who = null, side = 0) {
     if (!d || d.q.hp <= 0) return;
+    if (!d.open && d.t === 0) d.side = side || swingSide(d, who);   // (solo se cambia de lado cerrada del todo)
     d.open = !d.open;
     if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
     animating.add(d);
@@ -449,15 +459,16 @@ export function closeAllDoors() {
     for (const d of DOORS.values()) {
         d.q.shut = true;
         if (d.open || d.t) { d.open = false; d.t = 0; setLeaves(d); }
+        d.side = 1;
     }
     World.doorThin = [];
 }
 
 // Un bot que va a cruzar una puerta cerrada la abre (Builds.mapMoveBlocked)
-function openDoorOf(q) {
+function openDoorOf(q, who = null) {
     const d = DOORS.get(q);
     if (!d || d.open || q.hp <= 0) return false;
-    toggleDoor(d);
+    toggleDoor(d, who);
     return true;
 }
 World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf };   // (Human: tecla de interactuar)
