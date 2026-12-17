@@ -18,7 +18,7 @@ import * as Loot from '../Loot.js';
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
 const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
-const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
+const CAM_DIST = 4.6, CAM_DIST_AIR = 9, CAM_DIST_BUS = 42;
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
@@ -596,7 +596,7 @@ export class PlayView extends Viewer3D {
         let focus, dist;
         const a = this.actors.get(p.id);
         // Estado suavizado de la cámara: distancia, hombro, altura del foco
-        const cs = this._cam || (this._cam = { dist: null, side: 1.15, up: 1.95, fy: null, bus: false });
+        const cs = this._cam || (this._cam = { dist: null, side: 1.0, up: 1.95, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
@@ -605,7 +605,7 @@ export class PlayView extends Viewer3D {
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.85 : 1.15) - cs.side) * ease(12);
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.8 : 1.0) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
             const low = p.sliding ? 0.8 : p.crouched && !p.airborne ? 0.5 : 0;
             cs.up += ((aimCam ? 1.75 : 1.95) - low - cs.up) * ease(12);
@@ -1345,6 +1345,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
+        else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
         this.setHtml('prompt', prompt);
 
