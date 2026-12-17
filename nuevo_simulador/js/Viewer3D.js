@@ -885,14 +885,17 @@ export class Viewer3D {
             a.pos.lerp(target, smooth);
             const move = Math.hypot(a.pos.x - prev.x, a.pos.z - prev.z);
 
-            // Orientación: hacia donde dispara si acaba de disparar, si no, hacia donde camina
+            // Orientación: hacia donde dispara si acaba de disparar; en pleno tiroteo (aimUntil, que
+            // Match pone en cada disparo) hacia su blanco aunque se mueva de lado; si no, hacia donde camina
             let desired = a.heading;
             const aimTarget = this.findAimTarget(match, p, now);
+            const fighting = typeof p.aimAngle === 'number' && now < (p.aimUntil || 0);
             if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
+            else if (fighting) desired = Math.atan2(Math.cos(p.aimAngle), Math.sin(p.aimAngle));
             else if (move > 0.002) desired = Math.atan2(a.pos.x - prev.x, a.pos.z - prev.z);
             let diff = desired - a.heading;
             diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-            a.heading += diff * Math.min(1, dt * 10);
+            a.heading += diff * Math.min(1, dt * (aimTarget || now - (p.lastShotTime || 0) < 600 ? 24 : 10));   // al disparar se gira en seguida
 
             a.group.position.copy(a.pos);
             a.group.rotation.y = a.heading;
@@ -1280,7 +1283,7 @@ export class Viewer3D {
     // Si el jugador ha disparado hace <400ms, busca a quién (la bala que sale de su posición)
     findAimTarget(match, p, now) {
         if (!p.lastShotTime || now - p.lastShotTime > 400) return null;
-        let best = null, bestD = 1.5;
+        let best = null, bestD = 0.5;   // (4 m: la bala sale de él, no la de otro que esté cerca)
         for (const b of match.bullets) {
             const d = Math.hypot(b.x - p.x, b.y - p.y);
             if (d < bestD) { bestD = d; best = { x: b.targetX, y: b.targetY }; }
