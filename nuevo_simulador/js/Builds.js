@@ -21,43 +21,21 @@ export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 export const tileOf = (v) => Math.floor(v / TILE);
 const tKey = (gx, gy) => gx * 1000 + gy;
 export const bottomOf = (q) => q.base + q.lvl * LEVEL_H;
-// Rejilla de altura GLOBAL de MEDIA PARED (2 m): una estructura empieza en un múltiplo de 2 m
-// (base 0 o 2 y luego pisos de 4 m), así una pared nunca queda más de ~1,5 m bajo tierra (con
-// pisos enteros de 4 m solía quedar la mitad enterrada). Las piezas de una misma estructura
-// comparten base (gridBase la toma de lo que ya hay construido al lado), así que dos paredes
-// vecinas siguen quedando a la misma altura.
+// Rejilla de altura GLOBAL de pisos enteros: toda pieza nueva empieza en un múltiplo de LEVEL_H
+// (4 m) sobre el nivel 0 del mapa, como en Fortnite. En cuesta las paredes pueden quedar en parte
+// bajo tierra; para eso está la segunda pared automática (autoWallLvl). Antes la rejilla era de
+// media pared (base 0 o 2 m sacada del terreno o de lo que hubiera al lado) y algunas piezas
+// quedaban a media altura de un piso.
 // bodyLvl: el piso que cubre su cuerpo (paredes, cajas); feetLvl: el piso donde apoya (rampas).
 export const HALF_H = LEVEL_H / 2;
 export const bodyLvl = (z, base = 0) => Math.floor((z - base + 1.5) / LEVEL_H);
 export const feetLvl = (z, base = 0) => Math.floor((z - base + 0.5) / LEVEL_H);
 const halfOf = (q) => Math.round(bottomOf(q) / HALF_H);   // altura de la base en medias paredes
-const parity = (b) => ((Math.round(b / HALF_H) % 2) + 2) % 2 ? HALF_H : 0;
 
-// Base (0 o 2 m) para construir junto a (x, y) con los pies a z. La rejilla de altura la marca
-// lo que ya hay cerca (hasta 4 casillas, a cualquier altura razonable): primero lo construido en
-// la partida y, si no hay nada, los edificios del mapa (que están en la misma rejilla). Solo
-// lejos de todo se toma del terreno (la media pared más cercana a los pies). Antes se miraba solo
-// lo que había pegado y casi a la altura de los pies: al alejarse un poco de la estructura o en
-// cuesta, la rejilla se iba al terreno y la pieza nueva quedaba media pared desfasada.
-const GRID_R = 4;
-export function gridBase(match, x, y, z) {
-    const gx = tileOf(x), gy = tileOf(y);
-    let best = null, bd = Infinity;
-    for (const [m, pen] of [[match, 0], [World.mapMatch, 1.5]]) {
-        if (!m || !m.builds || !m.builds.length) continue;
-        const I = ix(m);
-        for (let dx = -GRID_R; dx <= GRID_R; dx++) for (let dy = -GRID_R; dy <= GRID_R; dy++) {
-            for (const q of piecesIn(I, gx + dx, gy + dy)) {
-                const b = bottomOf(q);
-                if (b > z + 2 * LEVEL_H || b < z - 3 * LEVEL_H) continue;
-                // Una casa en tu casilla no le gana a tu estructura de al lado (pen)
-                const d = Math.max(Math.abs(dx), Math.abs(dy)) + Math.abs(b - z) * 0.1 + pen;
-                if (d < bd) { bd = d; best = q; }
-            }
-        }
-    }
-    if (best) return parity(bottomOf(best));
-    return parity(Math.floor((z + 0.5) / HALF_H) * HALF_H);
+// Base de la rejilla para construir junto a (x, y): siempre 0 (pisos enteros desde el nivel 0).
+// Se deja la función (y su firma) porque la usan el jugador (Human) y los bots.
+export function gridBase() {
+    return 0;
 }
 
 // ---------- Índice espacial (por partida, no serializable) ----------
