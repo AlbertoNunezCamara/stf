@@ -417,8 +417,8 @@ function surgeNeed0(match, p) {
     else {
         // (puntuación dado − recibido; el corte es la del primero que no cabe, y hacen falta sus 30)
         const sorted = match.alivePlayers.map(q => Surge.scoreOf(match, q)).sort((a, b) => b - a);
-        const cut = sorted[Math.min(sorted.length - 1, next.surge || 100)];
-        margin = -Surge.shortOf(match, p, cut);
+        const lim = next.surge || 100, cut = sorted[Math.min(sorted.length - 1, lim)];
+        margin = -Surge.shortOf(match, p, cut, sorted[Math.min(sorted.length - 1, lim - 1)]);
     }
     const soon = clamp(1 - Math.max(0, (match.STORM_CONFIG[match.phaseIndex].wait || 0) - (Date.now() - match.lastPhaseChange)) / 40000);
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);

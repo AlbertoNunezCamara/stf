@@ -48,10 +48,14 @@ export function dealtOf(match, p) {
     for (const q of unitOf(match, p)) s += (q.damageDealt ?? -30) + 30;
     return s;
 }
-// Lo que le falta para estar a salvo con este corte (> 0: Below; < 0: lo que le sobra). Puede
-// faltarle por no haber hecho sus 30 aunque vaya bien de diferencia, o por haber recibido mucho
-export function shortOf(match, p, cut) {
-    return Math.max(cut - scoreOf(match, p), -dealtOf(match, p));
+// Lo que le falta para estar a salvo (> 0: Below; < 0: lo que le sobra), como Match.applySurgeStatus.
+// cut = puntuación del primero que no cabe; lastIn = la del último que cabe. El que está fuera de las
+// plazas (con el corte o por debajo) tiene que adelantar al último que cabe; los de dentro se miden
+// con el corte. Puede faltarle por no haber hecho sus 30 aunque vaya bien, o por haber recibido mucho
+export function shortOf(match, p, cut, lastIn = cut) {
+    const s = scoreOf(match, p);
+    const ref = s <= cut && Number.isFinite(lastIn) ? lastIn : cut;
+    return Math.max(ref - s, -dealtOf(match, p));
 }
 export const myDamage = scoreOf;
 
@@ -72,7 +76,7 @@ export function forecast(match, now = Date.now()) {
     const F0 = match._sgF;
     if (F0 && now - F0.at < 1000) return F0;
     const S = match.STORM_CONFIG, i = match.phaseIndex;
-    const F = { at: now, cut: 0, cutNow: 0, prob: 0, secs: Infinity, slope: 0, phase: -1 };
+    const F = { at: now, cut: 0, cutNow: 0, lastInNow: 0, prob: 0, secs: Infinity, slope: 0, phase: -1 };
     match._sgF = F;
     if (!S || i < 0 || !hasSurge(match)) return F;
     if (!match._sgStart) match._sgStart = now;
@@ -108,7 +112,7 @@ export function forecast(match, now = Date.now()) {
         // Rango del corte: el primero que no cabe (en dúos, equipos)
         const k = duo ? Math.max(0, Math.ceil(lim / 2)) : lim;
         // (puntuación = dado − recibido: el corte puede ser negativo)
-        const now0 = dmg[Math.min(dmg.length - 1, k)] ?? 0;
+        const now0 = dmg[Math.min(dmg.length - 1, k)] ?? 0, in0 = dmg[Math.max(0, Math.min(dmg.length - 1, k - 1))] ?? now0;
         if (j === i) { hist.push({ t: now, v: now0 }); while (hist.length > 90) hist.shift(); }
         const h0 = hist.length > 5 ? hist[0] : null;
         const rankSlope = h0 && now - h0.t > 10000 ? Math.max(0, (now0 - h0.v) / ((now - h0.t) / 1000)) : 0;
@@ -117,7 +121,7 @@ export function forecast(match, now = Date.now()) {
         const cut = now0 + slope * Math.min(secs, 120);
         // (la más exigente, pesando lo segura y lo cercana que es)
         const wOf = (c, pr, s) => Math.max(1, c + 60) * pr * (1 - clamp(s / 400) * 0.5);
-        if (wOf(cut, prob, secs) >= wOf(F.cut, F.prob, F.secs)) Object.assign(F, { cut, cutNow: now0, prob, secs, slope, phase: j });
+        if (wOf(cut, prob, secs) >= wOf(F.cut, F.prob, F.secs)) Object.assign(F, { cut, cutNow: now0, lastInNow: in0, prob, secs, slope, phase: j });
     }
     return F;
 }
@@ -193,7 +197,7 @@ export function situation(match, p, now = Date.now()) {
     else if (want != null || on) {
         // (lo que le sobra: con el surge en juego, el número de Match; si no, contra el corte de ahora,
         // con la puerta de los 30 de daño)
-        const diff = on && p.surgeStatus === 'SAFE' ? (p.surgeDiff || 0) : -shortOf(match, p, cut);
+        const diff = on && p.surgeStatus === 'SAFE' ? (p.surgeDiff || 0) : -shortOf(match, p, cut, on ? cut : F.lastInNow);
         const cush = margin(match, p, cut, F);
         if (diff <= 8 + Math.max(0, cut) * 0.06) band = 'near';
         else if (diff < cush) band = 'thin';
