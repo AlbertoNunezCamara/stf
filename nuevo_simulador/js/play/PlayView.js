@@ -137,90 +137,6 @@ export class PlayView extends Viewer3D {
         this.scene.add(this.ownTracers);
         this.tracerList = [];
         this.TN = TN;
-        // Disparos de los bots: trazadoras con grosor (cintas que miran a la cámara; las líneas de
-        // WebGL miden 1 px y se pierden) y un fogonazo grande cuando te disparan a ti
-        const BN = 64;
-        const bg = new THREE.BufferGeometry();
-        bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BN * 18), 3));
-        bg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(BN * 18), 3));
-        this.botTracers = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        this.botTracers.frustumCulled = false;
-        this.botTracers.renderOrder = 6;
-        this.scene.add(this.botTracers);
-        this.botList = [];
-        this.BN = BN;
-        this.seenBullets = new WeakSet();
-        const fm = new THREE.MeshBasicMaterial({ color: '#ffe08a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending });
-        this.atMeFlashes = [];
-        for (let i = 0; i < 6; i++) {
-            const m = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), fm);
-            m.visible = false;
-            this.scene.add(m);
-            this.atMeFlashes.push({ mesh: m, until: 0 });
-        }
-        this.atMeNext = 0;
-    }
-
-    // Bala nueva de un bot (la simulación las mueve a saltos de 50 ms: aquí se anima cada frame)
-    addBotTracer(b, now) {
-        const me = this.human();
-        const atMe = !!(me && me.alive && !this.spectating && Math.hypot(b.targetX - me.x, b.targetY - me.y) < 0.35 && Math.hypot(b.x - me.x, b.y - me.y) > 0.4);
-        const za = (typeof b.za === 'number' ? b.za : groundAt(b.x, b.y)) + 1.6;
-        let zb = (typeof b.zb === 'number' ? b.zb : groundAt(b.targetX, b.targetY)) + 1.3;
-        const mz = this.muzzleOfBullet(b, now);
-        const A = mz ? mz.clone() : new THREE.Vector3(toWorldX(b.x), za, toWorldZ(b.y));
-        let B;
-        if (atMe) {
-            // Hacia ti: acaba en tu pecho, para que la veas venir de frente
-            const a = this.actors.get(me.id);
-            B = a ? new THREE.Vector3(a.pos.x, a.pos.y + 1.3, a.pos.z) : new THREE.Vector3(toWorldX(b.targetX), zb, toWorldZ(b.targetY));
-            // y fogonazo grande en el arma del que dispara (se ve aunque esté lejos)
-            const f = this.atMeFlashes[this.atMeNext];
-            this.atMeNext = (this.atMeNext + 1) % this.atMeFlashes.length;
-            f.mesh.position.copy(A);
-            f.mesh.scale.setScalar(Math.max(1, A.distanceTo(this.camera.position) * 0.035) * (b.type === 'SHOTGUN' ? 1.5 : 1));
-            f.until = now + 90;
-        } else B = new THREE.Vector3(toWorldX(b.targetX), zb, toWorldZ(b.targetY));
-        const len = A.distanceTo(B);
-        if (len < 0.5) return;
-        if (this.botList.length >= this.BN) this.botList.shift();
-        const sg = b.type === 'SHOTGUN';
-        this.botList.push({ A, dir: B.sub(A).divideScalar(len), len, d: 0,
-            streak: atMe ? 9 : (sg ? 3 : 7), w: atMe ? 0.09 : 0.05,
-            speed: Math.max(160, Math.min(450, len / 0.12)),   // se ve al menos ~7 frames
-            col: new THREE.Color(atMe ? '#ff6b4a' : sg ? '#ff8a5c' : '#ffd36b').multiplyScalar(b.hit || atMe ? 1 : 0.7) });
-    }
-
-    updateBotTracers(dt, match) {
-        const now = Date.now();
-        if (match && match.bullets) for (const b of match.bullets) {
-            if (b.own || b.build && !b.hit && b.progress > 0.3 || this.seenBullets.has(b)) continue;
-            this.seenBullets.add(b);
-            if (b.progress < 0.6) this.addBotTracer(b, now);
-        }
-        for (const f of this.atMeFlashes) f.mesh.visible = now < f.until;
-        const pos = this.botTracers.geometry.attributes.position.array, col = this.botTracers.geometry.attributes.color.array;
-        this.botList = this.botList.filter(t => (t.d += t.speed * dt) - t.streak < t.len);
-        const cam = this.camera.position, side = new THREE.Vector3(), toCam = new THREE.Vector3();
-        const P = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-        let k = 0;
-        for (const t of this.botList) {
-            const h = Math.min(t.len, t.d), tail = Math.max(0, t.d - t.streak);
-            const head = t.A.clone().addScaledVector(t.dir, h), back = t.A.clone().addScaledVector(t.dir, tail);
-            toCam.copy(cam).sub(head);
-            // grosor mínimo de unos 2-3 px a cualquier distancia
-            const w = Math.max(t.w, toCam.length() * 0.0035);
-            side.crossVectors(t.dir, toCam).normalize().multiplyScalar(w);
-            P[0].copy(back).add(side); P[1].copy(back).sub(side); P[2].copy(head).add(side); P[3].copy(head).sub(side);
-            const o = k * 18;
-            [0, 1, 2, 2, 1, 3].forEach((v, i) => { pos[o + i * 3] = P[v].x; pos[o + i * 3 + 1] = P[v].y; pos[o + i * 3 + 2] = P[v].z;
-                const f = v < 2 ? 0.2 : 1;   // cola tenue, punta brillante
-                col[o + i * 3] = t.col.r * f; col[o + i * 3 + 1] = t.col.g * f; col[o + i * 3 + 2] = t.col.b * f; });
-            k++;
-        }
-        this.botTracers.geometry.setDrawRange(0, k * 6);
-        this.botTracers.geometry.attributes.position.needsUpdate = true;
-        this.botTracers.geometry.attributes.color.needsUpdate = true;
     }
 
     // a, b en metros de los rayos ([X, Y, Z] con X = x·8)
@@ -252,11 +168,9 @@ export class PlayView extends Viewer3D {
     }
 
     // Las balas propias las dibuja updateOwnTracers (salvo espectando)
-    // (y las de los bots, updateBotTracers, más gruesas)
     updateTracers(match) {
-        if (this.spectating) { if (this.botTracers) this.botTracers.visible = false; return super.updateTracers(match); }
-        if (this.botTracers) this.botTracers.visible = true;
-        super.updateTracers({ ...match, bullets: [] });
+        if (this.spectating || !match.bullets.some(b => b.own)) return super.updateTracers(match);
+        super.updateTracers({ ...match, bullets: match.bullets.filter(b => !b.own) });
     }
 
     sparkMat(color) {
@@ -666,7 +580,6 @@ export class PlayView extends Viewer3D {
         if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
         this.updateFx(dt, Date.now());
         this.updateOwnTracers(dt);
-        this.updateBotTracers(dt, this.match);
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
         this.kick *= rec; this.kickYaw *= rec;
