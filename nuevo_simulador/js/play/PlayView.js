@@ -10,6 +10,8 @@ import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Orders from './Orders.js';
+import { badgeHtml, paintBadge } from './pointsBadge.js';
+import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import * as Controls from './controls.js';
@@ -18,7 +20,7 @@ import * as Loot from '../Loot.js';
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
 const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
-const CAM_DIST = 6, CAM_DIST_AIR = 10, CAM_DIST_BUS = 42;
+const CAM_DIST = 4.6, CAM_DIST_AIR = 9, CAM_DIST_BUS = 42;
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
@@ -492,6 +494,8 @@ export class PlayView extends Viewer3D {
         this.feed = [];
         this._hudCache = {};
         this._ev = null;
+        this._farm = null;
+        this._elimAt = 0;
         this._inv = null;
         this.picks = [];
         this.dmgMarks = [];
@@ -598,7 +602,7 @@ export class PlayView extends Viewer3D {
         let focus, dist;
         const a = this.actors.get(p.id);
         // Estado suavizado de la cámara: distancia, hombro, altura del foco
-        const cs = this._cam || (this._cam = { dist: null, side: 1.15, up: 1.95, fy: null, bus: false });
+        const cs = this._cam || (this._cam = { dist: null, side: 1.0, up: 1.95, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
@@ -607,7 +611,7 @@ export class PlayView extends Viewer3D {
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.85 : 1.15) - cs.side) * ease(12);
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.8 : 1.0) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
             const low = p.sliding ? 0.8 : p.crouched && !p.airborne ? 0.5 : 0;
             cs.up += ((aimCam ? 1.75 : 1.95) - low - cs.up) * ease(12);
@@ -833,6 +837,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-reload" data-el="reload"></div>
                 <div class="ph-ammo" data-el="ammo"></div>
                 <div class="ph-hit" data-el="hit"></div>
+                <div class="ph-farm" data-el="farm"></div>
                 <div class="ph-prompt" data-el="prompt"></div>
                 <div class="ph-heal" data-el="heal"><div data-el="healbar"></div><span data-el="healtxt"></span></div>
                 <div class="ph-note" data-el="note"></div>
@@ -840,6 +845,8 @@ export class PlayView extends Viewer3D {
                 <div class="ph-pts" data-el="pts"></div>
                 <div class="ph-ptsfeed" data-el="ptsfeed"></div>
                 <div class="ph-mate" data-el="mate"></div>
+                <div class="ph-elim" data-el="elim"></div>
+                <div class="ph-elimbig" data-el="elimbig"></div>
                 <div class="ph-watch" data-el="watch"></div>
                 <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
@@ -869,7 +876,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -950,25 +957,21 @@ export class PlayView extends Viewer3D {
             this._ptsMatch = match; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
             this.ptsFeed = [];
         }
-        const add = (text, pts, col) => { this.ptsFeed.push({ text, pts, col, at: now }); if (this.ptsFeed.length > 5) this.ptsFeed.shift(); };
+        const add = (label, points, iconType) => this.ptsFeed.push({ id: this._ptsSeq = (this._ptsSeq || 0) + 1, label, points, iconType });
         if (kills > this._ptsKills) {
-            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add('Eliminación', sc.kill, '#f87171');
+            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add(i ? `${i + 1} eliminaciones` : '1 eliminación', sc.kill, 'kill');
             this._ptsKills = kills;
         }
         if (alive && rank < this._ptsRank) {
-            if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? '#fbbf24' : '#38bdf8');
+            if (secured > this._ptsPlace) add(rank === 1 ? '¡Victoria!' : `Top ${rank}`, secured - this._ptsPlace, rank === 1 ? 'win' : 'place');
             this._ptsRank = rank;
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
         const total = ((team || gp).totalPoints || 0) + secured;
-        // El equipo no guarda sus puntos al empezar: salen de su historial (ya eliminado) o de sus bajas
-        const done = team && team.matchHistory.find(h => h.matchId === match.id);
-        const thisMatch = !team ? total - (p.tournamentPointsAtStart || 0) : done ? done.points : kills * (sc.kill || 0) + secured;
-        this.setHtml('pts', `<span class="lbl">🏆 ${team ? 'Dúo' : 'Torneo'}</span><b>${total}</b><span class="lbl">pts</span>`
-            + `<span class="gain ${thisMatch > 0 ? 'up' : ''}">+${thisMatch} esta partida</span>`);
-        this.ptsFeed = this.ptsFeed.filter(x => now - x.at < 3200);
-        this.setHtml('ptsfeed', this.ptsFeed.map(x =>
-            `<div style="--c:${x.col}">${esc(x.text)} <b>+${x.pts} pts</b></div>`).join(''));
+        // La insignia se monta una vez y luego solo cambia el número (así puede animarse)
+        this.setHtml('pts', this._badge || (this._badge = badgeHtml()));
+        paintBadge(this.el.pts, total);
+        this.setHtml('ptsfeed', toastQueue(this.ptsFeed, now));   // de uno en uno (js/play/pointsToast.js)
     }
 
     // «Espectando a X» (caído en dúos) y, si hay furgonetas, que puede devolverte
@@ -1274,6 +1277,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
         this.updateStorm(match, p, now);
+        this.updateElim(match, now);
         this.updateMate(p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
@@ -1346,6 +1350,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
+        else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
         this.setHtml('prompt', prompt);
 
@@ -1363,6 +1368,7 @@ export class PlayView extends Viewer3D {
         if (p._lastKill && now - p._lastKill.at < 2200) hit = `<span class="kill">✖ Has eliminado a ${esc(p._lastKill.name)}</span>`;
         this.setHtml('hit', hit);
         this.updateCrosshair(match, p, now);
+        this.updateFarm(p, now);
 
         // Notas (sin materiales, cura inútil...) y recogidas
         let note = '';
@@ -1421,6 +1427,37 @@ export class PlayView extends Viewer3D {
     }
 
     // Sonidos, indicadores de daño y viñetas a partir de lo que ha cambiado desde el último frame
+    // Material que llevas sacado de lo que estás picando, en el centro. Vuelve a 0 a los 3 s sin darle
+    // o al pegarle a otra cosa. (Se cuenta con el reloj de aquí: el del anfitrión puede no coincidir)
+    updateFarm(p, now) {
+        const f = p._lastFarm;
+        if (f === null) this._farm = null;
+        else if (f && f.at !== this._farmSeen) {
+            this._farmSeen = f.at;
+            const c = this._farm;
+            const same = c && c.key === f.key && c.mat === f.mat && now - c.at < 3000;
+            this._farm = { key: f.key, mat: f.mat, at: now, total: (same ? c.total : 0) + (f.gain || 0) };
+        }
+        const c = this._farm;
+        this.setHtml('farm', c && c.total > 0 && now - c.at < 3000 && !this.buildKind
+            ? `${itemIconHtml(c.mat, 'farm-img')}<b>+${c.total}</b>` : '');
+    }
+
+    // Elimination Cup: cuántos se eliminan en esta partida. Grande los primeros 20 s y luego un
+    // indicador pequeño a la izquierda del minimapa. (match.elimPerGame solo existe en ese torneo)
+    updateElim(match, now) {
+        const sim = window.sim;
+        const final = match.elimFinal ?? !!(sim && match.id != null && sim.elimFinalMatchId === match.id);
+        const n = Number(match.elimPerGame) || 0;
+        if (!final && n <= 0) { this.setHtml('elim', ''); this.setHtml('elimbig', ''); return; }
+        if (!this._elimAt) this._elimAt = now;
+        const big = now - this._elimAt < 20000;
+        this.setHtml('elim', big ? '' : `<span title="${final ? 'Partida final' : 'Jugadores que se eliminan en esta partida'}">${final ? '🏁 Final' : `☠ ${n}`}</span>`);
+        this.setHtml('elimbig', !big ? '' : final
+            ? '<div><b>🏁 Partida final</b><small>Aquí no se elimina a nadie</small></div>'
+            : `<div><b>☠ Se ${n === 1 ? 'elimina 1 jugador' : `eliminan ${n} jugadores`}</b><small>en esta partida · los últimos en caer</small></div>`);
+    }
+
     updateEvents(match, p, now) {
         const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield, noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
@@ -1462,12 +1499,14 @@ export class PlayView extends Viewer3D {
             this.dmgNums.push({ el, at: now, pos: new THREE.Vector3(h[0] - HALF + (Math.random() - 0.5) * 0.6, h[1], h[2] - HALF + (Math.random() - 0.5) * 0.6) });
         }
         this.updateNums(now);
+        this.updateWeak(p, now);
         this.updateHpTags(match, p, now);
         this.updatePickups(p, now);
         this.updateSteps(match, p, now);
         if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
         if (p._lastKill && p._lastKill.at !== ev.kill) { ev.kill = p._lastKill.at; Sound.kill(); }
         if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(Human.buildMat(p)); }
+        if (p._critAt && p._critAt !== ev.crit) { ev.crit = p._critAt; Sound.weak(); }
         if ((p._swingAt || 0) !== ev.swing) {
             ev.swing = p._swingAt;
             const farm = p._lastFarm && p._lastFarm.at === p._swingAt;
@@ -1745,6 +1784,30 @@ export class PlayView extends Viewer3D {
             n.el.style.opacity = (t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4).toFixed(2);
             return true;
         });
+    }
+
+    // Punto débil del pico (Human.js): círculo sobre lo que estás picando; el aro es el tiempo que
+    // queda. La cuenta va con el reloj local (el del anfitrión online puede ir distinto)
+    updateWeak(p, now) {
+        const w = p && p.alive && !p.isKnocked && p.held === 'PICKAXE' && !this.buildKind && !this.spectating ? p._weak : null;
+        if (w && w.n !== this._weakN) { this._weakN = w.n; this._weakT = now; }
+        const left = w ? 1 - (now - this._weakT) / Human.WEAK_MS : 0;
+        let el = this._weakEl;
+        if (!(left > 0)) { if (el) el.style.display = 'none'; return; }
+        if (!el || !el.isConnected) {
+            el = this._weakEl = document.createElement('div');
+            el.className = 'ph-weak';
+            this.el.nums.appendChild(el);
+        }
+        const pos = new THREE.Vector3(w.x - HALF, w.y, w.z - HALF);
+        const far = pos.distanceTo(this.camera.position);
+        pos.project(this.camera);
+        if (pos.z > 1) { el.style.display = 'none'; return; }
+        const W = this.renderer.domElement.clientWidth, H = this.renderer.domElement.clientHeight;
+        const size = Math.max(0.6, Math.min(1.4, 6 / Math.max(1, far)));
+        el.style.display = '';
+        el.style.transform = `translate(${((pos.x + 1) / 2 * W).toFixed(0)}px, ${((1 - pos.y) / 2 * H).toFixed(0)}px) translate(-50%, -50%) scale(${size.toFixed(2)})`;
+        el.style.setProperty('--left', `${(left * 360).toFixed(0)}deg`);
     }
 
     // ---------- Mapas ----------

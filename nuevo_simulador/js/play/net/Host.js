@@ -20,7 +20,8 @@ export const PLAYER_SKIP = ['brain', 'globalPlayer', 'input', 'netSend', 'timeAl
 // la vista, el HUD o las funciones de Human.js que el invitado llama en local
 const UNDER_OK = new Set(['_lastHit', '_lastKill', '_swingAt', '_vel', '_note', '_ammo', '_threat', '_slideAt', '_reloadUntil',
     '_buildAt', '_mantle', '_lastMuzzle', '_lastFarm', '_healTotal', '_healStart', '_impacts', '_shotSeq', '_slide', '_switchAt',
-    '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit']);
+    '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit',
+    '_weak', '_critAt']);
 const playerFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || UNDER_OK.has(f));
 const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k in o) r[k] = typeof o[k] === 'number' ? Math.floor(o[k]) : o[k]; return r; };
 
@@ -100,6 +101,8 @@ export class HostSession {
         this.send({
             t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
             roster: records, scoring: match.scoring, snap: this.snapshot(), vans: match.rebootVans,
+            elim: match.elimPerGame ?? null,     // Elimination Cup: cuántos caen en esta partida (HUD)
+            elimFinal: !!(window.sim && match.id === window.sim.elimFinalMatchId),
         });
     }
 
@@ -159,6 +162,7 @@ export class HostSession {
                 case 'primary': Human.primary(m, p, a[0]); break;
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
                 case 'interact': Human.interact(m, p); break;
+                case 'fall': if (m.fallDamage) m.fallDamage(p, Math.min(200, +a[0] || 0)); break;
                 case 'revive': Human.setReviving(m, p, !!a[0]); break;
                 case 'reload': Human.reload(p); break;
                 case 'cancelUse': Human.cancelUse(p); break;

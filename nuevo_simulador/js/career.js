@@ -16,7 +16,7 @@ const DAY_SHORT = ['Dom','Lun','Mar','Mie','Jue','Vie','Sab'];
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]; // non-leap always
 
 // Minutos extra que la Carrera da a los torneos que no son de un solo lobby (closed lobby):
-// los de varios lobbies (Opens, FNCS R1/R2, LCQ Open, DreamHack Open…) pasan de 25 a 30 min.
+// los de varios lobbies (Opens, FNCS R1/R2, LCQ Open, DreamHack Open…) pasan de 35 a 40 min.
 const CAREER_MULTI_LOBBY_EXTRA_MIN = 5;
 
 // Etiquetas de corte para eventos cuya siguiente ronda no se resuelve mediante el
@@ -1039,9 +1039,11 @@ class Career {
     }
 
     // Elimination Cup: cada partida reparte a los que quedan en lobbies de 20; en cada lobby salen los
-    // 4 peores de esa partida, sin bajar de 20. Los 20 que quedan juegan la última partida.
+    // peores de esa partida (perGame, y uno más cada stepMin minutos: una ronda son unos ELIM_ROUND_MIN),
+    // sin bajar de 20. Los 20 que quedan juegan la última partida.
     _simulateEliminationInstant(participants, config, form) {
-        const { perGame, finalSize } = config.elimination;
+        const { finalSize, stepMin } = config.elimination;
+        const ELIM_ROUND_MIN = 6; // (autobús + tormenta de una partida)
         const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
         const playLobby = (lobby) => {
             const res = fastSimMatch(lobby, config.scoring, lobby.length, form);
@@ -1052,6 +1054,7 @@ class Career {
         let game = 0;
         while (alive.length > finalSize) {
             game++;
+            const perGame = config.elimination.perGame + (stepMin > 0 ? Math.floor((game - 1) * ELIM_ROUND_MIN / stepMin) : 0);
             const n = Math.max(1, Math.ceil(alive.length / config.playersPerMatch));
             const shuffled = [...alive].sort(() => Math.random() - 0.5);
             const lobbies = Array.from({ length: n }, () => []);
@@ -1739,7 +1742,7 @@ class Career {
         const maxGames = config.maxGames;
         const singleLobby = playerDataList.length <= playersPerMatch;
         // 30 s de simulación rápida equivalen a 25 min de torneo; se suman los minutos extra de la Carrera
-        const SIM_DURATION = singleLobby ? Infinity : Math.round(30000 * ((config.maxTime || 25) + CAREER_MULTI_LOBBY_EXTRA_MIN) / 25);
+        const SIM_DURATION = singleLobby ? Infinity : Math.round(30000 * ((config.maxTime || 35) + CAREER_MULTI_LOBBY_EXTRA_MIN) / 25);
         const MATCH_DURATION = 5000;
         const TICK = 100;
 

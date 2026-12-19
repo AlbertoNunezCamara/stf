@@ -104,6 +104,8 @@ export class GuestSession {
         this.adopt = true;          // la primera instantánea lo pone todo (también su posición)
         // Cofres: el estado completo antes de que la vista los vea (ChestsView se crea una vez)
         match.chests = [];
+        match.elimPerGame = msg.elim ?? null;
+        match.elimFinal = !!msg.elimFinal;
         match.rebootVans = msg.vans || [];   // (la copia se monta sin equipos: no las crea)
         this.apply(msg.snap);
         match.chests = [...this.chests.values()];

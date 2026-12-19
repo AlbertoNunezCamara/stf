@@ -25,5 +25,6 @@ export function finishable(e) {
 export function risky(p, e, rnd = Math.random) {
     if (finishable(e)) return false;
     const c = care(p);
-    return c > 0.3 && rnd() < 0.3 + c * 0.8;
+    // (por debajo del surge, o rozándolo con prisa, quedarse tapado también mata: arriesga más; ai/Surge.js)
+    return c > 0.3 && rnd() < (0.3 + c * 0.8) * (1 - (p._sgRisk || 0) * 0.8);
 }

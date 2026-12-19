@@ -22,12 +22,12 @@ const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto 
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
 // Agacharse, deslizarse y trepar
 const CROUCH = 0.42;                                      // u/s agachado (3,4 m/s)
-const SLIDE_MIN = SPRINT * 0.85;                          // velocidad mínima para que agacharse sea deslizarse
+const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima para que agacharse sea deslizarse (corriendo basta, sin esprintar)
 const SLIDE_START = 1.3, SLIDE_MAX = 1.8;                 // u/s al empezar (10,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
-const MANTLE_REACH = 2.2;                                 // m por encima de los pies a los que llegan las manos
-const MANTLE_MS = 380;
+const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
+const MANTLE_GROUND_MIN = 1.0;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.8 : p.crouched ? 1.0 : 1.45;   // (jugadores al 85 %)
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
@@ -326,6 +326,8 @@ function vertical(p, match, inp, dt, now) {
     if (!p.airborne) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
+        // Saltar junto a un borde a mano (hasta 4 m): trepa en vez de saltar
+        if (wantJump && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
         if (wantJump) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
@@ -337,10 +339,11 @@ function vertical(p, match, inp, dt, now) {
         // Acaba de pisar el vacío: aún puede saltar
         jumpNow(p, inp); p._fallFrom = z;
     }
+    const jumpPressed = wantJump;
     inp.jump = false;
     if (p.airborne) {
-        // Empujando contra un borde que queda a mano: se agarra y trepa
-        if (tryMantle(p, match, inp, z, now)) { p.z = z; return; }
+        // Pulsando saltar en el aire junto a un borde que queda a mano: se agarra y trepa
+        if (jumpPressed && tryMantle(p, match, inp, z, now, 0.35)) { inp.jumpAt = 0; p.z = z; return; }
         p.vz -= GRAVITY * dt;
         const z0 = z;
         z += p.vz * dt;
@@ -354,10 +357,11 @@ function vertical(p, match, inp, dt, now) {
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
-            // Daño de caída a partir de ~3 pisos (como los bots)
-            if (drop > 9) {
-                p.takeDamage(Math.round((drop - 9) * 6));
-                match.log(`${p.nombre} cae desde ${Math.round(drop)} m`, 'info');
+            // Daño de caída desde 3 pisos, solo a la vida y sin matar (Match.fallDamage, igual que los bots)
+            // (el invitado en red se mueve en su navegador: se lo pide al anfitrión, que lleva su vida)
+            if (drop >= 12) {
+                if (p.netSend) p.netSend('fall', [Math.round(drop * 10) / 10]);
+                else if (match.fallDamage) match.fallDamage(p, drop);
             }
             // Agacharse pulsado justo antes de tocar el suelo: se agacha (o se desliza si llega rápido)
             if (p._crouchQueued && now - p._crouchQueued < CROUCH_BUFFER) crouchAction(p, now);
@@ -429,7 +433,7 @@ function stepMove(p, match, v, dt) {
     let rise = p.airborne && p.vz > 0 ? p.vz * p.vz / (2 * GRAVITY) : 0;
     const lowRoof = (x, y) => {
         const c = Math.min(Builds.ceilingAt(match, x, y, z), Builds.mapCeilingAt(x, y, z));
-        return c < z + rise + HEAD_H && c + 0.2 <= z + rise + MANTLE_REACH;
+        return c < z + rise + HEAD_H && c + 0.2 <= z + rise + 2.2;
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
@@ -489,32 +493,34 @@ function slideStep(p, match, inp, len, dt) {
 }
 
 // ---------- Trepar ----------
-// En el aire, empujando hacia un borde (suelo construido, rampa, tejado o planta de un edificio,
-// roca, coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies), se
-// agarra y sube encima. Se mira en la dirección en la que empujas y en la que vas, a varias
-// distancias, para que no falle por llegar en diagonal o algo deprisa.
-function tryMantle(p, match, inp, z, now) {
+// Pulsando saltar junto a un borde (suelo construido, rampa, tejado o planta de un edificio, roca,
+// coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies: una pared entera),
+// se agarra y sube encima; desde el suelo o en el aire. Se mira en la dirección en la que empujas, en
+// la que vas y, quieto, en la que miras, a varias distancias. El HUD avisa cuando se puede (canClimb).
+function findMantle(p, match, inp, z, minRise) {
+    if (p.isOpeningChest || p.isHealing) return null;
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
-    if (len < 0.01 || p.isOpeningChest || p.isHealing) return false;
-    const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
-    const dirs = [[inp.dx / len, inp.dy / len]];
+    const dirs = [];
+    if (len > 0.01) dirs.push([inp.dx / len, inp.dy / len]);
     const v = p._vel, vl = v ? Math.hypot(v[0], v[1]) : 0;
     if (vl > 0.2) {
         const vx = v[0] / vl, vy = v[1] / vl;
-        if (vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
+        if (!dirs.length || vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
     }
+    if (!dirs.length && typeof p.lookYaw === 'number') dirs.push([-Math.sin(p.lookYaw), -Math.cos(p.lookYaw)]);
+    const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
     for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
         const obj = objSurfaceAt(x, y, ref);
         const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref), obj);
-        if (top <= z + 0.35 || top > z + MANTLE_REACH || top < g + 0.3) continue;
+        if (top <= z + minRise || top > z + MANTLE_REACH || top < g + 0.3) continue;
         if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
         // Sitio para la cabeza encima del borde
         if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top)) < top + HEAD_H) continue;
-        // ...y al subir. Si ha saltado pegado al borde y ya tiene el suelo encima de la cabeza, se
-        // agarra desde justo antes del borde (a menos de 0,8 m hacia atrás)
+        // ...y al subir. Si está pegado al borde y ya tiene el suelo encima de la cabeza, se agarra
+        // desde justo antes del borde (a menos de 0,8 m hacia atrás)
         const roofAt = (bx, by) => Math.min(Builds.ceilingAt(match, bx, by, z), Builds.mapCeilingAt(bx, by, z));
         let sx = p.x, sy = p.y;
         if (roofAt(sx, sy) < top + HEAD_H) {
@@ -528,12 +534,24 @@ function tryMantle(p, match, inp, z, now) {
         // Ninguna pared entre medias a la altura del cuerpo ya subido
         const up = { z: top };
         if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
-        p._mantle = { x0: sx, y0: sy, z0: z, x1: x, y1: y, z1: top, t0: now, dur: MANTLE_MS * (0.6 + 0.4 * (top - z) / MANTLE_REACH) };
-        p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
-        if (p.sliding) endSlide(p, false);
-        return true;
+        return { sx, sy, x, y, top };
     }
-    return false;
+    return null;
+}
+function tryMantle(p, match, inp, z, now, minRise) {
+    const m = findMantle(p, match, inp, z, minRise);
+    if (!m) return false;
+    // Cuanto más alto, más tarda (1 m: ~0,4 s; una pared entera: ~0,8 s)
+    p._mantle = { x0: m.sx, y0: m.sy, z0: z, x1: m.x, y1: m.y, z1: m.top, t0: now, dur: 280 + 130 * (m.top - z) };
+    p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
+    if (p.sliding) endSlide(p, false);
+    return true;
+}
+// ¿Puede trepar ahora si pulsa saltar? (para el aviso del HUD)
+export function canClimb(match, p) {
+    if (!match || !p || !p.alive || p.inBus || p.isFlying || p.isKnocked || p._mantle || p.isShockwaving) return false;
+    const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    return !!findMantle(p, match, p.input || {}, z, p.airborne ? 0.35 : MANTLE_GROUND_MIN);
 }
 // Saltando justo debajo del borde de un suelo (hacia el que empuja): en vez de darse con la cabeza,
 // se recoloca hasta 0,8 m hacia atrás, fuera del borde, y sigue subiendo (así puede trepar)
@@ -834,6 +852,54 @@ function hit(match, p, e, dmg, now, head) {
     if (p.kills > kills) p._lastKill = { at: now, name: e.nombre };
 }
 
+// ---------- Punto débil del pico ----------
+// Al picar algo aparece un circulito en su superficie: darle con el siguiente golpe (antes de 3 s)
+// hace el doble de daño y da el doble de materiales. Con cada golpe al objeto se mueve un poco
+export const WEAK_MS = 3000;
+const WEAK_HIT_R = 0.3;    // m: margen de la mira respecto al centro del círculo
+// Lo rompible que toca el golpe: una construcción, una pieza de edificio o un objeto del mapa
+const weakTarget = (h) => h.kind === 'build' ? h.piece : ((h.t < RANGE_M.PICKAXE - 0.01 && (h.mapPiece || h.obj)) || null);
+const weakAlive = (p, target, now) => !!p._weak && p._weakRef === target && now < p._weak.until;
+// Metros de un punto a la línea de la mira (Infinity si queda detrás)
+function offAim(pt, eye, dir) {
+    const v = [pt[0] - eye[0], pt[1] - eye[1], pt[2] - eye[2]];
+    const along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    return along > 0 ? Math.hypot(v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along) : Infinity;
+}
+const onWeak = (p, target, eye, dir, now) => weakAlive(p, target, now) && offAim([p._weak.x, p._weak.y, p._weak.z], eye, dir) < WEAK_HIT_R;
+// Cada golpe lo mueve un poco: un paso corto desde donde estaba (o desde donde has dado, si es
+// nuevo), siempre encima de lo mismo, a la vista y a una altura a la que llegas
+function placeWeak(match, p, eye, dir, t, target, now) {
+    const hitAt = [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t];
+    const old = weakAlive(p, target, now) ? [p._weak.x, p._weak.y, p._weak.z] : null;
+    // (si has rodeado el objeto, el de antes se ha quedado lejos: se parte de donde has dado)
+    const base = old && Math.hypot(old[0] - hitAt[0], old[1] - hitAt[1], old[2] - hitAt[2]) < 1.2 ? old : hitAt;
+    const l = Math.hypot(dir[0], dir[2]) || 1, side = [-dir[2] / l, 0, dir[0] / l];
+    const up = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
+    const feet = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
+    let pos = null;
+    for (let i = 0; i < 30 && !pos; i++) {
+        const a = Math.random() * Math.PI * 2, r = 0.34 + Math.random() * 0.2;
+        const v = [0, 1, 2].map(k => base[k] + (side[k] * Math.cos(a) + up[k] * Math.sin(a)) * r - eye[k]);
+        const L = Math.hypot(...v) || 1, d = v.map(x => x / L);
+        const h = castRay(match, p, eye, d, 0.2, RANGE_M.PICKAXE, now);
+        if (weakTarget(h) !== target) continue;
+        const c = [0, 1, 2].map(k => eye[k] + d[k] * (h.t - 0.08));
+        if (c[1] < feet + 0.35 || c[1] > feet + 2.7) continue;        // ni a ras de suelo ni fuera de alcance
+        if (offAim(c, eye, dir) > WEAK_HIT_R + 0.02) pos = c;         // hay que mover la mira para darle
+    }
+    pos = pos || old || [0, 1, 2].map(k => hitAt[k] - dir[k] * 0.08); // (algo muy fino: se queda)
+    p._weakRef = target;
+    p._weak = { x: pos[0], y: pos[1], z: pos[2], n: (p._weakN = (p._weakN || 0) + 1), until: now + WEAK_MS };
+}
+// Tras el golpe: si se ha roto, fuera; si no, se mueve, le hayas dado al círculo o no
+function afterWeak(match, p, eye, dir, h, target, crit, broken, now) {
+    if (!target) return;
+    if (crit) p._critAt = now;
+    if (broken) { p._weak = p._weakRef = null; return; }
+    placeWeak(match, p, eye, dir, h.t, target, now);
+}
+
 // Pico: picar árboles, rocas, coches... (materiales), romper construcciones o golpear a alguien
 function swing(match, p, ray, now) {
     if (now - (p._swingAt || 0) < SWING_MS) return;
@@ -847,21 +913,34 @@ function swing(match, p, ray, now) {
         hit(match, p, e, 20, now, false);
         const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
         p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.5, e.y * S] };
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
-    if (h.kind === 'build') { Builds.damage(match, h.piece, 50); return; }
+    const target = weakTarget(h), crit = !!target && onWeak(p, target, eye, dir, now);
+    const k = crit ? 2 : 1;   // en el punto débil: doble de daño y de materiales
+    if (h.kind === 'build') {
+        Builds.damage(match, h.piece, 50 * k);
+        afterWeak(match, p, eye, dir, h, target, crit, h.piece.hp <= 0, now);
+        p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
+        return;
+    }
     // Pieza de un edificio del mapa a tiro de pico: se daña (y da material, abajo)
-    if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50);
+    if (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01) Builds.damageMap(h.mapPiece, 50 * k);
     // Recurso delante (o pegado)
     const fx = (eye[0] + dir[0] * 1.8) / S, fy = (eye[2] + dir[2] * 1.8) / S;
     // Objeto rompible delante (árbol, roca, coche...): le quita vida y da su material
     const ob = (h.obj && h.t < RANGE_M.PICKAXE - 0.01 && h.obj) || (!h.mapPiece && World.objectNear && World.objectNear(fx, fy, 0.2));
-    if (ob) World.damageObject(ob, 50);
+    if (ob) World.damageObject(ob, 50 * k);
+    if (target) afterWeak(match, p, eye, dir, h, target, crit, target === h.mapPiece ? target.hp <= 0 : !target.alive, now);
     const mat = (ob && ob.mat) || (h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 && h.mapPiece.mat) || World.resourceAt(fx, fy) || World.resourceAt(p.x, p.y);
     if (!mat) return;
-    const gain = { wood: 21, stone: 15, metal: 12 }[mat];   // (×2 y luego ×1,5 respecto al original)
-    p.materials[mat] = Math.min(p.maxMaterials, (p.materials[mat] || 0) + gain);
-    p._lastFarm = { at: now, mat, gain };
+    const gain = { wood: 21, stone: 15, metal: 12 }[mat] * k;   // (×2 y luego ×1,5 respecto al original)
+    const before = p.materials[mat] || 0;
+    p.materials[mat] = Math.min(p.maxMaterials, before + gain);
+    // key: qué se está picando (el HUD suma mientras sea lo mismo); gain: lo que de verdad ha entrado
+    const mp = h.mapPiece && h.t < RANGE_M.PICKAXE - 0.01 ? h.mapPiece : null;
+    const key = ob ? `o${ob.x},${ob.y}` : mp ? `m${mp.gx},${mp.gy},${mp.lvl},${mp.dir},${mp.kind}` : `r${mat}`;
+    p._lastFarm = { at: now, mat, gain: p.materials[mat] - before, key };
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'build' });
 }
 
