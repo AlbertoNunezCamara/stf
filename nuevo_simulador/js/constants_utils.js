@@ -228,7 +228,7 @@ export const ITEMS = {
         key: "BIG_SHIELD",
         name: "Escudo Grande",
         type: "HEAL_SHIELD",
-        healAmount: 50,
+        healAmount: 60,
         maxCap: 100,
         maxStack: 3,
         timeToUse: 2000
@@ -246,10 +246,10 @@ export const ITEMS = {
         key: "BANDAGE",
         name: "Vendaje",
         type: "HEAL_HP",
-        healAmount: 15,
+        healAmount: 30,
         maxCap: 100,
         maxStack: 15,
-        timeToUse: 500
+        timeToUse: 2000
     },
     CHUG_SPLASH: {
         key: "CHUG_SPLASH",

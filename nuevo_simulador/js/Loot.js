@@ -48,8 +48,8 @@ export function addMat(p, mat, n) {
 // Unidades con que sale cada consumible (igual que MatchPlayer.manageConsumableSlot)
 export function startCount(key) {
     if (key === 'BANDAGE') return 5;
-    if (key === 'MINI_SHIELD') return 3;
-    if (key === 'CHUG_SPLASH' || key === 'SHOCKWAVE') return 2;
+    if (key === 'MINI_SHIELD' || key === 'CHUG_SPLASH') return 3;
+    if (key === 'SHOCKWAVE') return 2;
     return 1;
 }
 
