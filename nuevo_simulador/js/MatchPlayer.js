@@ -888,7 +888,7 @@ export class MatchPlayer {
         const slots = ['slot3', 'slot4', 'slot5'];
         for (let s of slots) {
             if (this.inventory[s] && this.inventory[s].key === itemKey) {
-                this.inventory[s].count = Math.min(itemInfo.maxStack, this.inventory[s].count + (itemKey === 'CHUG_SPLASH' ? 2 : 1));
+                this.inventory[s].count = Math.min(itemInfo.maxStack, this.inventory[s].count + (itemKey === 'CHUG_SPLASH' ? 3 : 1));
                 return;
             }
         }
@@ -898,8 +898,8 @@ export class MatchPlayer {
             if (!this.inventory[s]) {
                 let initialCount = 1;
                 if (itemKey === 'BANDAGE') initialCount = 5;
-                else if (itemKey === 'MINI_SHIELD') initialCount = 3;
-                else if (itemKey === 'CHUG_SPLASH' || itemKey === 'SHOCKWAVE') initialCount = 2;
+                else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
+                else if (itemKey === 'SHOCKWAVE') initialCount = 2;
 
                 this.inventory[s] = { key: itemKey, count: initialCount };
                 return;
@@ -951,8 +951,8 @@ export class MatchPlayer {
         if (worstSlot) {
             let initialCount = 1;
             if (itemKey === 'BANDAGE') initialCount = 5;
-            else if (itemKey === 'MINI_SHIELD') initialCount = 3;
-            else if (itemKey === 'CHUG_SPLASH' || itemKey === 'SHOCKWAVE') initialCount = 2;
+            else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
+            else if (itemKey === 'SHOCKWAVE') initialCount = 2;
 
             this.inventory[worstSlot] = { key: itemKey, count: initialCount };
         }
