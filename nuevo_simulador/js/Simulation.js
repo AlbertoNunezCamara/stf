@@ -4,7 +4,10 @@ import { Match } from './Match.js';
 import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
+import * as Clock from './simClock.js';
 
+const TICK_MS = 50;            // paso de la simulación
+const BUDGET_MS = 40;          // a cámara rápida, lo que puede ocupar cada tanda de pasos (el resto, para pintar)
 const HUMAN_REJOIN_MS = 10000; // espera del jugador humano entre caer y volver a la cola
 
 export class Simulation {
@@ -140,6 +143,7 @@ export class Simulation {
         if (!this.isRunning || this.isPaused) return;
         this.isPaused = true;
         this.pauseStartTime = Date.now();
+        Clock.release();
     }
 
     resume() {
@@ -164,10 +168,41 @@ export class Simulation {
         this.startTime = Date.now();
         const timerContainer = document.getElementById('tournament-timer-container');
         if (timerContainer) timerContainer.style.display = 'flex';
-        this.loopId = setInterval(() => this.tick(), 50);
+        this.loopId = setInterval(() => this.loop(), TICK_MS);
     }
 
-    tick() {
+    // ---------- Velocidad ----------
+    // speed: cuántos pasos de 50 ms se dan por cada 50 ms reales (×1 = normal). Son los mismos pasos, así que
+    // pasa lo mismo que a velocidad normal. Mientras juega el humano, siempre ×1 (effectiveSpeed).
+    setSpeed(x) {
+        this.speed = Math.max(1, x || 1);
+        if (this.speed === 1) Clock.release();
+    }
+    effectiveSpeed() { return (this.speed || 1) > 1 && !this.humanMatch() && !this.online() ? this.speed : 1; }
+    // Con una sala online abierta los demás van con su propio reloj: siempre ×1
+    online() { const n = globalThis.__netOnline; return !!(n && n.S.role); }
+
+    loop() {
+        const speed = this.effectiveSpeed();
+        if (speed <= 1 || !this.isRunning || this.isPaused) { Clock.release(); this.realSpeed = 1; this.tick(); return; }
+        const t0 = performance.now();
+        let t = Date.now(), n = 0;
+        // (si el ordenador no da para tanto, va a lo que pueda: nunca se alargan los pasos)
+        do {
+            t += TICK_MS; n++;
+            Clock.hold(t);
+            this.tick(false);
+        } while (n < speed && performance.now() - t0 < BUDGET_MS && this.isRunning && !this.isPaused && this.effectiveSpeed() > 1);
+        this.paint();
+        // Velocidad que sale de verdad (media de los últimos pasos), para enseñarla
+        const dt = this._loopAt ? t0 - this._loopAt : TICK_MS;
+        this._loopAt = t0;
+        this.realSpeed = (this.realSpeed || 1) * 0.9 + (n * TICK_MS / Math.max(TICK_MS, dt)) * 0.1;
+        if (!this.isRunning || this.isPaused) Clock.release();
+    }
+
+    // ui: repintar al acabar (a cámara rápida se pinta una vez por tanda de pasos: loop)
+    tick(ui = true) {
         if (!this.isRunning || this.isPaused) return;
 
         const now = Date.now();
@@ -192,10 +227,6 @@ export class Simulation {
                 timerEl.style.textShadow = '0 0 15px rgba(239, 68, 68, 0.8)';
             }
         } */
-        if (typeof globalThis.updateTimerUI === 'function') {
-            globalThis.updateTimerUI(elapsed, this.maxTime);
-        }
-
         // Fin de la espera del humano tras caer (o antes, si se acaba el tiempo del torneo)
         if (this.humanState === 'cooldown' && (now >= this.humanRejoinAt || this.timeUp())) {
             this.humanState = 'idle';
@@ -205,6 +236,13 @@ export class Simulation {
         this.tryCreateMatch(elapsed);
         this.activeMatches.forEach(m => m.update());
 
+        if (ui) this.paint();
+        this.checkCompleted(elapsed);
+    }
+
+    // Pantalla: reloj y mapa en cada llamada (50 ms) y el resto cada 10 (500 ms)
+    paint() {
+        if (typeof globalThis.updateTimerUI === 'function') globalThis.updateTimerUI(this.elapsedMs(), this.maxTime);
         this.tickCount = (this.tickCount || 0) + 1;
 
         // 1. Smooth Map Update (Every tick - 50ms)
@@ -221,8 +259,10 @@ export class Simulation {
             if (typeof uiUpdater === 'function') uiUpdater();
             this.tickCount = 0;
         }
+    }
 
-        // 3. Completion detection
+    // ¿Ha terminado el torneo?
+    checkCompleted(elapsed) {
         if (!this._completed) {
             // Con jugador humano: si ya no está en partida ni en cola, no hace falta esperarle
             // (en dúos, los dos del equipo)
@@ -236,6 +276,7 @@ export class Simulation {
                 this._completed = true;
                 this.isRunning = false;
                 clearInterval(this.loopId);
+                Clock.release();
                 this.logGlobal('Torneo finalizado.');
                 if (typeof globalThis.updateUI === 'function') globalThis.updateUI();
                 if (typeof this.onComplete === 'function') this.onComplete(this);
@@ -269,6 +310,8 @@ export class Simulation {
             // Match 2 (matchesStartedCount=1): 15
             threshold = Math.max(1, this.playersPerMatch - this.matchesStartedCount);
         }
+        // Torneo con menos participantes que un lobby: se juega con todos los que hay (si no, esperaría siempre)
+        threshold = Math.min(threshold, this.isDuos ? this.teams.length : this.allPlayers.length);
 
         if (this.queue.length >= threshold) {
             // Delay 15s only if total players in tournament matches players per match
@@ -316,6 +359,11 @@ export class Simulation {
         }
     }
 
+    // (la simulación a cámara rápida la cambia: fast/FastTournament.js juega cada partida en un hilo)
+    makeMatch(players, teams) {
+        return new Match(this.matchIdCounter, players, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, teams);
+    }
+
     createMatch() {
         this.matchIdCounter++;
         this.matchesStartedCount++;
@@ -327,7 +375,7 @@ export class Simulation {
             const count = Math.min(this.queue.length, teamsPerMatch);
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
-            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, lobbyTeams);
+            const match = this.makeMatch(lobbyPlayers, lobbyTeams);
             if (!this.humanMatch()) World.doors?.closeAll();
             this.activeMatches.push(match);
             this.startHumanMatch(match);
@@ -339,7 +387,7 @@ export class Simulation {
         // Take up to playersPerMatch from queue
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
-        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
+        const match = this.makeMatch(lobbyPlayers, null);
         // Elimination Cup: los que se eliminan en ESTA partida, según el minuto en que empieza
         if (this.elimination) {
             match.elimFinal = !!this._elimCreatingFinal;
@@ -402,7 +450,7 @@ export class Simulation {
             if (player.id === HUMAN_ID) this.humanState = 'done';
             return;
         }
-        if (player.id === HUMAN_ID) {
+        if (this.human && player.id === HUMAN_ID) {
             // El humano vuelve solo a la cola al caer, como los bots, pero tras HUMAN_REJOIN_MS (ver tick)
             if (player.gamesPlayed < this.maxGames) this.humanCooldown();
             else {

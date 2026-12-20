@@ -1230,3 +1230,15 @@ export function initWorld() {
     });
     return initPromise;
 }
+
+// Monta el mundo a partir de una copia ya generada (js/fast/worldCopy.js), sin Three.js ni DOM: los
+// hilos de la simulación a cámara rápida. `groundAt` es la altura del suelo con los mismos datos.
+export function restoreWorld(state, groundAt) {
+    Object.assign(World, state);
+    World._groundAt = groundAt;
+    World._heap = new Heap(N * N * 2);
+    World._curMatch = null;
+    World.ready = true;
+    initPromise = Promise.resolve(World);
+    return World;
+}

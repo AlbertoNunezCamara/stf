@@ -902,6 +902,11 @@ function init() {
         });
     }
 
+    document.getElementById('sim-speed')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-speed]');
+        if (b && sim && sim.setSpeed) { sim.setSpeed(+b.dataset.speed); updateSpeedUI(); }
+    });
+
     const btnBackTournament = document.getElementById('btn-back-tournament');
     if (btnBackTournament) {
         btnBackTournament.addEventListener('click', goBackFromTournament);
@@ -1612,6 +1617,32 @@ function updateDayTabs() {
     }
 }
 
+// Simulation lista para empezar a partir de la configuración de un torneo. Sim: la clase (la simulación a
+// cámara rápida de la Carrera usa la suya, fast/FastTournament.js)
+function createTournamentSim(players, config, Sim = Simulation) {
+    // Duos (básico): config.duoPairs = [{ player1Id, player2Id }, ...] — arma los Team a
+    // partir de los Player recién creados (mismos ids que en el roster/duosDb).
+    const isDuos = !!config.isDuos;
+    const teams = isDuos
+        ? (config.duoPairs || []).map((pair, idx) => Object.assign(new Team(
+            idx + 1,
+            players.find(p => p.id === pair.player1Id),
+            players.find(p => p.id === pair.player2Id),
+            pair.spot
+        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
+        : [];
+
+    // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
+    const s = new Sim(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
+    s.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
+    s.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
+    if (config.elimination) s.elimination = { ...config.elimination };
+    s.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
+    if (config.carry) applyDayCarry(s, config.carry);
+    return s;
+}
+window.createTournamentSim = createTournamentSim;
+
 function launchTournament(playerDataList, config) {
     // Formatos de dúos de "Nuevo Torneo" (menu.js): añade aquí el dúo del jugador (los personalizados ya lo traen)
     if (config.isDuos && !config.careerEvent) {
@@ -1648,25 +1679,7 @@ function launchTournament(playerDataList, config) {
 
     scoringSystem = JSON.parse(JSON.stringify(config.scoring));
 
-    // Duos (básico): config.duoPairs = [{ player1Id, player2Id }, ...] — arma los Team a
-    // partir de los Player recién creados (mismos ids que en el roster/duosDb).
-    const isDuos = !!config.isDuos;
-    const teams = isDuos
-        ? (config.duoPairs || []).map((pair, idx) => Object.assign(new Team(
-            idx + 1,
-            players.find(p => p.id === pair.player1Id),
-            players.find(p => p.id === pair.player2Id),
-            pair.spot
-        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
-        : [];
-
-    // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
-    sim = new Simulation(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
-    sim.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
-    sim.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
-    if (config.elimination) sim.elimination = { ...config.elimination };
-    sim.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
-    if (config.carry) applyDayCarry(sim, config.carry);
+    sim = createTournamentSim(players, config);
     window.sim = sim;
 
     // Finish button
@@ -1721,6 +1734,11 @@ function launchTournament(playerDataList, config) {
 function matchCheckpointReplacer(key, value) {
     if (key === 'globalPlayer' || key === 'allPlayersInTournament' || key === 'returnToQueueCallback') return undefined;
     if (key === 'lastAttacker') return value ? value.id : null;
+    // Cualquier otra referencia a un rival (la IA apunta en cada jugador a quién dispara, a quién presiona...):
+    // no se vuelve a enlazar al restaurar y formaba ciclos, con lo que el guardado entero fallaba
+    if (value instanceof MatchPlayer && !Array.isArray(this)) return undefined;
+    if (value instanceof Map || value instanceof Set) return undefined;   // (en JSON quedan en {}: mejor que se vuelvan a crear)
+    if (Array.isArray(value) && key !== 'participants' && key !== 'alivePlayers' && key !== 'deadPlayers' && value[0] instanceof MatchPlayer) return [];
     // Estado táctico temporal de la IA 3D (referencias a otros jugadores, caminos): se recalcula solo
     // (_coverShot: lleva al rival entero dentro, que lleva el suyo... era la mitad del checkpoint)
     if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
@@ -2021,7 +2039,7 @@ function checkpointToSim(saved) {
         // El tiempo pasado entre el "Volver" (guardado) y este "Continuar" no debe contar
         // como tiempo de partida: desplaza todos los timestamps internos de cada partida.
         const downtime = Date.now() - (saved.savedAt || Date.now());
-        if (downtime > 0) sim.activeMatches.forEach(m => m.shiftTime(downtime));
+        if (downtime) sim.activeMatches.forEach(m => m.shiftTime(downtime));
     }
     if (Array.isArray(state.queue)) {
         sim.queue = state.queue.map(id => playersById.get(id)).filter(Boolean);
@@ -2264,8 +2282,22 @@ function getPlayerActiveMatchId(playerId) {
     return match ? match.id : null;
 }
 
+// Botones de velocidad (cabecera de «Partidas en Curso»). Al lado, la que va de verdad si no es la elegida: el ordenador no
+// da para más, o está jugando el usuario (siempre a velocidad normal)
+function updateSpeedUI() {
+    const box = document.getElementById('sim-speed');
+    if (!box) return;
+    box.style.display = sim && !sim._netView && !sim.online() ? '' : 'none';
+    const want = sim.speed || 1, on = sim.effectiveSpeed();
+    box.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === want));
+    const real = Math.round(sim.realSpeed || 1);
+    document.getElementById('sim-speed-now').textContent = want > 1 && sim.isRunning && !sim.isPaused
+        ? (on === 1 ? 'Jugando: ×1' : real < want * 0.9 ? `va a ×${Math.max(1, real)}` : '') : '';
+}
+
 function updateUI() {
     if (!sim) return;
+    updateSpeedUI();
     updateElimPanel();
     updateDayTabs();
 
@@ -2273,11 +2305,11 @@ function updateUI() {
     // una partida (como mucho cada CHECKPOINT_MIN_GAP) y, si no, cada CHECKPOINT_EVERY. Antes era
     // cada 2 s y, con la compresión en el hilo principal, congelaba la pantalla en torneos grandes.
     const ckSig = sim.matchesStartedCount + '|' + sim.finishedPlayers.length + '|' + sim.activeMatches.map(m => m.id + (m.phaseIndex === -1 ? 'e' : '')).join(',');
-    const sinceCk = Date.now() - _lastCheckpointSave;
+    const sinceCk = performance.now() - _lastCheckpointSave;   // (reloj real: el del torneo puede ir a cámara rápida)
     // (jugando su partida, el guardado congela un momento la pantalla: solo cada CHECKPOINT_EVERY)
     const ckGap = window.__playOpen ? CHECKPOINT_EVERY : CHECKPOINT_MIN_GAP;
     if (!sim._netView && ((ckSig !== _lastCheckpointSig && sinceCk > ckGap) || sinceCk > CHECKPOINT_EVERY)) {
-        _lastCheckpointSave = Date.now();
+        _lastCheckpointSave = performance.now();
         _lastCheckpointSig = ckSig;
         saveTournamentCheckpoint({ immediate: false });
     }

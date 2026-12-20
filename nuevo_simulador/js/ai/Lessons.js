@@ -34,6 +34,11 @@ function load() {
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* sin almacenamiento */ } }
 
+// Memoria entera por jugador ({ id: { l: [lecciones] } }) y guardarla: la simulación a cámara rápida
+// (fast/) se la pasa a sus hilos y apunta lo que aprenden
+export const memory = () => load();
+export const keep = () => save();
+
 // Lo que tiene de "listo" para aprender de sus errores (0..1)
 const smart = (p) => clamp(Builds.stat(p, 'gameSense') * 0.6 + Builds.stat(p, 'preparation') * 0.4);
 
