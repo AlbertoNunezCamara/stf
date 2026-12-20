@@ -1,6 +1,6 @@
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { Player } from './Player.js';
-import { Match } from './Match.js';
+import { createMatch } from './matchFactory.js';
 import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
@@ -327,7 +327,7 @@ export class Simulation {
             const count = Math.min(this.queue.length, teamsPerMatch);
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
-            const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, lobbyTeams);
+            const match = createMatch({ id: this.matchIdCounter, players: lobbyPlayers, allPlayers: this.allPlayers, scoring: this.scoring, onReturnToQueue: (entity, info) => this.returnToQueue(entity, info), rebootMode: this.rebootMode, teams: lobbyTeams });
             if (!this.humanMatch()) World.doors?.closeAll();
             this.activeMatches.push(match);
             this.startHumanMatch(match);
@@ -339,7 +339,7 @@ export class Simulation {
         // Take up to playersPerMatch from queue
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
-        const match = new Match(this.matchIdCounter, lobbyPlayers, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode);
+        const match = createMatch({ id: this.matchIdCounter, players: lobbyPlayers, allPlayers: this.allPlayers, scoring: this.scoring, onReturnToQueue: (entity, info) => this.returnToQueue(entity, info), rebootMode: this.rebootMode });
         // Elimination Cup: los que se eliminan en ESTA partida, según el minuto en que empieza
         if (this.elimination) {
             match.elimFinal = !!this._elimCreatingFinal;

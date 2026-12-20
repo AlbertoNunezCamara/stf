@@ -10,30 +10,11 @@ import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
-import { buildStorm, phaseKind, surgePct, surgeCaps } from './stormConfig.js';
+import { phaseKind } from './stormConfig.js';
+import { matchStorm, matchSurgeLimits } from './matchRules.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
-
-// Storm surge: los caps por fase de cada preset están pensados para un lobby concreto (su primer
-// valor = tamaño del lobby: 16, 20 o 100). Se adaptan a los jugadores REALES de la partida
-// (lobbies de 24-96 del slider, colas que se quedan cortas, modo Jugar…): por debajo del tamaño
-// nominal se escala en proporción; por encima, la curva se va acercando a la del lobby de 100
-// (que baja más despacio al principio y más fuerte al final).
-const SURGE_PROFILE_100 = [1, 0.9, 0.65, 0.45, 0.28, 0.16, 0.08];
-function scaleSurgeLimits(base, n, duos) {
-    const nominal = base[0] || n;
-    if (!n || n === nominal) return base.slice();
-    const t = n > nominal ? Math.min(1, (n - nominal) / Math.max(1, 100 - nominal)) : 0;
-    const minCap = duos ? 4 : 2;
-    let prev = n;
-    return base.map((v, i) => {
-        const frac = (v / nominal) * (1 - t) + (SURGE_PROFILE_100[i] ?? SURGE_PROFILE_100[6]) * t;
-        const cap = Math.max(minCap, Math.min(prev, Math.round(frac * n)));
-        prev = cap;
-        return cap;
-    });
-}
 
 export class Match {
     constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null) {
@@ -107,22 +88,10 @@ export class Match {
         this.lastPhaseChange = Date.now();
         this.lastUpdateTime = Date.now();
 
-        // Storm Config (Adjusted for 4 minutes total match duration - 240s)
-        // SURGE values are taken from current configuration
-        this.STORM_CONFIG = buildStorm([
-            { wait: 35000, close: 0, radius: 44, dmg: 1 },     // Fase 0 (Bus/Loot)
-            { wait: 30000, close: 40000, radius: 32, dmg: 1 }, // Fase 1
-            { wait: 25000, close: 25000, radius: 20, dmg: 2 }, // Fase 2
-            { wait: 25000, close: 25000, radius: 12, dmg: 5 }, // Fase 3
-            { wait: 10000, close: 30000, radius: 6, dmg: 8 },  // Fase 4 (50/50 Zone)
-            // moveDist: lo que se desplaza el centro (u. de mapa, fijo: 1 u. = 8 m)
-            { wait: 1, close: 35000, radius: 2, moveDist: 4, dmg: 10 }, // Fase 5 (Moving)
-            { wait: 1, close: 45000, radius: 0, moveDist: 4, dmg: 10 }  // Fase 6 (Final)
-        ], World.worldConfig?.storm);   // (editor de mundo: Tormenta, con sus fases; cada una con su kind)
-        // Storm surge: los porcentajes del editor de mundo si los hay; si no, los caps del torneo
-        const nPh = this.STORM_CONFIG.length, edPct = surgePct(World.worldConfig?.surge, nPh);
-        const surgeLimits = edPct ? surgeCaps(edPct, this.participants.length, !!this.teamsInMatch)
-            : scaleSurgeLimits(this.scoring.surge || [16, 16, 14, 12, 10, 8, 4], this.participants.length, !!this.teamsInMatch);
+        // Storm Config (4 minutos de partida): fases de matchRules.js (editor de mundo o serie)
+        this.STORM_CONFIG = matchStorm(World.worldConfig?.storm);
+        // Storm surge: límites por fase (matchRules.js: porcentajes del editor o caps del torneo)
+        const surgeLimits = matchSurgeLimits(this.scoring, this.participants.length, !!this.teamsInMatch, this.STORM_CONFIG.length, World.worldConfig?.surge);
         this.surgeLimits = surgeLimits;
         this.STORM_CONFIG.forEach((ph, i) => { ph.surge = surgeLimits[Math.min(i, surgeLimits.length - 1)]; });
 
