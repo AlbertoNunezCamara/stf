@@ -1,4 +1,4 @@
-import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
+import { TOURNAMENT_PRESETS, getPresetConfig, cardText, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
 import { dailySpotMoves, grandsNightMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, STARS_MAX } from './spotMoves.js';
@@ -268,15 +268,17 @@ class CalendarEvent {
 
 // Imagen de un torneo en el calendario (las que no tienen la suya usan la de un torneo parecido) y fondo de su tarjeta
 const TOURNAMENT_IMG = {
-    ELIMINATION_CUP: 'ELIMINATION', PR_CUP: 'CASH_CUP_FINAL', FNCS_GRAND_FINALS_D1: 'FNCS_GRAND_FINALS', FNCS_GRAND_FINALS_D2: 'FNCS_GRAND_FINALS',
+    ELIMINATION_CUP: 'ELIMINATION', FNCS_GRAND_FINALS_D1: 'FNCS_GRAND_FINALS', FNCS_GRAND_FINALS_D2: 'FNCS_GRAND_FINALS',
     FNCS_HEAT: 'FNCS_UPPER1', FNCS_HEAT_REBOOT: 'FNCS_UPPER3_REBOOT', FNCS_REPESCA: 'FNCS_LOWER3', DUOS_DREAMHACK: 'DREAMHACK_OPEN'
 };
 function tournamentImg(presetId) {
     const base = presetId.replace('DUOS_', '');
-    const img = TOURNAMENT_IMG[presetId] || (/^(FNCS|DREAMHACK|KILL_RACE)/.test(base) ? base : /FINAL/.test(base) ? 'CASH_CUP_FINAL' : 'CASH_CUP_OPEN');
+    const img = TOURNAMENT_IMG[presetId] || (/^(FNCS|DREAMHACK|KILL_RACE|SPRINT|WINNERS|REVERSE|BOUNTY|PR_CUP)/.test(base) ? base : /FINAL/.test(base) ? 'CASH_CUP_FINAL' : 'CASH_CUP_OPEN');
     return `img/torneos/${img}.png`;
 }
-const tournamentBg = (presetId) => `img/torneos/${['FNCS', 'DREAMHACK', 'ELIMINATION', 'KILL_RACE'].find(k => presetId.includes(k)) || 'CASH_CUP'}_bg.png`;
+const tournamentBg = (presetId) => `img/torneos/${['FNCS', 'DREAMHACK', 'ELIMINATION', 'KILL_RACE', 'SPRINT', 'WINNERS', 'REVERSE', 'BOUNTY', 'PR_CUP'].find(k => presetId.includes(k)) || 'CASH_CUP'}_bg.png`;
+// Los fondos 16:9 se recortan mucho en la tarjeta: se encuadran por arriba para que se vean las caras
+const tournamentBgPos = (presetId) => /SPRINT|WINNERS|REVERSE|BOUNTY|PR_CUP/.test(presetId) ? 'center 22%' : 'center';
 
 // Para la línea "tu jugador": con quién juega Duos y si tiene peticiones de dúo por contestar
 function _youDuoHtml(career, human) {
@@ -2028,10 +2030,11 @@ function renderCareerUI(career) {
         <div class="career-panel-main">
             ${nextUpcoming ? `
             <div class="career-next-event-panel panel">
-                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('${tournamentBg(nextUpcoming.presetId)}'); background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.1);">
+                <div class="career-event-card-big" style="background-image: linear-gradient(to right, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.6) 50%, rgba(15,23,42,0) 100%), url('${tournamentBg(nextUpcoming.presetId)}'); background-size: cover; background-position: ${tournamentBgPos(nextUpcoming.presetId)}; border: 1px solid rgba(255,255,255,0.1);">
                     <div class="career-event-main-info">
                         <div class="career-event-label">PROXIMO EVENTO</div>
                         <div class="career-event-name-big">${nextUpcoming.name}</div>
+                        <div class="career-event-desc-big">${cardText(nextUpcoming.presetId)}</div>
                         <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
                         <div class="career-event-stats">
                             <span>${nextCfg?.playersPerMatch || 16} jug/lobby</span>

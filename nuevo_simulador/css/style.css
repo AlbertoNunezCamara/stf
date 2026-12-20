@@ -2310,6 +2310,16 @@ body[data-theme="light"] .preset-card-name {
     line-height: 1.1;
 }
 
+.career-event-desc-big {
+    max-width: 28rem;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: rgba(255,255,255,0.88);
+    text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+    text-wrap: pretty;
+}
+
 .career-event-day-big {
     font-size: 1.1rem;
     color: rgba(255,255,255,0.6);
