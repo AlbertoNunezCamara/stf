@@ -202,33 +202,3 @@ export function adaptSeriesRank(series, rank, L) {
     if (series === 'R1B') return rank - (q[2].r1aR3 + q[2].r1aR2);      // 1 = el primero que no pasa
     return rank;
 }
-
-// ---------------------------------------------------------------- Puente con el calendario actual (career.js)
-// TEMPORAL: career.js todavía monta el calendario de siempre (3 semanas de clasificatorios y Upper/Lower) con
-// estos campos. Salen de la misma ficha (formato 1). Se quita cuando career.js use seasonRounds() de circuit.js.
-export function getFormat(L = 16) {
-    if (!FNCS[L]) L = 20;
-    const s = FNCS[L].semis[1], q = FNCS[L].clasificatorios[1], c = cupCuts(L);
-    const [u1Gf, u1ToU2] = s.upper1, [u2Gf, u2ToU3] = s.upper2, [u3Gf, u3ToL3] = s.upper3, u1Drop = L - u1Gf - u1ToU2;
-    return {
-        L, r1Top: q.r1, r2Top: q.r2, direct: s.directas, u1Size: L, l1Size: s.lower1Jug,
-        u1Gf, u1ToU2, u1Drop, l1ToU2: s.lower1, u2Gf, u2ToU3, u2Drop: L - u2Gf - u2ToU3,
-        l2ToU3: s.lower2, l2ToL3: s.lower2aL3, u3Gf, u3ToL3, u3Elim: L - u3Gf - u3ToL3, l3Gf: s.lower3,
-        lcqTop: s.lcq, lcqGf: s.lcqGF, ccFinal: c.final, dhOpenTop: c.dhOpen, dhHeatTop: c.dhHeat,
-        l2Size: u1Drop + s.lower1Jug - s.lower1,
-    };
-}
-
-// Tramos extra del corte en directo de las semifinales FNCS (Upper/Lower 1-3)
-export function fncsCutoffTiers(f) {
-    return {
-        FNCS_UPPER1: { ascend2Top: f.u1Gf + f.u1ToU2, ascend2Label: 'Se mantienen en Upper 2', descendFrom: f.u1Gf + f.u1ToU2 + 1, descendLabel: 'Descienden a Lower 2' },
-        FNCS_UPPER2: { ascend2Top: f.u2Gf + f.u2ToU3, ascend2Label: 'Suben a Upper 3', descendFrom: f.u2Gf + f.u2ToU3 + 1, descendLabel: 'Descienden a Lower 3' },
-        FNCS_UPPER3_REBOOT: { descendFrom: f.u3Gf + 1, descendLabel: 'Descienden a Lower 3' },
-        FNCS_LOWER1: { descendFrom: f.l1ToU2 + 1, descendLabel: 'FNCS Lower 2' },
-        FNCS_LOWER2: f.l2ToL3 > 0
-            ? { ascend2Top: f.l2ToU3 + f.l2ToL3, ascend2Label: 'FNCS Lower 3', descendFrom: f.l2ToU3 + f.l2ToL3 + 1, descendLabel: 'Eliminados' }
-            : { descendFrom: f.l2ToU3 + 1, descendLabel: 'Eliminados' },
-        FNCS_LOWER3: { descendFrom: f.l3Gf + 1, descendLabel: 'Eliminados' }
-    };
-}

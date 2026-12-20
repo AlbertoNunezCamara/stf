@@ -76,6 +76,7 @@ const S = {
 
 export function initOnlineTourney() {
     if (!$('net-panel')) return;
+    window.__stfDedicatedHost = () => S.role === 'host' && S.dedicated && S.mode === 'carrera';   // (circuitUI.js: sale un circuito al azar)
     injectStyle();
     fillSpotSelect($('net-t-spot'));
     try { $('net-t-name').value = localStorage.getItem('stf_play_name') || ''; } catch (e) { /* nada */ }

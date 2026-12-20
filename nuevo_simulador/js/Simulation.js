@@ -318,7 +318,7 @@ export class Simulation {
         }
         // Torneo con menos participantes que un lobby: se juega con todos los que hay (si no, esperaría siempre)
         threshold = Math.min(threshold, this.isDuos ? this.teams.length : this.allPlayers.length);
-        if (this.winners) threshold = Math.min(threshold, Cups.unitsLeft(this));   // (los que ya tienen plaza no vuelven)
+        if (this.winners || this.rebootMode) threshold = Math.min(threshold, Math.max(1, Cups.unitsLeft(this)));   // (los que ya tienen plaza no vuelven)
 
         if (this.queue.length >= threshold) {
             // Delay 15s only if total players in tournament matches players per match

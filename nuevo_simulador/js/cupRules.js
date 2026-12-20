@@ -42,10 +42,15 @@ export const unitsLeft = (sim) => (sim.allPlayers.length - sim.finishedPlayers.l
 export function winnersReturn(sim, e) {
     if (membersOf(e).every(p => sim.finishedPlayers.includes(p))) return true;
     if (!winsLeft(sim)) { finish(sim, e); return true; }        // la final ya estaba llena
-    if (!(e.totalWins > 0)) return false;
+    // (el único que queda sin plaza pasa también: no tiene con quién jugar)
+    if (!(e.totalWins > 0) && unitsLeft(sim) > 1) return false;
     seat(sim, e);
-    // Queda uno solo sin plaza: no tiene con quién jugar, pasa también
-    if (winsLeft(sim) && unitsLeft(sim) === 1 && sim.queue.length === 1) seat(sim, sim.queue.pop());
+    // Si queda uno solo sin plaza, también pasa
+    if (winsLeft(sim) && unitsLeft(sim) === 1) {
+        const waiting = sim.human && (sim.humanState === 'cooldown' || sim.humanState === 'idle') ? sim.humanEntry() : null;
+        const last = sim.queue.pop() || waiting;
+        if (last) seat(sim, last);      // (si aún está acabando su partida, pasa al volver)
+    }
     if (!winsLeft(sim)) {
         sim.logGlobal('La final está completa: no empiezan más partidas.');
         sim.queue.splice(0).forEach(q => finish(sim, q));
