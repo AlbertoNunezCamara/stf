@@ -536,13 +536,52 @@ function findMantle(p, match, inp, z, minRise) {
         if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
         return { sx, sy, x, y, top };
     }
+    return p.buildMode ? null : findVault(p, match, dirs, z, minRise);   // (construyendo, saltar es saltar: subir rampas con pared)
+}
+// Pared construida sin nada donde subirse detrás: se trepa y se pasa al otro lado, donde se cae. La
+// cruza en perpendicular, por donde quepa el cuerpo entero (lo alto de la pared, o de la media pared
+// editada), si no hay otra encima, ni un techo, ni algo pegado al otro lado.
+const VAULT_DIST = 0.2;   // hasta 1,6 m de la pared
+function findVault(p, match, dirs, z, minRise) {
+    if (!match.builds || !match.builds.length) return null;
+    const now = Date.now(), noWall = (q) => q.kind !== 'wall';
+    for (const [dx, dy] of dirs) {
+        // La pared que tiene delante, en el eje hacia el que más va (las paredes van en x o en y)
+        const n = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+        let dist = Infinity, low = Infinity;   // low: lo alto de la pared más baja que tiene delante
+        for (const h of [0.5, 1.0, 1.7]) {
+            const hit = Builds.segmentHit(match, p.x, p.y, z + h, p.x + n[0] * VAULT_DIST, p.y + n[1] * VAULT_DIST, z + h, now, noWall);
+            if (!hit) continue;
+            dist = Math.min(dist, hit.t * VAULT_DIST);
+            low = Math.min(low, Builds.bottomOf(hit.piece) + Builds.LEVEL_H - z);
+        }
+        if (dist === Infinity) continue;
+        // En cuesta, la pared medio enterrada lleva otra encima puesta sola (Builds.autoWallLvl): son la
+        // misma pared para quien la construye, así que se trepan las dos
+        const reach = low < 2.3 ? Math.max(MANTLE_REACH, low + Builds.LEVEL_H + 0.1) : MANTLE_REACH;
+        const d = dist + Builds.BODY_R + 0.04, x = p.x + n[0] * d, y = p.y + n[1] * d;
+        if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
+        // Al otro lado tiene que haber donde caer (no dentro de una roca, agua…)
+        const g = World.heightAt(x, y), land = groundUnder(match, x, y, z + reach - 1.3);
+        if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || land > g + 1.5 || objSurfaceAt(x, y) > -Infinity)) continue;
+        const roof = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z), World.thinCeilingAt(p.x, p.y, z));
+        for (let top = Math.ceil((z + minRise) * 10) / 10; top <= z + reach; top += 0.1) {
+            if (top + 0.2 + HEAD_H > roof) break;
+            if (land > top) continue;
+            const up = { z: top, isHuman: true, airborne: true };
+            if (Builds.moveBlocked(match, up, p.x, p.y, x, y)) continue;
+            if (Builds.mapMoveBlocked(up, p.x, p.y, x, y) || World.thinBlocked(p.x, p.y, x, y, top)) break;
+            if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top), World.thinCeilingAt(x, y, top)) < top + 0.2 + HEAD_H) break;
+            return { sx: p.x, sy: p.y, x, y, top: top + 0.2, over: true };   // (+0,2: moveBlocked perdona los pies un poco por debajo del borde)
+        }
+    }
     return null;
 }
 function tryMantle(p, match, inp, z, now, minRise) {
     const m = findMantle(p, match, inp, z, minRise);
     if (!m) return false;
     // Cuanto más alto, más tarda (1 m: ~0,4 s; una pared entera: ~0,8 s)
-    p._mantle = { x0: m.sx, y0: m.sy, z0: z, x1: m.x, y1: m.y, z1: m.top, t0: now, dur: 280 + 130 * (m.top - z) };
+    p._mantle = { x0: m.sx, y0: m.sy, z0: z, x1: m.x, y1: m.y, z1: m.top, over: !!m.over, t0: now, dur: 280 + 130 * (m.top - z) };
     p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
     if (p.sliding) endSlide(p, false);
     return true;
@@ -583,6 +622,7 @@ function mantleStep(p, now) {
     p._mantle = null; p.airborne = false; p._fallFrom = null; p.z = m.z1;
     const d = Math.hypot(m.x1 - m.x0, m.y1 - m.y0) || 1;
     p._vel = [(m.x1 - m.x0) / d * RUN * 0.5, (m.y1 - m.y0) / d * RUN * 0.5];
+    if (m.over) { p.airborne = true; p._coyote = 0; p._fallFrom = m.z1; }   // ha pasado la pared: cae al otro lado
 }
 
 // ---------- Acciones (las llama la vista con el ratón y el teclado) ----------
