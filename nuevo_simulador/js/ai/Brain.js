@@ -363,7 +363,7 @@ function pointsBias(match, p) {
     const gp = p.globalPlayer || {};
     const sim = typeof window !== 'undefined' ? window.sim : null;
     const played = gp.gamesPlayed || 0;
-    const maxGames = (sim && sim.maxGames) || 10;
+    const maxGames = (sim && (sim.totalGames || sim.maxGames)) || 10;   // (totalGames: Grand Finals en dos días)
     if (!played) return 0;
     const total = Math.max(1, p.tournamentTotalPlayersAtStart || 1);
     const rank = Math.max(1, p.tournamentRankAtStart || total);

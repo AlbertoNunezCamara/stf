@@ -1,7 +1,7 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
+import { dailySpotMoves, grandsNightMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
@@ -326,7 +326,8 @@ class CalendarEvent {
 // Imagen de un torneo en el calendario. Las Cash Cup Solo/Duos usan las de la Cash Cup; Kill Race usa la suya (KILL_RACE.png).
 const TOURNAMENT_IMG = {
     SOLO_CASH_CUP_OPEN: 'CASH_CUP_OPEN', DUOS_CASH_CUP_OPEN: 'CASH_CUP_OPEN', ELIMINATION_CUP: 'ELIMINATION',
-    SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL'
+    SOLO_CASH_CUP_FINAL: 'CASH_CUP_FINAL', DUOS_CASH_CUP_FINALS: 'CASH_CUP_FINAL',
+    FNCS_GRAND_FINALS_D1: 'FNCS_GRAND_FINALS', FNCS_GRAND_FINALS_D2: 'FNCS_GRAND_FINALS'
 };
 const tournamentImg = (presetId) => `img/torneos/${TOURNAMENT_IMG[presetId] || presetId}.png`;
 
@@ -356,6 +357,61 @@ function resultRows(event, results = event?.results || []) {
 }
 
 // --- SEASON CALENDAR GENERATION ---
+
+// --- GRAND FINALS EN DOS DÍAS ---
+// Son dos eventos: el Día 1 (sábado) y el Día 2 (domingo, gfDay 2, qualifiesFrom = Día 1). Al acabar el Día 1
+// se guarda en él gfState (puntos, kills, victorias, historial... de cada finalista) y el Día 2 empieza con
+// eso. Lo que vale (PR, campeón) es la clasificación global al acabar el Día 2, que además guarda en days
+// las de cada día: [[id, puesto, puntos, kills], ...]. Las carreras antiguas pueden tener una final de un solo
+// evento ya jugada (FNCS_GRAND_FINALS).
+const isGrandFinal = (e) => e?.presetId === 'FNCS_GRAND_FINALS' || e?.presetId === 'FNCS_GRAND_FINALS_D2'; // la que da el título
+const GF_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'totalTimeAlive',
+    'totalDamageDealt', 'totalDamageTaken', 'totalDistanceTraveled', 'totalTimeInStorm', 'totalHeadshots',
+    'totalChestsOpened', 'totalStormSurgeDamageTaken', 'bestWinKills'];
+const GF_GAMES = 12;
+
+// Mismo orden de desempate que la clasificación en vivo: puntos, victorias, media de kills y media de posición
+function gfCompare(a, b) {
+    const avg = (p, k) => p.gamesPlayed ? p[k] / p.gamesPlayed : 0;
+    return b.totalPoints - a.totalPoints || b.totalWins - a.totalWins || avg(b, 'totalKills') - avg(a, 'totalKills')
+        || avg(a, 'sumOfPlacements') - avg(b, 'sumOfPlacements');
+}
+
+function newGfPlayer(p, carry) {
+    const c = carry?.players[p.id] || {};
+    const out = { id: p.id, nombre: p.nombre, matchHistory: [...(c.matchHistory || [])] };
+    GF_FIELDS.forEach(k => { out[k] = c[k] || 0; });
+    return out;
+}
+
+// Apunta una partida simulada (rápida o instantánea) a un finalista
+function gfAddGame(s, { matchId, rank, kills, points }) {
+    s.sumOfPlacements += rank;
+    if (rank === 1) { s.totalWins++; s.bestWinKills = Math.max(s.bestWinKills, kills); }
+    s.matchHistory.unshift({ matchId, rank, kills, points, timestamp: Date.now() - (1000 - matchId) * 1000, timeAlive: 0 });
+}
+
+function makeGrandFinals(saturday, sunday, opts = {}) {
+    const d1 = new CalendarEvent(saturday, 'FNCS_GRAND_FINALS_D1', 'FNCS Grand Finals · Día 1', 10);
+    if (opts.id) d1.id = opts.id;
+    const d2 = new CalendarEvent(sunday, 'FNCS_GRAND_FINALS_D2', 'FNCS Grand Finals · Día 2', 10, { qualifiesFrom: d1.id, qualifyTop: opts.size || 16 });
+    d1.gfDay = 1; d2.gfDay = 2;
+    d1.fncsPhase = d2.fncsPhase = 'GRAND_FINALS';
+    return [d1, d2];
+}
+
+// Carreras guardadas con la Grand Finals aún por jugar en un solo evento: pasa a ser de dos días
+function migrateGrandFinals(career) {
+    const i = career.calendar.findIndex(e => e.presetId === 'FNCS_GRAND_FINALS' && e.status === 'SCHEDULED');
+    if (i < 0) return;
+    const old = career.calendar[i];
+    // (si está a medias en directo se termina como empezó)
+    if (dateBefore(old.date, career.currentDate) || window.hasResumableCareerTournament?.(old.id)) return;
+    const days = makeGrandFinals(old.date, addDays(old.date, 1), { id: old.id, size: career.lobbySize });
+    days.forEach(e => { e.fncsIds = old.fncsIds; });
+    career.calendar.splice(i, 1, ...days);
+    sortEvents(career.calendar);
+}
 
 function sortEvents(events) {
     return events.sort((a, b) => {
@@ -555,12 +611,11 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
     lcqFinal.fncsPhase = 'LCQ';
     events.push(lcqFinal);
 
-    // Grand Finals - Week 11 (Sábado y Domingo, se marca en Sábado el evento principal de 2 días)
+    // Grand Finals - Week 11: Día 1 (sábado) y Día 2 (domingo)
     const gfWeekOffset = 10 * 7;
     const gfDate = addDays(baseMonday, gfWeekOffset + 5); // Sábado
-    const grandFinals = new CalendarEvent(gfDate, 'FNCS_GRAND_FINALS', 'FNCS Grand Finals', 10);
-    grandFinals.fncsPhase = 'GRAND_FINALS';
-    events.push(grandFinals);
+    const [grandFinals, grandFinals2] = makeGrandFinals(gfDate, addDays(gfDate, 1), { size: F.L });
+    events.push(grandFinals, grandFinals2);
 
     // Store bracket event IDs for participant resolution
     upper1._semiIds = { upper2: upper2.id, lower2: lower2.id };
@@ -579,7 +634,7 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
         lcqOpen: lcqOpen.id, lcqFinal: lcqFinal.id,
         grandFinals: grandFinals.id
     };
-    [upper1, lower1, upper2, lower2, upper3, lower3, lcqOpen, lcqFinal, grandFinals].forEach(e => {
+    [upper1, lower1, upper2, lower2, upper3, lower3, lcqOpen, lcqFinal, grandFinals, grandFinals2].forEach(e => {
         e.fncsIds = fncsIds;
     });
 
@@ -688,7 +743,7 @@ function fastSimMatch(players, scoring, playersPerMatch, form = null) {
             const rank = i + 1;
             const pts = (scoring.placements[rank] || 0) + x.kills * scoring.kill;
             const prev = matchResults.get(x.p.id) || { points: 0, kills: 0 };
-            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills });
+            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills, rank });
         });
     }
 
@@ -868,7 +923,8 @@ class Career {
         const multiplier = event.prMultiplier || preset?.prMultiplier || 1;
         const totalPlayers = resultRows(event, results).length; // en Duos, número de dúos (los puestos son por dúo)
 
-        results.forEach(r => {
+        // (Día 1 de las Grand Finals: PR, kills... se dan al acabar el Día 2, con la clasificación global)
+        if (event.gfDay !== 1) results.forEach(r => {
             const cp = this.players.find(p => p.id === r.id);
             if (!cp) return;
 
@@ -884,7 +940,7 @@ class Career {
             cp.lifetimeKills += r.kills;
             cp.lifetimePoints += r.points;
             cp.lifetimeEventsPlayed++;
-            if (event.presetId === 'FNCS_GRAND_FINALS' && r.rank === 1) cp.titles++;
+            if (isGrandFinal(event) && r.rank === 1) cp.titles++;
 
             cp.eventResults.push({
                 eventId: event.id,
@@ -906,7 +962,8 @@ class Career {
             date: event.date,
             dateString: dateToString(event.date),
             presetId: event.presetId,
-            results
+            results,
+            ...(event.days ? { days: event.days } : {})
         });
 
         // Datos reales por spot (rendimiento frente a lo esperable), prestigio del spot y descontento
@@ -917,9 +974,68 @@ class Career {
             recordEventSpotData(this, evPlayers, results, multiplier);
             evPlayers.forEach(p => { p.spot = p._soloSpot; p._restless = p._soloRestless; delete p._soloSpot; delete p._soloRestless; });
             afterDuoEvent(this, event, results);
+        } else if (event.gfDay) {
+            // Cada día cuenta para el spot con el que se jugó, con la clasificación de ese día
+            const day = event.days ? event.days[1].map(d => ({ id: d[0], rank: d[1] })) : results;
+            recordEventSpotData(this, evPlayers, day, multiplier / 2);
         } else {
             recordEventSpotData(this, evPlayers, results, multiplier);
         }
+    }
+
+    // Lo que trae cada finalista del Día 1 (null si no es el Día 2 de las Grand Finals)
+    _gfCarry(event) {
+        if (event.gfDay !== 2) return null;
+        return this.calendar.find(e => e.id === event.qualifiesFrom)?.gfState || null;
+    }
+
+    // Fin de un día de las Grand Finals. players: finalistas con sus totales (GF_FIELDS + matchHistory).
+    // Día 1: lo guarda para mañana. Día 2: saca la clasificación de cada día (la global son los results).
+    _gfClose(event, players, extra = {}) {
+        if (event.gfDay === 1) {
+            const state = { players: {}, matchCount: 0, ...extra };
+            players.forEach(p => {
+                const s = { matchHistory: (p.matchHistory || []).map(h => ({ ...h, prevDay: true })) };
+                GF_FIELDS.forEach(k => { s[k] = p[k] || 0; });
+                state.players[p.id] = s;
+                state.matchCount = Math.max(state.matchCount, ...s.matchHistory.map(h => h.matchId || 0));
+            });
+            event.gfState = state;
+        } else if (event.gfDay === 2) {
+            const d1 = this.calendar.find(e => e.id === event.qualifiesFrom);
+            const carry = d1?.gfState;
+            if (!carry) return;
+            const rows = (list) => list.sort(gfCompare).map((p, i) => [p.id, i + 1, p.totalPoints, p.totalKills]);
+            const day2 = players.map(p => {
+                const c = carry.players[p.id] || {}, o = { id: p.id };
+                ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements'].forEach(k => { o[k] = (p[k] || 0) - (c[k] || 0); });
+                return o;
+            });
+            event.days = [(d1.results || []).map(r => [r.id, r.rank, r.points, r.kills]), rows(day2)];
+            delete d1.gfState; // ya no hace falta (ocupaba sitio en el guardado)
+        }
+    }
+
+    // Noche del sábado al domingo de las Grand Finals: algún finalista se replantea su spot
+    _grandsNight() {
+        const d2 = this.calendar.find(e => e.gfDay === 2 && e.status === 'SCHEDULED' && !e.nightDone);
+        const d1 = d2 && this.calendar.find(e => e.id === d2.qualifiesFrom && e.status === 'COMPLETED');
+        if (!d1) return null;
+        d2.nightDone = true;
+        const finalists = this.getEventParticipants(d2);
+        const moves = grandsNightMoves(this, finalists, d1.results || []);
+        if (moves.length) {
+            this._logSpotMoves(moves, 'FNCS Grand Finals');
+            this.addBulletin({ type: 'spotMoves', kind: 'noche', eventName: 'FNCS Grand Finals', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to })) });
+        }
+        return new Set(finalists);
+    }
+
+    _logSpotMoves(moves, eventName = '') {
+        moves.forEach(m => {
+            m.player.spotHistory = m.player.spotHistory || [];
+            m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName });
+        });
     }
 
     // --- Cambios de spot día a día ---
@@ -927,12 +1043,10 @@ class Career {
     // tablón (un anuncio por día con cambios) y en el historial de spots de cada jugador.
     _spotDay(nextEvent, daysToNext) {
         dailyDuoMoves(this); // dúos: nuevos, splits, fichajes y spot de dúo (duos.js)
-        const moves = dailySpotMoves(this, nextEvent, daysToNext);
+        const finalists = this._grandsNight(); // (los finalistas ya han decidido esa noche)
+        const moves = dailySpotMoves(this, nextEvent, daysToNext, finalists);
         if (!moves.length) return;
-        moves.forEach(m => {
-            m.player.spotHistory = m.player.spotHistory || [];
-            m.player.spotHistory.push({ date: { ...this.currentDate }, dateString: dateToString(this.currentDate), from: m.from, to: m.to, eventName: '' });
-        });
+        this._logSpotMoves(moves);
         this.addBulletin({ type: 'spotMoves', kind: 'dia', moves: moves.map(m => ({ id: m.player.id, nombre: m.player.nombre, from: m.from, to: m.to, ...(m.reason ? { reason: m.reason } : {}) })) });
     }
 
@@ -962,6 +1076,19 @@ class Career {
             results = this._simulateEliminationInstant(participants, config, form);
         } else if (config.isDuos) {
             results = this._simulateDuosInstant(event, participants, config, form);
+        } else if (event.gfDay) {
+            const carry = this._gfCarry(event);
+            const acc = new Map(participants.map(p => [p.id, newGfPlayer(p, carry)]));
+            for (let g = 1; g <= config.maxGames; g++) {
+                fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
+                    const a = acc.get(id);
+                    a.totalPoints += v.points; a.totalKills += v.kills; a.gamesPlayed++;
+                    gfAddGame(a, { matchId: (carry?.matchCount || 0) + g, rank: v.rank, kills: v.kills, points: v.points });
+                });
+            }
+            const list = [...acc.values()].sort(gfCompare);
+            results = list.map((r, i) => ({ id: r.id, nombre: r.nombre, points: r.totalPoints, kills: r.totalKills, gamesPlayed: r.gamesPlayed, rank: i + 1 }));
+            this._gfClose(event, list);
         } else {
             const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
             for (let g = 0; g < config.maxGames; g++) {
@@ -1159,7 +1286,7 @@ class Career {
                 case 'FNCS_UPPER3_REBOOT': return done(ids.upper2) && done(ids.lower2);
                 case 'FNCS_LOWER3': return done(ids.upper2) && done(ids.lower2) && done(ids.upper3);
                 case 'FNCS_LCQ_OPEN': return all(semis);
-                case 'FNCS_GRAND_FINALS': return all(semis) && done(ids.lcqFinal);
+                case 'FNCS_GRAND_FINALS': case 'FNCS_GRAND_FINALS_D1': return all(semis) && done(ids.lcqFinal);
             }
         }
         return true;
@@ -1450,6 +1577,14 @@ class Career {
             const topIds = openResults.slice(0, event.qualifyTop || F.lcqTop).map(r => r.id);
             return this.players.filter(p => topIds.includes(p.id));
         }
+        if (event.gfDay === 2) {
+            // Día 2: los mismos del Día 1
+            const day1 = this.calendar.find(e => e.id === event.qualifiesFrom);
+            if (day1?.status === 'COMPLETED' && day1.results) {
+                const inDay1 = new Set(day1.results.map(r => r.id));
+                return this.players.filter(p => inDay1.has(p.id));
+            }
+        }
         if (event.fncsPhase === 'GRAND_FINALS') {
             // Collect all grands qualifiers from brackets
             const qualified = this._collectGrandsQualified(ids);
@@ -1683,6 +1818,15 @@ class Career {
             // Marca el torneo como perteneciente a este evento de Carrera: así main.js sabe
             // que al terminar (o al pulsar "Volver") debe resolverlo aquí, no en el menú.
             launchConfig.careerEvent = { id: event.id };
+            if (event.gfDay) {
+                // Grand Finals en dos días: el Día 2 sigue con lo del Día 1 (main.js aplica carry)
+                launchConfig.totalGames = GF_GAMES;
+                const carry = this._gfCarry(event);
+                if (carry) {
+                    launchConfig.carry = carry;
+                    launchConfig.maxGames = config.maxGames + Math.max(...Object.values(carry.players).map(p => p.gamesPlayed));
+                }
+            }
             if (config.isDuos) {
                 const inEvent = new Set(playerDataList.map(p => p.id));
                 launchConfig.duoPairs = this._duoPairsFor(event)
@@ -1739,7 +1883,9 @@ class Career {
 
         const scoring = config.scoring;
         const playersPerMatch = config.playersPerMatch;
-        const maxGames = config.maxGames;
+        // Grand Finals, Día 2: cada uno sigue con lo que hizo el Día 1
+        const carry = this._gfCarry(event);
+        const maxGames = config.maxGames + (carry ? Math.max(...Object.values(carry.players).map(p => p.gamesPlayed)) : 0);
         const singleLobby = playerDataList.length <= playersPerMatch;
         // 30 s de simulación rápida equivalen a 25 min de torneo; se suman los minutos extra de la Carrera
         const SIM_DURATION = singleLobby ? Infinity : Math.round(30000 * ((config.maxTime || 35) + CAREER_MULTI_LOBBY_EXTRA_MIN) / 25);
@@ -1749,13 +1895,13 @@ class Career {
         // Player tournament state
         const pState = new Map();
         playerDataList.forEach(p => {
-            pState.set(p.id, { ...p, gamesPlayed: 0, totalPoints: 0, totalKills: 0, inMatch: false });
+            pState.set(p.id, { ...p, gamesPlayed: 0, totalPoints: 0, totalKills: 0, ...(event.gfDay ? newGfPlayer(p, carry) : {}), inMatch: false });
         });
 
         // Queue (shuffled)
         const queue = playerDataList.map(p => p.id).sort(() => Math.random() - 0.5);
         const activeMatches = [];
-        let matchCounter = 0;
+        let matchCounter = carry?.matchCount || 0;
         let totalMatchesCreated = 0;
         const simStart = Date.now();
         let noMoreMatches = false;
@@ -1904,6 +2050,7 @@ class Career {
                 const ps = pState.get(winner.id);
                 ps.totalPoints += placementPts + killPts;
                 ps.totalKills += winner.matchKills;
+                if (event.gfDay) gfAddGame(ps, { matchId: m.id, rank: 1, kills: winner.matchKills, points: placementPts + killPts });
                 ps.inMatch = false;
                 if (ps.gamesPlayed < maxGames) queue.push(winner.id);
             }
@@ -1914,6 +2061,7 @@ class Career {
                 const kills = m.kills.get(e.id) || 0;
                 ps.totalKills += kills;
                 ps.totalPoints += kills * scoring.kill;
+                if (event.gfDay) gfAddGame(ps, { matchId: m.id, rank: e.placement, kills, points: (scoring.placements[e.placement] || 0) + kills * scoring.kill });
             });
 
             const elapsed = ((Date.now() - simStart) / 1000).toFixed(1);
@@ -1967,11 +2115,12 @@ class Career {
 
         const finishTournament = () => {
             const results = [...pState.values()]
-                .sort((a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills)
+                .sort(event.gfDay ? gfCompare : (a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills)
                 .map((r, i) => ({ id: r.id, nombre: r.nombre, points: r.totalPoints, kills: r.totalKills, rank: i + 1, gamesPlayed: r.gamesPlayed }));
 
             event.results = results;
             event.status = 'COMPLETED';
+            career._gfClose(event, [...pState.values()]);
 
             career.applyEventResults(event, results);
 
@@ -2027,6 +2176,7 @@ class Career {
 
         event.results = results;
         event.status = 'COMPLETED';
+        if (event.gfDay) this._gfClose(event, sim.allPlayers, { matchCount: sim.matchIdCounter, killLog: sim.killLog, matchParticipants: sim.matchParticipants, deathHeatmap: sim.deathHeatmap });
 
         // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo),
         // y cómo les fue en cada spot probado: la carrera lo recuerda
@@ -2054,7 +2204,7 @@ class Career {
         this.recomputeAllPR();
 
         // Campeón de la temporada: el ganador de la Grand Finals si se completó.
-        const gfEvent = this.calendar.find(e => e.presetId === 'FNCS_GRAND_FINALS' && e.status === 'COMPLETED');
+        const gfEvent = this.calendar.find(e => isGrandFinal(e) && e.status === 'COMPLETED');
         const champion = gfEvent?.results?.[0]
             ? { id: gfEvent.results[0].id, nombre: gfEvent.results[0].nombre }
             : null;
@@ -2193,6 +2343,7 @@ class Career {
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize === 20 ? 20 : 16;
         const migrated = migrateCupCalendar(c); // calendario de cups anterior → el actual (sin tocar lo jugado)
+        migrateGrandFinals(c);
         if (migrated) console.log(`Carrera: calendario de cups actualizado (${migrated} eventos nuevos)`);
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
@@ -2759,7 +2910,7 @@ ${_fncsBracketHtml(F)}
                         <div class="format-phase-icon" style="background: rgba(251,191,36,0.15); color: #fbbf24;"><i class="fas fa-trophy"></i></div>
                         <div>
                             <div class="format-phase-title">La Gran Final</div>
-                            <div class="format-phase-text">${F.L} jugadores, 12 partidas en 2 dias. PR multiplicado x10. El torneo mas importante de la temporada.</div>
+                            <div class="format-phase-text">${F.L} jugadores, 12 partidas en 2 dias: 6 el sabado y 6 el domingo. Los puntos del Dia 1 se conservan y gana el primero de la clasificacion global. Entre un dia y otro los jugadores pueden cambiar de spot. PR multiplicado x10. El torneo mas importante de la temporada.</div>
                         </div>
                     </div>
                 </div>
@@ -2917,7 +3068,7 @@ function renderCareerUI(career) {
                             <span>${career.presetConfig(nextUpcoming.presetId)?.playersPerMatch || 16} jug/lobby</span>
                             <span>${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.elimination ? 'Sin límite de partidas' : `${TOURNAMENT_PRESETS[nextUpcoming.presetId]?.maxGames || 6} partidas`}</span>
                         </div>
-                        ${nextUpcoming.qualifiesFrom ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
+                        ${nextUpcoming.qualifiesFrom || nextUpcoming.gfDay ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
                         ${human ? (humanInNext
                             ? '<div class="career-you-chip career-you-in"><i class="fas fa-gamepad"></i> Participas</div>'
                             : `<div class="career-you-chip career-you-out"><i class="fas fa-ban"></i> ${nextUpcoming.qualifiesFrom || nextUpcoming.fncsPhase ? 'No te has clasificado' : 'No participas'}</div>`) : ''}
@@ -3396,7 +3547,7 @@ function _openBulletinModal(career, filter = 'all') {
                 </div>
             </div>`;
         }
-        const label = e.kind === 'duos' ? 'Spot de dúo' : e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
+        const label = e.kind === 'duos' ? 'Spot de dúo' : e.kind === 'torneo' ? 'Durante el torneo' : e.kind === 'manual' ? 'Cambio manual' : e.kind === 'dia' ? 'Durante la temporada' : e.kind === 'noche' ? 'Entre el Día 1 y el Día 2' : e.kind === 'previo' ? 'Antes del evento' : 'Tras el evento';
         const moves = _groupDuoMoves(career, e).map(m => `<div class="career-bulletin-move">${m.mate ? `${nameHtml(m)} x ${nameHtml(m.mate)}` : nameHtml(m)}: <span>${sp(m.from)}</span> <i class="fas fa-arrow-right"></i> <b>${sp(m.to)}</b>${m.reason === 'loot' ? ' <small title="Su spot tenía menos cofres de los que pide su nivel">(poco loot para su nivel)</small>' : ''}</div>`).join('');
         return `<div class="career-bulletin-item">
             <div class="career-bulletin-icon" style="color:#f472b6;"><i class="fas fa-shuffle"></i></div>
@@ -3574,11 +3725,11 @@ function _calEventCardHtml(career, ev) {
     const human = career.human;
     const color = info.preset?.color || '#8b5cf6';
     const mult = ev.prMultiplier ?? info.preset?.prMultiplier ?? 1;
-    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.elimination ? 'sin límite de partidas' : `${info.cfg.maxGames} partidas`} · PR ×${mult}` : '';
+    const fmt = info.cfg ? `${info.cfg.playersPerMatch} jug./partida · ${info.cfg.elimination ? 'sin límite de partidas' : `${info.cfg.maxGames} partidas`} · PR ×${mult}${ev.gfDay === 1 ? ' (al acabar el Día 2)' : ''}` : '';
     let who = '';
     if (info.participants === null) who = '<div class="cal-side-line cal-side-muted">Participantes por determinar (depende de rondas anteriores)</div>';
     else who = `<div class="cal-side-line">${info.participants} participantes${isDuosEvent(ev) ? ` (${Math.floor(info.participants / 2)} dúos)` : ''}${human ? (info.humanIn ? ' · <b class="cal-side-you">Participas</b>' : ' · No participas') : ''}</div>`;
-    const src = info.src ? `<div class="cal-side-line cal-side-muted">Clasifican los ${ev.qualifyTop} mejores de ${escapeHtmlCareer(info.src.name)}</div>` : '';
+    const src = ev.gfDay === 2 ? '<div class="cal-side-line cal-side-muted">Siguen los mismos jugadores, con los puntos del Día 1</div>' : info.src ? `<div class="cal-side-line cal-side-muted">Clasifican los ${ev.qualifyTop} mejores de ${escapeHtmlCareer(info.src.name)}</div>` : '';
     let top5 = '';
     if (info.completed && ev.results && ev.results.length) {
         const cutTop = info.cut?.top || 0;
@@ -4260,13 +4411,22 @@ function _openFormatsModal(career) {
 
 // --- EVENT RESULTS ---
 
-function showEventResults(event) {
+function showEventResults(event, view = 'global') {
     const title = document.getElementById('career-results-title');
     const body = document.getElementById('career-results-body');
     if (!title || !body) return;
 
     title.innerHTML = `<i class="fas fa-trophy"></i> ${event.name} — ${dateToLongString(event.date)}`;
+    // Grand Finals en dos días: clasificación global, del Día 1 y del Día 2
+    let rows = resultRows(event);
+    if (event.days && view !== 'global') {
+        const nameOf = new Map((event.results || []).map(r => [r.id, r.nombre]));
+        rows = event.days[view === 'd1' ? 0 : 1].map(d => ({ rank: d[1], nombre: nameOf.get(d[0]) || '', points: d[2], kills: d[3] }));
+    }
+    const tabs = event.days ? `<div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">${[['global', 'Global'], ['d1', 'Día 1'], ['d2', 'Día 2']]
+        .map(([k, t]) => `<button class="career-bulletin-chip${k === view ? ' active' : ''}" data-gf-view="${k}">${t}</button>`).join('')}</div>` : '';
     body.innerHTML = `
+        ${tabs}
         <table style="width: 100%; border-collapse: collapse;">
             <thead><tr style="border-bottom: 2px solid var(--accent-color);">
                 <th style="padding: 0.5rem; text-align: left;">Pos</th>
@@ -4275,7 +4435,7 @@ function showEventResults(event) {
                 <th style="padding: 0.5rem; text-align: right;">Kills</th>
             </tr></thead>
             <tbody>
-                ${resultRows(event).map(r => `
+                ${rows.map(r => `
                 <tr class="hover-row" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
                     <td style="padding: 0.5rem; font-weight: 800; color: ${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
                     <td style="padding: 0.5rem; font-weight: 700;">${r.nombre}</td>
@@ -4286,6 +4446,7 @@ function showEventResults(event) {
         </table>
     `;
 
+    body.querySelectorAll('[data-gf-view]').forEach(b => { b.onclick = () => showEventResults(event, b.dataset.gfView); });
     document.getElementById('career-results-modal').classList.add('active');
 }
 
