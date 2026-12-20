@@ -1,6 +1,6 @@
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { Player } from './Player.js';
-import { Match } from './Match.js';
+import { createMatch } from './matchFactory.js';
 import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
@@ -361,7 +361,7 @@ export class Simulation {
 
     // (la simulación a cámara rápida la cambia: fast/FastTournament.js juega cada partida en un hilo)
     makeMatch(players, teams) {
-        return new Match(this.matchIdCounter, players, this.allPlayers, this.scoring, (entity, info) => this.returnToQueue(entity, info), this.rebootMode, teams);
+        return createMatch({ id: this.matchIdCounter, players, allPlayers: this.allPlayers, scoring: this.scoring, onReturnToQueue: (entity, info) => this.returnToQueue(entity, info), rebootMode: this.rebootMode, teams });
     }
 
     createMatch() {

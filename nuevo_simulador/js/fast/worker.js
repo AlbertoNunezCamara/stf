@@ -11,8 +11,8 @@ Date.now = () => now;
 
 const ready = (async () => {
     const [W, CU, Builds, M, Lessons, Loot, copy] = await Promise.all([import('../World.js'), import('../constants_utils.js'),
-        import('../Builds.js'), import('../Match.js'), import('../ai/Lessons.js'), import('../Loot.js'), import('./worldCopy.js')]);
-    return { World: W.World, restoreWorld: W.restoreWorld, CU, Builds, Match: M.Match, Lessons, Loot, copy };
+        import('../Builds.js'), import('../matchFactory.js'), import('../ai/Lessons.js'), import('../Loot.js'), import('./worldCopy.js')]);
+    return { World: W.World, restoreWorld: W.restoreWorld, CU, Builds, createMatch: M.createMatch, Lessons, Loot, copy };
 })();
 
 // El mapa llega por un canal común: se serializa una vez para todos los hilos
@@ -57,7 +57,7 @@ function changes(o, last) {
 }
 
 function play(L, job) {
-    const { Match, Lessons } = L;
+    const { createMatch, Lessons } = L;
     now = job.at;
     const S = job.sim;
     const sim = self.sim = {
@@ -71,7 +71,10 @@ function play(L, job) {
     const teams = job.teams ? job.teams.map(t => ({ ...t, player1: byId.get(t.p1), player2: byId.get(t.p2) })) : null;
     const all = job.all.map(p => byId.get(p.id) || p);
     let back = [];
-    const match = new Match(job.id, job.players, all, S.scoring, (who, info) => back.push({ id: who.id, info: info || null }), S.rebootMode, teams);
+    const match = createMatch({
+        id: job.id, players: job.players, allPlayers: all, scoring: S.scoring, rebootMode: S.rebootMode, teams,
+        onReturnToQueue: (who, info) => back.push({ id: who.id, info: info || null }),
+    });
     match.elimFinal = job.elimFinal;
     match.elimPerGame = job.elimPerGame;
 
