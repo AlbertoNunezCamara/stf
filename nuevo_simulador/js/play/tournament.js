@@ -228,7 +228,7 @@ function watch() {
             $('tp-end-place').textContent = `#${place}`;
             $('tp-end-title').textContent = duo ? (place === 1 ? '¡Habéis ganado!' : 'Tu dúo ha sido eliminado')
                 : won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');
-            $('tp-end-stats').textContent = `${kills} bajas${duo ? ' del dúo' : ''} · ${Math.round(damage)} de daño` + (hist ? ` · +${hist.points} pts` : '');
+            $('tp-end-stats').textContent = `${kills} bajas${duo ? ' del dúo' : ''} · ${Math.round(damage)} de daño` + (hist ? ` · ${hist.points < 0 ? '' : '+'}${hist.points} pts` : '');
             $('tp-end').style.display = 'flex';
         }
     }

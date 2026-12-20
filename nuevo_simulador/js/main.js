@@ -202,7 +202,7 @@ function _idHash(id) {
 // (menor = mejor), 5) media de puntos/partida, 6) kills totales, 7) menos partidas
 // jugadas, 8) menor OVR, 9) aleatorio (estable mientras dure el torneo).
 function comparePlayersByRank(a, b) {
-    const cup = cupCompare(a, b);   // Reverse Cup (gana el que menos tiene) y Winners Cup (los que tienen plaza, primero)
+    const cup = cupCompare(a, b);   // Reverse Cup (cuentan las partidas sin jugar) y Winners Cup (los que tienen plaza, primero)
     if (cup) return cup;
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
     if ((b.totalWins || 0) !== (a.totalWins || 0)) return (b.totalWins || 0) - (a.totalWins || 0);
@@ -642,7 +642,7 @@ function sampleCutoffHistory(sortedByPoints) {
 function cupPanelHtml(cup) {
     const line = (a, b) => `<div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.3rem;"><span style="color:var(--text-secondary)">${a}</span><strong>${b}</strong></div>`;
     if (cup === 'bounty') return BOUNTY_TIERS.map(([to, pts], i) => line(`Top ${i ? BOUNTY_TIERS[i - 1][0] + 1 : 1}-${to}%`, `${pts} pts`)).join('') + line('Sin partidas jugadas', '2 pts');
-    if (cup === 'reverse') return line('Ganar la partida', '0 pts') + line('Último puesto', `${sim.scoring.placements[Object.keys(sim.scoring.placements).length]} pts`) + line('Cada baja', `${sim.scoring.kill} pt`) + line('Partida sin jugar', 'como un último puesto');
+    if (cup === 'reverse') return line('Ganar la partida', '0 pts') + line('Último puesto', `${sim.scoring.placements[Object.keys(sim.scoring.placements).length]} pts`) + line('Cada baja', `${sim.scoring.kill > 0 ? '+' : ''}${sim.scoring.kill} pt`) + line('Partida sin jugar', 'como un último puesto');
     const left = winsLeft(sim), me = sim.human && sim.humanEntry(), ok = me && isQualified(sim, me), out = me && !ok && !left;
     const [bg, col, icon, text] = ok ? ['16,185,129', '#34d399', 'trophy', 'CLASIFICADO'] : out ? ['239,68,68', '#f87171', 'xmark', 'FUERA'] : ['234,179,8', '#facc15', 'hourglass-half', 'SIN PLAZA'];
     return `${me ? `<div style="display:flex; align-items:center; justify-content:space-between; padding:0.55rem 0.7rem; border-radius:10px; margin-bottom:0.6rem; font-weight:800; background:rgba(${bg},0.15); border:1px solid rgba(${bg},0.5); color:${col};">
@@ -672,7 +672,7 @@ function updateElimPanel() {
     }
     if (cut) cut.style.display = 'none';
     if (cup) {
-        const T = { winners: ['CLASIFICACIÓN A LA FINAL', 'Ganando una partida se consigue plaza.'], bounty: ['PUNTOS POR BAJA', 'Según el puesto del rival en el torneo al empezar la partida.'], reverse: ['CLASIFICACIÓN AL REVÉS', 'Gana quien menos puntos tiene.'] }[cup];
+        const T = { winners: ['CLASIFICACIÓN A LA FINAL', 'Ganando una partida se consigue plaza.'], bounty: ['PUNTOS POR BAJA', 'Según el puesto del rival en el torneo al empezar la partida.'], reverse: ['LOS PUESTOS RESTAN', 'Gana quien menos puntos pierde.'] }[cup];
         if (title) title.textContent = T[0];
         if (desc) desc.textContent = T[1];
         box.innerHTML = cupPanelHtml(cup);
@@ -3794,7 +3794,7 @@ function buildHistorySectionHTML(history, label, color, activeMatchId) {
                                         <td style="padding: 0.75rem 0.5rem;">#${h.matchId}</td>
                                         <td style="color: ${h.rank === 1 ? 'var(--success-color)' : (h.rank <= 3 ? '#fbbf24' : 'white')}; font-weight: ${h.rank <= 3 ? '800' : '400'};">#${h.rank}</td>
                                         <td>${h.kills} ☠️</td>
-                                        <td style="color: var(--accent-color); font-weight: 600;">+${h.points}</td>
+                                        <td style="color: var(--accent-color); font-weight: 600;">${h.points < 0 ? '' : '+'}${h.points}</td>
                                         <td style="color: #f59e0b;">${formatTime(h.timeAlive)}</td>
                                     </tr>
                                 `).join('');
