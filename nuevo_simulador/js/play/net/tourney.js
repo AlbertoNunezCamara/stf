@@ -527,7 +527,7 @@ function hostStatus(h) {
     const g = all.find(p => p.id === h.pid);
     if (!g) return;
     // En dúos puntúa el equipo: su total y su puesto entre dúos (main.js)
-    const duo = s.isDuos && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
+    const duo = (s.isDuos || s.reverse) && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
     const total = duo ? duo.points : g.totalPoints || 0;
     const rank = duo ? duo.rank : 1 + all.filter(p => (p.totalPoints || 0) > total).length;
     const of = duo ? duo.total : all.length;

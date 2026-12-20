@@ -278,7 +278,6 @@ export class Simulation {
             if (allDone || (timeUp && noActive)) {
                 this._completed = true;
                 this.isRunning = false;
-                Cups.onComplete(this);
                 clearInterval(this.loopId);
                 Clock.release();
                 this.logGlobal('Torneo finalizado.');

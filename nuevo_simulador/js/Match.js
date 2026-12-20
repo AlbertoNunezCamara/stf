@@ -68,8 +68,9 @@ export class Match {
         }
 
         // Snapshot ranking at match start (static while the player is alive)
+        const dir = scoring?.placements?.[1] < 0 ? -1 : 1;   // (Reverse Cup: va mejor quien menos puntos tiene)
         const tournamentSortedAtStart = [...allTournamentPlayers].sort(
-            (a, b) => (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0)
+            (a, b) => ((b.totalPoints || 0) - (a.totalPoints || 0)) * dir || (b.totalKills || 0) - (a.totalKills || 0)
         );
         const totalTournamentPlayersAtStart = tournamentSortedAtStart.length || 1;
         this.participants.forEach(p => {
@@ -164,7 +165,7 @@ export class Match {
         // Stats are additive (Max 300 total: 100+100+100), so we just divide by player count to get the average score.
         const avgStats = totalStatsSum / this.participants.length;
 
-        const sortedGlobals = [...globalPlayers].sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0));
+        const sortedGlobals = [...globalPlayers].sort((a, b) => ((b.totalPoints || 0) - (a.totalPoints || 0)) * dir);
         const top25Index = Math.floor(sortedGlobals.length * 0.25);
         const top25Score = sortedGlobals[top25Index] ? (sortedGlobals[top25Index].totalPoints || 0) : 0;
 
@@ -173,7 +174,7 @@ export class Match {
         const lobbyAvgPoints = lobbyPointsSum / this.participants.length;
 
         // USER REQUEST: Top 25% score must be at least 50
-        this.isStackedLobby = (avgStats > 180) || (lobbyAvgPoints > top25Score && top25Score >= 50);
+        this.isStackedLobby = (avgStats > 180) || (lobbyAvgPoints * dir > top25Score * dir && top25Score >= 50);
         // Open o lobby cerrado (finales, rondas, heats): cambia cómo juega la IA (ai/Brain.js)
         this.lobbyType = (typeof window !== 'undefined' && window.sim && window.sim.lobbyType) || 'open';
         if (this.lobbyType === 'closed') this.isStackedLobby = true;
@@ -1222,7 +1223,7 @@ export class Match {
                 const team = p.teamRef;
                 const mate = p.teammate;
                 const pts = this.scoring.placements[1] || 0;
-                this.log(`¡${team.player1.nombre} y ${team.player2.nombre} ganan la partida! (1º -> +${pts}pts)`, "success");
+                this.log(`¡${team.player1.nombre} y ${team.player2.nombre} ganan la partida! (1º -> ${pts < 0 ? '' : '+'}${pts}pts)`, "success");
 
                 if (!team.matchHistory.some(h => h.matchId === this.id && h.rank === 1)) {
                     const mateSnap = mate
@@ -1283,7 +1284,7 @@ export class Match {
                 // ===== SOLO: comportamiento original, intacto =====
                 const global = p.globalPlayer;
                 const pts = this.scoring.placements[1] || 0;
-                this.log(`¡${winner.nombre} gana la partida! (1º -> +${pts}pts)`, "success");
+                this.log(`¡${winner.nombre} gana la partida! (1º -> ${pts < 0 ? '' : '+'}${pts}pts)`, "success");
 
                 if (!global.matchHistory.some(h => h.matchId === this.id && h.rank === 1)) {
                     global.totalPoints += pts;
@@ -1306,7 +1307,7 @@ export class Match {
                         timeAlive: p.timeAlive || 0
                     });
                     // Freeze final ranking
-                    const sorted = [...this.allPlayersInTournament].sort((a, b) => b.totalPoints - a.totalPoints || b.totalKills - a.totalKills);
+                    const sorted = [...this.allPlayersInTournament].sort((a, b) => (b.totalPoints - a.totalPoints) * (this.scoring.placements[1] < 0 ? -1 : 1) || b.totalKills - a.totalKills);
                     p.tournamentRankAtEnd = sorted.findIndex(x => x.id === global.id) + 1;
                 }
 

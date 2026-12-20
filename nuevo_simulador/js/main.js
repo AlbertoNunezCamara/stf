@@ -202,7 +202,7 @@ function _idHash(id) {
 // (menor = mejor), 5) media de puntos/partida, 6) kills totales, 7) menos partidas
 // jugadas, 8) menor OVR, 9) aleatorio (estable mientras dure el torneo).
 function comparePlayersByRank(a, b) {
-    const cup = cupCompare(a, b);   // Reverse Cup (cuentan las partidas sin jugar) y Winners Cup (los que tienen plaza, primero)
+    const cup = cupCompare(a, b);   // Reverse Cup (gana el que menos tiene) y Winners Cup (los que tienen plaza, primero)
     if (cup) return cup;
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
     if ((b.totalWins || 0) !== (a.totalWins || 0)) return (b.totalWins || 0) - (a.totalWins || 0);
@@ -642,7 +642,7 @@ function sampleCutoffHistory(sortedByPoints) {
 function cupPanelHtml(cup) {
     const line = (a, b) => `<div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.3rem;"><span style="color:var(--text-secondary)">${a}</span><strong>${b}</strong></div>`;
     if (cup === 'bounty') return BOUNTY_TIERS.map(([to, pts], i) => line(`Top ${i ? BOUNTY_TIERS[i - 1][0] + 1 : 1}-${to}%`, `${pts} pts`)).join('') + line('Sin partidas jugadas', '2 pts');
-    if (cup === 'reverse') return line('Ganar la partida', '0 pts') + line('Último puesto', `${sim.scoring.placements[Object.keys(sim.scoring.placements).length]} pts`) + line('Cada baja', `${sim.scoring.kill > 0 ? '+' : ''}${sim.scoring.kill} pt`) + line('Partida sin jugar', 'como un último puesto');
+    if (cup === 'reverse') return line('Puntos al empezar', `${sim.reverse.start}`) + line('Ganar la partida', `${sim.scoring.placements[1]} pts`) + line('Último puesto', 'no resta') + line('Cada baja', `${sim.scoring.kill} pt`);
     const left = winsLeft(sim), me = sim.human && sim.humanEntry(), ok = me && isQualified(sim, me), out = me && !ok && !left;
     const [bg, col, icon, text] = ok ? ['16,185,129', '#34d399', 'trophy', 'CLASIFICADO'] : out ? ['239,68,68', '#f87171', 'xmark', 'FUERA'] : ['234,179,8', '#facc15', 'hourglass-half', 'SIN PLAZA'];
     return `${me ? `<div style="display:flex; align-items:center; justify-content:space-between; padding:0.55rem 0.7rem; border-radius:10px; margin-bottom:0.6rem; font-weight:800; background:rgba(${bg},0.15); border:1px solid rgba(${bg},0.5); color:${col};">
@@ -672,7 +672,7 @@ function updateElimPanel() {
     }
     if (cut) cut.style.display = 'none';
     if (cup) {
-        const T = { winners: ['CLASIFICACIÓN A LA FINAL', 'Ganando una partida se consigue plaza.'], bounty: ['PUNTOS POR BAJA', 'Según el puesto del rival en el torneo al empezar la partida.'], reverse: ['LOS PUESTOS RESTAN', 'Gana quien menos puntos pierde.'] }[cup];
+        const T = { winners: ['CLASIFICACIÓN A LA FINAL', 'Ganando una partida se consigue plaza.'], bounty: ['PUNTOS POR BAJA', 'Según el puesto del rival en el torneo al empezar la partida.'], reverse: ['CUENTA ATRÁS', 'Los puestos y las bajas restan: gana quien menos puntos tiene.'] }[cup];
         if (title) title.textContent = T[0];
         if (desc) desc.textContent = T[1];
         box.innerHTML = cupPanelHtml(cup);
@@ -1665,7 +1665,7 @@ function createTournamentSim(players, config, Sim = Simulation) {
     if (config.elimination) s.elimination = { ...config.elimination };
     if (config.winners) s.winners = { seats: config.winners.seats, done: [] };   // (copas especiales: cupRules.js)
     if (config.bounty) s.bounty = true;
-    if (config.reverse) setReverse(s);
+    if (config.reverse) setReverse(s, true);
     s.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
     if (config.carry) applyDayCarry(s, config.carry);
     return s;
@@ -2814,8 +2814,9 @@ function buildPointsEvolutionSeries() {
             .filter(h => h.timestamp) // partidas jugadas antes de esta función (guardados viejos) no llevan timestamp
             .sort((a, b) => a.timestamp - b.timestamp);
 
-        const pts = [{ x: 0, y: 0 }];
-        let cum = 0;
+        const start = sim.reverse?.start || 0;   // (Reverse Cup: se empieza con puntos)
+        const pts = [{ x: 0, y: start }];
+        let cum = start;
         chrono.forEach(h => {
             cum += h.points || 0;
             pts.push({ x: Math.max(0, h.timestamp - sim.startTime), y: cum });
