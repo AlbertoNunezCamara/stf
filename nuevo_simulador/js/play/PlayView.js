@@ -20,7 +20,9 @@ import * as Loot from '../Loot.js';
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
 const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
-const CAM_DIST = 4.6, CAM_DIST_AIR = 9, CAM_DIST_BUS = 42;
+const CAM_DIST = 6.4, CAM_DIST_AIM = 3.8, CAM_DIST_AIR = 11, CAM_DIST_BUS = 42;
+// Campo de visión vertical (grados): 50,5 son 80° a lo ancho en 16:9
+const FOV = { base: 50.5, aim: 36, sprint: 53, slide: 55, glide: 58, dive: 70, bus: 70 };
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
@@ -622,7 +624,7 @@ export class PlayView extends Viewer3D {
             cs.fy += (ty - cs.fy) * ease(p.isFlying ? 30 : 14);
             cs.fy = Math.max(ty - 1.2, Math.min(ty + 1.2, cs.fy));
             focus = new THREE.Vector3(a.pos.x, cs.fy, a.pos.z).addScaledVector(right, cs.side);
-            dist = p.isFlying ? CAM_DIST_AIR : (aimCam ? 3.2 : CAM_DIST);
+            dist = p.isFlying ? CAM_DIST_AIR : (aimCam ? CAM_DIST_AIM : CAM_DIST);
             // Mirando hacia arriba la cámara se acerca un poco (no se mete en el suelo)
             if (!p.isFlying && pitch > 0.2) dist *= 1 - Math.min(0.35, (pitch - 0.2) * 0.45);
             if (cs.bus) { cs.dist = null; cs.bus = false; }
@@ -668,7 +670,7 @@ export class PlayView extends Viewer3D {
         this.camera.rotation.set(Math.min(1.4, pitch + this.kick), yaw + this.kickYaw, 0, 'YXZ');
         // Campo de visión: cerrado al apuntar, algo más abierto en caída libre (sensación de velocidad)
         // (y un poco más al esprintar o deslizarse)
-        const fov = aimCam ? 42 : (p.isFlying && !p.glider && !p.inBus ? 78 : p.sliding ? 76 : p.sprinting ? 73 : 70);
+        const fov = p.inBus ? FOV.bus : p.isFlying ? (p.glider ? FOV.glide : FOV.dive) : aimCam ? FOV.aim : p.sliding ? FOV.slide : p.sprinting ? FOV.sprint : FOV.base;
         if (Math.abs(this.camera.fov - fov) > 0.2) {
             this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
             this.camera.updateProjectionMatrix();
