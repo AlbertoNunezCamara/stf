@@ -86,7 +86,9 @@ function unregister(I, q) {
         if (!arr.length) I.tiles.delete(k);
     }
 }
-const piecesIn = (I, gx, gy) => I.tiles.get(tKey(gx, gy)) || [];
+const NONE = [];
+const piecesIn = (I, gx, gy) => I.tiles.get(tKey(gx, gy)) || NONE;
+export const piecesAt = (match, gx, gy) => piecesIn(ix(match), gx, gy);   // piezas que tocan una casilla
 
 export function pieceCenter(q) {
     let x = (q.gx + 0.5) * TILE, y = (q.gy + 0.5) * TILE;
@@ -195,12 +197,25 @@ function autoWallLvl(q) {
     return null;
 }
 
+// Todas las piezas (las de la partida y, en la simulación rápida, las del mapa) con los mismos campos y
+// en el mismo orden, aunque no los usen: así las consultas físicas van más rápido (ver ai/shapes.js).
+// Por lo mismo, lo que se quita se pone a undefined en vez de borrarlo con delete.
+export function pieceShape(o) {
+    const q = {
+        id: undefined, kind: undefined, mat: undefined, gx: 0, gy: 0, lvl: 0, dir: 0, base: 0, owner: undefined, team: undefined,
+        ax: undefined, ex: undefined, ey: undefined, max: undefined, hp: undefined, born: undefined, t0: undefined, done: undefined,
+        phased: undefined, hitAt: undefined, editAt: undefined, editBy: undefined, edit: undefined, rp: undefined,
+        openUntil: undefined, openFrom: undefined, static: undefined, h: undefined, hole: undefined, shape: undefined, shut: undefined, _props: undefined,
+    };
+    for (const k in o) q[k] = o[k];
+    return q;
+}
 // ¿Cabe aquí una pieza? Devuelve la pieza (sin colocar ni gastar nada) o null. La usa place() y
 // la vista previa del modo Jugar.
 export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
     if (gx < 1 || gy < 1 || gx >= 199 || gy >= 199 || lvl < -10 || lvl > 60) return null;
     const I = ix(match);
-    const q = { id: 0, kind, mat: null, gx, gy, lvl, dir, base, owner: p.id, team: p.team ?? null };
+    const q = pieceShape({ id: 0, kind, mat: null, gx, gy, lvl, dir, base, owner: p.id, team: p.team ?? null });
     if (kind === 'wall') { const [a, ex, ey] = wallEdge(gx, gy, dir); q.ax = a; q.ex = ex; q.ey = ey; }
     // Ni en un hueco ocupado ni medio piso por encima/debajo de otra pieza igual (se solaparían)
     const h = halfOf(q);
@@ -390,22 +405,26 @@ function footprint(q) {
 }
 // ¿Toca el terreno? (su base a ras de suelo o por debajo en algún punto de su planta)
 function touchesGround(q) {
+    let r = q.id != null ? onGround.get(q) : undefined;   // (colocada no se mueve: se mira una vez)
+    if (r !== undefined && r.b === bottomOf(q)) return r.v;
     const b = bottomOf(q);
-    for (const [x, y] of footprint(q)) if (b <= World.heightAt(x, y) + 0.4) return true;
+    let v = false;
+    for (const [x, y] of footprint(q)) if (b <= World.heightAt(x, y) + 0.4) { v = true; break; }
+    if (q.id != null) onGround.set(q, { b, v });
+    return v;
+}
+const onGround = new WeakMap();
+const SIDES = [[-1, 0], [0, -1], [0, 0], [0, 1], [1, 0]];
+// Piezas vecinas de q en el índice I (las que la sostienen o a las que sostiene): fn(vecina) para cada una (puede repetirse); si devuelve true, se para y devuelve true
+function eachNeighbour(I, q, fn) {
+    const b = bottomOf(q);
+    for (const s of SIDES) for (const n of piecesIn(I, q.gx + s[0], q.gy + s[1])) {
+        if (n !== q && Math.abs(bottomOf(n) - b) <= LEVEL_H + 0.1 && fn(n)) return true;
+    }
     return false;
 }
-// Piezas vecinas de q en el índice I (las que la sostienen o a las que sostiene)
-function neighbours(I, q) {
-    const out = [], b = bottomOf(q);
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        if (dx && dy) continue;
-        for (const n of piecesIn(I, q.gx + dx, q.gy + dy)) {
-            if (n !== q && Math.abs(bottomOf(n) - b) <= LEVEL_H + 0.1 && !out.includes(n)) out.push(n);
-        }
-    }
-    return out;
-}
-const touchesPieces = (I, q) => neighbours(I, q).length > 0;
+const yes = () => true;
+const touchesPieces = (I, q) => eachNeighbour(I, q, yes);
 // ¿Se puede sostener la pieza q (aún sin colocar) en la partida?
 export function supported(match, q) {
     if (q.static || touchesGround(q)) return true;
@@ -425,13 +444,8 @@ function settle(match) {
     const grounded = (q) => q.static ? q.lvl <= 0 : touchesGround(q) || (!!M && touchesPieces(M, q));
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
-    while (stack.length) {
-        const q = stack.pop();
-        for (const n of neighbours(I, q)) {
-            if (ok.has(n)) continue;
-            ok.add(n); stack.push(n);
-        }
-    }
+    const reach = (n) => { if (!ok.has(n)) { ok.add(n); stack.push(n); } return false; };
+    while (stack.length && ok.size < list.length) eachNeighbour(I, stack.pop(), reach);
     const fallen = [];
     if (ok.size === list.length) return fallen;
     for (let i = list.length - 1; i >= 0; i--) {
@@ -556,11 +570,11 @@ export function surfaceAt(match, x, y, zRef) {
 // Entrada/salida (t) de un segmento 2D en el cuadrado de una casilla
 function tileSpan(gx, gy, ax, ay, bx, by) {
     let t0 = 0, t1 = 1;
-    const x0 = gx * TILE, x1 = x0 + TILE, y0 = gy * TILE, y1 = y0 + TILE;
-    for (const [a, d, lo, hi] of [[ax, bx - ax, x0, x1], [ay, by - ay, y0, y1]]) {
+    for (let k = 0; k < 2; k++) {
+        const a = k ? ay : ax, d = k ? by - ay : bx - ax, lo = (k ? gy : gx) * TILE, hi = lo + TILE;
         if (Math.abs(d) < 1e-9) { if (a < lo || a > hi) return null; continue; }
         let ta = (lo - a) / d, tb = (hi - a) / d;
-        if (ta > tb) [ta, tb] = [tb, ta];
+        if (ta > tb) { const s = ta; ta = tb; tb = s; }
         t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
         if (t0 > t1) return null;
     }
@@ -770,7 +784,7 @@ function rampEdit(q, strokes) {
         }
         if (Math.abs(dc) === Math.abs(dr)) return 'Arrastra en el sentido en que quieres que suba';
         q.dir = dirOfVec(dc, dr);
-        delete q.rp;
+        q.rp = undefined;
     } else return 'Arrastra por las casillas en el sentido en que quieres que suba';
     q.editAt = Date.now();
     return '';
@@ -785,14 +799,14 @@ export function applyEdit(match, q, sel, strokes) {
     sel = sel || 0;
     if (sel === (1 << (n * n)) - 1) return q.kind === 'cone' ? 'No puedes levantar todas las esquinas' : 'No puedes quitar todas las casillas';
     if (q.kind === 'wall' && sel && !WALL_EDITS.has(sel)) return 'Esa edición no existe';
-    if (sel) q.edit = sel; else delete q.edit;
+    if (sel) q.edit = sel; else q.edit = undefined;
     q.editAt = Date.now();
     return '';
 }
 // Deshacer la edición: la pieza vuelve a estar entera (y se reconstruye, ver rebuild)
 export function resetEdit(q) {
     const had = !!(q.edit || q.rp);
-    delete q.edit; delete q.rp;
+    q.edit = q.rp = undefined;
     q.editAt = Date.now();
     if (had) rebuild(q, q.editAt);
 }
@@ -870,6 +884,9 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
         return lo <= hi ? lo : null;
     }
     // Rampa y cono: superficie por tramos planos; se busca dónde la cruza el segmento
+    // (si el tramo pasa entero por encima o por debajo de la pieza, no la cruza)
+    const z0 = zAt(t0), z1 = zAt(t1);
+    if (Math.min(z0, z1) > b + Math.max(LEVEL_H, CONE_H, CONE_UP) + 0.01 || Math.max(z0, z1) < b - 0.01) return null;
     const N = 24;
     let prev = null, tp = t0;
     for (let i = 0; i <= N; i++) {
@@ -886,8 +903,8 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
 export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false) {
     if (!match.builds || !match.builds.length) return null;
     const I = ix(match);
-    const seen = new Set();
-    let best = null, bestT = Infinity;
+    const zLo = Math.min(az, bz), zHi = Math.max(az, bz);
+    let best = null, bestT = Infinity;   // (una pared sale en sus dos casillas: se mira dos veces y da igual)
     // Todas las casillas por las que pasa (antes se muestreaba y se ignoraba lo que quedaba en el
     // primer y el último 2 % del tramo: una pared pegada al rival o a ti no paraba la bala)
     const dx = bx - ax, dy = by - ay;
@@ -902,9 +919,14 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
         const arr = I.tiles.get(tKey(gx, gy));
         if (!arr) continue;
         for (const q of arr) {
-            if (seen.has(q)) continue;
-            seen.add(q);
             if (q.phased || isOpen(q, now)) continue;
+            // Descartes baratos (lo mismo que saldría de hitPiece): otra altura o no cruza la línea de la pared
+            const b = q.base + q.lvl * LEVEL_H;
+            if (zHi < b - 1 || zLo > b + (q.h || LEVEL_H) + 1) continue;
+            if (q.kind === 'wall') {
+                const L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+                if (q.ax === 'h' ? (ay - L) * (by - L) > 0 : (ax - L) * (bx - L) > 0) continue;
+            }
             if (skip && skip(q)) continue;
             const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
             if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { bestT = th; best = q; }
@@ -1272,6 +1294,20 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
 // Pared (cerrada) que corta el paso al moverse de (x0,y0) a (x1,y1). Ninguna se atraviesa:
 // las propias hay que editarlas (abrir la puerta, edit()) y las del rival romperlas. Para el
 // jugador humano también los suelos, rampas y conos que se le meterían en el cuerpo.
+// (antes, ¿hay alguna pared cuya línea crucen las sondas? Casi nunca, y así se ahorra mirarlas todas)
+function wallNear(match, x0, y0, probes) {
+    const I = ix(match);
+    let ax = x0, bx = x0, ay = y0, by = y0;
+    for (const e of probes) { ax = Math.min(ax, e[0]); bx = Math.max(bx, e[0]); ay = Math.min(ay, e[1]); by = Math.max(by, e[1]); }
+    for (let gx = tileOf(ax); gx <= tileOf(bx); gx++) for (let gy = tileOf(ay); gy <= tileOf(by); gy++) {
+        for (const q of piecesIn(I, gx, gy)) {
+            if (q.kind !== 'wall') continue;
+            const L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
+            if (q.ax === 'h' ? L >= ay && L <= by : L >= ax && L <= bx) return true;
+        }
+    }
+    return false;
+}
 export function moveBlocked(match, p, x0, y0, x1, y1) {
     if (!match.builds || !match.builds.length) return null;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(x0, y0);
@@ -1292,7 +1328,7 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     // Y la cabeza (2,2 m) contra paredes levantadas del suelo (con la base por encima de los pies):
     // en cuesta abajo se colaba por debajo. Con las demás no, que una puerta editada en cuesta se
     // queda baja; ni con los edificios del mapa (sus puertas son más bajas).
-    for (const h of [0.15, 0.5, 1.0, 1.7, 2.2]) {
+    if (wallNear(match, x0, y0, probes)) for (const h of [0.15, 0.5, 1.0, 1.7, 2.2]) {
         for (const [ex, ey] of probes) {
             for (;;) {
                 const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, h > 2 ? (q) => skip(q) || q.static : skip);
@@ -1675,7 +1711,7 @@ export function think(match, p, now) {
     // 4b) SURGE: posición para dar balas desde arriba. En una montaña, un cubo (paredes) con una
     // rampa dentro para asomarse por encima; en llano, una torre de 2-3 pisos. El lado que mira
     // al rival se deja abierto para poder disparar.
-    if (goalType === 'SURGE_POS' && p._surgePerch && !p.inStorm) {
+    if (goalType === 'SURGE_POS' && p._surgePerch && p.brain.perch && !p.inStorm) {
         const b = p.brain;
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);

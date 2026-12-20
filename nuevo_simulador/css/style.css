@@ -3617,3 +3617,11 @@ body[data-theme="light"] .torneo-item-name {
 .cal-feed { display: flex; flex-direction: column; gap: 0.35rem; }
 .cal-feed-item { padding: 0.45rem 0.6rem; border-radius: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06); font-size: 0.82rem; }
 .cal-feed-name { font-weight: 700; }
+
+/* Velocidad del torneo (panel «Partidas en Curso») */
+.sim-speed { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); }
+.sim-speed button { border: none; background: none; color: var(--text-secondary); font-weight: 700; font-size: 0.75rem; padding: 0.3rem 0.45rem; border-radius: 6px; cursor: pointer; }
+.sim-speed button:hover { color: white; }
+.sim-speed button.on { background: var(--accent-color); color: white; }
+.sim-speed span { font-size: 0.7rem; color: var(--text-secondary); white-space: nowrap; }
+.sim-speed span:not(:empty) { padding: 0 0.4rem; }

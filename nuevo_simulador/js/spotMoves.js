@@ -320,7 +320,7 @@ const REST_DECAY = 0.9;       // el "malestar" tras un mal evento decae cada dí
 
 // career: Career · nextEvent: próximo evento programado (o null) · daysToNext: días que faltan
 // Devuelve la lista de cambios [{ player, from, to }].
-export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
+export function dailySpotMoves(career, nextEvent, daysToNext = 99, skip = null) {
     const players = career.players;
     const total = players.length;
     if (total < 4) return [];
@@ -348,7 +348,7 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
         p._restless = (p._restless || 0) * REST_DECAY;
         // Memoria: en los spots que ya no son el suyo pierde una estrella por semana hasta olvidarlos
         if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot && k !== p.duoSpot) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
-        if (isHumanPlayer(p) || !validSpot(p.spot)) continue;
+        if (isHumanPlayer(p) || !validSpot(p.spot) || skip?.has(p)) continue;
         let chance = DAILY_CHANCE * timeBoost * (1 + p._restless);
         if (closedSet && closedSet.has(p)) chance *= 2;
         const tooPoor = !spotAllowedFor(p, p.spot); // su spot tiene menos cofres que su mínimo
@@ -399,6 +399,42 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99) {
         p.spot = best.s;
         p._restless = 0;
         moves.push({ player: p, from, to: best.s, reason: tooPoor ? 'loot' : null });
+    }
+    return moves;
+}
+
+// Noche entre los dos días de las Grand Finals: cada finalista repasa cómo le fue el Día 1. Cuanto peor
+// quedó para su nivel (y si un rival de su mismo spot acabó por delante), más se plantea cambiar; a los que
+// van arriba no se les pasa por la cabeza. Solo cuentan los rivales de la final: son los que tendrá el Día 2.
+// finalists: CareerPlayer[] · results: clasificación del Día 1 [{ id, rank }] → [{ player, from, to }]
+export function grandsNightMoves(career, finalists, results) {
+    const n = finalists.length;
+    if (n < 4) return [];
+    const rankOf = new Map(results.map(r => [r.id, r.rank]));
+    const expected = new Map([...finalists].sort((a, b) => ovrOfPlayer(b) - ovrOfPlayer(a)).map((p, i) => [p, i + 1]));
+    const quality = spotQuality();
+    const moves = [];
+    // Del último al primero: los que van peor deciden antes y los demás ya ven esos cambios
+    for (const p of [...finalists].sort((a, b) => (rankOf.get(b.id) || n) - (rankOf.get(a.id) || n))) {
+        if (isHumanPlayer(p) || !validSpot(p.spot)) continue;
+        const rank = rankOf.get(p.id) || n;
+        if (rank <= 3) continue;
+        const under = clamp((rank - expected.get(p)) / n, 0, 1);       // cuánto peor que lo esperable
+        const low = (rank - 1) / (n - 1);                               // lo abajo que va
+        const beaten = finalists.some(o => o !== p && o.spot === p.spot && (rankOf.get(o.id) || n) < rank);
+        let chance = 0.05 + low * 0.2 + under * 0.5 + (beaten ? 0.25 : 0);
+        if (ovrOfPlayer(p) >= TOP_LEVEL && stubbornPro(p)) chance *= 0.5;
+        if (Math.random() > chance) continue;
+        // A estas alturas casi todos se saben su spot de memoria y eso los ataría siempre a él: ya que se
+        // lo está replanteando, el apego pesa mucho menos (en la partida sí notará no saberse el nuevo)
+        const open = { ...p, prestige: Object.fromEntries(Object.entries(p.prestige || {}).map(([k, v]) => [k, v * 0.3])) };
+        const score = makeScorer(open, pressureFor(p, finalists, () => 1, null), quality, career.spotMeta);
+        const unhappy = low * 22 + under * 40 + (beaten ? 12 : 0);      // lo que le pesa seguir donde está
+        const best = pickAmongTop(rankedAlternatives(p.spot, score, andAllowed(p)));
+        if (!best || best.score > score(p.spot) + unhappy - DAILY_MARGIN) continue;
+        moves.push({ player: p, from: p.spot, to: best.s });
+        p.spot = best.s;
+        p._restless = 0;
     }
     return moves;
 }

@@ -212,7 +212,7 @@ export class Match {
     // -- fases, tormenta, cooldowns, memoria y temporizadores del cerebro, ruidos, comunicación
     // del dúo, curas, reanimaciones... -- para que la pausa no cuente como tiempo jugado.
     shiftTime(duration) {
-        if (!(duration > 0)) return;
+        if (!duration) return;   // (hacia atrás: guardado a cámara rápida, con el reloj adelantado)
         const lo = 1.5e12, hi = Date.now() + 1e9; // cualquier número en este rango es un Date.now()
         const seen = new Set();
         const skip = new Set(['allPlayersInTournament', 'returnToQueueCallback', 'globalPlayer', 'team', 'scoring']);
@@ -522,7 +522,7 @@ export class Match {
                     // Si el bot tiene un suelo/rampa por la mitad del cuerpo o en phasing, salta para colocarse encima
                     if (this.builds && this.builds.length) {
                         const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
-                        for (const q of this.builds) {
+                        for (const q of Builds.piecesAt(this, gx, gy)) {
                             if (q.gx === gx && q.gy === gy && (q.kind === 'floor' || q.kind === 'ramp')) {
                                 const b = Builds.bottomOf(q);
                                 const sh = q.kind === 'floor' ? 0.2 : (Builds.surfaceHeight(q, (p.x / Builds.TILE - gx), (p.y / Builds.TILE - gy)) || 0.4);
@@ -663,7 +663,7 @@ export class Match {
                     // USER REQUEST: Must be "on top" of chest (< 1.0 distance)
                     // (el jugador humano los abre con la tecla E, un poco más lejos)
                     const nearest = p.isHuman ? Human.nearestChest(this, p)
-                        : this.chests.find(c => !c.opened && (typeof c.z === 'number'
+                        : this.chests.find(c => Math.abs(c.x - p.x) < 1 && !c.opened && (typeof c.z === 'number'
                             // Colocado en el mundo 3D: al lado y en la misma planta (no a través del techo)
                             ? Math.hypot(c.x - p.x, c.y - p.y) < 0.4 && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
                             : Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0));

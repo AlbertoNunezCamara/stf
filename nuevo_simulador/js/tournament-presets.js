@@ -287,7 +287,7 @@ export const TOURNAMENT_PRESETS = {
         id: 'FNCS_GRAND_FINALS',
         name: 'FNCS Grand Finals',
         shortName: 'FNCS GF',
-        description: 'La Gran Final. 16 jugadores, 12 partidas en 2 días.',
+        description: 'La Gran Final. 16 jugadores, 12 partidas (en la Carrera, 6 el sábado y 6 el domingo).',
         icon: 'fas fa-trophy',
         color: '#fbbf24',
         playersPerMatch: 16,
@@ -575,6 +575,12 @@ export const TOURNAMENT_PRESETS = {
         prMultiplier: 3
     }
 };
+
+// Grand Finals de la Carrera: dos días de 6 partidas con la misma puntuación (el domingo se sigue con lo del sábado)
+for (const d of [1, 2]) {
+    const id = `FNCS_GRAND_FINALS_D${d}`;
+    TOURNAMENT_PRESETS[id] = { ...TOURNAMENT_PRESETS.FNCS_GRAND_FINALS, id, name: `FNCS Grand Finals · Día ${d}`, shortName: `FNCS GF D${d}`, maxGames: 6, maxTime: 60 };
+}
 
 export const PRESET_LIST = [
     TOURNAMENT_PRESETS.CASH_CUP_OPEN,

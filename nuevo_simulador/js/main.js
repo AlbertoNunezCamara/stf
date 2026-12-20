@@ -902,6 +902,11 @@ function init() {
         });
     }
 
+    document.getElementById('sim-speed')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-speed]');
+        if (b && sim && sim.setSpeed) { sim.setSpeed(+b.dataset.speed); updateSpeedUI(); }
+    });
+
     const btnBackTournament = document.getElementById('btn-back-tournament');
     if (btnBackTournament) {
         btnBackTournament.addEventListener('click', goBackFromTournament);
@@ -1558,6 +1563,86 @@ function addHumanDuo(playerDataList, duoPairs) {
     return true;
 }
 
+// Grand Finals de la Carrera, Día 2: los jugadores siguen con lo que hicieron el Día 1 (carry = gfState de
+// career.js). prevDay guarda los totales del Día 1 para poder separar la clasificación de cada día.
+const PREV_DAY_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'totalTimeAlive'];
+function applyDayCarry(sim, carry) {
+    sim.allPlayers.forEach(p => {
+        const c = carry.players[p.id];
+        if (!c) return;
+        const { matchHistory, ...totals } = c;
+        Object.assign(p, totals);
+        p.matchHistory = (matchHistory || []).map(h => ({ ...h }));
+        p.prevDay = Object.fromEntries(PREV_DAY_FIELDS.map(k => [k, c[k] || 0]));
+    });
+    sim.matchIdCounter = carry.matchCount || 0;
+    sim.killLog = [...(carry.killLog || [])];
+    sim.matchParticipants = [...(carry.matchParticipants || [])];
+    sim.deathHeatmap = [...(carry.deathHeatmap || [])];
+}
+
+// Clasificación que se ve en el Día 2: 'global' (la que vale), 'd1' o 'd2'
+let dayView = 'global';
+const hasDays = () => !!(sim && !sim.isDuos && sim.allPlayers.some(p => p.prevDay));
+function dayRows() {
+    if (dayView === 'global' || !hasDays()) return sim.allPlayers;
+    return sim.allPlayers.map(p => {
+        const prev = p.prevDay || {}, row = Object.create(p);
+        PREV_DAY_FIELDS.forEach(k => { row[k] = dayView === 'd1' ? (prev[k] || 0) : (p[k] || 0) - (prev[k] || 0); });
+        return row;
+    });
+}
+// Botones Global / Día 1 / Día 2 encima de la clasificación pequeña y de la extendida
+function updateDayTabs() {
+    const on = hasDays();
+    if (!on) dayView = 'global';
+    for (const [id, before] of [['day-tabs-small', tableGlobal?.closest('.scroll-area')], ['day-tabs-full', leaderboardFiltersBar]]) {
+        let bar = document.getElementById(id);
+        if (!on) { bar?.remove(); continue; }
+        if (!bar && before) {
+            bar = document.createElement('div');
+            bar.id = id;
+            bar.style.cssText = 'display:flex; gap:0.4rem; margin:0.5rem 0;';
+            bar.innerHTML = [['global', 'Global'], ['d1', 'Día 1'], ['d2', 'Día 2']].map(([k, t]) =>
+                `<button type="button" data-day="${k}" style="flex:1; max-width:140px; padding:0.35rem 0.5rem; border-radius:8px; border:1px solid rgba(255,255,255,0.12); color:var(--text-primary); font-weight:700; font-size:0.78rem; cursor:pointer;">${t}</button>`).join('');
+            bar.onclick = (ev) => {
+                const b = ev.target.closest('[data-day]');
+                if (b) { dayView = b.dataset.day; updateUI(); }
+            };
+            before.parentNode.insertBefore(bar, before);
+        }
+        // (la extendida los esconde al ver la ficha de un jugador)
+        if (id === 'day-tabs-full') bar.style.display = selectedPlayerId ? 'none' : 'flex';
+        bar?.querySelectorAll('[data-day]').forEach(b => { b.style.background = b.dataset.day === dayView ? 'var(--accent-color)' : 'rgba(255,255,255,0.05)'; });
+    }
+}
+
+// Simulation lista para empezar a partir de la configuración de un torneo. Sim: la clase (la simulación a
+// cámara rápida de la Carrera usa la suya, fast/FastTournament.js)
+function createTournamentSim(players, config, Sim = Simulation) {
+    // Duos (básico): config.duoPairs = [{ player1Id, player2Id }, ...] — arma los Team a
+    // partir de los Player recién creados (mismos ids que en el roster/duosDb).
+    const isDuos = !!config.isDuos;
+    const teams = isDuos
+        ? (config.duoPairs || []).map((pair, idx) => Object.assign(new Team(
+            idx + 1,
+            players.find(p => p.id === pair.player1Id),
+            players.find(p => p.id === pair.player2Id),
+            pair.spot
+        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
+        : [];
+
+    // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
+    const s = new Sim(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
+    s.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
+    s.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
+    if (config.elimination) s.elimination = { ...config.elimination };
+    s.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
+    if (config.carry) applyDayCarry(s, config.carry);
+    return s;
+}
+window.createTournamentSim = createTournamentSim;
+
 function launchTournament(playerDataList, config) {
     // Formatos de dúos de "Nuevo Torneo" (menu.js): añade aquí el dúo del jugador (los personalizados ya lo traen)
     if (config.isDuos && !config.careerEvent) {
@@ -1594,23 +1679,7 @@ function launchTournament(playerDataList, config) {
 
     scoringSystem = JSON.parse(JSON.stringify(config.scoring));
 
-    // Duos (básico): config.duoPairs = [{ player1Id, player2Id }, ...] — arma los Team a
-    // partir de los Player recién creados (mismos ids que en el roster/duosDb).
-    const isDuos = !!config.isDuos;
-    const teams = isDuos
-        ? (config.duoPairs || []).map((pair, idx) => Object.assign(new Team(
-            idx + 1,
-            players.find(p => p.id === pair.player1Id),
-            players.find(p => p.id === pair.player2Id),
-            pair.spot
-        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
-        : [];
-
-    // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
-    sim = new Simulation(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
-    sim.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
-    sim.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
-    if (config.elimination) sim.elimination = { ...config.elimination };
+    sim = createTournamentSim(players, config);
     window.sim = sim;
 
     // Finish button
@@ -1665,6 +1734,11 @@ function launchTournament(playerDataList, config) {
 function matchCheckpointReplacer(key, value) {
     if (key === 'globalPlayer' || key === 'allPlayersInTournament' || key === 'returnToQueueCallback') return undefined;
     if (key === 'lastAttacker') return value ? value.id : null;
+    // Cualquier otra referencia a un rival (la IA apunta en cada jugador a quién dispara, a quién presiona...):
+    // no se vuelve a enlazar al restaurar y formaba ciclos, con lo que el guardado entero fallaba
+    if (value instanceof MatchPlayer && !Array.isArray(this)) return undefined;
+    if (value instanceof Map || value instanceof Set) return undefined;   // (en JSON quedan en {}: mejor que se vuelvan a crear)
+    if (Array.isArray(value) && key !== 'participants' && key !== 'alivePlayers' && key !== 'deadPlayers' && value[0] instanceof MatchPlayer) return [];
     // Estado táctico temporal de la IA 3D (referencias a otros jugadores, caminos): se recalcula solo
     // (_coverShot: lleva al rival entero dentro, que lleva el suyo... era la mitad del checkpoint)
     if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
@@ -1778,11 +1852,13 @@ function buildTournamentCheckpointJson(matchesJson = null) {
                 totalHeadshots: p.totalHeadshots, totalChestsOpened: p.totalChestsOpened,
                 totalStormSurgeDamageTaken: p.totalStormSurgeDamageTaken, bestWinKills: p.bestWinKills,
                 // Cambios de spot durante el torneo (spotMoves.js): spot de siempre y "avisos" acumulados
-                homeSpot: p._homeSpot || null, spotStrikes: p._spotStrikes || 0, spotMoves: p.spotMoves || 0
+                homeSpot: p._homeSpot || null, spotStrikes: p._spotStrikes || 0, spotMoves: p.spotMoves || 0,
+                prevDay: p.prevDay || undefined // (Grand Finals, Día 2: totales del Día 1)
             })),
             spotMoveLog: sim.spotMoveLog || [],
             finishedPlayers: sim.finishedPlayers.map(p => p.id),
             maxGames: sim.maxGames,
+            totalGames: sim.totalGames || 0,
             lobbyType: sim.lobbyType,
             presetId: sim.presetId || null,
             elimination: sim.elimination || null,
@@ -1919,6 +1995,7 @@ function checkpointToSim(saved) {
         p._homeSpot = d.homeSpot || null;
         p._spotStrikes = d.spotStrikes || 0;
         p.spotMoves = d.spotMoves || 0;
+        if (d.prevDay) p.prevDay = d.prevDay;
         return p;
     });
 
@@ -1937,6 +2014,7 @@ function checkpointToSim(saved) {
     const sim = new Simulation(players, state.maxGames, { ...state.scoring }, state.playersPerMatch, state.rebootMode);
     sim.lobbyType = state.lobbyType || 'open';
     sim.presetId = state.presetId || null;
+    sim.totalGames = state.totalGames || 0;
     sim.elimination = state.elimination || null;
     sim.elimFinalMatchId = state.elimFinalMatchId ?? null;
     sim.matchesStartedCount = state.matchesStartedCount || 0;
@@ -1961,7 +2039,7 @@ function checkpointToSim(saved) {
         // El tiempo pasado entre el "Volver" (guardado) y este "Continuar" no debe contar
         // como tiempo de partida: desplaza todos los timestamps internos de cada partida.
         const downtime = Date.now() - (saved.savedAt || Date.now());
-        if (downtime > 0) sim.activeMatches.forEach(m => m.shiftTime(downtime));
+        if (downtime) sim.activeMatches.forEach(m => m.shiftTime(downtime));
     }
     if (Array.isArray(state.queue)) {
         sim.queue = state.queue.map(id => playersById.get(id)).filter(Boolean);
@@ -2204,19 +2282,34 @@ function getPlayerActiveMatchId(playerId) {
     return match ? match.id : null;
 }
 
+// Botones de velocidad (cabecera de «Partidas en Curso»). Al lado, la que va de verdad si no es la elegida: el ordenador no
+// da para más, o está jugando el usuario (siempre a velocidad normal)
+function updateSpeedUI() {
+    const box = document.getElementById('sim-speed');
+    if (!box) return;
+    box.style.display = sim && !sim._netView && !sim.online() ? '' : 'none';
+    const want = sim.speed || 1, on = sim.effectiveSpeed();
+    box.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === want));
+    const real = Math.round(sim.realSpeed || 1);
+    document.getElementById('sim-speed-now').textContent = want > 1 && sim.isRunning && !sim.isPaused
+        ? (on === 1 ? 'Jugando: ×1' : real < want * 0.9 ? `va a ×${Math.max(1, real)}` : '') : '';
+}
+
 function updateUI() {
     if (!sim) return;
+    updateSpeedUI();
     updateElimPanel();
+    updateDayTabs();
 
     // Checkpoint automático, torneo suelto o evento de Carrera por igual: cuando empieza o termina
     // una partida (como mucho cada CHECKPOINT_MIN_GAP) y, si no, cada CHECKPOINT_EVERY. Antes era
     // cada 2 s y, con la compresión en el hilo principal, congelaba la pantalla en torneos grandes.
     const ckSig = sim.matchesStartedCount + '|' + sim.finishedPlayers.length + '|' + sim.activeMatches.map(m => m.id + (m.phaseIndex === -1 ? 'e' : '')).join(',');
-    const sinceCk = Date.now() - _lastCheckpointSave;
+    const sinceCk = performance.now() - _lastCheckpointSave;   // (reloj real: el del torneo puede ir a cámara rápida)
     // (jugando su partida, el guardado congela un momento la pantalla: solo cada CHECKPOINT_EVERY)
     const ckGap = window.__playOpen ? CHECKPOINT_EVERY : CHECKPOINT_MIN_GAP;
     if (!sim._netView && ((ckSig !== _lastCheckpointSig && sinceCk > ckGap) || sinceCk > CHECKPOINT_EVERY)) {
-        _lastCheckpointSave = Date.now();
+        _lastCheckpointSave = performance.now();
         _lastCheckpointSig = ckSig;
         saveTournamentCheckpoint({ immediate: false });
     }
@@ -2303,7 +2396,8 @@ function updateUI() {
                 </tr>`;
         }
         tableGlobal.innerHTML = '';
-        sorted.forEach((p, index) => {
+        const shown = dayView === 'global' ? sorted : [...dayRows()].sort(comparePlayersByRank); // (Grand Finals: Día 1 / Día 2)
+        shown.forEach((p, index) => {
             const rank = index + 1;
             const zone = getCutoffZone(rank, sorted.length);
             const tr = document.createElement('tr');
@@ -2434,11 +2528,12 @@ function updateFullLeaderboard() {
     }
 
     // 1. Calculate absolute tournament rank (by points) for all players
-    const playersByPoints = [...sim.allPlayers].sort(comparePlayersByRank);
+    const source = dayRows(); // (Grand Finals, Día 2: global o la de un día)
+    const playersByPoints = [...source].sort(comparePlayersByRank);
     const playerRanks = new Map();
     playersByPoints.forEach((p, i) => playerRanks.set(p.id, i + 1));
 
-    const sorted = [...sim.allPlayers].sort((a, b) => {
+    const sorted = [...source].sort((a, b) => {
         // "Pos" y "Puntos" comparten el mismo criterio que el ranking real del torneo
         // (puntos, y en empate kills) para que el orden de las filas SIEMPRE coincida con
         // el número de "Pos" mostrado — si no, en un empate a puntos el desempate por kills
@@ -3605,7 +3700,7 @@ function getPlayerMostFrequentRival(p) {
 function buildPositionSeriesFromHistory(history, label, color = '#8b5cf6') {
     if (!sim) return [];
     const chrono = [...(history || [])]
-        .filter(h => h.timestamp)
+        .filter(h => h.timestamp && !h.prevDay)   // (prevDay: Día 1 de las Grand Finals)
         .sort((a, b) => a.timestamp - b.timestamp);
     if (chrono.length === 0) return [];
 

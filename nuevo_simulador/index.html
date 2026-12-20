@@ -667,7 +667,11 @@
         <main class="panel" style="flex: 2; margin: 0 1rem;">
             <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
                 <h3>Partidas en Curso</h3>
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                <div style="display: flex; gap: 0.5rem 0.75rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+                    <div id="sim-speed" class="sim-speed" title="Velocidad del torneo">
+                        <button type="button" data-speed="1" class="on">×1</button><button type="button" data-speed="2">×2</button><button type="button" data-speed="5">×5</button><button type="button" data-speed="10">×10</button><button type="button" data-speed="1000">Máx</button>
+                        <span id="sim-speed-now"></span>
+                    </div>
                     <small id="colaleft">Cola: 0</small>
                 </div>
             </div>

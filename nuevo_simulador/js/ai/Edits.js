@@ -29,7 +29,7 @@ const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const MODE_TEXT = { peek: 'Editando para asomarse', door: 'Editando una puerta', drop: 'Editando el suelo para bajar', look: 'Edita para mirar a través' };
 const seeKind = (q) => q.kind === 'ramp' || q.kind === 'cone';
-const release = (p, q) => { if (q && q.editBy === p.id) delete q.editBy; };
+const release = (p, q) => { if (q && q.editBy === p.id) q.editBy = undefined; };
 // Alcance de edición, como el humano (play/Human.js, EDIT_REACH): del jugador al centro de la
 // pieza ≈ 9 m en planta y como mucho un piso por encima o por debajo. Nada de editar desde lejos.
 export const EDIT_REACH = 1.1;
@@ -82,8 +82,8 @@ const bits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
 // ---------- estado de la pieza (para probar ediciones sin que se note) ----------
 const snap = (q) => ({ edit: q.edit, rp: q.rp, dir: q.dir, editAt: q.editAt });
 function restore(q, s) {
-    if (s.edit != null) q.edit = s.edit; else delete q.edit;
-    if (s.rp) q.rp = s.rp; else delete q.rp;
+    if (s.edit != null) q.edit = s.edit; else q.edit = undefined;
+    if (s.rp) q.rp = s.rp; else q.rp = undefined;
     q.dir = s.dir; q.editAt = s.editAt;
 }
 
