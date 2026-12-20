@@ -8,7 +8,7 @@
 // Los demás jugadores se dibujan con el suavizado de la vista (Viewer3D), que interpola entre
 // instantáneas.
 import { Player } from '../../Player.js';
-import { Match } from '../../Match.js';
+import { createMatch } from '../../matchFactory.js';
 import { World, initWorld } from '../../World.js';
 import * as Builds from '../../Builds.js';
 import * as Human from '../Human.js';
@@ -88,7 +88,7 @@ export class GuestSession {
         if (!this.samples.length) this.off = Date.now() - msg.now;
         const players = msg.roster.map(j => new Player(j));
         if (window.sim) window.sim.allPlayers = players;
-        const match = new Match(1, players, players, msg.scoring, () => { }, false, null);
+        const match = createMatch({ id: 1, players, allPlayers: players, scoring: msg.scoring, rebootMode: false, teams: null });
         this.byId = new Map(match.participants.map(p => [String(p.id), p]));
         this.matchId = msg.matchId ?? null;
         const me = this.byId.get(String(msg.guestId));

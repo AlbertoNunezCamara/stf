@@ -1,6 +1,6 @@
 // Modo Jugar: una partida en solitario contra 15 bots del simulador, en el mismo mapa 3D.
 import { Player } from '../Player.js';
-import { Match } from '../Match.js';
+import { createMatch } from '../matchFactory.js';
 import { initWorld, World } from '../World.js';
 import { jugadoresDb } from '../localdb.js';
 import { JUGADORES } from '../constants_utils.js';
@@ -73,7 +73,7 @@ function startMatch() {
         teams = [new Team(1, me, bots[0], me.spot || null)];
         for (let i = 1; i + 1 < bots.length; i += 2) teams.push(new Team(teams.length + 1, bots[i], bots[i + 1], bots[i].spot || null));
     }
-    match = new Match(1, players, players, scoring, () => { }, false, teams);
+    match = createMatch({ id: 1, players, allPlayers: players, scoring, rebootMode: false, teams });
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
     if (net.host && net.host.guest) net.host.begin(match, { hostId: HUMAN_ID, records });
