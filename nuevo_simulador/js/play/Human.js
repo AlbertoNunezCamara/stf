@@ -14,6 +14,7 @@ export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D 
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
+const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
 const GLIDER_AT = 60;                                     // metros sobre el suelo: se abre el planeador
@@ -638,7 +639,7 @@ export function selectSlot(p, slot) {
     const prev = heldWeapon(p);
     if (prev && p._reloadUntil && p._reloadUntil[prev.type]) p._reloadUntil[prev.type] = 0;
     p.held = slot;
-    p._switchAt = Date.now();
+    p._switchAt = p._equipAt = Date.now();
 }
 
 export function cycleSlot(p, step) {
@@ -719,9 +720,19 @@ function rifleFalloff(m) {
     return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
 }
 
+// Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
+// así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]
+const PELLETS = [[0, 0],
+    ...[90, 210, 330].map(a => [a * Math.PI / 180, 0.5]),
+    ...[0, 60, 120, 180, 240, 300].map(a => [a * Math.PI / 180, 0.84])];
+
 function spreadDir(d, deg) {
-    if (deg <= 0) return d;
-    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * deg * Math.PI / 180;
+    return deg <= 0 ? d : offsetDir(d, Math.random() * Math.PI * 2, Math.sqrt(Math.random()) * deg);
+}
+
+// Desvía d un ángulo de deg grados hacia a (0 = derecha, 90° = arriba o abajo)
+function offsetDir(d, a, deg) {
+    const r = deg * Math.PI / 180;
     // Base ortonormal alrededor de d
     const up = Math.abs(d[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0];
     let u = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]];
@@ -799,7 +810,9 @@ function solidAlong(o, d, t0, t1) {
 function shoot(match, p, w, ray, now) {
     const t = w.type;
     if (isReloading(p, t)) return;
-    if (now - (p.lastShotTime || 0) < 1000 / FIRE_RATE[t]) return;
+    // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
+    const shotAt = p._shotAt || (p._shotAt = {});
+    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < EQUIP_MS[t]) return;
     if (p._ammo[t] <= 0) {
         if (!(Loot.ammoOf(p)[t] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
         reload(p, now); return;
@@ -811,12 +824,12 @@ function shoot(match, p, w, ray, now) {
     // moverse o estar en el aire la abre más y apuntar (clic derecho) la cierra
     const spread = spreadOf(p, w, now);
     if (t === 'RIFLE') { p._bloom = Math.min(1, bloomOf(p, now) + BLOOM_SHOT); p._bloomAt = now; }
-    const pellets = t === 'SHOTGUN' ? 10 : 1;
+    const pellets = t === 'SHOTGUN' ? PELLETS.length : 1;
     const impacts = [];
 
     let total = 0, head = false, victim = null, hitPos = null, built = null;
     for (let k = 0; k < pellets; k++) {
-        const d = spreadDir(dir, spread);
+        const d = t === 'SHOTGUN' ? offsetDir(dir, PELLETS[k][0], PELLETS[k][1] * spread) : spreadDir(dir, spread);
         const h = castRay(match, p, eye, d, 0.3, RANGE_M[t], now);
         const end = [eye[0] + d[0] * h.t, eye[1] + d[1] * h.t, eye[2] + d[2] * h.t];
         if (!hitPos || h.kind === 'player') hitPos = end;
@@ -841,7 +854,7 @@ function shoot(match, p, w, ray, now) {
     // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
     p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
     p._shotSeq = (p._shotSeq || 0) + 1;
-    p.lastShotTime = now;
+    p.lastShotTime = shotAt[t] = now;
     p.lastWeaponUsed = t;
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null });
     const end = hitPos || [eye[0] + dir[0] * 60, eye[1] + dir[1] * 60, eye[2] + dir[2] * 60];
