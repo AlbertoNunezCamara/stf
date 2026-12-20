@@ -8,6 +8,7 @@ import { PlayView } from './PlayView.js';
 import { HUMAN_ID, canBeRebooted } from './Human.js';
 import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
 import { SPOT_COORDS } from '../constants_utils.js';
+import { isQualified, winsLeft } from '../cupRules.js';
 
 // Mismos spots que usa la Carrera y los bots (spot.js solo lista los 20 del modo Jugar)
 const spotNames = () => Object.keys(SPOT_COORDS);
@@ -152,7 +153,8 @@ function hookFeed() {
 function statusText(s) {
     const h = s.human;
     const entry = s.humanTeam || h;   // (dúos: en la cola va el equipo)
-    const games = `${entry.gamesPlayed || 0}/${s.maxGames} partidas`;
+    const games = s.elimination || s.winners ? `${entry.gamesPlayed || 0} partida${entry.gamesPlayed === 1 ? '' : 's'}` : `${entry.gamesPlayed || 0}/${s.maxGames} partidas`;
+    if (s.winners && s.humanState === 'done') return isQualified(s, entry) ? `🏆 ¡Clasificado para la final! · faltan ${winsLeft(s)} victorias` : '🏁 La final ya está completa';
     if (s._completed) return `🏁 Torneo terminado · ${games}`;
     switch (s.humanState) {
         case 'queued': {

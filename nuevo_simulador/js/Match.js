@@ -363,6 +363,11 @@ export class Match {
         return loser.team ? this.aliveTeamsUnits() : this.alivePlayers.length;
     }
 
+    // Puntos por las bajas de un jugador en esta partida (en individual)
+    killPoints(p) {
+        return this.bounty ? p.bountyPts || 0 : (p.kills || 0) * this.scoring.kill;
+    }
+
     // Aplica puntos de colocación + sumOfPlacements + matchHistory + vuelta a la cola.
     // Solo: se aplica de inmediato al propio jugador (comportamiento original, intacto).
     // Duos: si el compañero sigue vivo, el equipo AÚN NO está eliminado — se difiere (se
@@ -377,7 +382,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: loser.kills,
-                points: placementPts + (loser.kills * this.scoring.kill),
+                points: placementPts + this.killPoints(loser),
                 timestamp: Date.now(),
                 timeAlive: loser.timeAlive || 0
             });
@@ -1296,7 +1301,7 @@ export class Match {
                         matchId: this.id,
                         rank: 1,
                         kills: p.kills || 0,
-                        points: pts + ((p.kills || 0) * this.scoring.kill),
+                        points: pts + this.killPoints(p),
                         timestamp: Date.now(), // para la gráfica de evolución de puntos (eje = tiempo real del torneo)
                         timeAlive: p.timeAlive || 0
                     });
@@ -1838,7 +1843,10 @@ export class Match {
             creditPlayer.teamRef.totalKills++;
             creditPlayer.teamRef.totalPoints += this.scoring.kill;
         } else {
-            creditPlayer.globalPlayer.totalPoints += this.scoring.kill;
+            // (Bounty Cup: lo que vale cada uno según su puesto en el torneo al empezar la partida, cupRules.js)
+            const kp = this.bounty ? this.bounty[loser.globalPlayer?.id] ?? 0 : this.scoring.kill;
+            if (this.bounty) creditPlayer.bountyPts = (creditPlayer.bountyPts || 0) + kp;
+            creditPlayer.globalPlayer.totalPoints += kp;
         }
         winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
 

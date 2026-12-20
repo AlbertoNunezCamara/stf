@@ -106,6 +106,7 @@ export class GuestSession {
         match.chests = [];
         match.elimPerGame = msg.elim ?? null;
         match.elimFinal = !!msg.elimFinal;
+        if (msg.bounty) match.bounty = msg.bounty;
         match.rebootVans = msg.vans || [];   // (la copia se monta sin equipos: no las crea)
         this.apply(msg.snap);
         match.chests = [...this.chests.values()];

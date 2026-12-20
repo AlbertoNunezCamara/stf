@@ -1,4 +1,4 @@
-import { getFormat, presetCutoffTop, adaptSeriesRank } from './careerFormat.js';
+import { presetCut, adaptSeriesRank } from './careerFormat.js';
 
 export const TOURNAMENT_PRESETS = {
     EVALUATION_CUP: {
@@ -576,32 +576,90 @@ export const TOURNAMENT_PRESETS = {
     }
 };
 
+// ---------------------------------------------------------------- Puntos por puesto según los jugadores por partida
+// tabla(n) = { 1: puntos, 2: puntos, ... } para n plazas por partida (jugadores, o dúos en dúos). Con una cantidad que
+// no está en la tabla se estira la más parecida. Para dar una puntuación propia a otra cantidad, basta con añadirla.
+const row = (list) => Object.fromEntries(list.map((v, i) => [i + 1, v]));
+const PLACEMENTS = {
+    // Cash Cup y FNCS
+    solo: {
+        16: row([40, 32, 28, 24, 21, 18, 15, 12, 10, 8, 5, 5, 0, 0, 0, 0]),
+        20: row([40, 32, 28, 24, 21, 18, 16, 14, 12, 10, 8, 6, 6, 4, 4, 0, 0, 0, 0, 0]),
+    },
+    dreamhack: {
+        16: row([55, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4, 0, 0, 0, 0]),
+        20: row([55, 46, 42, 38, 34, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3, 0, 0, 0, 0, 0]),
+    },
+    duos: {      // (por dúos)
+        8: row([25, 20, 16, 14, 12, 10, 0, 0]),
+        10: row([25, 20, 16, 14, 12, 10, 8, 6, 0, 0]),
+        12: row([25, 20, 16, 14, 12, 10, 8, 6, 4, 2, 0, 0]),
+    },
+    dreamhackDuos: {
+        8: row([55, 44, 40, 36, 32, 28, 16, 4]),
+        10: row([55, 44, 40, 36, 32, 28, 24, 20, 12, 4]),
+        12: row([55, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4]),
+    },
+};
+const PLACEMENT_RULES = {
+    none: () => 0,                                  // Kill Race
+    top: (r, n) => n + 1 - r,                       // final de la Winners Cup: 20, 19, 18...
+    reverse: (r) => r === 1 ? 0 : r === 2 ? 3 : r <= 10 ? r + 2 : 12 + (r - 10) * 2,   // Reverse Cup: 0, 3, 5, 6, 7 ... 12 (10º), 14 (11º) ... 32 (20º)
+};
+export function placementsFor(kind, n) {
+    if (PLACEMENT_RULES[kind]) return row(Array.from({ length: n }, (_, i) => PLACEMENT_RULES[kind](i + 1, n)));
+    const tables = PLACEMENTS[kind];
+    if (tables[n]) return { ...tables[n] };
+    const base = Object.keys(tables).map(Number).sort((a, b) => Math.abs(a - n) - Math.abs(b - n) || b - a)[0], t = tables[base];
+    return row(Array.from({ length: n }, (_, i) => {
+        const x = 1 + i * (base - 1) / Math.max(1, n - 1), a = Math.floor(x), k = x - a;
+        return Math.round(t[a] * (1 - k) + (t[Math.min(base, a + 1)] ?? 0) * k);
+    }));
+}
+// Storm surge por fase (matchRules.scaleSurgeLimits lo ajusta a los jugadores de cada partida)
+export const surgeFor = (lobby) => lobby < 18 ? [16, 16, 14, 12, 10, 8, 4] : [20, 20, 18, 15, 12, 10, 6];
+
+// ---------------------------------------------------------------- Torneos que salen de otro
+const P = TOURNAMENT_PRESETS;
+const derive = (from, id, props) => { P[id] = { ...P[from], lobbyType: undefined, ...props, id, scoring: { ...P[from].scoring, ...(props.scoring || {}) } }; };
+
 // Grand Finals de la Carrera: dos días de 6 partidas con la misma puntuación (el domingo se sigue con lo del sábado)
-for (const d of [1, 2]) {
-    const id = `FNCS_GRAND_FINALS_D${d}`;
-    TOURNAMENT_PRESETS[id] = { ...TOURNAMENT_PRESETS.FNCS_GRAND_FINALS, id, name: `FNCS Grand Finals · Día ${d}`, shortName: `FNCS GF D${d}`, maxGames: 6, maxTime: 60 };
+for (const d of [1, 2]) derive('FNCS_GRAND_FINALS', `FNCS_GRAND_FINALS_D${d}`, { name: `FNCS Grand Finals · Día ${d}`, shortName: `FNCS GF D${d}`, maxGames: 6, maxTime: 60 });
+
+// FNCS: semifinales por Heats (careerFormat.js)
+derive('FNCS_UPPER1', 'FNCS_HEAT', { name: 'FNCS Heat', shortName: 'FNCS Heat', icon: 'fas fa-fire', color: '#f59e0b', description: 'Heat de semifinales FNCS. Una partida llena, 6 partidas: los mejores van a la Gran Final.' });
+derive('FNCS_UPPER3_REBOOT', 'FNCS_HEAT_REBOOT', { name: 'FNCS Heat (Reboot)', shortName: 'FNCS Heat R', color: '#f97316', maxGames: 6, maxTime: 60, description: 'Heat de semifinales FNCS en modo Reboot: quien gana una partida ya está en la Gran Final y deja de jugar.' });
+derive('FNCS_UPPER1', 'FNCS_REPESCA', { name: 'FNCS Repesca', shortName: 'Repesca', icon: 'fas fa-life-ring', color: '#ef4444', maxGames: 1, maxTime: 60, prMultiplier: 2, winTakesAll: true, description: 'Una sola partida: quien la gana va a la Gran Final.' });
+
+// DreamHack de dúos: segundo Heat
+derive('DUOS_DREAMHACK_HEAT1', 'DUOS_DREAMHACK_HEAT2', { name: 'Duos DreamHack Heat 2', shortName: 'Duos DH Heat 2', color: '#fb7185' });
+
+// Copas nuevas. fixedTime: la Carrera no les da los 5 min extra de los opens
+const noCut = { enabled: false, top: 0 };
+for (const d of ['', 'DUOS_']) {
+    const solo = !d, base = solo ? 'SOLO_CASH_CUP_OPEN' : 'DUOS_CASH_CUP_OPEN', pre = solo ? '' : 'Duos ';
+    derive(base, `${d}SPRINT_CUP`, { name: `${pre}Sprint Cup`, shortName: `${pre}Sprint`, icon: 'fas fa-stopwatch', color: '#0ea5e9', lobbyType: 'open', maxGames: 3, maxTime: 10, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, description: 'Mini Cash Cup: 10 minutos y 3 partidas como mucho.' });
+    derive(base, `${d}WINNERS_CUP`, { name: `${pre}Winners Cup`, shortName: `${pre}Winners`, icon: 'fas fa-crown', color: '#eab308', lobbyType: 'open', maxTime: 0, cutoff: noCut, prMultiplier: 0, winners: true, description: `Hay que ganar una partida antes de que se llene la final. Sin límite de partidas ni de tiempo; ${solo ? 'quien gana' : 'el dúo que gana'} ya no vuelve a jugar.` });
+    derive(base, `${d}WINNERS_CUP_FINAL`, { name: `${pre}Winners Cup Final`, shortName: `${pre}Winners F`, icon: 'fas fa-crown', color: '#f59e0b', lobbyType: 'closed', maxGames: 1, maxTime: 60, cutoff: noCut, prMultiplier: 0.5, points: 'top', scoring: { kill: 0 }, description: 'Una sola partida: quien la gana se lleva el torneo y los demás quedan según su puesto.' });
+}
+derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', icon: 'fas fa-chart-line', color: '#fbbf24', lobbyType: 'closed', maxGames: 6, prMultiplier: 3, description: 'Los mejores de la clasificación de PR. 6 partidas.' });
+derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Gana quien menos puntos tiene: ganar da 0, cada puesto peor suma más y cada baja resta 1. 6 partidas en 20 minutos; las que no juegues cuentan como último puesto.' });
+derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-sack-dollar', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
+
+// Puntuación por puestos de cada torneo: la suya (points) o la de su familia
+function pointsKind(p) {
+    if (p.points) return p.points;
+    const first = p.scoring.placements[1];
+    if (!first) return 'none';
+    if (first === 55) return p.isDuos ? 'dreamhackDuos' : 'dreamhack';
+    return p.isDuos ? 'duos' : 'solo';
 }
 
-export const PRESET_LIST = [
-    TOURNAMENT_PRESETS.CASH_CUP_OPEN,
-    TOURNAMENT_PRESETS.CASH_CUP_FINAL,
-    TOURNAMENT_PRESETS.FNCS_OPEN,
-    TOURNAMENT_PRESETS.FNCS_R2,
-    TOURNAMENT_PRESETS.FNCS_R3,
-    TOURNAMENT_PRESETS.FNCS_GRAND_FINALS,
-    TOURNAMENT_PRESETS.DREAMHACK_OPEN,
-    TOURNAMENT_PRESETS.DREAMHACK_HEAT1,
-    TOURNAMENT_PRESETS.DREAMHACK_FINAL
-];
-
-// Formatos de Duos disponibles en "Nuevo Torneo" (ver menu.js).
-export const PRESET_LIST_DUOS = [
-    TOURNAMENT_PRESETS.DUOS_CASH_CUP_OPEN,
-    TOURNAMENT_PRESETS.DUOS_CASH_CUP_FINALS,
-    TOURNAMENT_PRESETS.DUOS_DREAMHACK,
-    TOURNAMENT_PRESETS.DUOS_DREAMHACK_HEAT1,
-    TOURNAMENT_PRESETS.DUOS_DREAMHACK_FINAL
-];
+// Formatos disponibles en "Nuevo Torneo" (ver menu.js), en solos y en dúos
+export const PRESET_LIST = ['SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL', 'SPRINT_CUP', 'WINNERS_CUP', 'WINNERS_CUP_FINAL', 'ELIMINATION_CUP', 'KILL_RACE', 'REVERSE_CUP', 'BOUNTY_CUP', 'PR_CUP',
+    'DREAMHACK_OPEN', 'DREAMHACK_HEAT1', 'DREAMHACK_FINAL', 'FNCS_OPEN', 'FNCS_R2', 'FNCS_R3', 'FNCS_HEAT', 'FNCS_HEAT_REBOOT', 'FNCS_REPESCA', 'FNCS_GRAND_FINALS'].map(id => P[id]);
+export const PRESET_LIST_DUOS = ['DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS', 'DUOS_SPRINT_CUP', 'DUOS_WINNERS_CUP', 'DUOS_WINNERS_CUP_FINAL',
+    'DUOS_DREAMHACK', 'DUOS_DREAMHACK_HEAT1', 'DUOS_DREAMHACK_FINAL'].map(id => P[id]);
 
 // Open (abierto a todos: nivel muy desigual) o cerrado (finales, rondas y heats: solo clasificados)
 export function lobbyTypeOf(preset) {
@@ -609,44 +667,34 @@ export function lobbyTypeOf(preset) {
     return /OPEN|EVALUATION/.test(preset.id) || preset.id === 'DUOS_DREAMHACK' ? 'open' : 'closed';
 }
 
-// lobby: jugadores por partida elegidos en la Carrera (16 por defecto; 20 cambia lobby y cortes, ver careerFormat.js).
-// Los presets de Duos (ya de 20) no cambian.
-// Puntos por puesto en partidas de 20 jugadores en DreamHack
-export const DREAMHACK_PLACEMENTS_20 = { 1: 55, 2: 46, 3: 42, 4: 38, 5: 34, 6: 30, 7: 27, 8: 24, 9: 21, 10: 18, 11: 15, 12: 12, 13: 9, 14: 6, 15: 3, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 };
-
-// Puntos por puesto en partidas de 20 jugadores (Cash Cup y FNCS)
-export const PLACEMENTS_20 = { 1: 40, 2: 32, 3: 28, 4: 24, 5: 21, 6: 18, 7: 16, 8: 14, 9: 12, 10: 10, 11: 8, 12: 6, 13: 6, 14: 4, 15: 4, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0 };
-
-export function getPresetConfig(presetId, lobby = 16) {
+// lobby: jugadores por partida (sin él, los del preset). Cambia la partida, los puntos por puesto, el surge y los cortes.
+export function getPresetConfig(presetId, lobby = 0) {
     const preset = TOURNAMENT_PRESETS[presetId];
     if (!preset) return null;
+    const L = lobby || preset.playersPerMatch, n = preset.isDuos ? Math.floor(L / 2) : L;
     const cfg = {
         presetId: preset.id,
         lobbyType: lobbyTypeOf(preset),
-        playersPerMatch: preset.playersPerMatch,
+        playersPerMatch: L,
         maxGames: preset.maxGames,
         maxTime: preset.maxTime,
+        fixedTime: !!preset.fixedTime,
         rebootMode: preset.rebootMode,
         cutoff: { ...preset.cutoff },
-        scoring: JSON.parse(JSON.stringify(preset.scoring)),
+        scoring: { kill: preset.scoring.kill, placements: placementsFor(pointsKind(preset), n), surge: surgeFor(L) },
         isDuos: !!preset.isDuos,
-        elimination: preset.elimination ? { ...preset.elimination } : null
+        elimination: preset.elimination ? { ...preset.elimination } : null,
+        winners: preset.winners ? { seats: n } : null,      // Winners Cup: plazas de la final
+        bounty: !!preset.bounty,                            // Bounty Cup
+        reverse: !!preset.reverse                           // Reverse Cup
     };
-    if (lobby !== 16 && preset.playersPerMatch === 16 && !String(presetId).startsWith('DUOS_')) {
-        const f = getFormat(lobby);
-        cfg.playersPerMatch = lobby;
-        const top = presetCutoffTop(presetId, f);
-        if (cfg.cutoff.enabled && top !== undefined) cfg.cutoff.top = top;
-        for (let r = 17; r <= lobby; r++) if (cfg.scoring.placements[r] === undefined) cfg.scoring.placements[r] = 0;
-        // Puntuación propia de los lobbies de 20 (familia 40-32-28...: Cash Cup y FNCS; el 1.º se respeta, p. ej. 1000 en el Reboot).
-        // DreamHack (familia 55) tiene la suya (DREAMHACK_PLACEMENTS_20).
-        if (lobby === 20 && [40, 1000].includes(preset.scoring.placements[1])) {
-            const first = cfg.scoring.placements[1];
-            cfg.scoring.placements = { ...PLACEMENTS_20, 1: first };
-        } else if (lobby === 20 && preset.scoring.placements[1] === 55) {
-            cfg.scoring.placements = { ...DREAMHACK_PLACEMENTS_20 };
-        }
+    if (preset.scoring.placements[1] === 1000 || preset.winTakesAll) cfg.scoring.placements[1] = 1000;   // Reboot, Repesca: la victoria manda
+    if (cfg.elimination) {
+        cfg.elimination.perGame = Math.max(1, Math.round(cfg.elimination.perGame * L / 20));
+        cfg.elimination.finalSize = L;
     }
+    const top = presetCut(presetId, L, cfg.isDuos);
+    if (cfg.cutoff.enabled && top !== undefined) cfg.cutoff.top = top;
     return cfg;
 }
 
@@ -710,19 +758,18 @@ export const SERIES_POINTS = {
     }
 };
 
-// lobby: jugadores por partida de la Carrera. Con 20, R2 empieza en el puesto 21 y R1 en el 61: se reutiliza la
-// misma tabla desplazada, y R3 prolonga la suya (de 5 en 5) para los puestos 17-20.
-export function calculateSeriesPoints(phase, rank, lobby = 16) {
-    const f = getFormat(lobby);
-    if (phase === 'R3' && lobby !== 16 && rank > 16) return Math.max(10, 400 - (rank - 16) * 5);
-    const r = adaptSeriesRank(phase, rank, f); // rango equivalente en la tabla de 16
-    if (SERIES_POINTS[phase] && SERIES_POINTS[phase][r] !== undefined) {
-        return SERIES_POINTS[phase][r];
-    }
-    // Lógica dinámica por defecto si no está definido explícitamente en el diccionario:
-    if (phase === 'R3') return Math.max(10, 150 - (r - 16) * 10);
-    // Quien pasa de ronda (R2 1-16 / R1 1-48, o su equivalente con 20) no cobra por esa ronda: cobra en la siguiente
-    if (phase === 'R2') return r < 17 ? 0 : Math.max(5, 200 - (r - 48) * 5);
-    if (phase === 'R1') return r < 49 ? 0 : Math.max(1, 50 - Math.floor((r - 49) / 10));
+// series: ronda (R3 la última de la semana; R2 y R1 las anteriores; R2B y R1B las dos primeras de los clasificatorios de
+// 4 rondas: ver careerFormat.js). lobby: jugadores por partida; la tabla de 16 se desplaza para los demás tamaños.
+export function calculateSeriesPoints(series, rank, lobby = 16) {
+    if (series === 'R3' && lobby !== 16 && rank > 16) return Math.max(10, 400 - (rank - 16) * 5);
+    const r = adaptSeriesRank(series, rank, lobby); // puesto equivalente en la tabla de 16
+    // (quien pasa de ronda no cobra por esta: cobra en la siguiente)
+    if (series === 'R2B') return r < 1 ? 0 : Math.max(100, 198 - r * 3);    // 195, 192... (menos que cualquiera que llegó a la R3)
+    if (series === 'R1B') return r < 1 ? 0 : Math.max(0, 80 - Math.floor((r - 1) / 5) * 10);
+    const t = SERIES_POINTS[series];
+    if (t && t[r] !== undefined) return t[r];
+    if (series === 'R3') return Math.max(10, 150 - (r - 16) * 10);
+    if (series === 'R2') return r < 17 ? 0 : Math.max(5, 200 - (r - 48) * 5);
+    if (series === 'R1') return r < 49 ? 0 : Math.max(1, 50 - Math.floor((r - 49) / 10));
     return 0;
 }

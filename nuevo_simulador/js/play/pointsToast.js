@@ -19,7 +19,7 @@ export function toastHtml({ id, label, points, iconType = 'kill' }) {
   <div class="pt-badge"><svg viewBox="0 0 24 24" fill="currentColor">${ICONS[iconType] || ICONS.kill}</svg></div>
   <div class="pt-bands">
     <div class="pt-top">${esc(label)}</div>
-    <div class="pt-bottom">+${points} ${Math.abs(points) === 1 ? 'punto' : 'puntos'}</div>
+    <div class="pt-bottom">${points < 0 ? '−' : '+'}${Math.abs(points)} ${Math.abs(points) === 1 ? 'punto' : 'puntos'}</div>
   </div>
 </div>`;
 }

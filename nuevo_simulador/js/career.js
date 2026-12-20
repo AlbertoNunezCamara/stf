@@ -9,6 +9,7 @@ import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
 import { jugadoresDb } from './localdb.js';
+import { cupCompare } from './cupRules.js';
 import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
 
 // --- CONSTANTS ---
@@ -692,7 +693,7 @@ class Career {
 
     // Config del preset con el lobby de esta carrera
     presetConfig(presetId) {
-        return getPresetConfig(presetId, this.lobbySize);
+        return getPresetConfig(presetId, TOURNAMENT_PRESETS[presetId]?.isDuos ? 0 : this.lobbySize);   // (dúos: los del preset)
     }
 
     get info() {
@@ -2155,7 +2156,7 @@ function importCareerData(parsed, { asCopy = false } = {}) {
 
 // Clasificación de los dúos: puntos, kills y victorias del equipo
 function duoTeamCompare(a, b) {
-    return (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0) || (b.totalWins || 0) - (a.totalWins || 0);
+    return cupCompare(a, b) || (b.totalPoints || 0) - (a.totalPoints || 0) || (b.totalKills || 0) - (a.totalKills || 0) || (b.totalWins || 0) - (a.totalWins || 0);
 }
 
 function _showFastSimOverlayLive(eventName) {

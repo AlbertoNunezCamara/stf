@@ -1,84 +1,222 @@
-// Formato de la Carrera según los jugadores por partida (lobby): 16 (el de siempre) o 20.
-// Todos los cortes del FNCS, la Cash Cup y el DreamHack salen de aquí.
+// ===================== FORMATOS DE LA CARRERA =====================
+// Todo lo que depende de los jugadores por partida está aquí, en dos partes:
 //
-// Cuentas que tienen que cuadrar (las comprueba checkFormat):
-//   Upper 1  = u1Gf + u1ToU2 + u1Drop                       = L
-//   Upper 2  = u1ToU2 + l1ToU2                              = L  (y = u2Gf + u2ToU3 + u2Drop)
-//   Upper 3  = u2ToU3 + l2ToU3                              = L  (y = u3Gf + u3ToL3 + u3Elim)
-//   Lower 3  = u2Drop + l2ToL3 + u3ToL3                     = L
-//   Grand F. = direct + u1Gf + u2Gf + u3Gf + l3Gf + lcqGf   = L
-//   Lower 2  = u1Drop + (l1Size - l1ToU2)                   (31 con 16 · 38 con 20)
+//   1. NÚMEROS (FNCS): una ficha por cada cantidad de jugadores por partida en solos. Para cambiar un
+//      formato basta con tocar sus números; para añadir otra cantidad (24, 30...), con añadir su ficha:
+//      sale sola en el menú de «Nueva Carrera». checkFormats() comprueba que las cuentas cuadran.
+//   2. RONDAS: cómo se juega cada formato (qué día, quién entra y a dónde va cada puesto), montado con
+//      esos números. El calendario, los clasificados, los cortes y las pantallas de formato salen de aquí.
+//
+// Las demás copas (Cash Cup, DreamHack, Winners...) no necesitan ficha: sus cortes se calculan con cupCuts().
 
-const F16 = {
-    L: 16,
-    r1Top: 48, r2Top: 16, direct: 5,
-    u1Size: 16, l1Size: 32,
-    u1Gf: 1, u1ToU2: 12, u1Drop: 3,
-    l1ToU2: 4,
-    u2Gf: 1, u2ToU3: 12, u2Drop: 3,
-    l2ToU3: 4, l2ToL3: 5,
-    u3Gf: 5, u3ToL3: 8, u3Elim: 3,
-    l3Gf: 2,
-    lcqTop: 16, lcqGf: 2,
-    ccFinal: 16,
-    dhOpenTop: 32, dhHeatTop: 8
+// ---------------------------------------------------------------- 1. Números
+export const FNCS = {
+    16: {
+        clasificatorios: {
+            1: { r1: 48, r2: 16 },                          // R1: top 48 a R2 · R2: top 16 a R3
+            2: { r1aR3: 32, r1aR2: 48, r2: 16, r3: 16 },    // R1: top 32 a R3 y los 48 siguientes a R2 · R2: top 16 a R3 · R3: top 16 a R4
+        },
+        semis: {
+            // [a la final, se mantienen arriba]: el resto baja. lower = los que suben
+            1: { directas: 5, upper1: [1, 12], lower1Jug: 32, lower1: 4, upper2: [1, 12], lower2: 4, lower2aL3: 5, upper3: [5, 8], lower3: 2, lcq: 16, lcqGF: 2 },
+            2: { directas: 3, heats: 3, heatGF: 4, heatRepesca: 5, repescaGF: 1 },
+            3: { directas: 3, heatGF: 4, entran: 4, lcq: 16, lcqGF: 1 },
+            4: { directas: 10, topSemana: 3, heatGF: 4, lcq: 16, lcqGF: 2 },
+        },
+    },
+    20: {
+        clasificatorios: {
+            1: { r1: 60, r2: 20 },
+            2: { r1aR3: 40, r1aR2: 60, r2: 20, r3: 20 },
+        },
+        semis: {
+            1: { directas: 5, upper1: [2, 11], lower1Jug: 40, lower1: 9, upper2: [2, 11], lower2: 9, lower2aL3: 0, upper3: [6, 13], lower3: 3, lcq: 20, lcqGF: 2 },
+            2: { directas: 4, heats: 3, heatGF: 5, heatRepesca: 6, repescaGF: 1 },
+            3: { directas: 4, heatGF: 5, entran: 5, lcq: 20, lcqGF: 1 },
+            4: { directas: 12, topSemana: 3, heatGF: 5, lcq: 20, lcqGF: 3 },
+        },
+    },
 };
 
-const F20 = {
-    L: 20,
-    r1Top: 60, r2Top: 20, direct: 5,
-    u1Size: 20, l1Size: 40,
-    u1Gf: 2, u1ToU2: 11, u1Drop: 7,          // Upper 1: 1-2 final · 3-13 Upper 2 · 14-20 Lower 2
-    l1ToU2: 9,                               // Lower 1: 1-9 suben a Upper 2 · 10-40 siguen en Lower 2
-    u2Gf: 2, u2ToU3: 11, u2Drop: 7,          // Upper 2: 1-2 final · 3-13 Upper 3 · 14-20 Lower 3
-    l2ToU3: 9, l2ToL3: 0,                    // Lower 2: 1-9 suben a Upper 3 · el resto, eliminado
-    u3Gf: 6, u3ToL3: 13, u3Elim: 1,          // Upper 3: 1-6 final · 7-19 Lower 3 · 20 eliminado
-    l3Gf: 3,
-    lcqTop: 20, lcqGf: 2,
-    ccFinal: 20,
-    dhOpenTop: 40, dhHeatTop: 10
-};
+export const SOLO_LOBBIES = Object.keys(FNCS).map(Number);   // a elegir al empezar una carrera
+export const DUO_LOBBIES = [16, 20, 24];                     // jugadores (8, 10 y 12 dúos)
+export const DEFAULT_DUO_LOBBY = 24;
 
-export const LOBBY_SIZES = [16, 20];
+const fncsOf = (L) => FNCS[L] || FNCS[20];
 
-export function getFormat(L = 16) {
-    const f = L === 20 ? F20 : F16;
-    return { ...f, l2Size: f.u1Drop + (f.l1Size - f.l1ToU2) };
+// Cortes de las copas para n plazas por partida (jugadores en solos, dúos en dúos)
+export function cupCuts(n) {
+    return {
+        final: n,                       // Cash Cup y Winners Cup: los que llenan una partida
+        dhOpen: 2 * n,                  // DreamHack: del Open pasan dos Heats...
+        dhHeat: Math.floor(n / 2),      // ...y de cada Heat, la mitad
+    };
 }
 
-// Devuelve la lista de cuentas que no cuadran (vacía = todo bien)
-export function checkFormat(f) {
-    const L = f.L, bad = [];
-    const chk = (name, got, want = L) => { if (got !== want) bad.push(`${name}: ${got} ≠ ${want}`); };
-    chk('Upper 1', f.u1Gf + f.u1ToU2 + f.u1Drop, f.u1Size);
-    chk('Upper 2 (entran)', f.u1ToU2 + f.l1ToU2);
-    chk('Upper 2 (salen)', f.u2Gf + f.u2ToU3 + f.u2Drop);
-    chk('Upper 3 (entran)', f.u2ToU3 + f.l2ToU3);
-    chk('Upper 3 (salen)', f.u3Gf + f.u3ToL3 + f.u3Elim);
-    chk('Lower 3 (entran)', f.u2Drop + f.l2ToL3 + f.u3ToL3);
-    chk('Grand Finals', f.direct + f.u1Gf + f.u2Gf + f.u3Gf + f.l3Gf + f.lcqGf);
-    chk('Lower 1', f.l1Size, 2 * L);
+// ---------------------------------------------------------------- 2. Rondas
+// Una ronda: { id, name, preset, week, day, pr, cfg, who, to }
+//   day   0 lunes ... 6 domingo
+//   cfg   cambios sobre el preset (p. ej. { maxGames: 4 })
+//   who   quién entra, además de los que mandan otras rondas:
+//           { all } todo el roster · { table: [a, b], step, offset } puestos de la tabla acumulada sin contar
+//           a los que ya tienen plaza (step 3: uno de cada tres) · { free } todos los que no tienen plaza
+//   to    a dónde va cada puesto, en orden: [[ronda, cuántos, 'down'?], ...] ('GF' = plaza en la Gran Final)
+const JUE = 3, VIE = 4, SAB = 5, DOM = 6;
+
+export const QUALIFIER_WEEKS = [2, 3];
+export const SEMIS_WEEK = 5, LCQ_WEEK = 6, GF_WEEK = 7, DH_WEEK = 8, SEASON_WEEKS = 8;
+
+// series: con qué tabla de Series Points puntúa la ronda (tournament-presets.js: calculateSeriesPoints)
+const QUALIFIERS = {
+    1: (n) => [
+        { id: 'R1', preset: 'FNCS_OPEN', day: VIE, pr: 1.5, series: 'R1', who: { all: true }, to: [['R2', n.r1]] },
+        { id: 'R2', preset: 'FNCS_R2', day: SAB, pr: 2, series: 'R2', to: [['R3', n.r2]] },
+        { id: 'R3', preset: 'FNCS_R3', day: DOM, pr: 3, series: 'R3', last: true, to: [] },
+    ],
+    2: (n) => [
+        { id: 'R1', preset: 'FNCS_OPEN', day: VIE, pr: 1.5, series: 'R1B', who: { all: true }, to: [['R3', n.r1aR3], ['R2', n.r1aR2]] },
+        { id: 'R2', preset: 'FNCS_R2', day: SAB, pr: 1.5, series: 'R2B', to: [['R3', n.r2]] },
+        { id: 'R3', preset: 'FNCS_R2', day: SAB, pr: 2, series: 'R2', to: [['R4', n.r3]] },
+        { id: 'R4', preset: 'FNCS_R3', day: DOM, pr: 3, series: 'R3', last: true, to: [] },
+    ],
+};
+
+const LCQ = (n) => [
+    { id: 'LCQO', name: 'FNCS LCQ Open', preset: 'FNCS_LCQ_OPEN', phase: 'LCQ', week: LCQ_WEEK, day: SAB, pr: 1.5, who: { free: true }, to: [['LCQF', n.lcq]] },
+    { id: 'LCQF', name: 'FNCS LCQ Final', preset: 'FNCS_LCQ_FINAL', phase: 'LCQ', week: LCQ_WEEK, day: DOM, pr: 2, to: [['GF', n.lcqGF]] },
+];
+
+const SEMIS = {
+    1: (n, L) => {
+        const [u1gf, u1up] = n.upper1, [u2gf, u2up] = n.upper2, [u3gf, u3low] = n.upper3;
+        const W = { week: SEMIS_WEEK };
+        return [
+            { ...W, id: 'U1', name: 'FNCS Upper 1', preset: 'FNCS_UPPER1', day: VIE, pr: 3, who: { table: [1, L] }, to: [['GF', u1gf], ['U2', u1up], ['L2', L - u1gf - u1up, 'down']] },
+            { ...W, id: 'L1', name: 'FNCS Lower 1', preset: 'FNCS_LOWER1', day: VIE, pr: 2, who: { table: [L + 1, L + n.lower1Jug] }, to: [['U2', n.lower1], ['L2', n.lower1Jug - n.lower1, 'down']] },
+            { ...W, id: 'U2', name: 'FNCS Upper 2', preset: 'FNCS_UPPER2', day: SAB, pr: 3, to: [['GF', u2gf], ['U3', u2up], ['L3', L - u2gf - u2up, 'down']] },
+            { ...W, id: 'L2', name: 'FNCS Lower 2', preset: 'FNCS_LOWER2', day: SAB, pr: 2, to: [['U3', n.lower2], ...(n.lower2aL3 ? [['L3', n.lower2aL3]] : [])] },
+            { ...W, id: 'U3', name: 'FNCS Upper 3', preset: 'FNCS_UPPER3_REBOOT', day: DOM, pr: 3, to: [['GF', u3gf], ['L3', u3low, 'down']] },
+            { ...W, id: 'L3', name: 'FNCS Lower 3', preset: 'FNCS_LOWER3', day: DOM, pr: 2, to: [['GF', n.lower3]] },
+            ...LCQ(n),
+        ];
+    },
+    2: (n, L) => [
+        ...[JUE, VIE, SAB].slice(0, n.heats).map((day, i) => ({
+            id: `H${i + 1}`, name: `FNCS Heat ${i + 1}`, preset: 'FNCS_HEAT', week: SEMIS_WEEK, day, pr: 3,
+            who: { table: [1, L * n.heats], step: n.heats, offset: i }, to: [['GF', n.heatGF], ['REP', n.heatRepesca]],
+        })),
+        { id: 'REP', name: 'FNCS Repesca', preset: 'FNCS_REPESCA', week: SEMIS_WEEK, day: DOM, pr: 2, to: [['GF', n.repescaGF]] },
+    ],
+    3: (n, L) => [
+        { id: 'H1', who: { table: [1, L] }, cfg: { maxGames: 4 }, to: [['GF', n.heatGF], ['H2', L - n.heatGF]] },
+        { id: 'H2', who: { table: [L + 1, L + n.entran] }, to: [['GF', n.heatGF], ['H3', L - n.heatGF]] },
+        { id: 'H3', who: { table: [L + n.entran + 1, L + 2 * n.entran] }, to: [['GF', n.heatGF]] },
+    ].map((r, i) => ({ ...r, name: `FNCS Heat ${i + 1}`, preset: 'FNCS_HEAT_REBOOT', week: SEMIS_WEEK, day: VIE + i, pr: 3 })).concat(LCQ(n)),
+    4: (n, L) => [
+        { id: 'H1', name: 'FNCS Heat 1', preset: 'FNCS_HEAT', week: SEMIS_WEEK, day: SAB, pr: 3, who: { table: [1, L] }, to: [['GF', n.heatGF]] },
+        ...LCQ(n),
+    ],
+};
+
+export const QUALIFIER_NAMES = { 1: 'Opción 1 · 3 rondas', 2: 'Opción 2 · 4 rondas' };
+export const SEMIS_NAMES = { 1: 'Formato 1 · Upper / Lower', 2: 'Formato 2 · Heats', 3: 'Formato 3 · Heats Reboot', 4: 'Formato 4 · Directo' };
+
+// Clasificatorios de una semana (w = 1, 2...): ids 'W1.R1'...
+export function qualifierRounds(L, option, w, week) {
+    const rs = QUALIFIERS[option](fncsOf(L).clasificatorios[option]);
+    const key = (id) => `W${w}.${id}`;
+    return rs.map(r => ({ ...r, id: key(r.id), name: `FNCS ${r.id} Semana ${w}`, phase: 'QUALIFIER', fncsWeek: w, week, to: r.to.map(([d, k, dir]) => [key(d), k, dir]) }));
+}
+
+// Semifinales y LCQ
+export function semisRounds(L, format) {
+    return SEMIS[format](fncsOf(L).semis[format], L).map(r => ({ phase: 'SEMI', ...r }));
+}
+
+// Plazas directas: { n, weekTop }: los weekTop primeros de la última ronda de cada semana y, hasta n, la tabla
+export function directSeats(L, format) {
+    const n = fncsOf(L).semis[format];
+    return { n: n.directas, weekTop: n.topSemana || 1 };
+}
+
+// Plazas de la Gran Final por vía: [[nombre, plazas], ...]
+export function seatList(L, format) {
+    return [['Directas', directSeats(L, format).n], ...semisRounds(L, format)
+        .map(r => [r.name.replace('FNCS ', ''), r.to.filter(t => t[0] === 'GF').reduce((s, t) => s + t[1], 0)]).filter(x => x[1])];
+}
+
+// Cuentas que no cuadran (vacía = todo bien): jugadores por ronda y plazas de la Gran Final
+export function checkFormats() {
+    const bad = [];
+    for (const L of SOLO_LOBBIES) {
+        const size = (rs) => {
+            const inn = {};
+            rs.forEach(r => { if (r.who?.table) inn[r.id] = Math.floor((r.who.table[1] - r.who.table[0] + (r.who.step || 1)) / (r.who.step || 1)); });
+            rs.forEach(r => r.to.forEach(([d, k]) => { if (d !== 'GF') inn[d] = (inn[d] || 0) + k; }));
+            return inn;
+        };
+        for (const f of Object.keys(SEMIS)) {
+            const seats = seatList(L, f).reduce((s, x) => s + x[1], 0);
+            if (seats !== L) bad.push(`${L} jugadores, formato ${f}: ${seats} plazas en la Gran Final`);
+            const rs = semisRounds(L, f), inn = size(rs);
+            rs.forEach(r => {
+                const out = r.to.reduce((s, t) => s + t[1], 0);
+                if (inn[r.id] && out > inn[r.id]) bad.push(`${L} jugadores, formato ${f}, ${r.name}: salen ${out} y entran ${inn[r.id]}`);
+                // Con partidas limitadas a un lobby, no puede haber más jugadores que sitio
+                if (/UPPER|HEAT|REPESCA|LCQ_FINAL/.test(r.preset) && inn[r.id] > L) bad.push(`${L} jugadores, formato ${f}, ${r.name}: ${inn[r.id]} jugadores`);
+            });
+        }
+    }
     return bad;
 }
 
-// Corte ("top") de cada preset con el lobby elegido; undefined = el preset no cambia
-export function presetCutoffTop(presetId, f) {
-    switch (presetId) {
-        case 'CASH_CUP_OPEN': return f.L;
-        case 'FNCS_OPEN': return f.r1Top;
-        case 'FNCS_R2': return f.r2Top;
-        case 'FNCS_UPPER1': return f.u1Gf;
-        case 'FNCS_UPPER2': return f.u2Gf;
-        case 'FNCS_UPPER3_REBOOT': return f.u3Gf;
-        case 'FNCS_LOWER1': return f.l1ToU2;
-        case 'FNCS_LOWER2': return f.l2ToU3;
-        case 'FNCS_LOWER3': return f.l3Gf;
-        case 'FNCS_LCQ_OPEN': return f.lcqTop;
-        case 'DREAMHACK_OPEN': return f.dhOpenTop;
-        case 'DREAMHACK_HEAT1':
-        case 'DREAMHACK_HEAT2': return f.dhHeatTop;
+// Corte («pasan N») de un preset suelto con n plazas por partida; undefined = el del preset
+export function presetCut(presetId, L, isDuos) {
+    const n = isDuos ? Math.floor(L / 2) : L, c = cupCuts(n), f = fncsOf(L), s1 = f.semis[1];
+    switch (presetId.replace('DUOS_', '').replace('SOLO_', '')) {
+        case 'CASH_CUP_OPEN': return c.final;
+        case 'DREAMHACK': case 'DREAMHACK_OPEN': return c.dhOpen;
+        case 'DREAMHACK_HEAT1': case 'DREAMHACK_HEAT2': return c.dhHeat;
+        case 'FNCS_OPEN': return FNCS[L] ? f.clasificatorios[1].r1 : 3 * n;
+        case 'FNCS_R2': return FNCS[L] ? f.clasificatorios[1].r2 : n;
+        case 'FNCS_LCQ_OPEN': return n;
+        case 'FNCS_UPPER1': return s1.upper1[0];
+        case 'FNCS_UPPER2': return s1.upper2[0];
+        case 'FNCS_UPPER3_REBOOT': return s1.upper3[0];
+        case 'FNCS_LOWER1': return s1.lower1;
+        case 'FNCS_LOWER2': return s1.lower2;
+        case 'FNCS_LOWER3': return s1.lower3;
+        case 'FNCS_HEAT': case 'FNCS_HEAT_REBOOT': return Math.round(n / 4);
         default: return undefined;
     }
+}
+
+// Series Points: la tabla es la de lobbies de 16 (R3: 1-16 · R2: 17-48 · R1: 49+). Con otro tamaño se desplaza
+// para que cada ronda siga empezando donde acaba la siguiente.
+// (R2B y R1B: las rondas 2 y 1 de los clasificatorios de 4 rondas)
+export function adaptSeriesRank(series, rank, L) {
+    const q = fncsOf(L).clasificatorios;
+    if (series === 'R2') return rank - (L - 16);
+    if (series === 'R2B') return rank - q[2].r2;                        // 1 = el primero que no pasa
+    if (series === 'R1') return rank - (q[1].r1 - 48);
+    if (series === 'R1B') return rank - (q[2].r1aR3 + q[2].r1aR2);      // 1 = el primero que no pasa
+    return rank;
+}
+
+// ---------------------------------------------------------------- Puente con el calendario actual (career.js)
+// TEMPORAL: career.js todavía monta el calendario de siempre (3 semanas de clasificatorios y Upper/Lower) con
+// estos campos. Salen de la misma ficha (formato 1). Se quita cuando career.js use seasonRounds() de circuit.js.
+export function getFormat(L = 16) {
+    if (!FNCS[L]) L = 20;
+    const s = FNCS[L].semis[1], q = FNCS[L].clasificatorios[1], c = cupCuts(L);
+    const [u1Gf, u1ToU2] = s.upper1, [u2Gf, u2ToU3] = s.upper2, [u3Gf, u3ToL3] = s.upper3, u1Drop = L - u1Gf - u1ToU2;
+    return {
+        L, r1Top: q.r1, r2Top: q.r2, direct: s.directas, u1Size: L, l1Size: s.lower1Jug,
+        u1Gf, u1ToU2, u1Drop, l1ToU2: s.lower1, u2Gf, u2ToU3, u2Drop: L - u2Gf - u2ToU3,
+        l2ToU3: s.lower2, l2ToL3: s.lower2aL3, u3Gf, u3ToL3, u3Elim: L - u3Gf - u3ToL3, l3Gf: s.lower3,
+        lcqTop: s.lcq, lcqGf: s.lcqGF, ccFinal: c.final, dhOpenTop: c.dhOpen, dhHeatTop: c.dhHeat,
+        l2Size: u1Drop + s.lower1Jug - s.lower1,
+    };
 }
 
 // Tramos extra del corte en directo de las semifinales FNCS (Upper/Lower 1-3)
@@ -93,12 +231,4 @@ export function fncsCutoffTiers(f) {
             : { descendFrom: f.l2ToU3 + 1, descendLabel: 'Eliminados' },
         FNCS_LOWER3: { descendFrom: f.l3Gf + 1, descendLabel: 'Eliminados' }
     };
-}
-
-// Puntos de la tabla acumulativa (Series Points) adaptados al lobby: la tabla de 16 se desplaza para que
-// cada fase siga empezando donde terminaba la anterior (R3: 1..L · R2: L+1..r1Top · R1: r1Top+1..)
-export function adaptSeriesRank(phase, rank, f) {
-    if (phase === 'R2') return rank - (f.L - 16);           // L+1 ↔ 17
-    if (phase === 'R1') return rank - (f.r1Top - 48);       // r1Top+1 ↔ 49
-    return rank;
 }

@@ -103,6 +103,7 @@ export class HostSession {
             roster: records, scoring: match.scoring, snap: this.snapshot(), vans: match.rebootVans,
             elim: match.elimPerGame ?? null,     // Elimination Cup: cuántos caen en esta partida (HUD)
             elimFinal: !!(window.sim && match.id === window.sim.elimFinalMatchId),
+            bounty: match.bounty || null,        // Bounty Cup: lo que vale cada baja
         });
     }
 
@@ -126,6 +127,7 @@ export class HostSession {
         const md = this.mDiff.diff([{
             phaseIndex: m.phaseIndex, phaseState: m.phaseState, lastPhaseChange: m.lastPhaseChange,
             storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, bullets: m.bullets, noises: m.noises,
+            ...(window.sim && window.sim.winners ? { winsLeft: window.sim.winners.seats - window.sim.winners.done.length } : {}),   // Winners Cup
         }], () => 'm');
         if (md && md.ch.m) put('m', md.ch.m);
         const aliveKey = m.alivePlayers.map(p => p.id).join(',');

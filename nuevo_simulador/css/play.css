@@ -28,6 +28,9 @@
 /* Elimination Cup: aviso grande al empezar y luego el indicador pequeño junto al minimapa */
 .ph-elimbig { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); text-align: center; pointer-events: none; white-space: nowrap; }
 .ph-elimbig > div { display: inline-flex; flex-direction: column; gap: 3px; padding: 12px 30px; border-radius: 10px; background: rgba(76,5,25,0.88); border: 2px solid #f43f5e; box-shadow: 0 0 26px rgba(244,63,94,0.5); animation: ph-sw-in 0.3s ease-out; }
+.ph-elimbig > div.gold { background: rgba(66,45,5,0.9); border-color: #facc15; box-shadow: 0 0 30px rgba(250,204,21,0.3); }
+.ph-elimbig > div.gold small { color: #fef08a; }
+.ph-elim span.gold { background: rgba(66,45,5,0.88); border-color: #facc15; }
 .ph-elimbig b { font-family: Outfit, sans-serif; font-size: 1.7rem; color: #fff; }
 .ph-elimbig small { font-size: 0.85rem; color: #fecdd3; }
 .ph-elim { position: absolute; top: 12px; right: 204px; pointer-events: none; }

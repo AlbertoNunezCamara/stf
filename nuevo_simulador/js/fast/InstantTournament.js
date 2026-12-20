@@ -14,7 +14,7 @@ export class InstantSimulation extends FastSimulation {
         const S = this.scoring, duos = !!m._teams, size = m._players.length;
         const { events, end, units } = playMatch(m._players, m._teams, S, World.worldConfig);
         const at = (s) => this.vt + Math.round((s + Math.random()) * 1000 / TICK) * TICK;
-        const U = new Map(units.map(u => [u.id, { u, kills: 0, t: 0 }]));
+        const U = new Map(units.map(u => [u.id, { u, kills: 0, kp: 0, t: 0 }]));
         const teamOf = new Map();
         (m._teams || []).forEach(t => { teamOf.set(t.player1.id, t); teamOf.set(t.player2.id, t); });
         let alive = m._players.map(p => p.id), last = this.vt;
@@ -28,12 +28,12 @@ export class InstantSimulation extends FastSimulation {
         const place = (r, id, rank, t) => {
             const pts = S.placements[rank] || 0, team = teamOf.get(id), win = rank === 1;
             const ids = team ? [team.player1.id, team.player2.id] : [id];
-            const kills = ids.reduce((s, i) => s + U.get(i).kills, 0);
-            const c = { totalPoints: pts, sumOfPlacements: rank, $h: [entry(rank, kills, pts + kills * S.kill, r.at, t)] };
+            const kills = ids.reduce((s, i) => s + U.get(i).kills, 0), kp = ids.reduce((s, i) => s + U.get(i).kp, 0);   // (kp: puntos por bajas)
+            const c = { totalPoints: pts, sumOfPlacements: rank, $h: [entry(rank, kills, pts + kp, r.at, t)] };
             if (win) { c.totalWins = 1; c.bestWinKills = kills; }
             r.ch.push([team ? 't' : 'p', team ? team.id : id, c]);
             if (team) ids.forEach(i => {
-                const x = U.get(i), o = { $h: [entry(rank, x.kills, pts + x.kills * S.kill, r.at, x.t || t)] };
+                const x = U.get(i), o = { $h: [entry(rank, x.kills, pts + x.kp, r.at, x.t || t)] };
                 if (win) o.bestWinKills = x.kills;
                 r.ch.push(['p', i, o]);
             });
@@ -46,11 +46,12 @@ export class InstantSimulation extends FastSimulation {
             const v = U.get(e.victim), team = teamOf.get(e.victim);
             if (e.killer !== null) {
                 const k = U.get(e.killer), kt = teamOf.get(e.killer);
-                k.kills++;
+                const kp = m.bounty ? m.bounty[e.victim] ?? 0 : S.kill;
+                k.kills++; k.kp += kp;
                 r.kills = [{ killerId: e.killer, victimId: e.victim, matchId: m.id }];
                 const hs = Math.random() < 0.12 + ((this._byId.get(e.killer).baseMicro ?? 50) / 100) * 0.28 ? { totalHeadshots: 1 } : {};
-                if (kt) r.ch.push(['t', kt.id, { totalKills: 1, totalPoints: S.kill }], ['p', e.killer, { totalKills: 1, ...hs }]);
-                else r.ch.push(['p', e.killer, { totalKills: 1, totalPoints: S.kill, ...hs }]);
+                if (kt) r.ch.push(['t', kt.id, { totalKills: 1, totalPoints: kp }], ['p', e.killer, { totalKills: 1, ...hs }]);
+                else r.ch.push(['p', e.killer, { totalKills: 1, totalPoints: kp, ...hs }]);
             }
             v.t = e.t;
             r.ch.push(['p', e.victim, personal(v, e.t)]);

@@ -5,6 +5,7 @@ import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
 import * as Clock from './simClock.js';
+import * as Cups from './cupRules.js';
 
 const TICK_MS = 50;            // paso de la simulación
 const BUDGET_MS = 40;          // a cámara rápida, lo que puede ocupar cada tanda de pasos (el resto, para pintar)
@@ -57,6 +58,8 @@ export class Simulation {
         // Elimination Cup (null en el resto de torneos): { perGame, finalSize, stepMin }. Ver _elimReturn.
         this.elimination = null;
         this.elimFinalMatchId = null; // id de la partida final (los que quedan), una vez creada
+        // Copas especiales (cupRules.js): Winners, Bounty y Reverse Cup
+        this.winners = null; this.bounty = false; this.reverse = null;
 
         // Jugador humano (modo Jugar): al empezar el torneo ya está en la cola (el primero, para que
         // juegue la primera partida); al caer en cada partida vuelve solo a la cola, como los bots.
@@ -275,6 +278,7 @@ export class Simulation {
             if (allDone || (timeUp && noActive)) {
                 this._completed = true;
                 this.isRunning = false;
+                Cups.onComplete(this);
                 clearInterval(this.loopId);
                 Clock.release();
                 this.logGlobal('Torneo finalizado.');
@@ -290,6 +294,8 @@ export class Simulation {
         if (this.maxTime > 0 && elapsed >= this.maxTime) {
             return; // Time limit reached
         }
+
+        if (this.winners && !Cups.winsLeft(this)) return;   // Winners Cup: la final ya está llena
 
         if (this.elimination && this.elimFinalMatchId === null && this.allPlayers.length - this.finishedPlayers.length <= this.elimination.finalSize) {
             // Quedan los de la final: se juega cuando estén todos en cola (ninguno en otra partida)
@@ -312,6 +318,7 @@ export class Simulation {
         }
         // Torneo con menos participantes que un lobby: se juega con todos los que hay (si no, esperaría siempre)
         threshold = Math.min(threshold, this.isDuos ? this.teams.length : this.allPlayers.length);
+        if (this.winners) threshold = Math.min(threshold, Cups.unitsLeft(this));   // (los que ya tienen plaza no vuelven)
 
         if (this.queue.length >= threshold) {
             // Delay 15s only if total players in tournament matches players per match
@@ -376,6 +383,7 @@ export class Simulation {
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
             const match = this.makeMatch(lobbyPlayers, lobbyTeams);
+            Cups.onMatch(this, match, lobbyPlayers);
             if (!this.humanMatch()) World.doors?.closeAll();
             this.activeMatches.push(match);
             this.startHumanMatch(match);
@@ -388,6 +396,7 @@ export class Simulation {
         const count = Math.min(this.queue.length, this.playersPerMatch);
         const lobbyPlayers = this.queue.splice(0, count);
         const match = this.makeMatch(lobbyPlayers, null);
+        Cups.onMatch(this, match, lobbyPlayers);
         // Elimination Cup: los que se eliminan en ESTA partida, según el minuto en que empieza
         if (this.elimination) {
             match.elimFinal = !!this._elimCreatingFinal;
@@ -414,6 +423,7 @@ export class Simulation {
     }
 
     returnToQueue(entity, info = null) {
+        if (this.winners && this._winnersReturn(entity)) return;
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
             const team = entity;
@@ -469,6 +479,13 @@ export class Simulation {
                 this.logGlobal(`${player.nombre} completó sus ${this.maxGames} partidas.`);
             }
         }
+    }
+
+    // Winners Cup: quien gana se lleva una plaza de la final y deja de jugar (cupRules.js)
+    _winnersReturn(entity) {
+        if (!Cups.winnersReturn(this, entity)) return false;
+        if (this.isDuos) entity.gamesPlayed = (entity.gamesPlayed || 0) + 1;
+        return true;
     }
 
     // Elimination Cup. info = { rank, lobbySize } cuando el jugador cae en una partida (null si gana).

@@ -79,7 +79,7 @@ export class FastSimulation extends Simulation {
         const mem = Lessons.memory(), lessons = {};
         m._players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
         m._job = {
-            t: 'match', id: m.id, at: this.vt, elimFinal: m.elimFinal || false, elimPerGame: m.elimPerGame || 0, lessons,
+            t: 'match', id: m.id, at: this.vt, elimFinal: m.elimFinal || false, elimPerGame: m.elimPerGame || 0, bounty: m.bounty || null, lessons,
             players: m._players.map(light),
             teams: m._teams ? m._teams.map(t => ({ ...light(t), player1: null, player2: null, p1: t.player1.id, p2: t.player2.id })) : null,
             all: this.allPlayers.map(p => ({ id: p.id, totalPoints: p.totalPoints, totalKills: p.totalKills, baseMicro: p.baseMicro })),
