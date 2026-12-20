@@ -67,12 +67,17 @@ export class FastSimulation extends Simulation {
     createMatch() {
         super.createMatch();
         const m = this.activeMatches[this.activeMatches.length - 1];
-        const mem = Lessons.memory(), lessons = {};
-        m._players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
         this._created++;
         m._from = this.vt;
         m._at = this.vt - 1;          // hasta qué hora de torneo se ha jugado ya
         m._log = [];                  // lo que ha contado su hilo y aún no toca apuntar
+        this._playing.push(m);
+        this._send(m);
+    }
+    // Manda la partida a un hilo
+    _send(m) {
+        const mem = Lessons.memory(), lessons = {};
+        m._players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
         m._job = {
             t: 'match', id: m.id, at: this.vt, elimFinal: m.elimFinal || false, elimPerGame: m.elimPerGame || 0, lessons,
             players: m._players.map(light),
@@ -83,7 +88,6 @@ export class FastSimulation extends Simulation {
                 startTime: this.startTime, isDuos: this.isDuos, rebootMode: this.rebootMode, scoring: this.scoring, cutoffTop: this.cutoffTop || 0,
             },
         };
-        this._playing.push(m);
         this._waiting.push(m);
         this._deal();
     }
@@ -156,6 +160,13 @@ export class FastSimulation extends Simulation {
         this.onError(err);
     }
 
+    _begin() {
+        this.vt = this.startTime = Date.now();
+        this.isRunning = true;
+        this._playing = []; this._waiting = []; this._created = 0;
+        this._byId = new Map(this.allPlayers.map(p => [p.id, p]));
+    }
+
     // Juega el torneo entero. Devuelve la propia Simulation, ya terminada (como la recibe onComplete)
     async run(maxMinutes, onProgress) {
         const size = this.isDuos ? Math.max(1, Math.floor(this.playersPerMatch / 2)) : this.playersPerMatch;
@@ -163,10 +174,7 @@ export class FastSimulation extends Simulation {
         // (en un open, mientras acaban unas partidas los que ya han caído empiezan otras)
         await openPool(lobbies < 2 ? 1 : Math.ceil(lobbies * 1.7));
         this.maxTime = maxMinutes * 60000;
-        this.vt = this.startTime = Date.now();
-        this.isRunning = true;
-        this._playing = []; this._waiting = []; this._created = 0;
-        this._byId = new Map(this.allPlayers.map(p => [p.id, p]));
+        this._begin();
         this.onProgress = onProgress;
         try {
             await new Promise((ok, no) => { this.onComplete = ok; this.onError = no; this._advance(); });

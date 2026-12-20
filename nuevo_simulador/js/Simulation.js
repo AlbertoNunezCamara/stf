@@ -286,7 +286,7 @@ export class Simulation {
 
     tryCreateMatch(elapsed = 0) {
         // Las partidas se juegan siempre en el mundo 3D: esperar a que esté generado
-        if (!World.ready) { initWorld(); return; }
+        if (!World.ready && !this.noWorld) { initWorld(); return; }   // (noWorld: fast/InstantTournament.js)
         if (this.maxTime > 0 && elapsed >= this.maxTime) {
             return; // Time limit reached
         }

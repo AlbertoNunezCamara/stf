@@ -1711,7 +1711,7 @@ export function think(match, p, now) {
     // 4b) SURGE: posición para dar balas desde arriba. En una montaña, un cubo (paredes) con una
     // rampa dentro para asomarse por encima; en llano, una torre de 2-3 pisos. El lado que mira
     // al rival se deja abierto para poder disparar.
-    if (goalType === 'SURGE_POS' && p._surgePerch && !p.inStorm) {
+    if (goalType === 'SURGE_POS' && p._surgePerch && p.brain.perch && !p.inStorm) {
         const b = p.brain;
         const hill = !!(b.perch && b.perch.hill);
         const levelsUp = Math.round((pz - ground) / LEVEL_H);

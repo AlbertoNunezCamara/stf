@@ -81,10 +81,11 @@ function play(L, job) {
     const track = [...job.players.map(p => ['p', p]), ...(teams || []).map(t => ['t', t])]
         .map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));
     const learnt = new Map(job.players.map(p => [p.id, JSON.stringify(mem[p.id])]));
-    let heat = 0, kills = 0, alive = match.alivePlayers.length, n = 0;
+    let heat = 0, kills = 0, alive = match.alivePlayers.length, n = 0, errors = 0;
 
     for (; ; now += TICK, n++) {
-        match.update();
+        // (un error suelto de la IA no para el torneo, como en directo: allí solo se pierde ese paso)
+        try { match.update(); errors = 0; } catch (err) { if (++errors === 1) console.error(err); if (errors > 400) throw err; }
         const end = match.phaseIndex === -1;
         if (!back.length && !end && n % 20) continue;
         // Al caer, saca ya sus conclusiones (ai/Lessons.js lo hace a los 0,4 s): su próxima partida va en otro hilo

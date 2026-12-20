@@ -1,7 +1,10 @@
 import { TOURNAMENT_PRESETS, getPresetConfig, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { dailySpotMoves, grandsNightMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, starsIn, spotFamiliarity, STARS_MAX } from './spotMoves.js';
+import { dailySpotMoves, grandsNightMoves, recordEventSpotData, rememberTournamentMoves, spotSharedWith, STARS_MAX } from './spotMoves.js';
+import { Player } from './Player.js';
+import { World } from './World.js';
+import { InstantSimulation } from './fast/InstantTournament.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { getFormat, fncsCutoffTiers } from './careerFormat.js';
@@ -377,20 +380,6 @@ function gfCompare(a, b) {
         || avg(a, 'sumOfPlacements') - avg(b, 'sumOfPlacements');
 }
 
-function newGfPlayer(p, carry) {
-    const c = carry?.players[p.id] || {};
-    const out = { id: p.id, nombre: p.nombre, matchHistory: [...(c.matchHistory || [])] };
-    GF_FIELDS.forEach(k => { out[k] = c[k] || 0; });
-    return out;
-}
-
-// Apunta una partida simulada (rápida o instantánea) a un finalista
-function gfAddGame(s, { matchId, rank, kills, points }) {
-    s.sumOfPlacements += rank;
-    if (rank === 1) { s.totalWins++; s.bestWinKills = Math.max(s.bestWinKills, kills); }
-    s.matchHistory.unshift({ matchId, rank, kills, points, timestamp: Date.now() - (1000 - matchId) * 1000, timeAlive: 0 });
-}
-
 function makeGrandFinals(saturday, sunday, opts = {}) {
     const d1 = new CalendarEvent(saturday, 'FNCS_GRAND_FINALS_D1', 'FNCS Grand Finals · Día 1', 10);
     if (opts.id) d1.id = opts.id;
@@ -668,86 +657,6 @@ function generateSeasonCalendar(absoluteSeason, lobby = 16) {
     events.push(dhFinal);
 
     return sortEvents(events);
-}
-
-// --- FAST SIMULATION ---
-
-// --- SIMULACIÓN INSTANTÁNEA DE UNA PARTIDA (avanzar el calendario) ---
-// Cada lobby se juega "por eliminaciones", como un battle royale: hasta que queda uno, se elige una pelea
-// (al principio casi siempre entre los que caen en el mismo spot), la gana uno según su nivel con bastante
-// azar (terceros, loot, zona...) y el que gana se lleva la kill. Algunas muertes no son de nadie (tormenta,
-// caídas). Así el puesto y las kills salen coherentes, y el mejor gana mucho pero no siempre.
-//  · Nivel en la partida: OVR + forma del día del evento (form, ver simulateEventInstant) + saberse el spot
-//    + variación de la partida (menor con mucha compostura).
-//  · Los agresivos pelean más (más kills y más muertes pronto); los que sobreviven bien evitan peleas.
-const FS_FIGHT_T = 12;         // escala del azar en una pelea: +10 de nivel ≈ 70 % de ganarla, +20 ≈ 84 %
-const FS_MATCH_SD = 8;         // variación de nivel de una partida a otra (con compostura 0; con 100, la mitad)
-const FS_EARLY = 0.3;          // primera parte de la partida: peleas por el spot
-const FS_SPOT_FIGHT = 0.75;    // en early, probabilidad de que la pelea sea con alguien de su spot
-const FS_NO_KILLER = 0.07;     // muertes sin asesino (tormenta, caídas)
-const FS_FORM_SD = 7;          // forma del día (todo el evento), en puntos de nivel
-const FS_ELITE = 80, FS_ELITE_K = 0.55; // compresión del nivel en la élite (ver fastSimMatch)
-const fsGauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-const fsPick = (arr, w) => {
-    let t = 0; const ws = arr.map(x => { const v = Math.max(0.001, w(x)); t += v; return v; });
-    let r = Math.random() * t;
-    for (let i = 0; i < arr.length; i++) { r -= ws[i]; if (r <= 0) return arr[i]; }
-    return arr[arr.length - 1];
-};
-
-function fastSimMatch(players, scoring, playersPerMatch, form = null) {
-    // Lobbies equilibrados (nunca uno casi vacío): n = ceil(jugadores / lobby), reparto por turnos
-    const shuffled = [...players].sort(() => Math.random() - 0.5);
-    const lobbyCount = Math.max(1, Math.ceil(shuffled.length / playersPerMatch));
-    const lobbies = Array.from({ length: lobbyCount }, () => []);
-    shuffled.forEach((p, i) => lobbies[i % lobbyCount].push(p));
-
-    // Results map: id → { points, kills }
-    const matchResults = new Map();
-    const stat = (p, k) => ((p.stats && typeof p.stats[k] === 'number') ? p.stats[k] : 50) / 100;
-
-    for (const lobby of lobbies) {
-        const S = lobby.map(p => {
-            const raw = p.ovr ?? Math.round(((p.microGame || 50) + (p.macroGame || 50) + (p.gameSens || 50)) / 3);
-            // En la élite las diferencias son más pequeñas de lo que dice el OVR: un 99 y un 94 están mucho
-            // más cerca entre sí que un 60 y un 55 (por encima de FS_ELITE cuenta FS_ELITE_K de cada punto)
-            const ovr = raw <= FS_ELITE ? raw : FS_ELITE + (raw - FS_ELITE) * FS_ELITE_K;
-            const know = (spotFamiliarity(starsIn(p, p.spot)) - 0.65) * 6;
-            const day = fsGauss() * FS_MATCH_SD * (1 - stat(p, 'composure') * 0.5);
-            return {
-                p, skill: ovr + (form ? form.get(p.id) || 0 : 0) + know + day,
-                aggr: stat(p, 'aggression'), surv: stat(p, 'survival'), kills: 0
-            };
-        });
-        const total = S.length;
-        const alive = [...S];
-        const deathOrder = []; // del primero en caer al último
-        const kill = (victim, killer) => {
-            alive.splice(alive.indexOf(victim), 1);
-            deathOrder.push(victim);
-            if (killer) killer.kills++;
-        };
-        while (alive.length > 1) {
-            const early = 1 - alive.length / total < FS_EARLY;
-            if (Math.random() < FS_NO_KILLER) { kill(fsPick(alive, x => 1.3 - x.surv), null); continue; }
-            // Quién busca pelea (agresivos más) y contra quién (en early, su spot; los que sobreviven bien se esconden)
-            const a = fsPick(alive, x => 0.4 + x.aggr);
-            const sameSpot = early && a.p.spot ? alive.filter(x => x !== a && x.p.spot === a.p.spot) : [];
-            const pool = sameSpot.length && Math.random() < FS_SPOT_FIGHT ? sameSpot : alive.filter(x => x !== a);
-            const b = fsPick(pool, x => (0.5 + x.aggr * 0.5) * (1.3 - x.surv * 0.6));
-            const pA = 1 / (1 + Math.exp(-(a.skill - b.skill) / FS_FIGHT_T));
-            if (Math.random() < pA) kill(b, a); else kill(a, b);
-        }
-        const ranking = [...alive, ...deathOrder.reverse()];
-        ranking.forEach((x, i) => {
-            const rank = i + 1;
-            const pts = (scoring.placements[rank] || 0) + x.kills * scoring.kill;
-            const prev = matchResults.get(x.p.id) || { points: 0, kills: 0 };
-            matchResults.set(x.p.id, { points: prev.points + pts, kills: prev.kills + x.kills, rank });
-        });
-    }
-
-    return matchResults;
 }
 
 // --- CAREER CLASS ---
@@ -1062,49 +971,14 @@ class Career {
     }
 
     // --- Simulación instantánea de un evento (para saltar días) ---
-    // Mismo modelo que la simulación rápida (fastSimMatch) pero sin esperas: una ronda por partida,
-    // todos los participantes juegan todas las partidas del evento.
+    // El torneo entero (cola, lobbies, partidas, tiempo, puntuación, eliminaciones...) como en directo, con
+    // las partidas jugadas sin gráficos: ver fast/InstantTournament.js. Devuelve los resultados.
     simulateEventInstant(event) {
-        const participants = this.getEventParticipants(event);
-        const config = this.presetConfig(event.presetId);
-        if (!config || !participants.length) { event.status = 'COMPLETED'; event.results = []; return []; }
-        // Forma del día: hay días en que uno está fino y otros en que no le sale nada (los de mucha
-        // compostura varían menos). Dura todo el evento.
-        const form = new Map(participants.map(p => [p.id, fsGauss() * FS_FORM_SD * (1 - ((p.stats?.composure ?? 50) / 100) * 0.4)]));
-        let results;
-        if (config.elimination) {
-            results = this._simulateEliminationInstant(participants, config, form);
-        } else if (config.isDuos) {
-            results = this._simulateDuosInstant(event, participants, config, form);
-        } else if (event.gfDay) {
-            const carry = this._gfCarry(event);
-            const acc = new Map(participants.map(p => [p.id, newGfPlayer(p, carry)]));
-            for (let g = 1; g <= config.maxGames; g++) {
-                fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
-                    const a = acc.get(id);
-                    a.totalPoints += v.points; a.totalKills += v.kills; a.gamesPlayed++;
-                    gfAddGame(a, { matchId: (carry?.matchCount || 0) + g, rank: v.rank, kills: v.kills, points: v.points });
-                });
-            }
-            const list = [...acc.values()].sort(gfCompare);
-            results = list.map((r, i) => ({ id: r.id, nombre: r.nombre, points: r.totalPoints, kills: r.totalKills, gamesPlayed: r.gamesPlayed, rank: i + 1 }));
-            this._gfClose(event, list);
-        } else {
-            const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
-            for (let g = 0; g < config.maxGames; g++) {
-                fastSimMatch(participants, config.scoring, config.playersPerMatch, form).forEach((v, id) => {
-                    const a = acc.get(id);
-                    a.points += v.points; a.kills += v.kills; a.gamesPlayed++;
-                });
-            }
-            results = [...acc.values()]
-                .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
-                .map((r, i) => ({ ...r, rank: i + 1 }));
-        }
-        event.results = results;
-        event.status = 'COMPLETED';
-        this.applyEventResults(event, results);
-        return results;
+        const setup = this.getEventParticipants(event).length ? this._eventSetup(event, true) : null;
+        if (!setup) { event.status = 'COMPLETED'; event.results = []; return []; }
+        const sim = window.createTournamentSim(setup.playerDataList.map(d => new Player(d)), setup.launchConfig, InstantSimulation);
+        sim.play(setup.launchConfig.maxTime);
+        return this._applySim(sim, event);
     }
 
     // Dúos de un evento: los que había al empezarlo (event.duoTeams); la final, los de su Open; si aún no
@@ -1134,79 +1008,6 @@ class Career {
         return out;
     }
 
-    // Duos: cada pareja es un "jugador" con la media de sus dos miembros; los dos suman lo mismo.
-    _simulateDuosInstant(event, participants, config, form) {
-        const ids = new Set(participants.map(p => p.id));
-        const byId = new Map(participants.map(p => [p.id, p]));
-        const teams = this._duoPairsFor(event)
-            .filter(([a, b]) => ids.has(a) && ids.has(b))
-            .map(([a, b], i) => {
-                const pa = byId.get(a), pb = byId.get(b);
-                const avg = k => ((pa[k] ?? 50) + (pb[k] ?? 50)) / 2;
-                const stats = {};
-                for (const k of Object.keys(pa.stats || {})) stats[k] = ((pa.stats[k] ?? 50) + (pb.stats?.[k] ?? 50)) / 2;
-                return { id: `T${i}`, members: [pa, pb], nombre: `${pa.nombre} / ${pb.nombre}`, microGame: avg('microGame'), macroGame: avg('macroGame'), gameSens: avg('gameSens'), stats, spot: pa.duoSpot || pa.spot, spotStars: pa.prestige || {}, chem: chemistryOf(this, pa, pb) };
-            });
-        // Forma del día del dúo + química (0-6): un dúo que se entiende rinde más (hasta ~+4 de nivel)
-        const teamForm = new Map(teams.map(t => [t.id, (form.get(t.members[0].id) + form.get(t.members[1].id)) / 2 + (t.chem - 2) * 1.0]));
-        const acc = new Map(teams.map(t => [t.id, { points: 0, kills: 0, gamesPlayed: 0 }]));
-        for (let g = 0; g < config.maxGames; g++) {
-            // lobbies de 12 equipos (= 24 jugadores)
-            fastSimMatch(teams, config.scoring, config.playersPerMatch / 2, teamForm).forEach((v, id) => {
-                const a = acc.get(id);
-                // Cada dúo eliminado son 2 jugadores: 2 kills (y sus puntos de kill)
-                a.points += v.points + v.kills * (config.scoring.kill || 0); a.kills += v.kills * 2; a.gamesPlayed++;
-            });
-        }
-        const ranked = teams.map(t => ({ t, a: acc.get(t.id) }))
-            .sort((x, y) => y.a.points - x.a.points || y.a.kills - x.a.kills || Math.random() - 0.5);
-        const results = [];
-        ranked.forEach(({ t, a }, i) => t.members.forEach(m => results.push({ id: m.id, nombre: m.nombre, points: a.points, kills: a.kills, gamesPlayed: a.gamesPlayed, rank: i + 1 })));
-        return results;
-    }
-
-    // Elimination Cup: cada partida reparte a los que quedan en lobbies de 20; en cada lobby salen los
-    // peores de esa partida (perGame, y uno más cada stepMin minutos: una ronda son unos ELIM_ROUND_MIN),
-    // sin bajar de 20. Los 20 que quedan juegan la última partida.
-    _simulateEliminationInstant(participants, config, form) {
-        const { finalSize, stepMin } = config.elimination;
-        const ELIM_ROUND_MIN = 6; // (autobús + tormenta de una partida)
-        const acc = new Map(participants.map(p => [p.id, { id: p.id, nombre: p.nombre, points: 0, kills: 0, gamesPlayed: 0 }]));
-        const playLobby = (lobby) => {
-            const res = fastSimMatch(lobby, config.scoring, lobby.length, form);
-            res.forEach((v, id) => { const a = acc.get(id); a.points += v.points; a.kills += v.kills; a.gamesPlayed++; });
-            return res;
-        };
-        let alive = [...participants];
-        let game = 0;
-        while (alive.length > finalSize) {
-            game++;
-            const perGame = config.elimination.perGame + (stepMin > 0 ? Math.floor((game - 1) * ELIM_ROUND_MIN / stepMin) : 0);
-            const n = Math.max(1, Math.ceil(alive.length / config.playersPerMatch));
-            const shuffled = [...alive].sort(() => Math.random() - 0.5);
-            const lobbies = Array.from({ length: n }, () => []);
-            shuffled.forEach((p, i) => lobbies[i % n].push(p));
-            const candidates = [];
-            for (const lobby of lobbies) {
-                const res = playLobby(lobby);
-                lobby.map(p => ({ p, pts: res.get(p.id)?.points ?? 0, kills: res.get(p.id)?.kills ?? 0 }))
-                    .sort((x, y) => x.pts - y.pts || x.kills - y.kills || Math.random() - 0.5)
-                    .slice(0, perGame)
-                    .forEach(c => candidates.push(c));
-            }
-            const cut = Math.min(candidates.length, alive.length - finalSize);
-            const out = new Set(candidates
-                .sort((x, y) => x.pts - y.pts || x.kills - y.kills || Math.random() - 0.5)
-                .slice(0, cut)
-                .map(c => c.p.id));
-            alive = alive.filter(p => !out.has(p.id));
-        }
-        playLobby(alive); // última partida: los que quedan
-        return [...acc.values()]
-            .sort((a, b) => b.points - a.points || b.kills - a.kills || Math.random() - 0.5)
-            .map((r, i) => ({ ...r, rank: i + 1 }));
-    }
-
     // --- Saltar días: avanza día a día hasta targetDay (día de la temporada), simulando los eventos que se
     // cruzan. El día destino NO se juega: si hoy hay evento queda pendiente. hooks: onStart/onEvent/onDay/onEnd.
     get isSkipping() { return !!this._skipTimer; }
@@ -1220,6 +1021,7 @@ class Career {
         this._skipTarget = target;
         this._skipFrom = this.currentDay;
         this._skipFeed = [];
+        this._skipWait = 0;
         this._skipHooks = hooks;
         this.state = 'SKIPPING';
         this._skipTimer = setInterval(() => this._skipTick(), 140);
@@ -1235,6 +1037,9 @@ class Career {
         const h = this._skipHooks || {};
         // Eventos de hoy (el día de hoy ya no es el destino): se simulan
         const todays = this.calendar.filter(e => e.status === 'SCHEDULED' && dateEquals(e.date, this.currentDate));
+        // Recién abierta la página, el mundo aún se está cargando y de él salen la tormenta y el surge de las
+        // partidas: se le espera un poco (máx. ~20 s)
+        if (todays.length && !World.ready && (this._skipWait = (this._skipWait || 0) + 1) < 140) return;
         for (const ev of todays) {
             this._currentEventId = ev.id;
             this.postSpotMap(ev);
@@ -1879,7 +1684,6 @@ class Career {
         _showFastSimOverlayLive(event.name);
         try {
             const { FastSimulation } = await import('./fast/FastTournament.js');
-            const { Player } = await import('./Player.js');
             const sim = window.createTournamentSim(playerDataList.map(d => new Player(d)), launchConfig, FastSimulation);
             sim.cutoffTop = launchConfig.cutoff?.enabled ? launchConfig.cutoff.top : 0;
             await sim.run(launchConfig.maxTime, (s) => {
@@ -1912,8 +1716,18 @@ class Career {
         }, 500);
     }
 
-    // Resultados de un torneo terminado (en directo o a cámara rápida) para la carrera
+    // Resultados de un torneo terminado (en directo o a cámara rápida) y qué toca después
     _closeEvent(sim, event) {
+        this._applySim(sim, event);
+        this._currentEventId = null;
+        if (!this._checkNextTodayEvent()) {
+            this.state = 'IDLE';
+        }
+        saveCareerCheckpoint(this); // sin esperar a que se pinte la pantalla
+    }
+
+    // Apunta en la carrera lo que ha pasado en el torneo. Devuelve los resultados
+    _applySim(sim, event) {
         // Mismos criterios de desempate que la clasificación en vivo (ver main.js
         // comparePlayersByRank): puntos, victorias, media de kills, media de posición, media
         // de puntos, kills, menos partidas, menor OVR y por último aleatorio (estable).
@@ -1948,12 +1762,7 @@ class Career {
         }
 
         this.applyEventResults(event, results);
-
-        this._currentEventId = null;
-        if (!this._checkNextTodayEvent()) {
-            this.state = 'IDLE';
-        }
-        saveCareerCheckpoint(this); // sin esperar a que se pinte la pantalla
+        return results;
     }
 
     // --- Season end ---
