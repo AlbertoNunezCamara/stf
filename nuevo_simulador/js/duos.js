@@ -14,6 +14,7 @@
 // Cada jugador tiene además p.duoSpot (su spot en Duos), independiente de p.spot (el de solos).
 
 import { pickDuoSpot, spotAllowedFor } from './spotMoves.js';
+import { TOURNAMENT_PRESETS } from './tournament-presets.js';
 
 const HUMAN_ID = 999999;          // = play/Human.js (el jugador del usuario no entra en los dúos de la IA)
 export const CHEM_MAX = 6;
@@ -90,10 +91,7 @@ export function teamOf(career, id) {
 function lockedIds(career) {
     const ids = new Set();
     for (const e of career.calendar || []) {
-        if (e.status !== 'SCHEDULED' || !e.qualifiesFrom) continue;
-        const parent = career.calendar.find(x => x.id === e.qualifiesFrom);
-        if (parent?.status === 'COMPLETED' && parent.duoTeams && parent.results)
-            career._duoTeamsFrom(parent.results, parent.duoTeams, e.qualifyTop).flat().forEach(id => ids.add(id));
+        if (e.status === 'SCHEDULED' && e.from && TOURNAMENT_PRESETS[e.presetId]?.isDuos) career.qualifiedIds(e).forEach(id => ids.add(id));
     }
     return ids;
 }

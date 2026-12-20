@@ -77,6 +77,7 @@ function play(L, job) {
     });
     match.elimFinal = job.elimFinal;
     match.elimPerGame = job.elimPerGame;
+    if (job.bounty) match.bounty = job.bounty;
 
     const track = [...job.players.map(p => ['p', p]), ...(teams || []).map(t => ['t', t])]
         .map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));

@@ -242,5 +242,11 @@ export function playMatch(players, teams, scoring, world = null) {
             }
         }
     }
+    // Se acabó el tiempo y aún quedan varios (raro: nadie se decide a pelear): caen del más débil al más fuerte
+    while (units() > 1) {
+        const w = alive.reduce((a, b) => strength(b) < strength(a) ? b : a);
+        if (w.mate && w.mate.alive) die(w.mate, null);
+        die(w, null);
+    }
     return { events, end: t, phase: ph, units: U };
 }

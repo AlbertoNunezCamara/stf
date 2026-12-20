@@ -954,12 +954,16 @@ export class PlayView extends Viewer3D {
         const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
         const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
         if (this._ptsMatch !== match) {
-            this._ptsMatch = match; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
+            this._ptsMatch = match; this._ptsBounty = p.bountyPts || 0; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
             this.ptsFeed = [];
         }
         const add = (label, points, iconType) => this.ptsFeed.push({ id: this._ptsSeq = (this._ptsSeq || 0) + 1, label, points, iconType });
         if (kills > this._ptsKills) {
-            for (let i = this._ptsKills; i < kills; i++) if (sc.kill) add(i ? `${i + 1} eliminaciones` : '1 eliminación', sc.kill, 'kill');
+            // (Bounty Cup: cada baja da lo que vale el rival, match.bounty)
+            const bp = p.bountyPts || 0, kp = match.bounty ? bp - (this._ptsBounty || 0) : sc.kill;
+            this._ptsBounty = bp;
+            if (match.bounty) add(kills === 1 ? '1 eliminación' : `${kills} eliminaciones`, kp, 'kill');
+            else for (let i = this._ptsKills; i < kills; i++) if (kp) add(i ? `${i + 1} eliminaciones` : '1 eliminación', kp, 'kill');
             this._ptsKills = kills;
         }
         if (alive && rank < this._ptsRank) {
@@ -1277,7 +1281,7 @@ export class PlayView extends Viewer3D {
             + `<span title="Bajas">${HUD_SVG.target}${p ? p.kills || 0 : 0}</span>`);
         this.updateSurge(match, p);
         this.updateStorm(match, p, now);
-        this.updateElim(match, now);
+        this.updateElim(match, now, own);
         this.updateMate(p);
 
         // Feed de bajas (lo rellena sim.logGlobal)
@@ -1445,8 +1449,24 @@ export class PlayView extends Viewer3D {
 
     // Elimination Cup: cuántos se eliminan en esta partida. Grande los primeros 20 s y luego un
     // indicador pequeño a la izquierda del minimapa. (match.elimPerGame solo existe en ese torneo)
-    updateElim(match, now) {
+    // Winners Cup: victorias que faltan para llenar la final (grande y luego pequeño, siempre al día).
+    // Bounty Cup: lo que vale tu baja, solo al empezar. (cupRules.js)
+    updateElim(match, now, me) {
         const sim = window.sim;
+        const worth = match.bounty && me ? match.bounty[me.id] : undefined;
+        if (match.winsLeft != null || worth !== undefined) {
+            if (!this._elimAt) this._elimAt = now;
+            const start = now - this._elimAt < 20000;
+            if (worth !== undefined) {
+                this.setHtml('elim', '');
+                this.setHtml('elimbig', start ? `<div class="gold"><b>💰 Vales ${worth} ${worth === 1 ? 'punto' : 'puntos'}</b><small>para quien te elimine en esta partida</small></div>` : '');
+                return;
+            }
+            const left = sim && sim.winners ? Math.max(0, sim.winners.seats - sim.winners.done.length) : match.winsLeft;
+            this.setHtml('elim', start ? '' : `<span class="gold" title="Victorias que faltan para completar la final">🏆 ${left}</span>`);
+            this.setHtml('elimbig', !start ? '' : `<div class="gold"><b>🏆 ${left === 1 ? 'Falta 1 victoria' : left ? `Faltan ${left} victorias` : 'Final completa'}</b><small>${left ? 'para completar la final · gana esta partida y entras' : 'ya no quedan plazas'}</small></div>`);
+            return;
+        }
         const final = match.elimFinal ?? !!(sim && match.id != null && sim.elimFinalMatchId === match.id);
         const n = Number(match.elimPerGame) || 0;
         if (!final && n <= 0) { this.setHtml('elim', ''); this.setHtml('elimbig', ''); return; }

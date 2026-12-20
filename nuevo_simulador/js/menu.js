@@ -3,6 +3,8 @@ import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, ge
 import { HUMAN_ID } from './play/Human.js';
 import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
+import { SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js';
+import { askCircuit } from './circuitUI.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData } from './career.js';
 import { joinData } from './play/tournament.js';
 import { readJson } from './storage.js';
@@ -639,9 +641,34 @@ function updatePresetModeButtons() {
     if (btnDuos) btnDuos.classList.toggle('active', duosTournamentMode);
 }
 
+// Jugadores por partida de un torneo suelto (solos y dúos por separado). Vale cualquier número (par en dúos): los
+// puntos por puesto y los cortes se calculan (tournament-presets.js: getPresetConfig)
+const PRESET_LOBBIES = { solo: [8, 12, 16, 20, 24, 30], duos: [8, 12, 16, 20, 24, 30] };
+const presetLobbyKey = () => duosTournamentMode ? 'stf_preset_lobby_duos' : 'stf_preset_lobby';
+function readPresetLobby() {
+    const list = PRESET_LOBBIES[duosTournamentMode ? 'duos' : 'solo'];
+    let v = 0;
+    try { v = Number(localStorage.getItem(presetLobbyKey())); } catch (e) {}
+    return list.includes(v) ? v : duosTournamentMode ? DEFAULT_DUO_LOBBY : 16;
+}
+
+function renderPresetLobby() {
+    const box = document.getElementById('preset-lobby');
+    if (!box) return;
+    const L = readPresetLobby();
+    box.innerHTML = `<span>Jugadores por partida</span>${PRESET_LOBBIES[duosTournamentMode ? 'duos' : 'solo'].map(n => `<button type="button" class="preset-mode-btn${n === L ? ' active' : ''}" data-n="${n}">${n}${duosTournamentMode ? ` (${n / 2} dúos)` : ''}</button>`).join('')}`;
+    box.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
+        try { localStorage.setItem(presetLobbyKey(), b.dataset.n); } catch (e) {}
+        renderPresetGrid();
+    }));
+}
+
 function renderPresetGrid() {
+    renderPresetLobby();
     const grid = document.getElementById('preset-grid');
-    const list = duosTournamentMode ? PRESET_LIST_DUOS : PRESET_LIST;
+    const lobby = readPresetLobby();
+    // (copias: el preset original no se toca)
+    const list = (duosTournamentMode ? PRESET_LIST_DUOS : PRESET_LIST).map(p => ({ ...p, playersPerMatch: lobby, cutoff: getPresetConfig(p.id, lobby).cutoff }));
     grid.innerHTML = list.map(p => `
         <div class="preset-card" data-preset="${p.id}">
             <div class="preset-card-icon" style="background: ${p.color}20; color: ${p.color};"><i class="${p.icon}"></i></div>
@@ -649,8 +676,8 @@ function renderPresetGrid() {
             <div class="preset-card-desc">${p.description}</div>
             <div class="preset-card-stats">
                 <span class="preset-card-stat">${p.playersPerMatch} jug/lobby</span>
-                <span class="preset-card-stat">${p.elimination ? 'Sin límite' : `${p.maxGames} partidas`}</span>
-                <span class="preset-card-stat">${p.scoring.kill} pts/kill</span>
+                <span class="preset-card-stat">${p.elimination || p.winners ? 'Sin límite' : `${p.maxGames} partida${p.maxGames === 1 ? '' : 's'}`}</span>
+                <span class="preset-card-stat">${p.bounty ? '0-10' : p.scoring.kill} pts/kill</span>
                 ${p.cutoff.enabled ? `<span class="preset-card-stat" style="color: #fbbf24;">Top ${p.cutoff.top}</span>` : ''}
             </div>
         </div>
@@ -828,7 +855,7 @@ function confirmDuoTournament() {
 
     document.getElementById('duo-tournament-select-modal').classList.remove('active');
 
-    const config = getPresetConfig(selectedPreset.id);
+    const config = getPresetConfig(selectedPreset.id, selectedPreset.playersPerMatch);
     config.isDuos = true;
     config.duoPairs = duoPairs;
 
@@ -839,7 +866,7 @@ function confirmDuoTournament() {
     }
 }
 
-function confirmPresetTournament() {
+async function confirmPresetTournament() {
     if (!selectedPreset) return;
 
     const careerLobby = _careerMode ? readCareerLobby() : 16;
@@ -867,9 +894,12 @@ function confirmPresetTournament() {
             spot: j.spot
         }));
 
-    document.getElementById('preset-players-modal').classList.remove('active');
-
     if (_careerMode) {
+        // Circuito de la primera temporada (circuit.js); al cancelar se vuelve a la selección de jugadores
+        const lobby = { solo: careerLobby, duos: readCareerLobby('duos') };
+        const circuit = await askCircuit({ title: 'Circuito de la temporada 1', lobby });
+        if (!circuit) return;
+        document.getElementById('preset-players-modal').classList.remove('active');
         _careerMode = false;
         if (me?.mode === 'roster') {
             // Pasas a controlar a ese jugador: dentro de la carrera usa el id del humano
@@ -882,11 +912,12 @@ function confirmPresetTournament() {
             });
         }
         // Los dúos del roster son las parejas con las que empieza la carrera
-        startNewCareer(playerDataList, { lobbySize: careerLobby, rosterDuos: duosDb.getDuos() });
+        startNewCareer(playerDataList, { lobbySize: lobby.solo, lobbyDuos: lobby.duos, circuit, rosterDuos: duosDb.getDuos() });
         return;
     }
+    document.getElementById('preset-players-modal').classList.remove('active');
 
-    const config = getPresetConfig(selectedPreset.id);
+    const config = getPresetConfig(selectedPreset.id, selectedPreset.playersPerMatch);
     document.getElementById('menu-ui').style.display = 'none';
 
     if (typeof window.launchTournament === 'function') {
@@ -901,12 +932,16 @@ function confirmPresetTournament() {
 
 const CAREER_NEW_PLAYER_BASE = 60; // medias iniciales de un jugador nuevo (OVR 60)
 const CAREER_ME_KEY = 'stf_career_me_mode';
-const CAREER_LOBBY_KEY = 'stf_career_lobby';
-
-// Jugadores por partida elegidos para la carrera nueva (16 o 20)
-function readCareerLobby() {
-    const r = document.querySelector('#career-me-block input[name="career-lobby"]:checked');
-    return r && r.value === '20' ? 20 : 16;
+// Jugadores por partida de la carrera nueva, en solos y en dúos. Las opciones salen de careerFormat.js
+const CAREER_LOBBY = {
+    solo: { key: 'stf_career_lobby', list: SOLO_LOBBIES, def: 16, text: (n) => `${n}` },
+    duos: { key: 'stf_career_lobby_duos', list: DUO_LOBBIES, def: DEFAULT_DUO_LOBBY, text: (n) => `${n} (${Math.floor(n / 2)} dúos)` },
+};
+function readCareerLobby(kind = 'solo') {
+    const c = CAREER_LOBBY[kind];
+    let v = Number(document.querySelector(`#career-me-block input[name="career-lobby-${kind}"]:checked`)?.value);
+    if (!v) try { v = Number(localStorage.getItem(c.key)); } catch (e) {}
+    return c.list.includes(v) ? v : c.def;
 }
 const escMenu = (str) => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -930,16 +965,15 @@ function showCareerMeBlock(show) {
     const spots = Object.keys(SPOT_COORDS).sort((a, b) => a.localeCompare(b, 'es'));
     const roster = [...menuJugadores].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 
-    let savedLobby = 16;
-    try { savedLobby = localStorage.getItem(CAREER_LOBBY_KEY) === '20' ? 20 : 16; } catch (e) {}
+    const lobby0 = { solo: readCareerLobby('solo'), duos: readCareerLobby('duos') };
+    const lobbyRadios = (kind) => CAREER_LOBBY[kind].list.map(n => `<label><input type="radio" name="career-lobby-${kind}" value="${n}"${n === lobby0[kind] ? ' checked' : ''}> ${CAREER_LOBBY[kind].text(n)}</label>`).join('');
 
     block.innerHTML = `
-        <div class="career-me-title"><i class="fas fa-users"></i> Jugadores por partida</div>
-        <div class="career-me-modes" id="career-lobby-modes">
-            <label><input type="radio" name="career-lobby" value="16"> 16 (formato clásico)</label>
-            <label><input type="radio" name="career-lobby" value="20"> 20 (lobbies más grandes)</label>
-        </div>
-        <div class="career-me-fields"><span class="career-me-hint" id="career-lobby-hint"></span></div>
+        <div class="career-me-title"><i class="fas fa-user"></i> Jugadores por partida en solos</div>
+        <div class="career-me-modes">${lobbyRadios('solo')}</div>
+        <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-user-friends"></i> Jugadores por partida en dúos</div>
+        <div class="career-me-modes">${lobbyRadios('duos')}</div>
+        <div><span class="career-me-hint">Los formatos de los torneos cambian según lo que elijas. Al continuar eliges el circuito de la temporada.</span></div>
         <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-gamepad"></i> Tu jugador</div>
         <div class="career-me-modes">
             <label><input type="radio" name="career-me-mode" value="none"> Solo ver (no juego)</label>
@@ -958,22 +992,13 @@ function showCareerMeBlock(show) {
         <div class="career-me-fields" data-for="play">
             <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos. Podrás cambiar tu spot (o saltar a mano) cuando quieras desde tu ficha, en la Carrera y en el torneo.</span>
         </div>`;
-    // Jugadores por partida: cambia lobby y formato de los eventos; el mínimo de jugadores de la carrera es uno lobby
-    const lobbyHint = (L) => L === 20
-        ? 'FNCS: R1 pasan 60 · R2 pasan 20 · Upper/Lower con 20 por ronda · Grand Finals de 20. Cash Cup y DreamHack también a 20.'
-        : 'Formato clásico: lobbies de 16 en todos los eventos.';
-    block.querySelectorAll('input[name="career-lobby"]').forEach(r => {
-        r.checked = Number(r.value) === savedLobby;
-        r.addEventListener('change', () => {
-            const L = readCareerLobby();
-            try { localStorage.setItem(CAREER_LOBBY_KEY, String(L)); } catch (e) {}
-            document.getElementById('career-lobby-hint').textContent = lobbyHint(L);
-            if (selectedPreset) selectedPreset.playersPerMatch = L;
-            renderPresetPlayersGrid();
-        });
-    });
-    document.getElementById('career-lobby-hint').textContent = lobbyHint(savedLobby);
-    if (selectedPreset) selectedPreset.playersPerMatch = savedLobby;
+    // El mínimo de jugadores de la carrera es una partida de solos
+    Object.keys(CAREER_LOBBY).forEach(kind => block.querySelectorAll(`input[name="career-lobby-${kind}"]`).forEach(r => r.addEventListener('change', () => {
+        try { localStorage.setItem(CAREER_LOBBY[kind].key, r.value); } catch (e) {}
+        if (selectedPreset) selectedPreset.playersPerMatch = readCareerLobby();
+        renderPresetPlayersGrid();
+    })));
+    if (selectedPreset) selectedPreset.playersPerMatch = readCareerLobby();
     renderPresetPlayersGrid();
 
     const radios = block.querySelectorAll('input[name="career-me-mode"]');
@@ -1116,7 +1141,7 @@ function setupCareerImportExport() {
 
 function _careerSummaryHtml(info) {
     if (!info) return '';
-    return `<b>${escMenu(info.label)}</b> · ${escMenu(info.date)}<br>${info.players} jugadores · lobbies de ${info.lobbySize}${info.human ? ` · juegas con <b>${escMenu(info.human)}</b>` : ' · solo ver'}`;
+    return `<b>${escMenu(info.label)}</b> · ${escMenu(info.date)}<br>${info.players} jugadores · solos de ${info.lobbySize} y dúos de ${info.lobbyDuos}${info.human ? ` · juegas con <b>${escMenu(info.human)}</b>` : ' · solo ver'}`;
 }
 
 function _confirmCareerImport(parsed) {

@@ -11,6 +11,7 @@ import * as TournamentPlay from './play/tournament.js';
 import { initOnlineTourney } from './play/net/tourney.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
 import { writeJson, readJson } from './storage.js';
+import { cupCompare, setReverse, winsLeft, isQualified, unitsLeft, BOUNTY_TIERS } from './cupRules.js';
 
 // Duos: paleta de colores para distinguir cada equipo en el mapa de la partida en vivo
 // (ambos miembros de un dúo comparten color; dúos distintos, colores distintos).
@@ -201,6 +202,8 @@ function _idHash(id) {
 // (menor = mejor), 5) media de puntos/partida, 6) kills totales, 7) menos partidas
 // jugadas, 8) menor OVR, 9) aleatorio (estable mientras dure el torneo).
 function comparePlayersByRank(a, b) {
+    const cup = cupCompare(a, b);   // Reverse Cup (gana el que menos tiene) y Winners Cup (los que tienen plaza, primero)
+    if (cup) return cup;
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
     if ((b.totalWins || 0) !== (a.totalWins || 0)) return (b.totalWins || 0) - (a.totalWins || 0);
     const avgKillsA = a.gamesPlayed ? a.totalKills / a.gamesPlayed : 0;
@@ -239,6 +242,8 @@ function computeDuoStats(team) {
 }
 
 function compareDuoStats(a, b) {
+    const cup = cupCompare(a.team, b.team);
+    if (cup) return cup;
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
     if (b.avgKills !== a.avgKills) return b.avgKills - a.avgKills;
     if (a.avgPos !== b.avgPos) return a.avgPos - b.avgPos; // menos (mejor) primero
@@ -634,11 +639,25 @@ function sampleCutoffHistory(sortedByPoints) {
 
 // Elimination Cup: en la tarjeta del CORTE (sin corte en este torneo) sale la eliminación: cuántos se
 // eliminan por partida ahora, cuándo sube, cuántos siguen vivos y si el jugador está vivo o eliminado.
+function cupPanelHtml(cup) {
+    const line = (a, b) => `<div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.3rem;"><span style="color:var(--text-secondary)">${a}</span><strong>${b}</strong></div>`;
+    if (cup === 'bounty') return BOUNTY_TIERS.map(([to, pts], i) => line(`Top ${i ? BOUNTY_TIERS[i - 1][0] + 1 : 1}-${to}%`, `${pts} pts`)).join('') + line('Sin partidas jugadas', '2 pts');
+    if (cup === 'reverse') return line('Ganar la partida', '0 pts') + line('Último puesto', `${sim.scoring.placements[Object.keys(sim.scoring.placements).length]} pts`) + line('Cada baja', `${sim.scoring.kill} pt`) + line('Partida sin jugar', 'como un último puesto');
+    const left = winsLeft(sim), me = sim.human && sim.humanEntry(), ok = me && isQualified(sim, me), out = me && !ok && !left;
+    const [bg, col, icon, text] = ok ? ['16,185,129', '#34d399', 'trophy', 'CLASIFICADO'] : out ? ['239,68,68', '#f87171', 'xmark', 'FUERA'] : ['234,179,8', '#facc15', 'hourglass-half', 'SIN PLAZA'];
+    return `${me ? `<div style="display:flex; align-items:center; justify-content:space-between; padding:0.55rem 0.7rem; border-radius:10px; margin-bottom:0.6rem; font-weight:800; background:rgba(${bg},0.15); border:1px solid rgba(${bg},0.5); color:${col};">
+            <span>${escapeHtml(sim.human.nombre)}</span><span><i class="fas fa-${icon}"></i> ${text}</span></div>` : ''}
+        <div style="text-align:center; margin-bottom:0.5rem;"><div style="font-size:2.2rem; font-weight:900; line-height:1; color:${left ? '#facc15' : '#34d399'};">${left}</div>
+            <div style="font-size:0.8rem; color:var(--text-secondary);">${left ? (left === 1 ? 'victoria para completar la final' : 'victorias para completar la final') : 'La final está completa'}</div></div>
+        ${line('Clasificados', `${sim.winners.done.length} / ${sim.winners.seats}`)}${line(sim.isDuos ? 'Dúos en juego' : 'Jugadores en juego', Math.round(unitsLeft(sim)))}`;
+}
+
 function updateElimPanel() {
     const card = document.getElementById('card-cutoff');
     if (!card) return;
     let box = document.getElementById('elim-widget');
-    const on = !!(sim && sim.elimination && typeof sim.elimPerGameAt === 'function');
+    const cup = sim && !sim.netGuest ? (sim.winners ? 'winners' : sim.bounty ? 'bounty' : sim.reverse ? 'reverse' : '') : '';   // (copas especiales: cupRules.js)
+    const on = !!(sim && sim.elimination && typeof sim.elimPerGameAt === 'function') || !!cup;
     const title = card.querySelector('.right-card__title'), desc = card.querySelector('.right-card__desc');
     const cut = document.getElementById('cutoff-widget');
     if (!on) {
@@ -651,9 +670,16 @@ function updateElimPanel() {
         box.className = 'cutoff-card';
         card.appendChild(box);
     }
+    if (cut) cut.style.display = 'none';
+    if (cup) {
+        const T = { winners: ['CLASIFICACIÓN A LA FINAL', 'Ganando una partida se consigue plaza.'], bounty: ['PUNTOS POR BAJA', 'Según el puesto del rival en el torneo al empezar la partida.'], reverse: ['CLASIFICACIÓN AL REVÉS', 'Gana quien menos puntos tiene.'] }[cup];
+        if (title) title.textContent = T[0];
+        if (desc) desc.textContent = T[1];
+        box.innerHTML = cupPanelHtml(cup);
+        return;
+    }
     if (title) title.textContent = 'ELIMINACIÓN';
     if (desc) desc.textContent = 'Los últimos de cada partida quedan fuera del torneo.';
-    if (cut) cut.style.display = 'none';
     const e = sim.elimination;
     const total = sim.allPlayers.length;
     const final = sim.elimFinalMatchId !== null;
@@ -1633,10 +1659,13 @@ function createTournamentSim(players, config, Sim = Simulation) {
         : [];
 
     // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
-    const s = new Sim(players, config.elimination ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
+    const s = new Sim(players, config.elimination || config.winners ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
     s.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
     s.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
     if (config.elimination) s.elimination = { ...config.elimination };
+    if (config.winners) s.winners = { seats: config.winners.seats, done: [] };   // (copas especiales: cupRules.js)
+    if (config.bounty) s.bounty = true;
+    if (config.reverse) setReverse(s);
     s.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
     if (config.carry) applyDayCarry(s, config.carry);
     return s;
@@ -1853,7 +1882,8 @@ function buildTournamentCheckpointJson(matchesJson = null) {
                 totalStormSurgeDamageTaken: p.totalStormSurgeDamageTaken, bestWinKills: p.bestWinKills,
                 // Cambios de spot durante el torneo (spotMoves.js): spot de siempre y "avisos" acumulados
                 homeSpot: p._homeSpot || null, spotStrikes: p._spotStrikes || 0, spotMoves: p.spotMoves || 0,
-                prevDay: p.prevDay || undefined // (Grand Finals, Día 2: totales del Día 1)
+                prevDay: p.prevDay || undefined, // (Grand Finals, Día 2: totales del Día 1)
+                winSeat: p.winSeat || undefined // (Winners Cup: plaza en la final)
             })),
             spotMoveLog: sim.spotMoveLog || [],
             finishedPlayers: sim.finishedPlayers.map(p => p.id),
@@ -1863,6 +1893,7 @@ function buildTournamentCheckpointJson(matchesJson = null) {
             presetId: sim.presetId || null,
             elimination: sim.elimination || null,
             elimFinalMatchId: sim.elimFinalMatchId,
+            winners: sim.winners, bounty: sim.bounty, reverse: !!sim.reverse,
             scoring: sim.scoring,
             playersPerMatch: sim.playersPerMatch,
             rebootMode: sim.rebootMode,
@@ -1996,6 +2027,7 @@ function checkpointToSim(saved) {
         p._spotStrikes = d.spotStrikes || 0;
         p.spotMoves = d.spotMoves || 0;
         if (d.prevDay) p.prevDay = d.prevDay;
+        if (d.winSeat) p.winSeat = d.winSeat;
         return p;
     });
 
@@ -2017,6 +2049,9 @@ function checkpointToSim(saved) {
     sim.totalGames = state.totalGames || 0;
     sim.elimination = state.elimination || null;
     sim.elimFinalMatchId = state.elimFinalMatchId ?? null;
+    sim.winners = state.winners || null;
+    sim.bounty = !!state.bounty;
+    if (state.reverse) setReverse(sim);
     sim.matchesStartedCount = state.matchesStartedCount || 0;
     sim.matchIdCounter = state.matchIdCounter || 0;
     sim.globalFeed = state.globalFeed || [];
