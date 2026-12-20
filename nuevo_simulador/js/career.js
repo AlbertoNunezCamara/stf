@@ -9,7 +9,7 @@ import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { semisRounds, directSeats, SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js';
 import { seasonRounds, cleanCircuit } from './circuit.js';
-import { askCircuit, circuitHtml, formatTabs } from './circuitUI.js';
+import { askCircuit, circuitHtml, formatTabs, passText } from './circuitUI.js';
 import { jugadoresDb } from './localdb.js';
 import { cupCompare } from './cupRules.js';
 import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
@@ -2034,8 +2034,8 @@ function renderCareerUI(career) {
                     <div class="career-event-main-info">
                         <div class="career-event-label">PROXIMO EVENTO</div>
                         <div class="career-event-name-big">${nextUpcoming.name}</div>
-                        <div class="career-event-desc-big">${cardText(nextUpcoming.presetId)}</div>
-                        <div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
+                        <div class="career-event-desc-big">${cardText(nextUpcoming.presetId)}<p><i class="fas fa-arrow-right-to-bracket"></i> ${passText(career, nextUpcoming)}</p></div>
+                        <div class="career-event-meta"><div class="career-event-day-big">${dateToLongString(nextUpcoming.date)}</div>
                         <div class="career-event-stats">
                             <span>${nextCfg?.playersPerMatch || 16} jug/lobby</span>
                             <span>${_gamesText(nextCfg)}</span>
@@ -2043,7 +2043,7 @@ function renderCareerUI(career) {
                         ${nextUpcoming.from || nextUpcoming.gfDay || nextUpcoming.who && !nextUpcoming.who.all ? '<div class="career-event-qualify"><i class="fas fa-lock"></i> Solo clasificados</div>' : '<div class="career-event-qualify career-event-open"><i class="fas fa-lock-open"></i> Abierto</div>'}
                         ${human ? (humanInNext
                             ? '<div class="career-you-chip career-you-in"><i class="fas fa-gamepad"></i> Participas</div>'
-                            : `<div class="career-you-chip career-you-out"><i class="fas fa-ban"></i> ${nextUpcoming.from || nextUpcoming.fncsPhase || nextUpcoming.who?.prTop ? 'No te has clasificado' : 'No participas'}</div>`) : ''}
+                            : `<div class="career-you-chip career-you-out"><i class="fas fa-ban"></i> ${nextUpcoming.from || nextUpcoming.fncsPhase || nextUpcoming.who?.prTop ? 'No te has clasificado' : 'No participas'}</div>`) : ''}</div>
                     </div>
                     <div class="career-event-buttons-big">
                         <button id="career-btn-play" class="career-btn-play"${career.state === 'EVENT_PENDING' ? '' : ' disabled'}>

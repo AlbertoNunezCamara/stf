@@ -140,6 +140,71 @@ export function askCircuit({ title = 'Circuito de la temporada', previous = null
     });
 }
 
+// ---------------------------------------------------------------- Quién pasa y cómo (tarjeta del próximo evento)
+// Se escribe con los datos del evento: vale para cualquier formato y cantidad de jugadores por partida.
+function destText(name) {
+    const n = short(name).replace(/ Semana \d+$/, '').replace(/ #\d+$/, '');
+    if (n === 'Grand Finals') return 'a la Gran Final';
+    if (/DreamHack Heats$/.test(n)) return 'a los Heats (los puestos impares al Heat 1 y los pares al Heat 2)';
+    if (/^R\d$/.test(n)) return `a la Ronda ${n[1]}`;
+    if (/^(Upper|Lower|Heat)/.test(n)) return `al ${n}`;
+    if (/Final$/.test(n) && !/LCQ/.test(n)) return 'a la Final';
+    return `a la ${n}`;
+}
+const firsts = (n, unit) => n === 1 ? `El primer${unit === 'dúos' ? ' dúo' : 'o'}` : `Los ${n} primeros${unit === 'dúos' ? ' dúos' : ''}`;
+
+export function passText(career, event) {
+    const cfg = career.eventConfig(event);
+    if (!cfg) return '';
+    const cal = career.calendar, to = (event.to || []).filter(t => t.n > 0), unit = cfg.isDuos ? 'dúos' : 'jugadores', duo = cfg.isDuos;
+    const games = `${cfg.maxGames} partida${cfg.maxGames === 1 ? '' : 's'}`;
+    if (event.gfDay === 1) return `Juegan los ${event.lobby} clasificados y hoy no se elimina a nadie: todos vuelven mañana con los puntos que sumen.`;
+    if (event.gfDay === 2) return 'Los puntos de los dos días se suman. El primero de la clasificación global es el campeón de la temporada.';
+    if (cfg.winners) return `${duo ? 'Los dúos que ganen' : 'Quien gane'} una partida ${duo ? 'pasan' : 'pasa'} directo a la Final y ${duo ? 'dejan' : 'deja'} de jugar. Hay ${cfg.winners.seats} plazas: cuando se llenan, el resto queda fuera.`.replace('pasan directo', 'pasan directos');
+    if (cfg.elimination) {
+        const e = cfg.elimination;
+        return `No hay más rondas. En cada partida quedan fuera los ${e.perGame} últimos, y uno más cada ${e.stepMin} minutos. Cuando quedan ${e.finalSize}, juegan la partida final; la clasificación se decide por puntos.`;
+    }
+    if (cfg.reverse) return 'No hay más rondas: gana quien menos puntos pierda. Cada baja devuelve 1, y las partidas que no juegues restan como un último puesto.';
+    if (!to.length) {
+        if (event.who?.prTop) return `Entran los ${event.who.prTop} primeros del PR. Gana quien más puntos sume en las ${games}.`;
+        if (cfg.maxGames === 1) return 'Es la última ronda: el puesto en esta partida es el puesto en el torneo.';
+        const win = duo ? 'el dúo que más puntos sume' : 'quien más puntos sume';
+        if (event.from) return `Es la última ronda: gana ${win} en las ${games}.`;
+        return /KILL_RACE/.test(event.presetId) ? `No hay más rondas: gana quien más bajas sume en ${games}.` : `No hay más rondas: gana ${win} en un máximo de ${games}.`;
+    }
+
+    // Última ronda de una semana de clasificatorios
+    if (event.last) {
+        const d = career.grandFinal?.direct, n = to[0].n;
+        return `${n === 1 ? 'El ganador va directo' : `Los ${n} primeros van directos`} a la Gran Final. Los demás suman Series Points a la tabla acumulada, que reparte el resto de las ${d ? `${d.n} ` : ''}plazas directas y los puestos de las semifinales.`;
+    }
+
+    // Cada tramo de la clasificación y su destino
+    const tail = [];
+    let at = 0;
+    to.forEach((t, i) => {
+        const who = i ? (t.n === 1 ? 'el siguiente' : `los ${t.n} siguientes`) : '', one = t.n === 1;
+        tail.push(i ? `${who} ${t.down ? (one ? 'baja' : 'bajan') : one ? 'pasa' : 'pasan'} ${destText(t.name)}` : `${one ? 'pasa' : 'pasan'} ${destText(t.name)}`);
+        at += t.n;
+    });
+    const join = (a) => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} y ${a[a.length - 1]}`;
+    let text;
+    if (TOURNAMENT_PRESETS[event.presetId]?.winTakesAll) text = `Quien gana la partida pasa ${destText(to[0].name)}.`;
+    else if (cfg.rebootMode && cfg.maxGames <= to[0].n) {
+        text = `Quien gana una partida pasa ${destText(to[0].name)} y deja de jugar. Hay ${to[0].n} plazas: las que sobren son para los que más puntos sumen en ${games}.`;
+        if (tail.length > 1) { const r = join(tail.slice(1)); text += ` ${r[0].toUpperCase()}${r.slice(1)}.`; }
+    } else text = `${cfg.rebootMode ? 'Ganar una partida da 1.000 puntos y dejas de jugar. ' : ''}${firsts(to[0].n, unit)} por puntos ${join(tail)}.`;
+
+    // ¿Qué pasa con los demás?
+    const w = event.who || {};
+    const inn = (w.table ? Math.ceil((w.table[1] - w.table[0] + 1 - (w.offset || 0)) / (w.step || 1)) : 0) + (event.from || []).reduce((s, f) => s + Math.ceil((f.b - f.a) / (f.step || 1)), 0);
+    if (!w.all && !w.free && inn && inn <= at) return text;
+    if (event.series) return `${text} El resto se queda aquí y suma sus Series Points a la tabla acumulada.`;
+    if (event.fncsPhase === 'SEMI' && cal.some(e => e.rk === 'LCQO')) return `${text} El resto tendrá otra oportunidad en la LCQ.`;
+    return `${text} El resto queda fuera.`;
+}
+
 // ---------------------------------------------------------------- Formatos de la temporada en marcha
 // Devuelve { cashcup, fncs, dreamhack }: html de cada pestaña
 export function formatTabs(career) {
