@@ -10,6 +10,7 @@ import * as Heal from './ai/Heal.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
+import { shapePlayer } from './ai/shapes.js';
 
 export class MatchPlayer {
     constructor(globalPlayer, spotOverride = null) {
@@ -209,6 +210,7 @@ export class MatchPlayer {
         this.edgePreference = Math.random() * 4; // Wants to be 0 to 4 meters away from the edge in endgame
         // Reaction Speed: 100 macroGame = 20ms base. 0 macroGame = 400ms base.
         this.baseReactionTime = Math.max(20, 400 - (this.macroGame * 3.8));
+        shapePlayer(this);   // (todos los jugadores con los mismos campos: va más rápido, ver ai/shapes.js)
     }
 
     hasItem(itemKey) {

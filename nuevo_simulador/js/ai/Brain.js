@@ -38,6 +38,7 @@ import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
 import { STYLES } from '../Stats.js';
 import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
+import { shapeBrain } from './shapes.js';
 
 // ---------- utilidades ----------
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -76,6 +77,7 @@ export function brainOf(p) {
         saidAt: {}, history: [],
         lessons: Lessons.recall(p)   // lo que recuerda de otras partidas (ai/Lessons.js)
     };
+    shapeBrain(p.brain);
     const L = p.brain.lessons;
     if (L.length) {
         const txt = { area: (l) => `no pasar por ${l.name || 'donde le mataron rotando'}`, late: () => 'rotar antes', mats: () => 'picar más', heal: () => 'cerrar la caja antes de curarse', peek: () => 'no abrir por cualquiera', fight: () => 'elegir mejor las peleas' };
