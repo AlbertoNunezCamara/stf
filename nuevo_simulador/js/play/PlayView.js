@@ -951,10 +951,12 @@ export class PlayView extends Viewer3D {
         // (equipos vivos contados aquí: la copia del invitado online no tiene la lista de equipos)
         const rank = team ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
         const alive = p.alive || !!(mate && mate.alive);
-        const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
+        // (Reverse Cup: los puestos restan, y no se adelanta nada: se ve al caer)
+        const minus = !!sim.reverse;
+        const secured = alive && !minus ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints
         const kills = (p.kills || 0) + ((mate && mate.kills) || 0);
         if (this._ptsMatch !== match) {
-            this._ptsMatch = match; this._ptsBounty = p.bountyPts || 0; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank;
+            this._ptsMatch = match; this._ptsBounty = p.bountyPts || 0; this._ptsKills = kills; this._ptsPlace = secured; this._ptsRank = rank; this._ptsAlive = alive;
             this.ptsFeed = [];
         }
         const add = (label, points, iconType) => this.ptsFeed.push({ id: this._ptsSeq = (this._ptsSeq || 0) + 1, label, points, iconType });
@@ -971,6 +973,8 @@ export class PlayView extends Viewer3D {
             this._ptsRank = rank;
             this._ptsPlace = Math.max(this._ptsPlace, secured);
         }
+        if (minus && this._ptsAlive && !alive && place[rank + 1]) add(`Puesto ${rank + 1}`, place[rank + 1], 'place');
+        this._ptsAlive = alive;
         const total = ((team || gp).totalPoints || 0) + secured;
         // La insignia se monta una vez y luego solo cambia el número (así puede animarse)
         this.setHtml('pts', this._badge || (this._badge = badgeHtml()));

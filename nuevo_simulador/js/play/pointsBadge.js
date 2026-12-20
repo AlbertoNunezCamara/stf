@@ -38,7 +38,7 @@ function draw(text, grad) {
 export function paintBadge(root, value) {
     const svg = root && root.querySelector('.pb');
     if (!svg) return;
-    const text = String(Math.max(0, Math.round(Number(value) || 0)));
+    const text = String(Math.round(Number(value) || 0) || 0);
     const prev = svg.dataset.value;
     const loaded = !!(document.fonts && document.fonts.check(FONT));
     if (prev === text && svg.dataset.font === String(loaded)) return;

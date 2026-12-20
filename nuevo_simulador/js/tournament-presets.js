@@ -604,7 +604,7 @@ const PLACEMENTS = {
 const PLACEMENT_RULES = {
     none: () => 0,                                  // Kill Race
     top: (r, n) => n + 1 - r,                       // final de la Winners Cup: 20, 19, 18...
-    reverse: (r) => r === 1 ? 0 : r === 2 ? 3 : r <= 10 ? r + 2 : 12 + (r - 10) * 2,   // Reverse Cup: 0, 3, 5, 6, 7 ... 12 (10º), 14 (11º) ... 32 (20º)
+    reverse: (r) => r === 1 ? 0 : r === 2 ? -3 : r <= 10 ? -r - 2 : -12 - (r - 10) * 2,   // Reverse Cup: 0, -3, -5, -6, -7 ... -12 (10º), -14 (11º) ... -32 (20º)
 };
 export function placementsFor(kind, n) {
     if (PLACEMENT_RULES[kind]) return row(Array.from({ length: n }, (_, i) => PLACEMENT_RULES[kind](i + 1, n)));
@@ -643,8 +643,50 @@ for (const d of ['', 'DUOS_']) {
     derive(base, `${d}WINNERS_CUP_FINAL`, { name: `${pre}Winners Cup Final`, shortName: `${pre}Winners F`, icon: 'fas fa-crown', color: '#f59e0b', lobbyType: 'closed', maxGames: 1, maxTime: 60, cutoff: noCut, prMultiplier: 0.5, points: 'top', scoring: { kill: 0 }, description: 'Una sola partida: quien la gana se lleva el torneo y los demás quedan según su puesto.' });
 }
 derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', icon: 'fas fa-chart-line', color: '#fbbf24', lobbyType: 'closed', maxGames: 6, prMultiplier: 3, description: 'Los mejores de la clasificación de PR. 6 partidas.' });
-derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Gana quien menos puntos tiene: ganar da 0, cada puesto peor suma más y cada baja resta 1. 6 partidas en 20 minutos; las que no juegues cuentan como último puesto.' });
-derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-sack-dollar', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
+derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: 1 }, description: 'Los puestos restan puntos: ganar no resta nada y cada puesto peor resta más. Cada baja suma 1. 6 partidas en 20 minutos; las que no juegues cuentan como último puesto.' });
+derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-bullseye', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
+
+// Texto de cada torneo bajo su título en el menú de la Carrera: una o dos frases, sin números que dependan de los
+// jugadores por partida. Los de dúos que no estén aquí usan el de solos.
+const CARD_TEXT = {
+    SOLO_CASH_CUP_OPEN: 'La copa clásica en solitario. Suma todo lo que puedas: solo los mejores jugarán la Final.',
+    SOLO_CASH_CUP_FINAL: 'Los mejores del Open, en la misma partida. Seis rondas para decidir quién se lleva la copa.',
+    DUOS_CASH_CUP_OPEN: 'La copa clásica por parejas. Suma todo lo que puedas con tu dúo: solo los mejores jugarán la Final.',
+    DUOS_CASH_CUP_FINALS: 'Los mejores dúos del Open, cara a cara. Seis rondas para decidir qué pareja se lleva la copa.',
+    SPRINT_CUP: 'Diez minutos y tres partidas como mucho. Aquí no hay tiempo para recuperarse de un fallo.',
+    WINNERS_CUP: 'Solo vale ganar. Consigue una victoria antes de que se agoten las plazas de la Final.',
+    WINNERS_CUP_FINAL: 'Solo ganadores y una única partida. El último en pie se lo lleva todo.',
+    DUOS_WINNERS_CUP: 'Solo vale ganar. Conseguid una victoria antes de que se agoten las plazas de la Final.',
+    DUOS_WINNERS_CUP_FINAL: 'Solo dúos ganadores y una única partida. La última pareja en pie se lo lleva todo.',
+    ELIMINATION_CUP: 'Cada partida puede ser la última. Aguanta hasta que solo quede la partida final.',
+    KILL_RACE: 'El puesto da igual: solo cuentan las bajas. Sal a cazar y no te escondas.',
+    REVERSE_CUP: 'Aquí los puestos quitan puntos: cuanto antes caigas, más pierdes.',
+    BOUNTY_CUP: 'Cada rival tiene un precio. Cuanto mejor vaya en la tabla, más puntos vale su cabeza.',
+    PR_CUP: 'La élite del Power Ranking, cara a cara. Aquí nadie entra por casualidad.',
+    DREAMHACK_OPEN: 'El gran fin de semana abre sus puertas. Cada baja vale oro en el camino a los Heats.',
+    DREAMHACK_HEAT1: 'Los clasificados del Open, divididos en dos grupos. Solo la mitad llegará a la Final.',
+    DREAMHACK_FINAL: 'Los mejores de cada Heat se juegan el trofeo en ocho partidas. Cada baja puede decidirlo todo.',
+    DUOS_DREAMHACK: 'El gran fin de semana por parejas abre sus puertas. Cada baja vale oro en el camino a los Heats.',
+    DUOS_DREAMHACK_HEAT1: 'Los dúos clasificados del Open, divididos en dos grupos. Solo la mitad llegará a la Final.',
+    DUOS_DREAMHACK_FINAL: 'Los mejores dúos de cada Heat se juegan el trofeo en ocho partidas. Cada baja puede decidirlo todo.',
+    FNCS_OPEN: 'El camino a la Gran Final empieza aquí. Abierta a todos, pero solo unos pocos seguirán adelante.',
+    FNCS_R2: 'El nivel sube y el corte aprieta. Sigue vivo para llegar a la última ronda de la semana.',
+    FNCS_R3: 'Los mejores de la semana, frente a frente, en la ronda que más puntos reparte.',
+    FNCS_UPPER1: 'El camino corto a la Gran Final, con los mejores de los clasificatorios en la misma partida.',
+    FNCS_UPPER3_REBOOT: 'Último día del Upper, en modo Reboot: aquí la victoria manda por encima de todo.',
+    FNCS_LOWER1: 'El camino largo, pero el sueño sigue vivo. Remonta o despídete.',
+    FNCS_LOWER3: 'Última parada del Lower. Solo los mejores se llevan su plaza en la Gran Final.',
+    FNCS_HEAT: 'Semifinales: una partida llena, seis rondas y la Gran Final a un paso.',
+    FNCS_HEAT_REBOOT: 'Semifinales en modo Reboot: aquí la victoria manda por encima de todo.',
+    FNCS_REPESCA: 'Una sola partida y una sola plaza. Gana o despídete de la Gran Final.',
+    FNCS_LCQ_OPEN: 'La última oportunidad de la temporada para quien aún no tiene plaza. Ahora o nunca.',
+    FNCS_LCQ_FINAL: 'Las últimas plazas de la Gran Final están en juego. Después de esto, se cierra la puerta.',
+    FNCS_GRAND_FINALS: 'El torneo más importante de la temporada. Doce partidas para coronar al campeón.',
+    FNCS_GRAND_FINALS_D1: 'Empieza el torneo más importante de la temporada. Seis partidas para coger ventaja antes del domingo.',
+    FNCS_GRAND_FINALS_D2: 'Las seis últimas partidas de la FNCS. Hoy hay campeón.',
+};
+const CARD_SAME = { DREAMHACK_HEAT2: 'DREAMHACK_HEAT1', DUOS_DREAMHACK_HEAT2: 'DUOS_DREAMHACK_HEAT1', FNCS_UPPER2: 'FNCS_UPPER1', FNCS_LOWER2: 'FNCS_LOWER1' };
+export const cardText = (presetId) => CARD_TEXT[CARD_SAME[presetId] || presetId] || CARD_TEXT[presetId.replace('DUOS_', '')] || P[presetId]?.description || '';
 
 // Puntuación por puestos de cada torneo: la suya (points) o la de su familia
 function pointsKind(p) {

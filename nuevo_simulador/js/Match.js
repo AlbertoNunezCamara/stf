@@ -376,7 +376,7 @@ export class Match {
     // el equipo gane la partida (resuelto en endMatch).
     resolvePlacement(loser, rank, placementPts) {
         if (!loser.team) {
-            if (placementPts > 0) loser.globalPlayer.totalPoints += placementPts;
+            if (placementPts) loser.globalPlayer.totalPoints += placementPts;
             loser.globalPlayer.sumOfPlacements += rank;
             loser.globalPlayer.matchHistory.unshift({
                 matchId: this.id,
@@ -412,7 +412,7 @@ export class Match {
 
         const team = loser.teamRef;
         if (team) {
-            if (placementPts > 0) team.totalPoints += placementPts;
+            if (placementPts) team.totalPoints += placementPts;
             team.sumOfPlacements += rank;
             team.matchHistory.unshift({
                 matchId: this.id,
@@ -1791,9 +1791,9 @@ export class Match {
             this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
             this.dropRebootCard(loser);
         } else if (loser.team) {
-            this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
         } else {
-            this.log(`${winner.nombre} ${verb} ${loser.nombre} (${rank}º -> +${placementPts}pts)`, "kill");
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
         }
         if (sim) {
             sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
@@ -1900,7 +1900,7 @@ export class Match {
         loser.globalPlayer.totalTimeInStorm = (loser.globalPlayer.totalTimeInStorm || 0) + (loser.timeInStorm || 0);
 
         // (log emitido antes del cleanup)
-        // this.log(`${winner.nombre} eliminó a ${loser.nombre} (${rank}º -> +${placementPts}pts)`, "kill");
+        // this.log(`${winner.nombre} eliminó a ${loser.nombre} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
         // if (sim) sim.logGlobal(`${winner.nombre} eliminó a ${loser.nombre} (Partida #${this.id})`);
 
         // rank/placementPts calculados antes de la limpieza. En Duos esto difiere la
@@ -1938,9 +1938,9 @@ export class Match {
             this.log(msg, "kill");
             this.dropRebootCard(victim);
         } else if (victim.team) {
-            this.log(`${msg} — Equipo eliminado (${rank}º -> +${placementPts}pts)`, "kill");
+            this.log(`${msg} — Equipo eliminado (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
         } else {
-            this.log(`${msg} (${rank}º -> +${placementPts}pts)`, "kill");
+            this.log(`${msg} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
         }
         if (sim) {
             sim.logGlobal(`${msg} (Partida #${this.id})`);
