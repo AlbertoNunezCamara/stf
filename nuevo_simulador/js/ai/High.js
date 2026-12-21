@@ -71,14 +71,18 @@ export function goals(match, p, b, c, add, now, safe, edge) {
     const T = boss(p, b, now), above = T && T.z > pz + 2;
     const retake = above && now - h.heldAt < 15000;
     const will = nerve(p) + (retake ? 0.2 : 0) + (b.seedB - 0.5) * 0.25;
-    const go = f > (h.on ? 0.38 : 0.5) - (retake ? 0.1 : 0) && will > 0.42 && c.mats >= 110;
+    // (en la zona 4 la zona aún no se mueve: cualquier subida, sin tocar la reserva para el final)
+    // (y en la zona 5, sin dejar la última sin materiales)
+    const stg = Phase.stage(match), R = p._matReserve || 0;
+    const floorM = stg <= 4 ? R + 100 : stg === 5 ? (retake ? R * 0.6 : R + 40) : 110;
+    const go = f > (h.on ? 0.38 : 0.5) - (retake ? 0.1 : 0) && will > 0.42 && c.mats >= (h.on ? Math.min(floorM, 110) : floorM);
     // Con un jugador de compañero manda él: solo se sube si él está arriba
     if (mate && mate.isHuman && zOf(mate) < pz + 2.5 && up < 3) { h.on = false; return false; }
 
     // En alto no se baja para rotar: se mueve por arriba, con suelos (ai/Height.js), si le da para ello
     if (up > 3 && f > 0.3) {
         const d = c.rot ? hyp(p.x, p.y, c.rot.x, c.rot.y) : 0;
-        p._keepHigh = c.mats >= 110 + Math.min(150, d * 12);
+        p._keepHigh = c.mats >= Math.max(110, (p._matReserve || 0) + 60) + Math.min(150, d * 12);
     }
     // Arriba y sin nadie por encima: lo tiene
     if (up > 3 && !above) {
@@ -89,7 +93,9 @@ export function goals(match, p, b, c, add, now, safe, edge) {
             if (now > h.block) add('HIGH', 0.95 + will * 0.3, { x: p.x, y: p.y, target: T.e, why: `${T.e.nombre} le disputa el high: un piso más` });
         } else h.on = false;
         const t = edge(p.x, p.y);
-        if (safe(p.x, p.y) && t > 7000 + up * 300) add('HOLD', 0.85 + will * 0.35, { x: p.x, y: p.y, why: 'Tiene el high: se encaja arriba y da balas a los de abajo' });
+        // (corto de materiales y sin nadie al lado: mejor bajar a picar que quedarse arriba sin poder defenderlo)
+        const short = c.mats < 260 && !(T && T.d < 5) ? clamp((260 - c.mats) / 160) * 0.45 : 0;
+        if (safe(p.x, p.y) && t > 7000 + up * 300) add('HOLD', 0.85 + will * 0.35 - short, { x: p.x, y: p.y, why: 'Tiene el high: se encaja arriba y da balas a los de abajo' });
         return true;
     }
     // (con prisa por rotar no se pelea el high de nadie, salvo recuperar el suyo; el suyo lo coge donde va)
@@ -102,7 +108,7 @@ export function goals(match, p, b, c, add, now, safe, edge) {
     if (above) {
         role = retake ? 'retake' : 'fight';
         // (pelear un high ajeno cuesta 200-300 de materiales: antes de la zona en movimiento, solo con reservas)
-        if (!retake && !h.on && c.mats < (Phase.stage(match) <= 4 ? 260 : 160)) { h.on = false; return false; }
+        if (!retake && !h.on && c.mats < (stg <= 4 ? 650 : stg === 5 ? R + 120 : 180)) { h.on = false; return false; }
         // (uno mucho más entero que él y sin haberlo tenido: no se mete)
         if (!retake && (T.m.hpEst ?? 150) > p.hp + (p.shield || 0) + 60 + st(p, 'aggression') * 60) { h.on = false; return false; }
         top = Math.max(top, T.z + 3);
@@ -111,7 +117,7 @@ export function goals(match, p, b, c, add, now, safe, edge) {
         // Sin nadie arriba no hay prisa: antes de la zona en movimiento, solo si le sobran materiales (lo
         // que se deja en una torre que abandona le falta luego). En dúo suben los dos: cuesta el doble
         const early = Phase.stage(match) <= 4;
-        if (!h.on && c.mats < (early ? 380 : 220) + (mate ? 60 : 0)) return false;
+        if (!h.on && c.mats < (early ? 750 : stg === 5 ? R + 160 : 240) + (mate ? 60 : 0)) return false;
         // Un alto del terreno al lado: se sube desde ahí (menos materiales)
         if (rush) {
             if (!c.rot || hyp(p.x, p.y, c.rot.x, c.rot.y) > 9) { h.on = false; return false; }

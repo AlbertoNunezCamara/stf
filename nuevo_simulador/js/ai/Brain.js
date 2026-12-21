@@ -916,7 +916,7 @@ export function think(match, p, now) {
         // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
         // necesitaba). En un torneo importante, más
         // (y en la zona 3, los que gestionan bien ya guardan algo: el high del final se paga con esto)
-        p._matReserve = phase >= 4 ? Math.round(120 + caution(match, p) * 200) : phase === 3 ? Math.round(res * (100 + caution(match, p) * 100)) : 0;
+        p._matReserve = phase === 4 ? Math.round(170 + caution(match, p) * 200 + res * 60) : phase === 5 ? Math.round(220 + caution(match, p) * 200 + res * 60) : phase >= 6 ? Math.round(120 + caution(match, p) * 200) : phase === 3 ? Math.round(res * (100 + caution(match, p) * 100)) : 0;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         const farmFoe = nearest && memVisible(nearest, now) && nd < farmAbortD(p);
         if (want && !inStorm && now >= (b.farmBlock || 0) && !farmFoe) {
@@ -950,7 +950,7 @@ export function think(match, p, now) {
             if (phase >= 2) {
                 const short = clamp((target - mats) / target * 2);
                 // (zonas 2-3: es cuando se carga para el final; subir y mantener el high son 300-500)
-                const stock = phase <= 3 ? 0.12 + res * 0.12 + st(p, 'build') * 0.08 : phase === 4 ? 0.1 + res * 0.1 : 0;
+                const stock = phase <= 3 ? 0.12 + res * 0.12 + st(p, 'build') * 0.08 : phase === 4 ? 0.1 + res * 0.1 : mats < 350 ? 0.1 + res * 0.12 : 0;
                 need += short * (0.15 + stock + cauM * (phase <= 4 ? 0.3 : 0.2));
                 if (mats < 400) nearPen *= 1 - (0.3 + cauM * 0.3) * (mats < 150 ? 1 : 0.6);
                 // (con materiales para taparse mientras pica, la gente a lo lejos no le para: en las
