@@ -52,7 +52,12 @@ export class Match {
             ? REBOOT_VAN_SPOTS.map(spot => {
                 const coords = SPOT_COORDS[spot];
                 // (en suelo libre: el centro del sitio puede caer dentro de un edificio)
-                const w = coords && World.ready && World.nearestWalkable(coords.x, coords.y, 4);
+                // y con hueco para ella (5,6 m de largo) en llano y sin meterse en paredes ni coches
+                const clear = (x, y) => [0, 1, 2, 3, 4, 5, 6, 7].every(k => {
+                    const cx = x + Math.cos(k * Math.PI / 4) * 0.36, cy = y + Math.sin(k * Math.PI / 4) * 0.36;
+                    return World.isWalkable(cx, cy) && Math.abs(World.heightAt(cx, cy) - World.heightAt(x, y)) < 0.5;
+                });
+                const w = coords && World.ready && (World.nearestWalkable(coords.x, coords.y, 4, clear) || World.nearestWalkable(coords.x, coords.y, 4));
                 return coords ? { spot, x: w ? w.x : coords.x, y: w ? w.y : coords.y } : null;
             }).filter(Boolean)
             : [];
@@ -626,7 +631,11 @@ export class Match {
                 }
                 if (p.rebootTimer <= 0) {
                     const mate = p.teammate;
-                    const spawn = p._rebootVanTarget || { x: p.x, y: p.y };
+                    // Al lado de la furgoneta, hacia quien le devuelve (no dentro de ella)
+                    let spawn = p._rebootVanTarget || { x: p.x, y: p.y };
+                    const vd = Math.hypot(p.x - spawn.x, p.y - spawn.y);
+                    const side = vd > 0.05 ? { x: spawn.x + (p.x - spawn.x) / vd * 0.45, y: spawn.y + (p.y - spawn.y) / vd * 0.45 } : { x: spawn.x + 0.45, y: spawn.y };
+                    if (!World.ready || World.isWalkable(side.x, side.y)) spawn = side;
                     this.deadPlayers = this.deadPlayers.filter(x => x !== mate);
                     if (!this.alivePlayers.includes(mate)) this.alivePlayers.push(mate);
                     mate.alive = true;
