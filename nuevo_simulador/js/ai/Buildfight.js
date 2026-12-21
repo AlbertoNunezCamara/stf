@@ -15,6 +15,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Danger from './Danger.js';
 import * as Phase from './Phase.js';
+import * as High from './High.js';
 
 const { TILE, LEVEL_H: H, DIRS, tileOf, feetLvl, bodyLvl, has, place, pickMat, stat } = Builds;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -102,6 +103,7 @@ function react(match, p, now, S) {
 function stopNinety(p, now, why = '?') {
     const D = globalThis.__bfDbg;                       // (depuración: por qué se cortan)
     if (D) D[why] = (D[why] || 0) + 1;
+    if (p._ninety && p._ninety.top != null) High.climbed(p, now, why === 'yaArriba');
     p._ninety = null;
     p._buildGoal = null;
     p._ninetyCd = now + 2000;
@@ -121,19 +123,21 @@ function stepUp(match, p, N, tx, ty, L, d, now) {
     const m = pickMat(p, 'fight', Phase.stage(match));
     if (!m || !place(match, p, 'ramp', tx, ty, L, d, m, N.base, now)) return false;
     const bottom = N.base + L * H;
-    const m2 = pickMat(p, 'fight', Phase.stage(match));
+    // (subiendo al high con los materiales justos, solo rampas: el suelo y la pared, si le sobran)
+    const spare = N.top == null || sumMats(p) > (p._matReserve || 0) + 90;
+    const m2 = spare && pickMat(p, 'fight', Phase.stage(match));
     if (m2 && bottom > World.heightAt((tx + 0.5) * TILE, (ty + 0.5) * TILE) + 0.5) place(match, p, 'floor', tx, ty, L, 0, m2, N.base, now);
     // Lados libres de esta casilla: el de delante (d) y el contrario a la salida (nd+2); por
     // los otros dos se entra y se sale
     const nd = (d + N.turn + 4) % 4;
     const t = N.target;
     let best = -1, bs = 0.2;
-    for (const s of [d, (nd + 2) % 4]) {
+    if (t) for (const s of [d, (nd + 2) % 4]) {
         const [sx, sy] = DIRS[s];
         const k = ((t.x - (tx + 0.5) * TILE) * sx + (t.y - (ty + 0.5) * TILE) * sy) / (hyp(t.x, t.y, (tx + 0.5) * TILE, (ty + 0.5) * TILE) || 1);
         if (k > bs) { bs = k; best = s; }
     }
-    const m3 = best >= 0 && sumMats(p) >= 50 && pickMat(p, 'fight', Phase.stage(match));
+    const m3 = best >= 0 && spare && sumMats(p) >= 50 && pickMat(p, 'fight', Phase.stage(match));
     if (m3) place(match, p, 'wall', tx, ty, L, best, m3, N.base, now);
     Object.assign(N, { tx, ty, L, d, steps: N.steps + 1, prog: now });
     act(p, "90", now);
@@ -147,9 +151,13 @@ function ninety(match, p, now, S) {
     let N = p._ninety;
     if (N) {
         // (detrás de su propia rampa deja de verle: sigue mientras sepa dónde está)
-        const T = N.target, mem = p.brain.mem.get(T.id);
-        const tz = zOf(T);
-        const why = !T.alive || T.isKnocked ? 'muerto' : !mem || now - mem.t > 3500 ? 'sinRival' : t && t !== T && hyp(t.x, t.y, p.x, p.y) < hyp(T.x, T.y, p.x, p.y) - 2 ? 'otroRival'
+        const T = N.target, mem = T && p.brain.mem.get(T.id);
+        const tz = T ? zOf(T) : 0;
+        const over = pz - World.heightAt(p.x, p.y) > (p._heightCap ?? Infinity);
+        // (subida al high en el final: sigue hasta su altura, le vea o no; ai/High.js)
+        const why = N.top != null ? (p._bf ? 'boxfight' : p.inStorm ? 'tormenta' : now > N.until ? 'tiempo' : now - N.prog > 3500 ? 'atascado'
+            : pz > Math.max(N.top - 0.8, T && T.alive && !T.isKnocked && hyp(T.x, T.y, p.x, p.y) < 7 ? tz + 1.5 : 0) ? 'yaArriba' : over ? 'tope' : null)
+            : !T.alive || T.isKnocked ? 'muerto' : !mem || now - mem.t > 3500 ? 'sinRival' : t && t !== T && hyp(t.x, t.y, p.x, p.y) < hyp(T.x, T.y, p.x, p.y) - 2 ? 'otroRival'
             : p._bf ? 'boxfight' : p.inStorm ? 'tormenta'
             : now > N.until ? 'tiempo' : now - N.prog > 3500 ? 'atascado' : pz > tz + 1.5 ? 'yaArriba' : hyp(T.x, T.y, p.x, p.y) > 9 ? 'lejos'
             : pz - World.heightAt(p.x, p.y) > (p._heightCap ?? Infinity) ? 'tope' : null;
@@ -157,21 +165,35 @@ function ninety(match, p, now, S) {
         const nd = (N.d + N.turn + 4) % 4;
         const c = corner(N.tx, N.ty, N.d, nd);
         const there = tileOf(p.x) === N.tx && tileOf(p.y) === N.ty && (hyp(p.x, p.y, c.x, c.y) < 0.1 || pz >= N.base + (N.L + 0.8) * H);
+        // (debajo de su rampa: no llegó a pisarla; lo deja y vuelve a empezar desde donde está)
+        if (there && pz < N.base + N.L * H + 1.5) { stopNinety(p, now, 'debajo'); p._ninetyCd = now + 500; return false; }
         if (there) {
-            if (N.steps >= 5 || sumMats(p) < 30) { stopNinety(p, now, 'fin'); return false; }
+            if (N.steps >= (N.top != null ? 8 : 5) || sumMats(p) < 30) { stopNinety(p, now, 'fin'); return false; }
             const [dx, dy] = DIRS[nd];
-            if (!stepUp(match, p, N, N.tx + dx, N.ty + dy, N.L + 1, nd, now)) { stopNinety(p, now, 'noCabe'); return false; }
-            const n2 = (nd + N.turn + 4) % 4;
-            p._buildGoal = { ...corner(N.tx, N.ty, nd, n2), until: now + 700 };
+            const via = { x: c.x, y: c.y, z: N.base + (N.L + 0.88) * H };
+            // (si por la espiral no cabe — construcciones de otro —, recto)
+            if (!stepUp(match, p, N, N.tx + dx, N.ty + dy, N.L + 1, nd, now)) {
+                const [ex, ey] = DIRS[N.d];
+                if (N.top == null || has(match, 'wall', N.tx, N.ty, N.L, N.d, N.base) || !stepUp(match, p, N, N.tx + ex, N.ty + ey, N.L + 1, N.d, now)) { stopNinety(p, now, 'noCabe'); return false; }
+                p._buildGoal = { ...corner(N.tx, N.ty, N.d, (N.d + N.turn + 4) % 4), until: now + 700 };
+                return true;
+            }
+            // (pasa por la esquina alta antes de girar: recortando la curva se metía por debajo de la siguiente)
+            N.via = via;
+            p._buildGoal = { x: via.x, y: via.y, until: now + 700 };
             return true;
         }
-        p._buildGoal = { ...c, until: now + 700 };
+        if (N.via && (pz >= N.via.z || hyp(p.x, p.y, N.via.x, N.via.y) < 0.05 || now - N.prog > 900)) N.via = null;
+        p._buildGoal = N.via ? { x: N.via.x, y: N.via.y, until: now + 700 } : { ...c, until: now + 700 };
         p._push = null; p._pushCd = now + 1500;          // (nada de rampas rectas mientras tanto)
-        p.isBoxed = false; p.boxTimer = 0; p.crouch = false;
+        p.isBoxed = false; p.boxTimer = 0; p.crouch = false; p._moveFix = null;
         return true;
     }
     // ¿Empezar? El rival está por encima, cerca, y la pelea va en serio (o le está disparando)
-    if (!t || p._bf || p.isBoxed || p.inStorm || now < (p._ninetyCd || 0)) return false;
+    if (p._bf || p.inStorm || now < (p._ninetyCd || 0)) return false;
+    const C = High.climb(match, p, now);
+    if (C) return startHigh(match, p, now, S, C);
+    if (!t || p.isBoxed) return false;
     const g = p.brain.goal;
     const shotBy = p.lastThreat === t && now - (p.lastThreatTime || 0) < 1500;
     if (!(g && IN_FIGHT[g.type]) && !shotBy) return false;
@@ -183,10 +205,30 @@ function ninety(match, p, now, S) {
     // Primer paso de lado (no hacia él); se gira hacia fuera, así la casilla del primer paso
     // tiene libre el lado que da al rival para taparlo
     const td = dirOf(t.x - p.x, t.y - p.y);
+    if (!first(match, p, now, S, t, td, null)) return false;
+    say(p, now, `${t.nombre} tiene la altura: hace 90s para recuperarla`);
+    return true;
+}
+// Subida al high en el final (ai/High.js): a por una altura, con rival o sin él
+function startHigh(match, p, now, S, C) {
+    const { pz } = S;
+    if (sumMats(p) < 60 || pz - World.heightAt(p.x, p.y) >= (p._heightCap ?? Infinity) - H * 0.5) { High.climbed(p, now, false); p._ninetyCd = now + 1200; return false; }
+    // (los que construyen peor se lo piensan más y tardan en arrancar)
+    p._ninetyCd = now + 700 + (1 - stat(p, 'build')) * 1500;
+    if (rnd() > 0.3 + stat(p, 'build') * 0.5 + pro(p, 'build') * 0.3 + (C.role === 'retake' ? 0.1 : 0)) return false;
+    const e = C.foe, td = e ? dirOf(e.x - p.x, e.y - p.y) : Math.floor(rnd() * 4);
+    p.isBoxed = false; p.boxTimer = 0;
+    if (!first(match, p, now, S, e, td, C.top)) { High.climbed(p, now, false); return false; }
+    High.announce(p, now, C);
+    return true;
+}
+// Primera rampa de la espiral
+function first(match, p, now, S, t, td, top) {
+    const { pz, B, gx, gy } = S;
     const L = feetLvl(pz, B);
     for (const side of rnd() < 0.5 ? [1, 3] : [3, 1]) {
         const d0 = (td + side) % 4;
-        const N0 = { target: t, base: B, turn: side === 1 ? 1 : -1, steps: 0, until: now + 12000, prog: now };
+        const N0 = { target: t, base: B, turn: side === 1 ? 1 : -1, steps: 0, until: now + 12000, prog: now, top };
         // (metido en su caja, con pared por ese lado: la primera rampa, dentro de la caja; la
         // siguiente ya va por encima de las paredes)
         const walled = has(match, 'wall', gx, gy, bodyLvl(pz, B), d0, B) || has(match, 'wall', gx, gy, L, d0, B);
@@ -197,7 +239,6 @@ function ninety(match, p, now, S) {
         p._push = null; p._pushCd = now + 1500;
         const nd = (d0 + N0.turn + 4) % 4;
         p._buildGoal = { ...corner(N0.tx, N0.ty, d0, nd), until: now + 700 };
-        say(p, now, `${t.nombre} tiene la altura: hace 90s para recuperarla`);
         return true;
     }
     return false;

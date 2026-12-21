@@ -26,6 +26,7 @@ import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
+import * as High from './High.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
@@ -63,9 +64,9 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', RAID: 'Dando balas a un spot (surge)', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
 };
-const INTENT = { FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
+const INTENT = { HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -914,7 +915,8 @@ export function think(match, p, now) {
         // Reserva para el final: desde la zona 4 no gasta por debajo de esto salvo que le disparen
         // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
         // necesitaba). En un torneo importante, más
-        p._matReserve = phase >= 4 ? Math.round(120 + caution(match, p) * 200) : 0;
+        // (y en la zona 3, los que gestionan bien ya guardan algo: el high del final se paga con esto)
+        p._matReserve = phase >= 4 ? Math.round(120 + caution(match, p) * 200) : phase === 3 ? Math.round(res * (100 + caution(match, p) * 100)) : 0;
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         const farmFoe = nearest && memVisible(nearest, now) && nd < farmAbortD(p);
         if (want && !inStorm && now >= (b.farmBlock || 0) && !farmFoe) {
@@ -947,7 +949,9 @@ export function think(match, p, now) {
             const cauM = caution(match, p);
             if (phase >= 2) {
                 const short = clamp((target - mats) / target * 2);
-                need += short * (0.15 + cauM * (phase <= 4 ? 0.3 : 0.2));
+                // (zonas 2-3: es cuando se carga para el final; subir y mantener el high son 300-500)
+                const stock = phase <= 3 ? 0.12 + res * 0.12 + st(p, 'build') * 0.08 : phase === 4 ? 0.1 + res * 0.1 : 0;
+                need += short * (0.15 + stock + cauM * (phase <= 4 ? 0.3 : 0.2));
                 if (mats < 400) nearPen *= 1 - (0.3 + cauM * 0.3) * (mats < 150 ? 1 : 0.6);
                 // (con materiales para taparse mientras pica, la gente a lo lejos no le para: en las
                 // zonas 3-4 de una final siempre hay alguien a 60-100 m)
@@ -956,7 +960,7 @@ export function think(match, p, now) {
             // Grands: nadie sale de su spot sin materiales para taparse (sin ellos, cualquier
             // encuentro es una muerte); los que se preparan bien, más
             if (match.lobbyType === 'closed' && phase < 2 && mats < 200) need += clamp((200 - mats) / 200) * (0.15 + st(p, 'preparation') * 0.25);
-            add('FARM', need - rotUrgency * (lowM ? 0.6 : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
+            add('FARM', need - rotUrgency * (lowM ? (phase >= 2 && phase <= 3 ? 0.5 : 0.6) : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
 
@@ -1080,7 +1084,9 @@ export function think(match, p, now) {
     }
 
     // Condición de Victoria: Búsqueda activa de High Ground en late game (fase 4+, zonas móviles o <= 8 vivos)
-    const isLateGame = phase >= 4 || (match.alivePlayers && match.alivePlayers.length <= 8);
+    // (el que va bien va a por el high, lo pelea y lo recupera: ai/High.js)
+    const high = High.goals(match, p, b, c, add, now, (x, y) => inNextZone(match, x, y, 0.95), (x, y) => stormEdgeTime(match, x, y, now));
+    const isLateGame = !high && phase >= 4 || !high && (match.alivePlayers && match.alivePlayers.length <= 8);
     if (isLateGame && !inStorm && mats >= 70 && rotUrgency < 0.6 && hasGun(p)) {
         const zoneOk = (x, y) => inNextZone(match, x, y, 0.9);
         const myZ = typeof p.z === 'number' ? p.z : (World.ready ? World.heightAt(p.x, p.y) : 0);
@@ -1250,6 +1256,7 @@ export function act(match, p, now) {
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    if (p._ninety) { p.shootTarget = null; p.shootMode = null; }   // (con las piezas en la mano no se dispara)
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = NoMats.notSittingDuck(match, p, b, now, move);
     return watchdog(match, p, b, now, move);
@@ -1260,7 +1267,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH', 'RAID']);
+const STILL_OK = new Set(['HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1482,6 +1489,7 @@ const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy >
 // desde arriba sin techo) y tapa el hueco: pared un piso más abajo, agacharse o pared un piso más
 // arriba, o techo. Cuánto lo vigila y lo rápido que lo arregla depende de construcción y posicionamiento.
 function patchCover(match, p, b, now) {
+    if (p._ninety) return null;   // (subiendo: no se para a tapar huecos)
     if (!World.ready || p.isHuman || now < (b.patchAt || 0)) return;
     const g = b.goal;
     const sheltering = p.isBoxed || (g && (g.type === 'HOLD' || g.type === 'HEAL')) || (b.fire && now - b.fire.last < 2500 && !b.fire.counter);
@@ -1745,6 +1753,7 @@ function actInner(match, p, now) {
             return null;
         }
         case 'REBOOT': return Reboot.move(match, p, b, g, now, threat, td, selfDefense);
+        case 'HIGH': selfDefense(); return High.move(p, b, now);
         case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
         case 'RAID': return Surge.raidMove(match, p, b, g, now, visibleFoe, selfDefense);
