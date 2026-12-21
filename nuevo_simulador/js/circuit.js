@@ -1,12 +1,12 @@
 // ===================== CIRCUITO COMPETITIVO DE LA TEMPORADA =====================
 // Lo que se elige al empezar cada temporada:
-//   { qualifiers: 1|2, semis: 1-4, dreamhack: 'SOLO'|'DUOS', cups: [3 ids de CUPS] }
-// y el calendario que sale de ahí (seasonRounds): 8 semanas que empiezan en lunes.
+//   { qualifiers: 1|2, semis: 1-4, dreamhack: 'SOLO'|'DUOS', weeks: [id de CUPS o null, una por semana 1-8] }
+// y el calendario que sale de ahí (seasonRounds): 9 semanas que empiezan en lunes.
 //   Semanas 2, 3, 5, 6 y 7 (fin de semana): FNCS · Semana 8 (fin de semana): DreamHack
-//   Semanas 1-7 (martes, y miércoles si hay final): las tres copas, salteadas A B C A B C A
-//   Semana 8 (miércoles): PR Cup
+//   Semanas 1-8 (martes, y miércoles si hay final): la copa que se ponga en cada una, o ninguna
+//   Semana 9 (martes): PR Cup
 // Los formatos por jugadores por partida están en careerFormat.js.
-import { cupCuts, qualifierRounds, semisRounds, directSeats, QUALIFIER_WEEKS, SEASON_WEEKS, DH_WEEK, GF_WEEK } from './careerFormat.js';
+import { cupCuts, qualifierRounds, semisRounds, directSeats, QUALIFIER_WEEKS, PR_WEEK, DH_WEEK, GF_WEEK } from './careerFormat.js';
 
 const MAR = 1, MIE = 2, VIE = 4, SAB = 5, DOM = 6;
 
@@ -30,7 +30,13 @@ export const CUPS = {
     REVERSE:      { name: 'Reverse Cup', icon: 'fa-rotate', color: '#14b8a6', desc: 'Empiezas con muchos puntos y los vas restando: gana quien menos tenga.', rounds: single('REVERSE_CUP', 0.5) },
     BOUNTY:       { name: 'Bounty Cup', icon: 'fa-bullseye', color: '#f97316', desc: 'Cuanto mejor va tu rival, más puntos da su baja.', rounds: single('BOUNTY_CUP', 0.5) },
 };
-export const CUPS_PER_SEASON = 3;
+export const CUP_WEEKS = PR_WEEK - 1;
+export const hasFinal = (id) => CUPS[id].rounds(10).length > 1;   // (se juega sola el miércoles)
+// Copa de cada semana. (los circuitos de antes llevaban tres copas que se iban turnando hasta la semana 7)
+export const cupWeeks = (c) => Array.from({ length: CUP_WEEKS }, (_, i) => {
+    const id = c?.weeks ? c.weeks[i] : c?.cups?.length && i < 7 ? c.cups[i % c.cups.length] : null;
+    return CUPS[id] ? id : null;
+});
 
 // DreamHack: del Open pasan dos Heats (repartidos por posición: 1º, 3º, 5º... y 2º, 4º, 6º...) y de cada uno, la mitad
 function dreamhackRounds(kind, n) {
@@ -52,13 +58,14 @@ export function seasonRounds(circuit, { solo, duos }) {
     const out = [];
     // Copas entre semana
     const count = {};
-    for (let week = 1; week < SEASON_WEEKS; week++) {
-        const id = circuit.cups[(week - 1) % circuit.cups.length], cup = CUPS[id];
+    cupWeeks(circuit).forEach((id, i) => {
+        if (!id) return;
+        const week = i + 1, cup = CUPS[id];
         const L = cup.duos ? duos : solo, n = cup.duos ? Math.floor(L / 2) : L, k = count[id] = (count[id] || 0) + 1;
         const key = (x) => `C${week}.${x}`;
         cup.rounds(n).forEach(r => out.push({ day: MAR, ...r, id: key(r.id), week, cup: id, name: `${cup.name}${r.name ? ` ${r.name}` : ''} #${k}`, lobby: L, to: r.to.map(([d, q]) => [key(d), q]) }));
-    }
-    out.push({ id: 'PR', name: 'PR Cup', preset: 'PR_CUP', week: SEASON_WEEKS, day: MIE, pr: 3, who: { prTop: solo }, to: [], lobby: solo });
+    });
+    out.push({ id: 'PR', name: 'PR Cup', preset: 'PR_CUP', week: PR_WEEK, day: MAR, pr: 3, who: { prTop: solo }, to: [], lobby: solo });
     // FNCS
     QUALIFIER_WEEKS.forEach((week, i) => out.push(...qualifierRounds(solo, circuit.qualifiers, i + 1, week).map(r => ({ ...r, lobby: solo }))));
     out.push(...semisRounds(solo, circuit.semis).map(r => ({ ...r, lobby: solo })));
@@ -72,19 +79,17 @@ export function seasonRounds(circuit, { solo, duos }) {
 export function randomCircuit() {
     const pick = (n) => 1 + Math.floor(Math.random() * n);
     const ids = Object.keys(CUPS).map(id => [Math.random(), id]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-    return { qualifiers: pick(2), semis: pick(4), dreamhack: Math.random() < 0.5 ? 'SOLO' : 'DUOS', cups: ids.slice(0, CUPS_PER_SEASON) };
+    return { qualifiers: pick(2), semis: pick(4), dreamhack: Math.random() < 0.5 ? 'SOLO' : 'DUOS', weeks: ids.slice(0, CUP_WEEKS) };
 }
 
 // Circuito con lo que falte o no exista ya relleno
 export function cleanCircuit(c) {
     const r = randomCircuit();
     if (!c) return r;
-    const cups = [...new Set((c.cups || []).filter(id => CUPS[id]))].slice(0, CUPS_PER_SEASON);
-    for (const id of r.cups) if (cups.length < CUPS_PER_SEASON && !cups.includes(id)) cups.push(id);
     return {
         qualifiers: [1, 2].includes(c.qualifiers) ? c.qualifiers : r.qualifiers,
         semis: [1, 2, 3, 4].includes(c.semis) ? c.semis : r.semis,
         dreamhack: ['SOLO', 'DUOS'].includes(c.dreamhack) ? c.dreamhack : r.dreamhack,
-        cups,
+        weeks: c.weeks || c.cups ? cupWeeks(c) : r.weeks,
     };
 }

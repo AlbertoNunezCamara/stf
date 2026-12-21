@@ -64,7 +64,7 @@ export function cupCuts(n) {
 const JUE = 3, VIE = 4, SAB = 5, DOM = 6;
 
 export const QUALIFIER_WEEKS = [2, 3];
-export const SEMIS_WEEK = 5, LCQ_WEEK = 6, GF_WEEK = 7, DH_WEEK = 8, SEASON_WEEKS = 8;
+export const SEMIS_WEEK = 5, LCQ_WEEK = 6, GF_WEEK = 7, DH_WEEK = 8, PR_WEEK = 9;
 
 // series: con qué tabla de Series Points puntúa la ronda (tournament-presets.js: calculateSeriesPoints)
 const QUALIFIERS = {

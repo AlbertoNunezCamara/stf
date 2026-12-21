@@ -5,7 +5,7 @@ import { SPOT_COORDS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js';
 import { askCircuit } from './circuitUI.js';
-import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData } from './career.js';
+import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData, FIRST_SEASON } from './career.js';
 import { joinData } from './play/tournament.js';
 import { readJson } from './storage.js';
 import { spotsText } from './spotPairs.js';
@@ -890,7 +890,7 @@ async function confirmPresetTournament() {
     if (_careerMode) {
         // Circuito de la primera temporada (circuit.js); al cancelar se vuelve a la selección de jugadores
         const lobby = { solo: careerLobby, duos: readCareerLobby('duos') };
-        const circuit = await askCircuit({ title: 'Circuito de la temporada 1', lobby });
+        const circuit = await askCircuit({ title: 'Circuito de la temporada 1', lobby, start: FIRST_SEASON });
         if (!circuit) return;
         document.getElementById('preset-players-modal').classList.remove('active');
         _careerMode = false;
