@@ -5,7 +5,7 @@
 // No hay textos con números: salen de careerFormat.js, circuit.js y los presets.
 import { TOURNAMENT_PRESETS } from './tournament-presets.js';
 import { qualifierRounds, semisRounds, seatList, directSeats, QUALIFIER_NAMES, SEMIS_NAMES } from './careerFormat.js';
-import { CUPS, CUPS_PER_SEASON, randomCircuit, cleanCircuit } from './circuit.js';
+import { CUPS, CUP_WEEKS, hasFinal, cupWeeks, seasonRounds, randomCircuit, cleanCircuit } from './circuit.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -66,25 +66,62 @@ const DH_NAMES = { SOLO: 'DreamHack en solos', DUOS: 'DreamHack en dúos' };
 
 // ---------------------------------------------------------------- Resumen
 export function circuitHtml(circuit, lobby) {
+    const count = new Map();
+    cupWeeks(circuit).forEach(id => { if (id) count.set(id, (count.get(id) || 0) + 1); });
     const item = (t, v) => `<div class="circuit-line"><span>${t}</span><b>${v}</b></div>`;
     return `<div class="circuit-summary">
         ${item('FNCS · Clasificatorios', QUALIFIER_NAMES[circuit.qualifiers])}
         ${item('FNCS · Semifinales', SEMIS_NAMES[circuit.semis])}
         ${item('DreamHack', DH_NAMES[circuit.dreamhack])}
-        ${item('Entre semana', circuit.cups.map(id => `<span style="color:${CUPS[id].color}"><i class="fas ${CUPS[id].icon}"></i> ${esc(CUPS[id].name)}</span>`).join(' · '))}
-        ${item('Última semana', 'PR Cup')}
+        ${item('Entre semana', [...count].map(([id, n]) => `<span style="color:${CUPS[id].color}"><i class="fas ${CUPS[id].icon}"></i> ${esc(CUPS[id].name)}${n > 1 ? ` ×${n}` : ''}</span>`).join(' · ') || 'Ninguno')}
+        ${item('Para cerrar la temporada', 'PR Cup')}
         ${lobby ? item('Jugadores por partida', `${lobby.solo} en solos · ${lobby.duos} en dúos`) : ''}
+    </div>`;
+}
+
+// ---------------------------------------------------------------- Calendario de las copas entre semana
+// Las copas se arrastran a los martes (o se pulsa la copa y luego el martes). sel: copa cogida { id, week }.
+// start: lunes en que empieza la temporada, para poner las fechas.
+function cupCalendar(c, lobby, start, sel) {
+    const chip = (id) => { const x = CUPS[id]; return `<i class="fas ${x.icon}"></i><span>${esc(x.name)}</span>`; };
+    const picked = (id, week) => sel && sel.id === id && sel.week === week ? ' picked' : '';
+    const palette = Object.entries(CUPS).map(([id, x]) => `<button type="button" class="cup-chip${picked(id, null)}" data-cup="${id}" style="--c:${x.color}" title="${x.duos ? 'Dúos' : 'Solos'}. ${esc(x.desc)}">${chip(id)}${hasFinal(id) ? '<small>+ final</small>' : ''}</button>`).join('');
+
+    // Lo que no se mueve: FNCS, DreamHack y PR Cup
+    const fixed = {};
+    const add = (w, d, name, color) => { const k = `${w}.${d}`, f = fixed[k] ||= { names: [], color }; f.names.push(name); };
+    for (const r of seasonRounds({ ...c, weeks: [] }, lobby)) {
+        if (r.gf) { add(r.week, r.day, 'Gran Final', '#fbbf24'); add(r.week, r.day + 1, 'Gran Final', '#fbbf24'); }
+        else add(r.week, r.day, short(r.name).replace(/ Semana \d+$/, '').replace(/^(Duos )?DreamHack/, 'DH').replace(/^R(?=\d)/, 'FNCS R'), r.id === 'PR' ? '#fbbf24' : /^DH/.test(r.id) ? '#38bdf8' : '#a78bfa');
+    }
+    const dateOf = (w, d) => { if (!start) return ''; const t = new Date(start.year, start.month - 1, start.day + (w - 1) * 7 + d); return `${t.getDate()}/${t.getMonth() + 1}`; };
+    let rows = '';
+    for (let w = 1; w <= CUP_WEEKS + 1; w++) {
+        const id = w <= CUP_WEEKS ? c.weeks[w - 1] : null;
+        rows += `<b class="cup-week">${w}</b>`;
+        for (let d = 0; d < 7; d++) {
+            const f = fixed[`${w}.${d}`], day = `<em>${dateOf(w, d)}</em>`;
+            if (d === 1 && w <= CUP_WEEKS) {
+                rows += `<div class="cup-day d1 drop" data-w="${w}" role="button" tabindex="0" aria-label="Martes de la semana ${w}: ${id ? esc(CUPS[id].name) : 'libre'}">${day}${id
+                    ? `<div class="cup-chip${picked(id, w)}" data-cup="${id}" data-week="${w}" style="--c:${CUPS[id].color}">${chip(id)}<button type="button" data-del="${w}" aria-label="Quitar">&times;</button></div>` : ''}</div>`;
+            } else if (d === 2 && id && hasFinal(id)) rows += `<div class="cup-day d2">${day}<div class="cup-chip auto" style="--c:${CUPS[id].color}" title="${esc(CUPS[id].name)}: Final"><i class="fas ${CUPS[id].icon}"></i><span>Final</span></div></div>`;
+            else rows += `<div class="cup-day d${d}">${day}${f ? `<div class="cup-chip auto" style="--c:${f.color}" title="${esc(f.names.join(' · '))}"><span>${esc(f.names.join(' · '))}</span></div>` : ''}</div>`;
+        }
+    }
+    return `<div class="cup-plan">
+        <div class="cup-palette">${palette}</div>
+        <div class="cup-cal"><b></b>${DAYS.map((d, i) => `<b class="d${i}${i === 1 ? ' on' : ''}">${d.slice(0, 3)}</b>`).join('')}${rows}</div>
     </div>`;
 }
 
 // ---------------------------------------------------------------- Elegir circuito
 // previous: circuito con el que se abre. cancel: texto del botón de salir sin elegir. Devuelve el circuito o null.
-export function askCircuit({ title = 'Circuito de la temporada', previous = null, lobby, cancel = 'Volver' }) {
+export function askCircuit({ title = 'Circuito de la temporada', previous = null, lobby, start = null, cancel = 'Volver' }) {
     // (anfitrión online dedicado: no hay nadie delante de esta pantalla; sale uno al azar)
     if (previous && window.__stfDedicatedHost?.()) return Promise.resolve(randomCircuit());
     return new Promise(resolve => {
-        const c = previous ? cleanCircuit(previous) : { qualifiers: 1, semis: 1, dreamhack: 'SOLO', cups: [] };
-        let step = 0;
+        const c = previous ? cleanCircuit(previous) : { qualifiers: 1, semis: 1, dreamhack: 'SOLO', weeks: cupWeeks(null) };
+        let step = 0, sel = null, drag = null;
         const el = document.createElement('div');
         el.className = 'menu-modal-overlay active';
         el.id = 'circuit-modal';
@@ -99,39 +136,96 @@ export function askCircuit({ title = 'Circuito de la temporada', previous = null
                 opt('semis', k, SEMIS_NAMES[k], `<small>${directText(directSeats(lobby.solo, k))}<br>Plazas: ${seatsText(lobby.solo, k)}</small>${roundCards(semisRounds(lobby.solo, k))}`, c.semis === Number(k))).join('') },
             { t: 'DreamHack (semana 8)', html: () => Object.keys(DH_NAMES).map(k =>
                 opt('dreamhack', k, DH_NAMES[k], `<small>Partidas de ${k === 'DUOS' ? `${Math.floor(lobby.duos / 2)} dúos` : `${lobby.solo} jugadores`}. Open, dos Heats y Final.</small>`, c.dreamhack === k)).join('') },
-            { t: 'Torneos entre semana', cups: true, html: () => Object.entries(CUPS).map(([k, x]) =>
-                opt('cups', k, `<i class="fas ${x.icon}"></i> ${esc(x.name)}${c.cups.includes(k) ? ' <i class="fas fa-check"></i>' : ''}`, `<small>${x.duos ? 'Dúos' : 'Solos'}. ${esc(x.desc)}</small>`, c.cups.includes(k), x.color)).join('') },
+            { t: 'Torneos entre semana', cups: true, html: () => cupCalendar(c, lobby, start, sel) },
             { t: 'Así queda la temporada', html: () => circuitHtml(c, lobby) },
         ];
-        const close = (v) => { el.remove(); resolve(v); };
+        // Copa a un martes: la que venía de otra semana se cambia por la que hubiera
+        const place = (from, week) => {
+            if (from.week) c.weeks[from.week - 1] = c.weeks[week - 1];
+            c.weeks[week - 1] = from.id;
+        };
+        const move = (e) => {
+            if (!drag || e.pointerId !== drag.pointer) return;
+            if (!drag.ghost) {
+                if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+                const r = drag.src.getBoundingClientRect();
+                drag.ghost = drag.src.cloneNode(true);
+                drag.ghost.classList.add('ghost');
+                drag.ghost.style.width = `${Math.min(r.width, 190)}px`;
+                el.appendChild(drag.ghost);
+                el.classList.add('dragging');
+                drag.src.classList.add('lifted');
+                sel = null;
+            }
+            drag.ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px) translate(-50%, -50%)`;
+            const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cup-day.drop');
+            el.querySelectorAll('.cup-day.over').forEach(x => x !== over && x.classList.remove('over'));
+            over?.classList.add('over');
+        };
+        const up = (e) => {
+            if (!drag || e.pointerId !== drag.pointer) return;
+            const d = drag;
+            drag = null;
+            if (!d.ghost) return;   // (sin arrastrar: es una pulsación, la lleva el click)
+            const cell = e.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('.cup-day.drop');
+            d.ghost.remove();
+            el.classList.remove('dragging');
+            if (cell) place(d, Number(cell.dataset.w));
+            else if (d.week && e.type === 'pointerup') c.weeks[d.week - 1] = null;   // (fuera del calendario: se quita)
+            redraw();
+        };
+        el.addEventListener('pointerdown', (e) => {
+            const src = e.target.closest('[data-cup]');
+            if (!src || drag || e.button || e.target.closest('[data-del]')) return;
+            drag = { id: src.dataset.cup, week: Number(src.dataset.week) || null, src, pointer: e.pointerId, x: e.clientX, y: e.clientY, ghost: null };
+        });
+        el.addEventListener('keydown', (e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.cup-day.drop')) { e.preventDefault(); e.target.click(); }
+        });
+        const EV = [['pointermove', move], ['pointerup', up], ['pointercancel', up]];
+        EV.forEach(([k, f]) => document.addEventListener(k, f));
+        const close = (v) => { EV.forEach(([k, f]) => document.removeEventListener(k, f)); el.remove(); resolve(v); };
+        const redraw = () => { const top = el.querySelector('.circuit-opts').scrollTop; draw(); el.querySelector('.circuit-opts').scrollTop = top; };
         const draw = () => {
-            const s = steps[step], last = step === steps.length - 1, ok = !s.cups || c.cups.length === CUPS_PER_SEASON;
+            const s = steps[step], last = step === steps.length - 1;
             el.innerHTML = `<div class="menu-modal-card circuit-card">
                 <div class="menu-modal-header"><h3><i class="fas fa-trophy"></i> ${esc(title)}</h3><button type="button" class="menu-modal-close" data-do="cancel" title="${esc(cancel)}">&times;</button></div>
                 <div class="circuit-steps">${steps.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
-                <div class="circuit-title">${s.t}${s.cups ? ` <small>Elige ${CUPS_PER_SEASON} · llevas ${c.cups.length}</small>` : ''}</div>
+                <div class="circuit-title">${s.t}${s.cups ? ` <small>Arrastra los que quieras a los martes, uno por semana. Las finales se ponen solas el miércoles.</small><button type="button" class="cup-clear" data-do="clear">Vaciar</button>` : ''}</div>
                 <div class="circuit-opts scroll-area">${s.html()}</div>
                 <div class="circuit-foot">
                     <button type="button" data-do="random"><i class="fas fa-dice"></i> Al azar</button>
                     <button type="button" data-do="${step ? 'back' : 'cancel'}">${step ? 'Atrás' : esc(cancel)}</button>
-                    <button type="button" data-do="next"${ok ? '' : ' disabled'}>${last ? 'Empezar temporada' : 'Siguiente'}</button>
+                    <button type="button" data-do="next">${last ? 'Empezar temporada' : 'Siguiente'}</button>
                 </div></div>`;
         };
         el.addEventListener('click', (ev) => {
             const o = ev.target.closest('[data-k]'), b = ev.target.closest('[data-do]');
+            const cell = ev.target.closest('.cup-day.drop'), cup = ev.target.closest('[data-cup]'), del = ev.target.closest('[data-del]');
             if (o) {
-                const { k, v } = o.dataset, top = el.querySelector('.circuit-opts').scrollTop;
-                if (k === 'cups') {
-                    if (c.cups.includes(v)) c.cups = c.cups.filter(x => x !== v);
-                    else if (c.cups.length < CUPS_PER_SEASON) c.cups.push(v);
-                } else c[k] = k === 'dreamhack' ? v : Number(v);
-                draw();
-                el.querySelector('.circuit-opts').scrollTop = top;
+                const { k, v } = o.dataset;
+                c[k] = k === 'dreamhack' ? v : Number(v);
+                redraw();
+            } else if (del) {
+                c.weeks[del.dataset.del - 1] = null;
+                sel = null;
+                redraw();
+            } else if (cell && sel) {
+                place(sel, Number(cell.dataset.w));
+                if (sel.week) sel = null;   // (una copa de la lista sigue cogida, para ponerla en más semanas)
+                redraw();
+            } else if (cup) {
+                const week = Number(cup.dataset.week) || null, id = cup.dataset.cup;
+                sel = sel && sel.id === id && sel.week === week ? null : { id, week };
+                redraw();
             } else if (b) {
                 const a = b.dataset.do;
                 if (a === 'cancel') return close(null);
+                sel = null;
                 if (a === 'back') step--;
-                if (a === 'random') { Object.assign(c, randomCircuit()); step = steps.length - 1; }
+                if (a === 'clear') c.weeks = cupWeeks(null);
+                if (a === 'random' && steps[step].cups) c.weeks = randomCircuit().weeks;
+                else if (a === 'random') { Object.assign(c, randomCircuit()); step = steps.length - 1; }
                 if (a === 'next') { if (step === steps.length - 1) return close(c); step++; }
                 draw();
             }

@@ -940,7 +940,7 @@ class Career {
         this._choosing = true;
         this.state = 'IDLE';
         renderCareerUI(this);
-        const c = await askCircuit({ title: 'Circuito de la próxima temporada', previous: this.circuit, lobby: { solo: this.lobbySize, duos: this.lobbyDuos }, cancel: 'Ahora no' });
+        const c = await askCircuit({ title: 'Circuito de la próxima temporada', previous: this.circuit, start: mondayFrom(addDays(this.seasonEnd, 1)), lobby: { solo: this.lobbySize, duos: this.lobbyDuos }, cancel: 'Ahora no' });
         this._choosing = false;
         if (!c || !this.seasonOver) return;
         this.endSeason(c);
@@ -1522,6 +1522,13 @@ class Career {
         migrateGrandFinals(c);
         sortEvents(c.calendar);
         if (!c.circuit) convertOldSeason(c);
+        // La PR Cup era el miércoles antes de la DreamHack: si no se ha jugado, pasa al martes de después
+        const pr = c.calendar.find(e => e.rk === 'PR' && e.status !== 'COMPLETED'), dh = pr && c.calendar.find(e => e.rk === 'DH.F');
+        const time = (d) => new Date(d.year, d.month - 1, d.day).getTime();
+        if (dh && time(pr.date) < time(dh.date)) {
+            pr.date = addDays(dh.date, 2);
+            sortEvents(c.calendar);
+        }
         c.spotDay = data.spotDay || 0;
         c.spotMeta = data.spotMeta || {};
         // El estado y el evento actual se recalculan siempre a partir del calendario:
@@ -3611,6 +3618,7 @@ window.__resolveCareerCheckpoint = function (eventId, simulation) {
 // --- EXPORTS ---
 
 export {
+    FIRST_SEASON,
     Career, startNewCareer, getActiveCareer, setActiveCareer, renderCareerUI,
     hasSavedCareer, getSavedCareerInfo, continueSavedCareer, clearSavedCareer,
     exportCareerToFile, parseCareerFile, importCareerData, describeCareerData,
