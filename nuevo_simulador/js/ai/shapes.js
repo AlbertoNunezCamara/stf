@@ -27,7 +27,7 @@ const PLAYER = `
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide`.trim().split(/\s+/);
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase

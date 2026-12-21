@@ -1777,7 +1777,7 @@ function matchCheckpointReplacer(key, value) {
     if (Array.isArray(value) && key !== 'participants' && key !== 'alivePlayers' && key !== 'deadPlayers' && value[0] instanceof MatchPlayer) return [];
     // Estado táctico temporal de la IA 3D (referencias a otros jugadores, caminos): se recalcula solo
     // (_coverShot: lleva al rival entero dentro, que lleva el suyo... era la mitad del checkpoint)
-    if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
+    if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_bRoute' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
     // Cerebro de la IA (memoria con referencias a otros jugadores, pizarra del dúo): se rehace solo
     if (key === 'brain' || key === 'shootTarget' || key === '_aimAt' || key === '_moveGoal' || key === '_byId' || key === '_boards') return undefined;
     // alivePlayers/deadPlayers son los mismos MatchPlayer que participants: se guardan solo sus ids
