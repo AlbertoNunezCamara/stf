@@ -2411,7 +2411,7 @@ function updateUI() {
     // objetos ligeros {nombre, totalPoints} por equipo para que el resto del código de Corte
     // (widget, gráfica de evolución...) funcione igual sin tener que tocarlo.
     const sorted = (sim.isDuos && sim.teams && sim.teams.length > 0)
-        ? [...sim.teams].sort(compareDuoStats).map(t => ({
+        ? sim.teams.map(computeDuoStats).sort(compareDuoStats).map(d => d.team).map(t => ({
             id: t.id,
             nombre: `${t.player1.nombre} x ${t.player2.nombre}`,
             totalPoints: t.totalPoints || 0
