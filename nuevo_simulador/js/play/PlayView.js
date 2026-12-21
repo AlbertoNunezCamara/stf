@@ -318,7 +318,7 @@ export class PlayView extends Viewer3D {
             const m = this.match;
             if (act === 'jump' && !repeat) {
                 if (p.inBus) p.input.jump = true;      // saltar del dirigible
-                else p.input.jumpAt = Date.now();      // salto con margen: vale pulsarlo justo antes de aterrizar
+                else p.input.jumpAt = p.input.climbAt = Date.now();   // (climbAt, para trepar, no se renueva al mantener) salto con margen: vale pulsarlo justo antes de aterrizar
             }
             if (act === 'crouch' && !repeat) Human.crouchPress(p);   // agacharse / deslizarse esprintando
             if (repeat && !BUILD_ACTS[act]) return;
