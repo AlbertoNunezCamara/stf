@@ -37,7 +37,7 @@ const BRAIN = `
     swWait cover perch raid crouchHold sgProd hop hopCheck dRoute noLineSince climbDir lastSurprise surprisedAt
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg
     rotCoverAt rotCoverTile rotCoverSaid hideSaid healSaid entry entrySaid duckSaid tagged burstPause raidCd
-    sgCutSaid claimedPiece peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan`.trim().split(/\s+/);
+    sgCutSaid claimedPiece peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read`.trim().split(/\s+/);
 
 const declare = (o, list) => { for (const k of list) if (!(k in o)) o[k] = undefined; return o; };
 export const shapePlayer = (p) => declare(p, PLAYER);

@@ -10,6 +10,8 @@
 // p._aim = { id, t, x, y, bx, by, v, err, n, fresh } (solo números: va en el guardado de la partida)
 //   err: ángulo (rad) entre la mira y el blanco; v: giro que cree que lleva el blanco; n: pulso
 
+import * as Read from './Read.js';
+
 const rnd = Math.random;
 const lerp = (a, b, t) => a + (b - a) * t;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -23,7 +25,8 @@ export function track(a, b, tr, now, reacting = false) {
     if (!s || s.id !== b.id) s = a._aim = { id: b.id, t: now, x: a.x, y: a.y, bx: b.x, by: b.y, v: 0, err: flick(), n: 0 };
     const dt = (now - s.t) / 1000;
     if (dt <= 0) return s;
-    if (dt > LOST_MS / 1000) { s.err = flick() * 0.7; s.v = 0; }
+    // (si ha leído por dónde se asoma y sale por ahí, ya le esperaba: la mira sale más cerca; ai/Read.js)
+    if (dt > LOST_MS / 1000) { s.err = flick() * 0.7 * Read.preaim(a, b, s.bx, s.by); s.v = 0; }
     else {
         // Giro del blanco visto desde el tirador; lo que se mueve uno mismo lo compensa casi todo
         const px = -Math.sin(th), py = Math.cos(th);

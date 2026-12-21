@@ -28,6 +28,7 @@ import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
+import * as Read from './Read.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
@@ -112,11 +113,12 @@ const compass = (dx, dy) => {
 };
 
 // ---------- memoria ----------
-function remember(b, e, x, y, now, by, err, seen) {
+function remember(b, e, x, y, now, by, err, seen, p = null) {
     let m = b.mem.get(e.id);
     if (!m) { m = { ref: e, noise: gauss(), seenT: 0 }; b.mem.set(e.id, m); }
     // Un "visto" nuevo manda; una pista peor no pisa lo que se vio hace un momento
     if (!seen && m.seenT && now - m.seenT < 1500 && err > (m.err || 0)) return m;
+    if (seen && p) Read.observe(p, b, e, m, now);   // (se va haciendo una idea de cómo juega: ai/Read.js)
     m.x = clamp(x, 0, 100); m.y = clamp(y, 0, 100); m.t = now; m.err = err; m.by = by;
     if (seen) {
         m.seenT = now; m.hpEst = (e.hp + (e.shield || 0)); m.fighting = e.shootTarget && now - (e.lastShotTime || 0) < 1500 ? e.shootTarget : null;
@@ -161,7 +163,7 @@ export function perceive(match, p, now) {
     if (p.lastThreat && now - (p.lastThreatTime || 0) < 400 && isFoe(p, p.lastThreat)) {
         const e = p.lastThreat;
         const fresh = !b.mem.has(e.id) || now - b.mem.get(e.id).t > 2500;
-        remember(b, e, e.x, e.y, now, 'disparo', 0.3, hyp(p.x, p.y, e.x, e.y) < 14);
+        remember(b, e, e.x, e.y, now, 'disparo', 0.3, hyp(p.x, p.y, e.x, e.y) < 14, p);
         if (fresh && b.lastSurprise !== p.lastThreatTime) {
             // Le disparan sin haberle visto: susto (tilt) y reacción más lenta
             b.lastSurprise = p.lastThreatTime;
@@ -235,7 +237,7 @@ export function perceive(match, p, now) {
             const own = (s.piece.owner === p.id || (p.team != null && s.piece.team === p.team)) && hyp(pc.x, pc.y, p.x, p.y) < 0.6;
             if (own && p.isBoxed) {
                 const pr = (1 - d / range) * (0.35 + per * 0.5) + (now - (e.lastShotTime || 0) < 1200 ? 0.4 : 0);
-                if ((m0 && m0.seenT && now - m0.seenT < 2000) || rnd() < pr) remember(b, e, e.x, e.y, now, 'vista', 0, true);
+                if ((m0 && m0.seenT && now - m0.seenT < 2000) || rnd() < pr) remember(b, e, e.x, e.y, now, 'vista', 0, true, p);
                 continue;
             }
             // Tras sus construcciones: se le "ve" construir/editar, pero no se le puede leer
@@ -248,7 +250,7 @@ export function perceive(match, p, now) {
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
         if (s.through) pr = Math.max(pr, 0.9);              // (está mirando a propósito)
         if (rnd() < pr) {
-            const m = remember(b, e, e.x, e.y, now, 'vista', 0, true);
+            const m = remember(b, e, e.x, e.y, now, 'vista', 0, true, p);
             if (!m0 || now - (m0.t || 0) > 8000) {
                 say(match, p, 'spot' + e.id, `${e.nombre} ${Math.round(d * 8)} m al ${compass(e.x - p.x, e.y - p.y)}`, now, 9000);
             }

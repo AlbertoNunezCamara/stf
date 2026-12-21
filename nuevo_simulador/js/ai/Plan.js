@@ -16,6 +16,7 @@
 
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import * as Read from './Read.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -55,6 +56,13 @@ function choose(match, p, e, mm, d, avoid = null) {
         DESGASTE: hasAR ? 0.35 + (1 - agr) * 0.3 + pos * 0.15 + (d > 4 ? 0.2 : 0) + (eInv.shotgun && !hasSG ? 0.3 : 0) + (my < 120 ? 0.1 : 0) + noise() : -9,
         ALTURA: mats >= 150 && bs > 0.45 && dz > -2 && d > 1.2 && d < 7 && !p.inStorm ? 0.1 + bs * 0.5 + proK(p, 'build') * 0.3 + pos * 0.2 + (dz > 2 ? 0.45 : 0) + noise() : -9,
     };
+    // Lo que ha leído de él (ai/Read.js)
+    const r = Read.get(p.brain, e.id);
+    if (Read.builder(r) && bs < (e.ovr || 60) / 100 + 0.1) S.ALTURA -= 0.5;                   // (construye más rápido: no se le discute la altura)
+    if (Read.turtle(r)) { if (bs > 0.6) S.PRESION += 0.25; else S.DESGASTE += 0.2; }           // (se encaja: boxfight si sabe, si no, desgaste)
+    if (Read.pusher(r)) { S.DESGASTE += 0.25; S.PRESION -= 0.15; }                             // (empuja: que venga él, tapado y a castigar)
+    if (Read.healer(r)) S.PRESION += 0.2;                                                     // (se cura en cuanto le dan: no dejarle)
+    if (Read.sharp(r)) { S.DESGASTE -= 0.15; S.PRESION += 0.1; }                               // (apunta bien: a distancia pierde)
     if (avoid) S[avoid] = -9;
     let best = null, bv = -1;
     for (const [k, v] of Object.entries(S)) if (v > bv) { bv = v; best = k; }
@@ -87,7 +95,8 @@ export function update(match, p, b, e, mm, seen, now) {
     const hasSG = !!(p.inventory && p.inventory.shotgun);
     let to = null, why = '';
     if (P.kind !== 'RESET' && taken - dealt >= 70 && my < 140 && his > 60 && sees()) { to = 'RESET'; why = 'pierde'; }
-    else if (P.kind !== 'PRESION' && hasSG && my >= 90 && (dealt >= 70 || (his < 100 && P.ref[1] >= 100)) && sees()) { to = 'PRESION'; why = 'escudo roto'; }
+    else if (P.kind !== 'PRESION' && hasSG && my >= 90 && (dealt >= (Read.healer(Read.get(b, e.id)) ? 45 : 70) || (his < 100 && P.ref[1] >= 100)) && sees()) { to = 'PRESION'; why = 'escudo roto'; }
+    else if (P.kind !== 'PRESION' && hasSG && my >= 110 && seen && e.isHealing && d < 6 && sees()) { to = 'PRESION'; why = 'se cura'; }
     else if (P.kind === 'ALTURA' && zOf(p) >= P.top - 0.8) { to = p.inventory && p.inventory.rifle ? 'DESGASTE' : 'PRESION'; why = 'arriba'; }
     else if (P.kind === 'ALTURA' && now - P.tk > 2500 && !p._ninety && zOf(p) < P.top - 2) { to = choose(match, p, e, mm, d, 'ALTURA'); why = 'no sube'; }
     else if (P.kind === 'RESET' && now - P.tk > 6000 && my >= 150) { to = choose(match, p, e, mm, d); why = 'curado'; }
