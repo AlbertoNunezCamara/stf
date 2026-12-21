@@ -22,6 +22,7 @@
 
 import * as Builds from '../Builds.js';
 import * as LowHp from './LowHp.js';
+import * as Peek from './Peek.js';
 import { World } from '../World.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -111,7 +112,10 @@ function wallCands(p, cell, purpose) {
         if (s > 0.45 || agr < 0.6) out.push(WINDOW[c], DOOR[c], 504); else out.push(504, WINDOW[c], DOOR[c]);
     } else out.push(DOOR[c], c === 1 ? 466 : c === 0 ? 457 : 484);    // por abajo: puerta
     out.push(...WINDOW, ...PEANUT_BUTTER, ...DOOR, 448, 504);
-    return [...new Set(out)];
+    // (el que sabe no se asoma dos veces por el mismo hueco: le estarán esperando)
+    const last = p._pk && p._pk.sel, L = [...new Set(out)];
+    if (last && L.includes(last) && rnd() < 0.2 + Builds.stat(p, 'fightPick') * 0.7) return [...L.filter(x => x !== last), last];
+    return L;
 }
 function floorCands(cell) {
     const out = [1 << cell];
@@ -240,6 +244,7 @@ export function peek(match, p, q, e, now) {
     const c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq));
     if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
     schedule(match, p, q, 'peek', c, now, !!en);
+    if (p._pk) p._pk.sel = c.sel || 0;
     if (s > 0.8 && rnd() < 0.3) { en = entryOf(p, q); if (now >= en.readyAt) apply(match, p, en, now); }
     return true;
 }
@@ -334,6 +339,9 @@ export function tick(match, p, now) {
             if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
             if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
             if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 60 + (1 - s) * 200;
+            // Asomado con un plan (ai/Peek.js): la deja abierta hasta acabar su ráfaga y entonces cierra
+            if (Peek.out(p, now)) { e.lastUse = now; if (!reloading && recentDamage(p, now, 1000) < 50) { e.closeAt = 0; continue; } }
+            else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 40 + (1 - s) * 260;
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
             if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;

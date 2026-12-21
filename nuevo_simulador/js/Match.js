@@ -6,13 +6,17 @@ import * as Brain from './ai/Brain.js';
 import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
+import * as High from './ai/High.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
+import * as Aim from './ai/Aim.js';
+import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
+import { shotBlocked } from './ShotLine.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -728,7 +732,7 @@ export class Match {
                 p.updatePosition(dtSec, this.getPhaseName(), this.storm, this.participants, this.bus, this.chests, tournamentInfo);
                 // Construcciones (caja, paredes, rampas, conos, tarp) — solo con el mundo 3D
                 // (antes, lo que construye un pro: reacción con la pieza que toca, 90s y túnel: ai/Buildfight.js)
-                if (!p.isHuman && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);
+                if (!p.isHuman && !Peek.out(p, now) && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);   // (asomado: no se construye delante)
             }
 
         });
@@ -744,6 +748,7 @@ export class Match {
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
+            if (p._deny && !p.isHuman && High.denyShot(this, p, now)) continue;   // le rompe la rampa al que le sube (ai/High.js)
             const e = p.shootTarget;
             if (!e || !p.alive || p.isKnocked || p.pendingDeath || p.inBus || p.isFlying || p.isHealing || p.isOpeningChest || p.isReviving || p.isRebooting) {
                 // Perder el objetivo un instante (deja de verle un tick, cambia de idea y vuelve) no
@@ -763,7 +768,12 @@ export class Match {
                 p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
-                if (now >= (p._reactAt || 0)) this.resolveFinishingShot(p, e);
+                if (now < (p._reactAt || 0)) continue;
+                // (ni a través de paredes ni de construcciones: si le tapa una de otro, la rompe)
+                const s = World.ready ? this.sightBetween(p, e, now) : null;
+                if (!s || (s.visible && !s.piece)) this.resolveFinishingShot(p, e);
+                else if (s.piece && s.piece.owner !== p.id && (p.team == null || s.piece.team !== p.team)) this.shootBuild(p, s.piece, now);
+                else if (s.piece && !p.isHuman) Edits.peek(this, p, s.piece, e, now);
                 continue;
             }
             const dist = Math.hypot(p.x - e.x, p.y - e.y);
@@ -775,16 +785,18 @@ export class Match {
                 continue;
             }
             const piece = sight.piece;
+            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0));   // la mira le va siguiendo
             if (piece) {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
                 if (mine) {
-                    if (!p.isHuman) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
+                    if (!p.isHuman && !Peek.wait(p, e, now)) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
                 } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3) || Targets.pressWall(this, p, piece, e, dist, now)) {
                     this.shootBuild(p, piece, now);
                 }
                 continue;
             }
+            if (!p.isHuman && now >= (p._reactAt || 0) && !Peek.gate(this, p, e, dist, now)) continue;   // vuelve a cubierto entre ráfaga y ráfaga (ai/Peek.js)
             const em = e.brain && e.brain.mem.get(p.id);
             const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
             this.worldShot(p, e, dist, this.getPhaseName(), now, unaware);
@@ -975,9 +987,11 @@ export class Match {
     sightBetween(a, b, now) {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
-        const hb = b.crouch ? 0.9 : 1.3; // agachado (bots): apunta más bajo
+        const hb = b.isKnocked ? 0.5 : b.crouch ? 0.9 : 1.3; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
-        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now);
+        // La rejilla de World es gruesa: lo que para la bala de verdad (ShotLine.js)
+        if (World.ready && shotBlocked(World, a.x, a.y, za + 1.6, b.x, b.y, zb + hb)) return { visible: false, piece: null };
+        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now, null, false, true);
         return { visible: true, piece: hit ? hit.piece : null };
     }
 
@@ -1120,6 +1134,7 @@ export class Match {
         if (b.isCrouching && !b.crouch && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
+        hit = Aim.hitChance(hit, a, b, dist, w.type, Brain.trackSkill(a));   // dónde lleva la mira ahora mismo (ai/Aim.js)
 
         let finalDamage = 0, head = false;
         if (Math.random() < hit) {
@@ -1128,6 +1143,7 @@ export class Match {
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
+            hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
             if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
@@ -1135,16 +1151,18 @@ export class Match {
         }
         ammo[w.type]--;
         if (ammo[w.type] <= 0 && (Loot.ammoOf(a)[w.type] || 0) > 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
+        // El que falla se va por donde llevaba la mira (se ve pasar la bala a un lado)
+        const off = finalDamage > 0 ? 0 : Aim.missShift(a, b, dist), ox = (b.y - a.y) / (dist || 1) * off, oy = -(b.x - a.x) / (dist || 1) * off;
         this.bullets.push({
-            x: a.x, y: a.y, targetX: b.x, targetY: b.y,
-            za: a.z ?? undefined, zb: b.z ?? undefined,
+            x: a.x, y: a.y, targetX: b.x + ox, targetY: b.y + oy,
+            za: a.z ?? undefined, zb: b.z ?? (off ? World.heightAt(b.x, b.y) : undefined),
             progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25,
             type: w.type, hit: finalDamage > 0
         });
         a.lastShotTime = now;
         a.lastWeaponUsed = w.type;
         this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id });
-        a.aimAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        a.aimAngle = Math.atan2(b.y + oy - a.y, b.x + ox - a.x);
         a.aimUntil = now + 2500;
         b.aimAngle = Math.atan2(a.y - b.y, a.x - b.x);
         b.aimUntil = now + 3000;
@@ -1393,7 +1411,6 @@ export class Match {
         const fireRateCooldown = 1000 / weaponConfig.fireRate;
         if (now - attacker.lastShotTime < fireRateCooldown) return;
         if (dist > weaponConfig.range) return;
-        if (World.ready && !World.hasLineOfSight(attacker.x, attacker.y, victim.x, victim.y, 1.6, 0.5)) return;
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];

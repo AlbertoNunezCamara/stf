@@ -7,6 +7,8 @@
 //
 // Coordenadas: las de la simulación (mapa 0-100). Alturas: metros del mundo 3D.
 
+import { buildShots } from './ShotLine.js';
+
 const N = 400;              // celdas por lado
 const CELL = 100 / N;       // 0.25 unidades de mapa = 2 m
 const S = 8;                // metros por unidad de mapa (igual que Terrain3D)
@@ -1172,6 +1174,8 @@ export function initWorld() {
                 addContrib(ob, { k, lo: g - 1, hi: top, res: 2, resForce: true, blk: top > W.ground[k] + 1.4, sol: top > W.ground[k] + 0.9 });
             }
         }
+
+        W.shots = buildShots(W, data.towns.parts);   // formas de verdad, para la línea de tiro
 
         // Valores fijos (sin objetos) para recalcular las celdas al romper o restaurar, y después los objetos
         W._base = {

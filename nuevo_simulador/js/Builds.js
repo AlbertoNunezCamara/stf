@@ -901,7 +901,8 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
 }
 
 // Primera pieza que corta el segmento (opcional: skip(q) para ignorar algunas)
-export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false) {
+// (ghosts: también las que alguien está atravesando; se ven, así que paran las balas de los bots)
+export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false, ghosts = false) {
     if (!match.builds || !match.builds.length) return null;
     const I = ix(match);
     const zLo = Math.min(az, bz), zHi = Math.max(az, bz);
@@ -920,7 +921,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
         const arr = I.tiles.get(tKey(gx, gy));
         if (!arr) continue;
         for (const q of arr) {
-            if (q.phased || isOpen(q, now)) continue;
+            if ((q.phased && !ghosts) || isOpen(q, now)) continue;
             // Descartes baratos (lo mismo que saldría de hitPiece): otra altura o no cruza la línea de la pared
             const b = q.base + q.lvl * LEVEL_H;
             if (zHi < b - 1 || zLo > b + (q.h || LEVEL_H) + 1) continue;
@@ -1542,7 +1543,8 @@ export function think(match, p, now) {
             // miran al rival) y lo bien que gestiona los materiales
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
             const holding = goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox);
-            let nWalls = shotRecently || dD < 3.5 || holding ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
+            // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
+            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
                 if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
@@ -1772,7 +1774,7 @@ export function think(match, p, now) {
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
     // (si caer no le hace daño y no hay nadie cerca, se deja caer: no gasta materiales por gastar)
-    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && (pz - ground > 9 || (knownNear(match, p, 5) && sumMats(p) > (p._matReserve || 0)))) {   // (no en los pisos de arriba de una casa)
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && (pz - ground > 9 && (sumMats(p) > (p._matReserve || 0) || knownNear(match, p, 7) || (p.lastThreat && now - (p.lastThreatTime || 0) < 3000)) || (knownNear(match, p, 5) && sumMats(p) > (p._matReserve || 0)))) {   // (muy alto, por debajo de su reserva: solo con alguien cerca; si no, baja con rampas: ai/Height.js)   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
