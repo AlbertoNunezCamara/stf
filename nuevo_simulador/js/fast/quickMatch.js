@@ -82,7 +82,7 @@ export function playMatch(players, teams, scoring, world = null) {
             def: (st(p, 'build') * 0.45 + st(p, 'movement') * 0.3 + st(p, 'composure') * 0.15 + st(p, 'reflexes') * 0.1 - 0.5) * K.def + day * 0.6 + chem,
             aggr: st(p, 'aggression'), pick: st(p, 'fightPick'), pos: st(p, 'positioning'), surv: st(p, 'survival'), see: st(p, 'perception'), res: st(p, 'resources'),
             prep: 0.35 + 0.65 * st(p, 'preparation') * know, chests: Math.min(2, ((area?.chests || 8) + (CITY_AREAS[spot2]?.chests || 0)) / 12),
-            land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0,
+            land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0, spent: 0,
             foe: null, luck: 0, hitBy: null, hitAt: -99, down: 0, downHp: 0, downBy: null, rev: 0, alive: true, deadAt: 0, gx: 0, gy: 0, goal: -1, go: 0,
         };
     });
@@ -96,14 +96,14 @@ export function playMatch(players, teams, scoring, world = null) {
     const events = [];
     const units = () => { if (!teams) return alive.length; const s = new Set(); alive.forEach(u => s.add(u.team)); return s.size; };
 
-    const die = (u, killer) => {
+    const die = (u, killer, loot = true) => {
         u.alive = false; u.deadAt = t; u.down = 0;
         alive = alive.filter(x => x !== u);
         for (const x of alive) if (x.foe === u) x.foe = null;
         events.push({ t, victim: u.id, killer: killer ? killer.id : null, x: u.x, y: u.y, phase: ph });
         if (!killer) return;
         killer.kills++; killer.atk += K.snow; killer.def += K.snow;
-        if (killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
+        if (loot && killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
             const need = Math.min(50, 100 - killer.hp);
             killer.hp += need; killer.sh = Math.min(100, killer.sh + 50 - need);
             killer.gear = Math.max(killer.gear, u.gear); killer.heals = Math.min(5, killer.heals + u.heals * 0.6);
@@ -119,8 +119,8 @@ export function playMatch(players, teams, scoring, world = null) {
             for (const x of alive) if (x.foe === u) { x.foe = near ? m : null; }
             return;
         }
-        // Si su compañero estaba derribado, caen los dos a la vez (y, como en Match.js, esa no es baja de nadie)
-        if (m && m.alive) die(m, null);
+        // Si su compañero estaba derribado, caen los dos a la vez (baja de quien lo derribó, como en Match.js)
+        if (m && m.alive) die(m, m.downBy ? (m.downBy.alive ? m.downBy : killer) : null, false);
         die(u, killer);
     };
     // Morir por la tormenta, el surge o desangrado cuenta para quien le pegó hace poco
@@ -232,7 +232,7 @@ export function playMatch(players, teams, scoring, world = null) {
                 // Cada segundo de pelea: daño según puntería y armas contra lo que construye y se mueve el otro
                 const cover = f.def + Math.min(1, f.mats / 120) * 0.35 - (f.foe !== u ? 0.25 : 0);
                 const d = K.dps * (0.45 + 0.75 * u.gear) * Math.exp(u.atk - cover + u.luck) * (0.3 + 1.4 * R());
-                u.mats = Math.max(0, u.mats - 4); f.mats = Math.max(0, f.mats - 5);
+                u.spent += Math.min(4, u.mats); f.spent += Math.min(5, f.mats); u.mats = Math.max(0, u.mats - 4); f.mats = Math.max(0, f.mats - 5);
                 hurt(f, d, u);
                 // Dejar la pelea: más si va perdiendo y sabe sobrevivir
                 if (u.foe && f.alive && !f.down) {

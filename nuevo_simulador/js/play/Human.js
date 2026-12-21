@@ -901,7 +901,7 @@ function hit(match, p, e, dmg, now, head) {
     e.aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
     e.aimUntil = now + 3000;
     const kills = p.kills;
-    match.applyHit(p, e, dmg, hyp(p.x, p.y, e.x, e.y), match.getPhaseName(), now);
+    match.applyHit(p, e, dmg, hyp(p.x, p.y, e.x, e.y), match.getPhaseName(), now, !!head);
     if (p.kills > kills) p._lastKill = { at: now, name: e.nombre };
 }
 

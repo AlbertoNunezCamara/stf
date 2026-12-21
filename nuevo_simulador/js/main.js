@@ -622,23 +622,6 @@ function getActiveCutoffCuts() {
     return cuts;
 }
 
-// Guarda un snapshot de los puntos de corte cada vez que se crea una partida nueva (para
-// la gráfica "Evolución del punto de Corte" del modal de estadísticas del torneo).
-function sampleCutoffHistory(sortedByPoints) {
-    if (!sim) return;
-    if (sim.matchesStartedCount === sim._lastCutoffSampleMatches) return;
-    sim._lastCutoffSampleMatches = sim.matchesStartedCount;
-
-    const ptsAt = (rank) => (rank > 0 && sortedByPoints[rank - 1]) ? sortedByPoints[rank - 1].totalPoints : null;
-    sim.cutoffHistory.push({
-        matchesStarted: sim.matchesStartedCount,
-        ascend1Pts: cutoffConfig.enabled ? ptsAt(cutoffConfig.top) : null,
-        ascend2Pts: cutoffConfig.ascend2Enabled ? ptsAt(cutoffConfig.ascend2Top) : null,
-        descendPts: cutoffConfig.descendEnabled ? ptsAt(cutoffConfig.descendFrom) : null
-    });
-    if (sim.cutoffHistory.length > 500) sim.cutoffHistory.shift();
-}
-
 // Elimination Cup: en la tarjeta del CORTE (sin corte en este torneo) sale la eliminación: cuántos se
 // eliminan por partida ahora, cuándo sube, cuántos siguen vivos y si el jugador está vivo o eliminado.
 function cupPanelHtml(cup) {
@@ -1608,6 +1591,8 @@ function applyDayCarry(sim, carry) {
     });
     sim.matchIdCounter = carry.matchCount || 0;
     sim.killLog = [...(carry.killLog || [])];
+    // (la lucha por el liderato sigue donde se quedó: el Día 1 queda en tiempos negativos)
+    sim.leaderLog = (carry.leaderLog || []).map(e => ({ id: e.id, at: e.at - (carry.leaderSeen || 0) }));
     sim.matchParticipants = [...(carry.matchParticipants || [])];
     sim.deathHeatmap = [...(carry.deathHeatmap || [])];
 }
@@ -1691,8 +1676,6 @@ function launchTournament(playerDataList, config) {
     currentCareerEventId = config.careerEvent?.id || null;
     isStandaloneTournament = !currentCareerEventId;
     clearTournamentCheckpoint(); // cualquier checkpoint anterior (de otro torneo) queda obsoleto
-    statsPointsMode = 'top5'; // reinicia la comparativa de "Evolución de Puntos" del torneo anterior
-    statsPointsSelectedIds = [];
 
     // Modo Jugar: "Participar yo" (solo torneos individuales sueltos, no Carrera ni Dúos)
     const joinData = (!config.isDuos && !config.careerEvent) ? TournamentPlay.joinData() : null;
@@ -1887,6 +1870,7 @@ function buildTournamentCheckpointJson(matchesJson = null) {
                 totalDistanceTraveled: p.totalDistanceTraveled, totalTimeInStorm: p.totalTimeInStorm,
                 totalHeadshots: p.totalHeadshots, totalChestsOpened: p.totalChestsOpened,
                 totalStormSurgeDamageTaken: p.totalStormSurgeDamageTaken, bestWinKills: p.bestWinKills,
+                longestKill: p.longestKill, timesRebooted: p.timesRebooted, matsSpent: p.matsSpent,
                 // Cambios de spot durante el torneo (spotMoves.js): spot de siempre y "avisos" acumulados
                 homeSpot: p._homeSpot || null, spotStrikes: p._spotStrikes || 0, spotMoves: p.spotMoves || 0,
                 prevDay: p.prevDay || undefined, // (Grand Finals, Día 2: totales del Día 1)
@@ -1913,7 +1897,7 @@ function buildTournamentCheckpointJson(matchesJson = null) {
             isTimerCountdown: isTimerCountdown,
             // Datos de "Estadísticas del torneo" que viven en el propio sim (no en cada jugador)
             deathHeatmap: sim.deathHeatmap,
-            cutoffHistory: sim.cutoffHistory,
+            leaderLog: sim.leaderLog, leaderSeen: sim.leaderSeen,
             killLog: sim.killLog,
             matchParticipants: sim.matchParticipants,
             // Partidas en curso + cola, para que "Continuar Torneo" las reanude tal cual
@@ -2010,8 +1994,6 @@ function checkpointToSim(saved) {
     const state = saved.state;
     currentCareerEventId = state.careerEventId || null;
     isStandaloneTournament = !currentCareerEventId;
-    statsPointsMode = 'top5';
-    statsPointsSelectedIds = [];
 
     const players = state.allPlayers.map(d => {
         const p = new Player({ id: d.id, nombre: d.nombre, microGame: d.baseMicro, macroGame: d.baseMacro, gameSens: d.baseGameSens, stats: d.stats, spot: d.spot, spotStars: d.spotStars });
@@ -2030,6 +2012,9 @@ function checkpointToSim(saved) {
         p.totalChestsOpened = d.totalChestsOpened || 0;
         p.totalStormSurgeDamageTaken = d.totalStormSurgeDamageTaken || 0;
         p.bestWinKills = d.bestWinKills || 0;
+        p.longestKill = d.longestKill || 0;
+        p.timesRebooted = d.timesRebooted || 0;
+        p.matsSpent = d.matsSpent || 0;
         p._homeSpot = d.homeSpot || null;
         p._spotStrikes = d.spotStrikes || 0;
         p.spotMoves = d.spotMoves || 0;
@@ -2065,13 +2050,13 @@ function checkpointToSim(saved) {
     const finishedIds = new Set(state.finishedPlayers || []);
     sim.finishedPlayers = players.filter(p => finishedIds.has(p.id));
     // Datos de "Estadísticas del torneo" que no van por jugador: sin esto, Mapa de Calor,
-    // Muertes por Fase de Tormenta y Evolución del Corte se reiniciaban al continuar.
+    // Muertes por Fase de Tormenta y la lucha por el liderato se reiniciaban al continuar.
     sim.deathHeatmap = state.deathHeatmap || [];
-    sim.cutoffHistory = state.cutoffHistory || [];
+    sim.leaderLog = state.leaderLog || [];
+    sim.leaderSeen = state.leaderSeen || 0;
     sim.killLog = state.killLog || [];
     sim.matchParticipants = state.matchParticipants || [];
     sim.spotMoveLog = state.spotMoveLog || [];
-    sim._lastCutoffSampleMatches = sim.matchesStartedCount; // evita una muestra duplicada nada más restaurar
 
     // Reanuda las partidas que estaban en curso tal cual estaban (en vez de perderlas y que
     // tryCreateMatch() cree otras nuevas con jugadores mezclados al azar).
@@ -2258,6 +2243,7 @@ window.__netTournamentView = {
 // Puente para career.js (no se importan entre sí para evitar dependencias circulares): usa
 // los mismos criterios de desempate de la clasificación al cerrar un evento de Carrera.
 window.comparePlayersByRank = comparePlayersByRank;
+window.compareTeamsByRank = (a, b) => compareDuoStats(computeDuoStats(a), computeDuoStats(b));
 
 // Solo para el menú principal: un torneo "suelto" guardado (no cuenta uno de Carrera, que
 // se ofrece desde la propia pantalla de Carrera con "Continuar Torneo").
@@ -2458,7 +2444,6 @@ function updateUI() {
         });
     }
 
-    sampleCutoffHistory(sorted);
 
     // 3.5 Update Cutoff Widget (un bloque por cada tramo activo)
     updateCutoffWidgetState();
@@ -2793,164 +2778,142 @@ function formatChartElapsedMs(ms) {
     return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-// --- Control de qué jugadores mostrar en "Evolución de Puntos" ---
-// mode: 'top5' | 'top10' | 'custom' (hasta 10 jugadores elegidos a mano)
-let statsPointsMode = 'top5';
-let statsPointsSelectedIds = []; // orden de selección, máx. 10
-
-// Evolución de puntos acumulados en el TIEMPO REAL del torneo (no por nº de partida):
-// cada jugador solo cambia de valor cuando termina una de sus partidas (muere o gana),
-// y la línea se extiende en horizontal hasta el instante actual para verse "en directo".
-function buildPointsEvolutionSeries() {
-    if (!sim) return [];
-
-    let players;
-    if (statsPointsMode === 'custom') {
-        players = statsPointsSelectedIds
-            .map(id => sim.allPlayers.find(p => p.id === id))
-            .filter(Boolean);
-    } else {
-        const n = statsPointsMode === 'top10' ? 10 : 5;
-        players = [...sim.allPlayers].sort(comparePlayersByRank).slice(0, n);
-    }
-
-    const nowElapsed = sim.isPaused ? (sim.pauseStartTime - sim.startTime) : (Date.now() - sim.startTime);
-
-    return players.map((p, i) => {
-        const chrono = [...(p.matchHistory || [])]
-            .filter(h => h.timestamp) // partidas jugadas antes de esta función (guardados viejos) no llevan timestamp
-            .sort((a, b) => a.timestamp - b.timestamp);
-
-        const start = sim.reverse?.start || 0;   // (Reverse Cup: se empieza con puntos)
-        const pts = [{ x: 0, y: start }];
-        let cum = start;
-        chrono.forEach(h => {
-            cum += h.points || 0;
-            pts.push({ x: Math.max(0, h.timestamp - sim.startTime), y: cum });
-        });
-        // Extiende la línea en horizontal hasta "ahora" para que se vea en directo
-        if (nowElapsed > pts[pts.length - 1].x) {
-            pts.push({ x: nowElapsed, y: cum });
-        }
-
-        return { label: p.nombre, color: STATS_CHART_PALETTE[i % STATS_CHART_PALETTE.length], points: pts };
-    }).filter(s => s.points.length > 1);
-}
-
-// Evolución de los puntos necesarios para cada tramo de Corte activo (sim.cutoffHistory).
-function buildCutoffEvolutionSeries() {
-    if (!sim) return [];
-    const hist = sim.cutoffHistory || [];
-    const series = [];
-    if (cutoffConfig.enabled) {
-        series.push({
-            label: cutoffConfig.ascend1Label || 'Ascenso 1', color: CUTOFF_COLORS.ascend1,
-            points: hist.filter(h => h.ascend1Pts != null).map(h => ({ x: h.matchesStarted, y: h.ascend1Pts }))
-        });
-    }
-    if (cutoffConfig.ascend2Enabled) {
-        series.push({
-            label: cutoffConfig.ascend2Label || 'Ascenso 2', color: CUTOFF_COLORS.ascend2,
-            points: hist.filter(h => h.ascend2Pts != null).map(h => ({ x: h.matchesStarted, y: h.ascend2Pts }))
-        });
-    }
-    if (cutoffConfig.descendEnabled) {
-        series.push({
-            label: cutoffConfig.descendLabel || 'Descenso', color: CUTOFF_COLORS.descend,
-            points: hist.filter(h => h.descendPts != null).map(h => ({ x: h.matchesStarted, y: h.descendPts }))
-        });
-    }
-    return series.filter(s => s.points.length > 1);
-}
-
-// 4 rankings (top 5): daño infligido, daño recibido, distancia recorrida, tiempo en tormenta.
 // El mapa mide 100x100 unidades == 5km x 5km, así que 1 unidad = 0.05 km.
 const MAP_UNIT_TO_KM = 0.05;
 
-function renderRankingCard(l, top5, getName, getValue) {
+// Quién es "yo" en las estadísticas: el jugador humano si participa (o el invitado, viendo el torneo del
+// anfitrión). Si solo se mira el torneo, null.
+function statsMe() {
+    if (!sim) return null;
+    const id = sim._netView ? window.__netOnline?.S?.myId : sim.human?.id;
+    return id == null ? null : sim.allPlayers.find(p => p.id === id) || null;
+}
+
+const statsRow = (pos, name, value, color, strong) => `
+            <span style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><strong style="color:${strong ? color : 'var(--text-secondary)'};">${pos}</strong> ${escapeHtml(name)}</span>
+            <span style="font-size:0.82rem; font-weight:700; color:${color}; white-space:nowrap;">${value}</span>`;
+
+// Tarjeta de un top 5. items: jugadores o equipos; me: el tuyo (o null si no juegas), que sale debajo con su puesto
+function renderRankingCard(l, items, me, getName) {
+    const ranked = items.filter(x => l.key(x) > 0).sort((a, b) => l.key(b) - l.key(a));
+    const top5 = ranked.slice(0, 5), mine = me ? l.key(me) : 0;
+    const pos = mine > 0 ? 1 + ranked.filter(x => l.key(x) > mine).length : 0;
     return `
-    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:1rem;">
+    <div class="stats-top" style="display:flex; flex-direction:column; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:1rem; min-width:0;">
         <div style="font-weight:800; font-size:0.85rem; color:${l.color}; margin-bottom:0.75rem; display:flex; align-items:center; gap:0.5rem;">
             <i class="fas ${l.icon}"></i> ${l.title}
         </div>
         ${top5.length === 0 ? '<div style="font-size:0.78rem;color:var(--text-secondary);">Sin datos todavía</div>' : top5.map((item, i) => `
-        <div style="display:flex; justify-content:space-between; gap:0.5rem; padding:0.4rem 0; ${i < 4 ? 'border-bottom:1px solid rgba(255,255,255,0.05);' : ''}">
-            <span style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><strong style="color:${i === 0 ? l.color : 'var(--text-secondary)'};">${i + 1}.</strong> ${escapeHtml(getName(item))}</span>
-            <span style="font-size:0.82rem; font-weight:700; color:${l.color}; white-space:nowrap;">${l.fmt(getValue(item))}</span>
+        <div style="display:flex; justify-content:space-between; gap:0.5rem; padding:0.4rem 0; ${i < top5.length - 1 ? 'border-bottom:1px solid rgba(255,255,255,0.05);' : ''}">${statsRow(`${i + 1}.`, getName(item), l.fmt(l.key(item)), l.color, i === 0)}
         </div>`).join('')}
+        ${me ? `<div class="stats-me" style="margin-top:auto; padding-top:0.6rem;">
+            <div title="Tu puesto" style="display:flex; justify-content:space-between; gap:0.5rem; padding:0.4rem 0.55rem; border-radius:8px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35);">${statsRow(pos ? `${pos}.` : '–', getName(me), l.fmt(mine), l.color, true)}
+            </div>
+        </div>` : ''}
     </div>`;
 }
+
+const statsDuos = () => !!(sim && sim.isDuos && sim.teams && sim.teams.length > 0);
+const statsTeamName = (t) => `${t.player1.nombre} x ${t.player2.nombre}`;
+
+// Puntos por colocación de un jugador (o dúo): lo sumado con sus puestos, sin las bajas
+const placementPointsOf = (e) => (e.matchHistory || []).reduce((s, h) => s + (sim.scoring.placements[h.rank] || 0), 0);
 
 function buildRankingsHTML() {
     if (!sim) return '';
-    const isDuos = !!(sim.isDuos && sim.teams && sim.teams.length > 0);
-    // Rankings personales — siempre individuales, incluso en Duos (son stats de habilidad
-    // propia: daño, distancia, headshots, cofres...).
+    const isDuos = statsDuos(), minus = !!sim.reverse;   // (Reverse Cup: los puestos restan)
+    const me = statsMe(), myTeam = me && isDuos ? sim.teams.find(t => t.player1.id === me.id || t.player2.id === me.id) || null : null;
+    const n = v => `${Math.round(v)}`;
+    // team: va por dúo en los torneos de dúos (la puntuación es conjunta); el resto, siempre por jugador
     const lists = [
-        { title: 'Daño Infligido', icon: 'fa-hand-fist', color: '#ef4444', key: p => p.totalDamageDealt || 0, fmt: v => `${Math.round(v)}` },
-        { title: 'Daño Recibido', icon: 'fa-shield-halved', color: '#f59e0b', key: p => p.totalDamageTaken || 0, fmt: v => `${Math.round(v)}` },
+        { title: 'Bajas en el Torneo', icon: 'fa-skull', color: '#fb7185', key: p => p.totalKills || 0, fmt: n },
+        { title: 'Baja Más Lejana', icon: 'fa-location-crosshairs', color: '#22d3ee', key: p => p.longestKill || 0, fmt: v => `${Math.round(v)} m` },
+        { title: minus ? 'Puntos Restados sin Bajas' : 'Puntos sin Contar Bajas', icon: 'fa-medal', color: '#34d399', team: true, key: e => placementPointsOf(e) * (minus ? -1 : 1), fmt: v => `${minus && v > 0 ? '−' : ''}${Math.round(v)} pts` },
+        { title: 'Materiales Gastados', icon: 'fa-cubes', color: '#d6a067', key: p => p.matsSpent || 0, fmt: n },
+        isDuos && { title: 'Reanimados en Furgoneta', icon: 'fa-shuttle-van', color: '#38bdf8', key: p => p.timesRebooted || 0, fmt: v => `${v} ${v === 1 ? 'vez' : 'veces'}` },
+        { title: 'Daño Infligido', icon: 'fa-hand-fist', color: '#ef4444', key: p => p.totalDamageDealt || 0, fmt: n },
+        { title: 'Daño Recibido', icon: 'fa-shield-alt', color: '#f59e0b', key: p => p.totalDamageTaken || 0, fmt: n },
         { title: 'Distancia Recorrida', icon: 'fa-route', color: '#3b82f6', key: p => p.totalDistanceTraveled || 0, fmt: v => `${(v * MAP_UNIT_TO_KM).toFixed(2)} km` },
-        { title: 'Tiempo en Tormenta', icon: 'fa-cloud-bolt', color: '#8b5cf6', key: p => p.totalTimeInStorm || 0, fmt: v => formatTime(v / 1000) },
+        { title: 'Tiempo en Tormenta', icon: 'fa-cloud-showers-heavy', color: '#8b5cf6', key: p => p.totalTimeInStorm || 0, fmt: v => formatTime(v / 1000) },
         // Headshot %: requiere al menos 3 kills para entrar en el ranking, para que una sola
         // baja con suerte no aparezca como "100%" por delante de jugadores con más muestra.
         { title: 'Headshot %', icon: 'fa-crosshairs', color: '#f43f5e', key: p => (p.totalKills || 0) >= 3 ? (p.totalHeadshots || 0) / p.totalKills * 100 : 0, fmt: v => `${v.toFixed(1)}%` },
-        { title: 'Cofres Abiertos', icon: 'fa-box-open', color: '#eab308', key: p => p.totalChestsOpened || 0, fmt: v => `${Math.round(v)}` },
-        { title: 'Daño por Storm Surge', icon: 'fa-bolt', color: '#a855f7', key: p => p.totalStormSurgeDamageTaken || 0, fmt: v => `${Math.round(v)}` }
-    ];
-
-    const individualCardsHtml = lists.map(l => {
-        const top5 = [...sim.allPlayers].filter(p => l.key(p) > 0).sort((a, b) => l.key(b) - l.key(a)).slice(0, 5);
-        return renderRankingCard(l, top5, p => p.nombre, l.key);
-    }).join('');
-
-    // USER REQUEST: "High Kill Win" sí que va por EQUIPO en Duos (kills combinadas del dúo
-    // en su mejor victoria) — por jugador en Solo, como siempre.
-    const hkwList = { title: 'High Kill Win', icon: 'fa-crown', color: '#fbbf24', fmt: v => `${Math.round(v)} kills` };
-    const highKillWinCard = isDuos
-        ? renderRankingCard(
-            hkwList,
-            [...sim.teams].filter(t => (t.bestWinKills || 0) > 0).sort((a, b) => (b.bestWinKills || 0) - (a.bestWinKills || 0)).slice(0, 5),
-            t => `${t.player1.nombre} x ${t.player2.nombre}`,
-            t => t.bestWinKills || 0
-        )
-        : renderRankingCard(
-            hkwList,
-            [...sim.allPlayers].filter(p => (p.bestWinKills || 0) > 0).sort((a, b) => (b.bestWinKills || 0) - (a.bestWinKills || 0)).slice(0, 5),
-            p => p.nombre,
-            p => p.bestWinKills || 0
-        );
+        { title: 'Cofres Abiertos', icon: 'fa-box-open', color: '#eab308', key: p => p.totalChestsOpened || 0, fmt: n },
+        { title: 'Daño por Storm Surge', icon: 'fa-bolt', color: '#a855f7', key: p => p.totalStormSurgeDamageTaken || 0, fmt: n },
+        { title: 'High Kill Win', icon: 'fa-crown', color: '#fbbf24', team: true, key: e => e.bestWinKills || 0, fmt: v => `${Math.round(v)} kills` }
+    ].filter(Boolean);
 
     return `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1rem;">
-        ${individualCardsHtml}${highKillWinCard}
+        ${lists.map(l => l.team && isDuos ? renderRankingCard(l, [...sim.teams], myTeam, statsTeamName) : renderRankingCard(l, [...sim.allPlayers], me, p => p.nombre)).join('')}
     </div>`;
 }
 
-// Puntos/kills medios por spot de drop elegido.
+// Cabecera: cifras generales del torneo y lucha por el liderato
+function buildStatsHeaderHTML() {
+    if (!sim) return '';
+    const isDuos = statsDuos(), units = isDuos ? sim.teams : sim.allPlayers;
+    // Partidas acabadas (las que tienen ganador), con lo que duraron
+    const ended = new Map();
+    units.forEach(u => (u.matchHistory || []).forEach(h => { if (h.rank === 1) ended.set(h.matchId, h.timeAlive || 0); }));
+    const live = sim.activeMatches.filter(m => m.phaseIndex !== -1).length;
+    const kills = sim.allPlayers.reduce((s, p) => s + (p.totalKills || 0), 0);
+    const endedKills = (sim.killLog || []).filter(k => ended.has(k.matchId)).length;
+    const avg = (v, d) => ended.size ? d(v / ended.size) : '–';
+    const winners = units.filter(u => u.totalWins > 0).length;
+    const ranked = isDuos ? sim.teams.map(computeDuoStats).sort(compareDuoStats).map(r => r.team) : [...sim.allPlayers].sort(comparePlayersByRank);
+    const nameOf = (u) => isDuos ? statsTeamName(u) : u.nombre;
+    const started = ended.size > 0 || kills > 0;
+    const lead = started && ranked.length > 1 ? Math.abs((ranked[0].totalPoints || 0) - (ranked[1].totalPoints || 0)) : null;
+
+    const box = (label, value, sub = '') => `
+        <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:0.8rem 1rem; min-width:0;">
+            <div style="font-size:0.74rem; color:var(--text-secondary);">${label}</div>
+            <div style="font-size:1.45rem; font-weight:800; line-height:1.3; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${value}</div>
+            <div style="font-size:0.74rem; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${sub || '&nbsp;'}</div>
+        </div>`;
+
+    // Liderato: tramos de sim.leaderLog (Simulation.noteLeader). El último sigue abierto mientras dure el torneo
+    const log = sim.leaderLog || [], byId = new Map(units.map(u => [u.id, u]));
+    const now = sim._completed ? sim.leaderSeen || 0 : Math.max(sim.leaderSeen || 0, sim.elapsedMs());
+    const time = new Map();
+    log.forEach((e, i) => time.set(e.id, (time.get(e.id) || 0) + Math.max(0, (log[i + 1]?.at ?? now) - e.at)));
+    const [bestId, bestMs] = [...time].sort((a, b) => b[1] - a[1])[0] || [];
+    const best = byId.get(bestId), current = log.length ? byId.get(log[log.length - 1].id) : null;
+    const changes = Math.max(0, log.length - 1);
+
+    return `
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:0.75rem;">
+            ${box('Partidas', ended.size, live ? `y ${live} en juego` : ended.size === 1 ? 'terminada' : 'terminadas')}
+            ${box('Bajas totales', kills)}
+            ${box('Bajas por partida', avg(endedKills, v => v.toFixed(1)))}
+            ${box('Duración media', avg([...ended.values()].reduce((a, b) => a + b, 0), formatTime), 'por partida')}
+            ${box('Ganadores distintos', winners, ended.size ? `en ${ended.size} partida${ended.size === 1 ? '' : 's'}` : '')}
+            ${box('Ventaja del líder', lead === null ? '–' : `${lead} pts`, lead === null ? '' : `sobre ${escapeHtml(nameOf(ranked[1]))}`)}
+        </div>
+        <h3 style="margin:1.25rem 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">👑 Lucha por el Liderato</h3>
+        ${log.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:0.75rem;">
+            ${box('Cambios de líder', changes, `${time.size} ${isDuos ? 'dúo' : 'jugador'}${time.size === 1 ? '' : isDuos ? 's' : 'es'} ${time.size === 1 ? 'ha' : 'han'} ido en cabeza`)}
+            ${box('Más tiempo en cabeza', best ? escapeHtml(nameOf(best)) : '–', best ? `${formatTime(bestMs / 1000)} (${Math.round(bestMs / Math.max(1, now - log[0].at) * 100)}% del tiempo)` : '')}
+            ${box(sim._completed ? 'Líder final' : 'Líder ahora', current ? escapeHtml(nameOf(current)) : '–', current ? `${current.totalPoints || 0} pts` : '')}
+        </div>` : '<div style="padding:1rem;color:var(--text-secondary);font-size:0.82rem;background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:12px;">Todavía no ha puntuado nadie.</div>'}`;
+}
+
+// Puntos y bajas de media por partida según el spot en el que se cayó de verdad en cada una (historial).
+// En Duos va por EQUIPO; si cada uno cayó en un spot, la partida cuenta en los dos.
 function buildSpotPerformanceHTML() {
     if (!sim) return '';
-    // USER REQUEST: en Duos, el rendimiento por spot es por EQUIPO (el spot de aterrizaje es
-    // del dúo, no del jugador individual) — no por jugador suelto.
-    const isDuos = !!(sim.isDuos && sim.teams && sim.teams.length > 0);
+    const isDuos = statsDuos();
     const bySpot = {};
-    if (isDuos) {
-        sim.teams.forEach(t => {
-            const spot = t.spot;
+    (isDuos ? sim.teams : sim.allPlayers).forEach(u => (u.matchHistory || []).forEach(h => {
+        const main = h.spot || u.spot;   // (partidas de guardados antiguos: su spot de ahora)
+        new Set([main, h.spot2]).forEach(spot => {
             if (!spot) return;
-            if (!bySpot[spot]) bySpot[spot] = { count: 0, totalPts: 0, totalKills: 0 };
-            const b = bySpot[spot];
+            const b = bySpot[spot] || (bySpot[spot] = { count: 0, totalPts: 0, totalKills: 0 });
             b.count++;
-            b.totalPts += t.totalPoints || 0;
-            b.totalKills += t.totalKills || 0;
+            b.totalPts += h.points || 0;
+            b.totalKills += h.kills || 0;
         });
-    } else {
-        sim.allPlayers.forEach(p => {
-            if (!bySpot[p.spot]) bySpot[p.spot] = { count: 0, totalPts: 0, totalKills: 0 };
-            const b = bySpot[p.spot];
-            b.count++;
-            b.totalPts += p.totalPoints || 0;
-            b.totalKills += p.totalKills || 0;
-        });
-    }
+    }));
     const rows = Object.entries(bySpot).map(([spot, b]) => ({
         spot, count: b.count,
         avgPts: b.count ? b.totalPts / b.count : 0,
@@ -2963,7 +2926,7 @@ function buildSpotPerformanceHTML() {
         <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
             <thead><tr style="border-bottom:2px solid var(--accent-color);">
                 <th style="padding:0.6rem 0.75rem; text-align:left;">Spot</th>
-                <th style="padding:0.6rem 0.75rem; text-align:right;">${isDuos ? 'Equipos' : 'Jugadores'}</th>
+                <th style="padding:0.6rem 0.75rem; text-align:right;">Caídas</th>
                 <th style="padding:0.6rem 0.75rem; text-align:right;">Pts medios</th>
                 <th style="padding:0.6rem 0.75rem; text-align:right;">Kills medias</th>
             </tr></thead>
@@ -3157,26 +3120,14 @@ function buildTop1v1RivalriesHTML() {
     </div>`;
 }
 
-// Solo el contenido de la gráfica de puntos (se llama tanto al cambiar de modo/selección
-// como en cada refresco en vivo, sin tocar los controles ni el buscador de jugadores).
-function renderPointsChartSection() {
-    const container = document.getElementById('stats-points-chart-svg');
-    const countLabel = document.getElementById('stats-points-count-label');
-    if (!container || !sim) return;
-    const pointsSeries = buildPointsEvolutionSeries();
-    container.innerHTML = buildLineChartSVG(pointsSeries, { xFormat: formatChartElapsedMs });
-    if (countLabel) countLabel.textContent = `(${pointsSeries.length} jugador${pointsSeries.length === 1 ? '' : 'es'})`;
-}
-
-// Refresca solo las secciones "en vivo" del modal (llamado cada ~500ms mientras está
-// abierto): NO toca los controles de "Evolución de Puntos" ni el buscador de jugadores,
-// para no interrumpir al usuario mientras escribe o marca casillas.
+// Refresca el contenido del modal (cada ~500 ms mientras está abierto)
 function refreshStatsModalLiveData() {
     if (!sim) return;
     const subtitle = document.getElementById('stats-modal-subtitle');
     if (subtitle) subtitle.textContent = `${sim.matchesStartedCount} partida${sim.matchesStartedCount === 1 ? '' : 's'} · ${sim.allPlayers.length} jugadores`;
 
-    renderPointsChartSection();
+    const headerEl = document.getElementById('stats-header-container');
+    if (headerEl) headerEl.innerHTML = buildStatsHeaderHTML();
 
     const rankingsEl = document.getElementById('stats-rankings-container');
     if (rankingsEl) rankingsEl.innerHTML = buildRankingsHTML();
@@ -3191,82 +3142,9 @@ function refreshStatsModalLiveData() {
 
     const rivalriesEl = document.getElementById('stats-rivalries-container');
     if (rivalriesEl) rivalriesEl.innerHTML = buildTop1v1RivalriesHTML();
-
-    const cutoffEl = document.getElementById('stats-cutoff-chart-svg');
-    if (cutoffEl) {
-        const cutoffSeries = buildCutoffEvolutionSeries();
-        cutoffEl.innerHTML = cutoffSeries.length
-            ? buildLineChartSVG(cutoffSeries)
-            : '<div style="padding:2rem;text-align:center;color:var(--text-secondary);">Activa algún tramo de Corte (🎯 Corte) para ver su evolución.</div>';
-    }
 }
 
-// Construye la lista de jugadores del selector "Elegir jugadores" (una sola vez por
-// apertura del modal; el buscador solo muestra/oculta filas, no reconstruye nada).
-function buildPointsPickerListHTML() {
-    if (!sim) return '';
-    const sorted = [...sim.allPlayers].sort(comparePlayersByRank);
-    return sorted.map(p => `
-        <label class="stats-picker-row" data-name="${escapeHtml(p.nombre.toLowerCase())}" style="display:flex; align-items:center; gap:0.4rem; padding:0.3rem 0.4rem; border-radius:6px; cursor:pointer; font-size:0.78rem; overflow:hidden;">
-            <input type="checkbox" class="stats-picker-checkbox" data-player-id="${p.id}" ${statsPointsSelectedIds.includes(p.id) ? 'checked' : ''}>
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.nombre)}</span>
-        </label>`).join('');
-}
-
-function updatePointsPickerInfo() {
-    const info = document.getElementById('stats-points-selection-info');
-    if (info) info.textContent = statsPointsMode === 'custom' ? `${statsPointsSelectedIds.length} / 10 seleccionados` : '';
-}
-
-// Conecta los botones de modo (Top 5/10/Elegir) y el selector de jugadores. Se llama una
-// única vez, justo después de construir el modal por primera vez.
-function wirePointsChartControls() {
-    const modeBtns = document.querySelectorAll('.stats-points-mode-btn');
-    const picker = document.getElementById('stats-points-picker');
-    const search = document.getElementById('stats-points-picker-search');
-    const list = document.getElementById('stats-points-picker-list');
-
-    modeBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            statsPointsMode = btn.dataset.mode;
-            modeBtns.forEach(b => b.classList.toggle('active', b === btn));
-            if (picker) picker.style.display = statsPointsMode === 'custom' ? 'block' : 'none';
-            updatePointsPickerInfo();
-            renderPointsChartSection();
-        });
-    });
-
-    if (list) {
-        list.addEventListener('change', (e) => {
-            const cb = e.target.closest('.stats-picker-checkbox');
-            if (!cb) return;
-            const id = parseInt(cb.dataset.playerId, 10);
-            if (cb.checked) {
-                if (statsPointsSelectedIds.length >= 10) {
-                    cb.checked = false; // límite de 10 jugadores en la comparativa
-                    return;
-                }
-                statsPointsSelectedIds.push(id);
-            } else {
-                statsPointsSelectedIds = statsPointsSelectedIds.filter(x => x !== id);
-            }
-            updatePointsPickerInfo();
-            renderPointsChartSection();
-        });
-    }
-
-    if (search) {
-        search.addEventListener('input', () => {
-            const q = search.value.trim().toLowerCase();
-            list?.querySelectorAll('.stats-picker-row').forEach(row => {
-                row.style.display = !q || row.dataset.name.includes(q) ? 'flex' : 'none';
-            });
-        });
-    }
-}
-
-// Construcción completa del modal (controles incluidos) — se llama solo al abrirlo, para
-// no perder el texto de búsqueda ni el scroll del selector con cada refresco en vivo.
+// Construcción completa del modal: las secciones, que luego rellena refreshStatsModalLiveData
 function renderTournamentStatsModal() {
     const body = document.getElementById('stats-modal-body');
     const subtitle = document.getElementById('stats-modal-subtitle');
@@ -3282,26 +3160,8 @@ function renderTournamentStatsModal() {
 
     body.innerHTML = `
         <div>
-            <h3 style="margin:0 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">📈 Evolución de Puntos <span id="stats-points-count-label" style="font-weight:400; font-size:0.75rem; color:var(--text-secondary);"></span></h3>
-
-            <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
-                <button type="button" class="player-filter-btn stats-points-mode-btn active" data-mode="top5">Top 5</button>
-                <button type="button" class="player-filter-btn stats-points-mode-btn" data-mode="top10">Top 10</button>
-                <button type="button" class="player-filter-btn stats-points-mode-btn" data-mode="custom">Elegir jugadores</button>
-                <span id="stats-points-selection-info" style="font-size:0.75rem; color:var(--text-secondary); margin-left:auto;"></span>
-            </div>
-
-            <div id="stats-points-picker" style="display:none; margin-bottom:0.75rem; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:0.75rem;">
-                <input type="text" id="stats-points-picker-search" placeholder="Buscar jugador..."
-                    style="width:100%; padding:0.5rem 0.7rem; margin-bottom:0.6rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); color:var(--text-primary); border-radius:8px; font-size:0.82rem; outline:none;">
-                <div id="stats-points-picker-list" style="max-height:180px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:0.3rem;">
-                    ${buildPointsPickerListHTML()}
-                </div>
-            </div>
-
-            <div style="background:rgba(0,0,0,0.25); border-radius:12px; padding:1rem; border:1px solid rgba(255,255,255,0.06);">
-                <div id="stats-points-chart-svg"></div>
-            </div>
+            <h3 style="margin:0 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">📋 Cifras Generales</h3>
+            <div id="stats-header-container"></div>
         </div>
 
         <div>
@@ -3325,17 +3185,8 @@ function renderTournamentStatsModal() {
                 <div id="stats-spot-container"></div>
             </div>
         </div>
-
-        <div>
-            <h3 style="margin:0 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">🎯 Evolución del Corte</h3>
-            <div style="background:rgba(0,0,0,0.25); border-radius:12px; padding:1rem; border:1px solid rgba(255,255,255,0.06);">
-                <div id="stats-cutoff-chart-svg"></div>
-            </div>
-        </div>
     `;
 
-    wirePointsChartControls();
-    updatePointsPickerInfo();
     refreshStatsModalLiveData();
 }
 

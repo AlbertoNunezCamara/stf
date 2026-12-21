@@ -118,7 +118,7 @@ export class FastSimulation extends Simulation {
             const o = kind === 't' ? this.teams.find(t => t.id === id) : this._byId.get(id);
             for (const k in c) {
                 if (k === '$h') o.matchHistory.unshift(...c.$h);
-                else if (k === 'bestWinKills') o[k] = Math.max(o[k] || 0, c[k]);
+                else if (k === 'bestWinKills' || k === 'longestKill') o[k] = Math.max(o[k] || 0, c[k]);
                 else o[k] = (o[k] || 0) + c[k];
             }
         }

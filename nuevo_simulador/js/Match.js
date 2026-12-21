@@ -390,6 +390,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: loser.kills,
+                spot: loser.spot,
                 points: placementPts + this.killPoints(loser),
                 timestamp: Date.now(),
                 timeAlive: loser.timeAlive || 0
@@ -426,6 +427,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: teamKillsThisMatch,
+                spot: loser.spot, spot2: mate && mate.spot !== loser.spot ? mate.spot : undefined,
                 points: placementPts + (teamKillsThisMatch * this.scoring.kill),
                 timestamp: Date.now(),
                 timeAlive: teamTimeAlive
@@ -438,6 +440,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: snap.kills,
+                spot: mp.spot,
                 points: placementPts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
                 timestamp: Date.now(),
                 timeAlive: snap.timeAlive
@@ -657,6 +660,7 @@ export class Match {
                     mate.lastAttacker = null;
                     mate.cardTaken = false;
                     mate.cardTimer = 0;
+                    if (mate.globalPlayer) mate.globalPlayer.timesRebooted = (mate.globalPlayer.timesRebooted || 0) + 1;
                     p.isRebooting = false;
                     p.rebootTimer = 0;
                     p._rebootNoiseAt = 0;
@@ -1108,14 +1112,14 @@ export class Match {
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
 
-        let finalDamage = 0;
+        let finalDamage = 0, head = false;
         if (Math.random() < hit) {
             let hsChance = w.type === 'SHOTGUN'
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
-            if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; }
+            if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
@@ -1137,7 +1141,7 @@ export class Match {
         b.aimUntil = now + 3000;
         b.lastThreat = a;
         b.lastThreatTime = now;
-        if (finalDamage > 0) this.applyHit(a, b, finalDamage, dist, context, now);
+        if (finalDamage > 0) this.applyHit(a, b, finalDamage, dist, context, now, head);
     }
 
     // ¿Se ha dado cuenta "a" de que "b" está ahí? (con el mundo 3D; la línea de visión ya se comprobó)
@@ -1255,6 +1259,7 @@ export class Match {
                         matchId: this.id,
                         rank: 1,
                         kills: teamKillsThisMatch,
+                        spot: p.spot, spot2: mate && mate.spot !== p.spot ? mate.spot : undefined,
                         points: pts + (teamKillsThisMatch * this.scoring.kill),
                         timestamp: Date.now(),
                         timeAlive: teamTimeAlive
@@ -1271,6 +1276,7 @@ export class Match {
                             matchId: this.id,
                             rank: 1,
                             kills: snap.kills,
+                            spot: mp.spot,
                             points: pts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
                             timestamp: Date.now(),
                             timeAlive: snap.timeAlive
@@ -1313,6 +1319,7 @@ export class Match {
                         matchId: this.id,
                         rank: 1,
                         kills: p.kills || 0,
+                        spot: p.spot,
                         points: pts + this.killPoints(p),
                         timestamp: Date.now(), // para la gráfica de evolución de puntos (eje = tiempo real del torneo)
                         timeAlive: p.timeAlive || 0
@@ -1439,7 +1446,7 @@ export class Match {
             (attacker.inventory.shotgun || attacker.inventory.rifle) :
             (attacker.inventory.rifle || attacker.inventory.shotgun);
 
-        let finalDamage = 0;
+        let finalDamage = 0, head = false;
         if (weaponEntry) {
             const weaponConfig = WEAPONS[weaponEntry.type];
 
@@ -1515,6 +1522,7 @@ export class Match {
                 // Headshot Logic: 20% chance
                 if (Math.random() < 0.20) {
                     baseDamage *= (stats.hs || 1.5);
+                    head = true;
                 }
                 finalDamage = baseDamage;
                 attacker.damageDealt += finalDamage; // Puntuación Storm Surge (solo daño infligido)
@@ -1548,11 +1556,11 @@ export class Match {
             defender.lastThreatTime = now;
         }
 
-        this.applyHit(attacker, defender, finalDamage, dist, context, now);
+        this.applyHit(attacker, defender, finalDamage, dist, context, now, head);
     }
 
     // Impacto de un jugador a otro: daño, registro, huida temprana y derribo/eliminación
-    applyHit(attacker, defender, finalDamage, dist, context, now) {
+    applyHit(attacker, defender, finalDamage, dist, context, now, head = false) {
         // Derribado: no muere de un tiro, cada impacto le resta "vida roja" hasta rematarlo
         if (defender.isKnocked && defender.alive) {
             if (finalDamage > 0) {
@@ -1566,6 +1574,7 @@ export class Match {
         }
         if (finalDamage > 0) {
             defender.lastAttacker = attacker;
+            defender._shot = { by: attacker.id, dist: dist * 8, head };   // (m; para las estadísticas de la baja)
             defender.lastDamageTime = now;
             defender.lastAttackerTime = now;
             defender.hasHealedSinceDamage = false;
@@ -1667,6 +1676,7 @@ export class Match {
 
     knockPlayer(defender, attacker) {   // attacker null: tormenta, surge o caída
         defender.isKnocked = true;
+        defender.knockedBy = attacker ? attacker.id : null;   // la baja es suya aunque remate otro
         defender.hp = 0;
         defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
         this.clearPendingDeath(defender);
@@ -1732,7 +1742,7 @@ export class Match {
     }
 
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
-    // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (sin rematador),
+    // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (la baja, para quien lo derribó),
     // usando sus propias kills/tiempo de vida acumulados hasta ahora.
     // Con construcciones: quien elimina recibe 100 de cada material más los que llevara el
     // eliminado; lo que pase de su máximo queda en el suelo donde cayó este
@@ -1748,6 +1758,14 @@ export class Match {
 
     cascadeFinalizeKnockedTeammate(mp, winner = null) {
         if (!mp || !mp.alive) return;
+        // USER REQUEST: también es baja de quien lo derribó (si ya no vive, de quien elimina a su compañero)
+        const credit = mp.knockedBy != null ? this.knockerOf(mp) || winner : null;
+        if (credit) this.creditKill(credit, mp, mp._shot && mp._shot.by === credit.id ? mp._shot : null);
+        this.log(credit ? `${credit.nombre} eliminó a ${mp.nombre}` : `${mp.nombre} cae con su compañero`, "kill");
+        if (sim) {
+            sim.logGlobal(credit ? `${credit.nombre} eliminó a ${mp.nombre} (Partida #${this.id})` : `${mp.nombre} cae eliminado con su compañero (Partida #${this.id})`);
+            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: mp.x, y: mp.y, phase: this.phaseIndex });
+        }
         this.grantKillMats(winner, mp);
         Loot.dropAll(this, mp);   // derribado: su botín cae ahora, al quedar eliminado
         mp.isKnocked = false;
@@ -1777,71 +1795,26 @@ export class Match {
         });
     }
 
-    processKill(winner, loser, context) {
-        // Make idempotent: allow calling even if loser.alive is already false.
-        if (this.deadPlayers.includes(loser)) return;
+    // Quien derribó a un derribado, si sigue vivo
+    knockerOf(p) {
+        return (p.isKnocked && p.knockedBy != null && this.participants.find(x => x.id === p.knockedBy && x.alive)) || null;
+    }
 
-        // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
-        this.snapshotDeathContext(loser);
-
-        this.grantKillMats(winner, loser);
-
-        // Duos: si el compañero está derribado (no puede seguir jugando ni reanimarse a sí
-        // mismo), el equipo queda eliminado ahora mismo con esta muerte — se le da por caído
-        // también a él, en el mismo instante (nadie queda para reanimarlo).
-        if (loser.team && loser.teammate && loser.teammate.isKnocked) {
-            this.cascadeFinalizeKnockedTeammate(loser.teammate, winner);
-        }
-
-        // LOG ANTES del cleanup (rank calculado antes de sacar al jugador de alivePlayers)
-        const rank = this.computeRank(loser); // incluye al loser (o a su equipo, en Duos)
-        const teammateStillAlive = !!(loser.team && loser.teammate && loser.teammate.alive && !loser.teammate.isKnocked);
-        const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
-        const verb = context === 'Remate' ? 'remata a' : 'eliminó a';
-        if (teammateStillAlive) {
-            // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
-            this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
-            this.dropRebootCard(loser);
-        } else if (loser.team) {
-            this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
-        } else {
-            this.log(`${winner.nombre} ${verb} ${loser.nombre} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
-        }
-        if (sim) {
-            sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
-            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: loser.x, y: loser.y, phase: this.phaseIndex });
-            // Registro del enfrentamiento — alimenta Nemesis / Víctima favorita / Rival más
-            // frecuente (stats personalizadas) y "1v1 más repetidos" (stats del torneo).
+    // Apunta la baja de "loser" a "creditPlayer": registro, estadísticas, kills y puntos.
+    // shot: el tiro que lo eliminó o derribó (null si no lo hubo)
+    creditKill(creditPlayer, loser, shot) {
+        // Registro del enfrentamiento — alimenta Nemesis / Víctima favorita / Rival más
+        // frecuente (stats personalizadas) y "1v1 más repetidos" (stats del torneo).
+        if (sim && creditPlayer.globalPlayer && loser.globalPlayer) {
             if (!sim.killLog) sim.killLog = [];
-            if (winner.globalPlayer && loser.globalPlayer) {
-                sim.killLog.push({ killerId: winner.globalPlayer.id, victimId: loser.globalPlayer.id, matchId: this.id });
-            }
+            sim.killLog.push({ killerId: creditPlayer.globalPlayer.id, victimId: loser.globalPlayer.id, matchId: this.id });
         }
-
-        // Headshot % — probabilidad de que la baja sea headshot, influida por el Micro Game
-        // (mecánicas/puntería) del atacante.
-        if (winner.globalPlayer) {
-            const headshotChance = 0.12 + ((winner.globalPlayer.baseMicro ?? 50) / 100) * 0.28; // 12%-40%
-            if (Math.random() < headshotChance) {
-                winner.globalPlayer.totalHeadshots = (winner.globalPlayer.totalHeadshots || 0) + 1;
-            }
+        // Estadísticas del torneo: bajas a la cabeza y la baja más lejana
+        const credit = creditPlayer.globalPlayer;
+        if (credit && shot) {
+            if (shot.head) credit.totalHeadshots = (credit.totalHeadshots || 0) + 1;
+            credit.longestKill = Math.max(credit.longestKill || 0, Math.round(shot.dist));
         }
-
-        // CLEANUP (solo después del log)
-        loser.alive = false;
-        loser.isKnocked = false;
-        loser.pendingDeath = false;
-        this.deadPlayers.push(loser);
-        this.alivePlayers = this.alivePlayers.filter(p => p !== loser);
-        this.clearCombatTargets(loser);
-
-        // USER REQUEST: la baja (conteo de eliminaciones/puntos) se la lleva quien DERRIBÓ,
-        // no necesariamente quien remata — "winner" solo cambia de quien derribó a otro
-        // rematador cuando "Remate" no viene por resolveFight (no toca lastAttacker), así que
-        // loser.lastAttacker sigue siendo el derribador mientras estuvo derribado. Si no hubo
-        // derribo (kill directo, o Solo), lastAttacker === winner y no cambia nada. El loot y
-        // el resto de efectos físicos de la baja se los queda "winner" (quien remata de verdad).
-        const creditPlayer = (loser.lastAttacker && loser.lastAttacker.alive) ? loser.lastAttacker : winner;
 
         creditPlayer.kills++;
         if (!creditPlayer.killTimestamps) creditPlayer.killTimestamps = [];
@@ -1860,6 +1833,58 @@ export class Match {
             if (this.bounty) creditPlayer.bountyPts = (creditPlayer.bountyPts || 0) + kp;
             creditPlayer.globalPlayer.totalPoints += kp;
         }
+    }
+
+    processKill(winner, loser, context) {
+        // Make idempotent: allow calling even if loser.alive is already false.
+        if (this.deadPlayers.includes(loser)) return;
+
+        // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
+        this.snapshotDeathContext(loser);
+
+        this.grantKillMats(winner, loser);
+
+        // Duos: si el compañero está derribado (no puede seguir jugando ni reanimarse a sí
+        // mismo), el equipo queda eliminado ahora mismo con esta muerte — se le da por caído
+        // también a él, en el mismo instante (nadie queda para reanimarlo).
+        if (loser.team && loser.teammate && loser.teammate.isKnocked) {
+            this.cascadeFinalizeKnockedTeammate(loser.teammate, winner);
+        }
+
+        // USER REQUEST: la baja (puntos y estadísticas) es de quien DERRIBÓ, no de quien remata
+        // ("winner"), que se queda con el loot y lo demás. Sin derribo, lastAttacker === winner.
+        const creditPlayer = this.knockerOf(loser) || ((loser.lastAttacker && loser.lastAttacker.alive) ? loser.lastAttacker : winner);
+        // El tiro que lo eliminó o derribó (si acabó con él la tormenta, no hay tiro que contar)
+        const S = loser._shot, shot = S && S.by === creditPlayer.id && (loser.isKnocked ? loser.knockedBy === S.by : context !== 'Storm (Assist)') ? S : null;
+
+        // LOG ANTES del cleanup (rank calculado antes de sacar al jugador de alivePlayers)
+        const rank = this.computeRank(loser); // incluye al loser (o a su equipo, en Duos)
+        const teammateStillAlive = !!(loser.team && loser.teammate && loser.teammate.alive && !loser.teammate.isKnocked);
+        const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
+        const verb = context === 'Remate' ? 'remata a' : 'eliminó a';
+        if (teammateStillAlive) {
+            // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
+            this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
+            this.dropRebootCard(loser);
+        } else if (loser.team) {
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} — Equipo eliminado (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
+        } else {
+            this.log(`${winner.nombre} ${verb} ${loser.nombre} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
+        }
+        if (sim) {
+            sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
+            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: loser.x, y: loser.y, phase: this.phaseIndex });
+        }
+
+        // CLEANUP (solo después del log)
+        loser.alive = false;
+        loser.isKnocked = false;
+        loser.pendingDeath = false;
+        this.deadPlayers.push(loser);
+        this.alivePlayers = this.alivePlayers.filter(p => p !== loser);
+        this.clearCombatTargets(loser);
+
+        this.creditKill(creditPlayer, loser, shot);
         winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
 
         // Loot Transfer & Stealing
@@ -1927,6 +1952,8 @@ export class Match {
         // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
         this.snapshotDeathContext(victim);
 
+        const knocker = this.knockerOf(victim);
+        if (knocker) { this.processKill(knocker, victim, "Storm (Assist)"); return; }
         // CREDIT LAST ATTACKER IF THEY HAVEN'T HEALED
         if (victim.lastAttacker && victim.lastAttacker.alive && !victim.hasHealedSinceDamage) {
             this.processKill(victim.lastAttacker, victim, "Storm (Assist)");
