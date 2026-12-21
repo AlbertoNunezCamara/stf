@@ -901,7 +901,8 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
 }
 
 // Primera pieza que corta el segmento (opcional: skip(q) para ignorar algunas)
-export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false) {
+// (ghosts: también las que alguien está atravesando; se ven, así que paran las balas de los bots)
+export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false, ghosts = false) {
     if (!match.builds || !match.builds.length) return null;
     const I = ix(match);
     const zLo = Math.min(az, bz), zHi = Math.max(az, bz);
@@ -920,7 +921,7 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
         const arr = I.tiles.get(tKey(gx, gy));
         if (!arr) continue;
         for (const q of arr) {
-            if (q.phased || isOpen(q, now)) continue;
+            if ((q.phased && !ghosts) || isOpen(q, now)) continue;
             // Descartes baratos (lo mismo que saldría de hitPiece): otra altura o no cruza la línea de la pared
             const b = q.base + q.lvl * LEVEL_H;
             if (zHi < b - 1 || zLo > b + (q.h || LEVEL_H) + 1) continue;

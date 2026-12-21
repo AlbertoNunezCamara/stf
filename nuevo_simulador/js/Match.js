@@ -13,6 +13,7 @@ import * as Loot from './Loot.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
+import { shotBlocked } from './ShotLine.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -763,7 +764,12 @@ export class Match {
                 p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
-                if (now >= (p._reactAt || 0)) this.resolveFinishingShot(p, e);
+                if (now < (p._reactAt || 0)) continue;
+                // (ni a través de paredes ni de construcciones: si le tapa una de otro, la rompe)
+                const s = World.ready ? this.sightBetween(p, e, now) : null;
+                if (!s || (s.visible && !s.piece)) this.resolveFinishingShot(p, e);
+                else if (s.piece && s.piece.owner !== p.id && (p.team == null || s.piece.team !== p.team)) this.shootBuild(p, s.piece, now);
+                else if (s.piece && !p.isHuman) Edits.peek(this, p, s.piece, e, now);
                 continue;
             }
             const dist = Math.hypot(p.x - e.x, p.y - e.y);
@@ -975,9 +981,11 @@ export class Match {
     sightBetween(a, b, now) {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
-        const hb = b.crouch ? 0.9 : 1.3; // agachado (bots): apunta más bajo
+        const hb = b.isKnocked ? 0.5 : b.crouch ? 0.9 : 1.3; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
-        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now);
+        // La rejilla de World es gruesa: lo que para la bala de verdad (ShotLine.js)
+        if (World.ready && shotBlocked(World, a.x, a.y, za + 1.6, b.x, b.y, zb + hb)) return { visible: false, piece: null };
+        const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now, null, false, true);
         return { visible: true, piece: hit ? hit.piece : null };
     }
 
@@ -1393,7 +1401,6 @@ export class Match {
         const fireRateCooldown = 1000 / weaponConfig.fireRate;
         if (now - attacker.lastShotTime < fireRateCooldown) return;
         if (dist > weaponConfig.range) return;
-        if (World.ready && !World.hasLineOfSight(attacker.x, attacker.y, victim.x, victim.y, 1.6, 0.5)) return;
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];

@@ -36,7 +36,9 @@ function mount(L, c) {
     if (W.restoreObjects) W.restoreObjects();      // (entero, aunque se hubiera roto algo jugando)
     L.Builds.restoreMap();
     // Sin puertas (como el torneo visto en 2D: los huecos quedan abiertos) y con la forma común de las piezas
-    W.mapMatch = { builds: W.mapMatch.builds.map(q => { const p = L.Builds.pieceShape(q); p.shut = undefined; return p; }) };
+    const same = new Map();
+    W.mapMatch = { builds: W.mapMatch.builds.map(q => { const p = L.Builds.pieceShape(q); p.shut = undefined; same.set(q, p); return p; }) };
+    if (W.shots) W.shots.ob = W.shots.ob.map(o => same.get(o) || o);   // (línea de tiro: mismas piezas)
 }
 
 // Totales que cambian durante la partida: se mandan como sumas (lo que han subido), para que dé igual
