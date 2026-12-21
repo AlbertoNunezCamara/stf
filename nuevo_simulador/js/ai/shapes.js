@@ -22,12 +22,12 @@ const PLAYER = `
     _blockWall _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
     isHealing _healDmg _healStart _healDecided _slide _splash _healEnd _fall airborne _enter buildsPlaced
     _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _bf _reactAt isCrouching _crouchUntil
-    _nextCrouch _lookNext _edits _farm _jig aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom
+    _nextCrouch _lookNext _edits _farm aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom
     _hideUntil _reactedTo _blockSince _blockLast _centerBox _moveFixT0 _moveFix _moveFixUntil _edWait _buildGoal
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute`.trim().split(/\s+/);
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase

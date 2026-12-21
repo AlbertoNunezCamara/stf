@@ -2556,9 +2556,8 @@ export function shotEdge(a, b) {
 // Puntería según cómo se mueven DE VERDAD tirador y blanco (igual para bots y jugador):
 //  · Tirador: quieto apunta mejor; andando algo peor; sprintando bastante peor; en el aire, mucho
 //    (los que apuntan bien lo compensan).
-//  · Blanco: lo que cuenta es lo que se desplaza de lado visto desde el tirador (velocidad
-//    angular: de cerca un strafe se nota mucho, de lejos poco), los cambios de dirección (ir de
-//    un lado a otro), los saltos (los pros le siguen igual), agacharse y deslizarse.
+//  · Blanco: los saltos (los pros le siguen igual), agacharse y deslizarse. Lo que se mueve de lado y
+//    los cambios de dirección los lleva la mira que le persigue (Aim.js).
 export function trackSkill(a) { return clamp(st(a, 'aim') * 0.6 + st(a, 'reflexes') * 0.25 + pro(a, 'aim') * 0.15); }
 export function motionAim(a, b, dist, now) {
     const tr = trackSkill(a), aimP = pro(a, 'aim');
@@ -2570,26 +2569,12 @@ export function motionAim(a, b, dist, now) {
     const ux = (b.x - a.x) / (dist || 1), uy = (b.y - a.y) / (dist || 1);
     const along = vx * ux + vy * uy;
     const lat = Math.hypot(vx - along * ux, vy - along * uy);
-    const ang = lat / Math.max(0.6, dist);                     // rad/s
-    k *= 1 - clamp(ang / 0.7) * (b.isHuman ? 0.3 : 0.42) * (1 - tr * 0.6);
-    // Cambios de dirección: se guarda en el blanco (lo comparten todos los que le disparan)
-    const J = b._jig || (b._jig = { vx, vy, t: now, flip: 0 });
-    if (now - J.t > 120) {
-        const s0 = Math.hypot(J.vx, J.vy), s1 = Math.hypot(vx, vy);
-        if (s0 > 0.25 && s1 > 0.25 && (J.vx * vx + J.vy * vy) / (s0 * s1) < -0.2) J.flip = now;
-        J.vx = vx; J.vy = vy; J.t = now;
-    }
-    if (now - J.flip < 400) k *= 1 - 0.2 * (1 - (st(a, 'reflexes') * 0.5 + tr * 0.5) * 0.75);
     if (b.airborne || b.isShockwaving) k *= 1 - 0.22 * (1 - aimP * 0.8) * (1 - tr * 0.3);
     else if (b._mantle) k *= 1.1;
     if (b.crouch && lat < 0.2) k *= 0.88;
     if (b._slide) k *= 0.85;
-    // Seguimiento a distancia: los primeros tiros a un blanco nuevo van algo peor; apuntándole sin
-    // parar, la mira se asienta (los que siguen bien al blanco, antes y más). Un blanco quieto
-    // (curándose, picando, mirando) a distancia y uno mismo quieto: tiros cómodos
+    // Un blanco quieto (curándose, picando, mirando) a distancia y uno mismo quieto: tiros cómodos
     if (dist > 4) {
-        const onT = a._aimAt === b ? now - (a._reactAt || now) : 0;
-        k *= 0.88 + clamp(onT / (1800 - tr * 900)) * (0.12 + tr * 0.14);
         if (Math.hypot(vx, vy) < 0.05 && sa < 0.1 && !b.airborne) k *= 1.06 + tr * 0.1;
     }
     return k;

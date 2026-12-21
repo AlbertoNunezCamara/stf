@@ -8,6 +8,7 @@ import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
+import * as Aim from './ai/Aim.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { phaseKind } from './stormConfig.js';
@@ -781,6 +782,7 @@ export class Match {
                 continue;
             }
             const piece = sight.piece;
+            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0));   // la mira le va siguiendo
             if (piece) {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
@@ -1128,6 +1130,7 @@ export class Match {
         if (b.isCrouching && !b.crouch && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
+        hit = Aim.hitChance(hit, a, b, dist, w.type, Brain.trackSkill(a));   // dónde lleva la mira ahora mismo (ai/Aim.js)
 
         let finalDamage = 0, head = false;
         if (Math.random() < hit) {
@@ -1136,6 +1139,7 @@ export class Match {
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
+            hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
             if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
             finalDamage = Math.round(dmg);
             a.damageDealt += finalDamage;
@@ -1143,16 +1147,18 @@ export class Match {
         }
         ammo[w.type]--;
         if (ammo[w.type] <= 0 && (Loot.ammoOf(a)[w.type] || 0) > 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
+        // El que falla se va por donde llevaba la mira (se ve pasar la bala a un lado)
+        const off = finalDamage > 0 ? 0 : Aim.missShift(a, b, dist), ox = (b.y - a.y) / (dist || 1) * off, oy = -(b.x - a.x) / (dist || 1) * off;
         this.bullets.push({
-            x: a.x, y: a.y, targetX: b.x, targetY: b.y,
-            za: a.z ?? undefined, zb: b.z ?? undefined,
+            x: a.x, y: a.y, targetX: b.x + ox, targetY: b.y + oy,
+            za: a.z ?? undefined, zb: b.z ?? (off ? World.heightAt(b.x, b.y) : undefined),
             progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25,
             type: w.type, hit: finalDamage > 0
         });
         a.lastShotTime = now;
         a.lastWeaponUsed = w.type;
         this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id });
-        a.aimAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        a.aimAngle = Math.atan2(b.y + oy - a.y, b.x + ox - a.x);
         a.aimUntil = now + 2500;
         b.aimAngle = Math.atan2(a.y - b.y, a.x - b.x);
         b.aimUntil = now + 3000;
