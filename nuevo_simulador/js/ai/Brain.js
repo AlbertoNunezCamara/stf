@@ -29,6 +29,7 @@ import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
+import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
@@ -829,17 +830,11 @@ export function think(match, p, now) {
         const danger = nearest && nd < 6 && memVisible(nearest, now) ? 1 : 0;
         add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35) + (Duo.sync(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
         say(match, mate, 'knocked', 'Me han tumbado, ¡levántame!', now, 12000);
-    } else if (mate && mate.globalPlayer && !mate.alive && !mate.isKnocked && !mate.cardTaken && mate.cardTimer > 0) {
-        // Primero su tarjeta, antes de que caduque
-        const card = (match.floorLoot || []).find(it => it.loot.type === 'CARD' && it.loot.owner === mate.id);
-        if (card) add('REBOOT', 1.05 - (nearest && nd < 8 ? 0.35 : 0), { x: card.x, y: card.y, why: 'Va a por la tarjeta de su compañero' });
-        b.van = null;
-    } else if (mate && mate.globalPlayer && !mate.alive && !mate.isKnocked && mate.cardTaken && match.rebootVans && match.rebootVans.length) {
-        let van = b.van;
-        if (!van) { van = match.rebootVans.reduce((best, v) => (!best || hyp(v.x, v.y, p.x, p.y) < hyp(best.x, best.y, p.x, p.y)) ? v : best, null); b.van = van; }
-        const vanSafe = stormEdgeTime(match, van.x, van.y, now) > hyp(p.x, p.y, van.x, van.y) / WALK * 1000 + 12000;
-        add('REBOOT', vanSafe ? 1 - (nearest && nd < 8 ? 0.45 : 0) : 0.1, { x: van.x, y: van.y, why: `Su compañero ha caído: va a la Reboot Van de ${van.spot}` });
-    } else b.van = null;
+    } else {
+        // Eliminado: su tarjeta y la furgoneta, si sale a cuenta (ai/Reboot.js)
+        const rb = mate && Reboot.plan(match, p, b, { hpT, nearest, nd, sync: Duo.sync(p) }, now);
+        if (rb) add('REBOOT', rb.score, { x: rb.x, y: rb.y, why: rb.why });
+    }
 
     // Tormenta
     if (inStorm) {
@@ -1237,6 +1232,10 @@ function setGoal(match, p, b, g, now) {
         if (g.type === 'DISENGAGE') say(match, p, 'back', 'Me retiro, no la vamos a ganar', now, 10000);
     }
     if (g.type !== 'FARM') { p.isFarming = false; b.farm = null; }
+    // Reanimar y rebootear dejan quieto: al cambiar de plan (o si el compañero muere mientras le
+    // levanta) se suelta; si no, se quedaba clavado hasta que le mataban
+    if (g.type !== 'REBOOT') p.isRebooting = false;
+    if (g.type !== 'REVIVE') p.isReviving = false;
 }
 
 // ---------- ejecución por tick ----------
@@ -1743,22 +1742,7 @@ function actInner(match, p, now) {
             p.isReviving = true;
             return null;
         }
-        case 'REBOOT': {
-            const mate = p.teammate;
-            if (mate && !mate.alive && !mate.cardTaken) {   // aún sin la tarjeta: a por ella
-                const card = (match.floorLoot || []).find(it => it.loot.type === 'CARD' && it.loot.owner === mate.id);
-                if (!card) { g.done = true; return null; }
-                p.isRebooting = false; selfDefense();
-                return { x: card.x, y: card.y };
-            }
-            const van = b.van;
-            if (!van) { g.done = true; return null; }
-            const d = hyp(p.x, p.y, van.x, van.y);
-            if (d > 1.5) { p.isRebooting = false; p._rebootVanTarget = van; selfDefense(); return { x: van.x, y: van.y }; }
-            p.isRebooting = true;
-            p._rebootVanTarget = van;
-            return null;
-        }
+        case 'REBOOT': return Reboot.move(match, p, b, g, now, threat, td, selfDefense);
         case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
         case 'RAID': return Surge.raidMove(match, p, b, g, now, visibleFoe, selfDefense);
