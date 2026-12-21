@@ -96,14 +96,14 @@ export function playMatch(players, teams, scoring, world = null) {
     const events = [];
     const units = () => { if (!teams) return alive.length; const s = new Set(); alive.forEach(u => s.add(u.team)); return s.size; };
 
-    const die = (u, killer) => {
+    const die = (u, killer, loot = true) => {
         u.alive = false; u.deadAt = t; u.down = 0;
         alive = alive.filter(x => x !== u);
         for (const x of alive) if (x.foe === u) x.foe = null;
         events.push({ t, victim: u.id, killer: killer ? killer.id : null, x: u.x, y: u.y, phase: ph });
         if (!killer) return;
         killer.kills++; killer.atk += K.snow; killer.def += K.snow;
-        if (killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
+        if (loot && killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
             const need = Math.min(50, 100 - killer.hp);
             killer.hp += need; killer.sh = Math.min(100, killer.sh + 50 - need);
             killer.gear = Math.max(killer.gear, u.gear); killer.heals = Math.min(5, killer.heals + u.heals * 0.6);
@@ -119,8 +119,8 @@ export function playMatch(players, teams, scoring, world = null) {
             for (const x of alive) if (x.foe === u) { x.foe = near ? m : null; }
             return;
         }
-        // Si su compañero estaba derribado, caen los dos a la vez (y, como en Match.js, esa no es baja de nadie)
-        if (m && m.alive) die(m, null);
+        // Si su compañero estaba derribado, caen los dos a la vez (baja de quien lo derribó, como en Match.js)
+        if (m && m.alive) die(m, m.downBy ? (m.downBy.alive ? m.downBy : killer) : null, false);
         die(u, killer);
     };
     // Morir por la tormenta, el surge o desangrado cuenta para quien le pegó hace poco

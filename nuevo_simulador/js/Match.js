@@ -1733,7 +1733,7 @@ export class Match {
     }
 
     // Cuando el último miembro "en pie" de un equipo muere y el otro está derribado, ya no
-    // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (sin rematador),
+    // queda nadie para reanimarlo: se le da por eliminado en el mismo instante (la baja, para quien lo derribó),
     // usando sus propias kills/tiempo de vida acumulados hasta ahora.
     // Con construcciones: quien elimina recibe 100 de cada material más los que llevara el
     // eliminado; lo que pase de su máximo queda en el suelo donde cayó este
@@ -1749,6 +1749,14 @@ export class Match {
 
     cascadeFinalizeKnockedTeammate(mp, winner = null) {
         if (!mp || !mp.alive) return;
+        // USER REQUEST: también es baja de quien lo derribó (si ya no vive, de quien elimina a su compañero)
+        const credit = mp.knockedBy != null ? this.knockerOf(mp) || winner : null;
+        if (credit) this.creditKill(credit, mp, mp._shot && mp._shot.by === credit.id ? mp._shot : null);
+        this.log(credit ? `${credit.nombre} eliminó a ${mp.nombre}` : `${mp.nombre} cae con su compañero`, "kill");
+        if (sim) {
+            sim.logGlobal(credit ? `${credit.nombre} eliminó a ${mp.nombre} (Partida #${this.id})` : `${mp.nombre} cae eliminado con su compañero (Partida #${this.id})`);
+            if (sim.deathHeatmap) sim.deathHeatmap.push({ x: mp.x, y: mp.y, phase: this.phaseIndex });
+        }
         this.grantKillMats(winner, mp);
         Loot.dropAll(this, mp);   // derribado: su botín cae ahora, al quedar eliminado
         mp.isKnocked = false;
@@ -1781,6 +1789,41 @@ export class Match {
     // Quien derribó a un derribado, si sigue vivo
     knockerOf(p) {
         return (p.isKnocked && p.knockedBy != null && this.participants.find(x => x.id === p.knockedBy && x.alive)) || null;
+    }
+
+    // Apunta la baja de "loser" a "creditPlayer": registro, estadísticas, kills y puntos.
+    // shot: el tiro que lo eliminó o derribó (null si no lo hubo)
+    creditKill(creditPlayer, loser, shot) {
+        // Registro del enfrentamiento — alimenta Nemesis / Víctima favorita / Rival más
+        // frecuente (stats personalizadas) y "1v1 más repetidos" (stats del torneo).
+        if (sim && creditPlayer.globalPlayer && loser.globalPlayer) {
+            if (!sim.killLog) sim.killLog = [];
+            sim.killLog.push({ killerId: creditPlayer.globalPlayer.id, victimId: loser.globalPlayer.id, matchId: this.id });
+        }
+        // Estadísticas del torneo: bajas a la cabeza y la baja más lejana
+        const credit = creditPlayer.globalPlayer;
+        if (credit && shot) {
+            if (shot.head) credit.totalHeadshots = (credit.totalHeadshots || 0) + 1;
+            credit.longestKill = Math.max(credit.longestKill || 0, Math.round(shot.dist));
+        }
+
+        creditPlayer.kills++;
+        if (!creditPlayer.killTimestamps) creditPlayer.killTimestamps = [];
+        creditPlayer.killTimestamps.push(Date.now());
+        creditPlayer.currentMicro += 5;
+        // Stat PERSONAL (ranking de Headshot %, etc.) — siempre individual, independiente del equipo.
+        creditPlayer.globalPlayer.totalKills++;
+        if (creditPlayer.team && creditPlayer.teamRef) {
+            // Duos: la puntuación es del EQUIPO — una sola vez, no se le suma a cada jugador
+            // por separado (ver USER REQUEST: "el dúo tiene una puntuación conjunta").
+            creditPlayer.teamRef.totalKills++;
+            creditPlayer.teamRef.totalPoints += this.scoring.kill;
+        } else {
+            // (Bounty Cup: lo que vale cada uno según su puesto en el torneo al empezar la partida, cupRules.js)
+            const kp = this.bounty ? this.bounty[loser.globalPlayer?.id] ?? 0 : this.scoring.kill;
+            if (this.bounty) creditPlayer.bountyPts = (creditPlayer.bountyPts || 0) + kp;
+            creditPlayer.globalPlayer.totalPoints += kp;
+        }
     }
 
     processKill(winner, loser, context) {
@@ -1822,19 +1865,6 @@ export class Match {
         if (sim) {
             sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
             if (sim.deathHeatmap) sim.deathHeatmap.push({ x: loser.x, y: loser.y, phase: this.phaseIndex });
-            // Registro del enfrentamiento — alimenta Nemesis / Víctima favorita / Rival más
-            // frecuente (stats personalizadas) y "1v1 más repetidos" (stats del torneo).
-            if (!sim.killLog) sim.killLog = [];
-            if (creditPlayer.globalPlayer && loser.globalPlayer) {
-                sim.killLog.push({ killerId: creditPlayer.globalPlayer.id, victimId: loser.globalPlayer.id, matchId: this.id });
-            }
-        }
-
-        // Estadísticas del torneo: bajas a la cabeza y la baja más lejana
-        const credit = creditPlayer.globalPlayer;
-        if (credit && shot) {
-            if (shot.head) credit.totalHeadshots = (credit.totalHeadshots || 0) + 1;
-            credit.longestKill = Math.max(credit.longestKill || 0, Math.round(shot.dist));
         }
 
         // CLEANUP (solo después del log)
@@ -1845,23 +1875,7 @@ export class Match {
         this.alivePlayers = this.alivePlayers.filter(p => p !== loser);
         this.clearCombatTargets(loser);
 
-        creditPlayer.kills++;
-        if (!creditPlayer.killTimestamps) creditPlayer.killTimestamps = [];
-        creditPlayer.killTimestamps.push(Date.now());
-        creditPlayer.currentMicro += 5;
-        // Stat PERSONAL (ranking de Headshot %, etc.) — siempre individual, independiente del equipo.
-        creditPlayer.globalPlayer.totalKills++;
-        if (creditPlayer.team && creditPlayer.teamRef) {
-            // Duos: la puntuación es del EQUIPO — una sola vez, no se le suma a cada jugador
-            // por separado (ver USER REQUEST: "el dúo tiene una puntuación conjunta").
-            creditPlayer.teamRef.totalKills++;
-            creditPlayer.teamRef.totalPoints += this.scoring.kill;
-        } else {
-            // (Bounty Cup: lo que vale cada uno según su puesto en el torneo al empezar la partida, cupRules.js)
-            const kp = this.bounty ? this.bounty[loser.globalPlayer?.id] ?? 0 : this.scoring.kill;
-            if (this.bounty) creditPlayer.bountyPts = (creditPlayer.bountyPts || 0) + kp;
-            creditPlayer.globalPlayer.totalPoints += kp;
-        }
+        this.creditKill(creditPlayer, loser, shot);
         winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
 
         // Loot Transfer & Stealing
