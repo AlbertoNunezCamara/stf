@@ -3592,10 +3592,10 @@ function getPlayerMostFrequentRival(p) {
 function buildHistorySectionHTML(history, activeMatchId) {
     const rows = (history || []).map(h => `<tr class="click" onclick="openMatch(${h.matchId}); fullLeaderboardModal.style.display='none';">
         <td>#${h.matchId}</td><td><span class="pd-place${h.rank === 1 ? ' win' : h.rank <= 3 ? ' top' : ''}">${statsOrd(h.rank)}</span></td>
-        <td>${h.kills}</td><td><b>${h.points < 0 ? '' : '+'}${h.points}</b></td><td>${formatTime(h.timeAlive)}</td></tr>`).join('');
-    const live = activeMatchId ? `<tr class="live"><td>#${activeMatchId}</td><td colspan="4">Jugando ahora</td></tr>` : '';
+        <td>${h.kills}</td><td><b>${h.points < 0 ? '' : '+'}${h.points}</b></td><td>${formatTime(h.timeAlive)}</td><td>${h.tourRank ? statsOrd(h.tourRank) : '–'}</td></tr>`).join('');
+    const live = activeMatchId ? `<tr class="live"><td>#${activeMatchId}</td><td colspan="5">Jugando ahora</td></tr>` : '';
     return `<div class="pd-box"><h4>Historial de partidas</h4>${rows || live ? `<table class="pd-table pd-hist">
-        <thead><tr><th>Partida</th><th>Puesto</th><th>Bajas</th><th>Puntos</th><th>Tiempo</th></tr></thead><tbody>${live}${rows}</tbody></table>` : '<div class="pd-empty">No hay partidas registradas.</div>'}</div>`;
+        <thead><tr><th>Partida</th><th>Puesto</th><th>Bajas</th><th>Puntos</th><th>Tiempo</th><th title="Puesto en la clasificación del torneo justo al caer en esa partida">Puesto en el torneo</th></tr></thead><tbody>${live}${rows}</tbody></table>` : '<div class="pd-empty">No hay partidas registradas.</div>'}</div>`;
 }
 
 // --- FICHA DE JUGADOR / DÚO (al pulsar una fila de la clasificación) ---

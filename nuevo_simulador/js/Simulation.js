@@ -425,6 +425,11 @@ export class Simulation {
 
     returnToQueue(entity, info = null) {
         this.noteLeader();
+        this._backToQueue(entity, info);
+        this.noteRank(entity);
+    }
+
+    _backToQueue(entity, info) {
         if (this.winners && this._winnersReturn(entity)) return;
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
@@ -519,6 +524,13 @@ export class Simulation {
         this.leaderSeen = this.elapsedMs();
         const last = this.leaderLog[this.leaderLog.length - 1];
         if (!last || last.id !== top.id) this.leaderLog.push({ id: top.id, at: this.leaderSeen });
+    }
+
+    // Puesto en la clasificación del torneo en el que se queda al acabar la partida (para su historial)
+    noteRank(entity) {
+        const cmp = this.isDuos ? globalThis.compareTeamsByRank : globalThis.comparePlayersByRank;
+        const list = this.isDuos ? this.teams : this.allPlayers, h = entity && (entity.matchHistory || [])[0];
+        if (cmp && h && list) h.tourRank = 1 + list.filter(o => o !== entity && cmp(o, entity) < 0).length;
     }
 
     // Tiempo de torneo jugado (sin las pausas)
