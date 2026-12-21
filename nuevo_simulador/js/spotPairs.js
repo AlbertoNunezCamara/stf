@@ -43,6 +43,15 @@ export function closest(A, B) {
     }
     return best;
 }
+// Spot en el que ha caído alguien en (x, y): el del área, el más cercano si se ha quedado a menos de 24 m, o ninguno
+export const NO_SPOT = 'Fuera de los spots';
+export function landedAt(x, y) {
+    const names = Object.keys(CITY_AREAS).filter(isSpot), at = [[x, y], [x + 0.01, y], [x, y + 0.01]];
+    const inside = names.find(n => isWithinSpotArea(x, y, n));
+    if (inside) return inside;
+    const near = names.map(n => ({ n, d: closest(areaOf(n), at).d })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d < 3 ? near.n : NO_SPOT;
+}
 let _key = null, _near = null;
 function table() {
     const names = Object.keys(CITY_AREAS).filter(isSpot), polys = names.map(areaOf), key = JSON.stringify(polys);

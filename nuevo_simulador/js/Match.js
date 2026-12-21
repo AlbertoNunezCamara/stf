@@ -12,9 +12,16 @@ import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
+import { landedAt } from './spotPairs.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
+
+// Spots en los que cayó un dúo en la partida (para el historial)
+function spotsOf(a, b) {
+    const s = a.landSpot || a.spot, s2 = b && (b.landSpot || b.spot);
+    return s2 && s2 !== s ? { spot: s, spot2: s2 } : { spot: s };
+}
 
 export class Match {
     constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null) {
@@ -390,7 +397,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: loser.kills,
-                spot: loser.spot,
+                spot: loser.landSpot || loser.spot,
                 points: placementPts + this.killPoints(loser),
                 timestamp: Date.now(),
                 timeAlive: loser.timeAlive || 0
@@ -427,7 +434,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: teamKillsThisMatch,
-                spot: loser.spot, spot2: mate && mate.spot !== loser.spot ? mate.spot : undefined,
+                ...spotsOf(loser, mate),
                 points: placementPts + (teamKillsThisMatch * this.scoring.kill),
                 timestamp: Date.now(),
                 timeAlive: teamTimeAlive
@@ -440,7 +447,7 @@ export class Match {
                 matchId: this.id,
                 rank,
                 kills: snap.kills,
-                spot: mp.spot,
+                spot: mp.landSpot || mp.spot,
                 points: placementPts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
                 timestamp: Date.now(),
                 timeAlive: snap.timeAlive
@@ -513,6 +520,8 @@ export class Match {
 
             // Survival time tracking (seconds)
             p.timeAlive += dtSec;
+            // Un jugador de verdad cae donde quiere: se apunta en qué spot ha aterrizado (estadísticas)
+            if (p.isHuman && !p.landSpot && !p.inBus && !p.isFlying) p.landSpot = landedAt(p.x, p.y);
 
             // Con el mundo 3D: aterrizar en suelo libre y no quedarse nunca dentro de un muro
             if (World.ready && !p.inBus) {
@@ -1259,7 +1268,7 @@ export class Match {
                         matchId: this.id,
                         rank: 1,
                         kills: teamKillsThisMatch,
-                        spot: p.spot, spot2: mate && mate.spot !== p.spot ? mate.spot : undefined,
+                        ...spotsOf(p, mate),
                         points: pts + (teamKillsThisMatch * this.scoring.kill),
                         timestamp: Date.now(),
                         timeAlive: teamTimeAlive
@@ -1276,7 +1285,7 @@ export class Match {
                             matchId: this.id,
                             rank: 1,
                             kills: snap.kills,
-                            spot: mp.spot,
+                            spot: mp.landSpot || mp.spot,
                             points: pts + (snap.kills * this.scoring.kill), // informativo, no se suma a totalPoints
                             timestamp: Date.now(),
                             timeAlive: snap.timeAlive
@@ -1319,7 +1328,7 @@ export class Match {
                         matchId: this.id,
                         rank: 1,
                         kills: p.kills || 0,
-                        spot: p.spot,
+                        spot: p.landSpot || p.spot,
                         points: pts + this.killPoints(p),
                         timestamp: Date.now(), // para la gráfica de evolución de puntos (eje = tiempo real del torneo)
                         timeAlive: p.timeAlive || 0

@@ -425,6 +425,11 @@ export class Simulation {
 
     returnToQueue(entity, info = null) {
         this.noteLeader();
+        this._backToQueue(entity, info);
+        this.noteRank(entity);
+    }
+
+    _backToQueue(entity, info) {
         if (this.winners && this._winnersReturn(entity)) return;
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
@@ -519,6 +524,20 @@ export class Simulation {
         this.leaderSeen = this.elapsedMs();
         const last = this.leaderLog[this.leaderLog.length - 1];
         if (!last || last.id !== top.id) this.leaderLog.push({ id: top.id, at: this.leaderSeen });
+    }
+
+    // Puesto en la clasificación del torneo (para el historial): en un open, el que tiene justo al caer; en un
+    // lobby cerrado, el que tiene cuando acaba la partida para todos (se apunta a la vez, al volver el ganador)
+    noteRank(entity) {
+        const cmp = this.isDuos ? globalThis.compareTeamsByRank : globalThis.comparePlayersByRank;
+        const list = this.isDuos ? this.teams : this.allPlayers, h = entity && (entity.matchHistory || [])[0];
+        if (!cmp || !h || !list) return;
+        if (this.lobbyType !== 'closed') { h.tourRank = 1 + list.filter(o => o !== entity && cmp(o, entity) < 0).length; return; }
+        if (h.rank !== 1) return;
+        [...list].sort(cmp).forEach((o, i) => {
+            const own = (o.matchHistory || [])[0];
+            if (own && own.matchId === h.matchId && !own.prevDay) own.tourRank = i + 1;
+        });
     }
 
     // Tiempo de torneo jugado (sin las pausas)

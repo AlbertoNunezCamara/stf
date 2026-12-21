@@ -128,6 +128,7 @@ export class MatchPlayer {
         this.confidence = 0.0;
         this.killTimestamps = [];
         this.lastAttacker = null;
+        this.landSpot = null;   // spot en el que ha caído el jugador humano (Match.js)
         this.knockedBy = null; this._shot = null;   // quién le derribó y el último tiro que recibió (Match.js)
         this.lastAttackerTime = 0;
         this.hasHealedSinceDamage = false;

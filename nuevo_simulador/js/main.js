@@ -2714,70 +2714,6 @@ const STATS_CHART_PALETTE = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef444
 
 // Gráfica de líneas SVG reutilizable (evolución de puntos, evolución del corte...).
 // series: [{ label, color, points: [{x, y}] }]. xFormat formatea las etiquetas del eje X.
-function buildLineChartSVG(series, { width = 760, height = 260, xFormat = (v) => Math.round(v), yFormat = (v) => Math.round(v) } = {}) {
-    const usable = series.filter(s => s.points && s.points.length > 0);
-    if (usable.length === 0) {
-        return '<div style="padding:2rem;text-align:center;color:var(--text-secondary);">Todavía no hay datos suficientes.</div>';
-    }
-
-    const allX = usable.flatMap(s => s.points.map(p => p.x));
-    const allY = usable.flatMap(s => s.points.map(p => p.y));
-    const minX = Math.min(...allX), maxX = Math.max(...allX, minX + 1);
-    const minY = Math.min(0, ...allY), maxY = Math.max(...allY, minY + 1);
-
-    const padL = 46, padR = 16, padT = 16, padB = 30;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const scaleX = (x) => padL + (maxX === minX ? plotW / 2 : (x - minX) / (maxX - minX) * plotW);
-    const scaleY = (y) => padT + plotH - (maxY === minY ? 0 : (y - minY) / (maxY - minY) * plotH);
-
-    const ySteps = 4;
-    const gridLines = [];
-    for (let i = 0; i <= ySteps; i++) {
-        const val = minY + (maxY - minY) * (i / ySteps);
-        const y = scaleY(val);
-        gridLines.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`);
-        gridLines.push(`<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--text-secondary)">${escapeHtml(String(yFormat(val)))}</text>`);
-    }
-
-    const xSteps = 5;
-    const xTicks = [];
-    for (let i = 0; i <= xSteps; i++) {
-        const val = minX + (maxX - minX) * (i / xSteps);
-        const x = scaleX(val);
-        xTicks.push(`<text x="${x.toFixed(1)}" y="${height - padB + 16}" text-anchor="middle" font-size="10" fill="var(--text-secondary)">${escapeHtml(String(xFormat(val)))}</text>`);
-    }
-
-    const paths = usable.map(s => {
-        const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${scaleX(p.x).toFixed(1)} ${scaleY(p.y).toFixed(1)}`).join(' ');
-        return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
-    }).join('');
-
-    const legend = usable.map(s => `
-        <span style="display:inline-flex; align-items:center; gap:0.35rem; margin-right:1.1rem; font-size:0.75rem; color:var(--text-secondary);">
-            <span style="width:10px; height:10px; border-radius:50%; background:${s.color}; display:inline-block;"></span>${escapeHtml(s.label)}
-        </span>`).join('');
-
-    return `
-        <svg viewBox="0 0 ${width} ${height}" style="width:100%; height:auto; display:block;">
-            ${gridLines.join('')}
-            ${xTicks.join('')}
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${height - padB}" stroke="rgba(255,255,255,0.15)"/>
-            <line x1="${padL}" y1="${height - padB}" x2="${width - padR}" y2="${height - padB}" stroke="rgba(255,255,255,0.15)"/>
-            ${paths}
-        </svg>
-        <div style="margin-top:0.6rem; display:flex; flex-wrap:wrap;">${legend}</div>
-    `;
-}
-
-// Formatea ms transcurridos como MM:SS para el eje X de la gráfica de puntos.
-function formatChartElapsedMs(ms) {
-    const totalSeconds = Math.max(0, Math.round(ms / 1000));
-    const m = Math.floor(totalSeconds / 60);
-    const s = totalSeconds % 60;
-    return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 // El mapa mide 100x100 unidades == 5km x 5km, así que 1 unidad = 0.05 km.
 const MAP_UNIT_TO_KM = 0.05;
 
@@ -2819,29 +2755,35 @@ const statsTeamName = (t) => `${t.player1.nombre} x ${t.player2.nombre}`;
 // Puntos por colocación de un jugador (o dúo): lo sumado con sus puestos, sin las bajas
 const placementPointsOf = (e) => (e.matchHistory || []).reduce((s, h) => s + (sim.scoring.placements[h.rank] || 0), 0);
 
-function buildRankingsHTML() {
-    if (!sim) return '';
+// Las estadísticas del torneo: los tops 5, la ficha de cada jugador y el comparador.
+// team: va por dúo en los torneos de dúos (la puntuación es conjunta); el resto, siempre por jugador.
+// better: 1 si más es mejor, -1 si es peor (sin él, ni una cosa ni otra)
+function statLists() {
     const isDuos = statsDuos(), minus = !!sim.reverse;   // (Reverse Cup: los puestos restan)
-    const me = statsMe(), myTeam = me && isDuos ? sim.teams.find(t => t.player1.id === me.id || t.player2.id === me.id) || null : null;
     const n = v => `${Math.round(v)}`;
-    // team: va por dúo en los torneos de dúos (la puntuación es conjunta); el resto, siempre por jugador
-    const lists = [
-        { title: 'Bajas en el Torneo', icon: 'fa-skull', color: '#fb7185', key: p => p.totalKills || 0, fmt: n },
-        { title: 'Baja Más Lejana', icon: 'fa-location-crosshairs', color: '#22d3ee', key: p => p.longestKill || 0, fmt: v => `${Math.round(v)} m` },
-        { title: minus ? 'Puntos Restados sin Bajas' : 'Puntos sin Contar Bajas', icon: 'fa-medal', color: '#34d399', team: true, key: e => placementPointsOf(e) * (minus ? -1 : 1), fmt: v => `${minus && v > 0 ? '−' : ''}${Math.round(v)} pts` },
+    return [
+        { title: 'Bajas en el Torneo', icon: 'fa-skull', color: '#fb7185', better: 1, key: p => p.totalKills || 0, fmt: n },
+        { title: 'Baja Más Lejana', icon: 'fa-location-crosshairs', color: '#22d3ee', better: 1, key: p => p.longestKill || 0, fmt: v => `${Math.round(v)} m` },
+        { title: minus ? 'Puntos Restados sin Bajas' : 'Puntos sin Contar Bajas', icon: 'fa-medal', color: '#34d399', team: true, better: 1, key: e => placementPointsOf(e) * (minus ? -1 : 1), fmt: v => `${minus && v > 0 ? '−' : ''}${Math.round(v)} pts` },
         { title: 'Materiales Gastados', icon: 'fa-cubes', color: '#d6a067', key: p => p.matsSpent || 0, fmt: n },
         isDuos && { title: 'Reanimados en Furgoneta', icon: 'fa-shuttle-van', color: '#38bdf8', key: p => p.timesRebooted || 0, fmt: v => `${v} ${v === 1 ? 'vez' : 'veces'}` },
-        { title: 'Daño Infligido', icon: 'fa-hand-fist', color: '#ef4444', key: p => p.totalDamageDealt || 0, fmt: n },
-        { title: 'Daño Recibido', icon: 'fa-shield-alt', color: '#f59e0b', key: p => p.totalDamageTaken || 0, fmt: n },
+        { title: 'Daño Infligido', icon: 'fa-hand-fist', color: '#ef4444', better: 1, key: p => p.totalDamageDealt || 0, fmt: n },
+        { title: 'Daño Recibido', icon: 'fa-shield-alt', color: '#f59e0b', better: -1, key: p => p.totalDamageTaken || 0, fmt: n },
         { title: 'Distancia Recorrida', icon: 'fa-route', color: '#3b82f6', key: p => p.totalDistanceTraveled || 0, fmt: v => `${(v * MAP_UNIT_TO_KM).toFixed(2)} km` },
-        { title: 'Tiempo en Tormenta', icon: 'fa-cloud-showers-heavy', color: '#8b5cf6', key: p => p.totalTimeInStorm || 0, fmt: v => formatTime(v / 1000) },
+        { title: 'Tiempo en Tormenta', icon: 'fa-cloud-showers-heavy', color: '#8b5cf6', better: -1, key: p => p.totalTimeInStorm || 0, fmt: v => formatTime(v / 1000) },
         // Headshot %: requiere al menos 3 kills para entrar en el ranking, para que una sola
         // baja con suerte no aparezca como "100%" por delante de jugadores con más muestra.
-        { title: 'Headshot %', icon: 'fa-crosshairs', color: '#f43f5e', key: p => (p.totalKills || 0) >= 3 ? (p.totalHeadshots || 0) / p.totalKills * 100 : 0, fmt: v => `${v.toFixed(1)}%` },
-        { title: 'Cofres Abiertos', icon: 'fa-box-open', color: '#eab308', key: p => p.totalChestsOpened || 0, fmt: n },
-        { title: 'Daño por Storm Surge', icon: 'fa-bolt', color: '#a855f7', key: p => p.totalStormSurgeDamageTaken || 0, fmt: n },
-        { title: 'High Kill Win', icon: 'fa-crown', color: '#fbbf24', team: true, key: e => e.bestWinKills || 0, fmt: v => `${Math.round(v)} kills` }
+        { title: 'Headshot %', icon: 'fa-crosshairs', color: '#f43f5e', better: 1, key: p => (p.totalKills || 0) >= 3 ? (p.totalHeadshots || 0) / p.totalKills * 100 : 0, fmt: v => `${v.toFixed(1)}%` },
+        { title: 'Cofres Abiertos', icon: 'fa-box-open', color: '#eab308', better: 1, key: p => p.totalChestsOpened || 0, fmt: n },
+        { title: 'Daño por Storm Surge', icon: 'fa-bolt', color: '#a855f7', better: -1, key: p => p.totalStormSurgeDamageTaken || 0, fmt: n },
+        { title: 'High Kill Win', icon: 'fa-crown', color: '#fbbf24', team: true, better: 1, key: e => e.bestWinKills || 0, fmt: v => `${Math.round(v)} kills` }
     ].filter(Boolean);
+}
+
+function buildRankingsHTML() {
+    if (!sim) return '';
+    const isDuos = statsDuos(), lists = statLists();
+    const me = statsMe(), myTeam = me && isDuos ? sim.teams.find(t => t.player1.id === me.id || t.player2.id === me.id) || null : null;
 
     return `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1rem;">
         ${lists.map(l => l.team && isDuos ? renderRankingCard(l, [...sim.teams], myTeam, statsTeamName) : renderRankingCard(l, [...sim.allPlayers], me, p => p.nombre)).join('')}
@@ -2900,11 +2842,9 @@ function buildStatsHeaderHTML() {
 
 // Puntos y bajas de media por partida según el spot en el que se cayó de verdad en cada una (historial).
 // En Duos va por EQUIPO; si cada uno cayó en un spot, la partida cuenta en los dos.
-function buildSpotPerformanceHTML() {
-    if (!sim) return '';
-    const isDuos = statsDuos();
+function spotAverages(units) {
     const bySpot = {};
-    (isDuos ? sim.teams : sim.allPlayers).forEach(u => (u.matchHistory || []).forEach(h => {
+    units.forEach(u => (u.matchHistory || []).forEach(h => {
         const main = h.spot || u.spot;   // (partidas de guardados antiguos: su spot de ahora)
         new Set([main, h.spot2]).forEach(spot => {
             if (!spot) return;
@@ -2914,11 +2854,12 @@ function buildSpotPerformanceHTML() {
             b.totalKills += h.kills || 0;
         });
     }));
-    const rows = Object.entries(bySpot).map(([spot, b]) => ({
-        spot, count: b.count,
-        avgPts: b.count ? b.totalPts / b.count : 0,
-        avgKills: b.count ? b.totalKills / b.count : 0
-    })).sort((a, b) => b.avgPts - a.avgPts);
+    return Object.entries(bySpot).map(([spot, b]) => ({ spot, count: b.count, avgPts: b.totalPts / b.count, avgKills: b.totalKills / b.count }));
+}
+
+function buildSpotPerformanceHTML() {
+    if (!sim) return '';
+    const rows = spotAverages(statsDuos() ? sim.teams : sim.allPlayers).sort((a, b) => sim.reverse ? a.avgPts - b.avgPts : b.avgPts - a.avgPts);
 
     if (rows.length === 0) return '<div style="padding:1rem;color:var(--text-secondary);">Sin datos</div>';
 
@@ -2939,6 +2880,78 @@ function buildSpotPerformanceHTML() {
             </tr>`).join('')}</tbody>
         </table>
     </div>`;
+}
+
+// --- Comparar dos jugadores o dos dúos (modal de estadísticas) ---
+let compareSel = { mode: 'duos', a: null, b: null };
+const compareDuos = () => statsDuos() && compareSel.mode === 'duos';
+const compareRanked = () => compareDuos() ? sim.teams.map(computeDuoStats).sort(compareDuoStats).map(r => r.team)
+    : statsDuos() ? [...sim.allPlayers].sort((a, b) => (b.totalKills || 0) - (a.totalKills || 0)) : [...sim.allPlayers].sort(comparePlayersByRank);
+
+// Los dos datos de un dúo juntos, con la misma forma que un jugador (statLists)
+function teamAsPlayer(t) {
+    const P = [t.player1, t.player2], o = { matchHistory: t.matchHistory, bestWinKills: t.bestWinKills };
+    ['totalKills', 'matsSpent', 'timesRebooted', 'totalDamageDealt', 'totalDamageTaken', 'totalDistanceTraveled', 'totalTimeInStorm', 'totalHeadshots', 'totalChestsOpened', 'totalStormSurgeDamageTaken']
+        .forEach(k => { o[k] = P.reduce((s, p) => s + (p[k] || 0), 0); });
+    o.longestKill = Math.max(...P.map(p => p.longestKill || 0));
+    return o;
+}
+
+// Los selectores: al abrir el modal y al cambiar entre dúos y jugadores (no en cada refresco)
+function renderCompareControls() {
+    const box = document.getElementById('stats-compare-controls');
+    if (!box) return;
+    const list = compareRanked(), duos = compareDuos(), me = statsMe();
+    const mine = me && (duos ? list.find(t => t.player1 === me || t.player2 === me) : list.find(p => p === me));
+    const has = (id) => list.some(u => u.id === id);
+    if (!has(compareSel.a)) compareSel.a = (mine || list[0])?.id ?? null;
+    if (!has(compareSel.b) || compareSel.b === compareSel.a) compareSel.b = list.find(u => u.id !== compareSel.a)?.id ?? null;
+    const opts = (sel) => [...list].map(u => ({ id: u.id, n: duos ? statsTeamName(u) : u.nombre })).sort((a, b) => a.n.localeCompare(b.n, 'es'))
+        .map(o => `<option value="${o.id}"${o.id === sel ? ' selected' : ''}>${escapeHtml(o.n)}</option>`).join('');
+    box.innerHTML = `${statsDuos() ? `<div class="cmp-mode">${[['duos', 'Dúos'], ['players', 'Jugadores']].map(([m, t]) => `<button type="button" class="${compareSel.mode === m ? 'active' : ''}" data-mode="${m}">${t}</button>`).join('')}</div>` : ''}
+        <div class="cmp-pick"><select data-side="a" aria-label="Primero">${opts(compareSel.a)}</select><span>VS</span><select data-side="b" aria-label="Segundo">${opts(compareSel.b)}</select></div>`;
+    box.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        compareSel = { mode: b.dataset.mode, a: null, b: null };
+        renderCompareControls(); renderCompareResult();
+    }));
+    box.querySelectorAll('select').forEach(s => s.addEventListener('change', () => {
+        const side = s.dataset.side, other = side === 'a' ? 'b' : 'a', id = Number(s.value);
+        if (compareSel[other] === id) compareSel[other] = compareSel[side];     // (elegir el del otro lado: se cambian)
+        compareSel[side] = id;
+        renderCompareControls(); renderCompareResult();
+    }));
+}
+
+function renderCompareResult() {
+    const el = document.getElementById('stats-compare-container');
+    if (!el) return;
+    const list = compareRanked(), duos = compareDuos(), loose = statsDuos() && !duos;   // loose: jugador suelto de un torneo de dúos (los puntos son del dúo)
+    const A = list.find(u => u.id === compareSel.a), B = list.find(u => u.id === compareSel.b);
+    if (!A || !B) { el.innerHTML = '<div class="pd-empty">Hacen falta al menos dos para comparar.</div>'; return; }
+    const minus = !!sim.reverse, val = (u, k) => u[k] || 0;
+    const time = (u) => duos ? computeDuoStats(u).avgTime : avgOf(u, 'totalTimeAlive') || 0;
+    const base = [
+        !loose && { title: 'Puesto', key: u => list.indexOf(u) + 1, fmt: statsOrd, better: -1, place: true },
+        !loose && { title: 'Puntos', key: u => val(u, 'totalPoints'), fmt: v => `${v}`, better: minus ? -1 : 1 },
+        { title: 'Partidas', key: u => val(u, 'gamesPlayed'), fmt: v => `${v}` },
+        !loose && { title: 'Victorias', key: u => val(u, 'totalWins'), fmt: v => `${v}`, better: 1 },
+        !loose && { title: 'Puesto medio', key: u => avgOf(u, 'sumOfPlacements') || 0, fmt: v => v ? v.toFixed(1) : '–', better: -1, place: true },
+        { title: 'Bajas por partida', key: u => avgOf(u, 'totalKills') || 0, fmt: v => v.toFixed(1), better: 1 },
+        { title: 'Tiempo medio', key: time, fmt: formatTime, better: 1 }
+    ].filter(Boolean);
+    const sA = duos ? teamAsPlayer(A) : A, sB = duos ? teamAsPlayer(B) : B;
+    const row = (l, a, b) => buildVersusRow(l, l.key(a), l.key(b));
+    // Entre ellos: partidas en las que han coincidido y bajas del uno al otro
+    const ranks = new Map((B.matchHistory || []).map(h => [h.matchId, h.rank]));
+    const met = (A.matchHistory || []).filter(h => ranks.has(h.matchId)), mates = loose && sim.teams.some(t => (t.player1 === A && t.player2 === B) || (t.player1 === B && t.player2 === A));
+    const ids = (u) => new Set(duos ? [u.player1.id, u.player2.id] : [u.id]), iA = ids(A), iB = ids(B);
+    const killed = (x, y) => (sim.killLog || []).filter(k => x.has(k.killerId) && y.has(k.victimId)).length;
+    const vs = mates ? [] : [
+        { title: `Por delante del otro (${met.length} partida${met.length === 1 ? '' : 's'} juntos)`, key: u => met.filter(h => u === A ? h.rank < ranks.get(h.matchId) : h.rank > ranks.get(h.matchId)).length, fmt: v => `${v}`, better: 1 },
+        { title: 'Bajas al otro', key: u => u === A ? killed(iA, iB) : killed(iB, iA), fmt: v => `${v}`, better: 1 }
+    ];
+    el.innerHTML = [['General', base, A, B], ['Entre ellos', vs, A, B], ['Estadísticas', statLists().filter(l => !loose || !l.team), sA, sB]]
+        .filter(g => g[1].length).map(([t, ls, a, b]) => `<h5>${t}</h5>${ls.map(l => row(l, a, b)).join('')}`).join('');
 }
 
 // Mapa de calor de muertes: bins de sim.deathHeatmap dibujados sobre el mapa del torneo.
@@ -3132,6 +3145,8 @@ function refreshStatsModalLiveData() {
     const rankingsEl = document.getElementById('stats-rankings-container');
     if (rankingsEl) rankingsEl.innerHTML = buildRankingsHTML();
 
+    renderCompareResult();
+
     const spotEl = document.getElementById('stats-spot-container');
     if (spotEl) spotEl.innerHTML = buildSpotPerformanceHTML();
 
@@ -3169,6 +3184,11 @@ function renderTournamentStatsModal() {
             <div id="stats-rankings-container"></div>
         </div>
 
+        <div>
+            <h3 style="margin:0 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">⚖️ Comparar</h3>
+            <div class="pd-box cmp"><div id="stats-compare-controls"></div><div id="stats-compare-container"></div></div>
+        </div>
+
         <div style="display:grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1.2fr); gap:1.5rem; align-items:start;">
             <div>
                 <h3 style="margin:0 0 0.75rem; font-size:1.05rem; color:var(--text-primary);">🗺️ Mapa de Calor de Muertes</h3>
@@ -3187,6 +3207,7 @@ function renderTournamentStatsModal() {
         </div>
     `;
 
+    renderCompareControls();
     refreshStatsModalLiveData();
 }
 
@@ -3414,6 +3435,8 @@ function showPlayerDetail(id) {
     if (leaderboardFiltersBar) leaderboardFiltersBar.style.display = 'none';
     playerDetailContainer.style.display = 'flex';
     btnBackLeaderboard.style.display = 'block';
+    playerDetailContainer.nextElementSibling.style.display = 'none';   // (el aviso de "haz clic en un jugador")
+    playerDetailContainer.scrollTop = 0;
     renderPlayerDetail(id);
 }
 
@@ -3424,6 +3447,8 @@ function showDuoDetail(teamId) {
     if (leaderboardFiltersBar) leaderboardFiltersBar.style.display = 'none';
     playerDetailContainer.style.display = 'flex';
     btnBackLeaderboard.style.display = 'block';
+    playerDetailContainer.nextElementSibling.style.display = 'none';   // (el aviso de "haz clic en un jugador")
+    playerDetailContainer.scrollTop = 0;
     renderDuoDetail(teamId);
 }
 
@@ -3433,6 +3458,7 @@ function hidePlayerDetail() {
     leaderboardTableContainer.style.display = 'block';
     if (leaderboardFiltersBar) leaderboardFiltersBar.style.display = 'flex';
     playerDetailContainer.style.display = 'none';
+    playerDetailContainer.nextElementSibling.style.display = '';
     btnBackLeaderboard.style.display = 'none';
     leaderboardTitle.textContent = "Clasificación General Extendida";
     leaderboardSubtitle.textContent = "Estadísticas detalladas de todos los competidores";
@@ -3527,37 +3553,8 @@ function renderDuoFullLeaderboard() {
     });
 }
 
-// --- ESTADÍSTICAS PERSONALIZADAS (detalle de jugador): Nemesis, Víctima favorita, Rival
-// más frecuente y Progresión de posición — se apoyan en sim.killLog y
-// sim.matchParticipants (ver Simulation.js/Match.js). ---
-
-// Nemesis: el jugador que más veces ha eliminado a "p".
-function getPlayerNemesis(p) {
-    if (!sim) return null;
-    const counts = new Map();
-    (sim.killLog || []).forEach(({ killerId, victimId }) => {
-        if (victimId === p.id) counts.set(killerId, (counts.get(killerId) || 0) + 1);
-    });
-    let bestId = null, bestCount = 0;
-    counts.forEach((count, id) => { if (count > bestCount) { bestCount = count; bestId = id; } });
-    if (!bestId) return null;
-    const player = sim.allPlayers.find(x => x.id === bestId);
-    return player ? { player, count: bestCount } : null;
-}
-
-// Víctima favorita: el jugador al que más veces ha eliminado "p".
-function getPlayerFavoriteVictim(p) {
-    if (!sim) return null;
-    const counts = new Map();
-    (sim.killLog || []).forEach(({ killerId, victimId }) => {
-        if (killerId === p.id) counts.set(victimId, (counts.get(victimId) || 0) + 1);
-    });
-    let bestId = null, bestCount = 0;
-    counts.forEach((count, id) => { if (count > bestCount) { bestCount = count; bestId = id; } });
-    if (!bestId) return null;
-    const player = sim.allPlayers.find(x => x.id === bestId);
-    return player ? { player, count: bestCount } : null;
-}
+// --- ESTADÍSTICAS PERSONALIZADAS (detalle de jugador): Rival más frecuente
+// e historial — se apoyan en sim.matchParticipants (ver Simulation.js/Match.js). ---
 
 // Rival más frecuente: con quién coincide más veces en lobby (sim.matchParticipants), y el
 // ratio de victorias entre ambos (quién saca mejor puesto más veces en esas partidas
@@ -3591,255 +3588,169 @@ function getPlayerMostFrequentRival(p) {
     return { player: rival, together: bestCount, pWins, rivalWins };
 }
 
-// Serie para la gráfica "Progresión de posición": una línea, x = tiempo real del torneo,
-// y = -posición (invertido para que "mejor puesto" quede arriba, como en un chart normal
-// donde "más" es mejor); yFormat en buildLineChartSVG lo vuelve a mostrar en positivo.
-// Genérico: construye la serie de línea "posición a lo largo del tiempo" a partir de
-// cualquier matchHistory (de un jugador o, en Duos, del EQUIPO — ambos tienen la misma forma).
-function buildPositionSeriesFromHistory(history, label, color = '#8b5cf6') {
-    if (!sim) return [];
-    const chrono = [...(history || [])]
-        .filter(h => h.timestamp && !h.prevDay)   // (prevDay: Día 1 de las Grand Finals)
-        .sort((a, b) => a.timestamp - b.timestamp);
-    if (chrono.length === 0) return [];
-
-    const pts = chrono.map(h => ({ x: Math.max(0, h.timestamp - sim.startTime), y: -h.rank }));
-    const nowElapsed = sim.isPaused ? (sim.pauseStartTime - sim.startTime) : (Date.now() - sim.startTime);
-    if (nowElapsed > pts[pts.length - 1].x) {
-        pts.push({ x: nowElapsed, y: pts[pts.length - 1].y });
-    }
-    return [{ label, color, points: pts }];
+// Historial de partidas: del jugador o, en Duos, del equipo entero
+function buildHistorySectionHTML(history, activeMatchId) {
+    const rows = (history || []).map(h => `<tr class="click" onclick="openMatch(${h.matchId}); fullLeaderboardModal.style.display='none';">
+        <td>#${h.matchId}</td><td><span class="pd-place${h.rank === 1 ? ' win' : h.rank <= 3 ? ' top' : ''}">${statsOrd(h.rank)}</span></td>
+        <td>${h.kills}</td><td><b>${h.points < 0 ? '' : '+'}${h.points}</b></td><td>${formatTime(h.timeAlive)}</td><td>${h.tourRank ? statsOrd(h.tourRank) : '–'}</td></tr>`).join('');
+    const live = activeMatchId ? `<tr class="live"><td>#${activeMatchId}</td><td colspan="5">Jugando ahora</td></tr>` : '';
+    return `<div class="pd-box"><h4>Historial de partidas</h4>${rows || live ? `<table class="pd-table pd-hist">
+        <thead><tr><th>Partida</th><th>Puesto</th><th>Bajas</th><th>Puntos</th><th>Tiempo</th><th title="Puesto en la clasificación del torneo ${sim.lobbyType === 'closed' ? 'al acabar esa partida' : 'justo al caer en esa partida'}">Puesto en el torneo</th></tr></thead><tbody>${live}${rows}</tbody></table>` : '<div class="pd-empty">No hay partidas registradas.</div>'}</div>`;
 }
 
-function buildPlayerPositionSeries(p) {
-    return buildPositionSeriesFromHistory(p.matchHistory, p.nombre, '#8b5cf6');
-}
+// --- FICHA DE JUGADOR / DÚO (al pulsar una fila de la clasificación) ---
 
-// Bloque compartido "Progresión de Posición" + "Historial de Partidas" — usado tanto para un
-// jugador (Solo) como para un EQUIPO entero (Duos: un solo historial/gráfica para el dúo, no
-// uno por jugador — ver USER REQUEST).
-function buildHistorySectionHTML(history, label, color, activeMatchId) {
-    return `
-        <div style="margin-top: 1.5rem; background: rgba(0,0,0,0.3); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
-            <h4 style="margin-top: 0; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem;">Progresión de Posición</h4>
-            <div style="margin-top: 1rem;">
-                ${buildLineChartSVG(buildPositionSeriesFromHistory(history, label, color), { xFormat: formatChartElapsedMs, yFormat: v => Math.round(-v) })}
-            </div>
+const statsOrd = (n) => `${n}.º`;
+const detailPts = (n) => `${n} pto${n === 1 ? '' : 's'}`;
+
+// Cabecera: puesto, cifras principales y la clasificación a su alrededor (el de delante, él y el de detrás), con el corte
+function buildHeroHTML(unit, ranked, nameOf, cards, extra = '') {
+    const i = ranked.indexOf(unit), pos = i + 1, pts = (u) => u.totalPoints || 0;
+    const gap = (o) => Math.abs(pts(unit) - pts(o)), zone = getCutoffZone(pos, ranked.length);
+    const from = Math.max(0, Math.min(i - 1, ranked.length - 3));
+    const near = ranked.slice(from, from + 3).map((u, k) => {
+        const p = from + k + 1, d = u === unit ? '' : gap(u) ? `${p < pos ? 'a' : 'le saca'} ${detailPts(gap(u))}` : 'empatados';
+        return `<div class="${u === unit ? 'me' : ''}"><span>${statsOrd(p)}</span><b>${escapeHtml(nameOf(u))}</b><em>${d}</em><strong>${pts(u)}</strong></div>`;
+    }).join('');
+    const chips = [];
+    if (sim.winners) { if (unit.winSeat) chips.push(['#fbbf24', 'Ya tiene plaza en la final']); }
+    else getActiveCutoffCuts().forEach(c => {
+        const inside = c.key === 'descend' ? pos < c.rank : pos <= c.rank;
+        const edge = c.key === 'descend' ? c.rank - 1 : c.rank;      // último puesto a salvo
+        const o = ranked[inside ? edge : edge - 1];                  // (dentro: el primero que se queda fuera; fuera: el último que entra)
+        if (o) chips.push([c.color, `${escapeHtml(c.label)} · top ${edge}: ${inside ? `dentro por <b>${detailPts(gap(o))}</b>` : `le faltan <b>${detailPts(gap(o))}</b>`}`]);
+    });
+    return `<div class="pd-hero" style="--c:${zone ? zone.color : 'var(--accent-color)'}">
+        <div class="pd-hero-rank"><b>${statsOrd(pos)}</b><span>de ${ranked.length}</span></div>
+        <div class="pd-hero-main">
+            <div class="pd-kpis">${cards.map(([label, value]) => `<div><b>${value}</b><span>${label}</span></div>`).join('')}</div>
+            ${extra}
+            ${chips.length ? `<div class="pd-chips">${chips.map(([c, t]) => `<span style="--c:${c}">${t}</span>`).join('')}</div>` : ''}
         </div>
-
-        <div style="margin-top: 2rem; background: rgba(0,0,0,0.3); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
-            <h4 style="margin-top: 0; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem;">Historial de Partidas</h4>
-            <div style="margin-top: 1rem;">
-                <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem; text-align: left;">
-                    <thead>
-                        <tr style="color: var(--text-secondary); border-bottom: 1px solid rgba(255,255,255,0.1);">
-                            <th style="padding: 0.75rem 0.5rem; width: 10%;">Partida</th>
-                            <th style="width: 25%;">Posición</th>
-                            <th style="width: 20%;">Bajas</th>
-                            <th style="width: 20%;">Puntos</th>
-                            <th style="width: 25%;">Tiempo Vivo</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${(() => {
-                            const activeMatchRow = activeMatchId
-                                ? `<tr style="border-bottom: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.05);">
-                                    <td style="padding: 0.75rem 0.5rem; color: #ef4444; font-weight: 600;">#${activeMatchId}</td>
-                                    <td style="color: #ef4444; font-weight: 600;">?</td>
-                                    <td style="color: #ef4444; font-weight: 600;">?</td>
-                                    <td style="color: #ef4444; font-weight: 600;">?</td>
-                                    <td style="color: #ef4444; font-weight: 600;">?</td>
-                                </tr>`
-                                : '';
-                            const finishedMatches = (history || []).length === 0
-                                ? `<tr><td colspan="5" style="text-align:center; padding: 2rem; color: var(--text-secondary);">No hay partidas registradas</td></tr>`
-                                : history.map(h => `
-                                    <tr style="border-bottom: 1px solid rgba(255,255,255,0.03); cursor: pointer;" class="hover-row" onclick="openMatch(${h.matchId}); fullLeaderboardModal.style.display='none';">
-                                        <td style="padding: 0.75rem 0.5rem;">#${h.matchId}</td>
-                                        <td style="color: ${h.rank === 1 ? 'var(--success-color)' : (h.rank <= 3 ? '#fbbf24' : 'white')}; font-weight: ${h.rank <= 3 ? '800' : '400'};">#${h.rank}</td>
-                                        <td>${h.kills} ☠️</td>
-                                        <td style="color: var(--accent-color); font-weight: 600;">${h.points < 0 ? '' : '+'}${h.points}</td>
-                                        <td style="color: #f59e0b;">${formatTime(h.timeAlive)}</td>
-                                    </tr>
-                                `).join('');
-                            return activeMatchRow + finishedMatches;
-                        })()}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
+        <div class="pd-near">${near}</div>
+    </div>`;
 }
+
+// Anillo: de dónde salen los puntos (colocación y bajas)
+function buildPointsDonutHTML(unit) {
+    const minus = !!sim.reverse, total = unit.totalPoints || 0;
+    const place = placementPointsOf(unit), kills = total - (sim.reverse?.start || 0) - place;
+    const parts = [['Colocación', Math.abs(place), '#34d399'], ['Bajas', Math.abs(kills), '#fb7185']];
+    const sum = parts[0][1] + parts[1][1], R = 52, L = 2 * Math.PI * R;
+    let from = 0;
+    const arcs = sum ? parts.filter(p => p[1] > 0).map(([, v, c]) => {
+        const len = v / sum * L, cut = len < L ? 3 : 0;      // (hueco entre los dos tramos)
+        const a = `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${c}" stroke-width="16" stroke-dasharray="${Math.max(1, len - cut).toFixed(2)} ${L.toFixed(2)}" stroke-dashoffset="${(-from).toFixed(2)}" transform="rotate(-90 70 70)"/>`;
+        from += len;
+        return a;
+    }).join('') : '';
+    return `<div class="pd-box pd-ring">
+        <h4>${minus ? 'Con qué resta puntos' : 'De dónde salen sus puntos'}</h4>
+        <div class="pd-donut">
+            <svg viewBox="0 0 140 140" role="img" aria-label="${parts.map(p => `${p[0]}: ${p[1]} puntos`).join(', ')}">
+                <circle cx="70" cy="70" r="${R}" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="16"/>${arcs}
+                <text x="70" y="74" text-anchor="middle" font-size="26" font-weight="800" fill="currentColor">${minus && sum ? '−' : ''}${sum}</text>
+                <text x="70" y="91" text-anchor="middle" font-size="11" fill="var(--text-secondary)">puntos</text>
+            </svg>
+            <div class="pd-legend">${parts.map(([l, v, c]) => `<div><i style="background:${c}"></i><span>${l}</span><b>${minus && v ? '−' : ''}${v}</b><em>${sum ? (l === 'Bajas' ? 100 - Math.round(parts[0][1] / sum * 100) : Math.round(v / sum * 100)) : 0}%</em></div>`).join('')}</div>
+        </div>
+    </div>`;
+}
+
+// Puesto de x en una estadística (0 si no tiene nada)
+const statPos = (l, x, items) => l.key(x) > 0 ? 1 + items.filter(o => l.key(o) > l.key(x)).length : 0;
+
+// Cada estadística, con una barra respecto al que más tiene del torneo y su puesto
+function buildStatGridHTML(title, lists, x, items) {
+    return `<div class="pd-box"><h4>${title}<small>La barra compara con el que más tiene</small></h4><div class="pd-stats">${lists.map(l => {
+        const pos = statPos(l, x, items), max = Math.max(...items.map(l.key)), pc = max > 0 ? Math.max(0, l.key(x)) / max * 100 : 0;
+        return `<div class="${pos && pos <= 3 && l.better !== -1 ? 'top' : ''}${l.better === -1 ? ' bad' : ''}">
+            <div><i class="fas ${l.icon}"></i><span>${l.title}</span><b>${l.fmt(l.key(x))}</b><em>${pos ? statsOrd(pos) : '–'}</em></div><u><i style="width:${pc.toFixed(1)}%"></i></u></div>`;
+    }).join('')}</div></div>`;
+}
+
+// Fila de dos enfrentados: barras desde el centro, en proporción al mayor de los dos (place: puestos, el menor llena la suya)
+function buildVersusRow(l, va, vb, noteA = '', noteB = '') {
+    const m = Math.max(Math.abs(va), Math.abs(vb)), d = l.better && l.fmt(va) !== l.fmt(vb) && !(l.place && (!va || !vb)) ? (va - vb) * l.better : 0;
+    const pc = (v) => l.place ? (v ? (Math.min(va || v, vb || v) / v) * 100 : 0) : m ? Math.abs(v) / m * 100 : 0;
+    const side = (v, cls, note, win) => `<div class="vs-${cls}${d ? (win ? ' win' : ' lose') : ''}"><b>${l.fmt(v)}</b>${note ? `<em>${note}</em>` : ''}<u><i style="width:${pc(v).toFixed(1)}%"></i></u></div>`;
+    return `<div class="vs-row">${side(va, 'a', noteA, d > 0)}<span>${l.title}</span>${side(vb, 'b', noteB, d < 0)}</div>`;
+}
+
+// Spots en los que ha caído, con su media por partida
+function buildOwnSpotsHTML(unit) {
+    const rows = spotAverages([unit]).sort((a, b) => b.count - a.count || b.avgPts - a.avgPts);
+    return `<div class="pd-box"><h4>Dónde cae</h4>${rows.length ? `<table class="pd-table">
+        <thead><tr><th>Spot</th><th>Caídas</th><th>Pts medios</th><th>Bajas medias</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td>${escapeHtml(r.spot)}<u class="pd-mini"><i style="width:${r.count / rows[0].count * 100}%"></i></u></td><td>${r.count}</td><td>${r.avgPts.toFixed(1)}</td><td>${r.avgKills.toFixed(1)}</td></tr>`).join('')}</tbody>
+    </table>` : '<div class="pd-empty">Todavía no ha acabado ninguna partida.</div>'}</div>`;
+}
+
+const buildSkillsLineHTML = (p) => {
+    const o = getOvrInfo(p);
+    return `<div class="pd-skills"><b style="--c:${o.color}">OVR ${o.ovr}</b><span>Micro <b>${p.baseMicro}</b></span><span>Macro <b>${p.baseMacro}</b></span><span>Game Sense <b>${p.baseGameSens}</b></span></div>`;
+};
+
+function buildRivalLineHTML(p) {
+    const r = getPlayerMostFrequentRival(p);
+    return `<div class="pd-rival"><i class="fas fa-users"></i> Rival más frecuente: ${r ? `<b>${escapeHtml(r.player.nombre)}</b> · ${r.together} partida${r.together === 1 ? '' : 's'} juntos · quedó por delante ${r.pWins}-${r.rivalWins}` : 'sin datos todavía'}</div>`;
+}
+
+const avgOf = (u, k) => u.gamesPlayed > 0 ? (u[k] || 0) / u.gamesPlayed : null;
 
 function renderPlayerDetail(id) {
     const p = sim.allPlayers.find(x => x.id === id);
     if (!p) return;
-
     leaderboardTitle.textContent = p.nombre;
-    leaderboardSubtitle.textContent = `Estadísticas Personalizadas Competitivas`;
-    playerDetailContainer.innerHTML = buildPlayerDetailHTML(p);
+    leaderboardSubtitle.textContent = 'Estadísticas del jugador en el torneo';
+    const g = p.gamesPlayed || 0, avg = (k, f) => g ? f(avgOf(p, k)) : '–';
+    playerDetailContainer.innerHTML = `<div class="pd">
+        ${buildHeroHTML(p, [...sim.allPlayers].sort(comparePlayersByRank), x => x.nombre, [['Puntos', p.totalPoints || 0], ['Partidas', g], ['Victorias', p.totalWins || 0], ['Bajas', p.totalKills || 0],
+            ['Puesto medio', avg('sumOfPlacements', v => v.toFixed(1))], ['Tiempo medio', avg('totalTimeAlive', formatTime)]], buildSkillsLineHTML(p))}
+        <div class="pd-two">${buildPointsDonutHTML(p)}${buildOwnSpotsHTML(p)}</div>
+        ${buildStatGridHTML('Estadísticas y puesto en el torneo', statLists(), p, sim.allPlayers)}
+        ${buildHistorySectionHTML(p.matchHistory, getPlayerActiveMatchId(p.id))}
+        ${buildRivalLineHTML(p)}
+    </div>`;
 }
 
-// Duos: detalle del EQUIPO — cabecera con stats combinadas + el detalle completo de CADA
-// jugador (reutilizando buildPlayerDetailHTML), uno debajo del otro.
+// Duos: lo del EQUIPO (puntos, puesto, spots, historial) y los dos jugadores enfrentados en columnas
 function renderDuoDetail(teamId) {
     const team = sim.teams.find(t => t.id === teamId);
     if (!team) return;
-    const d = computeDuoStats(team);
+    const d = computeDuoStats(team), name = statsTeamName(team), A = team.player1, B = team.player2;
+    leaderboardTitle.textContent = name;
+    leaderboardSubtitle.textContent = 'Estadísticas del dúo en el torneo';
 
-    leaderboardTitle.textContent = `${team.player1.nombre} x ${team.player2.nombre}`;
-    leaderboardSubtitle.textContent = `Estadísticas del Dúo`;
+    const all = statLists(), own = all.filter(l => !l.team);
+    const extra = { title: 'Tiempo medio', icon: 'fa-clock', color: '#f59e0b', key: p => avgOf(p, 'totalTimeAlive') || 0, fmt: formatTime, better: 1 };
+    const note = (l, x) => { const n = statPos(l, x, sim.allPlayers); return n ? statsOrd(n) : ''; };
+    const share = (label, key) => {
+        const a = key(A), b = key(B), pc = a + b > 0 ? Math.round(a / (a + b) * 100) : null;
+        return `<div class="pd-share"><div><b>${pc === null ? '–' : pc + '%'}</b><span>${label}</span><b>${pc === null ? '–' : 100 - pc + '%'}</b></div>
+            <div class="pd-bar">${pc === null ? '' : `<i style="width:${pc}%"></i><i></i>`}</div>
+            <div class="pd-sub"><span>${Math.round(a)}</span><span>${Math.round(b)}</span></div></div>`;
+    };
+    const reb = (p) => `<div><span>${escapeHtml(p.nombre)}</span><b>${p.timesRebooted || 0} ${p.timesRebooted === 1 ? 'vez' : 'veces'}</b></div>`;
 
-    const header = `
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1.5rem; margin-bottom: 2.5rem;">
-            <div style="background: rgba(236,72,153,0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid #ec4899; text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Puntos del Equipo</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: #ec4899;">${d.totalPoints}</div>
-            </div>
-            <div style="background: rgba(255,255,255,0.03); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Puesto Medio</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--text-primary);">${d.gamesPlayed > 0 ? '#' + d.avgPos.toFixed(2) : '-'}</div>
-            </div>
-            <div style="background: rgba(255,255,255,0.03); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Kills Combinadas</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--text-primary);">${d.totalKills}</div>
-            </div>
-            <div style="background: rgba(245, 158, 11, 0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid #f59e0b; text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Tiempo Medio</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: #f59e0b;">${d.gamesPlayed > 0 ? formatTime(d.avgTime) : '-'}</div>
-            </div>
-            <div style="background: rgba(16, 185, 129, 0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--success-color); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Partidas</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--success-color);">${d.gamesPlayed}</div>
+    playerDetailContainer.innerHTML = `<div class="pd">
+        ${buildHeroHTML(team, sim.teams.map(computeDuoStats).sort(compareDuoStats).map(r => r.team), statsTeamName, [['Puntos', d.totalPoints], ['Partidas', d.gamesPlayed], ['Victorias', d.totalWins], ['Bajas', d.totalKills],
+            ['Puesto medio', d.gamesPlayed ? d.avgPos.toFixed(1) : '–'], ['Tiempo medio', d.gamesPlayed ? formatTime(d.avgTime) : '–']])}
+        <div class="pd-two">
+            ${buildPointsDonutHTML(team)}
+            <div class="pd-box"><h4>Reparto del dúo</h4>
+                <div class="pd-names"><b>${escapeHtml(A.nombre)}</b><b>${escapeHtml(B.nombre)}</b></div>
+                ${share('Bajas', p => p.totalKills || 0)}${share('Daño', p => p.totalDamageDealt || 0)}
+                <div class="pd-reb"><h5><i class="fas fa-shuttle-van"></i> Devueltos en la furgoneta</h5>${reb(A)}${reb(B)}</div>
             </div>
         </div>
-    `;
-
-    // Historial de partidas y progresión de posición son del EQUIPO — uno solo, compartido
-    // por los dos jugadores (no uno por cada uno).
-    const activeMatchId = getPlayerActiveMatchId(team.player1.id) || getPlayerActiveMatchId(team.player2.id);
-    const teamHistorySection = buildHistorySectionHTML(team.matchHistory, `${team.player1.nombre} x ${team.player2.nombre}`, '#ec4899', activeMatchId);
-
-    const playerSection = (p) => `
-        <div style="margin-bottom: 2.5rem;">
-            <h3 style="margin: 0 0 1rem; padding-bottom: 0.5rem; border-bottom: 2px solid #ec4899; color: var(--text-primary);">${escapeHtml(p.nombre)}</h3>
-            ${buildPlayerDetailHTML(p, { hideTeamScoreCards: true })}
+        <div class="pd-box"><h4>Cara a cara<small>Con el puesto de cada uno en el torneo</small></h4>
+            <div class="vs-head"><div><b>${escapeHtml(A.nombre)}</b>${buildSkillsLineHTML(A)}</div><div><b>${escapeHtml(B.nombre)}</b>${buildSkillsLineHTML(B)}</div></div>
+            ${[...own, extra].map(l => buildVersusRow(l, l.key(A), l.key(B), note(l, A), note(l, B))).join('')}
         </div>
-    `;
-
-    playerDetailContainer.innerHTML = header + teamHistorySection + playerSection(team.player1) + playerSection(team.player2);
-}
-
-// hideTeamScoreCards: en Duos la puntuación/colocación/win-rate/historial/gráfica son del
-// EQUIPO (mostrados arriba, en renderDuoDetail — un único historial y gráfica compartidos,
-// no uno por jugador) — aquí, dentro de la sección personal de cada jugador, se ocultan esas
-// 3 tarjetas y el historial/gráfica (serían siempre 0 o redundantes) y solo se dejan las
-// stats que SÍ siguen siendo personales de verdad (kills propias, tiempo vivo propio).
-function buildPlayerDetailHTML(p, { hideTeamScoreCards = false } = {}) {
-    const avgPos = p.gamesPlayed > 0 ? (p.sumOfPlacements / p.gamesPlayed).toFixed(2) : '-';
-    const winRate = p.gamesPlayed > 0 ? ((p.totalWins / p.gamesPlayed) * 100).toFixed(1) + '%' : '0%';
-    const playerOvrInfo = getOvrInfo(p);
-    const nemesis = getPlayerNemesis(p);
-    const favoriteVictim = getPlayerFavoriteVictim(p);
-    const mostFrequentRival = getPlayerMostFrequentRival(p);
-
-    const scoreCardsHtml = hideTeamScoreCards ? '' : `
-            <div style="background: rgba(139, 92, 246, 0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--accent-color); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Puntos Totales</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--accent-color);">${p.totalPoints}</div>
-            </div>
-            <div style="background: rgba(255,255,255,0.03); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Puesto Medio</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--text-primary);">#${avgPos}</div>
-            </div>
-            <div style="background: rgba(16, 185, 129, 0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--success-color); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Win Rate</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--success-color);">${winRate}</div>
-            </div>`;
-
-    return `
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem;">
-            ${scoreCardsHtml}
-            <div style="background: rgba(255,255,255,0.03); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Kills Propias</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: var(--text-primary);">${p.totalKills}</div>
-            </div>
-            <div style="background: rgba(245, 158, 11, 0.1); padding: 1.5rem; border-radius: 12px; border: 1px solid #f59e0b; text-align: center;">
-                <div style="font-size: 0.8rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">Tiempo Medio</div>
-                <div style="font-size: 2.5rem; font-weight: 800; color: #f59e0b;">${p.gamesPlayed > 0 ? formatTime(p.totalTimeAlive / p.gamesPlayed) : '-'}</div>
-            </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
-            <div style="background: rgba(0,0,0,0.3); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
-                <h4 style="margin-top: 0; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem; display: flex; justify-content: space-between; align-items: center;">
-                    <span>Habilidades Base</span>
-                    <span title="OVR" style="font-size: 0.85rem; font-weight: 800; padding: 0.2rem 0.65rem; border-radius: 999px; background: ${playerOvrInfo.color}20; color: ${playerOvrInfo.color}; border: 1px solid ${playerOvrInfo.color}40;">OVR ${playerOvrInfo.ovr}</span>
-                </h4>
-                <div style="display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem;">
-                    <div>
-                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 0.25rem;">
-                            <span>Micro Game (Mecánicas)</span>
-                            <span style="color: var(--accent-color); font-weight: bold;">${p.baseMicro} / 100</span>
-                        </div>
-                        <div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
-                            <div style="width: ${p.baseMicro}%; height: 100%; background: var(--accent-color);"></div>
-                        </div>
-                    </div>
-                    <div>
-                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 0.25rem;">
-                            <span>Macro Game (Rotaciones)</span>
-                            <span style="color: var(--accent-color); font-weight: bold;">${p.baseMacro} / 100</span>
-                        </div>
-                        <div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
-                            <div style="width: ${p.baseMacro}%; height: 100%; background: var(--accent-color);"></div>
-                        </div>
-                    </div>
-                    <div>
-                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 0.25rem;">
-                            <span>Game Sens (Inteligencia)</span>
-                            <span style="color: var(--accent-color); font-weight: bold;">${p.baseGameSens} / 100</span>
-                        </div>
-                        <div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
-                            <div style="width: ${p.baseGameSens}%; height: 100%; background: var(--accent-color);"></div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div style="background: rgba(0,0,0,0.3); padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
-                <h4 style="margin-top: 0; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem;">Información del Jugador</h4>
-                <div style="margin-top: 1rem; display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.95rem;">
-                    <div><span style="color: var(--text-secondary);">Spot de caída:</span> <span style="color: var(--text-primary); font-weight: 600;">${p.spot}</span></div>
-                    <div><span style="color: var(--text-secondary);">Partidas disputadas:</span> <span style="color: var(--text-primary); font-weight: 600;">${p.gamesPlayed}</span></div>
-                    ${hideTeamScoreCards ? '' : `<div><span style="color: var(--text-secondary);">Puntos por partida (Media):</span> <span style="color: var(--accent-color); font-weight: 600;">${(p.totalPoints / (p.gamesPlayed || 1)).toFixed(1)}</span></div>`}
-                    <div><span style="color: var(--text-secondary);">Tiempo total vivo:</span> <span style="color: #f59e0b; font-weight: 600;">${formatTime(p.totalTimeAlive)}</span></div>
-                </div>
-            </div>
-        </div>
-
-        <div style="margin-top: 2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem;">
-            <div style="background: rgba(239,68,68,0.08); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(239,68,68,0.3);">
-                <div style="font-size: 0.78rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;"><i class="fas fa-skull"></i> Nemesis</div>
-                ${nemesis
-                    ? `<div style="font-size: 1.3rem; font-weight: 800; color: #ef4444;">${escapeHtml(nemesis.player.nombre)}</div><div style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.25rem;">Te ha eliminado ${nemesis.count} ${nemesis.count === 1 ? 'vez' : 'veces'}</div>`
-                    : `<div style="font-size: 0.85rem; color: var(--text-secondary);">Sin datos todavía</div>`}
-            </div>
-            <div style="background: rgba(16,185,129,0.08); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(16,185,129,0.3);">
-                <div style="font-size: 0.78rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;"><i class="fas fa-crosshairs"></i> Víctima Favorita</div>
-                ${favoriteVictim
-                    ? `<div style="font-size: 1.3rem; font-weight: 800; color: var(--success-color);">${escapeHtml(favoriteVictim.player.nombre)}</div><div style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.25rem;">Eliminado ${favoriteVictim.count} ${favoriteVictim.count === 1 ? 'vez' : 'veces'}</div>`
-                    : `<div style="font-size: 0.85rem; color: var(--text-secondary);">Sin datos todavía</div>`}
-            </div>
-            <div style="background: rgba(139,92,246,0.08); padding: 1.25rem; border-radius: 12px; border: 1px solid rgba(139,92,246,0.3);">
-                <div style="font-size: 0.78rem; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;"><i class="fas fa-users"></i> Rival Más Frecuente</div>
-                ${mostFrequentRival
-                    ? `<div style="font-size: 1.3rem; font-weight: 800; color: var(--accent-color);">${escapeHtml(mostFrequentRival.player.nombre)}</div><div style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.25rem;" title="Cara a cara: quién saca mejor puesto cuando coinciden en lobby">${mostFrequentRival.together} partida${mostFrequentRival.together === 1 ? '' : 's'} juntos · ${mostFrequentRival.pWins}-${mostFrequentRival.rivalWins}</div>`
-                    : `<div style="font-size: 0.85rem; color: var(--text-secondary);">Sin datos todavía</div>`}
-            </div>
-        </div>
-
-        ${hideTeamScoreCards ? '' : buildHistorySectionHTML(p.matchHistory, p.nombre, '#8b5cf6', getPlayerActiveMatchId(p.id))}
-    `;
+        <div class="pd-two">${buildOwnSpotsHTML(team)}${buildStatGridHTML('El dúo en el torneo', all.filter(l => l.team), team, sim.teams)}</div>
+        ${buildHistorySectionHTML(team.matchHistory, getPlayerActiveMatchId(A.id) || getPlayerActiveMatchId(B.id))}
+    </div>`;
 }
 
 function renderModalContent(match) {

@@ -610,6 +610,27 @@ class Career {
         return [...this.players].sort((a, b) => b.prPoints - a.prPoints || b.totalCareerKills - a.totalCareerKills);
     }
 
+    // Puestos que ha subido (+) o bajado (-) cada uno en el PR respecto a como estaba antes del último torneo.
+    // Se saca del historial: el PR de ese día sin lo que dio el torneo (si ese día hubo varios, sin todos ellos).
+    // Vacío si no hay ningún torneo anterior con el que comparar.
+    get prMoves() {
+        const key = d => d.year * 10000 + d.month * 100 + d.day, moves = new Map();
+        const all = this.players.flatMap(p => p.eventResults || []);
+        if (!all.length) return moves;
+        const last = all.reduce((a, r) => key(r.date) > key(a) ? r.date : a, all[0].date), day = key(last);
+        const old = r => key(r.date) !== day;
+        if (!all.some(old)) return moves;
+        const before = this.players.map(p => ({
+            id: p.id,
+            pr: Math.round(p.eventResults.filter(old).reduce((s, r) => s + r.prEarned * prDecayFactor(monthsBetween(r.date, last)), 0) * 10) / 10,
+            kills: Math.max(0, p.totalCareerKills - p.eventResults.reduce((s, r) => s + (old(r) ? 0 : r.kills || 0), 0))
+        })).sort((a, b) => b.pr - a.pr || b.kills - a.kills);
+        if (!before.some(b => b.pr > 0)) return moves;   // (todos empatados a 0: aún no había clasificación)
+        const was = new Map(before.map((b, i) => [b.id, i]));
+        this.prLeaderboard.forEach((p, i) => moves.set(p.id, was.get(p.id) - i));
+        return moves;
+    }
+
     // PR de un jugador a día de hoy: suma de los PR de todo su historial de eventos
     // (de todas las temporadas), cada uno decaído según su antigüedad respecto a currentDate.
     getPlayerPR(cp) {
@@ -2805,7 +2826,13 @@ function _openPRModal(career) {
     const body = document.getElementById('career-pr-body');
     if (!modal || !body) return;
 
-    const lb = career.prLeaderboard;
+    const lb = career.prLeaderboard, moves = career.prMoves;
+    const moveTag = (id) => {
+        const n = moves.get(id) || 0;
+        if (!n) return '';
+        const txt = `${n > 0 ? 'Ha subido' : 'Ha bajado'} ${Math.abs(n)} puesto${Math.abs(n) === 1 ? '' : 's'} con el último torneo`;
+        return `<span class="pr-move ${n > 0 ? 'up' : 'down'}" title="${txt}" aria-label="${txt}">${Math.abs(n)} <i class="fas fa-arrow-${n > 0 ? 'up' : 'down'}"></i></span>`;
+    };
 
     // Compute 1st/2nd/3rd counts
     // Podios de por vida (de todo el historial del jugador, no solo la temporada actual)
@@ -2834,6 +2861,7 @@ function _openPRModal(career) {
             <input type="text" class="fncs-search" id="pr-search" placeholder="Buscar jugador...">
             <table class="pr-modal-table">
                 <thead><tr>
+                    <th style="width: 52px;"></th>
                     <th style="width: 40px;">#</th>
                     <th class="pr-sortable${sortKey === 'name' ? ' pr-sorted' : ''}" data-sort="name">Jugador</th>
                     <th class="pr-sortable${sortKey === 'pr' ? ' pr-sorted' : ''}" data-sort="pr" style="text-align: right;">PR</th>
@@ -2848,6 +2876,7 @@ function _openPRModal(career) {
                         const pc = podiumCounts[p.id] || { first: 0, second: 0, third: 0 };
                         return `
                         <tr class="hover-row pr-player-row${p.isHuman ? ' pr-row-human' : ''}" data-player-id="${p.id}" data-nombre="${p.nombre.toLowerCase()}" style="cursor:pointer;">
+                            <td class="pr-move-cell">${['pr', 'name'].includes(sortKey) ? moveTag(p.id) : ''}</td>
                             <td style="font-weight: 800; color: ${i < 3 ? '#fbbf24' : 'var(--text-secondary)'};">${i + 1}</td>
                             <td style="font-weight: 700;">${p.nombre}${p.isHuman ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
                             <td style="text-align: right; font-weight: 800; color: var(--accent-color);">${p.prPoints}</td>
