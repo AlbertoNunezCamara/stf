@@ -111,7 +111,7 @@ const SEMIS = {
         { id: 'H1', who: { table: [1, L] }, cfg: { maxGames: 4 }, to: [['GF', n.heatGF], ['H2', L - n.heatGF]] },
         { id: 'H2', who: { table: [L + 1, L + n.entran] }, to: [['GF', n.heatGF], ['H3', L - n.heatGF]] },
         { id: 'H3', who: { table: [L + n.entran + 1, L + 2 * n.entran] }, to: [['GF', n.heatGF]] },
-    ].map((r, i) => ({ ...r, name: `FNCS Heat ${i + 1}`, preset: 'FNCS_HEAT_REBOOT', week: SEMIS_WEEK, day: VIE + i, pr: 3 })).concat(LCQ(n)),
+    ].map((r, i) => ({ cfg: { maxGames: 4 }, ...r, name: `FNCS Heat ${i + 1}`, preset: 'FNCS_HEAT_REBOOT', week: SEMIS_WEEK, day: VIE + i, pr: 3 })).concat(LCQ(n)),
     4: (n, L) => [
         { id: 'H1', name: 'FNCS Heat 1', preset: 'FNCS_HEAT', week: SEMIS_WEEK, day: SAB, pr: 3, who: { table: [1, L] }, to: [['GF', n.heatGF]] },
         ...LCQ(n),
