@@ -11,6 +11,8 @@ import * as TournamentPlay from './play/tournament.js';
 import { initOnlineTourney } from './play/net/tourney.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
 import { writeJson, readJson } from './storage.js';
+import { planTeams, isClosedDuos, spotsText, applyPick } from './spotPairs.js';
+import { drawSpotMap, mapReady, pickSpots, loadPick } from './spotMap.js';
 import { cupCompare, setReverse, winsLeft, isQualified, unitsLeft, BOUNTY_TIERS } from './cupRules.js';
 
 // Duos: paleta de colores para distinguir cada equipo en el mapa de la partida en vivo
@@ -1497,7 +1499,7 @@ function startTournament() {
         const involvedIds = new Set();
         chosenDuos.forEach(d => { involvedIds.add(d.player1Id); involvedIds.add(d.player2Id); });
         const playerDataList = allPlayersRoster.filter(p => involvedIds.has(p.id));
-        const duoPairs = chosenDuos.map(d => ({ player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot }));
+        const duoPairs = chosenDuos.map(d => ({ player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot, spot2: d.spot2 || undefined }));
 
         // "Participar yo" y/o el invitado online: su dúo cuenta para el mínimo (ver addHumanDuo)
         const mine = humanDuoCount();
@@ -1585,7 +1587,10 @@ function addHumanDuo(playerDataList, duoPairs) {
         humans.push({ id: mate.id, nombre: mate.nombre, microGame: mate.microGame, macroGame: mate.macroGame, gameSens: mate.gameSens, stats: mate.stats ? { ...mate.stats } : null, spot: mate.spot });
     }
     humans.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
-    duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: humans[0].spot || humans[1].spot || null });
+    // Spots marcados en el mapa: con dos jugadores reales en el dúo vale lo último que haya marcado cualquiera
+    const HOST = 999999, net = window.__netDuoPick?.() || {}, mine = humanIds.has(HOST) ? loadPick() : null;
+    const pick = (net.last && (net.last.by !== HOST || mine) && net.last) || (mine && { ...mine, by: HOST }) || net.guest;
+    duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: pick?.spot || humans[0].spot || humans[1].spot || null, spot2: pick?.spot2 || null, lead: pick?.by });
     return true;
 }
 
@@ -1655,12 +1660,13 @@ function createTournamentSim(players, config, Sim = Simulation) {
             players.find(p => p.id === pair.player1Id),
             players.find(p => p.id === pair.player2Id),
             pair.spot
-        ), { chemistry: pair.chem ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
+        ), { chemistry: pair.chem ?? null, spot2: pair.spot2, leadId: pair.lead ?? null })).filter(t => t.player1 && t.player2) // chemistry: química del dúo (0-6, Carrera)
         : [];
 
     // Elimination Cup: no se acaba por partidas jugadas, sino por eliminación (ver Simulation._elimReturn)
     const s = new Sim(players, config.elimination || config.winners ? 999 : config.maxGames, { ...config.scoring }, config.playersPerMatch, isDuos ? false : config.rebootMode, isDuos, teams);
     s.lobbyType = config.lobbyType || 'open'; // la IA juega distinto en un open y en una final (ai/Brain.js)
+    if (isDuos) planTeams(s);                  // dúos con dos spots pegados (spotPairs.js)
     s.presetId = config.presetId || null;      // (y con más cuidado cuanto más importante es el torneo)
     if (config.elimination) s.elimination = { ...config.elimination };
     if (config.winners) s.winners = { seats: config.winners.seats, done: [] };   // (copas especiales: cupRules.js)
@@ -1671,6 +1677,7 @@ function createTournamentSim(players, config, Sim = Simulation) {
     return s;
 }
 window.createTournamentSim = createTournamentSim;
+window.__inCareerTournament = () => currentCareerEventId != null;
 
 function launchTournament(playerDataList, config) {
     // Formatos de dúos de "Nuevo Torneo" (menu.js): añade aquí el dúo del jugador (los personalizados ya lo traen)
@@ -3367,7 +3374,8 @@ function populateLiveConfigUI() {
         individualSpotsContainer.innerHTML = '';
         const allSpots = Object.keys(CITY_AREAS).sort();
         
-        sim.allPlayers.forEach(p => {
+        if (sim.isDuos) renderLiveDuoSpots(individualSpotsContainer);   // (en dúos, el spot es del equipo)
+        else sim.allPlayers.forEach(p => {
             const div = document.createElement('div');
             div.className = 'player-spot-row hover-row';
             div.style.display = 'flex';
@@ -3518,6 +3526,10 @@ function applyLiveConfig() {
             } else {
                 p.spot = spotChange;
             }
+        });
+        // En dúos se cae en el spot del equipo
+        if (sim.isDuos) sim.teams.forEach(t => {
+            if (t !== sim.humanTeam) applyPick(sim, null, { spot: spotChange === 'RANDOM' ? spotList[Math.floor(Math.random() * spotList.length)] : spotChange }, t);
         });
         console.log(`Spots updated for all players: ${spotChange}`);
     } else {
@@ -5105,7 +5117,7 @@ function renderCustomDuoSelection() {
                 ${renderMini(p2)}
             </div>
             <div class="duo-frame-footer">
-                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${duo.spot || 'Sin spot'}</div>
+                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${spotsText(duo.spot, duo.spot2) || 'Sin spot'}</div>
             </div>
         `;
 
@@ -5457,161 +5469,36 @@ window.openSpotMapModal = function openSpotMapModal() {
     requestAnimationFrame(() => renderSpotMap());
 };
 
+// En dúos, un dúo por spot (o por sus dos spots); en solos, cada jugador. El dibujo, en spotMap.js
+function duoLabel(t) { return `${t.player1.nombre} x ${t.player2.nombre}`; }
+function duoUnits(except = null) {
+    return sim.teams.filter(t => t !== except).map(t => ({ label: duoLabel(t), spot: t.spot, spot2: isClosedDuos(sim) ? t.spot2 : null, me: t === sim.humanTeam }));
+}
 function renderSpotMap() {
-    if (!spotMapCanvas) return;
-    const ctx = spotMapCanvas.getContext('2d');
-    const w = spotMapCanvas.width = spotMapCanvas.offsetWidth;
-    const h = spotMapCanvas.height = spotMapCanvas.offsetHeight;
+    if (!spotMapCanvas || !sim) return;
+    const units = sim.isDuos && sim.teams?.length ? duoUnits() : sim.allPlayers.map(p => ({ label: p.nombre, spot: p.spot, me: p === sim.human }));
+    mapReady.then(() => drawSpotMap(spotMapCanvas, units));
+}
+window.openDuoSpotPick = (team) => pickSpots({
+    title: `Spots de ${duoLabel(team)}`, spot: team.spot, spot2: team.spot2, units: duoUnits(team), allow2: isClosedDuos(sim),
+    note: isClosedDuos(sim) ? 'Vale desde la próxima partida.' : 'Torneo abierto: aquí solo cuenta un spot.',
+});
 
-    // Draw map background
-    if (mapImage.complete && mapImage.naturalWidth > 0) {
-        ctx.drawImage(mapImage, 0, 0, w, h);
-    } else {
-        ctx.fillStyle = '#0c1220';
-        ctx.fillRect(0, 0, w, h);
-    }
-
-    // Add dark overlay for readability
-    ctx.fillStyle = 'rgba(0,0,0,0.30)';
-    ctx.fillRect(0, 0, w, h);
-
-    if (!sim) return;
-
-    // Build spot → players map — en Duos, por EQUIPO (spot del dúo, "P1 x P2"), no por el
-    // spot individual de cada jugador (que ya no es donde aterrizan — ver Team.js/Match.js).
-    const spotPlayers = {}; // spotName -> [etiqueta, ...]
-    if (sim.isDuos && sim.teams && sim.teams.length > 0) {
-        sim.teams.forEach(t => {
-            const spot = t.spot;
-            if (!spot) return;
-            if (!spotPlayers[spot]) spotPlayers[spot] = [];
-            spotPlayers[spot].push(`${t.player1.nombre} x ${t.player2.nombre}`);
+// Ajustes en vivo, en dúos: una fila por dúo con su mapa (se aplica al guardar el mapa)
+function renderLiveDuoSpots(box) {
+    sim.teams.forEach(t => {
+        const row = document.createElement('div');
+        row.className = 'player-spot-row hover-row live-duo-row';
+        row.setAttribute('data-player-name', duoLabel(t).toLowerCase());
+        row.innerHTML = '<span></span><button type="button" class="spot-pick-btn"></button>';
+        const btn = row.querySelector('button'), paint = () => { btn.textContent = '📍 ' + (spotsText(t.spot, t.spot2) || 'Sin spot'); };
+        row.querySelector('span').textContent = duoLabel(t);
+        paint();
+        btn.addEventListener('click', async () => {
+            const s = sim, p = await window.openDuoSpotPick(t);
+            if (p && sim === s) { applyPick(s, null, p, t); paint(); }
         });
-    } else {
-        sim.allPlayers.forEach(p => {
-            const spot = p.spot;
-            if (!spot) return;
-            if (!spotPlayers[spot]) spotPlayers[spot] = [];
-            spotPlayers[spot].push(p.nombre);
-        });
-    }
-
-    const pw = w / 100; // pixels per unit
-
-    // Draw each spot
-    Object.entries(SPOT_COORDS).forEach(([spotName, coords]) => {
-        const area = CITY_AREAS[spotName];
-        if (!area) return;
-
-        const cx = coords.x * pw;
-        const cy = coords.y * pw;
-        const players = spotPlayers[spotName] || [];
-        const count = players.length;
-
-        // Determine zone color
-        let zoneColor;
-        if (count === 0) {
-            zoneColor = 'rgba(255,255,255,0.22)';
-        } else if (count === 1) {
-            zoneColor = 'rgba(250,204,21,0.50)';
-        } else {
-            zoneColor = 'rgba(239,68,68,0.52)';
-        }
-
-        // Border color
-        let borderColor;
-        if (count === 0) {
-            borderColor = 'rgba(255,255,255,0.45)';
-        } else if (count === 1) {
-            borderColor = 'rgba(250,204,21,0.9)';
-        } else {
-            borderColor = 'rgba(239,68,68,0.9)';
-        }
-
-        // Draw spot area
-        ctx.save();
-        ctx.globalAlpha = 1;
-        if (area.radius) {
-            const r = area.radius * pw;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fillStyle = zoneColor;
-            ctx.fill();
-            ctx.strokeStyle = borderColor;
-            ctx.lineWidth = count > 0 ? 2 : 1;
-            ctx.stroke();
-        } else {
-            const halfW = (area.w / 2) * pw;
-            const halfH = (area.h / 2) * pw;
-            ctx.beginPath();
-            ctx.roundRect(cx - halfW, cy - halfH, halfW * 2, halfH * 2, 3);
-            ctx.fillStyle = zoneColor;
-            ctx.fill();
-            ctx.strokeStyle = borderColor;
-            ctx.lineWidth = count > 0 ? 2 : 1;
-            ctx.stroke();
-        }
-        ctx.restore();
-
-        // Draw player names inside / around spot
-        if (count === 0) return;
-
-        // Font settings
-        const fontSize = Math.max(9, Math.min(13, pw * 1.1));
-        ctx.font = `bold ${fontSize}px 'Outfit', 'Inter', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        // Layout: distribute names vertically centered on spot
-        const lineH = fontSize + 3;
-        const totalTextH = lineH * count;
-        const startY = cy - totalTextH / 2 + lineH / 2;
-
-        players.forEach((name, i) => {
-            const textY = startY + i * lineH;
-
-            // Determine text color based on count
-            let textColor = '#ffffff';
-            if (count === 1) textColor = '#fef08a'; // soft yellow
-            else textColor = '#fca5a5'; // soft red
-
-            // Shadow for contrast
-            ctx.shadowColor = 'rgba(0,0,0,0.9)';
-            ctx.shadowBlur = 4;
-            ctx.fillStyle = textColor;
-            ctx.fillText(name, cx, textY);
-            ctx.shadowBlur = 0;
-        });
-
-        // Draw spot name label below zone (small, secondary)
-        const labelY = cy + (area.radius ? area.radius * pw : (area.h / 2) * pw) + fontSize * 0.8;
-        ctx.font = `600 ${Math.max(7, fontSize - 3)}px 'Outfit', 'Inter', sans-serif`;
-        ctx.fillStyle = 'rgba(255,255,255,0.6)';
-        ctx.shadowColor = 'rgba(0,0,0,0.8)';
-        ctx.shadowBlur = 3;
-        ctx.fillText(spotName, cx, labelY);
-        ctx.shadowBlur = 0;
-    });
-
-    // Draw spot names even for empty spots (smaller, dimmer)
-    Object.entries(SPOT_COORDS).forEach(([spotName, coords]) => {
-        const area = CITY_AREAS[spotName];
-        if (!area) return;
-        if (spotPlayers[spotName] && spotPlayers[spotName].length > 0) return; // already drawn
-
-        const cx = coords.x * pw;
-        const cy = coords.y * pw;
-        const fontSize = Math.max(7, Math.min(10, pw * 0.85));
-        const labelY = cy + (area.radius ? area.radius * pw : (area.h / 2) * pw) + fontSize * 0.8;
-
-        ctx.font = `500 ${fontSize}px 'Outfit', 'Inter', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(255,255,255,0.38)';
-        ctx.shadowColor = 'rgba(0,0,0,0.6)';
-        ctx.shadowBlur = 2;
-        ctx.fillText(spotName, cx, labelY);
-        ctx.shadowBlur = 0;
+        box.appendChild(row);
     });
 }
 

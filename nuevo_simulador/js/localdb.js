@@ -161,7 +161,7 @@ export const duosDb = {
     addDuo(duo) {
         const list = loadAllDuos();
         const maxId = list.reduce((m, d) => Math.max(m, d.id || 0), 0);
-        const nuevo = { id: maxId + 1, player1Id: duo.player1Id, player2Id: duo.player2Id, spot: duo.spot };
+        const nuevo = { id: maxId + 1, player1Id: duo.player1Id, player2Id: duo.player2Id, spot: duo.spot, spot2: duo.spot2 || null };
         list.push(nuevo);
         saveAllDuos(list);
         return nuevo;
@@ -171,7 +171,7 @@ export const duosDb = {
         const list = loadAllDuos();
         const idx = list.findIndex(d => d.id === id);
         if (idx === -1) return null;
-        list[idx] = { id, player1Id: duo.player1Id, player2Id: duo.player2Id, spot: duo.spot };
+        list[idx] = { id, player1Id: duo.player1Id, player2Id: duo.player2Id, spot: duo.spot, spot2: duo.spot2 || null };
         saveAllDuos(list);
         return list[idx];
     },
@@ -210,7 +210,7 @@ export function importRosterData(data) {
     const jugadores = JSON.parse(JSON.stringify(data.jugadores));
     jugadores.forEach(j => normalizePlayerStats(j));
     saveAll(jugadores);
-    saveAllDuos(data.duos.map((d, i) => ({ id: Number.isFinite(d.id) ? d.id : i + 1, player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot || null })));
+    saveAllDuos(data.duos.map((d, i) => ({ id: Number.isFinite(d.id) ? d.id : i + 1, player1Id: d.player1Id, player2Id: d.player2Id, spot: d.spot || null, spot2: d.spot2 || null })));
     // Los jugadores de ejemplo que falten se borraron a propósito: que no vuelvan a añadirse
     try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
     return { jugadores: jugadores.length, duos: data.duos.length };

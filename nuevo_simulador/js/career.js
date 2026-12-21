@@ -5,13 +5,15 @@ import { dailySpotMoves, grandsNightMoves, recordEventSpotData, rememberTourname
 import { Player } from './Player.js';
 import { World } from './World.js';
 import { InstantSimulation } from './fast/InstantTournament.js';
-import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
+import { CITY_AREAS } from './constants_utils.js';
 import { writeJson, readJson, storageReport } from './storage.js';
 import { semisRounds, directSeats, SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js';
 import { seasonRounds, cleanCircuit } from './circuit.js';
 import { askCircuit, circuitHtml, formatTabs, passText } from './circuitUI.js';
 import { jugadoresDb } from './localdb.js';
 import { cupCompare } from './cupRules.js';
+import { planSeconds, spotsText, cleanPick, canPair } from './spotPairs.js';
+import { drawSpotMap, mapReady, pickSpots } from './spotMap.js';
 import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
 
 // --- CONSTANTS ---
@@ -566,6 +568,10 @@ class Career {
         const existing = (this.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === event.id);
         const snapshot = participants.map(p => [p.id, p.nombre, getOvr(p), (isDuos ? p.duoSpot || p.spot : p.spot) || '']);
         const duoTeams = isDuos ? event.duoTeams : undefined;
+        if (isDuos) {   // (5º dato: el segundo spot del dúo)
+            const second = this._duoSeconds(event, duoTeams);
+            snapshot.forEach(x => { const t = duoTeams.find(d => d.includes(x[0])), s = t && second[t.join('-')]; if (s) x.push(s); });
+        }
         if (existing) { existing.participants = snapshot; if (duoTeams) existing.duoTeams = duoTeams; return; }
         this.addBulletin({ type: 'spotMap', eventId: event.id, eventName: event.name, presetId: event.presetId, participants: snapshot, ...(duoTeams ? { duoTeams } : {}) });
     }
@@ -678,8 +684,9 @@ class Career {
         if (preset?.isDuos) {
             // En Duos cuenta para su spot de dúo (y no altera el descontento con su spot de solos)
             evPlayers.forEach(p => { p._soloSpot = p.spot; p._soloRestless = p._restless; p.spot = p.duoSpot || p.spot; });
+            for (const [a, b] of event.duoTeams || []) evPlayers.forEach(p => { if (p.id === a || p.id === b) p._second = event.duoSpots2?.[`${a}-${b}`]?.[1] || null; });
             recordEventSpotData(this, evPlayers, results, multiplier);
-            evPlayers.forEach(p => { p.spot = p._soloSpot; p._restless = p._soloRestless; delete p._soloSpot; delete p._soloRestless; });
+            evPlayers.forEach(p => { delete p._second; p.spot = p._soloSpot; p._restless = p._soloRestless; delete p._soloSpot; delete p._soloRestless; });
             afterDuoEvent(this, event, results);
         } else if (event.gfDay) {
             // Cada día cuenta para el spot con el que se jugó, con la clasificación de ese día
@@ -786,6 +793,27 @@ class Career {
         // Los clasificados siguen con la pareja con la que se clasificaron
         if (event.from) return event.from.flatMap(f => this._slice(f)).filter(u => u.length === 2);
         return currentDuoPairs(this);
+    }
+
+    // Dos spots pegados en un lobby cerrado de dúos: { 'idA-idB': segundo spot o null }. Los de los jugadores reales los
+    // marcan ellos (duoSpot2); los bots lo deciden al conocerse los rivales y lo mantienen si no cambia nada (spotPairs.js)
+    _duoSeconds(event, pairs) {
+        const cfg = this.eventConfig(event);
+        if (!cfg || !(cfg.lobbyType === 'closed' || pairs.length <= Math.floor(cfg.playersPerMatch / 2))) return {};
+        const old = event.duoSpots2 || {}, byId = new Map(this.players.map(p => [p.id, p]));
+        const units = pairs.map(([a, b]) => {
+            const pa = byId.get(a), pb = byId.get(b), key = `${a}-${b}`, spot = pa?.duoSpot || pa?.spot || null;
+            const real = [pa, pb].find(p => p?.isHuman || p?.duoPicked), was = old[key];
+            const spot2 = real ? (canPair(spot, real.duoSpot2) ? real.duoSpot2 : null) : was && was[0] === spot ? was[1] : undefined;
+            return { key, spot, spot2, real, ovr: ((pa ? getOvr(pa) : 50) + (pb ? getOvr(pb) : 50)) / 2 };
+        });
+        // (si alguien se ha puesto donde un bot tenía su segundo, lo vuelve a pensar)
+        const used = {};
+        units.forEach(u => { for (const s of [u.spot, u.spot2]) if (s) used[s] = (used[s] || 0) + 1; });
+        units.forEach(u => { if (!u.real && u.spot2 && used[u.spot2] > 1) u.spot2 = undefined; });
+        planSeconds(units);
+        event.duoSpots2 = Object.fromEntries(units.map(u => [u.key, [u.spot, u.spot2]]));
+        return Object.fromEntries(units.map(u => [u.key, u.spot2]));
     }
 
     // --- Saltar días: avanza día a día hasta targetDay (día de la temporada), simulando los eventos que se
@@ -1213,12 +1241,13 @@ class Career {
         }
         if (config.isDuos) {
             const inEvent = new Set(playerDataList.map(p => p.id));
-            launchConfig.duoPairs = this._duoPairsFor(event)
-                .filter(([a, b]) => inEvent.has(a) && inEvent.has(b))
+            const pairs = this._duoPairsFor(event).filter(([a, b]) => inEvent.has(a) && inEvent.has(b));
+            const second = this._duoSeconds(event, pairs);
+            launchConfig.duoPairs = pairs
                 .map(([a, b]) => {
                     const pa = this.players.find(p => p.id === a), pb = this.players.find(p => p.id === b);
                     // chem (0-6): química del dúo, para que la IA se entienda mejor en partida
-                    return { player1Id: a, player2Id: b, spot: pa?.duoSpot || pa?.spot, chem: pa && pb ? Math.round(chemistryOf(this, pa, pb) * 10) / 10 : 0 };
+                    return { player1Id: a, player2Id: b, spot: pa?.duoSpot || pa?.spot, spot2: second[`${a}-${b}`] || null, lead: pa?.duoLead ?? pb?.duoLead ?? null, chem: pa && pb ? Math.round(chemistryOf(this, pa, pb) * 10) / 10 : 0 };
                 });
         }
         return { playerDataList, launchConfig };
@@ -2189,7 +2218,7 @@ function renderCareerUI(career) {
             </div>
             <div style="padding: 0.75rem 1rem 0.9rem;">
                 <canvas id="career-spotmap-canvas" style="width: min(100%, calc(96vh - 9.5rem)); aspect-ratio: 1 / 1; border-radius: 10px; display: block; margin: 0 auto;"></canvas>
-                <div class="career-spotmap-legend"><span><i style="background:rgba(255,255,255,0.4)"></i> Libre</span><span><i style="background:rgba(250,204,21,0.8)"></i> 1 jugador</span><span><i style="background:rgba(239,68,68,0.8)"></i> Compartido</span></div>
+                <div class="career-spotmap-legend"><span><i style="background:rgba(255,255,255,0.4)"></i> Libre</span><span><i style="background:rgba(250,204,21,0.8)"></i> Ocupado</span><span><i style="background:rgba(239,68,68,0.8)"></i> Compartido</span></div>
             </div>
         </div>
     </div>
@@ -2484,7 +2513,7 @@ function _openBulletinModal(career, filter = 'all') {
             const units = _spotMapEntries(e.participants || [], e.duoTeams);
             const duos = units.filter(u => u.ids.length === 2).length;
             const counts = {};
-            units.forEach(u => { if (u.spot) counts[u.spot] = (counts[u.spot] || 0) + 1; });
+            units.forEach(u => { for (const s of [u.spot, u.spot2]) if (s) counts[s] = (counts[s] || 0) + 1; });
             const shared = Object.values(counts).filter(c => c > 1).length;
             return `<div class="career-bulletin-item">
                 <div class="career-bulletin-icon" style="color:#60a5fa;"><i class="fas fa-map"></i></div>
@@ -2549,7 +2578,6 @@ function _openBulletinModal(career, filter = 'all') {
     modal.classList.add('active');
 }
 
-let _spotMapImg = null;
 
 function _openSpotMapModal(career, entry) {
     const modal = document.getElementById('career-spotmap-modal');
@@ -2557,74 +2585,23 @@ function _openSpotMapModal(career, entry) {
     if (!modal || !canvas) return;
     document.getElementById('career-spotmap-title').innerHTML = `<i class="fas fa-map"></i> Mapa de spots · ${escapeHtmlCareer(entry.eventName || '')}`;
     modal.classList.add('active');
-    if (!_spotMapImg) { _spotMapImg = new Image(); _spotMapImg.src = 'img/mapa.png'; }
-    const draw = () => requestAnimationFrame(() => _drawSpotMap(canvas, entry.participants || [], career.human?.id, entry.duoTeams));
-    if (_spotMapImg.complete) draw(); else _spotMapImg.onload = draw;
+    const units = _spotMapEntries(entry.participants || [], entry.duoTeams).sort((a, b) => b.ovr - a.ovr)
+        .map(x => ({ label: x.nombre, spot: x.spot, spot2: x.spot2, me: x.ids.includes(career.human?.id) }));
+    mapReady.then(() => requestAnimationFrame(() => drawSpotMap(canvas, units)));
 }
 
 // Lo que se pinta en el mapa de spots: un jugador, o un dúo entero ("A x B", con el spot de dúo)
 function _spotMapEntries(participants, duoTeams) {
-    const byId = new Map(participants.map(([id, nombre, ovr, spot]) => [id, { id, nombre, ovr, spot }]));
+    const byId = new Map(participants.map(([id, nombre, ovr, spot, spot2]) => [id, { id, nombre, ovr, spot, spot2 }]));
     const out = [], used = new Set();
     for (const [a, b] of duoTeams || []) {
         const pa = byId.get(a), pb = byId.get(b);
         if (!pa || !pb || used.has(a) || used.has(b)) continue;
         used.add(a); used.add(b);
-        out.push({ ids: [a, b], nombre: `${pa.nombre} x ${pb.nombre}`, ovr: (pa.ovr + pb.ovr) / 2, spot: pa.spot || pb.spot });
+        out.push({ ids: [a, b], nombre: `${pa.nombre} x ${pb.nombre}`, ovr: (pa.ovr + pb.ovr) / 2, spot: pa.spot || pb.spot, spot2: pa.spot2 || null });
     }
     for (const p of byId.values()) if (!used.has(p.id)) out.push({ ids: [p.id], nombre: p.nombre, ovr: p.ovr, spot: p.spot });
     return out;
-}
-
-// Mismo aspecto que el "Mapa de spots" del torneo: zonas libres / 1 jugador / compartidas
-// duoTeams ([[idA, idB], ...], mapas de Duos): cada dúo sale una vez, como "A x B", en su spot de dúo.
-function _drawSpotMap(canvas, participants, humanId, duoTeams = null) {
-    const size = Math.max(240, Math.round(canvas.offsetWidth || 700));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(size * dpr); canvas.height = Math.round(size * dpr);
-    const w = size, h = size;
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (_spotMapImg && _spotMapImg.complete && _spotMapImg.naturalWidth > 0) ctx.drawImage(_spotMapImg, 0, 0, w, h);
-    else { ctx.fillStyle = '#0c1220'; ctx.fillRect(0, 0, w, h); }
-    ctx.fillStyle = 'rgba(0,0,0,0.30)';
-    ctx.fillRect(0, 0, w, h);
-
-    const bySpot = {};
-    _spotMapEntries(participants, duoTeams).forEach(x => { if (x.spot) (bySpot[x.spot] = bySpot[x.spot] || []).push(x); });
-    const pw = w / 100;
-
-    Object.entries(SPOT_COORDS).forEach(([name, c]) => {
-        const area = CITY_AREAS[name];
-        if (!area) return;
-        const list = (bySpot[name] || []).sort((a, b) => b.ovr - a.ovr);
-        const n = list.length;
-        const fill = n === 0 ? 'rgba(255,255,255,0.22)' : n === 1 ? 'rgba(250,204,21,0.50)' : 'rgba(239,68,68,0.52)';
-        const stroke = n === 0 ? 'rgba(255,255,255,0.45)' : n === 1 ? 'rgba(250,204,21,0.9)' : 'rgba(239,68,68,0.9)';
-        const cx = c.x * pw, cy = c.y * pw;
-        ctx.beginPath();
-        if (area.radius) ctx.arc(cx, cy, area.radius * pw, 0, Math.PI * 2);
-        else ctx.roundRect(cx - (area.w / 2) * pw, cy - (area.h / 2) * pw, area.w * pw, area.h * pw, 3);
-        ctx.fillStyle = fill; ctx.fill();
-        ctx.strokeStyle = stroke; ctx.lineWidth = n ? 2 : 1; ctx.stroke();
-        if (!n) return;
-
-        const fontSize = Math.max(8, Math.min(12, pw * 1.05));
-        ctx.font = `bold ${fontSize}px 'Outfit', 'Inter', sans-serif`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        const lineH = fontSize + 2;
-        const startY = cy - (lineH * n) / 2 + lineH / 2;
-        list.forEach((p, i) => {
-            const y = startY + i * lineH;
-            // (que no se corte en los bordes del mapa)
-            const half = ctx.measureText(p.nombre).width / 2 + 3;
-            const x = Math.min(w - half, Math.max(half, cx));
-            ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-            ctx.strokeText(p.nombre, x, y);
-            ctx.fillStyle = p.ids.includes(humanId) ? '#c4b5fd' : n === 1 ? '#fef08a' : '#fca5a5';
-            ctx.fillText(p.nombre, x, y);
-        });
-    });
 }
 
 // --- CALENDAR MODAL ---
@@ -3220,11 +3197,12 @@ function _openPlayerDetailModal(career, playerId) {
                     const t = teamOf(career, player.id);
                     const mate = t ? career.players.find(p => p.id === (t.a === player.id ? t.b : t.a)) : null;
                     let html;
-                    if (!mate) html = `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja${player.duoSpot ? ` · spot de dúo ${escapeHtmlCareer(player.duoSpot)}` : ''}</div>`;
+                    if (!mate) html = `<div class="player-detail-spot-moves"><i class="fas fa-user-group"></i> Duos: sin pareja</div>`;
                     else {
                         const ch = Math.round(chemistryOf(career, player, mate));
-                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.established ? ' (dúo del roster)' : t.events <= 2 ? ' (a prueba)' : ''} · spot de dúo <b>${escapeHtmlCareer(player.duoSpot || '—')}</b></div>`;
+                        html = `<div class="player-detail-spot-moves" title="Química: crece con cada torneo juntos y se olvida al separarse"><i class="fas fa-user-group"></i> Dúo con <b>${escapeHtmlCareer(mate.nombre)}</b> · química ${'★'.repeat(ch)}${'☆'.repeat(Math.max(0, CHEM_MAX - ch))} · ${t.events} torneo${t.events === 1 ? '' : 's'} juntos${t.established ? ' (dúo del roster)' : t.events <= 2 ? ' (a prueba)' : ''}</div>`;
                     }
+                    html += `<div class="player-detail-spot-moves"><i class="fas fa-map-location-dot"></i> Spot de dúo: <b>${escapeHtmlCareer(spotsText(player.duoSpot, player.duoSpot2) || 'el mismo que en solos')}</b>${canEditSpot ? ' <button class="career-bulletin-btn" data-duospots>Marcar en el mapa</button>' : ''}</div>`;
                     // Jugador real: elige su pareja con peticiones (y contesta las que le llegan)
                     const me = career.human;
                     if (!me) return html;
@@ -3252,6 +3230,7 @@ function _openPlayerDetailModal(career, playerId) {
 
     // Dúos del jugador real: pedir, aceptar, rechazar, separarse
     body.onclick = (e) => {
+        if (e.target.closest('[data-duospots]')) { _pickDuoSpots(career, player); return; }
         const b = e.target.closest('[data-duo]');
         if (!b || !career.human) return;
         const act = b.dataset.duo, req = Number(b.dataset.req);
@@ -3565,6 +3544,39 @@ window.__onCareerTournamentBack = function (eventId) {
         career.state = 'EVENT_PENDING';
     }
     career.showCareerScreen();
+};
+
+// Spots de dúo marcados en el mapa: son del dúo entero, y el que los marca cae en el principal
+async function _pickDuoSpots(career, player) {
+    const ev = [career.todayEvent, career.nextEvent].find(e => e && isDuosEvent(e) && e.from), t = teamOf(career, player.id);
+    let units = [];
+    if (ev) {   // la final que viene: se ve dónde caen los demás
+        const map = (career.bulletin || []).find(e => e.type === 'spotMap' && e.eventId === ev.id);
+        const byId = new Map(career.players.map(p => [p.id, p])), shown = new Map((map?.participants || []).map(x => [x[0], x[4]]));
+        units = career._duoPairsFor(ev).filter(p => !p.includes(player.id))
+            .map(([a, b]) => ({ label: `${byId.get(a)?.nombre} x ${byId.get(b)?.nombre}`, spot: byId.get(a)?.duoSpot || byId.get(a)?.spot, spot2: shown.get(a) }));
+    }
+    const mate = t && career.players.find(p => p.id === (t.a === player.id ? t.b : t.a));
+    const pick = await pickSpots({
+        title: `Spots de ${player.nombre}${mate ? ' x ' + mate.nombre : ' (dúo)'}`, spot: player.duoSpot || player.spot, spot2: player.duoSpot2, units,
+        note: 'El segundo solo cuenta en lobbies cerrados (finales).',
+    });
+    if (!pick) return;
+    window.__careerSetDuoSpots(player.id, pick);
+    window.__netDuoPicked?.(pick);
+    if (document.getElementById('career-player-modal')?.classList.contains('active')) _openPlayerDetailModal(career, player.id);
+}
+window.__careerSetDuoSpots = function (id, raw) {
+    const c = activeCareer, p = c?.players.find(x => x.id === id), pick = cleanPick(raw);
+    if (!p || !pick) return;
+    const t = teamOf(c, id), mate = t && c.players.find(x => x.id === (t.a === id ? t.b : t.a));
+    const from = spotsText(p.duoSpot || p.spot, p.duoSpot2) || '🪂 A mano', to = spotsText(pick.spot, pick.spot2), both = [p, mate].filter(Boolean);
+    both.forEach(x => { x.duoSpot = pick.spot; x.duoSpot2 = pick.spot2; x.duoLead = id; delete x.duoPicked; });
+    p.duoPicked = true;
+    // (si el mapa del próximo torneo ya está en el tablón, se vuelve a hacer)
+    for (const e of c.calendar) if (e.status !== 'COMPLETED' && isDuosEvent(e) && c.bulletin.some(x => x.type === 'spotMap' && x.eventId === e.id)) c.postSpotMap(e);
+    if (from !== to) c.addBulletin({ type: 'spotMoves', kind: mate ? 'duos' : 'manual', moves: both.map(x => ({ id: x.id, nombre: x.nombre, from, to })) });
+    saveCareerCheckpoint(c);
 };
 
 // El jugador humano cambió su spot desde el widget del torneo: se guarda también en la carrera

@@ -13,6 +13,7 @@
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
+import { inZone } from '../spotPairs.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
 
@@ -181,10 +182,13 @@ export function goals(match, p, b, c, add, now) {
 
     // Formación: juntos casi siempre (a ~8-12 m; al final, pegados). Repartidos solo looteando su spot
     // al principio sin rivales cerca. A ratos alguno se dispersa (más en los poco compenetrados)
-    const lootingSpot = Phase.stage(match) <= 0 && p.spot && isWithinSpotArea(p.x, p.y, p.spot) && !(c.nearest && c.nearestD < 10);
+    const lootingSpot = Phase.stage(match) <= 0 && p.spot && inZone(p, p.x, p.y) && !(c.nearest && c.nearestD < 10);
+    // Cada uno en un spot (dos pegados): lotea el suyo y luego se juntan, salvo que al compañero le estén pegando
+    const apart = lootingSpot && p.spot2 && mate.spot === p.spot2 && now - (mate.lastDamageTime || 0) > 6000
+        && match.chests.some(ch => !ch.opened && isWithinSpotArea(ch.x, ch.y, p.spot));
     if (!b.loner || now > b.loner.until) b.loner = { until: now + 40000 + rnd() * 30000, on: rnd() < (1 - k) * 0.5 };
     const late = Phase.stage(match) >= 4 || match.alivePlayers.length <= 14;
-    const far = humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
+    const far = apart ? 40 : humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
     b.duoFar = lootingSpot || b.loner.on ? null : far;
     if (L && L !== p) {
         if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.4 + k * 0.35) + Math.min(0.7, (dm - far) / (humanLead ? 5 : 6)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });

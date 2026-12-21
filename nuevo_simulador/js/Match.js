@@ -31,8 +31,9 @@ export class Match {
             spotOverrideMap = new Map();
             teams.forEach(team => {
                 if (!team.spot) return;
-                if (team.player1) spotOverrideMap.set(team.player1.id, team.spot);
-                if (team.player2) spotOverrideMap.set(team.player2.id, team.spot);
+                const at = (p) => team.drops?.[p.id]?.[0] || team.spot;   // (doble spot: spotPairs.planDrops)
+                if (team.player1) spotOverrideMap.set(team.player1.id, at(team.player1));
+                if (team.player2) spotOverrideMap.set(team.player2.id, at(team.player2));
             });
         }
 
@@ -63,6 +64,7 @@ export class Match {
                 if (mp1 && mp2) {
                     mp1.team = team.id; mp1.teammate = mp2; mp1.teamRef = team;
                     mp2.team = team.id; mp2.teammate = mp1; mp2.teamRef = team;
+                    if (team.drops) for (const mp of [mp1, mp2]) mp.spot2 = team.drops[mp.id]?.[1] || null;
                 }
             });
         }

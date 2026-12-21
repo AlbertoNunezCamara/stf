@@ -1,13 +1,15 @@
 import { jugadoresDb, duosDb, exportRosterData, parseRosterFile, importRosterData } from './localdb.js';
 import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, generateSubStats } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
-import { SPOT_COORDS, CITY_AREAS } from './constants_utils.js';
+import { SPOT_COORDS } from './constants_utils.js';
 import { PRESET_LIST, PRESET_LIST_DUOS, getPresetConfig } from './tournament-presets.js';
 import { SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js';
 import { askCircuit } from './circuitUI.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData } from './career.js';
 import { joinData } from './play/tournament.js';
 import { readJson } from './storage.js';
+import { spotsText } from './spotPairs.js';
+import { pickSpots, wirePickButton } from './spotMap.js';
 
 // "Participar yo" (modo Jugar): en torneos sueltos de Solo el humano cuenta como uno más del lobby
 // (launchTournament lo añade a la lista); en Carrera no participa.
@@ -116,9 +118,6 @@ let duosList = [];
 // Mientras se está formando/editando un dúo: { editingId: number|null, selectedIds: number[] }
 let duoPicking = null;
 // Selección de jugadores confirmada, esperando que se elija el spot en el mapa
-let duoPendingSelection = null; // { editingId, player1Id, player2Id }
-const duoMapImage = new Image();
-duoMapImage.src = 'img/mapa.png';
 
 export function initMenu(onStartTournamentSetup) {
     const menuUI = document.getElementById('menu-ui');
@@ -322,14 +321,8 @@ export function initMenu(onStartTournamentSetup) {
     document.getElementById('menu-import-roster-file').addEventListener('change', importRosterFromFile);
     document.getElementById('menu-duo-picking-cancel').addEventListener('click', cancelDuoPicking);
     document.getElementById('menu-duo-picking-confirm').addEventListener('click', confirmDuoPicking);
-    document.getElementById('btn-close-duo-spot-map').addEventListener('click', closeDuoSpotMapModal);
-    const duoSpotCanvas = document.getElementById('duo-spot-map-canvas');
-    if (duoSpotCanvas) {
-        duoSpotCanvas.addEventListener('click', (e) => {
-            const spot = getSpotAtCanvasEvent(duoSpotCanvas, e);
-            if (spot) confirmDuoSpot(spot);
-        });
-    }
+    wirePickButton(document.getElementById('play-join-duospots'));
+    wirePickButton(document.getElementById('net-t-duospots'));
 
     // Menu theme toggle
     const btnMenuTheme = document.getElementById('btn-menu-theme');
@@ -803,7 +796,7 @@ function renderDuoTournamentGrid() {
                 <div class="jugador-card duo-frame-player">${p2 ? jugadorCardInnerHTML(p2, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
             </div>
             <div class="duo-frame-footer">
-                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${d.spot || 'Sin spot'}</div>
+                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${spotsText(d.spot, d.spot2) || 'Sin spot'}</div>
             </div>
         </div>`;
     }).join('');
@@ -839,7 +832,7 @@ function confirmDuoTournament() {
         const p1 = jugadores.find(j => j.id === d.player1Id);
         const p2 = jugadores.find(j => j.id === d.player2Id);
         if (!p1 || !p2) return; // dúo con jugador borrado del roster — se ignora
-        duoPairs.push({ player1Id: p1.id, player2Id: p2.id, spot: d.spot });
+        duoPairs.push({ player1Id: p1.id, player2Id: p2.id, spot: d.spot, spot2: d.spot2 || undefined });
         [p1, p2].forEach(p => {
             if (!seenPlayerIds.has(p.id)) {
                 seenPlayerIds.add(p.id);
@@ -1264,7 +1257,7 @@ function renderDuosGrid() {
                 <div class="jugador-card duo-frame-player">${p2 ? jugadorCardInnerHTML(p2, { showSpot: false }) : '<div class="jugador-card-name">???</div>'}</div>
             </div>
             <div class="duo-frame-footer">
-                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${d.spot || 'Sin spot'}</div>
+                <div class="duo-card-spot"><i class="fas fa-map-pin"></i> ${spotsText(d.spot, d.spot2) || 'Sin spot'}</div>
                 <div class="duo-frame-actions">
                     <button class="jugador-btn-edit duo-btn-edit" data-duo-id="${d.id}" title="Cambiar spot"><i class="fas fa-map-pin"></i></button>
                     <button class="jugador-btn-delete duo-btn-delete" data-duo-id="${d.id}" title="Eliminar dúo"><i class="fas fa-trash"></i></button>
@@ -1366,155 +1359,20 @@ function confirmDuoPicking() {
 
 // --- Mapa de spots del dúo ---
 
-function openDuoSpotPicker(editingId, player1Id, player2Id) {
-    duoPendingSelection = { editingId, player1Id, player2Id };
-
-    const p1 = menuJugadores.find(j => j.id === player1Id);
-    const p2 = menuJugadores.find(j => j.id === player2Id);
-    document.getElementById('duo-spot-map-subtitle').textContent =
-        `${p1 ? p1.nombre : '???'} x ${p2 ? p2.nombre : '???'}`;
-
-    const modal = document.getElementById('duo-spot-map-modal');
-    modal.style.display = 'flex';
-    requestAnimationFrame(() => renderDuoSpotMap());
-}
-
-function closeDuoSpotMapModal() {
-    document.getElementById('duo-spot-map-modal').style.display = 'none';
-    duoPendingSelection = null;
-    // Si se canceló sin elegir spot, volvemos a la rejilla de dúos.
-    if (duosModeActive) {
-        document.getElementById('menu-jugadores-grid').style.display = 'none';
-        document.getElementById('menu-duos-grid').style.display = '';
-        renderDuosGrid();
+async function openDuoSpotPicker(editingId, player1Id, player2Id) {
+    const nameOf = (id) => menuJugadores.find(j => j.id === id)?.nombre || '?';
+    const duos = duosDb.getDuos(), old = duos.find(d => d.id === editingId);
+    const pick = await pickSpots({
+        title: `${nameOf(player1Id)} x ${nameOf(player2Id)}`, spot: old?.spot, spot2: old?.spot2,
+        units: duos.filter(d => d.id !== editingId).map(d => ({ label: `${nameOf(d.player1Id)} x ${nameOf(d.player2Id)}`, spot: d.spot, spot2: d.spot2 })),
+        note: 'El segundo solo cuenta en lobbies cerrados (finales).',
+    });
+    if (pick) {
+        const duo = { player1Id, player2Id, ...pick };
+        if (editingId) duosDb.updateDuo(editingId, duo); else duosDb.addDuo(duo);
     }
-}
-
-function confirmDuoSpot(spot) {
-    if (!duoPendingSelection) return;
-    const { editingId, player1Id, player2Id } = duoPendingSelection;
-
-    if (editingId) {
-        duosDb.updateDuo(editingId, { player1Id, player2Id, spot });
-    } else {
-        duosDb.addDuo({ player1Id, player2Id, spot });
-    }
-
-    duoPendingSelection = null;
-    document.getElementById('duo-spot-map-modal').style.display = 'none';
+    if (!pick && !duosModeActive) return;
     document.getElementById('menu-jugadores-grid').style.display = 'none';
     document.getElementById('menu-duos-grid').style.display = '';
     renderDuosGrid();
-}
-
-// Traduce el click del canvas (píxeles reales del elemento) a coordenadas del mapa (0-100)
-// y busca en qué spot cayó. Devuelve el nombre del spot o null.
-function getSpotAtCanvasEvent(canvas, e) {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const px = (e.clientX - rect.left) * scaleX;
-    const py = (e.clientY - rect.top) * scaleY;
-    const pw = canvas.width / 100;
-    const mx = px / pw;
-    const my = py / pw;
-
-    for (const [spotName, coords] of Object.entries(SPOT_COORDS)) {
-        const area = CITY_AREAS[spotName];
-        if (!area) continue;
-        if (area.radius) {
-            if (Math.hypot(mx - coords.x, my - coords.y) <= area.radius) return spotName;
-        } else if (area.w && area.h) {
-            if (Math.abs(mx - coords.x) <= area.w / 2 && Math.abs(my - coords.y) <= area.h / 2) return spotName;
-        }
-    }
-    return null;
-}
-
-function renderDuoSpotMap() {
-    const canvas = document.getElementById('duo-spot-map-canvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width = canvas.offsetWidth;
-    const h = canvas.height = canvas.offsetHeight;
-
-    if (duoMapImage.complete && duoMapImage.naturalWidth > 0) {
-        ctx.drawImage(duoMapImage, 0, 0, w, h);
-    } else {
-        ctx.fillStyle = '#0c1220';
-        ctx.fillRect(0, 0, w, h);
-    }
-    ctx.fillStyle = 'rgba(0,0,0,0.30)';
-    ctx.fillRect(0, 0, w, h);
-
-    const pw = w / 100;
-
-    // Dúos ya colocados en cada spot (informativo — varios dúos pueden compartir spot,
-    // así que esto NO bloquea el click, solo ayuda a ver la distribución).
-    const spotDuos = {};
-    duosDb.getDuos().forEach(d => {
-        if (duoPendingSelection && d.id === duoPendingSelection.editingId) return;
-        if (!d.spot) return;
-        const p1 = menuJugadores.find(j => j.id === d.player1Id);
-        const p2 = menuJugadores.find(j => j.id === d.player2Id);
-        (spotDuos[d.spot] = spotDuos[d.spot] || []).push(`${p1 ? p1.nombre : '?'} x ${p2 ? p2.nombre : '?'}`);
-    });
-
-    Object.entries(SPOT_COORDS).forEach(([spotName, coords]) => {
-        const area = CITY_AREAS[spotName];
-        if (!area) return;
-
-        const cx = coords.x * pw;
-        const cy = coords.y * pw;
-        const occupants = spotDuos[spotName] || [];
-        const count = occupants.length;
-
-        const zoneColor = count === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(236,72,153,0.45)';
-        const borderColor = count === 0 ? 'rgba(255,255,255,0.4)' : 'rgba(236,72,153,0.85)';
-
-        ctx.save();
-        if (area.radius) {
-            const r = area.radius * pw;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fillStyle = zoneColor;
-            ctx.fill();
-            ctx.strokeStyle = borderColor;
-            ctx.lineWidth = count > 0 ? 2 : 1;
-            ctx.stroke();
-        } else {
-            const halfW = (area.w / 2) * pw;
-            const halfH = (area.h / 2) * pw;
-            ctx.beginPath();
-            ctx.roundRect(cx - halfW, cy - halfH, halfW * 2, halfH * 2, 3);
-            ctx.fillStyle = zoneColor;
-            ctx.fill();
-            ctx.strokeStyle = borderColor;
-            ctx.lineWidth = count > 0 ? 2 : 1;
-            ctx.stroke();
-        }
-        ctx.restore();
-
-        const fontSize = Math.max(8, Math.min(11, pw * 0.9));
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0,0,0,0.85)';
-        ctx.shadowBlur = 3;
-
-        const labelY = cy + (area.radius ? area.radius * pw : (area.h / 2) * pw) + fontSize * 0.9;
-        ctx.font = `600 ${fontSize}px 'Outfit', 'Inter', sans-serif`;
-        ctx.fillStyle = count > 0 ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.4)';
-        ctx.fillText(spotName, cx, labelY);
-
-        if (count > 0) {
-            ctx.font = `700 ${Math.max(8, fontSize - 1)}px 'Outfit', 'Inter', sans-serif`;
-            ctx.fillStyle = '#fbcfe8';
-            const lineH = fontSize + 2;
-            const startY = cy - ((count - 1) * lineH) / 2;
-            occupants.forEach((label, i) => {
-                ctx.fillText(label, cx, startY + i * lineH);
-            });
-        }
-        ctx.shadowBlur = 0;
-    });
 }

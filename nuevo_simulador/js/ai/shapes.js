@@ -4,7 +4,7 @@
 // Declarándolos todos al crearlos (a undefined, que es lo que valían) todos tienen la misma forma y la
 // simulación va un 25-40 % más rápida. Si falta alguno nuevo no pasa nada: solo se pierde velocidad.
 const PLAYER = `
-    globalPlayer id nombre spot alive inBus team teammate teamRef _teamDeathSnapshot isKnocked knockedHp
+    globalPlayer id nombre spot spot2 alive inBus team teammate teamRef _teamDeathSnapshot isKnocked knockedHp
     isReviving reviveTimer isRebooting rebootTimer _rebootVanTarget isFlying hp visualHp shield visualShield kills
     inventory isOpeningChest chestTimer targetChest isBoxed boxTimer x y materials maxMaterials finalTargetX
     finalTargetY targetX targetY normalSpeed speed jumpProgress waitTime lastKillTime isFleeingFromSpot

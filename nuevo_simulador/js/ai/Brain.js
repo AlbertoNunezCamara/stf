@@ -34,7 +34,8 @@ import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
 import * as Targets from './Targets.js';
 import { rangeOf } from './Range.js';
-import { WEAPONS, ITEMS, isWithinSpotArea } from '../constants_utils.js';
+import { WEAPONS, ITEMS } from '../constants_utils.js';
+import { inZone } from '../spotPairs.js';
 import { STYLES } from '../Stats.js';
 import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
@@ -617,7 +618,7 @@ function fightValue(match, p, b, m, c, now) {
     // el otro aún sin ella, a por él; sin arma, primero lootea (no pelea a pico); y si el otro ya va
     // armado y él no, se aparta al otro lado del spot. El que no, entra o se va casi al azar
     let contest = 0;
-    if (Phase.stage(match) <= 1 && p.spot && isWithinSpotArea(m.x, m.y, p.spot)) {
+    if (Phase.stage(match) <= 1 && p.spot && inZone(p, m.x, m.y)) {
         const prep = st(p, 'preparation'), myGun = hasGun(p), hisGun = hasGun(e);
         contest = myGun && !hisGun ? prep * 0.45 : !myGun ? -prep * 0.5 : myGun && hisGun ? (adv > 0 ? prep * 0.15 : -prep * 0.2) : 0;
         contest += (rnd() - 0.5) * (1 - prep) * 0.4;
@@ -869,7 +870,7 @@ export function think(match, p, now) {
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
     const lootQ = weaponQ(p);
-    if (!hasGun(p) || lootQ < 0.75) {
+    if (!hasGun(p) || lootQ < (p.spot2 && phase <= 1 ? 0.9 : 0.75)) {   // (con dos spots hay loot de sobra: apura más)
         const early = phase <= 1;
         let best = null, bd = early ? 16 : 6;
         const pz = typeof p.z === 'number' ? p.z : null;
@@ -881,7 +882,7 @@ export function think(match, p, now) {
             // (los cofres de otra planta de una casa están más lejos de lo que parece: escalera)
             const d = hyp(p.x, p.y, ch.x, ch.y) + (pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) * (0.08 + (1 - prep) * 0.4) : 0);
             if (d >= bd) continue;
-            if (!early || !isWithinSpotArea(ch.x, ch.y, p.spot)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
+            if (!early || !inZone(p, ch.x, ch.y)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             else if (d > 3 + prep * 13 && !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue;
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato

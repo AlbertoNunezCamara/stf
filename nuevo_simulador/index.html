@@ -226,6 +226,7 @@
                         <span><b>🎮 Participar yo</b><small>Juega tus partidas del torneo. En dúos juegas con tu propio dúo (con el invitado online o con un bot del roster). Al caer en cada partida vuelves solo a la cola.</small></span>
                         <input type="text" id="play-join-name" maxlength="18" placeholder="Tu nombre">
                         <select id="play-join-spot" title="Spot de caída: con uno elegido saltas y caes solo, como los bots"></select>
+                        <button type="button" id="play-join-duospots" class="spot-pick-btn play-join-duo" title="En dúos, los spots de tu dúo: uno, o dos pegados en lobbies cerrados"></button>
                     </label>
                 </div>
 
@@ -267,6 +268,7 @@
                             <h3 class="net-me-title">Tú</h3>
                             <div class="net-online-row"><input id="net-t-name" maxlength="18" placeholder="Tu nombre"></div>
                             <div class="net-online-row"><select id="net-t-spot" title="Spot de caída en tus partidas"></select></div>
+                            <div class="net-online-row"><button type="button" id="net-t-duospots" class="spot-pick-btn" title="En dúos, los spots de tu dúo"></button></div>
                         </div>
                         <div class="net-online-box net-box-create">
                             <h3>Crear</h3>
@@ -1489,7 +1491,7 @@
                     <!-- Legend -->
                     <div style="display: flex; align-items: center; gap: 0.75rem; font-size: 0.75rem; color: var(--text-secondary);">
                         <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(255,255,255,0.3); border-radius:2px;"></span> Vacío</span>
-                        <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(250,204,21,0.55); border-radius:2px;"></span> 1 jugador</span>
+                        <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(250,204,21,0.55); border-radius:2px;"></span> Ocupado</span>
                         <span style="display: flex; align-items: center; gap: 0.3rem;"><span style="display:inline-block; width:12px; height:12px; background: rgba(239,68,68,0.55); border-radius:2px;"></span> 2+ jugadores</span>
                     </div>
                     <button id="btn-close-spot-map"
@@ -1501,33 +1503,6 @@
             <div style="flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0.5rem;">
                 <div style="height: 100%; aspect-ratio: 1; position: relative;">
                     <canvas id="spot-map-canvas" style="width: 100%; height: 100%; display: block;"></canvas>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Duo Spot Map Modal -->
-    <div id="duo-spot-map-modal" class="modal-overlay"
-        style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.92); z-index: 9500; justify-content: center; align-items: center; padding: 1.5rem;">
-        <div class="modal-content"
-            style="background: #070b14; width: 98%; max-width: 1100px; height: 92vh; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(236,72,153,0.4); box-shadow: 0 0 60px rgba(236,72,153,0.2);">
-            <!-- Header -->
-            <div style="padding: 1rem 1.5rem; background: rgba(0,0,0,0.4); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0;">
-                <div style="display: flex; align-items: center; gap: 0.75rem;">
-                    <span style="font-size: 1.5rem;">📍</span>
-                    <div>
-                        <h3 style="margin: 0; font-size: 1.2rem; color: var(--text-primary); font-weight: 800;">Elegir Spot del Dúo</h3>
-                        <p id="duo-spot-map-subtitle" style="margin: 0; font-size: 0.8rem; color: var(--accent-color); font-weight: 700;">Jugador 1 x Jugador 2</p>
-                    </div>
-                </div>
-                <button id="btn-close-duo-spot-map"
-                    style="background: none; border: none; color: var(--text-primary); font-size: 2rem; cursor: pointer; line-height: 1; opacity: 0.7; transition: opacity 0.2s;"
-                    onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.7'">&times;</button>
-            </div>
-            <!-- Map Canvas Area -->
-            <div style="flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0.5rem;">
-                <div style="height: 100%; aspect-ratio: 1; position: relative;">
-                    <canvas id="duo-spot-map-canvas" style="width: 100%; height: 100%; display: block; cursor: pointer;"></canvas>
                 </div>
             </div>
         </div>

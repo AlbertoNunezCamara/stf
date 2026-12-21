@@ -58,7 +58,7 @@ export class HostSession {
 
     onMessage(m, onHello) {
         if (!m || typeof m !== 'object') return;
-        if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null, token: m.token || null }; onHello(this.guest); return; }
+        if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null, duo: m.duo || null, token: m.token || null }; onHello(this.guest); return; }
         if (m.t === 'ping') { this.send({ t: 'pong', c: m.c, h: Date.now() }); return; }
         if (m.t === 'st') { this.applyState(m); return; }
         if (m.t === 'c') { this.command(m); return; }
