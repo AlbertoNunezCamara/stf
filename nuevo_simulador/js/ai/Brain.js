@@ -25,6 +25,7 @@ import * as Counter from './Counter.js';
 import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
+import * as Peek from './Peek.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
@@ -1249,6 +1250,7 @@ export function act(match, p, now) {
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
+    move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = NoMats.notSittingDuck(match, p, b, now, move);
     return watchdog(match, p, b, now, move);
 }

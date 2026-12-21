@@ -9,6 +9,7 @@ import * as Breaks from './ai/Breaks.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
+import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { phaseKind } from './stormConfig.js';
@@ -730,7 +731,7 @@ export class Match {
                 p.updatePosition(dtSec, this.getPhaseName(), this.storm, this.participants, this.bus, this.chests, tournamentInfo);
                 // Construcciones (caja, paredes, rampas, conos, tarp) — solo con el mundo 3D
                 // (antes, lo que construye un pro: reacción con la pieza que toca, 90s y túnel: ai/Buildfight.js)
-                if (!p.isHuman && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);
+                if (!p.isHuman && !Peek.out(p, now) && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);   // (asomado: no se construye delante)
             }
 
         });
@@ -787,12 +788,13 @@ export class Match {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
                 if (mine) {
-                    if (!p.isHuman) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
+                    if (!p.isHuman && !Peek.wait(p, e, now)) Edits.peek(this, p, piece, e, now); // edita de verdad para asomarse (ai/Edits.js)
                 } else if (p.shootMode === 'commit' || (p.shootMode === 'defend' && dist < 3) || Targets.pressWall(this, p, piece, e, dist, now)) {
                     this.shootBuild(p, piece, now);
                 }
                 continue;
             }
+            if (!p.isHuman && now >= (p._reactAt || 0) && !Peek.gate(this, p, e, dist, now)) continue;   // vuelve a cubierto entre ráfaga y ráfaga (ai/Peek.js)
             const em = e.brain && e.brain.mem.get(p.id);
             const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
             this.worldShot(p, e, dist, this.getPhaseName(), now, unaware);
