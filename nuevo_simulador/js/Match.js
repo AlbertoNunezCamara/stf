@@ -6,6 +6,7 @@ import * as Brain from './ai/Brain.js';
 import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
+import * as High from './ai/High.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
@@ -747,6 +748,7 @@ export class Match {
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
+            if (p._deny && !p.isHuman && High.denyShot(this, p, now)) continue;   // le rompe la rampa al que le sube (ai/High.js)
             const e = p.shootTarget;
             if (!e || !p.alive || p.isKnocked || p.pendingDeath || p.inBus || p.isFlying || p.isHealing || p.isOpeningChest || p.isReviving || p.isRebooting) {
                 // Perder el objetivo un instante (deja de verle un tick, cambia de idea y vuelve) no

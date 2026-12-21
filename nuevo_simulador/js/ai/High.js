@@ -64,6 +64,7 @@ function said(b, now, text) {
 export function goals(match, p, b, c, add, now, safe, edge) {
     p._keepHigh = false;
     const h = b.high || (b.high = { on: false, role: null, top: 0, foe: null, x: 0, y: 0, heldAt: 0, tries: 0, block: 0, said: '', saidAt: 0 });
+    watch(match, p, b, now);   // (que no le suban: en cualquier fase)
     if (!World.ready || !isLate(match) || c.inStorm || World.isIndoor(p.x, p.y)) { h.on = false; return false; }
     const mate = p.teammate && p.teammate.alive ? p.teammate : null;
     if (mate && mate.isKnocked) { h.on = false; return false; }
@@ -169,4 +170,97 @@ export function move(p, b, now) {
     p.isBoxed = false; p.boxTimer = 0;
     if (zOf(p) >= h.top - 0.8) { b.goal.done = true; return null; }
     return hyp(p.x, p.y, h.x, h.y) > 0.5 ? { x: h.x, y: h.y } : null;
+}
+
+// ===================== QUE NO LE SUBAN =====================
+// El que está arriba vigila a los de abajo: si uno le sube (90s, rampas), lo ve antes o después según
+// su percepción y lectura de partida, y se lo impide: le rompe la rampa que pisa (se cae y pierde la
+// subida) o, si no la ve o no le compensa, le dispara a él. Los que construyen y eligen bien las
+// peleas van a la rampa; los demás, más al jugador.
+//  Estado: b.high.zs = { id: [z, t] } (alturas recientes de los rivales); p._deny = { id, at, until, said }
+
+const DENY_R = 6.5;
+// Brain.think (desde goals): ¿alguien le está subiendo?
+export function watch(match, p, b, now) {
+    const h = b.high;
+    const pz = zOf(p);
+    if (pz - World.heightAt(p.x, p.y) < 3 || !hasGunP(p)) { p._deny = null; return; }
+    const zs = h.zs || (h.zs = {});
+    let best = null, bs = 0;
+    for (const m of b.mem.values()) {
+        const e = m.ref;
+        if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 1500) continue;
+        const d = hyp(e.x, e.y, p.x, p.y);
+        if (d > DENY_R) continue;
+        const ez = zOf(e), below = pz - ez;
+        const z0 = zs[e.id];
+        const rise = z0 && now - z0[1] < 2500 ? ez - z0[0] : 0;
+        if (!z0 || now - z0[1] > 1500) zs[e.id] = [ez, now];
+        // (subiendo de verdad: 90s, o ha ganado altura hace nada; y aún por debajo de él)
+        if (below < 0.8 || below > 16 || !(e._ninety || rise > 1.5 || (e.airborne && rise > 0.8))) continue;
+        const s = (1 - d / DENY_R) + Math.min(1, rise / 4) + (below < 4 ? 0.5 : 0);   // (el que está a punto de llegar, primero)
+        if (s > bs) { bs = s; best = e; }
+    }
+    const D = p._deny;
+    if (!best) { if (D && now > D.until) p._deny = null; return; }
+    if (D && D.id === best.id) { D.until = now + 1200; return; }
+    // Se da cuenta (o no) y tarda en reaccionar
+    const sees = 0.35 + st(p, 'perception') * 0.4 + st(p, 'gameSense') * 0.25;
+    if (rnd() > sees) { p._deny = { id: best.id, at: Infinity, until: now + 800 }; return; }
+    p._deny = { id: best.id, at: now + 150 + (1 - st(p, 'reflexes')) * 350 + (1 - st(p, 'perception')) * 250, until: now + 1500, said: false };
+}
+const hasGunP = (p) => !!(p.inventory && (p.inventory.rifle || p.inventory.shotgun));
+const rnd = Math.random;
+
+// La pieza (rampa o suelo de otro) en la que se apoya e
+function support(match, p, e) {
+    if (e.airborne && !e._ninety) return null;
+    const ez = zOf(e);
+    let best = null, bz = -Infinity;
+    for (const q of Builds.piecesAt(match, Builds.tileOf(e.x), Builds.tileOf(e.y))) {
+        if ((q.kind !== 'ramp' && q.kind !== 'floor') || q.static || q.hp <= 0 || Builds.isMine(q, p) || (p.team != null && q.team === p.team)) continue;
+        if (q.gx !== Builds.tileOf(e.x) || q.gy !== Builds.tileOf(e.y)) continue;
+        const b = Builds.bottomOf(q);
+        if (b > ez + 0.3 || b < ez - H - 0.5 || b < bz) continue;
+        bz = b; best = q;
+    }
+    return best;
+}
+
+// Match (bucle de disparos): si toca, rompe la rampa del que sube. true = este tick dispara a eso
+export function denyShot(match, p, now) {
+    const D = p._deny;
+    if (!D || now < D.at || now > D.until || !p.alive || p.isKnocked || p.isHealing || p.isReviving || p.inBus || p.isFlying || p._ninety) return false;
+    const e = match._byId && match._byId.get(D.id);
+    if (!e || !e.alive || e.isKnocked) { p._deny = null; return false; }
+    const q = support(match, p, e);
+    if (!q) return false;
+    const inv = p.inventory || {};
+    const c = Builds.pieceCenter(q), dist = hyp(c.x, c.y, p.x, p.y);
+    const w = dist < 2.75 ? (inv.shotgun || inv.rifle) : (inv.rifle || inv.shotgun);
+    if (!w) return false;
+    // ¿Le compensa la rampa? Recién puesta (aún sin toda la vida) o que caiga en 2-3 tiros; los que
+    // eligen mal se ponen igual con una entera de vez en cuando, o se olvidan de ella
+    const pick = st(p, 'fightPick'), bs = st(p, 'build');
+    if (D.ramp === undefined || now > (D.rampAt || 0)) {
+        const cheap = q.hp <= 110 + bs * 60 || !q.done;
+        D.ramp = cheap ? rnd() < 0.45 + pick * 0.3 + bs * 0.25 : rnd() < (1 - pick) * 0.25;
+        D.rampAt = now + 900;
+    }
+    if (!D.ramp) return false;
+    // A la vista: ni terreno ni otra construcción en medio (la suya, la edita para asomarse: lo normal)
+    const pz = zOf(p) + 1.6;
+    if (!World.hasLineOfSight(p.x, p.y, c.x, c.y, pz - World.heightAt(p.x, p.y), c.z - World.heightAt(c.x, c.y))) return false;
+    const hit = Builds.segmentHit(match, p.x, p.y, pz, c.x, c.y, c.z, now, null, false, true);
+    if (hit && hit.piece !== q) return false;
+    match.shootBuild(p, q, now);
+    if (!D.said) { D.said = true; say(p, now, `${e.nombre} le sube: le rompe la rampa`); }
+    p.buildAction = 'Le rompe la rampa al que sube'; p.buildActionAt = now;
+    return true;
+}
+function say(p, now, text) {
+    const b = p.brain;
+    if (!b || !b.history) return;
+    b.history.unshift({ t: now, text });
+    if (b.history.length > 6) b.history.length = 6;
 }
