@@ -2,6 +2,7 @@
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import * as THREE from 'three';
+import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
@@ -492,7 +493,6 @@ export class Viewer3D {
         this.muzzles = new WeakMap();   // bala -> punta del cañón de quien la disparó
 
         this.chestMesh = null;
-        this.vanMeshes = [];
     }
 
     initHud() {
@@ -743,17 +743,11 @@ export class Viewer3D {
         if (this.chestMesh) { this.chestMesh.dispose(); this.chestMesh = null; }
         if (!this.floorLoot) this.floorLoot = new FloorLootView(this.scene);
         this.floorLoot.clear();
-        this.vanMeshes.forEach(v => this.scene.remove(v));
-        this.vanMeshes = [];
+        if (!this.rebootVans) this.rebootVans = new RebootVansView(this.scene);
+        this.rebootVans.build(match);
         if (!match) return;
         const chests = match.chests || [];
         if (chests.length) this.chestMesh = new ChestsView(this.scene, chests);   // cofres con textura (Loot3D.js)
-        (match.rebootVans || []).forEach(v => {
-            const van = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 5), new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#0e7490', emissiveIntensity: 0.4 }));
-            van.position.set(toWorldX(v.x), groundAt(v.x, v.y) + 1.3, toWorldZ(v.y));
-            this.scene.add(van);
-            this.vanMeshes.push(van);
-        });
     }
 
     disposeActor(a) {
@@ -787,6 +781,7 @@ export class Viewer3D {
         if (this.buildsView) this.buildsView.update(match, now);
         this.updateTracers(match);
         this.updateEffects(dt);
+        if (this.rebootVans) this.rebootVans.update(match, this.camera);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);
