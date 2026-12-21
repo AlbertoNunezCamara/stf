@@ -2918,6 +2918,12 @@ body[data-theme="light"] .preset-card-name {
     border-bottom: 1px solid rgba(255,255,255,0.04);
 }
 
+.pr-modal-table .pr-move-cell { padding-right: 0; text-align: right; white-space: nowrap; }
+.pr-move { font-size: 0.8rem; font-weight: 700; }
+.pr-move i { font-size: 0.7rem; }
+.pr-move.up { color: #22c55e; }
+.pr-move.down { color: #ef4444; }
+
 .pr-sortable {
     cursor: pointer;
     transition: color 0.15s;
