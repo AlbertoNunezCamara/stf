@@ -41,14 +41,14 @@ function mount(L, c) {
 
 // Totales que cambian durante la partida: se mandan como sumas (lo que han subido), para que dé igual
 // que el jugador ya esté en otra partida cuando se apunta algo de esta
-const MAXED = 'bestWinKills';
+const MAXED = ['bestWinKills', 'longestKill'];
 const numbers = (o) => { const r = {}; for (const k in o) if (k !== 'id' && typeof o[k] === 'number') r[k] = o[k]; return r; };
 function changes(o, last) {
     let c = null;
     for (const k in o) {
         const v = o[k];
         if (typeof v !== 'number' || k === 'id' || v === (last.n[k] || 0)) continue;
-        (c || (c = {}))[k] = k === MAXED ? v : v - (last.n[k] || 0);
+        (c || (c = {}))[k] = MAXED.includes(k) ? v : v - (last.n[k] || 0);
         last.n[k] = v;
     }
     const add = o.matchHistory.length - last.h;

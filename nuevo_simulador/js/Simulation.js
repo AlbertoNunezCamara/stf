@@ -51,8 +51,8 @@ export class Simulation {
 
         // --- Datos para el modal "Estadísticas del torneo" ---
         this.deathHeatmap = []; // { x, y } de cada muerte (coordenadas 0-100 del mapa)
-        this.cutoffHistory = []; // snapshots de los puntos de corte a medida que avanza el torneo
-        this._lastCutoffSampleMatches = -1; // ver sampleCutoffHistory() en main.js
+        this.leaderLog = []; // { id, at } — cada vez que cambia el líder (jugador, o equipo en dúos) y en qué momento del torneo
+        this.leaderSeen = 0; // (última vez que se miró)
         this.killLog = []; // { killerId, victimId, matchId } — Nemesis/Víctima favorita/1v1 más repetidos
         this.matchParticipants = []; // { matchId, playerIds } — Rival más frecuente (coincidencia en lobby)
 
@@ -424,6 +424,7 @@ export class Simulation {
     }
 
     returnToQueue(entity, info = null) {
+        this.noteLeader();
         if (this.winners && this._winnersReturn(entity)) return;
         if (this.isDuos) {
             // entity es un Team: el dúo entero vuelve a la cola junto (o termina el torneo junto).
@@ -506,6 +507,18 @@ export class Simulation {
             return true;
         }
         return false;
+    }
+
+    // Al acabar cada jugador (o dúo) una partida: ¿ha cambiado el primero de la clasificación?
+    noteLeader() {
+        const cmp = this.isDuos ? globalThis.compareTeamsByRank : globalThis.comparePlayersByRank;
+        const list = this.isDuos ? this.teams : this.allPlayers;
+        if (!cmp || !list || !list.length) return;
+        const top = list.reduce((a, b) => cmp(b, a) < 0 ? b : a);
+        if (!top.gamesPlayed && !top.totalKills && !(top.matchHistory || []).length) return;   // (aún no ha puntuado nadie)
+        this.leaderSeen = this.elapsedMs();
+        const last = this.leaderLog[this.leaderLog.length - 1];
+        if (!last || last.id !== top.id) this.leaderLog.push({ id: top.id, at: this.leaderSeen });
     }
 
     // Tiempo de torneo jugado (sin las pausas)

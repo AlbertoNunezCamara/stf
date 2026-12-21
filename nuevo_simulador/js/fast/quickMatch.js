@@ -82,7 +82,7 @@ export function playMatch(players, teams, scoring, world = null) {
             def: (st(p, 'build') * 0.45 + st(p, 'movement') * 0.3 + st(p, 'composure') * 0.15 + st(p, 'reflexes') * 0.1 - 0.5) * K.def + day * 0.6 + chem,
             aggr: st(p, 'aggression'), pick: st(p, 'fightPick'), pos: st(p, 'positioning'), surv: st(p, 'survival'), see: st(p, 'perception'), res: st(p, 'resources'),
             prep: 0.35 + 0.65 * st(p, 'preparation') * know, chests: Math.min(2, ((area?.chests || 8) + (CITY_AREAS[spot2]?.chests || 0)) / 12),
-            land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0,
+            land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0, spent: 0,
             foe: null, luck: 0, hitBy: null, hitAt: -99, down: 0, downHp: 0, downBy: null, rev: 0, alive: true, deadAt: 0, gx: 0, gy: 0, goal: -1, go: 0,
         };
     });
@@ -232,7 +232,7 @@ export function playMatch(players, teams, scoring, world = null) {
                 // Cada segundo de pelea: daño según puntería y armas contra lo que construye y se mueve el otro
                 const cover = f.def + Math.min(1, f.mats / 120) * 0.35 - (f.foe !== u ? 0.25 : 0);
                 const d = K.dps * (0.45 + 0.75 * u.gear) * Math.exp(u.atk - cover + u.luck) * (0.3 + 1.4 * R());
-                u.mats = Math.max(0, u.mats - 4); f.mats = Math.max(0, f.mats - 5);
+                u.spent += Math.min(4, u.mats); f.spent += Math.min(5, f.mats); u.mats = Math.max(0, u.mats - 4); f.mats = Math.max(0, f.mats - 5);
                 hurt(f, d, u);
                 // Dejar la pelea: más si va perdiendo y sabe sobrevivir
                 if (u.foe && f.alive && !f.down) {

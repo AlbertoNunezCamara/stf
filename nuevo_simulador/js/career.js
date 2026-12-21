@@ -318,7 +318,7 @@ function resultRows(event, results = event?.results || []) {
 const isGrandFinal = (e) => e?.presetId === 'FNCS_GRAND_FINALS' || e?.presetId === 'FNCS_GRAND_FINALS_D2'; // la que da el título
 const GF_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'totalTimeAlive',
     'totalDamageDealt', 'totalDamageTaken', 'totalDistanceTraveled', 'totalTimeInStorm', 'totalHeadshots',
-    'totalChestsOpened', 'totalStormSurgeDamageTaken', 'bestWinKills'];
+    'totalChestsOpened', 'totalStormSurgeDamageTaken', 'bestWinKills', 'longestKill', 'matsSpent'];
 const GF_GAMES = 12;
 
 // Mismo orden de desempate que la clasificación en vivo: puntos, victorias, media de kills y media de posición
@@ -1352,7 +1352,7 @@ class Career {
 
         event.results = results;
         event.status = 'COMPLETED';
-        if (event.gfDay) this._gfClose(event, sim.allPlayers, { matchCount: sim.matchIdCounter, killLog: sim.killLog, matchParticipants: sim.matchParticipants, deathHeatmap: sim.deathHeatmap });
+        if (event.gfDay) this._gfClose(event, sim.allPlayers, { matchCount: sim.matchIdCounter, killLog: sim.killLog, matchParticipants: sim.matchParticipants, deathHeatmap: sim.deathHeatmap, leaderLog: sim.leaderLog, leaderSeen: sim.leaderSeen });
 
         // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo),
         // y cómo les fue en cada spot probado: la carrera lo recuerda

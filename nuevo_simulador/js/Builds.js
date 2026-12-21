@@ -136,6 +136,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
         }
     }
     p.materials[mat] -= BUILD_COST;
+    if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
         p._lastBuildNoise = now;

@@ -128,6 +128,7 @@ export class MatchPlayer {
         this.confidence = 0.0;
         this.killTimestamps = [];
         this.lastAttacker = null;
+        this.knockedBy = null; this._shot = null;   // quién le derribó y el último tiro que recibió (Match.js)
         this.lastAttackerTime = 0;
         this.hasHealedSinceDamage = false;
         this.lastDamageTime = 0;
@@ -1649,6 +1650,7 @@ export class MatchPlayer {
         const spend = (type) => {
             const spent = Math.min(this.materials[type], remaining);
             this.materials[type] -= spent;
+            if (this.globalPlayer) this.globalPlayer.matsSpent = (this.globalPlayer.matsSpent || 0) + spent;
             remaining -= spent;
             return remaining <= 0;
         };

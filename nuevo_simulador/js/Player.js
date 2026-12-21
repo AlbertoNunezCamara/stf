@@ -40,5 +40,8 @@ export class Player {
         this.totalChestsOpened = 0;
         this.totalStormSurgeDamageTaken = 0;
         this.bestWinKills = 0; // High Kill Win: más kills en una victoria (rank 1)
+        this.longestKill = 0;   // baja más lejana (m)
+        this.timesRebooted = 0; // veces que le han devuelto en la furgoneta (dúos)
+        this.matsSpent = 0;     // materiales gastados construyendo
     }
 }
