@@ -23,6 +23,8 @@ import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
 import { HUMAN_ID, canBeRebooted } from '../Human.js';
 import { fillSpotSelect, chosenSpot, spotNames } from '../spot.js';
+import { cleanPick, applyPick, spotsText } from '../../spotPairs.js';
+import { loadPick } from '../../spotMap.js';
 import { generateSubStats } from '../../Stats.js';
 import { initWorld } from '../../World.js';
 import { makeDataSender, applyData, dropData, lockGuest, lockCareerSettings, toast } from './shared.js';
@@ -105,6 +107,15 @@ export function initOnlineTourney() {
     window.__netTournamentPlayers = (list, config) => addGuestTo(list, config);
     // Torneo personalizado de dúos (main.js startTournament): el invitado conectado juega en el dúo del anfitrión
     window.__netDuoGuest = () => (S.role === 'host' && connected()) ? { ...live()[0].guestPlayerData(), isHuman: true } : null;
+    // Spots del dúo: los marca cualquiera de los dos y vale lo último (el invitado se lo pide al anfitrión)
+    window.__netDuoPicked = (pick) => {
+        if (S.role === 'guest' && S.guest) S.guest.send({ t: 'duospots', pick });
+        else if (S.role === 'host') duoPicked(HUMAN_ID, pick);
+    };
+    window.__netDuoPick = () => {
+        const h = S.role === 'host' && connected() ? live()[0] : null, g = h && cleanPick(h.guest?.duo);
+        return { last: h && S.duoPick, guest: g && { ...g, by: h.pid } };
+    };
     // Depuración desde la consola
     window.__netOnline = { S, get view() { return view; }, get match() { return gMatch; }, get me() { return gMe; } };
 }
@@ -246,6 +257,7 @@ function onGuestLink(link) {
             if (m.on && !was) { h.st.tourAt = 0; if (!h.st.sentLive && h.st.tourLast === 'done') h.st.tourLast = 'live'; }   // (ya: también el último estado)
         }
         if (m.t === 'me') renameGuest(h, m);
+        if (m.t === 'duospots') duoPicked(h.pid, m.pick, h);
         if (m.t === 'do' && S.dedicated) hostDo(h, m);
         if (m.t === 'duo') hostDuo(h, m);
     };
@@ -440,6 +452,21 @@ function sendData(h, full) {
     if (m) h.send(m);
 }
 
+// Alguien ha marcado los spots de su dúo: a su equipo en el torneo y en la carrera, y aviso a los demás
+function duoPicked(pid, raw, h = null) {
+    const pick = cleanPick(raw);
+    if (!pick) return;
+    S.duoPick = { ...pick, by: pid };
+    if (h) {
+        if (h.guest) h.guest.duo = pick;
+        if (window.sim?.isDuos) applyPick(window.sim, pid, pick);
+        if (S.mode === 'carrera') window.__careerSetDuoSpots?.(pid, pick);
+    }
+    const name = h ? h.guest?.name || 'Tu compañero' : playerName(), text = `🗺️ ${name} ha marcado ${spotsText(pick.spot, pick.spot2)} para su dúo`;
+    if (h) toast(text);
+    for (const x of live()) if (x !== h) x.send({ t: 'note', text });
+}
+
 // Un invitado cambia su nombre o su spot: en la sala y en el torneo en curso
 function renameGuest(h, m) {
     const g = h.guest, pid = h.pid;
@@ -527,7 +554,7 @@ function hostStatus(h) {
     const g = all.find(p => p.id === h.pid);
     if (!g) return;
     // En dúos puntúa el equipo: su total y su puesto entre dúos (main.js)
-    const duo = s.isDuos && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
+    const duo = (s.isDuos || s.reverse) && window.getTournamentStanding ? window.getTournamentStanding(h.pid) : null;
     const total = duo ? duo.points : g.totalPoints || 0;
     const rank = duo ? duo.rank : 1 + all.filter(p => (p.totalPoints || 0) > total).length;
     const of = duo ? duo.total : all.length;
@@ -679,7 +706,7 @@ function attachGuest(link) {
         },
     });
     g.onExtra = (m) => onGuestExtra(m);
-    g.send({ t: 'hello', name: playerName(), spot: chosenSpot(), token: myToken() });
+    g.send({ t: 'hello', name: playerName(), spot: chosenSpot(), duo: loadPick(), token: myToken() });
     S.guest = g;
 }
 

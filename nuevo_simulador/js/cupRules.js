@@ -3,7 +3,7 @@
 // directo, en la simulación rápida y en la instantánea del calendario. (La Elimination Cup está en Simulation.js)
 //   sim.winners = { seats, done: [ids] }   plazas de la final y quién la tiene ya (jugadores, o equipos en dúos)
 //   sim.bounty  = true                     cada partida nace con match.bounty = { id: puntos que da su baja }
-//   sim.reverse = { last, games }          los puestos restan puntos: gana quien menos pierde
+//   sim.reverse = { perGame, start }        se empieza con todos los puntos y se van restando: gana quien menos tiene
 
 // ---------- Bounty Cup ----------
 export const BOUNTY_NEW = 2;                                                  // sin partidas jugadas
@@ -61,23 +61,17 @@ export function winnersReturn(sim, e) {
 }
 
 // ---------- Reverse Cup ----------
-// Las partidas sin jugar cuentan como un último puesto: si no, ganaría quien no juega. Mientras dura el torneo
-// solo cuentan para ordenar; al acabar se restan de los puntos.
-// (asc: torneos guardados de cuando los puestos sumaban y ganaba quien menos tenía)
-export function setReverse(sim) {
-    const n = Object.keys(sim.scoring.placements).length;
-    sim.reverse = { last: sim.scoring.placements[n] || 0, games: sim.maxGames, asc: sim.scoring.placements[n] > 0 };
-    sim.allPlayers.forEach(p => { p.reverse = sim.reverse; });
-}
-const reversePts = (p) => (p.totalPoints || 0) + Math.max(0, p.reverse.games - (p.gamesPlayed || 0)) * p.reverse.last;
-
-export function onComplete(sim) {
-    if (!sim.reverse) return;
-    sim.allPlayers.forEach(p => { p.totalPoints = reversePts(p); p.reverse = { last: 0, games: 0, asc: p.reverse.asc }; });
+// Se empieza con los puntos de quedar último en todas las partidas. Cada partida resta según el puesto (ganar, lo que
+// más; quedar último, nada) y cada baja resta 1. Gana quien menos tiene, y lo que no se juega se queda sin restar.
+// fresh: torneo nuevo (en uno cargado, los puntos ya vienen puestos)
+export function setReverse(sim, fresh) {
+    const perGame = -(sim.scoring.placements[1] || 0);      // lo que vale un último puesto: lo que resta ganar
+    sim.reverse = { perGame, start: perGame * sim.maxGames };
+    sim.allPlayers.forEach(p => { p.reverse = sim.reverse; if (fresh) p.totalPoints = sim.reverse.start; });
 }
 
 // Lo que va antes de los puntos al ordenar la clasificación (0 = nada que decir)
 export function cupCompare(a, b) {
-    if (a.reverse && b.reverse) return (reversePts(b) - reversePts(a)) * (a.reverse.asc ? -1 : 1) || (b.gamesPlayed || 0) - (a.gamesPlayed || 0);
+    if (a.reverse && b.reverse) return (a.totalPoints || 0) - (b.totalPoints || 0);
     return (a.winSeat || Infinity) === (b.winSeat || Infinity) ? 0 : (a.winSeat || Infinity) - (b.winSeat || Infinity);
 }

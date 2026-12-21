@@ -3688,3 +3688,21 @@ body[data-theme="light"] .torneo-item-name {
 .circuit-line { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; font-size: 0.88rem; }
 .circuit-line > span { flex: 0 0 170px; color: var(--text-secondary); }
 .circuit-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 0.6rem; }
+
+/* Mapa para marcar uno o dos spots (spotMap.js) */
+.spot-pick { position: fixed; inset: 0; z-index: 10050; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(0, 0, 0, 0.88); }
+.spot-pick-card { width: min(820px, 100%, calc(100vh - 11rem)); padding: 0.9rem 1rem 1rem; border-radius: 14px; background: #0b101c; border: 1px solid rgba(139, 92, 246, 0.45); color: #e5e7eb; }
+.spot-pick-card header, .spot-pick-card footer { display: flex; align-items: center; gap: 0.6rem; }
+.spot-pick-card h3 { flex: 1; margin: 0; font-size: 1.1rem; }
+.spot-pick-msg { margin: 0.3rem 0 0.6rem; font-size: 0.9rem; color: #cbd5e1; }
+.spot-pick-card canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; cursor: pointer; }
+.spot-pick-card footer { margin-top: 0.7rem; }
+.spot-pick-card footer small { flex: 1; color: #94a3b8; }
+.spot-pick-btn { padding: 0.5rem 0.9rem; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9); color: #fff; font: inherit; font-size: 0.85rem; font-weight: 700; cursor: pointer; }
+.spot-pick-btn:hover { border-color: #a78bfa; }
+.spot-pick-btn.main { background: #7c3aed; border-color: #7c3aed; }
+.spot-pick-btn:disabled { opacity: 0.45; cursor: default; }
+.live-duo-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 1rem; margin-bottom: 0.5rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.05); background: rgba(255, 255, 255, 0.02); color: #fff; }
+/* «Participar yo»: el texto arriba y debajo el nombre, el spot y los spots de dúo */
+label.play-join { flex-wrap: wrap; }
+label.play-join > span { flex: 1 1 calc(100% - 40px); }

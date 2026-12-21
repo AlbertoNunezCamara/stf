@@ -601,10 +601,12 @@ const PLACEMENTS = {
         12: row([55, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4]),
     },
 };
+const reversePts = (r) => r === 1 ? 0 : r === 2 ? 3 : r <= 10 ? r + 2 : 12 + (r - 10) * 2;   // puntos de cada puesto en la Reverse Cup
 const PLACEMENT_RULES = {
     none: () => 0,                                  // Kill Race
     top: (r, n) => n + 1 - r,                       // final de la Winners Cup: 20, 19, 18...
-    reverse: (r) => r === 1 ? 0 : r === 2 ? -3 : r <= 10 ? -r - 2 : -12 - (r - 10) * 2,   // Reverse Cup: 0, -3, -5, -6, -7 ... -12 (10º), -14 (11º) ... -32 (20º)
+    // Reverse Cup: lo que resta cada puesto. El último no resta nada; con 20: ganar -32, 2º -29, 3º -27 ... 10º -20 ... 19º -2, 20º 0
+    reverse: (r, n) => reversePts(r) - reversePts(n),
 };
 export function placementsFor(kind, n) {
     if (PLACEMENT_RULES[kind]) return row(Array.from({ length: n }, (_, i) => PLACEMENT_RULES[kind](i + 1, n)));
@@ -643,7 +645,7 @@ for (const d of ['', 'DUOS_']) {
     derive(base, `${d}WINNERS_CUP_FINAL`, { name: `${pre}Winners Cup Final`, shortName: `${pre}Winners F`, icon: 'fas fa-crown', color: '#f59e0b', lobbyType: 'closed', maxGames: 1, maxTime: 60, cutoff: noCut, prMultiplier: 0.5, points: 'top', scoring: { kill: 0 }, description: 'Una sola partida: quien la gana se lleva el torneo y los demás quedan según su puesto.' });
 }
 derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', icon: 'fas fa-chart-line', color: '#fbbf24', lobbyType: 'closed', maxGames: 6, prMultiplier: 3, description: 'Los mejores de la clasificación de PR. 6 partidas.' });
-derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: 1 }, description: 'Los puestos restan puntos: ganar no resta nada y cada puesto peor resta más. Cada baja suma 1. 6 partidas en 20 minutos; las que no juegues cuentan como último puesto.' });
+derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Empiezas con los puntos de quedar último en todas las partidas. Cada partida resta según tu puesto (ganar, lo que más) y cada baja resta 1. Gana quien menos puntos tenga. 6 partidas en 20 minutos.' });
 derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-bullseye', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
 
 // Texto de cada torneo bajo su título en el menú de la Carrera: una o dos frases, sin números que dependan de los
@@ -660,7 +662,7 @@ const CARD_TEXT = {
     DUOS_WINNERS_CUP_FINAL: 'Solo dúos ganadores y una única partida. La última pareja en pie se lo lleva todo.',
     ELIMINATION_CUP: 'Cada partida puede ser la última. Aguanta hasta que solo quede la partida final.',
     KILL_RACE: 'El puesto da igual: solo cuentan las bajas. Sal a cazar y no te escondas.',
-    REVERSE_CUP: 'Aquí los puestos quitan puntos: cuanto antes caigas, más pierdes.',
+    REVERSE_CUP: 'Todo al revés: empiezas cargado de puntos y tienes que quitártelos de encima.',
     BOUNTY_CUP: 'Cada rival tiene un precio. Cuanto mejor vaya en la tabla, más puntos vale su cabeza.',
     PR_CUP: 'La élite del Power Ranking, cara a cara. Aquí nadie entra por casualidad.',
     DREAMHACK_OPEN: 'El gran fin de semana abre sus puertas. Cada baja vale oro en el camino a los Heats.',

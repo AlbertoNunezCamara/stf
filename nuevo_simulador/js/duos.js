@@ -98,6 +98,8 @@ function lockedIds(career) {
 
 // Al formarse: el spot del dúo es el de dúos del mejor de los dos (o su spot de solos si no tenía)
 function teamSpotFor(pa, pb) {
+    const own = [pa, pb].find(p => p.duoPicked && p.duoSpot);   // (lo que marcó un jugador real en el mapa manda)
+    if (own) return own.duoSpot;
     const lead = ovrOf(pa) >= ovrOf(pb) ? pa : pb;
     const other = lead === pa ? pb : pa;
     const cand = [lead.duoSpot, other.duoSpot, lead.spot, other.spot].find(s => s && spotAllowedFor(lead, s));
@@ -231,7 +233,7 @@ export function dailyDuoMoves(career) {
     duo.teams.forEach((t, i) => {
         if (locked.has(t.a)) return;
         const lead = leaders[i];
-        if (!lead.duoSpot) return;
+        if (!lead.duoSpot || isHuman(byId.get(t.a)) || isHuman(byId.get(t.b))) return;   // (el de un jugador real lo elige él)
         const chance = SPOT_CHANCE * (1 + (t.restless || 0) * 2);
         t.restless = (t.restless || 0) * 0.9;
         if (Math.random() > chance) return;

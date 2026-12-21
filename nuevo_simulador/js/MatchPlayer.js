@@ -22,6 +22,7 @@ export class MatchPlayer {
         // Duos: el spot de ATERRIZAJE es el del EQUIPO (spotOverride), no el individual del
         // jugador en el roster — Match.js lo calcula a partir de los Team de esta partida.
         this.spot = spotOverride || globalPlayer.spot;
+        this.spot2 = null;   // el otro spot del dúo, si tienen dos (spotPairs.js)
 
         // Initial Match State
         this.alive = true;

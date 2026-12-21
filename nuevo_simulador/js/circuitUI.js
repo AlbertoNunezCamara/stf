@@ -165,7 +165,7 @@ export function passText(career, event) {
         const e = cfg.elimination;
         return `No hay más rondas. En cada partida quedan fuera los ${e.perGame} últimos, y uno más cada ${e.stepMin} minutos. Cuando quedan ${e.finalSize}, juegan la partida final; la clasificación se decide por puntos.`;
     }
-    if (cfg.reverse) return 'No hay más rondas: gana quien menos puntos pierda. Cada baja devuelve 1, y las partidas que no juegues restan como un último puesto.';
+    if (cfg.reverse) return `Empiezas con ${-cfg.scoring.placements[1] * cfg.maxGames} puntos. Ganar una partida resta ${-cfg.scoring.placements[1]}, cada puesto peor resta menos y quedar último no resta nada. Cada baja resta 1. No hay más rondas: gana quien menos puntos tenga tras ${games}.`;
     if (!to.length) {
         if (event.who?.prTop) return `Entran los ${event.who.prTop} primeros del PR. Gana quien más puntos sume en las ${games}.`;
         if (cfg.maxGames === 1) return 'Es la última ronda: el puesto en esta partida es el puesto en el torneo.';

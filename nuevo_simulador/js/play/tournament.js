@@ -7,6 +7,8 @@
 import { PlayView } from './PlayView.js';
 import { HUMAN_ID, canBeRebooted } from './Human.js';
 import { fillSpotSelect, chosenSpot, MANUAL, RANDOM } from './spot.js';
+import { applyPick, spotsText } from '../spotPairs.js';
+import { savePick } from '../spotMap.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import { isQualified, winsLeft } from '../cupRules.js';
 
@@ -65,7 +67,8 @@ function buildDom() {
     const opts = [[MANUAL, '🪂 A mano (Espacio)'], [RANDOM, '🎲 Aleatorio']]
         .concat(spotNames().sort((a, b) => a.localeCompare(b, 'es')).map(n => [n, '📍 ' + n]));
     w.innerHTML = `<div id="tp-wmain" style="display:contents"></div>
-        <label class="tp-spotlabel" id="tp-spotlabel" title="Spot al que caerás en tu próxima partida">Spot <select id="tp-spot" class="tp-spot">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
+        <label class="tp-spotlabel" id="tp-spotlabel" title="Spot al que caerás en tu próxima partida">Spot <select id="tp-spot" class="tp-spot">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+        <button class="tp-btn" id="tp-duospots" data-act="duospots" title="Spots a los que caerá tu dúo en la próxima partida" style="display:none"></button>`;
     document.body.appendChild(w);
     w.addEventListener('click', (e) => {
         const a = e.target.closest('[data-act]');
@@ -126,7 +129,20 @@ function closeOverlay() {
     if (view) { view.firing = false; view.keys.clear(); view.stop(); }
 }
 
+// Entre partidas: marcar en el mapa los spots de tu dúo (vale desde la siguiente)
+async function pickMine() {
+    const s = sim(), t = s && s.humanTeam;
+    if (!t || !window.openDuoSpotPick) return;
+    const p = await window.openDuoSpotPick(t);
+    if (!p || sim() !== s) return;
+    applyPick(s, HUMAN_ID, p);
+    if (window.__inCareerTournament?.()) window.__careerSetDuoSpots?.(HUMAN_ID, p);
+    else { savePick(p); document.dispatchEvent(new Event('stf-duo-pick')); }
+    window.__netDuoPicked?.(p);
+}
+
 function act(what) {
+    if (what === 'duospots') { pickMine(); return; }
     if (what === 'close') closeOverlay();
     if (what === 'open' && current) openOverlay();
     if (what === 'spectate' && view) {
@@ -191,7 +207,10 @@ function watch() {
     const sel = $('tp-spot'), lab = $('tp-spotlabel');
     if (sel && lab) {
         if (spotSim !== s) { spotSim = s; sel.value = s.human.spot || MANUAL; }
-        lab.style.display = s.humanState === 'playing' || s._completed ? 'none' : '';
+        const off = s.humanState === 'playing' || s._completed, duo = s.humanTeam;   // (en dúos, los spots son del dúo y se marcan en el mapa)
+        lab.style.display = off || duo ? 'none' : '';
+        $('tp-duospots').style.display = off || !duo ? 'none' : '';
+        if (duo) setHtml($('tp-duospots'), `🗺️ ${esc(spotsText(duo.spot, duo.spot2) || 'Elegir spots')}`);
     }
     setHtml($('tp-wmain'), `<div class="tp-wtxt"><b>${esc(s.human.nombre)}</b>${stand}<br>${statusText(s)}</div>${back}`);
 

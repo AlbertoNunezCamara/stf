@@ -70,17 +70,18 @@ export function playMatch(players, teams, scoring, world = null) {
     (teams || []).forEach(t => { teamOf.set(t.player1.id, t); teamOf.set(t.player2.id, t); });
 
     const U = players.map(p => {
-        const team = teamOf.get(p.id) || null, spot = (team && team.spot) || p.spot;
+        const team = teamOf.get(p.id) || null, drop = team?.drops?.[p.id];
+        const spot = (drop && drop[0]) || (team && team.spot) || p.spot, spot2 = drop?.[1] || null;
         const at = SPOT_COORDS[spot] || { x: 20 + R() * 60, y: 20 + R() * 60 };
         const area = CITY_AREAS[spot], day = gauss() * K.day * (1.3 - 0.6 * st(p, 'composure'));
         const know = p.spotStars ? spotFamiliarity(p.spotStars[spot] || 0) : 1;
         const chem = team ? ((team.chemistry ?? 2) - 2) * 0.03 : 0;
         return {
-            p, id: p.id, team, mate: null, spot, crowd: 0, x: at.x + gauss() * 1.2, y: at.y + gauss() * 1.2,
+            p, id: p.id, team, mate: null, spot, spot2, crowd: 0, x: at.x + gauss() * 1.2, y: at.y + gauss() * 1.2,
             atk: (st(p, 'aim') * 0.5 + st(p, 'reflexes') * 0.25 + st(p, 'movement') * 0.1 + st(p, 'build') * 0.15 - 0.5) * K.skill + (st(p, 'aggression') - 0.5) * K.bold + day + chem,
             def: (st(p, 'build') * 0.45 + st(p, 'movement') * 0.3 + st(p, 'composure') * 0.15 + st(p, 'reflexes') * 0.1 - 0.5) * K.def + day * 0.6 + chem,
             aggr: st(p, 'aggression'), pick: st(p, 'fightPick'), pos: st(p, 'positioning'), surv: st(p, 'survival'), see: st(p, 'perception'), res: st(p, 'resources'),
-            prep: 0.35 + 0.65 * st(p, 'preparation') * know, chests: Math.min(2, (area?.chests || 8) / 12),
+            prep: 0.35 + 0.65 * st(p, 'preparation') * know, chests: Math.min(2, ((area?.chests || 8) + (CITY_AREAS[spot2]?.chests || 0)) / 12),
             land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0,
             foe: null, luck: 0, hitBy: null, hitAt: -99, down: 0, downHp: 0, downBy: null, rev: 0, alive: true, deadAt: 0, gx: 0, gy: 0, goal: -1, go: 0,
         };
@@ -88,7 +89,7 @@ export function playMatch(players, teams, scoring, world = null) {
     const byId = new Map(U.map(u => [u.id, u]));
     U.forEach(u => { if (u.team) u.mate = byId.get(u.team.player1.id === u.id ? u.team.player2.id : u.team.player1.id) || null; });
     // Rivales en el mismo sitio: se reparten el loot
-    U.forEach(u => { u.crowd = U.filter(o => o !== u && o !== u.mate && o.spot === u.spot).length; });
+    U.forEach(u => { u.crowd = U.filter(o => o !== u && o !== u.mate && o.spot === u.spot).length + (u.spot2 ? U.filter(o => o !== u.mate && o.spot === u.spot2).length * 0.5 : 0); });
 
     let alive = [...U], t = 0, ph = 0, closing = false, left = phases[0].wait / 1000, surgeOn = Infinity;
     let cx = 50, cy = 50, r = 100, px = 50, py = 50, pr = 100;      // zona actual y la de la que viene

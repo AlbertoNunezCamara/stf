@@ -347,7 +347,7 @@ export function dailySpotMoves(career, nextEvent, daysToNext = 99, skip = null) 
     for (const p of players) {
         p._restless = (p._restless || 0) * REST_DECAY;
         // Memoria: en los spots que ya no son el suyo pierde una estrella por semana hasta olvidarlos
-        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot && k !== p.duoSpot) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
+        if (p.prestige) for (const k of Object.keys(p.prestige)) if (k !== p.spot && k !== p.duoSpot && k !== p.duoSpot2) { p.prestige[k] -= STARS_FORGET_PER_DAY; if (p.prestige[k] <= 0.01) delete p.prestige[k]; }
         if (isHumanPlayer(p) || !validSpot(p.spot) || skip?.has(p)) continue;
         let chance = DAILY_CHANCE * timeBoost * (1 + p._restless);
         if (closedSet && closedSet.has(p)) chance *= 2;
@@ -483,6 +483,7 @@ export function recordEventSpotData(career, participants, results, multiplier = 
         p.prestige = p.prestige || {};
         const gain = (0.25 + 0.5 * actual) * Math.min(2, 0.7 + multiplier * 0.15);
         p.prestige[p.spot] = Math.min(PRESTIGE_MAX, (p.prestige[p.spot] || 0) + gain);
+        if (p._second) p.prestige[p._second] = Math.min(PRESTIGE_MAX, (p.prestige[p._second] || 0) + gain * 0.6);   // (dúos con dos spots)
 
         // Descontento: rendir muy por debajo de su nivel
         if (actual < expected - 0.2) p._restless = Math.min(1.5, (p._restless || 0) + 0.6);

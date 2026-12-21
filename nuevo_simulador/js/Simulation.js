@@ -4,6 +4,7 @@ import { createMatch } from './matchFactory.js';
 import { World, initWorld } from './World.js';
 import { HUMAN_ID, makeHuman } from './play/Human.js';
 import { maybeMoveSpotAfterMatch } from './spotMoves.js';
+import { planDrops, reviewSecond } from './spotPairs.js';
 import * as Clock from './simClock.js';
 import * as Cups from './cupRules.js';
 
@@ -278,7 +279,6 @@ export class Simulation {
             if (allDone || (timeUp && noActive)) {
                 this._completed = true;
                 this.isRunning = false;
-                Cups.onComplete(this);
                 clearInterval(this.loopId);
                 Clock.release();
                 this.logGlobal('Torneo finalizado.');
@@ -382,6 +382,7 @@ export class Simulation {
             const count = Math.min(this.queue.length, teamsPerMatch);
             const lobbyTeams = this.queue.splice(0, count);
             const lobbyPlayers = lobbyTeams.flatMap(t => [t.player1, t.player2]);
+            planDrops(this, lobbyTeams);   // dúos con dos spots: dónde cae cada uno
             const match = this.makeMatch(lobbyPlayers, lobbyTeams);
             Cups.onMatch(this, match, lobbyPlayers);
             if (!this.humanMatch()) World.doors?.closeAll();
@@ -439,6 +440,7 @@ export class Simulation {
                 return;
             }
             if (team.gamesPlayed < this.maxGames) {
+                reviewSecond(this, team);   // su segundo spot: añadirlo, defenderlo o soltarlo (spotPairs.js)
                 this.queue.push(team);
             } else {
                 [team.player1, team.player2].forEach(pl => {

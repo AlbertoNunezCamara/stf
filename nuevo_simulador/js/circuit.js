@@ -27,7 +27,7 @@ export const CUPS = {
     DUO_SPRINT:   { name: 'Duos Sprint Cup', duos: true, icon: 'fa-stopwatch', color: '#0ea5e9', desc: 'Una Cash Cup de 10 minutos y 3 partidas como mucho.', rounds: single('DUOS_SPRINT_CUP', 0.5) },
     SOLO_WINNERS: { name: 'Winners Cup', icon: 'fa-crown', color: '#eab308', desc: 'Gana una partida antes de que se llene la Final: una sola partida al día siguiente.', rounds: openFinal('WINNERS_CUP', 'WINNERS_CUP_FINAL', [0, 0.5], WIN) },
     DUO_WINNERS:  { name: 'Duos Winners Cup', duos: true, icon: 'fa-crown', color: '#eab308', desc: 'Ganad una partida antes de que se llene la Final: una sola partida al día siguiente.', rounds: openFinal('DUOS_WINNERS_CUP', 'DUOS_WINNERS_CUP_FINAL', [0, 0.5], WIN) },
-    REVERSE:      { name: 'Reverse Cup', icon: 'fa-rotate', color: '#14b8a6', desc: 'Los puestos restan puntos: gana quien menos pierde.', rounds: single('REVERSE_CUP', 0.5) },
+    REVERSE:      { name: 'Reverse Cup', icon: 'fa-rotate', color: '#14b8a6', desc: 'Empiezas con muchos puntos y los vas restando: gana quien menos tenga.', rounds: single('REVERSE_CUP', 0.5) },
     BOUNTY:       { name: 'Bounty Cup', icon: 'fa-bullseye', color: '#f97316', desc: 'Cuanto mejor va tu rival, más puntos da su baja.', rounds: single('BOUNTY_CUP', 0.5) },
 };
 export const CUPS_PER_SEASON = 3;
