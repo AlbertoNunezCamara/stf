@@ -17,6 +17,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
+import * as Plan from './Plan.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -145,6 +146,8 @@ export function goals(match, p, b, c, add, now, safe, edge) {
 // Buildfight (90s): ¿toca subir ahora? { top, foe } o null
 export function climb(match, p, now) {
     const b = p.brain, h = b && b.high, g = b && b.goal;
+    const PC = Plan.climb(p, now);   // (el plan de la pelea pide subir primero: ai/Plan.js)
+    if (PC) return PC;
     if (!h || !h.on || !g || !CLIMB.has(g.type) || p.inStorm || now < h.block) return null;
     if (g.type === 'HIGH' && hyp(p.x, p.y, h.x, h.y) > 0.9) return null;      // (aún no ha llegado)
     if (zOf(p) >= h.top - 0.8) return null;
@@ -159,7 +162,7 @@ export function climbed(p, now, ok) {
     if (++h.tries >= 4) { h.tries = 0; h.on = false; h.block = now + 15000; if (p.brain.goal && p.brain.goal.type === 'HIGH') p.brain.goal.done = true; }
 }
 export function announce(p, now, C) {
-    said(p.brain, now, C.role === 'retake' ? 'Retake: 90s para recuperar el high' : C.role === 'fight' ? 'Sube a pelear el high' : C.role === 'hold' ? 'Le suben: un piso más para no perder el high' : 'Sube a por el high');
+    said(p.brain, now, C.role === 'retake' ? 'Retake: 90s para recuperar el high' : C.role === 'fight' ? 'Sube a pelear el high' : C.role === 'hold' ? 'Le suben: un piso más para no perder el high' : C.role === 'plan' ? 'Sube primero: 90s para pelear desde arriba' : 'Sube a por el high');
 }
 
 // Brain.act: a su sitio; una vez allí suben los 90s (Buildfight)

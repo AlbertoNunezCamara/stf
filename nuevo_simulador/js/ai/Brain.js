@@ -27,6 +27,7 @@ import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
 import * as High from './High.js';
+import * as Plan from './Plan.js';
 import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
@@ -2487,6 +2488,13 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
         }
         if (b.rushUntil && now < b.rushUntil && LowHp.risky(p, e)) { b.rushUntil = 0; say(match, p, 'low', 'Me he quedado low, me tapo', now, 8000); }
         if (b.rushUntil && now < b.rushUntil) { pref = 0.55; b.sprintRush = now + 300; }
+    }
+    // El plan de la pelea (ai/Plan.js): desgaste, presión, altura o reset
+    {
+        const P = Plan.update(match, p, b, e, mm, !!m, now);
+        const A = Plan.apply(match, p, b, g, e, P, pref, d, !!m, now, inZone);
+        pref = A.pref;
+        if (A.hold) return A.move;
     }
     if (!am.ready) {
         pref = Math.max(pref, 5);
