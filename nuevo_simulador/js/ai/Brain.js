@@ -1323,7 +1323,7 @@ function watchdog(match, p, b, now, move) {
     // Dando vueltas dentro de un edificio (no da con la puerta): sale recto rompiendo la pared
     if (circling && World.ready && World.isIndoor(p.x, p.y) && g.type !== 'LOOT') {
         p._forceOut = { until: now + 5000 };
-        p._nav = null; p._enter = null;
+        p._nav = null; p._enter = null; p._bRoute = null;
         b.history.unshift({ t: now, text: 'No encuentra la salida: rompe la pared' });
         if (b.history.length > 6) b.history.length = 6;
         W.key = null;
@@ -1331,7 +1331,7 @@ function watchdog(match, p, b, now, move) {
     }
     g.done = true;
     p._buildGoal = null;
-    p._nav = null; p._enter = null;   // (camino nuevo: el que tenía le hacía dar vueltas)
+    p._nav = null; p._enter = null; p._bRoute = null;   // (camino nuevo: el que tenía le hacía dar vueltas)
     if (g.type !== 'STORM') { p.isBoxed = false; p.boxTimer = 0; b.coverUntil = 0; }
     // Se aparta a un sitio libre: hacia un lado de donde quería ir (en la tormenta, hacia el centro)
     const s = match.storm;

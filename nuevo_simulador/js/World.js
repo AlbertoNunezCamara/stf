@@ -598,6 +598,20 @@ export const World = {
             // Destino en este edificio, o salir por la puerta más cercana (el resto ya es por fuera)
             const goal = T === A ? this._bNode(A, tx, ty, typeof tz === 'number' ? tz : az) : -1;
             const isGoal = T === A ? (u) => u === goal : (u) => A.doorOf.has(u);
+            // El camino elegido se mantiene mientras avance por él: recalculándolo en cada paso, en el
+            // rellano entre dos plantas dudaba entre subir y bajar y se quedaba clavado
+            const R = agent._bRoute;
+            if (R && R.A === A && R.goal === goal && now < R.until) {
+                if (goal >= 0) { const e = R.pts[R.pts.length - 1]; e.x = tx; e.y = ty; }
+                const q = this._follow(agent, R.pts), d = Math.hypot(q.x - agent.x, q.y - agent.y);
+                if (R.q !== q || d < R.d - 0.05) { R.q = q; R.d = d; R.until = now + 1500; }
+                return q;
+            }
+            const keep = (pts) => {
+                const q = this._follow(agent, pts);
+                agent._bRoute = { A, goal, pts, q, d: Math.hypot(q.x - agent.x, q.y - agent.y), until: now + 1500 };
+                return q;
+            };
             const tail = (r) => {
                 if (T === A) r.pts.push({ x: tx, y: ty, z: A.nav.nodes[goal].z });
                 else { const d = A.doorOf.get(r.goal), z = A.nav.nodes[r.goal].z; r.pts.push({ x: d.in[0], y: d.in[1], z }, { x: d.out[0], y: d.out[1], z }); }
@@ -613,11 +627,12 @@ export const World = {
                 const cd = down ? len(down.pts) + Math.hypot(agent.x - ramp.low.x, agent.y - ramp.low.y) : Infinity;
                 if (cu === Infinity && cd === Infinity) return null;
                 const pts = cu <= cd ? [ramp.high, ...(ramp.upRest || []), ...tail(up)] : [ramp.low, ...(ramp.downRest || []), ...tail(down)];
-                return this._follow(agent, pts);
+                return keep(pts);
             }
             const r = this._bPath(A, this._bNode(A, agent.x, agent.y, az), isGoal);
-            if (!r) return T === A ? { x: tx, y: ty } : null;
-            return this._follow(agent, tail(r));
+            // (sin camino a ninguna puerta: recto hacia allí, rompiendo la pared que le corte el paso)
+            if (!r) return { x: tx, y: ty };
+            return keep(tail(r));
         }
         // Fuera, hacia dentro de T: primero a la puerta (por fuera), luego cruzarla. Al llegar a la
         // puerta se compromete a entrar unos segundos (si no, oscilaba en el umbral entre los dos puntos)

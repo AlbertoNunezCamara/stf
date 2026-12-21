@@ -654,7 +654,7 @@ export class MatchPlayer {
             let nextY = this.y + this.vy;
 
             const isBarrier = (tx, ty) => {
-                if (getMapChar(tx, ty) === '0') return true;
+                if (getMapChar(tx, ty) === '0' && !(World.ready && (World.isIndoor(tx, ty) || World.isWalkable(tx, ty)))) return true;   // (casas al borde del mapa)
                 if (!World.ready || onBuild) return false;
                 // Entrando, saliendo o dentro de una casa: lo que corta el paso son sus paredes
                 // (las puertas son huecos) y, hacia fuera, el suelo no transitable
