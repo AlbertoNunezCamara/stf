@@ -3811,27 +3811,20 @@ body[data-theme="light"] :is(.pd, .cmp) { --a: #7c3aed; --b: #0891b2; }
 .pd-stats .top em { background: #fbbf24; color: #1c1300; font-weight: 800; }
 .pd-stats .bad u i { background: #fb7185; }
 
-/* Tablas, gráfica e historial */
+/* Tablas e historial */
 .pd-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 .pd-table th { font-size: 0.76rem; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-secondary); text-align: right; padding: 0 0 0.5rem 0.6rem; }
 .pd-table td { text-align: right; padding: 0.55rem 0 0.55rem 0.6rem; border-top: 1px solid var(--line); }
 .pd-table th:first-child, .pd-table td:first-child { text-align: left; padding-left: 0; }
 .pd-table td:first-child { font-weight: 600; }
 .pd-mini { width: 100%; max-width: 170px; margin-top: 0.35rem; height: 4px !important; }
-.pd-scroll { max-height: 260px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(127,127,127,0.4) transparent; padding-right: 0.4rem; }
+.pd-hist { table-layout: fixed; }
 .pd-hist .click { cursor: pointer; }
 .pd-hist .click:hover { background: var(--track); }
 .pd-hist .live td { color: #f87171; font-weight: 600; }
 .pd-place { display: inline-block; min-width: 2.6rem; text-align: center; padding: 0.12rem 0.4rem; border-radius: 6px; background: var(--track); font-weight: 600; }
 .pd-place.top { background: rgba(251,191,36,0.2); }
 .pd-place.win { background: #fbbf24; color: #1c1300; font-weight: 800; }
-.pd-chart { width: 100%; height: auto; display: block; }
-.pd-chart text { font-size: 11px; fill: var(--text-secondary); }
-.pd-chart .val { font-size: 12px; font-weight: 700; fill: var(--text-primary); }
-.pd-chart .grid { stroke: var(--line); }
-.pd-chart .line { fill: none; stroke: #8b5cf6; stroke-width: 2.5; stroke-linejoin: round; }
-.pd-chart .dot { fill: #8b5cf6; stroke: var(--bg-secondary); stroke-width: 2; }
-.pd-chart .dot.win { fill: #fbbf24; }
 .pd-rival { font-size: 0.86rem; color: var(--text-secondary); padding: 0 0.3rem 0.3rem; }
 .pd-rival i { margin-right: 0.4rem; }
 .pd-rival b { color: var(--text-primary); }

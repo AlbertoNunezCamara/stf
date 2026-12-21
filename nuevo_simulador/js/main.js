@@ -3553,8 +3553,8 @@ function renderDuoFullLeaderboard() {
     });
 }
 
-// --- ESTADÍSTICAS PERSONALIZADAS (detalle de jugador): Rival más frecuente, puesto
-// en cada partida e historial — se apoyan en sim.matchParticipants (ver Simulation.js/Match.js). ---
+// --- ESTADÍSTICAS PERSONALIZADAS (detalle de jugador): Rival más frecuente
+// e historial — se apoyan en sim.matchParticipants (ver Simulation.js/Match.js). ---
 
 // Rival más frecuente: con quién coincide más veces en lobby (sim.matchParticipants), y el
 // ratio de victorias entre ambos (quién saca mejor puesto más veces en esas partidas
@@ -3588,34 +3588,14 @@ function getPlayerMostFrequentRival(p) {
     return { player: rival, together: bestCount, pWins, rivalWins };
 }
 
-// Puesto partida a partida: un punto por partida, el mejor puesto arriba (de un jugador o de un dúo)
-function buildPlacementChartHTML(history) {
-    const H = (history || []).filter(h => !h.prevDay).sort((a, b) => a.matchId - b.matchId);   // (prevDay: Día 1 de las Grand Finals)
-    if (!H.length) return '<div class="pd-empty">Todavía no ha acabado ninguna partida.</div>';
-    const units = statsDuos() ? Math.ceil(sim.playersPerMatch / 2) : sim.playersPerMatch;
-    const W = 520, T = 28, B = 262, L = 34, R = W - 18, last = Math.max(units || 0, 2, ...H.map(h => h.rank));
-    const x = i => H.length > 1 ? L + 14 + (R - L - 28) * i / (H.length - 1) : (L + R) / 2, y = r => T + (B - T) * (r - 1) / (last - 1);
-    const every = Math.ceil(H.length / 12), marks = [...new Set([1, Math.round((last + 1) / 2), last])];
-    const pts = H.map((h, i) => `${x(i).toFixed(1)},${y(h.rank).toFixed(1)}`);
-    return `<svg class="pd-chart" viewBox="0 0 ${W} 292" role="img" aria-label="Puesto en cada partida: ${H.map(h => h.rank).join(', ')}">
-        <defs><linearGradient id="pd-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b5cf6" stop-opacity="0.35"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></linearGradient></defs>
-        ${marks.map(r => `<line x1="${L}" x2="${R}" y1="${y(r)}" y2="${y(r)}" class="grid"/><text x="${L - 8}" y="${y(r) + 4}" text-anchor="end">${r}.º</text>`).join('')}
-        ${H.length > 1 ? `<polygon points="${x(0)},${B} ${pts.join(' ')} ${x(H.length - 1)},${B}" fill="url(#pd-area)"/><polyline points="${pts.join(' ')}" class="line"/>` : ''}
-        ${H.map((h, i) => `<circle cx="${x(i)}" cy="${y(h.rank)}" r="${H.length > 20 ? 3 : 5}" class="dot${h.rank === 1 ? ' win' : ''}"><title>Partida #${h.matchId}: ${h.rank}.º</title></circle>${i % every === 0 ? `<text x="${x(i)}" y="${y(h.rank) - 11}" text-anchor="middle" class="val">${h.rank}</text><text x="${x(i)}" y="284" text-anchor="middle">#${h.matchId}</text>` : ''}`).join('')}
-    </svg>`;
-}
-
-// "Puesto en cada partida" + "Historial": un solo bloque para el jugador o, en Duos, para el equipo entero
+// Historial de partidas: del jugador o, en Duos, del equipo entero
 function buildHistorySectionHTML(history, activeMatchId) {
     const rows = (history || []).map(h => `<tr class="click" onclick="openMatch(${h.matchId}); fullLeaderboardModal.style.display='none';">
         <td>#${h.matchId}</td><td><span class="pd-place${h.rank === 1 ? ' win' : h.rank <= 3 ? ' top' : ''}">${statsOrd(h.rank)}</span></td>
         <td>${h.kills}</td><td><b>${h.points < 0 ? '' : '+'}${h.points}</b></td><td>${formatTime(h.timeAlive)}</td></tr>`).join('');
     const live = activeMatchId ? `<tr class="live"><td>#${activeMatchId}</td><td colspan="4">Jugando ahora</td></tr>` : '';
-    return `<div class="pd-two">
-        <div class="pd-box"><h4>Puesto en cada partida</h4>${buildPlacementChartHTML(history)}</div>
-        <div class="pd-box"><h4>Historial de partidas</h4>${rows || live ? `<div class="pd-scroll"><table class="pd-table pd-hist">
-            <thead><tr><th>Partida</th><th>Puesto</th><th>Bajas</th><th>Puntos</th><th>Tiempo</th></tr></thead><tbody>${live}${rows}</tbody></table></div>` : '<div class="pd-empty">No hay partidas registradas.</div>'}</div>
-    </div>`;
+    return `<div class="pd-box"><h4>Historial de partidas</h4>${rows || live ? `<table class="pd-table pd-hist">
+        <thead><tr><th>Partida</th><th>Puesto</th><th>Bajas</th><th>Puntos</th><th>Tiempo</th></tr></thead><tbody>${live}${rows}</tbody></table>` : '<div class="pd-empty">No hay partidas registradas.</div>'}</div>`;
 }
 
 // --- FICHA DE JUGADOR / DÚO (al pulsar una fila de la clasificación) ---
@@ -3718,28 +3698,20 @@ function buildRivalLineHTML(p) {
 
 const avgOf = (u, k) => u.gamesPlayed > 0 ? (u[k] || 0) / u.gamesPlayed : null;
 
-// (se repinta con el torneo en marcha: el historial se queda por donde se estaba mirando)
-function setDetailHTML(html) {
-    const at = playerDetailContainer.querySelector('.pd-scroll')?.scrollTop || 0;
-    playerDetailContainer.innerHTML = html;
-    const box = playerDetailContainer.querySelector('.pd-scroll');
-    if (box && at) box.scrollTop = at;
-}
-
 function renderPlayerDetail(id) {
     const p = sim.allPlayers.find(x => x.id === id);
     if (!p) return;
     leaderboardTitle.textContent = p.nombre;
     leaderboardSubtitle.textContent = 'Estadísticas del jugador en el torneo';
     const g = p.gamesPlayed || 0, avg = (k, f) => g ? f(avgOf(p, k)) : '–';
-    setDetailHTML(`<div class="pd">
+    playerDetailContainer.innerHTML = `<div class="pd">
         ${buildHeroHTML(p, [...sim.allPlayers].sort(comparePlayersByRank), x => x.nombre, [['Puntos', p.totalPoints || 0], ['Partidas', g], ['Victorias', p.totalWins || 0], ['Bajas', p.totalKills || 0],
             ['Puesto medio', avg('sumOfPlacements', v => v.toFixed(1))], ['Tiempo medio', avg('totalTimeAlive', formatTime)]], buildSkillsLineHTML(p))}
         <div class="pd-two">${buildPointsDonutHTML(p)}${buildOwnSpotsHTML(p)}</div>
         ${buildStatGridHTML('Estadísticas y puesto en el torneo', statLists(), p, sim.allPlayers)}
         ${buildHistorySectionHTML(p.matchHistory, getPlayerActiveMatchId(p.id))}
         ${buildRivalLineHTML(p)}
-    </div>`);
+    </div>`;
 }
 
 // Duos: lo del EQUIPO (puntos, puesto, spots, historial) y los dos jugadores enfrentados en columnas
@@ -3761,7 +3733,7 @@ function renderDuoDetail(teamId) {
     };
     const reb = (p) => `<div><span>${escapeHtml(p.nombre)}</span><b>${p.timesRebooted || 0} ${p.timesRebooted === 1 ? 'vez' : 'veces'}</b></div>`;
 
-    setDetailHTML(`<div class="pd">
+    playerDetailContainer.innerHTML = `<div class="pd">
         ${buildHeroHTML(team, sim.teams.map(computeDuoStats).sort(compareDuoStats).map(r => r.team), statsTeamName, [['Puntos', d.totalPoints], ['Partidas', d.gamesPlayed], ['Victorias', d.totalWins], ['Bajas', d.totalKills],
             ['Puesto medio', d.gamesPlayed ? d.avgPos.toFixed(1) : '–'], ['Tiempo medio', d.gamesPlayed ? formatTime(d.avgTime) : '–']])}
         <div class="pd-two">
@@ -3778,7 +3750,7 @@ function renderDuoDetail(teamId) {
         </div>
         <div class="pd-two">${buildOwnSpotsHTML(team)}${buildStatGridHTML('El dúo en el torneo', all.filter(l => l.team), team, sim.teams)}</div>
         ${buildHistorySectionHTML(team.matchHistory, getPlayerActiveMatchId(A.id) || getPlayerActiveMatchId(B.id))}
-    </div>`);
+    </div>`;
 }
 
 function renderModalContent(match) {
