@@ -6,7 +6,7 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
-import { FURN_SETS, FURN_DIMS } from './furnitureSets.js';
+import { FURN_SETS, FURN_DIMS, FURN_COLORS, FURN_ROOMS, FURN_STYLE, FURN_CENTER } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { World } from './World.js';
 import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorldZ as tWZ } from './Terrain3D.js';
@@ -144,7 +144,7 @@ function reliefTexture(kind) {
 }
 
 function surfaceDetail(mat, kind) {
-    const relief = reliefTexture(kind), period = RELIEF_PERIOD[kind];
+    const rk = kind === 'room' ? 'wall' : kind, relief = reliefTexture(rk), period = RELIEF_PERIOD[rk];
     mat.onBeforeCompile = (sh) => {
         sh.uniforms.tStfRelief = { value: relief };
         sh.uniforms.uStfPeriod = { value: new THREE.Vector2(...period) };
@@ -265,8 +265,16 @@ function surfaceDetail(mat, kind) {
                         float streak = stfNoise(vec2((n.x > n.z ? vStfW.z : vStfW.x) * 3.0, vStfW.y * 0.15));
                         v *= 1.0 - 0.07 * smoothstep(0.55, 0.9, streak);
                     }`}
+                    ${kind === 'room' ? `
+                    if (vStfN.y > 0.6 && diffuseColor.r > diffuseColor.b * 1.35 && diffuseColor.r > diffuseColor.g) {   // suelo de madera: tablas anchas
+                        float row = vStfW.x / 0.5, fw = max(fwidth(row), 1e-4), len = vStfW.z / 2.4 + stfHash(vec2(floor(row), 3.0));
+                        float seam = 1.0 - smoothstep(0.0, fw * 1.5 + 0.035, min(fract(row), 1.0 - fract(row)));
+                        seam = max(seam, 1.0 - smoothstep(0.0, fwidth(len) * 1.5 + 0.008, min(fract(len), 1.0 - fract(len))));
+                        v *= (0.86 + 0.24 * stfHash(vec2(floor(row), floor(len)))) * (1.0 - 0.35 * seam * (1.0 - smoothstep(0.3, 0.6, fw)));
+                    }` : ''}
                     // (albedo algo más bajo: con el sol fuerte las paredes claras salían quemadas, sin detalle)
                     diffuseColor.rgb *= v * ${kind === 'roof' ? '1.05' : '0.96'};
+                    ${kind === 'roof' ? 'if (vStfN.y < -0.5) diffuseColor.rgb = vec3(0.8, 0.76, 0.66);   // (por debajo, el techo de la última planta: yeso)' : ''}
                     // Colores algo más vivos y cantos aclarados, como pintados a mano
                     diffuseColor.rgb = max(vec3(0.0), mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.18));
                     if (vStfBox > 0.5) {
@@ -277,6 +285,9 @@ function surfaceDetail(mat, kind) {
                         if (!slab) diffuseColor.rgb *= 1.0 + 0.22 * (1.0 - smoothstep(wd * 0.4, wd, md));
                     }
                 }`);
+        // Interiores: la luz que rebota en la sala (sin ella los techos cogían el verde de la hierba)
+        if (kind === 'room' || kind === 'roof') sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+                totalEmissiveRadiance += diffuseColor.rgb * (vStfN.y < -0.5 ? vec3(0.62, 0.57, 0.5) : ${kind === 'roof' ? 'true ? vec3(0.0) : ' : ''} vStfN.y > 0.5 ? vec3(0.14, 0.12, 0.1) : vec3(0.3, 0.27, 0.23));`);
     };
     mat.customProgramCacheKey = () => 'stf-surf-' + kind;
     return mat;
@@ -286,6 +297,7 @@ function makeMaterials() {
     return {
         std: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0 }), 'wall'),
         wood: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'wood'),
+        room: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0, envMapIntensity: 0.35 }), 'room'),
         ashlar: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'ashlar'),
         brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
         roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
@@ -319,8 +331,7 @@ class Kit {
         const key = type + '|' + mat;
         if (!this.items.has(key)) this.items.set(key, []);
         const a = [x, y, z, sx, sy, sz, color, rx, ry, rz, tone, nr, piece];
-        if (CUR_FURN) a.furn = CUR_FURN;   // (mueble: Models3D le pone modelo)
-        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, models/muebles/k)
+        if (CUR_MDL) { a.mdl = CUR_MDL; a.mdlK = CUR_MDLK; }   // (pieza con su propio modelo: Models3D, Furniture3D)
         if (CUR_DOOR) a.door = { inward: CUR_DOOR.inward, leaf: CUR_DOOR.leaf, main: !!CUR_DOOR.main };   // (hoja de puerta: doorLeaves)
         this.items.get(key).push(a);
     }
@@ -346,7 +357,7 @@ class Kit {
                 if (!chunks.has(ck)) chunks.set(ck, []);
                 chunks.get(ck).push(it);
             }
-            const toned = mat === 'std' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood' || mat === 'ashlar';
+            const toned = mat === 'std' || mat === 'room' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood' || mat === 'ashlar';
             for (const [ck, list] of chunks) {
                 const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || mats[mat], list.length);
                 mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
@@ -513,12 +524,9 @@ World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, op
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
 // que Terrain3D dibuja sobre la textura del terreno, en el orden en que se añaden.
 let groundPlan = [];
-// Conjuntos del Furniture Kit (models/muebles, hechos en Blender): [largo, fondo, alto] en m
-const KIT_FURN = { heno: [2.45, 1.0, 1.43] };
 let CUR_MDLK = 1;
 let CUR_DOOR = null;   // hoja de puerta de la próxima caja ({ inward }: ver doorLeaves)
 let CUR_MDL = null;   // modelo de la próxima caja (una pieza de un conjunto de FURN_SETS)
-let CUR_FURN = null;   // mueble que se está dibujando ({ name: 'f_cama'… }): sus cajas lo llevan en it.furn
 export const getGroundPlan = () => groundPlan;
 // Piezas por POI de la última generación (para revisar el presupuesto de instancias)
 export const townStats = {};
@@ -870,7 +878,7 @@ function ring(b, w, d, y, hgt, color, out = 0.12) {
 //  doors: { node, in: [x, y], out: [x, y] } puertas de la planta baja y el punto de fuera
 //  slots: { x, y, z, rot } sitio para un cofre: pegado a una pared, sin muebles, escalera ni paso
 function indoorNav(b, s) {
-    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished } = s;
+    const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, aside } = s;
     const key = (i, j) => i + ',' + j;
     const zOf = (f) => F + f * WALL_H + 0.2;
     const rampAt = new Set(ramps.map(r => key(r.i, r.j) + ',' + r.lvl));
@@ -879,7 +887,8 @@ function indoorNav(b, s) {
     for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const k = key(i, j) + ',' + f;
         if (hole.has(k) || rampAt.has(k)) continue;   // hueco de la escalera o la propia rampa
-        const [mx, my] = pt(...tileC(i, j));
+        const [tx, tz] = tileC(i, j), sh = aside.get(k) || [0, 0];   // (con un mueble hondo, por el lado libre)
+        const [mx, my] = pt(tx + sh[0], tz + sh[1]);
         id.set(k, nodes.length);
         nodes.push({ x: mx, y: my, z: zOf(f), f });
     }
@@ -1115,7 +1124,8 @@ function shell(b, rng, w, d, floors, o = {}) {
             for (const [off, color, ext] of [[0.075, (o.wallF && o.wallF[f]) || wall, 0.15], [-0.075, inner, -0.15]]) {
                 const e = face < 2 ? ext : 0;
                 const y0 = off > 0 && f === 0 ? 0 : yb;      // por fuera la planta baja llega hasta gy (cimientos)
-                for (const { k, a, hl, T } of tiles) {
+                for (const { k, a, hl, T: T0 } of tiles) {
+                    const T = off > 0 ? T0 : { ...T0, mat: 'room' };
                     const A0 = a - CELL / 2 - (k === 0 ? e : 0), A1 = a + CELL / 2 + (k === n - 1 ? e : 0);
                     if (!hl) { faceBox(face, A0, A1, y0, yt, off, 0.15, color, T); continue; }
                     const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
@@ -1209,8 +1219,8 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (lv === floors) roofMap.set(i + ',' + j, T.piece);
             floorMap.set(key(i, j) + ',' + lv, T.piece);
             const [x, z] = tileC(i, j);
-            if (lv) b('box', x, y, z, CELL, 0.18, CELL, inner, T);
-            if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, T);
+            if (lv) b('box', x, y - (lv === floors ? 0.02 : 0), z, CELL, lv === floors ? 0.2 : 0.18, CELL, inner, { ...T, mat: 'room' });
+            if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, { ...T, mat: 'room' });
         }
     }
     // --- Escaleras en U (una casilla): 2 tramos de 6 peldaños macizos, descansillo, muro central,
@@ -1220,7 +1230,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     for (const r of ramps) {
         const q = rampP(r.i, r.j, r.lvl, r.dx, r.dz);
         q.shape = 'u';
-        const T = { nr: true, piece: q }, [tx, tz] = tileC(r.i, r.j), Lx = -r.dz, Lz = r.dx;
+        const T = { nr: true, piece: q, mat: 'room' }, [tx, tz] = tileC(r.i, r.j), Lx = -r.dz, Lz = r.dx;
         const yb = L + r.lvl * WALL_H, H2 = WALL_H / 2, NS = 6, RUN = CELL * 0.75 / NS, RISE = H2 / NS, fw = CELL / 2 - 0.1;
         // a: a lo largo (desde el centro, hacia el fondo), c: de lado (hacia +s)
         const at = (a, y, c, sa, sy, sc, color, opts = T) => r.dx
@@ -1230,17 +1240,17 @@ function shell(b, rng, w, d, floors, o = {}) {
         for (let k = 0; k < NS; k++) {
             // Tramo A (lado s < 0,5): sube desde la boca
             const aA = aOf((k + 0.5) * RUN / CELL), topA = (k + 1) * RISE;
-            at(aA, yb, -CELL / 4, RUN + 0.01, topA - 0.05, fw, stairC);
+            at(aA, yb + 0.03, -CELL / 4, RUN + 0.01, topA - 0.08, fw, stairC);   // (0,03: la base no coincide con el techo de abajo)
             at(aA, yb + topA - 0.05, -CELL / 4, RUN + 0.03, 0.05, fw + 0.02, floorC);
             // Tramo B (lado s > 0,5): baja hacia la boca desde el descansillo (se sube hacia la boca)
             const aB = aOf(0.75 - (k + 0.5) * RUN / CELL), topB = H2 + (k + 1) * RISE;
-            at(aB, yb, CELL / 4, RUN + 0.01, topB - 0.05, fw, stairC);
+            at(aB, yb + 0.03, CELL / 4, RUN + 0.01, topB - 0.08, fw, stairC);
             at(aB, yb + topB - 0.05, CELL / 4, RUN + 0.03, 0.05, fw + 0.02, floorC);
             // Muro central, a la altura del pasamanos del tramo B
-            at(aB, yb, 0, RUN + 0.01, topB + 0.95, 0.16, inner, { nr: true });
+            at(aB, yb + 0.03, 0, RUN + 0.01, topB + 0.92, 0.16, inner, { nr: true, mat: 'room' });
         }
         // Descansillo del fondo
-        at(aOf(0.875), yb, 0, CELL * 0.25, H2 - 0.05, CELL - 0.2, stairC);
+        at(aOf(0.875), yb + 0.03, 0, CELL * 0.25, H2 - 0.08, CELL - 0.2, stairC);
         at(aOf(0.875), yb + H2 - 0.05, 0, CELL * 0.25 + 0.02, 0.05, CELL - 0.18, floorC);
         // Barandillas: a los lados de los tramos que dan a otra casilla, en el descansillo si el fondo
         // da a otra casilla y, en la planta de arriba, alrededor del hueco (menos por donde se sale)
@@ -1273,7 +1283,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             const yb = L + f * WALL_H, jd = partJd[f] = 1 + Math.floor(rng() * (nz - 1));
             for (let j = 1; j < nz; j++) {
                 const z0 = -d / 2 + j * CELL, z1 = z0 + CELL, hl = j === jd ? DOOR_HOLE : null;
-                const T = { nr: true, piece: wallP(x, z0, x, z1, f, hl) };
+                const T = { nr: true, piece: wallP(x, z0, x, z1, f, hl), mat: 'room' };
                 if (hl) {
                     const zc = (z0 + z1) / 2;
                     b('box', x, yb, (z0 + zc - hl.w / 2) / 2, 0.2, WALL_H, zc - hl.w / 2 - z0, inner, T);
@@ -1285,61 +1295,73 @@ function shell(b, rng, w, d, floors, o = {}) {
     }
 
     // --- Lámparas y mobiliario (solo decorado) ---
-    const wood = '#8b5a2b';
     let FP = null;   // suelo de la casilla del mueble: si cae, el mueble desaparece con él
-    const item = (cxl, yb, czl, rot, kind) => {
-        if (FURN_SETS[kind]) { kitSet(cxl, yb, czl, rot, kind); return; }
-        CUR_FURN = { name: 'f_' + kind };
-        try { itemBoxes(cxl, yb, czl, rot, kind); } finally { CUR_FURN = null; }
-    };
     const FNR = () => (FP ? { nr: true, piece: FP } : NR);
-    // Conjunto del Furniture Kit (furnitureSets.js) pieza a pieza: cada mueble es un objeto rompible con
-    // su modelo, apoyado en el suelo de la casilla (si el suelo cae, se rompe); lo que va encima de otro
-    // mueble (planta, lámpara, ordenador) es parte de ese mueble y se rompe con él. Lo muy bajo (alfombras)
-    // no se puede romper: desaparece con el suelo.
-    const kitSet = (cxl, yb, czl, rot, name) => {
-        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb + 0.2);   // (encima del forjado, como el resto de muebles)
-        // (a la escala del jugador, que mide 2,85 m: más grande, hasta lo que quepa en la casilla)
-        const K = Math.min(1.45, (CELL - 0.3) / set.w, (CELL - 0.3) / set.d, (WALL_H - 0.3) / set.h);
-        const kids = set.p.map(() => []);
-        set.p.forEach((p, i) => { if (p.on >= 0) kids[p.on].push(i); });
-        const tree = (i, opt) => {
-            const p = set.p[i], d = FURN_DIMS[p.m];
-            CUR_MDL = p.m; CUR_MDLK = K;
-            try { s('box', p.x * K, p.y * K, p.z * K, d[0] * K, Math.max(0.02, d[1] * K), d[2] * K, '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; CUR_MDLK = 1; }
-            for (const k of kids[i]) tree(k, opt.piece ? opt : { nr: true });
-        };
-        set.p.forEach((p, i) => {
-            if (p.on >= 0) return;
-            const d = FURN_DIMS[p.m];
-            if (d[1] * K < 0.45 || Math.min(d[0], d[2]) * K < 0.1) { tree(i, FNR()); return; }
-            PROP_ON = FP ? [FP] : null;
-            try { asProp('mueble', () => tree(i, {}))(); } finally { PROP_ON = null; }
-        });
+    // (azar propio, según el sitio: el del pueblo no se toca y el resto del mapa sale igual)
+    const [fsx, fsy] = b.toMap(0, 0);
+    let fs = (Math.round(fsx * 400) * 7919 + Math.round(fsy * 400) * 104729 + 13) % 2147483647;
+    const fr = () => (fs = (fs * 48271) % 2147483647) / 2147483647;
+    const last = {};   // último color de cada mueble (no repetir: dos sofás seguidos, de distinto color)
+    const paint = (m) => {
+        const n = FURN_COLORS[m] || 1;
+        if (n < 2) return 0;
+        let c = Math.floor(fr() * n);
+        if (c === last[m]) c = (c + 1) % n;
+        return (last[m] = c);
     };
-    const itemBoxes = (cxl, yb, czl, rot, kind) => {
-        const s = sub(b, cxl, czl, rot, yb);
-        if (kind === 'bed') {
-            s('box', 0, 0.2, 0, 1.6, 0.35, 2.1, wood, FNR()); s('box', 0, 0.55, 0.1, 1.5, 0.15, 1.8, '#f8fafc', FNR());
-            s('box', 0, 0.7, -0.7, 1.2, 0.15, 0.4, '#e2e8f0', FNR()); s('box', 0, 0.2, -1.0, 1.6, 1.0, 0.1, wood, FNR());
-            s('box', 0, 0.62, 0.35, 1.52, 0.1, 1.1, pick(rng, ['#2563eb', '#be123c', '#15803d', '#a16207', '#6d28d9']), FNR());
-        } else if (kind === 'sofa') {
-            const c = pick(rng, ['#475569', '#7c2d12', '#334155', '#166534', '#9a3412']);
-            s('box', 0, 0.2, 0, 2.2, 0.45, 0.9, c, FNR()); s('box', 0, 0.2, -0.38, 2.2, 0.95, 0.2, c, FNR());
-            for (const x of [-1.05, 1.05]) s('box', x, 0.2, 0, 0.2, 0.7, 0.9, c, FNR());
-        } else if (kind === 'table') {
-            s('box', 0, 0.95, 0, 1.6, 0.08, 1.0, wood, FNR());
-            for (const [x, z] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) s('box', x, 0.2, z, 0.08, 0.75, 0.08, wood, FNR());
-            for (const z of [-0.8, 0.8]) { s('box', 0, 0.62, z, 0.5, 0.06, 0.5, '#a16207', FNR()); s('box', 0, 0.62, z + Math.sign(z) * 0.22, 0.5, 0.6, 0.06, '#a16207', FNR()); }
-        } else if (kind === 'shelf') {
-            s('box', 0, 0.2, 0, 1.8, 2.0, 0.4, wood, FNR());
-            for (let k = 0; k < 3; k++) s('box', 0, 0.55 + k * 0.6, 0.05, 1.6, 0.3, 0.32, pick(rng, ['#dc2626', '#2563eb', '#16a34a', '#facc15', '#f8fafc']), FNR());
-        } else if (kind === 'counter') {
-            s('box', 0, 0.2, 0, 2.6, 1.0, 0.8, pick(rng, ['#e5e7eb', '#a16207', '#334155']), FNR());
-            s('box', 0, 1.2, 0, 2.7, 0.06, 0.9, '#f8fafc', FNR());
-        } else if (KIT_FURN[kind]) {   // (conjunto del Furniture Kit: una caja de su tamaño, que se dibuja con el modelo)
-            const [fw, fd, fh] = KIT_FURN[kind];
-            s('box', 0, 0.2, 0, fw, fh, fd, '#a8a29e', FNR());
+    const used = {};   // conjuntos ya puestos en este edificio (primero, los que no han salido)
+    // Conjunto de muebles (furnitureSets.js; formas: Furniture3D.js) pieza a pieza: cada mueble es un objeto
+    // rompible con su modelo, apoyado en el suelo de la casilla (si el suelo cae, se rompe). Las alfombras
+    // desaparecen con el suelo y lo colgado, con su pared. wall: pared de detrás ({ q, open })
+    const kitSet = (cxl, yb, czl, rot, name, wall) => {
+        const set = FURN_SETS[name], s = sub(b, cxl, czl, rot, yb + 0.2);   // (encima del forjado)
+        const K = setK(set), kin = {};
+        for (const p of set.p) {
+            if (p.wall && (!wall || wall.open)) continue;
+            const d = FURN_DIMS[p.m], c = p.m in kin ? kin[p.m] : (kin[p.m] = paint(p.m));   // (las sillas de una mesa, iguales)
+            const put = (opt) => {
+                CUR_MDL = p.m + ':' + c; CUR_MDLK = K;
+                try { s('box', p.x * K, p.y, p.z * K, d[0] * K, Math.max(0.02, d[1] * K), d[2] * K, '#a8a29e', { ...opt, ry: p.r }); } finally { CUR_MDL = null; CUR_MDLK = 1; }
+            };
+            if (p.wall) { put({ nr: true, piece: wall.q }); continue; }
+            if (d[1] < 0.3) { put(FNR()); continue; }
+            PROP_ON = FP ? [FP] : null;
+            try { asProp('mueble', () => put({}))(); } finally { PROP_ON = null; }
+        }
+    };
+    const setK = (set) => Math.min(1, (CELL - 0.24) / set.w, (CELL - 0.3) / set.d);
+    // Conjunto para una estancia: el propio del tipo de edificio o el general; con ventana detrás, mejor uno bajo
+    const setH = (n) => Math.max(...FURN_SETS[n].p.map(p => (p.wall ? 0 : FURN_DIMS[p.m][1])));
+    const choose = (kind, center, open) => {
+        let l = (center ? FURN_CENTER[kind] : FURN_STYLE[o.furn]?.[kind] || FURN_ROOMS[kind]) || [];
+        if (!l.length) return null;
+        if (open) { const low = l.filter(n => setH(n) <= 2.5); if (low.length) l = low; }
+        const min = Math.min(...l.map(n => used[n] || 0));
+        l = l.filter(n => (used[n] || 0) === min);
+        const n = l[Math.floor(fr() * l.length)];
+        used[n] = (used[n] || 0) + 1;
+        return n;
+    };
+    // Casillas sin muebles: un cuadro, un póster o un reloj en la pared; en medio de la sala, una alfombra
+    const cozy = !['barn', 'junk', 'store', 'gas', 'none'].includes(o.furn);
+    const single = (m, lx, y, lz, rot, piece) => {
+        CUR_MDL = m + ':' + paint(m);
+        try { const d = FURN_DIMS[m]; sub(b, lx, lz, rot, y)('box', 0, 0, 0, ...d, '#a8a29e', { nr: true, piece }); } finally { CUR_MDL = null; }
+    };
+    const wallOf = (i, j, f) => {
+        const [face, k, ox, oz, rot] = j === 0 ? [1, i, 0, -1, 0] : j === nz - 1 ? [0, i, 0, 1, PI] : i === 0 ? [3, j, -1, 0, PI / 2] : i === nx - 1 ? [2, j, 1, 0, -PI / 2] : [];
+        if (face === undefined) return null;
+        const q = wallMap.get(face + ',' + k + ',' + f);
+        return q ? { q, open: !!q.hole, ox, oz, rot } : null;
+    };
+    const decorate = (i, j, f, yb) => {
+        const [tx, tz] = tileC(i, j), W = wallOf(i, j, f), r = fr();
+        if (!W) {
+            if (cozy && r < 0.6) single(fr() < 0.5 ? 'alfombra' : 'alfombraRedonda', tx, yb + 0.2, tz, fr() < 0.5 ? 0 : PI / 2, floorMap.get(key(i, j) + ',' + f) || null);
+        } else if (!W.open && r < 0.75) {
+            const m = cozy ? ['cuadro', 'cuadroAlto', 'poster', 'cuadro', 'relojPared'][Math.floor(fr() * 5)] : ['poster', 'relojPared', 'poster'][Math.floor(fr() * 3)];
+            const e = CELL / 2 - 0.16;
+            single(m, tx + W.ox * e, yb + 1.95, tz + W.oz * e, W.rot, W.q);
         }
     };
     const SETS = {
@@ -1389,7 +1411,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             : shuffle([one('dormitorio', 'armario'), one('bano', 'ducha'), one('dormitorio', 'armario'), 'individual', one('bano', 'ducha'), 'tele', 'escritorio', 'salon'])),
     }[o.furn];
     function shuffle(l) { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; }
-    const CENTER_OK = new Set(['comedor', 'cajas', 'heno', 'barra']);
+    const aside = new Map();       // casilla con mueble hondo contra la pared -> cuánto se aparta el paso de los bots
     const furnished = new Set();   // casillas con mueble (i,j,f): ahí no va un cofre
     for (let f = 0; f < floors; f++) {
         const yb = L + f * WALL_H;
@@ -1402,7 +1424,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (f === 0 && j === nz - 1 && i === doorI) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
             const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
-            if (rng() > (plan ? (edge ? 0.85 : 0.5) : 0.55)) continue;
+            if (rng() > (plan ? (edge ? 0.85 : 0.5) : 0.55)) { decorate(i, j, f, yb); continue; }
             let kind;
             if (plan) {   // (en el centro solo lo que no estorba: el siguiente de la lista que valga, sin gastarlo)
                 if (!edge) {
@@ -1410,25 +1432,26 @@ function shell(b, rng, w, d, floors, o = {}) {
                     if (c >= 0) { plan.splice(c, 1); kind = 'comedor'; }
                     else if ((o.furn === 'office' && rng() < 0.4) || ((o.furn === 'store' || o.furn === 'junk') && rng() < 0.6)) kind = 'cajas';
                     else if (o.furn === 'barn' && rng() < 0.7) kind = rng() < 0.6 ? 'heno' : 'cajas';
-                    else continue;
+                    else if (['shop', 'gas', 'greenhouse'].includes(o.furn) && fr() < 0.7) kind = 'shop';
+                    else { decorate(i, j, f, yb); continue; }
                 }
                 else { kind = plan[pk % plan.length]; pk++; }
             } else {
                 if (!SETS.length) continue;
                 kind = pick(rng, SETS);
             }
-            let rot = 0, ox = 0, oz = 0;    // contra la pared más cercana (en el centro solo lo que no estorba)
-            const fd = FURN_SETS[kind] ? FURN_SETS[kind].d : KIT_FURN[kind] ? KIT_FURN[kind][1] : 0;
-            const fk = FURN_SETS[kind] ? Math.min(1.45, (CELL - 0.3) / FURN_SETS[kind].w, (CELL - 0.3) / fd, (WALL_H - 0.3) / FURN_SETS[kind].h) : 1;
-            const off = fd ? Math.max(0, CELL / 2 - fd * fk / 2 - 0.15) : CELL / 2 - 0.75;
-            if (j === 0) { oz = -off; rot = 0; }
-            else if (j === nz - 1) { oz = off; rot = PI; }
-            else if (i === 0) { ox = -off; rot = PI / 2; }
-            else if (i === nx - 1) { ox = off; rot = -PI / 2; }
-            else if (!CENTER_OK.has(kind)) continue;
-            if (kind === 'table' || (CENTER_OK.has(kind) && i > 0 && i < nx - 1 && j > 0 && j < nz - 1)) { ox = 0; oz = 0; }
+            // Contra la pared más cercana; en el centro, solo lo que no estorba
+            const W = edge ? wallOf(i, j, f) : null;
+            if (!edge && !FURN_CENTER[kind]) continue;
+            const name = choose(kind, !edge, W?.open);
+            if (!name) continue;
+            const off = W ? CELL / 2 - FURN_SETS[name].d * setK(FURN_SETS[name]) / 2 - 0.15 : 0;
+            if (W) {
+                const over = Math.min(1.1, FURN_SETS[name].d * setK(FURN_SETS[name]) + 0.15 + 0.4 - CELL / 2);
+                if (over > 0) aside.set(key(i, j) + ',' + f, [-W.ox * over, -W.oz * over]);
+            }
             FP = floorMap.get(key(i, j) + ',' + f) || null;
-            item(tx + ox, yb, tz + oz, rot, kind);
+            kitSet(tx + (W ? W.ox * off : 0), yb, tz + (W ? W.oz * off : 0), W ? W.rot : fr() < 0.5 ? 0 : PI / 2, name, W);
             FP = null;
             furnished.add(key(i, j) + ',' + f);
         }
@@ -1439,7 +1462,7 @@ function shell(b, rng, w, d, floors, o = {}) {
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
         lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
-        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished }),
+        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, aside }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
@@ -5648,10 +5671,6 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
         }
         if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
         if (it.door) c.door = { inward: it.door.inward, leaf: it.door.leaf, main: it.door.main };
-        if (it.furn) {
-            if (!groups.has(it.furn)) groups.set(it.furn, { name: it.furn.name });
-            c.furn = groups.get(it.furn);
-        }
         c.el = e.id;
         if (part) c.part = part.id;
         if (!out.items.has(k)) out.items.set(k, []);
@@ -5737,7 +5756,7 @@ export function elementGroup(e, only = null) {
         if (!kit.items.has(k)) kit.items.set(k, []);
         const c = it.slice();
         c[12] = null;
-        c.prop = it.prop; c.el = it.el; c.furn = it.furn; c.mdl = it.mdl; c.mdlK = it.mdlK;   // (para saber qué lleva modelo)
+        c.prop = it.prop; c.el = it.el; c.mdl = it.mdl; c.mdlK = it.mdlK;   // (para saber qué lleva modelo)
         kit.items.get(k).push(c);
     }
     THUMB_KIT ||= { geos: makeGeometries(), mats: makeMaterials() };
