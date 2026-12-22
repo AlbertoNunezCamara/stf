@@ -35,6 +35,7 @@ import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Pair from './Pair.js';
 import * as Situation from './Situation.js';
+import * as Awake from './Awake.js';
 import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Choice from './Choice.js';
@@ -831,7 +832,9 @@ export function think(match, p, now) {
     c.nearest = nearest; c.nearestD = nd;
 
     const opts = [];
-    const add = (type, score, extra) => opts.push({ type, score, ...extra });
+    // (el que se acaba de descartar por no llevarle a nada, no: ai/Awake.js)
+    const dry = Awake.dry(p, b, now);
+    const add = (type, score, extra) => { if (!Awake.skipped(b, type, now)) opts.push({ type, score: type === 'SURGE_POS' ? score - dry : score, ...extra }); };
     const pos = st(p, 'positioning'), res = st(p, 'resources'), surv = st(p, 'survival');
 
     // Dúos: compañero derribado o muerto (reboot)
@@ -1043,7 +1046,7 @@ export function think(match, p, now) {
         const engaged = (b.goal && b.goal.target === m.ref && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD')) || (p.lastThreat === m.ref && now - (p.lastThreatTime || 0) < 2500);
         // Le acaba de meter una ráfaga fuerte: seguir pegándose con él a pecho descubierto sale caro
         const burstV = p.lastThreat === m.ref && Edits.tooHurtToPeek(p, m.ref, now) ? 0.35 + st(p, 'fightPick') * 0.25 - st(p, 'aggression') * 0.15 : 0;
-        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.08 + Duo.sync(p) * 0.25 : 0) - burstV;
+        const v = f.v + (engaged ? 0.3 * (f.d < 3 ? 1 : 1 - caution(match, p) * 0.6) : 0) + (board(match, p, m.ref) ? 0.08 + Duo.sync(p) * 0.25 : 0) - burstV + Situation.prize(match, p, m.ref);
         if (!bestFight || v > bestFight.v) bestFight = { m, v, f, engaged };
     }
     if (bestFight) {
@@ -1278,6 +1281,7 @@ export function act(match, p, now) {
     if (p._ninety) { p.shootTarget = null; p.shootMode = null; }   // (con las piezas en la mano no se dispara)
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     return watchdog(match, p, b, now, move);
 }
 
@@ -2232,7 +2236,10 @@ function farmMove(match, p, b, g, now, inZone) {
         // Los que gestionan bien los recursos pican más y mejor (cogen lo que necesitan)
         const res = st(p, 'resources');
         // Pica algo concreto (árbol, roca, coche, pared de casa...) hasta romperlo (ai/Breaks.js)
-        const tgt = Breaks.farmTarget(p, r), mat = (tgt && tgt.mat) || r.mat;
+        let tgt = Breaks.farmTarget(p, r);
+        // (lo que hay ahí da otro material y de ese va lleno: se quedaba delante sin picar)
+        if (tgt && (m[tgt.mat] || 0) >= p.maxMaterials - 15) { g.done = true; b.farmBlock = now + 6000; return null; }
+        const mat = (tgt && tgt.mat) || r.mat;
         // Tanda: hasta acercarse a lo que quiere llevar (los que gestionan bien, más larga)
         const short = Math.max(0, ((b.ctx && b.ctx.matTarget) || 400) - p.totalMaterials);
         f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
@@ -2457,7 +2464,10 @@ function disengageMove(match, p, b, g, threat, td, now, inZone, selfDefense) {
     selfDefense();
     const mats = p.totalMaterials;
     // Encima de él y con materiales: caja y a curarse
-    if (td < 3.5 && mats >= 50) { p.isBoxed = true; p.boxTimer = 2500; return null; }
+    if (td < 3.5 && mats >= 50) {
+        if (Awake.boxedAway(match, p, b, now)) return null;   // (ya se ha tapado: a decidir otra cosa)
+        p.isBoxed = true; p.boxTimer = 2500; return null;
+    }
     // Huye de todos los que tiene a la vista, no solo de uno (el más cercano pesa más)
     let fx = 0, fy = 0, wsum = 0;
     for (const m of b.mem.values()) {

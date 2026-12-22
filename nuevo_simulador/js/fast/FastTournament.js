@@ -79,14 +79,14 @@ export class FastSimulation extends Simulation {
         const mem = Lessons.memory(), lessons = {};
         m._players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
         m._job = {
-            t: 'match', id: m.id, at: this.vt, elimFinal: m.elimFinal || false, elimPerGame: m.elimPerGame || 0, bounty: m.bounty || null, lessons,
+            t: 'match', id: m.id, at: this.vt, elimFinal: m.elimFinal || false, elimPerGame: m.elimPerGame || 0, bounty: m.bounty || null, winsLeft: m.winsLeft || 0, lessons,
             players: m._players.map(light),
             teams: m._teams ? m._teams.map(t => ({ ...light(t), player1: null, player2: null, p1: t.player1.id, p2: t.player2.id })) : null,
-            all: this.allPlayers.map(p => ({ id: p.id, totalPoints: p.totalPoints, totalKills: p.totalKills, gamesPlayed: p.gamesPlayed, baseMicro: p.baseMicro })),
+            all: this.allPlayers.map(p => ({ id: p.id, totalPoints: p.totalPoints, totalKills: p.totalKills, totalWins: p.totalWins, gamesPlayed: p.gamesPlayed, baseMicro: p.baseMicro })),
             sim: {
-                board: this.isDuos ? this.teams.map(t => ({ id: t.id, totalPoints: t.totalPoints, gamesPlayed: t.gamesPlayed })) : null,   // (clasificación: ai/Situation.js)
+                board: this.isDuos ? this.teams.map(t => ({ id: t.id, totalPoints: t.totalPoints, gamesPlayed: t.gamesPlayed, totalWins: t.totalWins, totalKills: t.totalKills })) : null,   // (clasificación: ai/Situation.js)
                 lobbyType: this.lobbyType, presetId: this.presetId, maxGames: this.maxGames, totalGames: this.totalGames || 0, maxTime: this.maxTime,
-                startTime: this.startTime, isDuos: this.isDuos, rebootMode: this.rebootMode, scoring: this.scoring, cutoffTop: this.cutoffTop || 0,
+                startTime: this.startTime, isDuos: this.isDuos, rebootMode: this.rebootMode, scoring: this.scoring, cutoffTop: this.cutoffTop || 0, cuts: this.cuts || null,
             },
         };
         this._waiting.push(m);

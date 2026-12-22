@@ -247,12 +247,12 @@ export function goals(match, p, b, c, add, now) {
 
     // Surge: el compañero sube a lo alto a dar balas → él se hace su torre al lado (torres juntas)
     const ms = !mate.isHuman && mate.brain && mate.brain.goal;
-    if (ms && ms.type === 'SURGE_POS' && c.surge > 0.15 && !c.inStorm && (p.totalMaterials || 0) >= 80 && c.hpT >= 80) {
+    if (ms && ms.type === 'SURGE_POS' && !ms.withMate && c.surge > 0.15 && !c.inStorm && (p.totalMaterials || 0) >= 80 && c.hpT >= 80) {
         const ang = Math.atan2(p.y - ms.y, p.x - ms.x);
         for (const da of [0, 0.8, -0.8, 1.6, -1.6]) {
             const t = { x: ms.x + Math.cos(ang + da) * 0.5, y: ms.y + Math.sin(ang + da) * 0.5 };
             if (!H.walkable(t.x, t.y)) continue;
-            add('SURGE_POS', c.surge * 0.7 + 0.25 + k * 0.35, { x: t.x, y: t.y, why: `Sube con ${mate.nombre}: torres juntas para dar balas por el surge` });
+            add('SURGE_POS', c.surge * 0.7 + 0.25 + k * 0.35, { x: t.x, y: t.y, withMate: true, why: `Sube con ${mate.nombre}: torres juntas para dar balas por el surge` });
             break;
         }
     }

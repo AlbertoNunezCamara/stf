@@ -66,6 +66,7 @@ function play(L, job) {
         ...S, logGlobal() { }, deathHeatmap: [], killLog: [], allPlayers: job.all, human: null,
     };
     self.getCutoffTop = () => S.cutoffTop;
+    self.getCutoffs = () => S.cuts;
     const mem = Lessons.memory();
     for (const id of Object.keys(job.lessons)) mem[id] = job.lessons[id];
 
@@ -80,6 +81,7 @@ function play(L, job) {
     match.elimFinal = job.elimFinal;
     match.elimPerGame = job.elimPerGame;
     if (job.bounty) match.bounty = job.bounty;
+    match.winsLeft = job.winsLeft;
 
     const track = [...job.players.map(p => ['p', p]), ...(teams || []).map(t => ['t', t])]
         .map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));

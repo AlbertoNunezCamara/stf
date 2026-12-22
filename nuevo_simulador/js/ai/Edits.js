@@ -23,6 +23,7 @@
 import * as Builds from '../Builds.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
+import * as Hands from './Hands.js';
 import { World } from '../World.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -50,9 +51,8 @@ export function editSkill(p) {
 export function editTime(p, cells = 1) {
     const s = editSkill(p);
     const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
-    // Cuanto mejor construye, más rápido edita (gradual): un 100, hasta ~65 ms menos
-    const sP = Math.pow(Builds.rawStat(p, 'build'), 3);   // (gradual, como Brain.pro)
-    return 95 - sP * 65 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (12 + (1 - s) * 70) + rnd() * 50 * (1 - sP * 0.5) + late;
+    // Cuanto mejor construye, más rápido edita; ni el mejor baja de ~0,15 s (marcar y confirmar)
+    return 150 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (14 + (1 - s) * 70) + rnd() * 60 + late;
 }
 const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
 // Daño recibido en los últimos ms (MatchPlayer._dmgLog)
@@ -170,7 +170,7 @@ function schedule(match, p, q, mode, c, now, retry = false) {
     const cells = c.strokes ? c.strokes.flat().length : bits(c.sel || 0);
     Object.assign(e, {
         mode, sel: c.sel, strokes: c.strokes, open: false, closeAt: 0,
-        readyAt: now + editTime(p, cells) * (retry ? 0.8 : 1), lastUse: now
+        readyAt: now + Hands.editWait(p, now) + editTime(p, cells) * (retry ? 0.9 : 1), lastUse: now
     });
     if (seeKind(q)) q.editBy = p.id;   // (seleccionando: ve a través)
     p.buildAction = MODE_TEXT[mode] || 'Editando';
@@ -181,6 +181,7 @@ function apply(match, p, e, now) {
     if (!inReach(p, e.q, 0.3)) { drop(p, e); return false; } // se ha alejado mientras editaba
     if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
     release(p, e.q);   // (confirmada: ya no está en modo edición)
+    Hands.used(p, now);   // (y ahora, a sacar el arma)
     e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
     const s = editSkill(p);
@@ -245,7 +246,6 @@ export function peek(match, p, q, e, now) {
     if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
     schedule(match, p, q, 'peek', c, now, !!en);
     if (p._pk) p._pk.sel = c.sel || 0;
-    if (s > 0.8 && rnd() < 0.3) { en = entryOf(p, q); if (now >= en.readyAt) apply(match, p, en, now); }
     return true;
 }
 
@@ -327,7 +327,7 @@ export function tick(match, p, now) {
             // al acabarla (abajo: sin disparar un rato), al recargar o si le dan
             const justShot = p.lastShotTime && (now - p.lastShotTime < 140) && p.lastWeaponUsed === 'SHOTGUN';
             if (justShot && s > 0.45 && !e.closeAt) {
-                e.closeAt = now + 50 + Math.round((1 - s) * 180);
+                e.closeAt = now + 120 + Math.round((1 - s) * 200);
             }
             if (p.shootTarget && p.shootTarget.alive && now - (p.lastShotTime || 0) < 450) e.lastUse = now;
             // Recién abierta y aún sin disparar (cadencia, cambio de arma, reacción): la mantiene
@@ -338,18 +338,18 @@ export function tick(match, p, now) {
             // (con el fusil, una ráfaga larga asomado es regalarse: los buenos cierran tras unas balas)
             if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
             if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
-            if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 60 + (1 - s) * 200;
+            if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 120 + (1 - s) * 200;
             // Asomado con un plan (ai/Peek.js): la deja abierta hasta acabar su ráfaga y entonces cierra
             if (Peek.out(p, now)) { e.lastUse = now; if (!reloading && recentDamage(p, now, 1000) < 50) { e.closeAt = 0; continue; } }
-            else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 40 + (1 - s) * 260;
+            else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 120 + (1 - s) * 260;
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
-            if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 60 + (1 - s) * 200;
+            if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 120 + (1 - s) * 200;
             // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
-            if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 40 + (1 - s) * 260;
+            if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 120 + (1 - s) * 260;
             // Edita, dispara la escopeta y resetea (los buenos no dejan la ventana abierta tras el tiro)
             if (e.shotSeen === undefined) e.shotSeen = p.lastShotTime || 0;
-            else if (!e.closeAt && s > 0.6 && p.lastWeaponUsed === 'SHOTGUN' && (p.lastShotTime || 0) > e.shotSeen) e.closeAt = now + 50 + (1 - s) * 240;
+            else if (!e.closeAt && s > 0.6 && p.lastWeaponUsed === 'SHOTGUN' && (p.lastShotTime || 0) > e.shotSeen) e.closeAt = now + 120 + (1 - s) * 240;
         } else if (e.mode === 'door') {
             const c = Builds.pieceCenter(q);
             if (Math.hypot(c.x - p.x, c.y - p.y) < 0.5) e.lastUse = now;
@@ -361,6 +361,7 @@ export function tick(match, p, now) {
         if (!inReach(p, q, 0.4)) { drop(p, e); continue; }
         if (e.closeAt && now >= e.closeAt) {
             Builds.resetEdit(q);
+            Hands.used(p, now);
             p.buildAction = 'Resetea la edición'; p.buildActionAt = now;
             drop(p, e);
         } else if (e.closeDelay === Infinity && now - e.lastUse > 20000) drop(p, e); // se lo deja abierto

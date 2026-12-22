@@ -4,6 +4,7 @@
 // Solo existen con el mundo 3D listo (World.ready) y solo se dibujan en la vista 3D.
 // Los datos viven en match.builds (array serializable); el índice espacial no se guarda.
 import { World } from './World.js';
+import * as Hands from './ai/Hands.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -107,6 +108,7 @@ export function has(match, kind, gx, gy, lvl, dir = 0, base = 0) {
 
 export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
+    if (!Hands.free(p, now)) return null;   // (bots: acaba de disparar, ai/Hands.js)
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
     // (un bot que acaba de quitar su pared para salir no la vuelve a poner enseguida: MatchPlayer._buildBlocks)
@@ -126,6 +128,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.done = false;
     q.phased = false;
     p.materials[mat] -= BUILD_COST;
+    Hands.used(p, now);
     if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {

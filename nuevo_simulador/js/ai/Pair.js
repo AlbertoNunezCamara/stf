@@ -10,6 +10,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
+import * as Hands from './Hands.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -102,7 +103,7 @@ function openTo(match, p, b, L, now) {
     const z = zOf(p) + 1.2, ez = zOf(L) + 1.2;
     const h = Builds.segmentHit(match, p.x, p.y, z, L.x, L.y, ez, now);
     const q = h && h.piece;
-    if (q && q.kind === 'wall' && Builds.isMine(q, p)) { Builds.edit(q, now, 1300, Builds.editDelay(p)); p.buildAction = 'Edita y entra con su compañero'; p.buildActionAt = now; }
+    if (q && q.kind === 'wall' && Builds.isMine(q, p)) { if (!q.openUntil || now >= q.openUntil) Hands.used(p, now + 150); Builds.edit(q, now, 1300, Math.max(150, Builds.editDelay(p))); p.buildAction = 'Edita y entra con su compañero'; p.buildActionAt = now; }
 }
 
 export function move(match, p, b, g, now) {
