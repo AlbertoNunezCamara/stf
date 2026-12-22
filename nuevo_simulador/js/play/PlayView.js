@@ -1401,6 +1401,8 @@ export class PlayView extends Viewer3D {
             const focal = (H / 2) / Math.tan(this.camera.fov * Math.PI / 360);
             const r = focal * Math.tan(Human.spreadOf(p, w, now) * Math.PI / 180);
             cross.style.setProperty('--gap', `${Math.max(mode === 'shotgun' ? 11 : 3, r).toFixed(1)}px`);
+            // (la munición, por fuera de las esquinas de la escopeta)
+            this.el.ammo.style.left = mode === 'shotgun' ? `calc(50% + ${Math.max(24, r + 7).toFixed(0)}px)` : '';
         }
         // X de impacto: blanca, amarilla a la cabeza, roja al eliminar
         const kill = p._lastKill && now - p._lastKill.at < 450;
