@@ -1701,6 +1701,7 @@ function actInner(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
+            if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             rotCover(match, p, b, now);
             if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
             return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone) || { x: r.x, y: r.y };
