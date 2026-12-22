@@ -19,7 +19,7 @@ const PLAYER = `
     tournamentRankAtStart tournamentTotalPlayersAtStart z _lastStormRef _aimLostAt _aimAt airZ _airV _landChest
     _landingSnapped glider _lootScanAt inStorm isTarping brain _sgRisk _matReserve _sync isFarming shootTarget
     shootMode _holdBox _threat _surgePerch sprint crouch _heightCap _dropCheck _moveGoal _nav _navZ _fearSeed
-    _blockWall _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
+    _blockWall _trap _esc _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
     isHealing _healDmg _healStart _healDecided _slide _splash _healEnd _fall airborne _enter buildsPlaced
     _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _bf _reactAt isCrouching _crouchUntil
     _nextCrouch _lookNext _edits _farm aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom

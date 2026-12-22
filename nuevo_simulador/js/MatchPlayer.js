@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
@@ -507,11 +508,14 @@ export class MatchPlayer {
             // (haciendo 90s: a tope hasta la esquina de cada rampa, sin frenar ni desviarse; frenando en
             // cada una tardaba 2 s por piso)
             const spin = !!(this._ninety && this._buildGoal && goal === this._buildGoal);
-            const tight = World.ready && (indoor || !!World.buildingAt(goal.x, goal.y));
+            // Encerrado en un sitio sin salida (callejón entre casas, hueco entre contenedores...): se abre camino
+            const esc = World.ready && !onBuild && !this.isHuman ? Escape.step(this, goal, nowMs) : null;
+            if (this._mantle) return;
+            const tight = World.ready && (!!esc || indoor || !!World.buildingAt(goal.x, goal.y));
             // (dando vueltas dentro de una casa sin encontrar la salida: va recto hacia donde quiere ir
             // y rompe la pared que se encuentre; lo activa Brain.watchdog)
             const forceOut = indoor && this._forceOut && nowMs < this._forceOut.until;
-            const steerTo = forceOut ? goal : World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal;
+            const steerTo = esc || (forceOut ? goal : World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal);
             // Altura del siguiente punto dentro de una casa: si es más bajo, al bajar la escalera se
             // pisa la rampa de abajo y no la de arriba (están apiladas; ver Match: altura de los bots)
             this._navZ = tight && typeof steerTo.z === 'number' ? steerTo.z : null;
@@ -749,7 +753,7 @@ export class MatchPlayer {
         P.last = now;
         const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
         const forced = this._forceOut && now < this._forceOut.until;
-        const wait = this.inStorm || forced ? 250 : 800 + (1 - smart) * 1000;
+        const wait = this.inStorm || forced || Escape.active(this) ? 250 : 800 + (1 - smart) * 1000;
         if (now - P.t < wait) return;
         const inv = this.inventory || {}, wpn = inv.shotgun || inv.rifle;
         const dps = wpn ? Math.min(160, WEAPONS[wpn.type].stats[wpn.rarity].dps) : 60;
@@ -826,6 +830,13 @@ export class MatchPlayer {
         this._blockWall = wall;
         this._blockLast = nowMs;
         const blocked = nowMs - this._blockSince;
+        // Encerrado: lleva un rato contra paredes sin salir de un círculo pequeño (rodearlas solo le hace
+        // ir y venir por dentro). Deja de rodear y rompe la que tiene delante
+        const T = this._trap;
+        if (!T || Math.hypot(this.x - T.x, this.y - T.y) > 1 || nowMs - T.last > 1200) this._trap = { x: this.x, y: this.y, t: nowMs, last: nowMs };
+        else T.last = nowMs;
+        const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
+        const trapped = !this.isHuman && nowMs - this._trap.t > (this.inStorm ? 500 : 1800) + (1 - smart) * 700;
         // En la tormenta (zonas finales llenas de construcciones) no hay tiempo: su pared la quita
         // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
@@ -846,7 +857,7 @@ export class MatchPlayer {
         }
         // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival;
         // las paredes de las casas, mejor rodearlas; y si lleva rato picando una, también)
-        if (!this._threat || this.inStorm || wall.static || blocked > 2500) {
+        if (!trapped && (!this._threat || this.inStorm || wall.static || blocked > 2500)) {
             // Rodearla: deslizarse a lo largo de la pared (si va de frente contra ella, hacia un
             // lado, y sigue por ese lado un rato; si ese lado también está cerrado, prueba el otro)
             const dx = nx - this.x, dy = ny - this.y, stp = Math.hypot(dx, dy);
