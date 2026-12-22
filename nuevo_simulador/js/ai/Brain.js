@@ -35,6 +35,8 @@ import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
+import * as Choice from './Choice.js';
+import * as Foresee from './Foresee.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
 import * as Targets from './Targets.js';
@@ -501,8 +503,11 @@ function planRotation(match, p, b) {
         }
     }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
+    // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
+    const fs = Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
-    if (pos > 0.55 && phase >= 2 && World.ready) {
+    if (!fs && pos > 0.55 && phase >= 2 && World.ready) {
         const hg = World.findHighGround(tx, ty, Math.min(3, zr * 0.5), 2, (x, y) => hyp(x, y, zx, zy) < zr * 0.9);
         if (hg) { tx = hg.x; ty = hg.y; }
     }
@@ -519,6 +524,7 @@ function planRotation(match, p, b) {
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
+    margin += Foresee.early(match, p, b);
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
@@ -782,7 +788,7 @@ export function think(match, p, now) {
     const inStorm = hyp(p.x, p.y, s.x, s.y) > s.radius;
     const rot = phase >= 1 ? planRotation(match, p, b) : null;
     const tCatch = stormEdgeTime(match, p.x, p.y, now);
-    const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 : 0;
+    const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 * Foresee.detour(match, p) : 0;
     const safeAtRot = rot ? stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
     const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * (phase >= 3 ? 1.3 : 1.1);
 
@@ -991,7 +997,8 @@ export function think(match, p, now) {
         const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
         const ht = Heal.timing(match, p, b, { inStorm, hpT, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
-        add('HEAL', sc + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpT);
+        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpT)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -1068,6 +1075,15 @@ export function think(match, p, now) {
         }
     }
 
+    // En pleno boxfight no se va a otra cosa (ni a por un cofre ni a rotar con tiempo de sobra)
+    const bfT = !inStorm && slack > 3000 ? Boxfight.busy(p, now) : null;
+    if (bfT) add('FIGHT', 1.45, { target: bfT, x: bfT.x, y: bfT.y, why: `Está en un boxfight con ${bfT.nombre}` });
+    // Se cruza con alguien de cerca: pelea de verdad o se aparta (ai/Choice.js)
+    Choice.meet(match, p, b, c, add, now, {
+        visible: (m) => memVisible(m, now), unaware: (e) => unawareOf(e, p, now), value: (m) => fightValue(match, p, b, m, c, now),
+        caution: caution(match, p), crowd: clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4))
+    });
+
     // Surge: ponerse alto (una montaña con un cubo y una rampa, o una torre en llano) y dar balas
     // desde arriba. Lo prefieren los que se posicionan bien; los demás van a dar balas a pie (TAG)
     if (c.surge > 0.25 && p.inventory.rifle && !inStorm && phase >= 1 && rotUrgency < 0.65 && hpT >= 90 * (1 - c.sgRisk * 0.85) && mats >= 120) {
@@ -1126,6 +1142,7 @@ export function think(match, p, now) {
     if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
         for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
+    Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
@@ -1671,6 +1688,12 @@ function actInner(match, p, now) {
         // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
         // no se lía a tiros por reflejo, lo valora (ver closeCall); si no le compensa, se aparta
         if (cand && cand !== att && !closeCall(match, p, b, cand, td, now)) cand = null;
+        // Rotando se topan los dos a tiro de escopeta y el otro también le ha visto: aquí no hay "sigo a lo
+        // mío"; el que dispara primero suele ganar (los que leen bien la pelea lo saben)
+        if (!cand && moving && threat && td < 2.2 && em && memVisible(em, now) && hasGun(p)) {
+            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < 0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3 };
+            if (b.meetGun.yes) cand = threat;
+        }
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
     if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
@@ -1700,9 +1723,12 @@ function actInner(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
+            if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             rotCover(match, p, b, now);
+            // Le aparece alguien cerca: replantea el camino ya, no cuando toque
+            if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
             if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
-            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone) || { x: r.x, y: r.y };
+            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
             selfDefense();
@@ -2261,16 +2287,35 @@ function farmCover(match, p, b, now) {
 // Rotación protegida: rotando y le están disparando (o le apunta uno de cerca), pone una pared
 // hacia el que le da en la casilla que pisa (y techo si está más alto). Solo entonces: tapar cada
 // casilla "por si acaso" le vaciaba los materiales. Los buenos casi siempre; los malos, a veces.
+// Rotando, alguien cerca que le puede ver y aún no le ha disparado: el que sabe pone la pared antes,
+// no después del primer escopetazo. Tarda en darse cuenta según sus reflejos y percepción
+function rotThreat(match, p, b, now) {
+    let e = null, ed = 3.4;
+    for (const m of b.mem.values()) {
+        if (!memVisible(m, now) || !isFoe(p, m.ref) || m.ref.isKnocked || !m.ref.alive) continue;
+        if (m.fighting && m.fighting !== p) continue;             // (está a lo suyo: a pasar de largo)
+        const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
+        if (d < ed) { ed = d; e = m.ref; }
+    }
+    if (!e || Choice.allIn(b, e.id, now)) { b.rotSee = null; return null; }
+    if (!b.rotSee || b.rotSee.id !== e.id) b.rotSee = { id: e.id, at: now + 450 - st(p, 'reflexes') * 170 - st(p, 'perception') * 150 + rnd() * 150 };
+    if (now < b.rotSee.at) return null;
+    return Heal.outOfSight(match, p, e, now) ? null : e;
+}
 function rotCover(match, p, b, now) {
-    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
-    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : null;
+    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 20 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
+    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : Choice.shy(p, b, now) || rotThreat(match, p, b, now);
     if (!att) return;
     b.rotCoverAt = now + 250;
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), key = gx + ',' + gy;
     if (b.rotCoverTile === key) return;
     b.rotCoverTile = key;
     const e = b.mem.get(att.id);
-    if (!e || hyp(p.x, p.y, e.x, e.y) < 1.2) return;
+    if (!e || hyp(p.x, p.y, e.x, e.y) < 0.3) return;
+    if (Builds.tileOf(e.x) === gx && Builds.tileOf(e.y) === gy) return;
+    // (delante de sus narices, no: se cortaría el paso él mismo)
+    const v = Math.hypot(p.vx || 0, p.vy || 0), dd = hyp(p.x, p.y, e.x, e.y) || 1;
+    if (v > 0.012 && ((e.x - p.x) * p.vx + (e.y - p.y) * p.vy) / (v * dd) > 0.8) return;
     const posS = st(p, 'positioning'), bs = st(p, 'build');
     if (rnd() > 0.2 + bs * 0.45 + posS * 0.35) return;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -2334,6 +2379,7 @@ function healMove(match, p, b, threat, td, now, inZone) {
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
     p._healCtx = { at: now, phase: Phase.stage(match), danger: !!(threat && td < 7), walls: threat && td < 12 ? Builds.enclosure(match, p).walls : 4 };
+    p._healCtx.box = threat && td < 12 ? p._healCtx.walls : 0;
     if (threat && (td < (lowC > 0.3 ? rangeOf('RIFLE') : 10) || (threat === shotBy && td < rangeOf('RIFLE') * 1.1))) {
         const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25 + lowC * 0.4;
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
@@ -2346,6 +2392,26 @@ function healMove(match, p, b, threat, td, now, inZone) {
             return null;
         }
         b.boxSince = 0;
+        // Sin caja posible: lo primero, cortarle la línea de tiro. Ya tapado (una pared, una casa, el
+        // terreno), una cura rápida; si no, un muro hacia él o a la cobertura más cercana (disparando
+        // por el camino), en vez de quedarse plantado a pecho descubierto con las curas encima
+        if (Heal.smart(p, b, now)) {
+            const cut = Heal.outOfSight(match, p, b.mem.get(threat.id) || threat, now);
+            if (cut) { p._healCtx.hid = true; p.useHeal(false, match.storm, known); if (p.isHealing) return null; }
+            else {
+                if (td < 4.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; }
+                if ((p.totalMaterials || 0) >= 10 && !(b.wallTry && now - b.wallTry > 900 && now - b.wallTry < 5000)) {
+                    if (!b.wallTry || now - b.wallTry > 5000) b.wallTry = now;
+                    p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 900);
+                    return null;
+                }
+                if (!b.cover || now > b.cover.until) {
+                    const c = World.findCover(p.x, p.y, threat.x, threat.y, 3, coverFilter(p, b, now, inZone));
+                    b.cover = c ? { x: c.x, y: c.y, until: now + 2500 } : null;
+                }
+                if (b.cover && hyp(b.cover.x, b.cover.y, p.x, p.y) > 0.3) return b.cover;
+            }
+        }
         // Sin poder taparse y con él a la vista: o le dispara o se cura a pelo si está lejos
         if (td < 4.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; return null; }
         const okCover = coverFilter(p, b, now, inZone);

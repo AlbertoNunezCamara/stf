@@ -17,6 +17,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Read from './Read.js';
+import * as Choice from './Choice.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -82,7 +83,8 @@ export function update(match, p, b, e, mm, seen, now) {
     const his = mm.hpEst != null ? mm.hpEst : life(e), my = life(p);
     if (!P || P.id !== e.id || now - P.seenT > 8000) {
         P = b.plan = { id: e.id, kind: null, t0: now, tk: now, hp0: my, ehp0: his, ref: [my, his], dmgT: now, top: 0, said: '', nextAt: 0, seenT: now };
-        setKind(P, choose(match, p, e, mm, d), p, e, mm, now);
+        const go = p.inventory && p.inventory.shotgun && my >= 90 && Choice.allIn(b, e.id, now);
+        setKind(P, go ? 'PRESION' : choose(match, p, e, mm, d), p, e, mm, now, go ? 'le compensa' : '');
     }
     if (seen) P.seenT = now;
     if (now < P.nextAt) return P;

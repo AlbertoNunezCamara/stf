@@ -27,12 +27,12 @@ const PLAYER = `
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny`.trim().split(/\s+/);
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase
     _phaseNoticeTime sgSit mind ctx van stashAt stash stashMem farm snapAt snap unstuck fireHp opp healTickAt
-    healWalls mmAt wd slideCd tradeHeal sgD0 sPerch patchAt close avoid closeSaid boxSince boxFail farmCheck
+    healWalls healWit wallTry letPass choice rotSee meetGun mmAt wd slideCd tradeHeal sgD0 sPerch patchAt close avoid closeSaid boxSince boxFail farmCheck
     farmCoverAt healBlock reactedShot fire patchSaid missT lowBoxSince coverUntil lowSaid stuckN badChests swCd
     swWait cover perch raid crouchHold sgProd hop hopCheck dRoute noLineSince climbDir lastSurprise surprisedAt
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg

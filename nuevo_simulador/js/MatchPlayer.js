@@ -7,6 +7,8 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as Foresee from './ai/Foresee.js';
+import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
@@ -369,6 +371,7 @@ export class MatchPlayer {
         if (this.inBus) {
             this.x = bus.x;
             this.y = bus.y;
+            if (!this._land && match) Landing.plan(match, this);   // cuándo salta y cómo cae, según su nivel
             if (bus.progress >= this.jumpProgress) {
                 this.inBus = false;
                 this.isFlying = true;
@@ -382,7 +385,8 @@ export class MatchPlayer {
         if (this.isFlying) {
             this.intent = 'Flying';
             this.lastDecision = 'Cayendo a su spot';
-            // Caída libre y planeador hacia su spot, igual que el humano con piloto automático
+            // Caída libre y ala delta hacia su spot, con la física del jugador y las decisiones de ai/Landing.js
+            Landing.steer(this, now);
             if (Human.dropStep(this, dtSec)) {
                 this.isFlying = false;
                 this.speed = this.normalSpeed;
@@ -586,7 +590,10 @@ export class MatchPlayer {
             let repelY = 0;
             // (dentro de una casa casi nada: con 12 m de espacio personal dos bots en la misma casa se
             // bloqueaban empujándose)
-            const repelRadius = tight || spin ? 0.2 : 1.5; // Slightly increased for better personal space
+            // (rotando en las zonas finales, solo lo justo para no pisarse: con 12 m, y contando hasta a los que
+            // no ha visto, entre varios le empujaban hacia fuera y no llegaba a su sitio. De esquivar a
+            // los que sí conoce se ocupa ai/Danger.js)
+            const repelRadius = tight || spin ? 0.2 : Foresee.squeeze(tournamentInfo.match, this) ? 0.4 : 1.5;
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
@@ -1129,10 +1136,11 @@ export class MatchPlayer {
 
         // If we're low, we accept more risk; only block if we're actively getting hit right now.
         const lowHP = hp < 70 || total < 110;
+        const shut = Heal.shut(this, now);   // (tapado de verdad del que tiene cerca)
         const safeToHeal =
             zoneSafe &&
             !takingShotsNow &&
-            (!veryCloseEnemy || panic) &&
+            (!veryCloseEnemy || panic || shut > 0) &&
             (!enemyThreat || panic || this.isBoxed || lowHP);
 
         if (!panic && !safeToHeal) return false;
@@ -1248,6 +1256,9 @@ export class MatchPlayer {
                     if (info.key === 'CHUG_SPLASH') score = 200;
                     else if (info.key === 'MINI_SHIELD' && shield < 100) score = 190;
                     else if (info.key === 'BANDAGE' && hp < 100) score = 170;
+                    // (en su caja cerrada, si no lleva nada rápido, también le da a lo largo)
+                    else if (shut && info.key === 'BIG_SHIELD' && missingShield > 25) score = shut > 1 ? 130 : 70;
+                    else if (shut && info.key === 'MEDKIT' && missingHP > 35) score = shut > 1 ? 110 : 50;
                 } else if (shieldCritical && !enemyWithin7) {
                     if (info.key === 'MINI_SHIELD') score = 200;
                     else if (info.key === 'CHUG_SPLASH') score = 180;
