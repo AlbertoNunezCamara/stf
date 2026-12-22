@@ -36,7 +36,7 @@ function ensure() {
     dlg.id = 'skins-dlg'; dlg.hidden = true;
     dlg.innerHTML = `<div class="box">
         <button class="x" data-act="close" title="Cerrar">✕</button>
-        <div class="tabs"><button data-tab="skins" class="on">🧍 Skins</button><button data-tab="picks">⛏️ Picos</button></div>
+        <div class="tabs"><button data-tab="skins" class="on">🧍 Skins</button><button data-tab="picks">⛏️ Picos</button><button data-tab="gliders">🪂 Alas delta</button></div>
         <div class="pane" data-pane="skins">
         <p class="hint">Sube personajes en <b>.glb</b>, o con <b>Subir carpeta…</b> los que vienen en varios archivos (scene.gltf + scene.bin + texturas), que tengan <b>esqueleto humanoide</b>.
         Las animaciones del juego (correr, saltar, disparar, construir, caer, planear…) se adaptan solas a su esqueleto.
@@ -60,6 +60,12 @@ function ensure() {
         <div class="msg"></div>
         <div class="list"></div>
         </div>
+        <div class="pane" data-pane="gliders" hidden>
+        <p class="hint">Alas delta y paraguas para la caída. En cada partida llevas una al azar de las que tengas activas.
+        Los bots llevan siempre la de su skin.</p>
+        <div class="msg"></div>
+        <div class="list"></div>
+        </div>
     </div>`;
     document.body.appendChild(dlg);
     dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.dataset.act === 'close') dlg.hidden = true; });
@@ -69,7 +75,7 @@ function ensure() {
     for (const b of dlg.querySelectorAll('[data-tab]')) b.onclick = () => {
         for (const o of dlg.querySelectorAll('[data-tab]')) o.classList.toggle('on', o === b);
         for (const pn of dlg.querySelectorAll('[data-pane]')) pn.hidden = pn.dataset.pane !== b.dataset.tab;
-        (b.dataset.tab === 'picks' ? renderPicks : render)();
+        ({ picks: renderPicks, gliders: renderGliders }[b.dataset.tab] || render)();
     };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlg.hidden) { dlg.hidden = true; e.stopPropagation(); } }, true);
     return dlg;
@@ -117,7 +123,7 @@ async function upload(files) {
 function toggles(card, kind, id, lists, redraw) {
     const box = document.createElement('div'); box.className = 'act';
     for (const [who, label] of [['me', '🧑 Tú'], ['bots', '🤖 Bots']]) {
-        if (kind === 'picks' && who === 'bots') continue;   // (los bots llevan siempre el pico de su skin)
+        if (kind !== 'skins' && who === 'bots') continue;   // (los bots llevan siempre el pico y el ala de su skin)
         const on = lists[who].includes(id);
         const l = document.createElement('label'); l.className = on ? 'on' : '';
         l.innerHTML = `<input type="checkbox"${on ? ' checked' : ''}> ${label}`;
@@ -234,6 +240,21 @@ async function renderPicks() {
             if (s.id === 'default') card.querySelector('img').outerHTML = '<div style="height:120px;display:flex;align-items:center;justify-content:center;font-size:64px;background:linear-gradient(#1f2937,#111827);border-radius:8px">⛏️</div>';
             else card.querySelector('img').src = await renderObject((await P.loadPick(s.id)).clone(true), { w: 500, h: 240 });
         } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
+    }
+}
+
+async function renderGliders() {
+    const list = dlg.querySelector('[data-pane=gliders] .list'), { gliderChoices, gliderThumb } = await import('./SkinStore.js');
+    const lists = { me: await activeList('gliders', 'me'), bots: [] };
+    list.innerHTML = '';
+    for (const s of await gliderChoices()) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = '<img alt=""><div class="name"></div><div class="meta">Del juego</div>';
+        card.querySelector('.name').textContent = s.name;
+        toggles(card, 'gliders', s.id, lists, renderGliders);
+        list.appendChild(card);
+        try { card.querySelector('img').src = await gliderThumb(s.id, { w: 500, h: 240 }); } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
     }
 }
 
