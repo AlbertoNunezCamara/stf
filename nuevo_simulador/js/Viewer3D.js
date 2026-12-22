@@ -1,6 +1,8 @@
 // Visor 3D de una partida en vivo (prototipo).
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
+import { foreseen } from './vigias.js';
+import { VigiasView } from './Vigia3D.js';
 import * as THREE from 'three';
 import { FxView, flashGeometry } from './Fx3D.js';
 import { RebootVansView } from './RebootVans3D.js';
@@ -475,6 +477,9 @@ export class Viewer3D {
         this.nextRing = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 }));
         this.nextRing.visible = false;
         scene.add(this.nextRing);
+        this.farRing = new THREE.Line(ringGeo.clone(), new THREE.LineBasicMaterial({ color: '#5eead4', transparent: true, opacity: 0.9 }));   // (Vigías: vigias.js)
+        this.farRing.visible = false; this.farRing.frustumCulled = false;
+        scene.add(this.farRing);
 
         // Autocar volador: el mismo en todos los modos
         scene.add(this.bus = makeSkyCoach());
@@ -787,6 +792,7 @@ export class Viewer3D {
         this.updateTracers(match);
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
+        (this.vigias || (this.vigias = new VigiasView(this.scene))).update(match, dt, now, World);
         (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
@@ -813,17 +819,24 @@ export class Viewer3D {
 
         const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length;
         this.nextRing.visible = showNext;
-        if (showNext) {
-            const arr = this.nextRing.geometry.attributes.position.array;
+        if (showNext) this.layRing(this.nextRing, st.targetX, st.targetY, st.targetRadius);
+        // El de después: solo si el jugador al que se sigue ha leído un Vigía
+        const id = this.followId, who = (this.human && !this.spectating && this.human()) || (id != null && match.participants.find(p => String(p.id) === String(id))), far = foreseen(match, who);
+        this.farRing.visible = !!far;
+        if (far) this.layRing(this.farRing, far.x, far.y, far.radius);
+    }
+    layRing(ring, x, y, r) {
+        {
+            const arr = ring.geometry.attributes.position.array;
             for (let k = 0; k <= 128; k++) {
                 const a = (k / 128) * Math.PI * 2;
-                const mx = st.targetX + Math.cos(a) * st.targetRadius;
-                const my = st.targetY + Math.sin(a) * st.targetRadius;
+                const mx = x + Math.cos(a) * r;
+                const my = y + Math.sin(a) * r;
                 arr[k * 3] = toWorldX(mx);
                 arr[k * 3 + 1] = groundAt(mx, my) + 0.8;
                 arr[k * 3 + 2] = toWorldZ(my);
             }
-            this.nextRing.geometry.attributes.position.needsUpdate = true;
+            ring.geometry.attributes.position.needsUpdate = true;
         }
     }
 

@@ -404,7 +404,7 @@ export const World = {
             for (const c of list) {
                 const ob = this.objects[c.obj];
                 // solo lo que está a la altura del cuerpo (las copas no cuentan, el tronco sí)
-                if (ob.alive && (ob.kind === 'tree' ? c.trunk : c.hi != null)) { best = ob; bestD = d; break; }
+                if (ob.alive && !ob.fixed && (ob.kind === 'tree' ? c.trunk : c.hi != null)) { best = ob; bestD = d; break; }
             }
         }
         return best;
@@ -412,7 +412,7 @@ export const World = {
 
     // Quita vida a un objeto; al llegar a 0 se rompe (sale de la rejilla y se oculta). Devuelve true si se rompe.
     damageObject(ob, dmg) {
-        if (!ob || !ob.alive || !(dmg > 0)) return false;
+        if (!ob || !ob.alive || ob.fixed || !(dmg > 0)) return false;   // (fixed: indestructible)
         ob.hp -= dmg;
         ob.hitAt = performance.now();
         if (ob.hp > 0) { shakeObject(ob); return false; }
@@ -871,6 +871,7 @@ function roofHeight(roof, mx, my, pad = 0) {
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {
     mueble: 'wood',
+    vigia: 'metal', vigiaConsola: 'metal',
     meteorito: 'stone', meteorShard: 'stone', fieldLab: 'metal', generator: 'metal', probe: 'metal', cableReel: 'wood',
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
@@ -886,7 +887,7 @@ function applyContrib(W, c) {
         if (c.lo < W.solidLo[k]) W.solidLo[k] = c.lo;
         if (c.hi > W.solidHi[k]) W.solidHi[k] = c.hi;
     }
-    if (c.res && (c.resForce || !W.res[k] || c.res === 3)) W.res[k] = c.res;
+    if (c.res && !W.objects[c.obj]?.fixed && (c.resForce || !W.res[k] || c.res === 3)) W.res[k] = c.res;
     if (c.blk) W.blocked[k] = 1;
     if (c.sol) W._solidCell[k] = 1;
     if (c.can) {
@@ -1097,6 +1098,7 @@ export function initWorld() {
             ob.x = ((minX + maxX) / 2 + HALF) / S; ob.y = ((minZ + maxZ) / 2 + HALF) / S;
             const size = Math.max(maxX - minX, maxZ - minZ, ob.top - ob.g);
             ob.maxHp = ob.hp = Math.round(OBJ_HP[ob.mat] * (size < 1.5 ? 0.5 : size > 6 ? 1.5 : 1));
+            if (ob.name === 'vigia' || ob.name === 'vigiaConsola') { ob.fixed = true; ob.maxHp = ob.hp = 1e9; }   // Vigías: indestructibles (y sin materiales)
         }
 
         // Cada pieza sabe de qué objeto es: una vista que se crea después (el simulador tiene dos)

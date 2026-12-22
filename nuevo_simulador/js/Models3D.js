@@ -6,6 +6,7 @@
 // al giro de la caja más grande del objeto. Si un objeto rompible se rompe, su modelo también desaparece
 // (va en it.vis, como las cajas: World.js).
 // Con ?modelos=antes no se usan (para comparar).
+import { vigiaModels } from './Vigia3D.js';
 import * as THREE from 'three';
 import { furnitureModels } from './Furniture3D.js';
 
@@ -42,6 +43,7 @@ const SWAP = {
     generator: { files: ['socavon/generador.glb'], fit: 'long' },
     probe: { files: ['socavon/instrumento.glb'], fit: 'height' },
     cableReel: { files: ['socavon/bobina.glb'], fit: 'long' },
+    vigia: { files: ['@vigia'], fit: 'height' }, vigiaConsola: { files: ['@vigiaConsola'], fit: 'height' },   // (hechos por código: Vigia3D.js)
     pallet: { files: ['almacen/pale.glb'], fit: 'long' },
     palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },
 };
@@ -57,7 +59,8 @@ function loadAll() {
         const [{ GLTFLoader }, { OBJLoader }, { MTLLoader }] = await Promise.all([
             import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js'), import('three/addons/loaders/MTLLoader.js')]);
         const gltf = new GLTFLoader(), out = furnitureModels();   // (los muebles se modelan aquí mismo, sin archivos)
-        const files = [...new Set(Object.values(SWAP).flatMap(s => s.files))];
+        for (const [k, md] of vigiaModels()) out.set(k, md);
+        const files = [...new Set(Object.values(SWAP).flatMap(s => s.files))].filter(f => !out.has(f));
         await Promise.all(files.map(async (f) => {
             try {
                 let root;

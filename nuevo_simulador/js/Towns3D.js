@@ -4,6 +4,7 @@
 // InstancedMesh, así que miles de piezas cuestan muy pocas llamadas de dibujo.
 // Además cada pueblo genera un "plano de suelo" (calles, aceras, césped, piscinas, campos...)
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
+import { VIGIAS, CONSOLE_D } from './vigias.js';
 import * as THREE from 'three';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS, FURN_COLORS, FURN_ROOMS, FURN_STYLE, FURN_CENTER } from './furnitureSets.js';
@@ -4502,6 +4503,19 @@ const A = {
         r('box', -2, WALL_H + 0.3, -1.5, 1.4, 0.6, 1.4, '#c9ccd1', { mat: 'metal' });
         return 6;
     },
+    // Vigía de tormentas (vigias.js): cajas de la física; se ven con su modelo (Vigia3D)
+    vigia(b) {
+        b('cyl', 0, 0, 0, 6.6, 0.6, 6.6, '#a8a29e');
+        b('cyl', 0, 0.6, 0, 0.7, 9.6, 0.7, '#a8a29e');
+        for (let k = 0; k < 3; k++) for (let y = 0.6; y < 16; y += 2.2) {   // (patas inclinadas: por tramos)
+            const a = Math.PI / 3 + k * Math.PI * 2 / 3, r = Math.max(1.95, 2.7 - (y + 0.6) * 0.08);
+            b('cyl', Math.sin(a) * r, y, Math.cos(a) * r, 0.8, 2.2, 0.8, '#a8a29e');
+        }
+        b('cyl', 0, 10.2, 0, 3.2, 4.2, 3.2, '#a8a29e');
+        b('cyl', 0, 16.5, 0, 3.4, 6.5, 3.4, '#a8a29e');
+        return 3;
+    },
+    vigiaConsola(b) { b('box', 0, 0, 0, 1.6, 1.25, 1, '#64748b', { mat: 'metal' }); return 1; },
     antennaMast(b, rng) {
         for (let y = 0; y < 22; y += 3) b('box', 0, y, 0, 0.9, 3, 0.9, y % 6 ? '#f8fafc' : '#dc2626', { mat: 'metal' });
         b('sphere', 0, 22.4, 0, 0.7, 0.7, 0.7, '#ef4444', { mat: 'neon' });
@@ -5314,6 +5328,7 @@ function paintSeg(T, a, c, wd, col, tex) {
 }
 
 const BREAKABLE = [
+    'vigia', 'vigiaConsola',
     'dumpster', 'pallets', 'planter', 'kiosk', 'bench', 'streetTree', 'busStop', 'newsBox', 'bikeRack', 'phoneBooth',
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
@@ -5445,6 +5460,14 @@ export function layoutTowns(env) {
     // (Aquí había casas sueltas en las casillas 'BUILDING' de mapGrid, pero mapGrid solo lo rellena el
     // simulador (analyzeMap): en jugar.html y en el editor estaba vacío y el mapa salía distinto según la
     // página. El mapa es el del editor, igual en todas)
+    // Vigías de tormentas, en campo abierto (sin vegetación alrededor)
+    for (const v of VIGIAS) {
+        const cx = v.x + Math.sin(v.rot) * CONSOLE_D / S, cy = v.y + Math.cos(v.rot) * CONSOLE_D / S;
+        A.vigia(anchor(kit, v.x, v.y, groundAt(v.x, v.y) - 0.1, v.rot), rng);
+        A.vigiaConsola(anchor(kit, cx, cy, groundAt(cx, cy) - 0.02, v.rot), rng);
+        mark(v.x, v.y, 7);
+    }
+
     const poiNames = Object.keys(CITY_AREAS).filter(n => SPOT_COORDS[n] && RECIPES[n]);
 
     // La vegetación no crece dentro de los pueblos ni encima de lo construido
