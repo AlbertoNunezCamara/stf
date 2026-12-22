@@ -241,7 +241,7 @@ export function candidate(match, p, kind, gx, gy, lvl, dir, base = 0) {
         }
     }
     // Nada flotando: tiene que tocar el terreno, un edificio del mapa u otra construcción
-    if (!supported(match, q)) return null;
+    if (!supported(match, q) || (p.isHuman && !connected(match, q))) return null;
     // Una pared encima de alguien lo aparta a un lado (q._push); solo no cabe si no hay sitio en
     // ninguno de los dos
     if (kind === 'wall' && match.alivePlayers) {
@@ -435,6 +435,44 @@ const touchesPieces = (I, q) => eachNeighbour(I, q, yes);
 export function supported(match, q) {
     if (q.static || touchesGround(q)) return true;
     if (match && match.builds && match.builds.length && touchesPieces(ix(match), q)) return true;
+    return !!(World.mapMatch && World.mapMatch.builds && World.mapMatch.builds.length && touchesPieces(ix(World.mapMatch), q));
+}
+
+// El jugador, además, necesita contacto de verdad: supported da por buena cualquier pieza de la
+// casilla de al lado aunque no se toquen (una pared a 4 m de todo). Dos piezas se tocan si coinciden
+// en un borde de casilla y sus alturas en él se juntan; dos paredes, si van una encima de otra o
+// comparten un canto al mismo nivel. Las piezas de los edificios del mapa valen como en supported.
+const edgeSpan = (q, d) => {
+    const b = bottomOf(q);
+    if (q.kind !== 'ramp') return [b, b];
+    return d === q.dir ? [b + LEVEL_H, b + LEVEL_H] : d === (q.dir + 2) % 4 ? [b, b] : [b, b + LEVEL_H];
+};
+const meet = (a, b) => a[0] <= b[1] + 0.3 && b[0] <= a[1] + 0.3;
+function inContact(a, c) {
+    if (a.kind !== 'wall' && c.kind === 'wall') return inContact(c, a);
+    if (c.kind === 'wall') {
+        const db = Math.abs(bottomOf(a) - bottomOf(c));
+        if (a.ax === c.ax && a.ex === c.ex && a.ey === c.ey) return db <= LEVEL_H + 0.1;
+        const ends = (q) => [[q.ex, q.ey], q.ax === 'h' ? [q.ex + 1, q.ey] : [q.ex, q.ey + 1]];
+        return db < LEVEL_H - 0.5 && ends(a).some(e => ends(c).some(m => m[0] === e[0] && m[1] === e[1]));
+    }
+    if (a.kind === 'wall') {
+        const b = bottomOf(a), w = [b, b + LEVEL_H];
+        for (let d = 0; d < 4; d++) {
+            const [ax, ex, ey] = wallEdge(c.gx, c.gy, d);
+            if (ax === a.ax && ex === a.ex && ey === a.ey) return meet(w, edgeSpan(c, d));
+        }
+        return false;
+    }
+    for (let d = 0; d < 4; d++) {
+        if (a.gx === c.gx && a.gy === c.gy) { if (meet(edgeSpan(a, d), edgeSpan(c, d))) return true; }
+        else if (a.gx + DIRS[d][0] === c.gx && a.gy + DIRS[d][1] === c.gy) return meet(edgeSpan(a, d), edgeSpan(c, (d + 2) % 4));
+    }
+    return false;
+}
+function connected(match, q) {
+    if (touchesGround(q)) return true;
+    if (match && match.builds && match.builds.length && eachNeighbour(ix(match), q, (n) => inContact(q, n))) return true;
     return !!(World.mapMatch && World.mapMatch.builds && World.mapMatch.builds.length && touchesPieces(ix(World.mapMatch), q));
 }
 
@@ -980,17 +1018,19 @@ export function aimPoint(match, p, ray) {
 }
 
 // Huecos para una pieza según la mira. Se mira por qué borde de la casilla del jugador sale la
-// vista. Mirando al frente se construye lejos (en la casilla de delante y su borde del fondo) y
-// mirando hacia abajo, pegado a él (en su casilla); nunca en diagonal ni a través de una pared.
+// vista. Primero va lo más cercano que se pueda poner; mirando hacia abajo, siempre en su casilla;
+// nunca en diagonal ni a través de una pared.
 // Devuelve la lista de buildTargets de play/Human.js: { kind, gx, gy, lvl, dir, base }, el primero
 // el bueno y luego alternativas.
-//  · Pared: al frente, en el borde por el que la vista sale de la casilla de delante (el del fondo
-//    o uno de los lados); si ahí no se sostiene, o mirando hacia abajo o muy arriba, en el de la
-//    suya. Con una rampa delante que sube hacia allí, en el borde de arriba de la rampa.
+//  · Pared: en el borde de su casilla que mira. Si ahí no se puede, o si ya está casi encima de él
+//    (a menos de PASS_M, andando por el suelo, sin mirar hacia abajo), en el borde por el que la vista
+//    sale de la casilla de delante. Con una rampa delante que sube hacia allí, en el borde de arriba
+//    de la rampa.
 //  · Suelo, tejado y rampa: al frente, en la casilla de delante, y si ya está puesta en la
 //    siguiente (hasta FAR_REACH); hacia abajo o con una pared en medio, en la suya. El suelo y el
 //    tejado, mirando muy arriba, de techo. La rampa sube hacia donde mira y encadena pisos.
 const FAR_REACH = 6.5;   // m del jugador al borde de la segunda casilla de delante para construir en ella
+const PASS_M = 1.3;      // m a su borde: más cerca, la pared va en la casilla siguiente
 const NEAR_SLOPE = -0.61, NEAR_MIN = -0.37;   // caída de la mira: hacia abajo siempre (31°) / solo si da en su casilla (20°)
 const EDGE_PULL = 0.6;   // cuánto se acerca al centro de la casilla el punto desde el que se mira (0–1)
 export function aimTargets(match, p, kind, ray, rampRot = 0) {
@@ -1037,22 +1077,24 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
             const rampAt = (gx, gy, top) => match && match.builds ? piecesIn(ix(match), gx, gy).find(q => q.kind === 'ramp' && q.gx === gx && q.gy === gy
                 && q.dir === look && !q.static && q.lvl >= feet - 1 && q.lvl <= top) : null;
             let r = !blocked && !near && rampAt(nx, ny, under ? under.lvl + 1 : feet);
-            if (r && second(bottomOf(r) + LEVEL_H)) { const r2 = rampAt(fx2, fy2, r.lvl + 1); if (r2 && r2.lvl === r.lvl + 1) r = r2; }
+            if (r && has(match, 'wall', r.gx, r.gy, r.lvl, look, r.base) && second(bottomOf(r) + LEVEL_H)) { const r2 = rampAt(fx2, fy2, r.lvl + 1); if (r2 && r2.lvl === r.lvl + 1) r = r2; }
             if (!r && under && under.dir === look) r = under;
             if (r) { add(r.gx, r.gy, r.lvl, look, r.base); return out; }
         }
         const b0 = base + body * LEVEL_H, zc = zAt(pt);
         // Al frente: el borde por el que sale de la casilla de delante
-        if (!near && !steepUp && !blocked) {
+        const farWall = () => {
+            if (near || steepUp || blocked) return;
             const fs = lateral && (side % 2 ? ey < ex + 1 / Math.abs(A.dx) : ex < ey + 1 / Math.abs(A.dy)) ? (side % 2 ? (A.dy > 0 ? 2 : 0) : (A.dx > 0 ? 1 : 3)) : side;
             // De pie en el terreno, el piso del terreno de allí (cuestas)
             const g = World.heightAt((nx + 0.5 + DIRS[fs][0] / 2) * TILE, (ny + 0.5 + DIRS[fs][1] / 2) * TILE);
             const slopeGround = pz - World.heightAt(p.x, p.y) < 0.6 && Math.abs(g - pz) < LEVEL_H;
-            const far = (l) => { if (wallHeld(match, nx, ny, fs, base + l * LEVEL_H)) add(nx, ny, l, fs); };
-            if (slope > 0.15 && zAt(pt + (fs === side ? TILE * 8 : TILE * 4)) > b0 + LEVEL_H) far(body + 1);
-            far(slopeGround ? bodyLvl(g, base) : body);
-            far(body);
-        }
+            if (slope > 0.15 && zAt(pt + (fs === side ? TILE * 8 : TILE * 4)) > b0 + LEVEL_H) add(nx, ny, body + 1, fs);
+            add(nx, ny, slopeGround ? bodyLvl(g, base) : body, fs);
+            add(nx, ny, body, fs);
+        };
+        // Primero la de su borde; ya casi encima de él y andando por el suelo, la siguiente
+        if (pt < PASS_M && !under && !p.airborne) farWall();
         // En el suyo: un piso más si la mira pasa por encima de la pared de este
         let L = body;
         if (steepUp || (slope > 0.15 && zc > b0 + LEVEL_H)) L = body + 1;
@@ -1060,6 +1102,7 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         add(pgx, pgy, L, side);
         if (L === body) add(pgx, pgy, L + 1, side);
         down(pgx, pgy, L, side);
+        farWall();
         return out;
     }
     if (kind === 'ramp') {
@@ -1124,28 +1167,6 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
     add(nx, ny, L + 1, 0);
     down(nx, ny, L, 0);
     return out;
-}
-
-// ¿Tocaría algo una pared a la altura b en el borde dir de (gx, gy)? El terreno, un suelo, rampa o
-// tejado de un lado u otro, o una pared que comparta un extremo (o encima/debajo). Las lejanas no
-// pueden quedar en el aire (supported da por buena cualquier pieza de la casilla de al lado).
-function wallHeld(match, gx, gy, dir, b) {
-    const [ax, ex, ey] = wallEdge(gx, gy, dir), h = ax === 'h';
-    const ends = (a, x, y) => [[x, y], a === 'h' ? [x + 1, y] : [x, y + 1]];
-    const mine = ends(ax, ex, ey);
-    for (const t of [0, 0.5, 1]) if (b <= World.heightAt((ex + (h ? t : 0)) * TILE, (ey + (h ? 0 : t)) * TILE) + 0.4) return true;
-    const sides = [[ex, ey], h ? [ex, ey - 1] : [ex - 1, ey]];
-    const touches = (q) => {
-        if (Math.abs(bottomOf(q) - b) > LEVEL_H + 0.1) return false;
-        if (q.kind === 'wall') return ends(q.ax, q.ex, q.ey).some(e => mine.some(m => m[0] === e[0] && m[1] === e[1]));
-        if (!sides.some(s => s[0] === q.gx && s[1] === q.gy)) return false;
-        return q.kind !== 'floor' || bottomOf(q) > b - 0.6;
-    };
-    for (const m of [match, World.mapMatch]) {
-        if (!m || !m.builds || !m.builds.length) continue;
-        for (let x = ex - 1; x <= ex + 1; x++) for (let y = ey - 1; y <= ey + 1; y++) if (piecesIn(ix(m), x, y).some(touches)) return true;
-    }
-    return false;
 }
 
 // Piezas construidas (no paredes) de la casilla (gx, gy)
