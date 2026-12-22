@@ -453,7 +453,8 @@ function planRotation(match, p, b) {
     const pos = st(p, 'positioning'), rotS = st(p, 'positioning'), surv = st(p, 'survival');
     // Dúos: el que mejor rota marca la rotación; el otro le sigue
     const board = boardOf(match, p);
-    if (!F && board && board.rot && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
+    // (los dos ven el segundo círculo: el primero que lo piensa marca el sitio y el otro va a su lado)
+    if (board && board.rot && (!F || board.rot.seen) && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
         const r = board.rot;
         // (al lado del IGL, en fuego cruzado hacia donde vendrán los rivales: ai/Duo.js)
         const sp = Duo.pairSpot(match, p, r, b);

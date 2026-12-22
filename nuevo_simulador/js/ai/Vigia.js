@@ -3,8 +3,8 @@
 // ve, el resto de la partida, el círculo de después en cuanto empieza a cerrarse el marcado.
 //  · Ir: le tiene que pillar de camino o cerca, ya con arma y vida, con tiempo de tormenta para ir y
 //    volver, y sin nadie esperándole allí (los que buscan pelea sí se meten). Los que leen bien la partida
-//    saben lo que vale; a los demás casi ni se les ocurre. En dúo va el que marca la rotación; con el
-//    jugador de compañero, se lo deja a él.
+//    saben lo que vale; a los demás casi ni se les ocurre. En dúo lo ven los dos: va el que marca la
+//    rotación y el otro le acompaña; con el jugador de compañero, se lo deja a él.
 //  · Leerlo: segundo y medio quieto. Si le disparan o se le echan encima, lo deja y vuelve luego.
 //  · Usarlo: rota ya pensando en el segundo círculo (Brain.planRotation), antes de que lo vean los demás.
 // Solo se mira con foreseen(): el que no lo ha leído no sabe nada.
@@ -22,7 +22,7 @@ const st = Builds.stat;
 let D = null;
 export function init(helpers) { D = helpers; }   // { edgeTime, hasGun, WALK, say }
 
-const TOWER = 0.5;                                           // radio de la torre, con sitio para pasar (u.)
+const TOWER = 0.56;                                          // radio de la torre, con sitio para pasar (u.)
 // La torre en medio: la rodea por el lado que le pille mejor (las celdas del mapa de caminos son
 // de 2 m: pasaban rozándola y se quedaban pegados). El lado se elige una vez, sin dudar
 function around(p, v, x, y, S) {
@@ -107,7 +107,7 @@ export function goals(match, p, b, c, add, now) {
 export function move(match, p, b, g, now, defend) {
     if (p.foresight || !vigiaFree(g.vigia)) {
         g.done = true;
-        if (p.foresight) { b.vg = null; D.say(match, p, 'vigia', 'Barómetro leído: veo un círculo más, yo marco la rotación', now, 60000); }
+        if (p.foresight) { b.vg = null; D.say(match, p, 'vigia', 'Barómetro leído: ya vemos un círculo más', now, 60000); }
         return null;
     }
     // Con alguien encima no se queda ahí plantado: lo primero es la pelea
@@ -154,7 +154,7 @@ export function spot(match, p, b, F, zx, zy, zr, now) {
 // y con más prisa cuanto menos le sobre para entrar en la de después (lo que falta de esta y media de la otra)
 export function pull(match, p, now) {
     const F = foreseen(match, p), wit = Foresee.wit(p);
-    if (!F) return 0;
+    if (!F || (p.teammate && p.teammate.isHuman && p.teammate.alive)) return 0;   // (con el jugador, a su lado: no se adelanta)
     const C = match.STORM_CONFIG, nx = C[F.phase] || {}, left = Math.max(0, (C[match.phaseIndex].close || 0) - (now - match.lastPhaseChange));
     const walk = Math.max(0, hyp(p.x, p.y, F.x, F.y) - F.radius * 0.7) / D.WALK * 1000 * Foresee.detour(match, p);
     const spare = left + (nx.wait || 0) + (nx.close || 0) * 0.5 - walk;
