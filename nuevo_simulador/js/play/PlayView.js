@@ -1386,7 +1386,7 @@ export class PlayView extends Viewer3D {
         this.setHtml('note', esc(note));
     }
 
-    // Punto de mira: cruz (fusil) o círculo (escopeta) del tamaño de la dispersión REAL del
+    // Punto de mira: cruz (fusil) o cuatro arcos (escopeta) del tamaño de la dispersión REAL del
     // próximo disparo; punto con la piqueta u objetos; marca de impacto (X), recarga y munición.
     updateCrosshair(match, p, now) {
         const w = Human.heldWeapon(p);
@@ -1397,7 +1397,7 @@ export class PlayView extends Viewer3D {
             const H = this.renderer.domElement.clientHeight || 600;
             const focal = (H / 2) / Math.tan(this.camera.fov * Math.PI / 360);
             const r = focal * Math.tan(Human.spreadOf(p, w, now) * Math.PI / 180);
-            cross.style.setProperty('--gap', `${Math.max(3, r).toFixed(1)}px`);
+            cross.style.setProperty('--gap', `${Math.max(mode === 'shotgun' ? 11 : 3, r).toFixed(1)}px`);
         }
         // X de impacto: blanca, amarilla a la cabeza, roja al eliminar
         const kill = p._lastKill && now - p._lastKill.at < 450;
