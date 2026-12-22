@@ -1,0 +1,163 @@
+// ===================== VIGÍAS DE TORMENTAS =====================
+// Tres torres del mapa con un barómetro que solo puede leer uno por partida (js/vigias.js): quien lo lee
+// ve, el resto de la partida, el círculo de después en cuanto empieza a cerrarse el marcado.
+//  · Ir: le tiene que pillar de camino o cerca, ya con arma y vida, con tiempo de tormenta para ir y
+//    volver, y sin nadie esperándole allí (los que buscan pelea sí se meten). Los que leen bien la partida
+//    saben lo que vale; a los demás casi ni se les ocurre. En dúo lo ven los dos: va el que marca la
+//    rotación y el otro le acompaña; con el jugador de compañero, se lo deja a él.
+//  · Leerlo: segundo y medio quieto. Si le disparan o se le echan encima, lo deja y vuelve luego.
+//  · Usarlo: rota ya pensando en el segundo círculo (Brain.planRotation), antes de que lo vean los demás.
+// Solo se mira con foreseen(): el que no lo ha leído no sabe nada.
+import * as Builds from '../Builds.js';
+import { World } from '../World.js';
+import * as Danger from './Danger.js';
+import * as Foresee from './Foresee.js';
+import * as LowHp from './LowHp.js';
+import { vigiaFree, vigiaNear, startVigia, foreseen, USE_R, USE_MS } from '../vigias.js';
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const st = Builds.stat;
+
+let D = null;
+export function init(helpers) { D = helpers; }   // { edgeTime, hasGun, WALK, say }
+
+const TOWER = 0.56;                                          // radio de la torre, con sitio para pasar (u.)
+// La torre en medio: la rodea por el lado que le pille mejor (las celdas del mapa de caminos son
+// de 2 m: pasaban rozándola y se quedaban pegados). El lado se elige una vez, sin dudar
+function around(p, v, x, y, S) {
+    const dx = x - p.x, dy = y - p.y, L = Math.hypot(dx, dy);
+    if (L < 0.05 || L > 6) return null;
+    const ux = dx / L, uy = dy / L, ox = v.tx - p.x, oy = v.ty - p.y;
+    const t = ox * ux + oy * uy, side = ox * uy - oy * ux;   // (a qué lado de su línea queda la torre)
+    if (t <= 0 || t >= L || Math.abs(side) >= TOWER) { S.k = 0; return null; }
+    const k = S.k || (S.k = side > 0 ? -1 : 1), R = TOWER * 1.35;
+    const q = { x: v.tx + uy * k * R, y: v.ty - ux * k * R };
+    if (hyp(p.x, p.y, q.x, q.y) < 0.45) { q.x += ux * 0.8; q.y += uy * 0.8; }   // (ya al lado: sigue sin frenar)
+    return q;
+}
+
+// Dónde ponerse para leerlo: el sitio libre más cómodo a su alcance, el de su lado (el barómetro no se pisa)
+function stand(p, v) {
+    if (!World.ready) return v;
+    let best = null, bd = Infinity;
+    for (const r of [USE_R * 0.75, USE_R * 0.92, USE_R * 0.55]) for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6, x = v.x + Math.cos(a) * r, y = v.y + Math.sin(a) * r;
+        if (!World.isWalkable(x, y) || hyp(x, y, v.tx, v.ty) < TOWER) continue;   // (sin meterse entre el barómetro y la torre)
+        const d = hyp(p.x, p.y, x, y);
+        if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return best;
+}
+
+// Rival de verdad encima (visto u oído hace nada, cerca) o le acaban de dar
+function pressed(p, b, now, r) {
+    if (now - (p.lastDamageTime || 0) < 1200 && !p.inStorm) return true;
+    for (const m of b.mem.values()) {
+        const e = m.ref;
+        if (!e || !e.alive || e.isKnocked || m.by === 'intuición' || now - m.t > 2500 || (p.team != null && e.team === p.team)) continue;
+        if (hyp(m.x, m.y, p.x, p.y) < r) return true;
+    }
+    return false;
+}
+
+export function goals(match, p, b, c, add, now) {
+    if (!match.vigias || p.foresight || p.isHuman || c.inStorm || match.phaseIndex < 0 || now < (b.vgCd || 0)) return;
+    const last = match.STORM_CONFIG.length - 1, i = match.phaseIndex;
+    const left = last - Math.max(1, i);                      // círculos que le quedarían por ver
+    if (left < 1 || !D.hasGun(p) || LowHp.care(p) > 0.4 || c.hpT < 100) return;
+    const m = p.teammate;
+    if (m && m.alive) {
+        if (m.isHuman || m.foresight || m.isKnocked) return;
+        const a = st(p, 'positioning'), o = st(m, 'positioning');
+        if (a < o || (a === o && p.id > m.id)) return;       // (el que marca la rotación: Brain.planRotation)
+    }
+    const wit = Foresee.wit(p), agr = st(p, 'aggression');
+    // Unos juegan siempre con él y otros pasan: se decide una vez por partida
+    if (b.vgWant == null) b.vgWant = Math.random() < 0.05 + wit * 0.85;
+    let best = null;
+    for (const v of match.vigias) {
+        const d = hyp(p.x, p.y, v.x, v.y);
+        if (d > 16 || (!b.vgWant && d > 2.5) || !vigiaFree(v)) continue;
+        // De paso o dando un rodeo
+        const to = c.rot || (i >= 1 ? { x: match.storm.targetX, y: match.storm.targetY } : null);
+        const extra = to ? Math.max(0, d + hyp(v.x, v.y, to.x, to.y) - hyp(p.x, p.y, to.x, to.y)) : d;
+        // La tormenta: que dé tiempo a leerlo y a llegar luego a su sitio
+        const go = d / D.WALK * 1000 * 1.35 + USE_MS, edge = D.edgeTime(match, v.x, v.y, now);
+        const home = to ? Math.max(0, hyp(v.x, v.y, to.x, to.y)) / D.WALK * 1000 * 1.35 : 0;
+        if (edge < go + 4000 + home * (0.35 + st(p, 'survival') * 0.35)) continue;
+        // Quién anda por allí
+        let foes = 0;
+        for (const q of b.mem.values()) {
+            if (!q.ref.alive || q.ref.isKnocked || q.by === 'intuición' || now - q.t > 15000 || (p.team != null && q.ref.team === p.team)) continue;
+            foes += Math.max(0, 1 - hyp(q.x, q.y, v.x, v.y) / 5);
+        }
+        const risk = foes * (0.7 - agr * 0.5) + Danger.at(v.x, v.y, Danger.threats(p, b, now)) * 0.15 * (1 - agr * 0.5);
+        const score = 0.42 + wit * 0.4 + Math.min(1, left / 5) * 0.2 - extra * 0.022 - d * 0.012 + (d < 3 ? 0.15 : 0) - risk - c.rotUrgency * 0.7;
+        if (!best || score > best.score) best = { v, score };
+    }
+    if (!best) return;
+    const at = b.vg && b.vg.id === best.v.id ? b.vg : null, pos = at || stand(p, best.v);
+    if (!pos) return;
+    b.vg = { id: best.v.id, x: pos.x, y: pos.y, k: at ? at.k : 0 };
+    add('VIGIA', best.score + (p.vigia ? 0.7 : 0), { x: pos.x, y: pos.y, vigia: best.v, why: `Va a leer el barómetro de ${best.v.name}: verá un círculo más que los demás` });
+}
+
+// Cada tick con ese plan: llegar, quedarse quieto y leerlo
+export function move(match, p, b, g, now, defend) {
+    if (p.foresight || !vigiaFree(g.vigia)) {
+        g.done = true;
+        if (p.foresight) { b.vg = null; D.say(match, p, 'vigia', 'Barómetro leído: ya vemos un círculo más', now, 60000); }
+        return null;
+    }
+    // Con alguien encima no se queda ahí plantado: lo primero es la pelea
+    if (pressed(p, b, now, p.vigia ? 3.5 : 2.2)) {
+        p.vigia = null; b.vgCd = now + 4000; g.done = true;
+        defend();
+        return null;
+    }
+    if (p.vigia) return null;                                // (leyendo: quieto)
+    if (vigiaNear(match, p) === g.vigia && hyp(p.x, p.y, g.vigia.x, g.vigia.y) < USE_R * 0.97) { startVigia(match, p, g.vigia, now); return null; }
+    defend();
+    return around(p, g.vigia, g.x, g.y, b.vg || {}) || { x: g.x, y: g.y };
+}
+// No llegaba: lo olvida un buen rato
+export function giveUp(b, now) { b.vg = null; b.vgCd = now + 60000; }
+
+// ---------- jugar con el segundo círculo ----------
+// Sitio dentro de la zona marcada (zx, zy, zr) que le deja ya metido, o pegado, en la de después
+export function spot(match, p, b, F, zx, zy, zr, now) {
+    const wit = Foresee.wit(p), key = F.phase + ':' + F.x.toFixed(2) + ':' + F.y.toFixed(2);
+    const inside = (x, y) => {                               // (nunca fuera de la que cierra ahora)
+        const d = hyp(x, y, zx, zy), r = Math.max(0.2, zr * 0.82);
+        return d <= r ? { x, y } : { x: zx + (x - zx) / d * r, y: zy + (y - zy) / d * r };
+    };
+    let S = b.vgSpot;
+    if (!S || S.key !== key) {
+        const foes = Danger.threats(p, b, now), R = Math.max(0.3, F.radius), h0 = World.ready ? World.heightAt(F.x, F.y) : 0;
+        let bv = Infinity;
+        for (const k of [0, 0.3, 0.6]) for (let i = 0; i < (k ? 10 : 1); i++) {
+            const a = (i + b.seedA) * Math.PI / 5, dx = Math.cos(a) * R * k, dy = Math.sin(a) * R * k, q = inside(F.x + dx, F.y + dy);
+            if (World.ready && World.isWater(q.x, q.y)) continue;
+            let v = Math.max(0, hyp(q.x, q.y, F.x, F.y) - R * 0.7) * 1.2 + hyp(p.x, p.y, q.x, q.y) * 0.2 + Danger.at(q.x, q.y, foes) * 0.8;
+            for (const f of foes) v += f.w * Math.max(0, 1 - hyp(f.x, f.y, q.x, q.y) / 3.5) * 2.5;
+            if (World.ready) v -= clamp((World.heightAt(q.x, q.y) - h0) / 8, -1, 1) * 1.2;   // (y si puede ser, en alto)
+            v += (Math.random() - 0.5) * (1 - wit) * 4;
+            if (v < bv) { bv = v; S = { key, dx, dy }; }
+        }
+        if (bv === Infinity) S = { key, dx: 0, dy: 0 };
+        b.vgSpot = S;
+    }
+    return inside(F.x + S.dx, F.y + S.dy);
+}
+// Ganas de irse ya para allá (aunque donde está le valga para la zona marcada): llegar antes que nadie
+// y con más prisa cuanto menos le sobre para entrar en la de después (lo que falta de esta y media de la otra)
+export function pull(match, p, now) {
+    const F = foreseen(match, p), wit = Foresee.wit(p);
+    if (!F || (p.teammate && p.teammate.isHuman && p.teammate.alive)) return 0;   // (con el jugador, a su lado: no se adelanta)
+    const C = match.STORM_CONFIG, nx = C[F.phase] || {}, left = Math.max(0, (C[match.phaseIndex].close || 0) - (now - match.lastPhaseChange));
+    const walk = Math.max(0, hyp(p.x, p.y, F.x, F.y) - F.radius * 0.7) / D.WALK * 1000 * Foresee.detour(match, p);
+    const spare = left + (nx.wait || 0) + (nx.close || 0) * 0.5 - walk;
+    return 0.22 + wit * 0.3 + clamp(1 - spare / 25000) * (0.2 + wit * 0.45);
+}
+export { foreseen };

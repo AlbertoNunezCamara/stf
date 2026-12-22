@@ -49,7 +49,7 @@ export function tick(match, p, b, now) {
         if (now > N.until || !e || !e.alive || e.isKnocked || p.isHealing || p.inStorm || LowHp.care(p) > 0.45) b.nudge = null;
         else if (!p.shootTarget) { p.shootTarget = e; p.shootMode = 'defend'; }
     }
-    const busy = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting || p.isKnocked || p.inBus || p.isFlying
+    const busy = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting || p.vigia || p.isKnocked || p.inBus || p.isFlying
         || p.isShockwaving || p._mantle || p._fall || p._ninety || (p._edits && p._edits.length > 0);
     const sig = (p.lastShotTime || 0) + (p.buildsPlaced || 0) * 7;
     const A = b.aw;

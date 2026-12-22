@@ -40,6 +40,7 @@ import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Choice from './Choice.js';
 import * as Foresee from './Foresee.js';
+import * as Vigia from './Vigia.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
 import * as Targets from './Targets.js';
@@ -68,12 +69,12 @@ const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > 
 const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
 
 const GOAL_LABEL = {
-    LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
+    VIGIA: 'Al Vigía de tormentas', LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
     PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
 };
-const INTENT = { HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
+const INTENT = { VIGIA: 'Rotating', HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -446,11 +447,14 @@ function planRotation(match, p, b) {
     const s = match.storm, phase = Phase.stage(match);
     const moving = Phase.isMoving(match);
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
-    if (b.rot && b.rot.key === key && !moving) return b.rot;
+    // El segundo círculo, si ha leído un Vigía (ai/Vigia.js): rota pensando en él
+    const F = Vigia.foreseen(match, p), mb = !F && boardOf(match, p), told = !!(mb && mb.rot && mb.rot.key === key && mb.rot.seen && p.teammate && p.teammate.alive);
+    if (b.rot && b.rot.key === key && !moving && !!b.rot.seen === (!!F || told)) return b.rot;
     const pos = st(p, 'positioning'), rotS = st(p, 'positioning'), surv = st(p, 'survival');
     // Dúos: el que mejor rota marca la rotación; el otro le sigue
     const board = boardOf(match, p);
-    if (board && board.rot && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
+    // (los dos ven el segundo círculo: el primero que lo piensa marca el sitio y el otro va a su lado)
+    if (board && board.rot && (!F || board.rot.seen) && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
         const r = board.rot;
         // (al lado del IGL, en fuego cruzado hacia donde vendrán los rivales: ai/Duo.js)
         const sp = Duo.pairSpot(match, p, r, b);
@@ -504,7 +508,7 @@ function planRotation(match, p, b) {
     }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
     // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
-    const fs = Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    const fs = F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
     if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
     if (!fs && pos > 0.55 && phase >= 2 && World.ready) {
@@ -527,8 +531,8 @@ function planRotation(match, p, b) {
     margin += Foresee.early(match, p, b);
     margin += Situation.read(match, p, Date.now()).safe * (phase >= 3 ? 5000 : 3000);   // (asegurar puesto: llega antes y coge sitio)
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
-    b.rot = { key, x: tx, y: ty, margin, by: p.id };
-    if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
+    b.rot = { key, x: tx, y: ty, margin, by: p.id, seen: !!F };
+    if (board && (!board.rot || board.rot.key !== key || (F && !board.rot.seen)) && (F || !p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
         say(match, p, 'rot', `Rotamos al ${compass(tx - p.x, ty - p.y)}`, Date.now(), 15000);
     }
@@ -861,6 +865,7 @@ export function think(match, p, now) {
         const there = dRot < 1.2;
         let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
+        if (rot.seen && !there && rot.by === p.id) sc += Vigia.pull(match, p, now);   // (sabe dónde será la siguiente: se adelanta)
         if (b.mind.type === 'closed' && !there) sc += 0.1; // en una final se rota antes y por dentro
         if (!there) sc += caution(match, p) * (phase >= 3 ? 0.2 : 0.08);   // (y cuanto más importante, antes)
         // Si hay tiempo de sobra (>20s) y el bot no ha notado la zona o está ocupado farmeando/looteando, no cortar abruptamente
@@ -1133,6 +1138,7 @@ export function think(match, p, now) {
     // Surge: torre en su spot, visita a un spot con gente, peleas que oye, entrada de la zona y
     // curas que dejó (ai/Surge.js)
     Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
+    Vigia.goals(match, p, b, c, add, now);   // (leer un Vigía de tormentas: ai/Vigia.js)
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
     const av = b.avoid;
@@ -1308,7 +1314,7 @@ function watchdog(match, p, b, now, move) {
     } else W.farm = null;
     // Pausas de verdad (curarse, picar, abrir un cofre...): el reloj se para. Cosas de un momento
     // (un escalón, una caída corta, un boxfight): no cuentan, pero tampoco borran la cuenta
-    const pause = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting
+    const pause = p.isHealing || p.isFarming || p.isOpeningChest || p.isReviving || p.isRebooting || p.vigia
         || p.isKnocked || p.inBus || p.isFlying || (p.waitTime || 0) > 0;
     if (pause) { W.t = now; W.trail = null; W.circSince = 0; return move; }
     // Dando vueltas: en 3,5 s recorre mucho camino sin salir de un círculo pequeño (alrededor de un
@@ -1352,6 +1358,7 @@ function watchdog(match, p, b, now, move) {
         if (typeof g.chest.z === 'number' && Math.abs(g.chest.z - pz) > 2) g.chest._badUntil = now + 90000;
     }
     if (g.type === 'PICKUP') b.pickBlock = now + 6000;
+    if (g.type === 'VIGIA') Vigia.giveUp(b, now);
     // Dando vueltas dentro de un edificio (no da con la puerta): sale recto rompiendo la pared
     if (circling && World.ready && World.isIndoor(p.x, p.y) && g.type !== 'LOOT') {
         p._forceOut = { until: now + 5000 };
@@ -1572,7 +1579,7 @@ function patchCover(match, p, b, now) {
 // (despacio, sin ruido de pasos, más difícil de ver y de acertar si está quieto); y en momentos
 // concretos se desliza (acelerón: entrar con escopeta, esquivar balas a campo abierto, bajar una
 // cuesta). Trepar lo hace MatchPlayer al encontrarse un obstáculo bajo. Todo según sus stats.
-const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER', 'PAIR']);
+const SPRINT_GOALS = new Set(['VIGIA', 'STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER', 'PAIR']);
 function moveStyle(match, p, b, now, move) {
     const g = b.goal;
     const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
@@ -1588,7 +1595,7 @@ function moveStyle(match, p, b, now, move) {
         const fire = b.fire && now - b.fire.last < 1800 && !b.fire.counter;
         let sprint = false, crouch = false;
         if (!busy && !still && g) {
-            const far = hyp(p.x, p.y, move.x, move.y) > 1.2;
+            const far = hyp(p.x, p.y, move.x, move.y) > 1.2 || (g.type === 'PAIR' && p.teammate && hyp(p.x, p.y, p.teammate.x, p.teammate.y) > 1.2);   // (PAIR: sigue el rastro de cerca, pero su compañero está lejos)
             if (far) {
                 if (SPRINT_GOALS.has(g.type)) sprint = true;
                 else if (g.type === 'ROTATE') sprint = (b.ctx && b.ctx.rotUrgency > 0.25) || hyp(p.x, p.y, g.x, g.y) > 6;
@@ -1685,7 +1692,7 @@ function actInner(match, p, now) {
         const em = threat && threat.brain && threat.brain.mem.get(p.id);
         const mutual = em && memVisible(em, now) && td < 4.5 * (1 - cau * 0.75);
         const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
-        const moving = g.type === 'ROTATE' || (g.type === 'PAIR' && p._pairGo) || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
+        const moving = g.type === 'ROTATE' || g.type === 'VIGIA' || (g.type === 'PAIR' && p._pairGo) || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(att));
         let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
         // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
@@ -1743,6 +1750,7 @@ function actInner(match, p, now) {
             }
             return { x: it.x, y: it.y };
         }
+        case 'VIGIA': return Vigia.move(match, p, b, g, now, selfDefense);
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
@@ -2706,4 +2714,5 @@ export function describe(p) {
 }
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
 Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });
+Vigia.init({ edgeTime: stormEdgeTime, hasGun, WALK, say });
 Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage, unawareOf });

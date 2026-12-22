@@ -168,6 +168,7 @@ function climb(p, E, now) {
     const z0 = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const [x, y] = E.pts[n], h = Math.max(0.5, top - z0);
     p._mantle = { t0: now, dur: 500 + h * 160, x0: p.x, y0: p.y, x1: x, y1: y, z0, z1: World.heightAt(x, y), peak: Math.max(top, z0) + 0.15 };
+    p._swZ = z0;
     p._slide = null; p.crouch = false;
     p.buildAction = 'Trepando'; p.buildActionAt = now;
     E.i = n; E.until = now + 6000;

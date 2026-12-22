@@ -1,6 +1,6 @@
 import { makeVigias, tickVigias } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, REBOOT_VAN_SPOTS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
-import { MatchPlayer } from './MatchPlayer.js';
+import { MatchPlayer, JUMP_MS } from './MatchPlayer.js';
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
@@ -556,7 +556,10 @@ export class Match {
                 } else if (!p.isHuman || (p.isKnocked && Date.now() - (p._frameAt || 0) > 250)) { // (el humano tiene su propia física: salto y gravedad, play/Human.js)
                     // Altura real: suelo o lo alto de una construcción (rampas, suelos...)
                     const g = World.heightAt(p.x, p.y);
-                    const prevZ = typeof p.z === 'number' ? p.z : g;
+                    // (feet: los pies sin contar el salto que lleva; con el salto contado se "enganchaba" a lo de arriba)
+                    const lastZ = typeof p.z === 'number' ? p.z : g;
+                    let prevZ = Math.max(Math.min(g, lastZ), lastZ - (p._hop || 0));
+                    p._hop = 0;
                     // (y los suelos y escaleras de los edificios del mapa: los bots entran en las casas)
                     // (bajando una escalera de casa, la superficie de debajo de los pies: MatchPlayer._navZ)
                     const goingDown = typeof p._navZ === 'number' && p._navZ < prevZ - 0.5;
@@ -577,20 +580,25 @@ export class Match {
                                 // de pie encima de un suelo no salta, que antes saltaban sin parar)
                                 if (surfZ > prevZ + 0.3 && prevZ + 1.6 > surfZ && z < surfZ - 0.1) {
                                     z = Math.max(z, surfZ + 0.05);
-                                    p._jumpUntil = now + 320;
+                                    p._jumpUntil = now + JUMP_MS;
                                     break;
                                 }
                             }
                         }
                     }
 
+                    // Subirse a algo lleva un momento: nada de aparecer arriba (corriendo por una rampa no se nota)
+                    const top = z;
+                    if (z > prevZ) z = Math.max(g, Math.min(z, prevZ + 13 * dtSec));
+                    // (salta en un borde: al quedarse sin suelo, cae con gravedad desde donde está)
+                    if (p._jumpUntil && now < p._jumpUntil && (p._fall || z < prevZ - 0.7)) { p._jumpUntil = 0; prevZ = lastZ; }
+
                     // Salto táctico en combate (jump-shot de bots): arco vertical realista
                     if (p._jumpUntil && now < p._jumpUntil) {
-                        const dur = 420;
-                        const elapsed = Math.max(0, dur - (p._jumpUntil - now));
-                        const f = Math.max(0, Math.min(1, elapsed / dur));
-                        const jumpH = Math.sin(f * Math.PI) * 1.35;
-                        z += jumpH;
+                        const f = Math.max(0, Math.min(1, 1 - (p._jumpUntil - now) / JUMP_MS));
+                        p._hop = 4 * f * (1 - f) * 1.2;
+                        p._hop = Math.max(0, Math.min(p._hop, lastZ + 13 * dtSec - z));   // (saltando y subiendo a la vez, tampoco más rápido)
+                        z += p._hop;
                         p.airborne = true;
                     } else if (p.airborne && !p.isShockwaving && !p.isFlying) {
                         p.airborne = false;
@@ -609,11 +617,14 @@ export class Match {
                         }
                     }
                     p.z = z;
-                    const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
+                    const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, Math.max(z, top)) > g + 0.3;
                     // (salvo dentro de una casa o subiendo su rampa de entrada)
                     if (z < g + 1.5 && !World.isWalkable(p.x, p.y) && !onSolid && !World.isIndoor(p.x, p.y) && !(onMap > g + 0.05) && !World.nearDoor(p.x, p.y)) {
                         const w = World.nearestWalkable(p.x, p.y, 4);
-                        if (w) { p.x = w.x; p.y = w.y; }
+                        // (andando hasta el borde, no de golpe; muy lejos es que ha caído donde no debía)
+                        const wd = w ? Math.hypot(w.x - p.x, w.y - p.y) : 0;
+                        const k = wd > 1.5 ? 1 : Math.min(1, 1.1 * dtSec / (wd || 1));
+                        if (w) { p.x += (w.x - p.x) * k; p.y += (w.y - p.y) * k; }
                     }
                 }
             } else if (p.inBus || p.isFlying) {

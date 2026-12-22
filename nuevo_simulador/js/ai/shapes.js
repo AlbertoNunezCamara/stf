@@ -21,13 +21,13 @@ const PLAYER = `
     shootMode _holdBox _threat _surgePerch sprint crouch _heightCap _dropCheck _moveGoal _nav _navZ _fearSeed
     _blockWall _trap _esc _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
     isHealing _healDmg _healStart _healDecided _slide _splash _healEnd _fall airborne _enter buildsPlaced
-    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _bf _reactAt isCrouching _crouchUntil
+    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _hop _rev _bf _reactAt isCrouching _crouchUntil
     _nextCrouch _lookNext _edits _farm aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom
     _hideUntil _reactedTo _blockSince _blockLast _centerBox _moveFixT0 _moveFix _moveFixUntil _edWait _buildGoal
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _handsAt _line`.trim().split(/\s+/);
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _handsAt _line foresight vigia`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase
@@ -37,7 +37,7 @@ const BRAIN = `
     swWait cover perch raid crouchHold sgProd hop hopCheck dRoute noLineSince climbDir lastSurprise surprisedAt
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg
     rotCoverAt rotCoverTile rotCoverSaid hideSaid healSaid entry entrySaid duckSaid tagged burstPause raidCd
-    sgCutSaid claimedPiece peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read aw skip nudge nudgeCd disBox dryUntil`.trim().split(/\s+/);
+    sgCutSaid claimedPiece peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read aw skip nudge nudgeCd disBox dryUntil mateTrail mateDo`.trim().split(/\s+/);
 
 const declare = (o, list) => { for (const k of list) if (!(k in o)) o[k] = undefined; return o; };
 export const shapePlayer = (p) => declare(p, PLAYER);

@@ -16,6 +16,7 @@ import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
 
+export const JUMP_MS = 640;   // lo que dura un salto de los bots (1,2 m de alto, con la gravedad del jugador)
 const SHOCK_CLIMB = 13;   // m por encima de los pies a los que la granada de impulso puede dejar al jugador
 
 export class MatchPlayer {
@@ -342,6 +343,7 @@ export class MatchPlayer {
         const startY = this.y;
 
         this._updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests, tournamentInfo);
+        if (!wasInBus && !this.isHuman) this._steady(startX, startY, Date.now());
 
         if (!wasInBus && this.alive) {
             const dist = Math.hypot(this.x - startX, this.y - startY);
@@ -471,8 +473,8 @@ export class MatchPlayer {
             const g = this.brain.goal;
             if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
         }
+        if (this._mantle) { this._tickMantle(Date.now()); return; }      // trepando un obstáculo (lo acaba antes de nada)
         if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
-        if (this._mantle) { this._tickMantle(Date.now()); return; }      // trepando un obstáculo
         this._moveGoal = goal;
 
         // Movimiento avanzado de combate (jump-shot y crouch-strafing según movimiento y reflejos)
@@ -481,7 +483,7 @@ export class MatchPlayer {
             const distFoe = Math.hypot(this.shootTarget.x - this.x, this.shootTarget.y - this.y);
             // Salto con escopeta de cerca (jump-shot pro)
             if (distFoe < 3.8 && this.inventory.shotgun && mvSkill > 0.45 && now > (this._nextJump || 0)) {
-                this._jumpUntil = now + 420;
+                this._jumpUntil = now + JUMP_MS;
                 this._nextJump = now + 1200 + (1 - mvSkill) * 1500 + Math.random() * 800;
             }
             // Agacharse brevemente en duelos de fusil a media distancia (crouch bobbing / esquivar tiros a la cabeza)
@@ -731,6 +733,21 @@ export class MatchPlayer {
         }
     }
 
+    // ---------- Sin temblar (bots) ----------
+    // Nadie cambia de sentido 10 veces por segundo: tras darse la vuelta mantiene el sentido un momento
+    // (si no, contra una pared o entre dos caminos vibraba en el sitio). Si va y viene sin avanzar, más rato
+    _steady(x0, y0, now) {
+        const dx = this.x - x0, dy = this.y - y0, d = Math.hypot(dx, dy);
+        if (d < 0.003 || this.isFlying || this.isShockwaving || this._mantle || this._ninety) return;
+        const R = this._rev || (this._rev = { x: dx / d, y: dy / d, t: 0, hold: 250, ax: x0, ay: y0 });
+        if ((R.x * dx + R.y * dy) / d < -0.2) {
+            if (now - R.t < R.hold) { this.x = x0; this.y = y0; this.vx *= 0.3; this.vy *= 0.3; return; }
+            R.hold = now - R.t < 2500 && Math.hypot(x0 - R.ax, y0 - R.ay) < 0.2 ? Math.min(1200, R.hold * 1.7) : 250;
+            R.t = now; R.ax = x0; R.ay = y0;
+        }
+        R.x = dx / d; R.y = dy / d;
+    }
+
     // ---------- Preparación: caer junto a un cofre de su spot ----------
     // El que se sabe el spot cae al lado de un cofre (y no del que va a coger otro que cae con él);
     // el que no, cae donde sea dentro de su zona
@@ -811,12 +828,18 @@ export class MatchPlayer {
         if (Math.random() > 0.35 + mov * 0.65) { this._mantleCd = now + 2500; return false; }
         const h = Math.max(0.5, top - z0);
         this._mantle = { t0: now, dur: 380 + (1 - mov) * 380 + h * 90, x0: this.x, y0: this.y, x1: land.x, y1: land.y, z0, z1, peak: top + 0.15 };
+        this._swZ = z0;   // (si no, la altura de su último vuelo)
         this._slide = null; this.crouch = false;
         this.buildAction = 'Trepando'; this.buildActionAt = now;
         return true;
     }
     _tickMantle(now) {
         const m = this._mantle;
+        // (se quedó a medias —le empujaron, le curaron, salió volando…—: no se retoma desde otro sitio)
+        if (now - (m.last || m.t0) > 300 || (m.last && Math.hypot(this.x - m.px, this.y - m.py) > 0.05)) { this._mantle = null; this._swZ = null; return; }
+        // (a paso de persona: un coche de largo no se cruza en medio segundo)
+        if (!m.last) m.dur = Math.max(m.dur, Math.hypot(m.x1 - m.x0, m.y1 - m.y0) * 8 / 6 * 1000);
+        m.last = now;
         const f = Math.min(1, (now - m.t0) / m.dur);
         // Primero sube (manos arriba, impulso) y luego pasa por encima y baja al otro lado
         const fx = f < 0.55 ? f * 0.35 / 0.55 : 0.35 + (f - 0.55) / 0.45 * 0.65;
@@ -824,6 +847,7 @@ export class MatchPlayer {
         this.x = m.x0 + (m.x1 - m.x0) * fx;
         this.y = m.y0 + (m.y1 - m.y0) * fx;
         this.vx = this.x - px; this.vy = this.y - py;
+        m.px = this.x; m.py = this.y;
         const z = f < 0.55 ? m.z0 + (m.peak - m.z0) * Math.sin(f / 0.55 * Math.PI / 2) : m.peak + (m.z1 - m.peak) * ((f - 0.55) / 0.45);
         this._swZ = z; this.z = z;
         if (f >= 1) { this._mantle = null; this._swZ = null; this.z = m.z1; }
