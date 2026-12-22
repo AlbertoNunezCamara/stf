@@ -178,6 +178,8 @@ function build(id) {
     }
     return { grip, fold: fold || (grip === 'mango' ? 'copa' : 'ala'), geo };
 }
+// Cómo se pliega: 'ala' | 'copa' | 'nube' (también decide cómo suena: play/Sound.js)
+export const gliderFold = (id) => { const g = G[String(id).replace(/^ala:/, '')]; return !g ? 'ala' : g[2] || (g[0] === 'mango' ? 'copa' : 'ala'); };
 export const gliderIds = Object.keys(G).map(k => 'ala:' + k);
 // Ala o paraguas ('ala:' + id del personaje): grupo nuevo con la geometría compartida. userData: { grip, fold, parts }
 export function gliderModel(id) {
