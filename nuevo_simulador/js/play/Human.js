@@ -1054,6 +1054,7 @@ function swing(match, p, ray, now) {
         p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
+    if (h.obj && h.obj.fixed) { p._lastFarm = null; return; }   // indestructible (Vigías): ni daño ni materiales
     const target = weakTarget(h), crit = !!target && onWeak(p, target, eye, dir, now);
     const k = crit ? 2 : 1;   // en el punto débil: doble de daño y de materiales
     if (h.kind === 'build') {
