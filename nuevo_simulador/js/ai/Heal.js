@@ -111,6 +111,25 @@ export function watch(match, p, b, now, foes, say) {
     return false;
 }
 
+// ¿Tiene la cabeza de cortar la línea de tiro antes de curarse? (se decide para cada apuro)
+export function smart(p, b, now) {
+    if (!World.ready) return false;
+    if (!b.healWit || now > b.healWit.until) b.healWit = { until: now + 6000, yes: rnd() < 0.25 + iq(p) * 0.75 };
+    return b.healWit.yes;
+}
+export function outOfSight(match, p, e, now) {
+    const o = e.ref || e;
+    const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof o.z === 'number' ? o.z : World.heightAt(e.x, e.y);
+    return !!Builds.segmentHit(match, p.x, p.y, pz + 1.4, e.x, e.y, ez + 1.6, now) || !World.hasLineOfSight(p.x, p.y, e.x, e.y);
+}
+// Tapado de verdad mientras se cura: 2 = caja cerrada, 1 = no le ven, 0 = al descubierto. Con una
+// pared en medio, tener a alguien a 15 m no impide tomarse unos minis
+export function shut(p, now) {
+    const c = p._healCtx;
+    if (p.isHuman || !c || now - c.at > 400) return 0;
+    return c.box >= 4 ? 2 : c.hid ? 1 : 0;
+}
+
 // Paredes que quiere antes de empezar a curarse con un rival cerca (los buenos, la caja entera)
 export function wallsNeeded(p, base) { return Math.min(4, base + Math.round(iq(p) * 1.3)); }
 
@@ -133,6 +152,22 @@ export function timing(match, p, b, c, now, o) {
         bonus += k * 0.3; why = why || 'Se cura antes de rotar';
     }
     return { bonus, why };
+}
+
+// Lo que tardaría en curarse hasta ir bien (ms): lo que lleva encima, de la cura más rápida a la más lenta
+export function timeToFull(p) {
+    let miss = Math.max(0, 100 - p.hp) + Math.max(0, 100 - (p.shield || 0)), ms = 0;
+    const its = SLOTS.map(s => p.inventory[s]).filter(it => it && it.count > 0 && ITEMS[it.key] && ITEMS[it.key].type !== 'UTILITY')
+        .map(it => ({ n: it.count, i: ITEMS[it.key] })).sort((a, c) => a.i.timeToUse / a.i.healAmount - c.i.timeToUse / c.i.healAmount);
+    for (const { n, i } of its) for (let k = 0; k < n && miss > 15; k++) { ms += i.timeToUse + 300; miss -= i.healAmount; }
+    return ms;
+}
+// Tocado, con curas encima y con tiempo de verdad antes de que llegue la tormenta: primero se cura y
+// luego rota (antes salía igual, con las curas sin usar, y le remataba el primero que se cruzaba).
+// slack: ms que le sobran si saliera ahora. Los que gestionan mal las curas lo hacen menos
+export function beforeRotating(p, slack, urgency, hpT) {
+    if (!(urgency > 0) || slack < timeToFull(p) + 4000) return 0;
+    return urgency * (0.4 + iq(p) * 0.75) * clamp((175 - hpT) / 65);
 }
 
 // Empujar al que se está curando (los agresivos; si él va bien de vida) y, en dúos, curarse por

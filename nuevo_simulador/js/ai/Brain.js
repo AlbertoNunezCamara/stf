@@ -991,7 +991,8 @@ export function think(match, p, now) {
         const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
         const ht = Heal.timing(match, p, b, { inStorm, hpT, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
-        add('HEAL', sc + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpT);
+        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpT)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -2334,6 +2335,7 @@ function healMove(match, p, b, threat, td, now, inZone) {
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
     p._healCtx = { at: now, phase: Phase.stage(match), danger: !!(threat && td < 7), walls: threat && td < 12 ? Builds.enclosure(match, p).walls : 4 };
+    p._healCtx.box = threat && td < 12 ? p._healCtx.walls : 0;
     if (threat && (td < (lowC > 0.3 ? rangeOf('RIFLE') : 10) || (threat === shotBy && td < rangeOf('RIFLE') * 1.1))) {
         const boxK = 0.55 + (st(p, 'survival') + st(p, 'resources')) * 0.25 + lowC * 0.4;
         if (p.totalMaterials >= 40 && (td < 6 || rnd() < boxK) && !(b.boxFail && now < b.boxFail)) {
@@ -2346,6 +2348,26 @@ function healMove(match, p, b, threat, td, now, inZone) {
             return null;
         }
         b.boxSince = 0;
+        // Sin caja posible: lo primero, cortarle la línea de tiro. Ya tapado (una pared, una casa, el
+        // terreno), una cura rápida; si no, un muro hacia él o a la cobertura más cercana (disparando
+        // por el camino), en vez de quedarse plantado a pecho descubierto con las curas encima
+        if (Heal.smart(p, b, now)) {
+            const cut = Heal.outOfSight(match, p, b.mem.get(threat.id) || threat, now);
+            if (cut) { p._healCtx.hid = true; p.useHeal(false, match.storm, known); if (p.isHealing) return null; }
+            else {
+                if (td < 4.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; }
+                if ((p.totalMaterials || 0) >= 10 && !(b.wallTry && now - b.wallTry > 900 && now - b.wallTry < 5000)) {
+                    if (!b.wallTry || now - b.wallTry > 5000) b.wallTry = now;
+                    p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 900);
+                    return null;
+                }
+                if (!b.cover || now > b.cover.until) {
+                    const c = World.findCover(p.x, p.y, threat.x, threat.y, 3, coverFilter(p, b, now, inZone));
+                    b.cover = c ? { x: c.x, y: c.y, until: now + 2500 } : null;
+                }
+                if (b.cover && hyp(b.cover.x, b.cover.y, p.x, p.y) > 0.3) return b.cover;
+            }
+        }
         // Sin poder taparse y con él a la vista: o le dispara o se cura a pelo si está lejos
         if (td < 4.5 && hasGun(p)) { p.shootTarget = threat; p.shootMode = 'defend'; return null; }
         const okCover = coverFilter(p, b, now, inZone);

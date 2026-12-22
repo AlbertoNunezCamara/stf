@@ -1127,10 +1127,11 @@ export class MatchPlayer {
 
         // If we're low, we accept more risk; only block if we're actively getting hit right now.
         const lowHP = hp < 70 || total < 110;
+        const shut = Heal.shut(this, now);   // (tapado de verdad del que tiene cerca)
         const safeToHeal =
             zoneSafe &&
             !takingShotsNow &&
-            (!veryCloseEnemy || panic) &&
+            (!veryCloseEnemy || panic || shut > 0) &&
             (!enemyThreat || panic || this.isBoxed || lowHP);
 
         if (!panic && !safeToHeal) return false;
@@ -1246,6 +1247,9 @@ export class MatchPlayer {
                     if (info.key === 'CHUG_SPLASH') score = 200;
                     else if (info.key === 'MINI_SHIELD' && shield < 100) score = 190;
                     else if (info.key === 'BANDAGE' && hp < 100) score = 170;
+                    // (en su caja cerrada, si no lleva nada rápido, también le da a lo largo)
+                    else if (shut && info.key === 'BIG_SHIELD' && missingShield > 25) score = shut > 1 ? 130 : 70;
+                    else if (shut && info.key === 'MEDKIT' && missingHP > 35) score = shut > 1 ? 110 : 50;
                 } else if (shieldCritical && !enemyWithin7) {
                     if (info.key === 'MINI_SHIELD') score = 200;
                     else if (info.key === 'CHUG_SPLASH') score = 180;
