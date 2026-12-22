@@ -544,6 +544,13 @@ function safePoint(match, p) {
     const s = match.storm;
     const d = hyp(p.x, p.y, s.x, s.y) || 0.001;
     const r = Math.max(0.2, s.radius - 1.2);
+    // Zona que se mueve: entrar por el borde de atrás es volver a la tormenta en unos segundos. Va hacia
+    // donde va a estar la zona (su sitio de la rotación), entrando por el camino más corto
+    if (Phase.isMoving(match) && match.phaseState === 'CLOSING') {
+        const R = p.brain && p.brain.rot, gx = R ? R.x : s.targetX, gy = R ? R.y : s.targetY;
+        const out = clamp((d - s.radius) / 3);            // (muy fuera: primero, entrar)
+        return { x: s.x + (p.x - s.x) / d * r * out + (gx - s.x) * (1 - out), y: s.y + (p.y - s.y) / d * r * out + (gy - s.y) * (1 - out) };
+    }
     // Si la siguiente zona queda de camino, mejor ir hacia ella
     let tx = s.x + (p.x - s.x) / d * r, ty = s.y + (p.y - s.y) / d * r;
     if (inNextZone(match, s.x, s.y, 1) || Phase.stage(match) >= 4) {
@@ -567,16 +574,22 @@ function freeEntry(match, p, b, now) {
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const base = Math.atan2(p.y - s.y, p.x - s.x);
     const r = Math.max(0.3, s.radius - 0.7);
+    // (zona que se mueve: rodea la construcción hacia delante, no a lo largo del borde de atrás)
+    const T = Phase.isMoving(match) && match.phaseState === 'CLOSING' && b.rot && hyp(p.x, p.y, b.rot.x, b.rot.y) > 0.6 ? b.rot : null;
     const free = (x, y) => World.walkLine(p.x, p.y, x, y) && !Builds.segmentHit(match, p.x, p.y, pz + 1.0, x, y, pz + 1.0, now);
     const steps = [0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2].slice(0, 4 + Math.round(smart * 4));
     for (const da of steps) {
         const a = base + da * Math.min(1, 6 / Math.max(1, r));     // (en zonas pequeñas, ángulos más abiertos)
         let x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+        if (T) {
+            const f = Math.atan2(T.y - p.y, T.x - p.x) + da * 1.25, k = Math.min(1.6, hyp(p.x, p.y, T.x, T.y));
+            x = p.x + Math.cos(f) * k; y = p.y + Math.sin(f) * k;
+        }
         // (si está lejos del borde, un punto intermedio hacia ese lado)
         const d = hyp(p.x, p.y, x, y);
         if (d > 4) { x = p.x + (x - p.x) / d * 4; y = p.y + (y - p.y) / d * 4; }
-        if (!free(x, y)) continue;
-        b.entry = { x, y, until: now + 2500 };
+        if (!free(x, y) || (T && !p.inStorm && hyp(x, y, s.x, s.y) > s.radius - 0.2)) continue;
+        b.entry = { x, y, until: now + (T ? 1500 : 2500) };
         if (!b.entrySaid || now - b.entrySaid > 6000) { b.entrySaid = now; b.history.unshift({ t: now, text: 'Construcciones de un rival en medio: entra en la zona por otro lado' }); if (b.history.length > 6) b.history.length = 6; }
         return b.entry;
     }
@@ -1738,7 +1751,7 @@ function actInner(match, p, now) {
             rotCover(match, p, b, now);
             // Le aparece alguien cerca: replantea el camino ya, no cuando toque
             if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
-            if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
+            if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm || p._zoneRush) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
             return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
