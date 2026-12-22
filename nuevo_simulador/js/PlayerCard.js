@@ -168,8 +168,8 @@ export class PlayerCard {
         // Puntos del torneo
         let pts = '';
         if (b && b.mind) pts += `<div class="pc-small" style="margin-top:4px">${b.mind.type === 'closed' ? '🏁' : b.mind.highKill ? '🔥' : '🎯'} ${esc(b.mind.label)}</div>`;
-        if (b && b.ctx && Math.abs(b.ctx.ptsBias) > 0.2) {
-            pts += `<div class="pc-small" style="margin-top:4px">🏆 ${b.ctx.ptsBias > 0 ? 'Va por debajo del corte: necesita kills' : 'Va bien en el torneo: juega a colocación'}</div>`;
+        if (p._sit && Math.max(p._sit.risk, p._sit.safe) > 0.2) {   // (ai/Situation.js)
+            pts += `<div class="pc-small" style="margin-top:4px">🏆 ${esc(p._sit.why)}</div>`;
         }
 
 

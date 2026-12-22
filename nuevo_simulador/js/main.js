@@ -149,6 +149,7 @@ let scoringSystem = JSON.parse(JSON.stringify(LOBBY_DEFAULTS[20])); // Deep copy
 // entre el final de Ascenso 2 y el inicio de Descenso si los valores no son contiguos.
 // El cerebro de la IA mira el corte para decidir si juega a colocación o a kills
 window.getCutoffTop = () => (cutoffConfig && cutoffConfig.enabled ? cutoffConfig.top : 0);
+window.getCutoffs = () => cutoffConfig;   // (todos los tramos: ai/Situation.js)
 // Posición y puntos de un jugador en la clasificación del torneo (en dúos, la de su equipo)
 window.getTournamentStanding = (playerId) => {
     if (!sim) return null;

@@ -1307,6 +1307,7 @@ class Career {
             const { FastSimulation } = await import('./fast/FastTournament.js');
             const sim = window.createTournamentSim(playerDataList.map(d => new Player(d)), launchConfig, FastSimulation);
             sim.cutoffTop = launchConfig.cutoff?.enabled ? launchConfig.cutoff.top : 0;
+            sim.cuts = launchConfig.cutoff || null;   // (los demás tramos: ai/Situation.js)
             await sim.run(launchConfig.maxTime, (s) => {
                 const active = s.activeMatches.filter(m => m.phaseIndex !== -1).length;
                 _updateFastSimOverlayLive(clock(s.elapsedMs()), active, s.queue.length, s._created, standings(s), Math.min(99, Math.round(progress(s) * 100)), false, cutoffInfo);

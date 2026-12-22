@@ -4,6 +4,7 @@
 // Solo existen con el mundo 3D listo (World.ready) y solo se dibujan en la vista 3D.
 // Los datos viven en match.builds (array serializable); el índice espacial no se guarda.
 import { World } from './World.js';
+import * as Hands from './ai/Hands.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -107,6 +108,7 @@ export function has(match, kind, gx, gy, lvl, dir = 0, base = 0) {
 
 export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!mat || !p.materials || (p.materials[mat] || 0) < BUILD_COST) return null;
+    if (!Hands.free(p, now)) return null;   // (bots: acaba de disparar, ai/Hands.js)
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
     // (un bot que acaba de quitar su pared para salir no la vuelve a poner enseguida: MatchPlayer._buildBlocks)
@@ -126,6 +128,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.done = false;
     q.phased = false;
     p.materials[mat] -= BUILD_COST;
+    Hands.used(p, now);
     if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
@@ -1029,7 +1032,7 @@ export function aimPoint(match, p, ray) {
 //  · Suelo, tejado y rampa: al frente, en la casilla de delante, y si ya está puesta en la
 //    siguiente (hasta FAR_REACH); hacia abajo o con una pared en medio, en la suya. El suelo y el
 //    tejado, mirando muy arriba, de techo. La rampa sube hacia donde mira y encadena pisos.
-const FAR_REACH = 6.5;   // m del jugador al borde de la segunda casilla de delante para construir en ella
+const FAR_REACH = 5.3;   // m del jugador al borde de la segunda casilla de delante para construir en ella
 const PASS_M = 1.3;      // m a su borde: más cerca, la pared va en la casilla siguiente
 const NEAR_SLOPE = -0.61, NEAR_MIN = -0.37;   // caída de la mira: hacia abajo siempre (31°) / solo si da en su casilla (20°)
 const EDGE_PULL = 0.6;   // cuánto se acerca al centro de la casilla el punto desde el que se mira (0–1)
@@ -1660,7 +1663,7 @@ export function think(match, p, now) {
     if (p.isBoxed) {
         const danger = knownNear(match, p, p.isHealing ? 9 : 7);
         const shotRecently = p.lastThreat && now - (p.lastThreatTime || 0) < 5000;
-        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
+        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
                         const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'box', match.phaseIndex);
             if (!mat) return;
@@ -1671,7 +1674,7 @@ export function think(match, p, now) {
             // Cuántas: según el peligro (le disparan o lo tiene encima: caja entera; si no, las que
             // miran al rival) y lo bien que gestiona los materiales
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
-            const holding = goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox);
+            const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
             // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
             let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);

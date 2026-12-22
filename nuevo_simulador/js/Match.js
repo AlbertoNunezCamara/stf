@@ -3,8 +3,10 @@ import { MatchPlayer } from './MatchPlayer.js';
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
+import * as Situation from './ai/Situation.js';
 import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
+import * as Hands from './ai/Hands.js';
 import * as Breaks from './ai/Breaks.js';
 import * as High from './ai/High.js';
 import * as Buildfight from './ai/Buildfight.js';
@@ -96,6 +98,8 @@ export class Match {
             p.tournamentRankAtStart = (idx >= 0 ? (idx + 1) : totalTournamentPlayersAtStart);
             p.tournamentTotalPlayersAtStart = totalTournamentPlayersAtStart;
         });
+
+        this._standings = Situation.snapshot(allTournamentPlayers, this.teamsInMatch);   // (clasificación al empezar: ai/Situation.js)
 
         // Rotation personality is now dynamic per-tick in MatchPlayer (based on confidence).
 
@@ -797,6 +801,7 @@ export class Match {
                 }
                 continue;
             }
+            if (!Hands.sees(p, e, now)) continue;   // (se le acaba de abrir la línea: tarda en reaccionar)
             if (!p.isHuman && now >= (p._reactAt || 0) && !Peek.gate(this, p, e, dist, now)) continue;   // vuelve a cubierto entre ráfaga y ráfaga (ai/Peek.js)
             const em = e.brain && e.brain.mem.get(p.id);
             const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
@@ -1004,6 +1009,7 @@ export class Match {
             : (attacker.inventory.rifle || attacker.inventory.shotgun);
         if (!weaponEntry) return;
         const weaponConfig = WEAPONS[weaponEntry.type];
+        if (!Hands.armed(attacker, weaponEntry.type, now)) return;
         if (attacker.weaponSwitchCooldown > now) return;
         if (attacker.lastWeaponUsed && attacker.lastWeaponUsed !== weaponEntry.type) {
             attacker.weaponSwitchCooldown = now + 500;
@@ -1099,6 +1105,7 @@ export class Match {
             a.lastWeaponUsed = w.type;
             return;
         }
+        if (!Hands.armed(a, w.type, now)) return;   // (acaba de editar o construir: saca el arma, ai/Hands.js)
         if (now - (a.lastShotTime || 0) < 1000 / cfg.fireRate) return;
         const R = rangeOf(w.type);   // mismo alcance que el jugador en el mundo 3D (ai/Range.js)
         if (dist > R) return;
@@ -1403,6 +1410,7 @@ export class Match {
 
         const weaponConfig = WEAPONS[weaponEntry.type];
 
+        if (!Hands.armed(attacker, weaponEntry.type, now)) return;
         if (attacker.weaponSwitchCooldown > now) return;
         if (attacker.lastWeaponUsed && attacker.lastWeaponUsed !== weaponEntry.type) {
             attacker.weaponSwitchCooldown = now + 500;

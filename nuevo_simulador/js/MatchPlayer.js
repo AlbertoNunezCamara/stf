@@ -8,6 +8,7 @@ import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
 import * as Foresee from './ai/Foresee.js';
+import * as Pair from './ai/Pair.js';
 import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
@@ -577,7 +578,7 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin ? 0.2 : tight ? 0.3 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = spin ? 0.2 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -598,6 +599,7 @@ export class MatchPlayer {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
                 const foe = this.team == null || p.team !== this.team;
+                if (!foe && Pair.able(this)) return;   // (con su compañero va pegado y comparte cubo: ai/Pair.js)
                 if (foe && (this._bf || this.shootTarget === p || (this.brain && this.brain.goal && this.brain.goal.target === p))) return;
                 const dx = this.x - p.x;
                 const dy = this.y - p.y;
