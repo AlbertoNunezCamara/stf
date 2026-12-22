@@ -31,7 +31,7 @@ const SLIDE_TURN = 1.4;                                   // rad/s que se puede 
 const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
-export const eyeHeight = (p) => p.sliding ? 0.8 : p.crouched ? 1.0 : 1.45;   // (jugadores al 85 %)
+export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -305,7 +305,7 @@ function knockedFall(p, match, dt) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 2,85 m)
+const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,94 m)
 function jumpNow(p, inp) {
     // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
     if (p.sliding) endSlide(p, false);
@@ -660,6 +660,10 @@ export function selectSlot(p, slot) {
     p._switchAt = p._equipAt = Date.now();
 }
 
+// Al dejar de construir o de editar se vuelve a sacar el arma: tarda lo mismo que al cambiar a ella
+// (EQUIP_MS) en poder disparar
+export const drawWeapon = (p) => { p._equipAt = Date.now(); };
+
 export function cycleSlot(p, step) {
     const usable = ['PICKAXE', ...order(p)].filter(s => s === 'PICKAXE' || p.inventory[s]);
     const i = Math.max(0, usable.indexOf(p.held));
@@ -774,11 +778,11 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
         const knocked = e.isKnocked;
         // Cabeza
-        const hc = [c[0], fz + (knocked ? 0.5 : e.crouch ? 1.36 : 2.04), c[2]]; // (bots agachados: más bajos)
+        const hc = [c[0], fz + (knocked ? 0.42 : e.crouch ? 1.15 : 1.73), c[2]]; // (bots agachados: más bajos)
         const th = (hc[0] - o[0]) * d[0] + (hc[1] - o[1]) * d[1] + (hc[2] - o[2]) * d[2];
         if (th > tMin && th < best.t) {
             const q = [o[0] + d[0] * th - hc[0], o[1] + d[1] * th - hc[1], o[2] + d[2] * th - hc[2]];
-            if (Math.hypot(...q) < 0.39) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
+            if (Math.hypot(...q) < 0.33) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
         }
         // Cuerpo: punto del rayo más cercano al eje vertical
         const hh = d[0] * d[0] + d[2] * d[2];
@@ -786,8 +790,8 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
         if (tb <= tMin || tb >= best.t) continue;
         const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
-        const top = fz + (knocked ? 0.85 : e.crouch ? 1.19 : 1.74);   // (tumbado: bajo pero largo)
-        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.95 : 0.53) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
+        const top = fz + (knocked ? 0.72 : e.crouch ? 1.01 : 1.47);   // (tumbado: bajo pero largo)
+        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.8 : 0.45) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
     }
     // Construcciones (en coordenadas de mapa)
     const a = [o[0] + d[0] * tMin, o[1] + d[1] * tMin, o[2] + d[2] * tMin];
@@ -902,7 +906,7 @@ function shoot(match, p, w, ray, now) {
         const vp = hooks.posOf && hooks.posOf(victim);
         const vz = vp ? vp.z : (typeof victim.z === 'number' ? victim.z : World.heightAt(victim.x, victim.y));
         p._lastHit = { at: now, dmg: Math.round(total), head, name: victim.nombre, shield: shieldBefore,
-            pos: [(vp ? vp.x : victim.x) * S, vz + 2.5, (vp ? vp.y : victim.y) * S] };
+            pos: [(vp ? vp.x : victim.x) * S, vz + 2.1, (vp ? vp.y : victim.y) * S] };
     }
     return { victim, built };
 }
@@ -983,7 +987,7 @@ function swing(match, p, ray, now) {
         const e = h.target, shield = e.shield > 0;
         hit(match, p, e, 20, now, false);
         const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
-        p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.5, e.y * S] };
+        p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.1, e.y * S] };
         p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
@@ -1393,7 +1397,7 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
 
 // Un suelo recién puesto que corta al jugador por debajo de los ojos (medio cuerpo metido) lo
 // sube encima, aunque esté saltando.
-const EYE_H = 1.45;
+const EYE_H = 1.23;
 function liftOnto(p, q) {
     if (Builds.tileOf(p.x) !== q.gx || Builds.tileOf(p.y) !== q.gy) return;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -1491,6 +1495,7 @@ export function endEdit(p) {
     delete p.editing.piece._edit;
     if (p.editing.piece.editBy === p.id) delete p.editing.piece.editBy;
     p.editing = null;
+    drawWeapon(p);
 }
 
 // Recargar en edición: la pieza vuelve a estar entera

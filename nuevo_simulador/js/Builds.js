@@ -1252,7 +1252,7 @@ World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 export const BODY_R = 0.105;
 // Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
 // que se le meten por arriba
-export const BODY_H = 2.45;   // (jugadores al 85 %)
+export const BODY_H = 2.07;   // (jugadores al 72 %)
 // Alto agachado del todo: por debajo de una rampa o tejado construido se pasa agachando la cabeza
 // (Human.autoDuck), también bajo un rellano a media altura con un suelo puesto
 export const DUCK_H = 1.5;
@@ -1278,7 +1278,7 @@ function pieceSpan(q, u, v) {
 // tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
 const BODY_PTS = (() => {
     const pts = [[0, 0, 0.75, BODY_H]];
-    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.75]]) {
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.48]]) {
         for (let i = 0; i < 8; i++) {
             const a = i * Math.PI / 4;
             pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);

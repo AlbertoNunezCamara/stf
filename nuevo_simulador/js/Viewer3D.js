@@ -186,7 +186,7 @@ export function poseUpper(a, st, now) {
 // ---------- Personaje low-poly ----------
 // Tamaño de los jugadores (el muñeco se modela a 1 y se escala entero). Si cambia, cambian
 // también las alturas de impacto, ojos y cuerpo (Human.js, Builds.BODY_H, Brain.exposure)
-export const CHAR_SCALE = 0.85;
+export const CHAR_SCALE = 0.72;   // (1,94 m: media pared)
 function makeCharacter(color, skin) {
     const g = new THREE.Group();
     g.scale.setScalar(CHAR_SCALE);

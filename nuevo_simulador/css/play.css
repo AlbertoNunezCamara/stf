@@ -186,8 +186,10 @@
 .ph-dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
 .ph-dmg i { position: absolute; left: -12px; top: -130px; width: 0; height: 0; border-left: 12px solid transparent; border-right: 12px solid transparent; border-bottom: 22px solid rgba(239, 68, 68, 0.95); transform-origin: 12px 130px; filter: drop-shadow(0 0 4px #000); }
 
-/* Punto de mira por arma: cruz (carabina), círculo (escopeta), punto (piqueta/objetos) */
-.ph-cross b { position: absolute; left: calc(-1 * var(--gap)); top: calc(-1 * var(--gap)); width: calc(2 * var(--gap)); height: calc(2 * var(--gap)); border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 50%; box-sizing: border-box; box-shadow: 0 0 2px #000, inset 0 0 2px #000; display: none; }
+/* Punto de mira por arma: cruz (carabina), cuatro esquinas (escopeta), punto (piqueta/objetos) */
+/* Escopeta: cuatro esquinas de un cuadrado (huecos arriba, abajo y a los lados) del tamaño de la
+   dispersión; con un borde oscuro para que se vea sobre cualquier fondo */
+.ph-cross b { position: absolute; left: calc(-1 * var(--gap)); top: calc(-1 * var(--gap)); width: calc(2 * var(--gap)); height: calc(2 * var(--gap)); border: 2.5px solid #fff; border-radius: calc(var(--gap) * 0.4); box-sizing: border-box; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.55); -webkit-mask: repeating-conic-gradient(from 17deg, #000 0deg 56deg, transparent 56deg 90deg); mask: repeating-conic-gradient(from 17deg, #000 0deg 56deg, transparent 56deg 90deg); transition: width 0.06s, height 0.06s, left 0.06s, top 0.06s; display: none; }
 .ph-cross s { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; background: #fff; border-radius: 50%; box-shadow: 0 0 2px #000; display: none; }
 .ph-cross.shotgun b, .ph-cross.shotgun s, .ph-cross.dot s { display: block; }
 .ph-cross.shotgun i, .ph-cross.dot i, .ph-cross.none i, .ph-cross.none b, .ph-cross.none s { display: none; }
