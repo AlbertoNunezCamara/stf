@@ -168,7 +168,7 @@ export class VigiasView {
             const needle = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.17, 0.015).translate(0, 0.06, 0), new THREE.MeshBasicMaterial({ color: C.ink })); needle.position.set(0, 0.62, 0.455);
             desk.add(globe, cloud, bulb, needle);
             this.scene.add(top, desk);
-            this.list.push({ v, top, desk, rotor, storm, bolt, ring, cloud, needle, lit, wave, own: [lit, glass, orb.material, cloudMat, wave, needle.material], ob: undefined, spin: 0 });
+            this.list.push({ v, top, desk, rotor, storm, bolt, ring, cloud, needle, lit, wave, own: [lit, glass, orb.material, cloudMat, wave, needle.material], ob: undefined, spin: 0, wind: v.usedBy != null ? 3.4 : 0 });
         }
     }
     // Los objetos rompibles del mapa (se buscan una vez, con el mundo ya montado)
@@ -188,7 +188,9 @@ export class VigiasView {
             const used = v.usedBy != null, reader = !used && match.participants.find(p => p.vigia && p.vigia.id === v.id);
             const k = reader ? Math.min(1, (now - reader.vigia.at) / USE_MS) : 0, t = now / 1000;
             o.spin += dt * (used ? 3.4 : 1.1 + k * 6);
-            o.rotor.rotation.y = -o.spin;
+            // Arriba solo gira si alguien ha activado esta torre: se ve desde lejos si merece la pena acercarse
+            o.wind += ((used ? 3.4 : 0) - o.wind) * Math.min(1, dt * 1.2);
+            o.rotor.rotation.y -= o.wind * dt;
             o.cloud.rotation.y = o.spin * 1.6;
             o.storm.rotation.y = -o.spin * 0.8;
             o.bolt.visible = Math.sin(t * 5.3) * Math.sin(t * 2.1 + 1) > (used || reader ? 0.25 : 0.7);
