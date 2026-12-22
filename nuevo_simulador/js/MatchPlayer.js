@@ -476,6 +476,8 @@ export class MatchPlayer {
         if (this._mantle) { this._tickMantle(Date.now()); return; }      // trepando un obstáculo (lo acaba antes de nada)
         if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
         this._moveGoal = goal;
+        const gt = this.brain && this.brain.goal && this.brain.goal.type;
+        this._zoneRush = !!match && (gt === 'ROTATE' || gt === 'STORM') && match.phaseState === 'CLOSING' && Phase.isMoving(match);
 
         // Movimiento avanzado de combate (jump-shot y crouch-strafing según movimiento y reflejos)
         if (this.shootTarget && !this.isHealing && !this.isBoxed && !this.inStorm) {
@@ -695,8 +697,9 @@ export class MatchPlayer {
             // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)
             const match = tournamentInfo.match;
             if (World.ready && match && this._buildBlocks(match, nextX, nextY, nowMs)) {
-                this.vx *= 0.2;
-                this.vy *= 0.2;
+                const k = this._zoneRush ? 0.6 : 0.2;
+                this.vx *= k;
+                this.vy *= k;
                 return;
             }
             const amISafe = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) <= storm.radius;
@@ -739,6 +742,8 @@ export class MatchPlayer {
     _steady(x0, y0, now) {
         const dx = this.x - x0, dy = this.y - y0, d = Math.hypot(dx, dy);
         if (d < 0.003 || this.isFlying || this.isShockwaving || this._mantle || this._ninety) return;
+        // (con la zona final encima no se le frena: rodeando construcciones se quedaba clavado y le comía la tormenta)
+        if (this._zoneRush) { this._rev = null; return; }
         const R = this._rev || (this._rev = { x: dx / d, y: dy / d, t: 0, hold: 250, ax: x0, ay: y0 });
         if ((R.x * dx + R.y * dy) / d < -0.2) {
             if (now - R.t < R.hold) { this.x = x0; this.y = y0; this.vx *= 0.3; this.vy *= 0.3; return; }
@@ -876,7 +881,8 @@ export class MatchPlayer {
         // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
         const s = match.storm;
-        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - 0.7;
+        // (rotando en una zona que se mueve, con más margen: si espera a tenerla al lado va siempre a rastras)
+        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - (this._zoneRush ? 2 : 0.7);
         const rush = (this.inStorm || edgeNear) && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
@@ -892,7 +898,7 @@ export class MatchPlayer {
         }
         // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival;
         // las paredes de las casas, mejor rodearlas; y si lleva rato picando una, también)
-        if (!trapped && (!this._threat || this.inStorm || wall.static || blocked > 2500)) {
+        if (!trapped && (!this._threat || this.inStorm || this._zoneRush || wall.static || blocked > 2500)) {
             // Rodearla: deslizarse a lo largo de la pared (si va de frente contra ella, hacia un
             // lado, y sigue por ese lado un rato; si ese lado también está cerrado, prueba el otro)
             const dx = nx - this.x, dy = ny - this.y, stp = Math.hypot(dx, dy);
@@ -900,7 +906,9 @@ export class MatchPlayer {
             const along = h ? dx : dy;
             const tryTo = (sx, sy) => (sx !== this.x || sy !== this.y) && !Builds.moveBlocked(match, this, this.x, this.y, sx, sy) && World.isWalkable(sx, sy);
             if (Math.abs(along) > stp * 0.25) {
-                const sx = h ? this.x + dx : this.x, sy = h ? this.y : this.y + dy;
+                // (con la zona encima la recorre a su paso; si no, rozándola avanzaba solo con lo que le sobraba)
+                const m = this._zoneRush ? Math.sign(along) * stp : along;
+                const sx = h ? this.x + m : this.x, sy = h ? this.y : this.y + m;
                 if (tryTo(sx, sy)) { this.x = sx; this.y = sy; return true; }
             }
             if (!this._wallSlide || nowMs > this._wallSlide.until) this._wallSlide = { side: Math.random() < 0.5 ? 1 : -1, until: nowMs + 1500 };
