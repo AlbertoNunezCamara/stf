@@ -1070,6 +1070,9 @@ export function think(match, p, now) {
         }
     }
 
+    // En pleno boxfight no se va a otra cosa (ni a por un cofre ni a rotar con tiempo de sobra)
+    const bfT = !inStorm && slack > 3000 ? Boxfight.busy(p, now) : null;
+    if (bfT) add('FIGHT', 1.45, { target: bfT, x: bfT.x, y: bfT.y, why: `Está en un boxfight con ${bfT.nombre}` });
     // Se cruza con alguien de cerca: pelea de verdad o se aparta (ai/Choice.js)
     Choice.meet(match, p, b, c, add, now, {
         visible: (m) => memVisible(m, now), unaware: (e) => unawareOf(e, p, now), value: (m) => fightValue(match, p, b, m, c, now),
