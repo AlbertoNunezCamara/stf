@@ -108,7 +108,7 @@ export function spreadOf(p, w, now = Date.now()) {
     const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
     const air = p.airborne ? 1 : 0;
     const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
-    if (w.type === 'SHOTGUN') return ck * ((p.ads ? 2.6 : 3.4) + (moving ? 0.7 : 0) + air * 1.2);
+    if (w.type === 'SHOTGUN') return ck * ((p.ads ? 1.45 : 1.9) + (moving ? 0.4 : 0) + air * 0.65);
     const b = bloomOf(p, now);
     return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
