@@ -48,17 +48,17 @@ const PAINT = {
         strokes(g, r, 160, 16, 4, ['#a5e463'], 0.55, -Math.PI / 2, 1.2);
     },
     dirt(g, r) {
-        g.fillStyle = '#b58152'; g.fillRect(0, 0, N, N);
-        blotches(g, r, 26, 110, ['#c6935f', '#9f6e45'], 0.6);
-        strokes(g, r, 160, 60, 14, ['#c08c5a', '#a87649'], 0.35);
+        g.fillStyle = '#b08a62'; g.fillRect(0, 0, N, N);
+        blotches(g, r, 26, 110, ['#c29b70', '#9b7753'], 0.6);
+        strokes(g, r, 160, 60, 14, ['#bb9468', '#a47e58'], 0.35);
         for (let i = 0; i < 34; i++) { const s = 8 + r() * 16; stone(g, r() * N, r() * N, s * 1.3, s, ['#cfa679', '#a88460', '#c39a70'][i % 3], r, 0.5); }
     },
     rock(g, r) {
         g.fillStyle = '#a7a39c'; g.fillRect(0, 0, N, N);
         blotches(g, r, 22, 130, ['#bab6ad', '#928e88', '#a39b94'], 0.65);
-        strokes(g, r, 130, 130, 26, ['#b7b2a9', '#99958e', '#c4c0b6'], 0.4, 0.15, 0.7);
-        strokes(g, r, 26, 120, 5, ['#7b7771'], 0.55, 0.3, 1.4);
-        strokes(g, r, 30, 90, 5, ['#d5d1c7'], 0.55, 0.15, 0.9);
+        strokes(g, r, 130, 130, 34, ['#b2ada4', '#9e9a93', '#bab6ad'], 0.35, 0.15, 0.7);
+        strokes(g, r, 26, 120, 6, ['#8a867f'], 0.35, 0.3, 1.4);
+        strokes(g, r, 30, 90, 7, ['#c6c2b8'], 0.4, 0.15, 0.9);
     },
     snow(g, r) {
         g.fillStyle = '#eef6ff'; g.fillRect(0, 0, N, N);

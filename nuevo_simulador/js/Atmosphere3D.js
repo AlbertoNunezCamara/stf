@@ -14,7 +14,7 @@ const SUN_ELEVATION = 44;   // grados
 const SUN_AZIMUTH = 135;    // grados
 const FOG_COLOR = '#a9dcff';   // (el azul del horizonte: lo lejano se funde con el cielo)
 // Cielo de dibujo: de azul intenso arriba a celeste en el horizonte
-const SKY = { zenith: '#1667d9', mid: '#3f9cf2', horizon: '#bfe6ff', sun: '#fff2c4' };
+const SKY = { zenith: '#1478e0', mid: '#4db4fa', horizon: '#c4ecff', sun: '#fff2c4' };
 
 // Tono final "neutro" (Khronos PBR Neutral) en vez de ACES: respeta el color de cada cosa y solo comprime
 // lo muy brillante, así los colores salen vivos y las paredes claras no se queman. Three.js r160 no lo
@@ -42,7 +42,7 @@ const GRADE_SHADER = {
         tDiffuse: { value: null },
         uContrast: { value: 1.07 },
         uSaturation: { value: 1.14 },
-        uShadowTint: { value: new THREE.Vector3(-0.012, 0.0, 0.035) },
+        uShadowTint: { value: new THREE.Vector3(-0.01, 0.004, 0.022) },
         uHighlightTint: { value: new THREE.Vector3(0.018, 0.01, -0.012) },
         uVignette: { value: 0.07 },
     },
@@ -92,8 +92,8 @@ export class Atmosphere {
     }
 
     // Bóveda con degradado (dim: brillo; la de la luz de entorno va más floja, para que haya sombra)
-    makeSky(radius, dim = 1) {
-        const col = (c) => ({ value: new THREE.Color(c) });
+    makeSky(radius, dim = 1, soft = 0) {   // (soft: cuánto se apaga el azul)
+        const col = (c) => ({ value: new THREE.Color(c).lerp(new THREE.Color('#c9d6e2'), soft) });
         const mat = new THREE.ShaderMaterial({
             uniforms: { uZenith: col(SKY.zenith), uMid: col(SKY.mid), uHorizon: col(SKY.horizon), uSun: col(SKY.sun), uSunDir: { value: this.sunDir.clone() }, uDim: { value: dim } },
             side: THREE.BackSide, depthWrite: false, fog: false,
@@ -126,7 +126,7 @@ export class Atmosphere {
         // Luz de entorno a partir del propio cielo: rellena las sombras de azul, no de gris
         const pmrem = new THREE.PMREMGenerator(this.renderer);
         const envScene = new THREE.Scene();
-        envScene.add(this.makeSky(90, 0.95));
+        envScene.add(this.makeSky(90, 1.05, 0.5));
         // Un suelo verde tenue para que el rebote de luz desde abajo no sea azul
         const ground = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4f7038', side: THREE.BackSide }));
         envScene.add(ground);
@@ -144,7 +144,7 @@ export class Atmosphere {
         sun.shadow.camera.far = 1600;
         this.scene.add(sun, sun.target);
         // Relleno del cielo algo azulado: las sombras quedan frescas y con color, no grises
-        this.hemi = new THREE.HemisphereLight('#cfe2ff', '#a3b86a', 0.75);
+        this.hemi = new THREE.HemisphereLight('#cfe2ff', '#b5b894', 0.95);
         this.scene.add(this.hemi);
     }
 
@@ -157,12 +157,12 @@ export class Atmosphere {
         this.clouds = new THREE.Group();
         for (let k = 0; k < 26; k++) {
             const parts = [];
-            const n = 5 + Math.floor(rand() * 5);
+            const n = 9 + Math.floor(rand() * 7);
             for (let i = 0; i < n; i++) {
-                const r = 14 + rand() * 18;
+                const mid = 1 - Math.abs(i / (n - 1) - 0.5) * 1.5, r = 10 + mid * 26 * (0.6 + rand() * 0.6);   // (gordas en el centro)
                 const g = new THREE.IcosahedronGeometry(r, 2);
-                g.scale(1, 0.62, 1);
-                g.translate((i - n / 2) * 18 + rand() * 10, rand() * 8, (rand() - 0.5) * 26);
+                g.scale(1, 0.85, 1);
+                g.translate((i - n / 2) * 15 + rand() * 12, r * 0.45 + rand() * 6, (rand() - 0.5) * 34);
                 parts.push(g);
             }
             const geo = mergeGeometries(parts), nr = geo.attributes.normal, col = new Float32Array(nr.count * 3);
@@ -214,7 +214,7 @@ export class Atmosphere {
             uSunColor: { value: new THREE.Color('#fff3d6') },
             uShallow: { value: new THREE.Color('#3fe0d8') },
             uDeep: { value: new THREE.Color('#0b6fc4') },
-            uAbsorb: { value: new THREE.Vector3(0.55, 0.16, 0.09) }, // el rojo se absorbe antes (agua turquesa)
+            uAbsorb: { value: new THREE.Vector3(0.9, 0.3, 0.2) }, // el rojo se absorbe antes (agua turquesa)
             uHorizon: { value: new THREE.Color('#a9dcff') },
             uZenith: { value: new THREE.Color('#3f9cf2') },
         }]);
@@ -274,14 +274,14 @@ export class Atmosphere {
                     float spec = pow(NdH, 600.0) * 6.0 + pow(NdH, 60.0) * 0.18;
                     // Cuerpo del agua: absorción por profundidad (rojo primero)
                     vec3 trans = exp(-uAbsorb * dm);
-                    vec3 body = mix(uDeep, uShallow, trans.g) * (0.55 + 0.45 * max(uSunDir.y, 0.0));
+                    vec3 body = mix(uDeep, uShallow, trans.g) * (0.8 + 0.3 * max(uSunDir.y, 0.0));
                     vec3 col = mix(body, sky, F * 0.75) + uSunColor * spec * 0.6;
                     // Vetas claras de dibujo: líneas finas donde se cruzan las dos capas de olas
                     float cell = abs(n1.x - n2.y) + abs(n1.y + n2.x) * 0.5;
                     float lines = (1.0 - smoothstep(0.03, 0.09, cell)) * (1.0 - smoothstep(40.0, 260.0, dist));
                     col = mix(col, vec3(0.75, 0.97, 1.0), lines * 0.28);
                     // Transparencia: se ve el fondo donde hay poca agua; transición suave con la costa
-                    float alpha = clamp(1.0 - trans.b * 0.75, 0.0, 1.0);
+                    float alpha = clamp(1.0 - trans.b * 0.75, 0.0, 1.0) * 0.6 + 0.4 * smoothstep(0.1, 1.2, dm);
                     alpha = max(alpha, F);
                     alpha *= smoothstep(0.0, 0.25, dm);
                     // Espuma: franja que va y viene en la orilla, rota por las propias normales
@@ -353,7 +353,7 @@ export class Atmosphere {
         ao.setSize = (w, h) => aoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
         ao.setSize(width, height);
         composer.addPass(ao);
-        const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.55, 0.86);
+        const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.2, 0.5, 0.96);
         composer.addPass(bloom);
         composer.addPass(new OutputPass());
         composer.addPass(this.gradePass = new ShaderPass(GRADE_SHADER));

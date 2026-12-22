@@ -134,8 +134,8 @@ function crown(B, blobs, ramp, { per = 26, leaf = 0.62, cards = true, detail = 1
 
 const GREEN = ['#2f7d2c', '#58b83a', '#a4e04e'], PINE = ['#17553a', '#2a8a4a', '#66bd58'];
 const ROUND = [   // (copa a escala 1: unos 7,5 m de alto)
-    { bark: ['#5b3a24', '#93643d'], ramp: GREEN, blobs: [[0, 5.2, 0, 1.9], [1.6, 4.5, 0.5, 1.35], [-1.5, 4.6, -0.5, 1.4], [0.2, 4.3, 1.6, 1.25], [-0.2, 4.5, -1.6, 1.25]], forks: [[1.1, 4.1, 0.3], [-1.1, 4.1, -0.4]] },
-    { bark: ['#5b3a24', '#93643d'], ramp: GREEN, blobs: [[0.2, 4.8, 0, 2.05], [0.1, 6.3, 0.1, 1.35], [-1.3, 4.1, 0.7, 1.2], [1.4, 4.0, -0.7, 1.2]], forks: [[-0.9, 3.9, 0.5], [1.0, 3.8, -0.5]] },
+    { bark: ['#75502f', '#a87849'], ramp: GREEN, blobs: [[0, 5.2, 0, 1.9], [1.6, 4.5, 0.5, 1.35], [-1.5, 4.6, -0.5, 1.4], [0.2, 4.3, 1.6, 1.25], [-0.2, 4.5, -1.6, 1.25]], forks: [[1.1, 4.1, 0.3], [-1.1, 4.1, -0.4]] },
+    { bark: ['#75502f', '#a87849'], ramp: GREEN, blobs: [[0.2, 4.8, 0, 2.05], [0.1, 6.3, 0.1, 1.35], [-1.3, 4.1, 0.7, 1.2], [1.4, 4.0, -0.7, 1.2]], forks: [[-0.9, 3.9, 0.5], [1.0, 3.8, -0.5]] },
     { bark: ['#6a452b', '#a2744a'], ramp: ['#3a8a2c', '#6cc53c', '#b9e858'], blobs: [[-0.9, 5.3, 0.2, 1.6], [1.2, 5.6, -0.2, 1.5], [0.1, 4.9, 1.3, 1.35], [0.2, 5.0, -1.4, 1.35], [0.1, 6.4, 0, 1.2]], forks: [[-0.7, 4.7, 0.2], [0.9, 4.9, -0.1]] },
     { bark: ['#b9b2a4', '#f1ece0'], ramp: ['#4a932f', '#83cc3f', '#cdee66'], blobs: [[0, 4.4, 0, 1.45], [0.15, 5.7, 0.1, 1.4], [-0.05, 6.9, 0, 1.05], [0.7, 4.0, 0.7, 0.95]], forks: [[0.6, 3.8, 0.5]] },
 ];
@@ -155,7 +155,7 @@ function roundTree(d, seed) {
 // Pino: pisos de ramas que caen, con el borde dentado
 function pineTree(seed, snow, H = 9.4, tiers = 5, W = 2.5) {
     const B = new Builder('pine', seed), F = new Builder('pine', seed);
-    B.bark = F.bark = [new THREE.Color('#4a2f20'), new THREE.Color('#7a5236')];
+    B.bark = F.bark = [new THREE.Color('#6b4630'), new THREE.Color('#9a6b48')];
     B.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3); F.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3, 4);
     const [lo, mid, hi] = PINE.map(c => new THREE.Color(c)), white = new THREE.Color('#f4faff'), ice = new THREE.Color('#b8dcf2');
     for (let k = 0; k < tiers; k++) {
@@ -169,7 +169,7 @@ function pineTree(seed, snow, H = 9.4, tiers = 5, W = 2.5) {
         const nrm = (p) => V(p.x, 0.75 * r, p.z).normalize();
         B.solid(new THREE.ConeGeometry(r * 0.8, h * 0.92, 10, 1, true).translate(0, y0 + h * 0.5, 0), shade(0.62), nrm);
         F.solid(new THREE.ConeGeometry(r, h, 7, 1, true).translate(0, y0 + h * 0.45, 0), shade(0.95), nrm);
-        const n = Math.round(13 - t * 5);
+        const n = Math.round(17 - t * 6);
         for (let i = 0; i < n; i++) {
             const a = turn + (i + (B.r() - 0.5) * 0.4) / n * Math.PI * 2, dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a));
             const root = V(0, y0 + h * 0.86, 0).addScaledVector(dir, 0.05), tip = V(0, y0 - 0.12 + B.r() * 0.25, 0).addScaledVector(dir, r * (1 + B.r() * 0.12));

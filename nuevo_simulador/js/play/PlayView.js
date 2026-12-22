@@ -1,6 +1,7 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
 import * as THREE from 'three';
+import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
@@ -119,7 +120,7 @@ export class PlayView extends Viewer3D {
 
     // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
     makeFx() {
-        this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
+        this.flash = new THREE.Mesh(flashGeometry(0.22), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
         this.flash.visible = false;
         this.flashLight = new THREE.PointLight('#ffb347', 0, 9, 2); // siempre en la escena (sin recompilar shaders)
         this.scene.add(this.flash, this.flashLight);
@@ -1496,7 +1497,7 @@ export class PlayView extends Viewer3D {
             if (this.muzzleOf(p)) {   // (también para el invitado online, que no simula sus disparos)
                 this.flash.position.copy(this._muzzle);
                 this.flashLight.position.copy(this._muzzle);
-                this.flash.scale.setScalar(sg ? 1.6 : 1);
+                this.flash.scale.setScalar(sg ? 1.6 : 1); this.flash.rotation.z = Math.random() * 6;
                 this.flashUntil = now + (sg ? 70 : 45);
             }
             let wallHit = false;

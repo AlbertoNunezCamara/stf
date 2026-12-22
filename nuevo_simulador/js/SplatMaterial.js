@@ -262,11 +262,15 @@ vec4 triplanar(sampler2D t, vec3 p, vec3 n, float scale) {
 }
 // Normal perturbada por una altura (derivadas en pantalla), como el bump map de Three.js
 vec3 splatPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
-    vec3 sx = normalize(dFdx(surfPos)), sy = normalize(dFdy(surfPos));
+    vec3 sx = dFdx(surfPos), sy = dFdy(surfPos);
+    // (un píxel sin derivada daría NaN, y el bloom lo extiende a toda la pantalla: imagen en negro)
+    if (dot(sx, sx) < 1e-12 || dot(sy, sy) < 1e-12) return surfNorm;
+    sx = normalize(sx); sy = normalize(sy);
     vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
     float det = dot(sx, r1) * faceDir;
     vec3 grad = sign(det) * (dHdxy.x * r1 + dHdxy.y * r2);
-    return normalize(abs(det) * surfNorm - grad);
+    vec3 n = abs(det) * surfNorm - grad;
+    return dot(n, n) > 1e-10 ? normalize(n) : surfNorm;
 }
 `;
 const FRAG_MAIN = /* glsl */`
