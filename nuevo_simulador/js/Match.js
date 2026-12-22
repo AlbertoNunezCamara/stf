@@ -3,6 +3,7 @@ import { MatchPlayer } from './MatchPlayer.js';
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
+import * as Situation from './ai/Situation.js';
 import { rangeOf } from './ai/Range.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
@@ -96,6 +97,8 @@ export class Match {
             p.tournamentRankAtStart = (idx >= 0 ? (idx + 1) : totalTournamentPlayersAtStart);
             p.tournamentTotalPlayersAtStart = totalTournamentPlayersAtStart;
         });
+
+        this._standings = Situation.snapshot(allTournamentPlayers, this.teamsInMatch);   // (clasificación al empezar: ai/Situation.js)
 
         // Rotation personality is now dynamic per-tick in MatchPlayer (based on confidence).
 

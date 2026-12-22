@@ -33,6 +33,8 @@ import * as Hunch from './Hunch.js';
 import * as Danger from './Danger.js';
 import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
+import * as Pair from './Pair.js';
+import * as Situation from './Situation.js';
 import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Choice from './Choice.js';
@@ -68,9 +70,9 @@ const GOAL_LABEL = {
     LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
 };
-const INTENT = { HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating' };
+const INTENT = { HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -349,8 +351,11 @@ function stakesOf(match) {
 // Cuidado que pone en esta partida: lo importante que es (para todos: nadie quiere tirar una
 // final) y algo más los que sobreviven y eligen bien las peleas. 0 = open, ~1 = Grand Final
 export function caution(match, p) {
-    const k = stakesOf(match);
-    return k ? clamp(k * (0.75 + st(p, 'survival') * 0.15 + st(p, 'fightPick') * 0.1)) : 0;
+    const k = stakesOf(match), S = Situation.read(match, p, Date.now());
+    const c = k ? clamp(k * (0.75 + st(p, 'survival') * 0.15 + st(p, 'fightPick') * 0.1)) : 0;
+    // (y lo que le pide el torneo: ai/Situation.js. Solo baja: subirla al que asegura le dejaba sin
+    // responder a los tiros y sumaba menos)
+    return clamp(c * (1 - S.risk * 0.65));
 }
 
 // Qué partida quiere jugar según el torneo. En un lobby cerrado (final) todos tienen nivel y un
@@ -369,19 +374,11 @@ function mindset(match, p) {
     return { type, highKill, edge, label: highKill ? `Open: tiene nivel para una high kill win (+${Math.round(edge * 10)} sobre su lobby)` : 'Open: juega su partida' };
 }
 
-// ¿Cómo va en el torneo? +1 = necesita kills (va por detrás del corte), -1 = jugar a colocación
+// ¿Cómo va en el torneo? +1 = necesita kills (no le llega para el corte), -1 = jugar a colocación
 function pointsBias(match, p) {
-    const gp = p.globalPlayer || {};
-    const sim = typeof window !== 'undefined' ? window.sim : null;
-    const played = gp.gamesPlayed || 0;
-    const maxGames = (sim && (sim.totalGames || sim.maxGames)) || 10;   // (totalGames: Grand Finals en dos días)
-    if (!played) return 0;
-    const total = Math.max(1, p.tournamentTotalPlayersAtStart || 1);
-    const rank = Math.max(1, p.tournamentRankAtStart || total);
-    const cut = (typeof window !== 'undefined' && window.getCutoffTop && window.getCutoffTop()) || Math.max(1, Math.ceil(total * 0.3));
-    const progress = clamp(played / maxGames);
-    const gap = (rank - cut) / Math.max(4, cut);               // >0 por debajo del corte
-    return clamp(gap * (0.35 + progress * 0.9), -1, 1);
+    const S = Situation.read(match, p, Date.now());
+    if (S.why && (S.risk > 0.5 || S.safe > 0.5)) say(match, p, 'sit' + (S.risk > 0.5 ? 'r' : 's'), S.why, Date.now(), 90000);
+    return Situation.bias(S);
 }
 
 // Ha oído un reboot de otro equipo: lo recuerda (y quién vuelve, si acaba) y lo avisa a su dúo
@@ -487,7 +484,8 @@ function planRotation(match, p, b) {
         const now = Date.now();
         const foes = [...b.mem.values()].filter(m => Hunch.weight(p, m, now, 15000) > 0);
         const dFoes = Danger.threats(p, b, now);
-        if (foes.length) {
+        const G = phase >= 2 && !moving && !(p.teammate && p.teammate.alive) ? Foresee.gather(match, p, b, zx, zy, zr, now) : null;   // (por dónde vendrá la gente y dónde quedará hueco)
+        if (foes.length || G) {
             let bestA = ang, bestC = Infinity;
             for (const da of [0, -0.6, 0.6, -1.1, 1.1]) {
                 const a = ang + da;
@@ -496,6 +494,7 @@ function planRotation(match, p, b) {
                 for (const m of foes) crowd += Math.max(0, 1 - hyp(m.x, m.y, ex, ey) / 7) * Hunch.weight(p, m, now, 15000) * (1 + NoMats.level(p) * 0.6);
                 // (y que no le vean ahí: mapa de peligro)
                 crowd += Danger.at(ex, ey, dFoes) * (0.5 + rotS * 0.5);
+                if (G) crowd += G(ex, ey) * 0.6;
                 const cost = Math.abs(da) * (0.5 + (1 - rotS) * 0.6) + crowd * (0.4 + rotS * 0.6);
                 if (cost < bestC) { bestC = cost; bestA = a; }
             }
@@ -525,6 +524,7 @@ function planRotation(match, p, b) {
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
     margin += Foresee.early(match, p, b);
+    margin += Situation.read(match, p, Date.now()).safe * (phase >= 3 ? 5000 : 3000);   // (asegurar puesto: llega antes y coge sitio)
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
@@ -673,11 +673,10 @@ function fightValue(match, p, b, m, c, now) {
     if (match.lobbyType === 'closed' && Phase.stage(match) <= 3 && !free && !e.isKnocked) v -= (0.8 - Phase.stage(match) * 0.08) * (1 - agr * 0.6);   // (el que recibe balas se tapa y se va; el que las da se retira si le contestan)
     if (cau && busyWith && hisHp > 110) v -= cau * 0.3;           // (no se entra a tercear a dos enteros)
     // El surge se juega dando balas desde la caja (TAG), no metiéndose en peleas
-    v += c.ptsBias * 0.22 * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
+    v += c.ptsBias * (c.ptsBias > 0 ? 0.35 : 0.22) * (1 - cau * 0.5) + Math.max(0, c.surge) * 0.35 * (1 - cau * 0.7) - Math.max(0, -c.surge) * 0.2 * (1 + cau);
     // Supervivencia realista: los bots con buen survival y macro no se matan dentro de la tormenta
     v -= c.rotUrgency * (0.65 + surv * 0.65 - agr * 0.20);
     if (c.inStorm) v -= 0.55 * (0.6 + surv * 0.7);
-    if (Phase.stage(match) >= 4 && c.ptsBias < 0) v -= 0.15 * (1 - agr);          // jugar a colocación
     if (match.isStackedLobby) v -= 0.06 * pick;
     if (m.by === 'intuición') v -= 0.35;
     if (e.isKnocked) v += 0.3;
@@ -1057,7 +1056,7 @@ export function think(match, p, now) {
             : f.numbers > 0 ? `Van 2 contra 1 contra ${m.ref.nombre}: empujan`
             : bestFight.engaged ? `${m.ref.nombre} le está disparando` : f.adv > 0.08 ? `Cree que tiene ventaja sobre ${m.ref.nombre}` : (st(p, 'aggression') > 0.65 ? `Va a por ${m.ref.nombre} (estilo agresivo)` : `Pelea con ${m.ref.nombre}`);
         const cauF = caution(match, p);
-        add(type, type === 'CHASE' ? v - (b.mind.highKill ? 0.08 : 0.2) - cauF * 0.35 : v, { target: m.ref, x: m.x, y: m.y, why: b.mind.highKill && !f.third && !bestFight.engaged ? `Busca la high kill win: va a por ${m.ref.nombre}` : why });
+        add(type, type === 'CHASE' ? v - (b.mind.highKill ? 0.08 : 0.2) - cauF * 0.35 - Situation.read(match, p, now).safe * 0.3 : v, { target: m.ref, x: m.x, y: m.y, why: b.mind.highKill && !f.third && !bestFight.engaged ? `Busca la high kill win: va a por ${m.ref.nombre}` : why });
         // Retirarse si la pelea pinta mal y le están dando
         const pk = st(p, 'fightPick');
         const losing = -f.adv * (0.4 + pk * 0.8) + (hpT < 80 ? 0.35 : 0) + (bestFight.engaged ? 0.1 : -0.4)
@@ -1287,7 +1286,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'WATCH', 'RAID']);
+const STILL_OK = new Set(['HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'PAIR', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1323,7 +1322,7 @@ function watchdog(match, p, b, now, move) {
     }
     if (p.isShockwaving || p._mantle || p._fall || p._bf) return move;
     const tgt = g && typeof g.x === 'number' ? g : move;
-    if (!g || STILL_OK.has(g.type) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
+    if (!g || (STILL_OK.has(g.type) && !(g.type === 'PAIR' && Pair.behind(p))) || !tgt || (p.isBoxed && g.type !== 'LOOT' && g.type !== 'ROTATE' && g.type !== 'STORM')) {
         W.key = null; return move;
     }
     const key = g.type + ':' + (g.chest ? g.chest.id : (g.target ? g.target.id : Math.round(tgt.x * 2) + ',' + Math.round(tgt.y * 2)));
@@ -1569,7 +1568,7 @@ function patchCover(match, p, b, now) {
 // (despacio, sin ruido de pasos, más difícil de ver y de acertar si está quieto); y en momentos
 // concretos se desliza (acelerón: entrar con escopeta, esquivar balas a campo abierto, bajar una
 // cuesta). Trepar lo hace MatchPlayer al encontrarse un obstáculo bajo. Todo según sus stats.
-const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER']);
+const SPRINT_GOALS = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER', 'PAIR']);
 function moveStyle(match, p, b, now, move) {
     const g = b.goal;
     const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
@@ -1682,7 +1681,7 @@ function actInner(match, p, now) {
         const em = threat && threat.brain && threat.brain.mem.get(p.id);
         const mutual = em && memVisible(em, now) && td < 4.5 * (1 - cau * 0.75);
         const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
-        const moving = g.type === 'ROTATE' || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
+        const moving = g.type === 'ROTATE' || (g.type === 'PAIR' && p._pairGo) || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(att));
         let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
         // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
@@ -1724,6 +1723,7 @@ function actInner(match, p, now) {
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
             if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
+            if (Pair.wait(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             rotCover(match, p, b, now);
             // Le aparece alguien cerca: replantea el camino ya, no cuando toque
             if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
@@ -1742,6 +1742,7 @@ function actInner(match, p, now) {
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
+        case 'PAIR': selfDefense(); return Pair.move(match, p, b, g, now);
         case 'PAIRBOX': return Duo.pairMove(match, p, b, g, now);
         case 'WATCH': return Duo.watchMove(match, p, b, g, now, visibleFoe);
         case 'IDLE': {
@@ -1772,7 +1773,7 @@ function actInner(match, p, now) {
             const mate = p.teammate;
             if (!mate || !mate.isKnocked) { g.done = true; p.isReviving = false; return null; }
             const d = hyp(p.x, p.y, mate.x, mate.y);
-            if (d > 1.2) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
+            if (d > (Pair.covers(p) ? 0.45 : 1.2)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
             // Con un rival cerca, primero se tapa (los buenos); luego reanima
             if (threat && td < 7 && p.totalMaterials >= 40 && Builds.enclosure(match, p).walls < 3 && rnd() < 0.4 + st(p, 'composure') * 0.6) {
                 p.isBoxed = true; p.boxTimer = 3000;
@@ -2562,7 +2563,8 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
         const P = Plan.update(match, p, b, e, mm, !!m, now);
         const A = Plan.apply(match, p, b, g, e, P, pref, d, !!m, now, inZone);
         pref = A.pref;
-        if (A.hold) return A.move;
+        if (A.hold && Pair.pushDist(match, p, e, d, pref, now) === pref) return A.move;
+        pref = Pair.pushDist(match, p, e, d, pref, now);   // (dúo: le han roto el escudo, entran los dos)
     }
     if (!am.ready) {
         pref = Math.max(pref, 5);

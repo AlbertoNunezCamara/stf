@@ -1569,7 +1569,7 @@ export function think(match, p, now) {
     if (p.isBoxed) {
         const danger = knownNear(match, p, p.isHealing ? 9 : 7);
         const shotRecently = p.lastThreat && now - (p.lastThreatTime || 0) < 5000;
-        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
+        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
                         const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'box', match.phaseIndex);
             if (!mat) return;
@@ -1580,7 +1580,7 @@ export function think(match, p, now) {
             // Cuántas: según el peligro (le disparan o lo tiene encima: caja entera; si no, las que
             // miran al rival) y lo bien que gestiona los materiales
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
-            const holding = goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox);
+            const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
             // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
             let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);

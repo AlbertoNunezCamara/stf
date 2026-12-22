@@ -270,13 +270,13 @@ export function door(match, p, q, nx, ny, now) {
 }
 
 // ---------- bajar editando el suelo ----------
-const LEAVING = new Set(['STORM', 'ROTATE', 'DISENGAGE', 'CHASE', 'LOOT', 'PICKUP', 'FARM', 'REGROUP', 'REVIVE', 'REBOOT']);
+const LEAVING = new Set(['STORM', 'ROTATE', 'DISENGAGE', 'CHASE', 'LOOT', 'PICKUP', 'FARM', 'REGROUP', 'REVIVE', 'REBOOT', 'PAIR']);
 function maybeDrop(match, p, now) {
     if (now < (p._dropCheck || 0)) return;
     p._dropCheck = now + 600 + rnd() * 400;
     const g = p.brain && p.brain.goal;
     if (!g || !LEAVING.has(g.type) || typeof g.x !== 'number' || p.isBoxed || p.isHealing) return;
-    if (Math.hypot(g.x - p.x, g.y - p.y) < 1.5) return;
+    if (g.type !== 'PAIR' && Math.hypot(g.x - p.x, g.y - p.y) < 1.5) return;   // (PAIR: su compañero está justo debajo)
     const s = editSkill(p);
     if (s < 0.35 || rnd() > 0.35 + s * 0.6) return;    // los malos ni se lo plantean (bajan andando)
     const z = zOf(p);

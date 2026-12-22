@@ -16,6 +16,7 @@ import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { inZone } from '../spotPairs.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
+import * as Pair from './Pair.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -46,7 +47,7 @@ export function sync(p) {
 
 // Utilidades del cerebro (Brain.js las pasa al cargar: así no hay import circular)
 let H = null;
-export function init(helpers) { H = helpers; }
+export function init(helpers) { H = helpers; Pair.init({ ...helpers, sync }); }
 
 // ---------- quién manda ----------
 export function leaderOf(match, p) {
@@ -190,7 +191,10 @@ export function goals(match, p, b, c, add, now) {
     const late = Phase.stage(match) >= 4 || match.alivePlayers.length <= 14;
     const far = apart ? 40 : humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
     b.duoFar = lootingSpot || b.loner.on ? null : far;
-    if (L && L !== p) {
+    // Rotando y en el late, como uno solo: por donde va el IGL y en sus mismos cubos (ai/Pair.js)
+    const pair = Pair.goals(match, p, b, c, L, add);
+    Pair.pushGoal(match, p, b, c, add, now);
+    if (pair) { /* (va con él) */ } else if (L && L !== p) {
         if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.4 + k * 0.35) + Math.min(0.7, (dm - far) / (humanLead ? 5 : 6)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
     } else if (L === p && !mate.isHuman && dm > far * 2.2) {
         // El IGL tampoco se aleja: si su compañero se ha quedado atrás, va hacia él
@@ -227,14 +231,15 @@ export function goals(match, p, b, c, add, now) {
     const healing = mate.isHealing || (mate.brain && mate.brain.goal && mate.brain.goal.type === 'HEAL');
     if (healing && !c.inStorm) {
         let foe = null, fd = 11;
-        for (const m of b.mem.values()) if (up(m.ref) && now - m.t < 4000 && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
+        const seenMs = Pair.covers(p) ? 9000 : 4000;
+        for (const m of b.mem.values()) if (up(m.ref) && now - m.t < seenMs && m.by !== 'intuición' && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
         if (foe) add('COVER', 0.7 + H.st(p, 'composure') * 0.2 + (mate.isHuman ? 0.15 : 0) - (c.hpT < 70 ? 0.3 : 0) + kk * 0.4, { x: mate.x, y: mate.y, target: foe, why: `Cubre a ${mate.nombre} mientras se cura (${foe.nombre} cerca)` });
     }
 
     // Misma caja: el compañero se encaja (curarse, aguantar, surge...) → se mete en la casilla de
     // al lado y hacen una caja doble sin pared en medio (los compenetrados casi siempre)
     const boxed = boxedStill(match, mate);
-    if (boxed && !c.inStorm && dm < 6 && (p.totalMaterials || 0) >= 30) {
+    if (boxed && !pair && !c.inStorm && dm < 6 && (p.totalMaterials || 0) >= 30) {
         if (!b.pairDec || now > b.pairDec.until) b.pairDec = { until: now + 6000, yes: rnd() < 0.35 + k * 0.65 };
         const t = b.pairDec.yes && pairTile(match, p, mate);
         if (t) add('PAIRBOX', 0.95 + k * 0.3 - (c.hpT < 60 ? 0.1 : 0), { x: t.x, y: t.y, why: `Se mete en la caja de ${mate.nombre} (caja doble)` });
@@ -351,11 +356,12 @@ export function pairMove(match, p, b, g, now) {
 }
 
 // Compañero del jugador: no se va por su cuenta (lootear lejos, rotar solo, perseguir a uno lejos)
-const FREE = new Set(['STORM', 'REVIVE', 'REBOOT', 'HEAL', 'FOLLOW', 'COVER', 'DISENGAGE', 'PAIRBOX']);
+const FREE = new Set(['PAIR', 'STORM', 'REVIVE', 'REBOOT', 'HEAL', 'FOLLOW', 'COVER', 'DISENGAGE', 'PAIRBOX']);
 export function filter(match, p, b, opts, c, now) {
     const L = leaderOf(match, p);
     // Repartirse el loot: no ir los dos al mismo cofre u objeto
     const mate = p.teammate, mg = mate && mate.brain && mate.brain.goal;
+    Pair.focus(match, p, opts, now);
     if (mg && mg.x != null && (mg.type === 'LOOT' || mg.type === 'PICKUP')) {
         const k = sync(p);
         for (const op of opts) if ((op.type === 'LOOT' || op.type === 'PICKUP') && op.x != null && hyp(op.x, op.y, mg.x, mg.y) < 1) op.score -= 0.1 + k * 0.35;
@@ -413,6 +419,7 @@ export function filter(match, p, b, opts, c, now) {
             if (dM > lim) op.score -= Math.min(0.5, (dM - lim) * 0.06) * (0.4 + k);
         }
     }
+    Pair.filter(match, p, b, L, opts, c);
     if (!L || L === p || !L.isHuman || c.inStorm) return;
     const o = activeOrder(match, p, now);
     for (const op of opts) {
@@ -473,7 +480,11 @@ export function coverMove(match, p, b, g, now, visibleFoe) {
     const spot = { x: mate.x - uy * side * 0.55 + ux * 0.1, y: mate.y + ux * side * 0.55 + uy * 0.1 };
     if (visibleFoe(foe)) { p.shootTarget = foe; p.shootMode = 'tag'; }
     if (hyp(p.x, p.y, spot.x, spot.y) > 0.4) return spot;
-    // Pared en la casilla del compañero, del lado del rival
+    // Cubo entero para que se cure tranquilo (ai/Pair.js); los demás, solo la pared del lado del rival
+    if (Pair.covers(p) && now >= (b.coverWallAt || 0)) {
+        b.coverWallAt = now + 500 - sync(p) * 300;
+        if (Pair.cube(match, p, mate, foe, now)) { H.say(match, p, 'coverwall', `Te tapo, cúrate`, now, 8000); return null; }
+    }
     if (now >= (b.coverWallAt || 0) && (p.totalMaterials || 0) >= 20) {
         b.coverWallAt = now + 900;
         const mz = typeof mate.z === 'number' ? mate.z : 0;
@@ -522,12 +533,9 @@ export function tick(match, p, b, now) {
     const mate = p.teammate;
     if (!mate || !up(p) || p.inBus || p.isFlying) return;
     // Rastro por el que pasa (el compañero lo sigue: mismas rampas y túneles)
-    if (now >= (b.trailAt || 0)) {
-        b.trailAt = now + 250;
-        const tr = b.trail || (b.trail = []);
-        tr.push({ x: p.x, y: p.y });
-        if (tr.length > 16) tr.shift();
-    }
+    if (b.goal && b.goal.type !== 'PAIR') p._pairGo = false;
+    Pair.track(p, b, now);
+    Pair.breaks(match, p, b, now);
     if (!up(mate)) {
         p._duoDir = null; p._duoRide = false;
         if (mate.alive && mate.isKnocked && p.isReviving) reviveWall(match, p, b, now);
@@ -562,8 +570,12 @@ export function tick(match, p, b, now) {
 // Reanimando con rivales cerca: pared en la casilla del derribado hacia el rival
 function reviveWall(match, p, b, now) {
     const mate = p.teammate;
-    let foe = null, fd = 9;
-    for (const m of b.mem.values()) if (H.memVisible(m, now) && up(m.ref) && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
+    let foe = null, fd = Pair.covers(p) ? 13 : 9;
+    for (const m of b.mem.values()) if ((H.memVisible(m, now) || (Pair.covers(p) && m.by !== 'intuición' && now - m.t < 9000)) && up(m.ref) && hyp(m.x, m.y, mate.x, mate.y) < fd) { fd = hyp(m.x, m.y, mate.x, mate.y); foe = m.ref; }
+    if (foe && Pair.covers(p) && now >= (b.coverWallAt || 0)) {
+        b.coverWallAt = now + 500 - sync(p) * 300;
+        if (Pair.cube(match, p, mate, foe, now)) { H.say(match, p, 'coverwall', 'Te tapo mientras te levanto', now, 8000); return; }
+    }
     if (foe && rnd() < 0.3 + sync(p) * 0.7) wallFor(match, p, b, mate, foe, now, 'Te tapo mientras te levanto');
 }
 
