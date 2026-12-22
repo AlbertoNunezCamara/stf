@@ -278,7 +278,7 @@ export function makeSkinned(skinId, tint, seed = 0) {
     const root = SkeletonUtils.clone(def.holder);
     const bones = {};
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
-    if (def.tintable && tint) dress(root, tint, seed);   // (los maniquíes del juego, vestidos: Outfit3D.js)
+    if (def.tintable) dress(root, tint, seed, skinId === 'f' ? 'f' : 'm');   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
     const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
     // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
