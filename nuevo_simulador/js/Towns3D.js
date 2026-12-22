@@ -2326,7 +2326,7 @@ const A = {
             s('box', w / 2 - 0.2, h - 1.2, 0, 0.1, 0.6, 0.1, '#52525b', { mat: 'metal' });
             s('dome', w / 2 + 0.2, h - 0.5, 0, 1.0, 1.0, 0.4, '#e5e7eb', { rx: -1.2, ry: PI / 2 });
         }
-        s('box', 0, h - 0.1, 0, w + 0.6, 0.25, d + 0.6, '#f5f1e8');
+        s('box', 0, h + 0.02, 0, w + 0.6, 0.18, d + 0.6, '#f5f1e8');   // (por encima del techo de dentro)
         if (!hollow) {
             s('box', 0.8, 0, d / 2 + 0.05, 1.2, 2.3, 0.15, pick(rng, ['#5b3a1e', '#1e3a8a', '#7f1d1d', '#14532d']));
             windowGrid(s, w, d, floors, WALL_H, 0, { spacing: 3.4, ww: 1.4, wh: 1.2, frame: '#f8f5ee', skipDoor: true, shutters: rng() < 0.35 ? pick(rng, ['#14532d', '#1e3a8a', '#7f1d1d', '#f8f5ee', '#475569']) : null, flowers: 0.25 });
