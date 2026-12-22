@@ -1029,7 +1029,7 @@ export function aimPoint(match, p, ray) {
 //  · Suelo, tejado y rampa: al frente, en la casilla de delante, y si ya está puesta en la
 //    siguiente (hasta FAR_REACH); hacia abajo o con una pared en medio, en la suya. El suelo y el
 //    tejado, mirando muy arriba, de techo. La rampa sube hacia donde mira y encadena pisos.
-const FAR_REACH = 6.5;   // m del jugador al borde de la segunda casilla de delante para construir en ella
+const FAR_REACH = 5.3;   // m del jugador al borde de la segunda casilla de delante para construir en ella
 const PASS_M = 1.3;      // m a su borde: más cerca, la pared va en la casilla siguiente
 const NEAR_SLOPE = -0.61, NEAR_MIN = -0.37;   // caída de la mira: hacia abajo siempre (31°) / solo si da en su casilla (20°)
 const EDGE_PULL = 0.6;   // cuánto se acerca al centro de la casilla el punto desde el que se mira (0–1)
