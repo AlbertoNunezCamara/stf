@@ -125,16 +125,6 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.t0 = q.born = now;      // born: al colocarla (t0 vuelve a empezar al editarla, ver rebuild)
     q.done = false;
     q.phased = false;
-    // Si algún jugador está atravesando la pieza al construirla, entra en phasing (amarillo / no sólida)
-    if (match.alivePlayers) {
-        for (const pl of match.alivePlayers) {
-            if (pl.inBus || pl.isFlying || !pl.alive || pl.pendingDeath) continue;
-            if (playerIntersectsPiece(q, pl)) {
-                q.phased = true;
-                break;
-            }
-        }
-    }
     p.materials[mat] -= BUILD_COST;
     if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
@@ -156,9 +146,24 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
         for (const o of match.alivePlayers) {
             if (!o || o.inBus || o.isFlying || typeof o.z !== 'number' || tileOf(o.x) !== q.gx || tileOf(o.y) !== q.gy) continue;
             const sp = pieceSpan(q, u0(o.x) - q.gx, u0(o.y) - q.gy);
-            if (sp && sp[1] > o.z && sp[1] - o.z <= BODY_H) o.z = sp[1];
+            if (!sp || sp[1] <= o.z) continue;
+            // (al jugador que la pone, la rampa lo sube aunque esté pegado a su parte alta, si arriba tiene sitio)
+            let roomy = false;
+            if (o === p && o.isHuman && q.kind === 'ramp' && sp[1] - o.z <= LEVEL_H) {
+                q.phased = true;      // (sin contarse a sí misma como techo)
+                roomy = Math.min(ceilingAt(match, o.x, o.y, o.z), mapCeilingAt(o.x, o.y, o.z)) >= sp[1] + BODY_H;
+                q.phased = false;
+            }
+            if (sp[1] - o.z <= BODY_H || roomy) {
+                o.z = sp[1];
+                if (o.isHuman) { o.vz = 0; o.airborne = false; o._fallFrom = null; }
+            }
         }
     }
+    // Si algún jugador se queda atravesado por la pieza, entra en phasing (amarillo / no sólida). Va
+    // después de subirlos: el que queda de pie encima no la atraviesa (antes la rampa se quedaba
+    // hueca y se caía dentro)
+    if (match.alivePlayers) q.phased = match.alivePlayers.some(pl => !pl.pendingDeath && playerIntersectsPiece(q, pl));
     if (match.builds.length > MAX_PIECES) {
         const old = match.builds.shift();
         unregister(I, old);
@@ -493,14 +498,14 @@ export function playerIntersectsPiece(q, p) {
     if (q.kind === 'floor') {
         if (q.edit && !solidAt(q, u, v)) return false;
         const floorZ = b + 0.15;
-        return (pFeet < floorZ + 0.25 && pHead > floorZ - 0.25);
+        return (pFeet < floorZ && pHead > floorZ - 0.25);            // (de pie encima no cuenta)
     }
 
     if (q.kind === 'ramp' || q.kind === 'cone') {
         const sh = surfaceHeight(q, u, v);
         if (sh === null) return false;
         const surfZ = b + sh;
-        return (pFeet < surfZ + 0.3 && pHead > surfZ - 0.25);
+        return (pFeet < surfZ - 0.05 && pHead > surfZ - 0.25);
     }
 
     return false;
@@ -974,84 +979,105 @@ export function aimPoint(match, p, ray) {
     return { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t, hit, dx: dx / h, dy: dz / h };
 }
 
-// Huecos para una pieza según la mira (como en Fortnite: va a la casilla y altura que señala,
-// en la casilla del jugador o una de las 8 de alrededor). Devuelve la lista de buildTargets de
-// play/Human.js: { kind, gx, gy, lvl, dir, base }, el primero el bueno y luego alternativas.
-//  · Pared: en el borde de la casilla señalada que da al jugador; en su casilla, el borde hacia
-//    donde mira. A la altura del piso del punto (mirando al suelo de delante, abajo).
-//  · Suelo y cono: en la casilla señalada, al piso en el que cae el punto (mirando arriba, el techo).
-//  · Rampa: en la casilla señalada (si es la suya y no mira al suelo, la de delante), subiendo
-//    hacia donde mira; al piso donde apoya el punto (subiendo una rampa, la siguiente).
+// Huecos para una pieza según la mira. Todo parte de la casilla del jugador: se mira por qué borde
+// de ella sale la vista, y la pieza va en ese borde (pared) o en la casilla del otro lado (suelo,
+// rampa y tejado), nunca en diagonal ni a través de una pared. Devuelve la lista de buildTargets
+// de play/Human.js: { kind, gx, gy, lvl, dir, base }, el primero el bueno y luego alternativas.
+//  · Pared: en el borde de su casilla que mira; en el piso por el que la mira cruza ese borde. Si
+//    delante hay una rampa que sube hacia allí, en el borde de delante de la rampa.
+//  · Suelo y tejado: apuntando a su propia casilla, en ella; si no (o si ya la tiene puesta), en la
+//    de delante. Mirando muy arriba, de techo.
+//  · Rampa: en la de delante, subiendo hacia donde mira; con una pared en medio o mirándose a los
+//    pies, en la suya. Subiendo una rampa, la siguiente.
+const EDGE_PULL = 0.6;   // cuánto se acerca al centro de la casilla el punto desde el que se mira (0–1)
 export function aimTargets(match, p, kind, ray, rampRot = 0) {
     const A = aimPoint(match, p, ray);
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const base = gridBase(match, p.x, p.y, pz);
     const pgx = tileOf(p.x), pgy = tileOf(p.y);
-    let tx = Math.max(pgx - 1, Math.min(pgx + 1, tileOf(A.x)));
-    let ty = Math.max(pgy - 1, Math.min(pgy + 1, tileOf(A.y)));
     const look = Math.abs(A.dx) > Math.abs(A.dy) ? (A.dx > 0 ? 1 : 3) : (A.dy > 0 ? 2 : 0);
     const feet = feetLvl(pz, base), body = bodyLvl(pz, base);
-    const clampL = (l) => Math.max(feet - 1, Math.min(body + 2, l));
-    const lvlAt = (z) => Math.floor((z - base) / LEVEL_H);              // piso en el que cae z
     const lvlOn = (z) => Math.floor((z - base + 0.5) / LEVEL_H);        // piso donde apoya z
     const out = [];
-    const add = (gx, gy, lvl, dir) => {
-        lvl = clampL(lvl);
-        if (!out.some(o => o.gx === gx && o.gy === gy && o.lvl === lvl && o.dir === dir)) out.push({ kind, gx, gy, lvl, dir, base });
+    const add = (gx, gy, lvl, dir, b = base) => {
+        if (!out.some(o => o.gx === gx && o.gy === gy && o.lvl === lvl && o.dir === dir)) out.push({ kind, gx, gy, lvl, dir, base: b });
     };
-    // Si ahí no se sostiene (nada flotando), los pisos de debajo en el mismo sitio: la vista
-    // previa baja al primero que toca algo (el suelo o una construcción)
-    const down = (gx, gy, L, dir) => { for (let l = clampL(L) - 1; l >= feet - 1; l--) add(gx, gy, l, dir); };
-    // Mirando muy hacia arriba: encima de la cabeza (techo o pared del piso de arriba)
-    const [rdx, rdy, rdz] = ray.d;
-    const steepUp = rdy / (Math.hypot(rdx, rdy, rdz) || 1) > 0.6;
-    if (steepUp && kind !== 'ramp') {
-        if (kind === 'wall') add(pgx, pgy, body + 1, look);
-        else add(pgx, pgy, feet + 1, 0);
-    }
+    // Si ahí no se sostiene (nada flotando), los pisos de debajo en el mismo sitio
+    const down = (gx, gy, L, dir) => { for (let l = L - 1; l >= feet - 1; l--) add(gx, gy, l, dir); };
+    // Borde de su casilla por el que sale la vista. Se mira desde un punto entre él y el centro: las
+    // esquinas no saltan de un borde a otro por estar un poco a un lado, y gana el que tiene cerca.
+    const u = (p.x / TILE - pgx - 0.5) * (1 - EDGE_PULL), v = (p.y / TILE - pgy - 0.5) * (1 - EDGE_PULL);
+    const ex = Math.abs(A.dx) > 1e-6 ? (0.5 - Math.sign(A.dx) * u) / Math.abs(A.dx) : Infinity;
+    const ey = Math.abs(A.dy) > 1e-6 ? (0.5 - Math.sign(A.dy) * v) / Math.abs(A.dy) : Infinity;
+    const side = ex < ey ? (A.dx > 0 ? 1 : 3) : (A.dy > 0 ? 2 : 0);
+    const nx = pgx + DIRS[side][0], ny = pgy + DIRS[side][1];
+    // Altura a la que la mira cruza ese borde, y si antes de llegar a él da en algo
+    const hor = Math.hypot(ray.d[0], ray.d[2]), slope = hor > 1e-6 ? ray.d[1] / hor : Math.sign(ray.d[1]) * 1e3;
+    const inOwn = A.hit && tileOf(A.x) === pgx && tileOf(A.y) === pgy;
+    const steepUp = ray.d[1] / (Math.hypot(...ray.d) || 1) > 0.6;
+    const under = rampUnderFeet(match, p.x, p.y, pz);
+    const wallAhead = (z) => wallBetween(match, p.x, p.y, z, (nx + 0.5) * TILE, (ny + 0.5) * TILE);
+    const blocked = wallAhead(pz);
+
     if (kind === 'wall') {
-        // Apuntando a una rampa que sube hacia donde mira (la suya o la de delante): la pared va en
-        // su borde de delante, a su altura (rampa + pared al correr)
-        for (const [rx, ry] of [[tx, ty], [pgx + DIRS[look][0], pgy + DIRS[look][1]], [pgx, pgy]]) {
-            const r = (match && match.builds ? piecesIn(ix(match), rx, ry) : []).find(q => q.kind === 'ramp' && q.gx === rx && q.gy === ry
-                && q.dir === look && !q.static && A.z > bottomOf(q) - 1 && A.z < bottomOf(q) + LEVEL_H + 1.5);
-            if (r) { out.push({ kind, gx: rx, gy: ry, lvl: r.lvl, dir: look, base: r.base }); break; }
+        // Rampa delante (o bajo los pies) que sube hacia donde mira: la pared, en su borde de arriba
+        if (!steepUp && side === look) {
+            const rampAt = (gx, gy) => match && match.builds ? piecesIn(ix(match), gx, gy).find(q => q.kind === 'ramp' && q.gx === gx && q.gy === gy
+                && q.dir === look && !q.static && q.lvl >= feet - 1 && q.lvl <= (under ? under.lvl + 1 : feet)) : null;
+            const next = !blocked && rampAt(nx, ny), r = next || (under && under.dir === look ? under : null);
+            if (r) { add(r.gx, r.gy, r.lvl, look, r.base); return out; }
         }
-        const ddx = tx - pgx, ddy = ty - pgy;
-        let dir;
-        if (!ddx && !ddy) dir = look;
-        else if (ddx && ddy) {
-            // Casilla en diagonal: el borde (de los dos que dan al jugador) más cerca del punto
-            const ex = ddx > 0 ? tx * TILE : (tx + 1) * TILE, ey = ddy > 0 ? ty * TILE : (ty + 1) * TILE;
-            dir = Math.abs(A.x - ex) < Math.abs(A.y - ey) ? (ddx > 0 ? 3 : 1) : (ddy > 0 ? 0 : 2);
-        } else dir = ddx > 0 ? 3 : ddx < 0 ? 1 : ddy > 0 ? 0 : 2;
-        const L = lvlAt(A.z);
-        add(tx, ty, L, dir);
-        if (clampL(L) !== clampL(L + 1)) add(tx, ty, L + 1, dir);
-        down(tx, ty, L, dir);
+        // La mira pasa por el borde a la altura zc: un piso más si pasa por encima de la pared de este
+        const pt = side === 1 ? (pgx + 1) * TILE - p.x : side === 3 ? p.x - pgx * TILE : side === 2 ? (pgy + 1) * TILE - p.y : p.y - pgy * TILE;
+        const cos = Math.max(0.35, Math.abs(side % 2 ? A.dx : A.dy));
+        const t0 = Math.max(0, (p.x * 8 - ray.o[0]) * A.dx + (p.y * 8 - ray.o[2]) * A.dy);
+        const zc = ray.o[1] + slope * (t0 + pt * 8 / cos), b0 = base + body * LEVEL_H;
+        let L = body;
+        if (steepUp || (slope > 0.15 && zc > b0 + LEVEL_H)) L = body + 1;
+        else if (!inOwn && slope < -0.15 && zc < b0 - 0.3) L = body - 1;     // asomado a un borde: la de abajo
+        add(pgx, pgy, L, side);
+        if (L === body) add(pgx, pgy, L + 1, side);
+        down(pgx, pgy, L, side);
         return out;
     }
     if (kind === 'ramp') {
-        if (tx === pgx && ty === pgy && A.z > pz + 0.6) { tx = pgx + DIRS[look][0]; ty = pgy + DIRS[look][1]; }
         const rd = (look + rampRot) % 4;
-        // Subiendo por una rampa hacia donde mira: la siguiente, un piso más arriba (encadenar)
-        const under = rampUnderFeet(match, p.x, p.y, pz);
+        // Subiendo por una rampa hacia donde mira: la siguiente, un piso más arriba (encadenar), si a
+        // esa altura no hay una pared
         if (under && under.dir === look && !rampRot) {
-            const nx = pgx + DIRS[look][0], ny = pgy + DIRS[look][1];
-            out.push({ kind, gx: nx, gy: ny, lvl: under.lvl + 1, dir: rd, base: under.base });
+            const fx = pgx + DIRS[look][0], fy = pgy + DIRS[look][1];
+            if (!wallBetween(match, p.x, p.y, bottomOf(under) + LEVEL_H, (fx + 0.5) * TILE, (fy + 0.5) * TILE)) add(fx, fy, under.lvl + 1, rd, under.base);
+            return out;
         }
-        // Al aire, nunca por encima de los pies (no flota); sobre algo, encima de eso
-        const L = A.hit ? lvlOn(A.z) : Math.min(lvlOn(A.z), feet);
+        const own = blocked || (inOwn && A.z <= pz + 0.6);
+        const tx = own ? pgx : nx, ty = own ? pgy : ny;
+        // Apuntando al suelo o a una pieza de esa casilla, apoyada en lo que señala; si no, al nivel de los pies
+        const on = !own && A.hit && tileOf(A.x) === tx && tileOf(A.y) === ty;
+        const L = on ? Math.max(feet - 1, Math.min(feet + 1, lvlOn(A.z))) : feet;
         add(tx, ty, L, rd);
         add(tx, ty, L + 1, rd);
         down(tx, ty, L, rd);
         return out;
     }
-    // Suelo y cono: mirando al suelo, el piso donde apoya; al aire, el piso en el que cae el punto
-    const L = A.hit ? lvlOn(A.z) : lvlAt(A.z);
-    add(tx, ty, L, 0);
-    add(tx, ty, L + 1, 0);
-    down(tx, ty, L, 0);
+    // Suelo y tejado. Mirando muy arriba, de techo (en una rampa, el primero que no la corta)
+    if (steepUp) add(pgx, pgy, under ? Math.max(under.lvl + 1, Math.ceil((pz - base + BODY_H - 0.3) / LEVEL_H)) : feet + 1, 0);
+    // El suyo ya puesto y sin mirarse del todo a los pies: el de delante (avanzar haciendo puente)
+    const ownL = under ? under.lvl : feet;
+    const mine = has(match, kind, pgx, pgy, ownL, 0, base) || (kind === 'cone' && !!under);
+    if (blocked || (inOwn && (!mine || slope < -2))) {
+        const L = A.hit && inOwn ? Math.max(feet - 1, Math.min(feet + 1, lvlOn(A.z))) : feet;
+        add(pgx, pgy, L, 0);
+        if (L === feet) add(pgx, pgy, L + 1, 0);
+        down(pgx, pgy, L, 0);
+        return out;
+    }
+    // Delante: desde una rampa, al piso al que lleva ese lado (arriba, el siguiente; abajo, el suyo)
+    let L = under ? under.lvl + (side === under.dir || (side !== (under.dir + 2) % 4 && pz > bottomOf(under) + LEVEL_H / 2) ? 1 : 0) : feet;
+    if (A.hit && tileOf(A.x) === nx && tileOf(A.y) === ny) L = Math.max(L - 1, Math.min(L + 1, lvlOn(A.z)));   // apoyado en lo que señala
+    else if (!under && ray.o[1] + slope * (Math.max(0, (p.x * 8 - ray.o[0]) * A.dx + (p.y * 8 - ray.o[2]) * A.dy) + LEVEL_H) > base + (feet + 1) * LEVEL_H) L = feet + 1;
+    add(nx, ny, L, 0);
+    add(nx, ny, L + 1, 0);
+    down(nx, ny, L, 0);
     return out;
 }
 
@@ -1227,6 +1253,10 @@ export const BODY_R = 0.105;
 // Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
 // que se le meten por arriba
 export const BODY_H = 2.45;   // (jugadores al 85 %)
+// Alto agachado del todo: por debajo de una rampa o tejado construido se pasa agachando la cabeza
+// (Human.autoDuck), también bajo un rellano a media altura con un suelo puesto
+export const DUCK_H = 1.5;
+const ARM_IN = 0.55;   // los hombros se encogen contra el canto de las piezas editadas y las rampas (× BODY_R)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
 export const PIECE_TH = 0.2;
 const RAMP_UNDER = PIECE_TH * Math.SQRT2;   // grosor en vertical de una rampa de 45°
@@ -1272,7 +1302,12 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
         const h = surfaceHeight(q, x / TILE - cgx, y / TILE - cgy);
         if (h !== null && Math.abs(bottomOf(q) + h - z) < 0.5) stairB = Math.min(stairB, bottomOf(q));
     }
-    for (const [ox, oy, low0, top] of BODY_PTS) {
+    for (let k = 0; k < BODY_PTS.length * 2 - 9; k++) {
+        // Los 8 puntos de los hombros van dos veces: enteros para suelos y edificios; encogidos para
+        // rampas, tejados y suelos editados (junto a media rampa quedaba un hueco por el que no se cabía)
+        const slim = k >= BODY_PTS.length, arm = k >= 9;
+        const [bx, by, low0, top0] = BODY_PTS[slim ? k - 8 : k];
+        const ox = slim ? bx * ARM_IN : bx, oy = slim ? by * ARM_IN : by;
         // En el aire solo se aterriza en lo que queda a 0,3 m de los pies (Human): lo más alto no
         // se puede pisar (antes, saltando, se metía con un suelo a la altura de las rodillas). En el
         // anillo de las piernas algo más, lo que sube una rampa en 0,4 m (saltar rampa arriba).
@@ -1281,6 +1316,9 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
         for (const q of piecesIn(I, gx, gy)) {
             if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
             if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
+            const open = !q.static && (q.kind !== 'floor' || !!q.edit);
+            if (arm && open !== slim) continue;
+            const top = open && q.kind !== 'floor' && !airborne ? Math.min(top0, DUCK_H) : top0;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
             if (!sp) continue;
             // El cono sin editar (pendiente CONE_H en 2 m) se sube andando aunque sea empinado
