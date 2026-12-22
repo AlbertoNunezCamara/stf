@@ -255,10 +255,10 @@ export class PlayView extends Viewer3D {
         for (const k of BUILD_ORDER) this.ghost[k].visible = false;
         if (!p || !this.buildKind || !this.match || !Human.canBuild(p) || this.spectating || p.editing) return;
         const kind = this.buildKind;
-        let q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
-        let ok = !!q && !!Human.buildMat(p);
-        if (!q) { const t = Human.buildTargets(this.match, p, kind, this.look.yaw, this.look.pitch)[0]; q = t && { base: 0, ...t }; }
+        // Solo se enseña donde se puede poner (en rojo, si faltan materiales)
+        const q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
         if (!q) return;
+        const ok = !!Human.buildMat(p);
         const g = this.ghost[kind];
         let mx = (q.gx + 0.5) * TILE, my = (q.gy + 0.5) * TILE, ry = 0;
         if (kind === 'wall') {
