@@ -267,6 +267,15 @@ function groundStep(p, match, inp, dt, now) {
         if (p.sliding) endSlide(p, true);
     } else moveGround(p, match, inp, dt, now);
     vertical(p, match, inp, dt, now);
+    autoDuck(p, match);
+}
+
+// Debajo de una rampa o un tejado construidos donde no cabe de pie se agacha solo (sin ir más
+// despacio) y se levanta al salir (Builds.bodyOverlap le deja pasar con DUCK_H de alto)
+function autoDuck(p, match) {
+    const low = !p.airborne && !p.sliding && !p._mantle && Builds.ceilingAt(match, p.x, p.y, p.z) < p.z + HEAD_H - 0.05;
+    if (low && !p.crouched) p.crouched = p._ducked = true;
+    else if (!low && p._ducked) { p.crouched = p._ducked = false; }
 }
 
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
@@ -399,7 +408,7 @@ function moveGround(p, match, inp, dt, now) {
     else {
         // Apuntando se anda algo más despacio (y más preciso); agachado, más despacio aún
         const sp = p.isHealing ? HEAL_WALK
-            : p.crouched ? (p.ads ? CROUCH * 0.85 : CROUCH)
+            : p.crouched && !p._ducked ? (p.ads ? CROUCH * 0.85 : CROUCH)
             : p.sprinting ? SPRINT : (p.ads ? RUN * 0.8 : RUN);
         const tvx = len > 0.01 ? inp.dx / len * sp : 0;
         const tvy = len > 0.01 ? inp.dy / len * sp : 0;
