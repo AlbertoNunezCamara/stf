@@ -1,3 +1,4 @@
+import { foreseen, vigiaFree } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { Player } from './Player.js';
 import { MatchPlayer } from './MatchPlayer.js';
@@ -3963,6 +3964,16 @@ function renderMatchMap(match) {
         ctx.stroke();
         ctx.setLineDash([]);
     }
+    // El círculo de después: el del jugador si lo ha leído; sin jugador en la partida, el que ya conoce alguien
+    {
+        const me = match.participants.find(p => p.isHuman), seer = me || match.participants.find(p => p.alive && p.foresight);
+        const far = foreseen(match, seer);
+        if (far) {
+            ctx.beginPath(); ctx.arc((far.x / 100) * w, (far.y / 100) * h, (far.radius / 100) * w, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(94, 234, 212, 0.95)'; ctx.lineWidth = 2.5 / mapZoom;
+            ctx.setLineDash([5 / mapZoom, 5 / mapZoom]); ctx.stroke(); ctx.setLineDash([]);
+        }
+    }
 
     renderMatchPlayersOnMap(ctx, match, w, h);
 
@@ -4034,6 +4045,15 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
                 ctx.fillRect(rx - 2, ry - 2, 4, 4);
             }
         });
+    }
+
+    // Vigías de tormentas (vigias.js): ámbar con el barómetro libre, gris si ya no
+    for (const v of match.vigias || []) {
+        const rx = (v.tx / 100) * w, ry = (v.ty / 100) * h, r = 6 / mapZoom;
+        ctx.beginPath(); ctx.arc(rx, ry, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#141c26'; ctx.fill();
+        ctx.strokeStyle = vigiaFree(v) ? '#ffb648' : '#94a3b8'; ctx.lineWidth = 2 / mapZoom; ctx.stroke();
+        ctx.beginPath(); ctx.arc(rx, ry, r * 0.35, 0, Math.PI * 2); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
     }
 
     // 2. Draw Storm Borders

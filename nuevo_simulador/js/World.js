@@ -871,6 +871,7 @@ function roofHeight(roof, mx, my, pad = 0) {
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {
     mueble: 'wood',
+    vigia: 'stone', vigiaConsola: 'metal',
     meteorito: 'stone', meteorShard: 'stone', fieldLab: 'metal', generator: 'metal', probe: 'metal', cableReel: 'wood',
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',
     pallets: 'wood', crates: 'wood', logPile: 'wood', hayBales: 'wood', bench: 'wood', picnic: 'wood', marketStall: 'wood',
@@ -1097,6 +1098,7 @@ export function initWorld() {
             ob.x = ((minX + maxX) / 2 + HALF) / S; ob.y = ((minZ + maxZ) / 2 + HALF) / S;
             const size = Math.max(maxX - minX, maxZ - minZ, ob.top - ob.g);
             ob.maxHp = ob.hp = Math.round(OBJ_HP[ob.mat] * (size < 1.5 ? 0.5 : size > 6 ? 1.5 : 1));
+            if (ob.name === 'vigia') ob.maxHp = ob.hp = 1500; else if (ob.name === 'vigiaConsola') ob.maxHp = ob.hp = 600;   // (que no los rompan de un tiro)
         }
 
         // Cada pieza sabe de qué objeto es: una vista que se crea después (el simulador tiene dos)

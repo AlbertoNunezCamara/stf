@@ -4,6 +4,7 @@
 //
 // Coordenadas: las de la simulación (mapa 0-100). Para apuntar se trabaja en metros:
 // X = x·8, Z = y·8 e Y = altura (igual que el mundo 3D, sin el desplazamiento de HALF).
+import { vigiaNear, startVigia, USE_R } from '../vigias.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
@@ -1152,6 +1153,7 @@ export function interact(match, p) {
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;
     else if (t.kind === 'door') World.doors?.toggle(t.ref, p);
+    else if (t.kind === 'vigia') startVigia(match, p, t.ref);
     else pickup(match, p, t.ref);
 }
 
@@ -1180,6 +1182,8 @@ export function nearestInteract(match, p) {
     const c = nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
     if (!best || best.kind !== 'loot') for (const d of World.doors?.list() || []) if (d.q.hp > 0 && Math.abs(d.z - z) < 2.5 && Math.abs(d.x - p.x) < DOOR_R && Math.abs(d.y - p.y) < DOOR_R) consider('door', d, DOOR_R);
+    const v = vigiaNear(match, p);
+    if (v && !p.vigia) consider('vigia', v, USE_R);
     return best;
 }
 

@@ -1,5 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
 import { flashGeometry } from '../Fx3D.js';
@@ -1104,6 +1105,7 @@ export class PlayView extends Viewer3D {
         const k = `<b>${esc(key)}</b>`;
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
         if (t.kind === 'door') return `Pulsa ${k} para ${t.ref.open ? 'cerrar' : 'abrir'} la puerta`;
+        if (t.kind === 'vigia') return `Pulsa ${k} para leer el barómetro: verás un círculo más toda la partida`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
@@ -1341,6 +1343,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`
             + (Human.canToggleGlider(p) ? ` · <b>${esc(K('jump'))}</b> para ${p.glider ? 'guardar' : 'abrir'} el ala delta` : '');
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
+        else if (p.vigia) prompt = 'Leyendo el barómetro… no te muevas';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
         else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
@@ -1970,6 +1973,24 @@ export class PlayView extends Viewer3D {
         return (ctx._storm = ctx.createPattern(c, 'repeat'));
     }
 
+    // Vigías de tormentas: rosa de tres cazoletas; ámbar si el barómetro está libre, gris si ya no
+    paintVigias(ctx, X, Y, match, big) {
+        const s = big ? 1.35 : 1;
+        for (const v of match.vigias || []) {
+            const free = vigiaFree(v);
+            ctx.save(); ctx.translate(X(v.tx), Y(v.ty, v.tx)); ctx.scale(s, s);
+            ctx.fillStyle = 'rgba(20,28,38,0.85)'; ctx.strokeStyle = free ? '#ffb648' : '#94a3b8'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = ctx.strokeStyle;
+            for (let i = 0; i < 3; i++) {
+                ctx.rotate(Math.PI * 2 / 3);
+                ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -4); ctx.stroke();
+                ctx.beginPath(); ctx.arc(0, -4.4, 2.2, -Math.PI / 2, Math.PI / 2); ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+
     // Dibuja el mapa en ctx (W px lógicos) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
     paintMap(ctx, W, x0, y0, span, match, p, big) {
         const sc = W / span, X = (u) => (u - x0) * sc, Y = (v, u) => (v - y0 - (u === undefined ? 0 : this.mapLift(u, v))) * sc;
@@ -2005,8 +2026,16 @@ export class PlayView extends Viewer3D {
             ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4; ctx.stroke();
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
+        // Un círculo más, para quien ha leído el barómetro de un Vigía (vigias.js)
+        const far = foreseen(match, p);
+        if (far) {
+            ctx.beginPath(); ctx.arc(X(far.x), Y(far.y), Math.max(0.3, far.radius) * sc, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 4; ctx.stroke();
+            ctx.strokeStyle = '#5eead4'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+        }
         // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
         this.paintNames(ctx, W, X, Y, sc, big, p);
+        this.paintVigias(ctx, X, Y, match, big);
         this.paintVans(ctx, X, Y, match, big);       // (encima de los nombres: que no las tapen)
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
