@@ -1,5 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
 import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
@@ -1557,8 +1558,8 @@ export class PlayView extends Viewer3D {
         if ((ev.shieldNow || 0) > 0 && p.shield <= 0 && p.alive) Sound.shieldBreak();
         ev.shieldNow = p.shield;
         const glide = !!(p.isFlying && p.glider);
-        if (glide && !ev.glide) Sound.gliderOpen();
-        else if (!glide && ev.glide && p.isFlying) Sound.gliderClose();
+        if (glide && !ev.glide) Sound.gliderOpen(this.foldOf(p));
+        else if (!glide && ev.glide && p.isFlying) Sound.gliderClose(this.foldOf(p));
         ev.glide = glide;
         if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
         ev.landAt = p._landedAt || 0;
@@ -1742,11 +1743,15 @@ export class PlayView extends Viewer3D {
             }
             Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
             Sound.setLoop('bus', alive && p.inBus ? 0.3 : 0);
-            Sound.setLoop('freefall', alive && p.isFlying ? (p.glider ? 0.25 : 0.55) : 0);
+            // Caída: el viento sube de volumen y de tono con la velocidad; con el ala abierta, aletea (más al girar)
+            const v = p._airV, fast = Math.max(0, Math.min(1, ((v ? Math.hypot(v.x, v.y, v.z) : 22) - 14) / 26)), fly = alive && p.isFlying;
+            Sound.setLoop('freefall', fly ? (p.glider ? 0.2 : 0.28 + 0.5 * fast) : 0, p.glider ? 0.9 : 0.85 + 0.45 * fast);
+            Sound.setLoop('flutter', fly && p.glider ? 0.35 + Math.min(0.35, Math.abs(this.actors.get(p.id)?.air?.roll || 0)) : 0);
             Sound.setLoop('river', water * 0.5);
             Sound.setLoop('storm', storm * 0.45);
             Sound.setLoop('chestHum', chest * 0.35);
         }
+        this.updateNearSounds(match, p, now);
         // Lo que se rompe cerca (árboles, coches, rocas, paredes...)
         const brk = World.breaks || [];
         const last = this._breakAt ?? (brk.length ? brk[brk.length - 1].at : 0);
@@ -1761,6 +1766,35 @@ export class PlayView extends Viewer3D {
         }
         if (brk.length) this._breakAt = Math.max(last, brk[brk.length - 1].at);
         else this._breakAt = last;
+    }
+
+    foldOf(e) { const a = this.actors.get(e.id); return a && a.sk ? gliderFold(this.gliderFor(a, e)) : 'ala'; }
+
+    // Puertas que alguien abre o cierra cerca, y rivales que abren el ala o aterrizan
+    updateNearSounds(match, p, now) {
+        const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
+        const pan = (o, d) => d > 0.05 ? (rx * (o.x - p.x) + ry * (o.y - p.y)) / d * Math.min(1, d) : 0;
+        const from = this._nearAt ?? now;
+        this._nearAt = now;
+        let n = 0;
+        for (const d of World.doors?.list() || []) {
+            if (!(d.at > from) || d.at > now || n > 2) continue;
+            const D = Math.hypot(d.x - p.x, d.y - p.y);
+            if (D > 3.5) continue;       // (hasta ~28 m)
+            n++;
+            Sound.door(d.open, 0.75 / (1 + D * 1.3), pan(d, D));
+        }
+        const st = this._airSnd || (this._airSnd = new Map()), high = (e) => e.isFlying && typeof e.airZ === 'number' ? e.airZ : (typeof e.z === 'number' ? e.z : 0);
+        for (const e of match.participants) {
+            if (e === p) continue;
+            const was = st.get(e.id), is = !e.alive || e.inBus ? 0 : !e.isFlying ? 1 : e.glider ? 3 : 2;   // 1 suelo, 2 caída libre, 3 con ala
+            if (was === is) continue;
+            st.set(e.id, is);
+            if (!was || !is || p.inBus) continue;
+            const D = Math.hypot(e.x - p.x, e.y - p.y), m = Math.hypot(D * S, high(e) - high(p));
+            if (is === 3 && m < 80) Sound.gliderOpen(this.foldOf(e), 0.6 / (1 + m / 18), pan(e, D), m > 30);
+            else if (is === 1 && was > 1 && m < 40) Sound.landFar(0.7 / (1 + m / 14), pan(e, D));
+        }
     }
 
     // Vida de lo dañado que tienes cerca (construcciones, edificios, árboles, rocas...): "150/200"

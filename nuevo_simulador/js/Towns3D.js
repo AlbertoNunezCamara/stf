@@ -496,6 +496,7 @@ export function toggleDoor(d, who = null, side = 0) {
     if (!d || d.q.hp <= 0) return;
     if (!d.open && d.t === 0) d.side = side || swingSide(d, who);   // (solo se cambia de lado cerrada del todo)
     d.open = !d.open;
+    d.at = Date.now();              // (la vista del jugador la hace sonar: PlayView.updateNearSounds)
     if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
     animating.add(d);
     if (!rafOn && typeof requestAnimationFrame !== 'undefined') { rafOn = true; lastT = performance.now(); requestAnimationFrame(animateDoors); }
