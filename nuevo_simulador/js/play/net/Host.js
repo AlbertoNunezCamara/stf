@@ -147,6 +147,7 @@ export class HostSession {
         if (!p || !p.alive || !this.match) return;
         // En el dirigible manda el anfitrión (y lo que mandó el invitado antes de saber que ya saltó, no vale)
         if (p.inBus || st.inBus || st.dead) return;   // (dead: aún no sabe que ha reaparecido)
+        if (p.buildMode && 'buildMode' in st && !st.buildMode) Human.drawWeapon(p);   // (deja de construir: saca el arma)
         for (const f of STATE_FIELDS) if (f in st) p[f] = st[f];
         if (p.input) { p.input.dx = +st.dx || 0; p.input.dy = +st.dy || 0; p.input.sprint = !!st.sprint; }
         p._frameAt = Date.now();    // su movimiento lo hace su navegador (Human.tick no lo mueve)

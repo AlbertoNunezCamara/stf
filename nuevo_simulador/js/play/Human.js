@@ -649,6 +649,10 @@ export function selectSlot(p, slot) {
     p._switchAt = p._equipAt = Date.now();
 }
 
+// Al dejar de construir o de editar se vuelve a sacar el arma: tarda lo mismo que al cambiar a ella
+// (EQUIP_MS) en poder disparar
+export const drawWeapon = (p) => { p._equipAt = Date.now(); };
+
 export function cycleSlot(p, step) {
     const usable = ['PICKAXE', ...order(p)].filter(s => s === 'PICKAXE' || p.inventory[s]);
     const i = Math.max(0, usable.indexOf(p.held));
@@ -1480,6 +1484,7 @@ export function endEdit(p) {
     delete p.editing.piece._edit;
     if (p.editing.piece.editBy === p.id) delete p.editing.piece.editBy;
     p.editing = null;
+    drawWeapon(p);
 }
 
 // Recargar en edición: la pieza vuelve a estar entera

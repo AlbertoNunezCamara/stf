@@ -241,6 +241,7 @@ export class PlayView extends Viewer3D {
         this.buildKind = kind;
         if (kind) this.lastBuildKind = kind;
         if (p) {
+            if (p.buildMode && !kind) Human.drawWeapon(p);
             p.buildMode = kind;
             if (kind) Human.cancelUse(p);
             p._switchAt = Date.now();
