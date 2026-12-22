@@ -20,7 +20,7 @@ import * as Loot from '../Loot.js';
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
 const saveNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) { /* nada */ } };
-const CAM_DIST = 6.4, CAM_DIST_AIM = 3.8, CAM_DIST_AIR = 11, CAM_DIST_BUS = 42;
+const CAM_DIST = 4.5, CAM_DIST_AIM = 2.9, CAM_DIST_AIR = 11, CAM_DIST_BUS = 42;
 // Campo de visión vertical (grados): 50,5 son 80° a lo ancho en 16:9
 const FOV = { base: 50.5, aim: 36, sprint: 53, slide: 55, glide: 58, dive: 70, bus: 70 };
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
@@ -604,7 +604,7 @@ export class PlayView extends Viewer3D {
         let focus, dist;
         const a = this.actors.get(p.id);
         // Estado suavizado de la cámara: distancia, hombro, altura del foco
-        const cs = this._cam || (this._cam = { dist: null, side: 1.0, up: 1.95, fy: null, bus: false });
+        const cs = this._cam || (this._cam = { dist: null, side: 0.75, up: 1.9, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
@@ -613,10 +613,10 @@ export class PlayView extends Viewer3D {
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.8 : 1.0) - cs.side) * ease(12);
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
-            const low = p.sliding ? 0.8 : p.crouched && !p.airborne ? 0.5 : 0;
-            cs.up += ((aimCam ? 1.75 : 1.95) - low - cs.up) * ease(12);
+            const low = p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
+            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(12);
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
