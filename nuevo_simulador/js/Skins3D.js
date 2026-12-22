@@ -9,6 +9,7 @@
 // del esqueleto se llevan allí con IK de dos huesos).
 import * as THREE from 'three';
 import { getSkin, activeList } from './SkinStore.js';
+import { dress } from './Outfit3D.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
 export const SKIN_H = 2.7;          // altura del personaje (en unidades del muñeco, antes de CHAR_SCALE)
@@ -271,20 +272,13 @@ function split(clip) {
     return s;
 }
 
-export function makeSkinned(skinId, tint) {
+export function makeSkinned(skinId, tint, seed = 0) {
     const def = lib.skins.get(skinId) || lib.skins.get('m');
     if (!def) return null;
     const root = SkeletonUtils.clone(def.holder);
     const bones = {};
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
-    if (def.tintable && tint) {
-        root.traverse(o => {
-            if (o.isMesh && o.material && /main/i.test(o.material.name)) {
-                o.material = o.material.clone();
-                o.material.color.set(tint);
-            }
-        });
-    }
+    if (def.tintable && tint) dress(root, tint, seed);   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
     const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
     // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
