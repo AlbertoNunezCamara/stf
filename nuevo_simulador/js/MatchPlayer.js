@@ -8,6 +8,7 @@ import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
 import * as Foresee from './ai/Foresee.js';
+import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
@@ -368,6 +369,7 @@ export class MatchPlayer {
         if (this.inBus) {
             this.x = bus.x;
             this.y = bus.y;
+            if (!this._land && match) Landing.plan(match, this);   // cuándo salta y cómo cae, según su nivel
             if (bus.progress >= this.jumpProgress) {
                 this.inBus = false;
                 this.isFlying = true;
@@ -381,7 +383,8 @@ export class MatchPlayer {
         if (this.isFlying) {
             this.intent = 'Flying';
             this.lastDecision = 'Cayendo a su spot';
-            // Caída libre y planeador hacia su spot, igual que el humano con piloto automático
+            // Caída libre y ala delta hacia su spot, con la física del jugador y las decisiones de ai/Landing.js
+            Landing.steer(this, now);
             if (Human.dropStep(this, dtSec)) {
                 this.isFlying = false;
                 this.speed = this.normalSpeed;

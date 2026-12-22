@@ -195,6 +195,7 @@ export function tick(p, match, dt, now, storm, bus) {
 // La velocidad cambia poco a poco (inercia).
 const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
+export const FALL = { SKY_H, SKY_V, DIVE_V: SKY_V_DIVE, DIVE_H, GLIDE_H, GLIDE_V };   // (ai/Landing.js)
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
 const GLIDE_REACH = GLIDER_AT / GLIDE_V * GLIDE_H;        // m que se recorren con el planeador
 // Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
@@ -222,11 +223,17 @@ export function dropStep(p, dt, inp = null) {
     const h = p.airZ - ground(p.x, p.y);
     p.glider = gliderOpen(p, h, inp);
     let hx = 0, hy = 0, hv = 0, vz;
-    const tgt = p._drop || (typeof p.finalTargetX === 'number' ? { x: p.finalTargetX, y: p.finalTargetY } : null);
+    const L = !inp && p._land;                             // plan de caída del bot (ai/Landing.js)
+    const tgt = p._drop || L || (typeof p.finalTargetX === 'number' ? { x: p.finalTargetX, y: p.finalTargetY } : null);
     if ((!inp || (p._drop && !p._manualFly)) && tgt) {
         const dx = (tgt.x - p.x) * S, dy = (tgt.y - p.y) * S, D = Math.hypot(dx, dy);
         if (D > 0.3) { hx = dx / D; hy = dy / D; }
         if (p.glider) { hv = Math.min(GLIDE_H, D * 0.7); vz = GLIDE_V; }
+        else if (L) {                                                                // bots: como el jugador, o plano o picando
+            const hT = Math.min(h, p.airZ - ground(tgt.x, tgt.y));                   // (si su sitio está más alto, le queda menos caída)
+            const far = D > (Math.max(0, hT - GLIDER_AT) / SKY_V_DIVE * DIVE_H + GLIDE_REACH * 0.7) * L.dive;
+            hv = far ? SKY_H : Math.min(DIVE_H, D * 0.7); vz = far ? SKY_V : SKY_V_DIVE;
+        }
         else if (D > dropReach(h) * 0.8) { hv = SKY_H; vz = SKY_V; }                 // lejos: plano, a recorrer
         else {                                                                       // le sobra altura: picar
             const t = Math.max(0.5, (h - GLIDER_AT) / SKY_V_DIVE);
