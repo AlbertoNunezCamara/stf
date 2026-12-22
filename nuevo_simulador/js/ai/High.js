@@ -24,7 +24,7 @@ const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const st = Builds.stat;
 const H = Builds.LEVEL_H;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const CLIMB = new Set(['HIGH', 'FIGHT', 'THIRD']);
+const CLIMB = new Set(['HIGH', 'FIGHT', 'THIRD', 'PAIR']);
 const NEAR = 7;                              // (a esta distancia, estar por encima manda)
 
 // ¿Es ya el final? (zonas finales, o quedan pocos y la zona es pequeña)
