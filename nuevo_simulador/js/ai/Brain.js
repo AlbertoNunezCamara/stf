@@ -1588,7 +1588,7 @@ function moveStyle(match, p, b, now, move) {
         const fire = b.fire && now - b.fire.last < 1800 && !b.fire.counter;
         let sprint = false, crouch = false;
         if (!busy && !still && g) {
-            const far = hyp(p.x, p.y, move.x, move.y) > 1.2;
+            const far = hyp(p.x, p.y, move.x, move.y) > 1.2 || (g.type === 'PAIR' && p.teammate && hyp(p.x, p.y, p.teammate.x, p.teammate.y) > 1.2);   // (PAIR: sigue el rastro de cerca, pero su compañero está lejos)
             if (far) {
                 if (SPRINT_GOALS.has(g.type)) sprint = true;
                 else if (g.type === 'ROTATE') sprint = (b.ctx && b.ctx.rotUrgency > 0.25) || hyp(p.x, p.y, g.x, g.y) > 6;

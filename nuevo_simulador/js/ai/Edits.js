@@ -281,6 +281,7 @@ function maybeDrop(match, p, now) {
     if (s < 0.35 || rnd() > 0.35 + s * 0.6) return;    // los malos ni se lo plantean (bajan andando)
     const z = zOf(p);
     if (World.heightAt(g.x, g.y) > z - 2) return;       // a donde va no está más bajo
+    if (g.type === 'PAIR' && p.teammate && zOf(p.teammate) > z - 2) return;   // (su compañero está aquí arriba: no se tira)
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
     const q = (match.builds || []).find(o => o.kind === 'floor' && o.gx === gx && o.gy === gy && Builds.isMine(o, p) && Math.abs(Builds.bottomOf(o) + 0.2 - z) < 0.35);
     if (!q || entryOf(p, q)) return;

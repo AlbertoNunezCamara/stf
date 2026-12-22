@@ -47,7 +47,7 @@ export function sync(p) {
 
 // Utilidades del cerebro (Brain.js las pasa al cargar: así no hay import circular)
 let H = null;
-export function init(helpers) { H = helpers; Pair.init({ ...helpers, sync }); }
+export function init(helpers) { H = helpers; Pair.init({ ...helpers, sync, humanTarget }); }
 
 // ---------- quién manda ----------
 export function leaderOf(match, p) {
@@ -192,7 +192,7 @@ export function goals(match, p, b, c, add, now) {
     const far = apart ? 40 : humanLead ? 1.8 : (lootingSpot ? 4 : late ? 0.8 : 1.3) * (1.5 - k * 0.8) * (b.loner.on ? 2.5 : 1);
     b.duoFar = lootingSpot || b.loner.on ? null : far;
     // Rotando y en el late, como uno solo: por donde va el IGL y en sus mismos cubos (ai/Pair.js)
-    const pair = Pair.goals(match, p, b, c, L, add);
+    const pair = Pair.goals(match, p, b, c, L, add, o && o.type !== 'attack' ? o : null);
     Pair.pushGoal(match, p, b, c, add, now);
     if (pair) { /* (va con él) */ } else if (L && L !== p) {
         if (dm > far) add('FOLLOW', (humanLead ? 0.65 : 0.4 + k * 0.35) + Math.min(0.7, (dm - far) / (humanLead ? 5 : 6)) + (closed ? 0.08 : 0), { x: mate.x, y: mate.y, far, why: humanLead ? `Sigue a su IGL ${mate.nombre}` : `Va con ${mate.nombre}, que lleva las rotaciones` });
@@ -428,7 +428,9 @@ export function filter(match, p, b, opts, c, now) {
         if (op.type === 'ROTATE') { if (c.rotUrgency < 0.8) op.score -= 0.45; continue; }
         if (op.x == null) continue;
         const dH = hyp(op.x, op.y, L.x, L.y);
-        if (dH > 5) op.score -= Math.min(0.7, (dH - 5) * 0.07);
+        // (picar, un cofre, un objeto: lo que tenga a mano al lado del jugador; nada de irse lejos a por ello)
+        const lim = Phase.stage(match) >= 1 ? 2 : 4;
+        if (dH > lim) op.score -= Math.min(0.8, (dH - lim) * 0.12);
     }
 }
 
@@ -535,6 +537,7 @@ export function tick(match, p, b, now) {
     // Rastro por el que pasa (el compañero lo sigue: mismas rampas y túneles)
     if (b.goal && b.goal.type !== 'PAIR') p._pairGo = false;
     Pair.track(p, b, now);
+    Pair.watch(match, p, b, now);   // (el jugador: por dónde va y qué hace)
     Pair.breaks(match, p, b, now);
     if (!up(mate)) {
         p._duoDir = null; p._duoRide = false;
