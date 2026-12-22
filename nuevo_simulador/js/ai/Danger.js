@@ -102,7 +102,7 @@ function lead(p, b, r) {
 }
 
 // Camino de rotación hacia r: devuelve un punto intermedio (desvío) o null (ir recto)
-export function route(match, p, b, r, now, urgency, inZone) {
+export function route(match, p, b, r, now, urgency, inZone, near = 0) {
     if (!World.ready) return null;
     const L0 = lead(p, b, r);
     if (L0) {
@@ -120,7 +120,7 @@ export function route(match, p, b, r, now, urgency, inZone) {
     const pos = Builds.stat(p, 'positioning');
     // Los que se posicionan peor replanifican menos (y a veces ni miran)
     const every = 1200 + (1 - pos) * 2500;
-    b.dRoute = { tx: r.x, ty: r.y, until: now + every, wp: null };
+    b.dRoute = { tx: r.x, ty: r.y, until: now + every, wp: null, near };
     const L = hyp(p.x, p.y, r.x, r.y);
     const wit = clamp(pos * 0.6 + Builds.stat(p, 'gameSense') * 0.4);
     // Con prisa ya no da rodeos, pero sigue sin pasar por encima de nadie: esquiva al que tiene delante

@@ -1683,6 +1683,12 @@ function actInner(match, p, now) {
         // Encuentro de cerca que nadie ha buscado (aún no le dispara) al principio de unas grands:
         // no se lía a tiros por reflejo, lo valora (ver closeCall); si no le compensa, se aparta
         if (cand && cand !== att && !closeCall(match, p, b, cand, td, now)) cand = null;
+        // Rotando se topan los dos a tiro de escopeta y el otro también le ha visto: aquí no hay "sigo a lo
+        // mío"; el que dispara primero suele ganar (los que leen bien la pelea lo saben)
+        if (!cand && moving && threat && td < 2.2 && em && memVisible(em, now) && hasGun(p)) {
+            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < 0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3 };
+            if (b.meetGun.yes) cand = threat;
+        }
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
     };
     if (p.isBoxed && !p.isHealing && now >= (b.coverUntil || 0) && !['HEAL', 'HOLD', 'DISENGAGE', 'REVIVE'].includes(g.type)) { p.isBoxed = false; p.boxTimer = 0; }
@@ -1714,8 +1720,10 @@ function actInner(match, p, now) {
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
             if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             rotCover(match, p, b, now);
+            // Le aparece alguien cerca: replantea el camino ya, no cuando toque
+            if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
             if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
-            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone) || { x: r.x, y: r.y };
+            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y };
         }
         case 'PICKUP': {
             selfDefense();
@@ -2274,16 +2282,35 @@ function farmCover(match, p, b, now) {
 // Rotación protegida: rotando y le están disparando (o le apunta uno de cerca), pone una pared
 // hacia el que le da en la casilla que pisa (y techo si está más alto). Solo entonces: tapar cada
 // casilla "por si acaso" le vaciaba los materiales. Los buenos casi siempre; los malos, a veces.
+// Rotando, alguien cerca que le puede ver y aún no le ha disparado: el que sabe pone la pared antes,
+// no después del primer escopetazo. Tarda en darse cuenta según sus reflejos y percepción
+function rotThreat(match, p, b, now) {
+    let e = null, ed = 3.4;
+    for (const m of b.mem.values()) {
+        if (!memVisible(m, now) || !isFoe(p, m.ref) || m.ref.isKnocked || !m.ref.alive) continue;
+        if (m.fighting && m.fighting !== p) continue;             // (está a lo suyo: a pasar de largo)
+        const d = hyp(p.x, p.y, m.ref.x, m.ref.y);
+        if (d < ed) { ed = d; e = m.ref; }
+    }
+    if (!e || Choice.allIn(b, e.id, now)) { b.rotSee = null; return null; }
+    if (!b.rotSee || b.rotSee.id !== e.id) b.rotSee = { id: e.id, at: now + 450 - st(p, 'reflexes') * 170 - st(p, 'perception') * 150 + rnd() * 150 };
+    if (now < b.rotSee.at) return null;
+    return Heal.outOfSight(match, p, e, now) ? null : e;
+}
 function rotCover(match, p, b, now) {
-    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
-    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : Choice.shy(p, b, now);
+    if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 20 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
+    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : Choice.shy(p, b, now) || rotThreat(match, p, b, now);
     if (!att) return;
     b.rotCoverAt = now + 250;
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), key = gx + ',' + gy;
     if (b.rotCoverTile === key) return;
     b.rotCoverTile = key;
     const e = b.mem.get(att.id);
-    if (!e || hyp(p.x, p.y, e.x, e.y) < 1.2) return;
+    if (!e || hyp(p.x, p.y, e.x, e.y) < 0.3) return;
+    if (Builds.tileOf(e.x) === gx && Builds.tileOf(e.y) === gy) return;
+    // (delante de sus narices, no: se cortaría el paso él mismo)
+    const v = Math.hypot(p.vx || 0, p.vy || 0), dd = hyp(p.x, p.y, e.x, e.y) || 1;
+    if (v > 0.012 && ((e.x - p.x) * p.vx + (e.y - p.y) * p.vy) / (v * dd) > 0.8) return;
     const posS = st(p, 'positioning'), bs = st(p, 'build');
     if (rnd() > 0.2 + bs * 0.45 + posS * 0.35) return;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
