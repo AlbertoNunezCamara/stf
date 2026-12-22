@@ -154,7 +154,7 @@ export class GuestSession {
         const step = () => {
             const me = this.me;
             if (!me || this.closed || !me.isShockwaving || !me.sw) { this._swRaf = 0; return; }
-            me.tickShockwave(Date.now());
+            me.tickShockwave(Date.now(), this.match, true);
             if (typeof me._swZ === 'number') me.z = me._swZ;
             me.vz = 0; me.airborne = false; me._fallFrom = null;
             this._swRaf = requestAnimationFrame(step);
