@@ -82,7 +82,7 @@ export function wantCoverShot(match, p, e, mem, now) {
     const w = weaponFor(p, d);
     if (!w || d > rangeOf(w.type)) return false;
     const ob = obstacleBetween(p, e);
-    if (!ob) return false;
+    if (!ob || (ob.obj && ob.obj.fixed)) return false;            // (nada, o algo indestructible, como un Vigía)
     // Lo que le tapa a él (cerca del rival), no la cobertura propia
     let yes = ob.t > 0.45;
     if (yes) {
