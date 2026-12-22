@@ -3,7 +3,8 @@
 // mango), la cabeza en +Z y extendida a lo largo de Y. Si sale al revés, en el editor se puede dar la
 // vuelta (flip) o girar 90° (roll); se guarda con el pico.
 import * as THREE from 'three';
-import { getSkin, activeList } from './SkinStore.js';
+import { getSkin, activeList, CAST_LIST } from './SkinStore.js';
+import { castPick } from './CastPicks3D.js';
 
 const PICK_LEN = 1.1, GRIP = 0.2;     // largo total y dónde se agarra (unidades del muñeco); el del juego, con la cabeza ancha, se ve parecido
 const cache = new Map();             // id -> Group normalizado
@@ -80,6 +81,7 @@ export async function parsePick(data, opts) {
 
 export async function loadPick(id) {
     if (cache.has(id)) return cache.get(id);
+    if (id.startsWith('pico:')) { const g = castPick(id.slice(5)); if (g) cache.set(id, g); return g; }   // (los del reparto)
     const rec = await getSkin(id);
     if (!rec) throw new Error('No existe el pico ' + id);
     const g = await parsePick(rec.data, { flip: rec.flip, roll: rec.roll, size: rec.scale || 1 });
@@ -87,8 +89,8 @@ export async function loadPick(id) {
     return g;
 }
 export const forgetPick = (id) => cache.delete(id);
-export const pickModel = (id) => cache.get(id) || null;
-export const loadedPickIds = () => [...cache.keys()];
+export const pickModel = (id) => cache.get(id) || (id.startsWith('pico:') ? castPick(id.slice(5)) : null);
+export const loadedPickIds = () => [...new Set([...cache.keys(), ...CAST_LIST.map(c => 'pico:' + c.id)])];
 
 // Los picos que se van a usar en la partida (el tuyo y, con «todas», los de los bots)
 export const picksReady = (async () => {
