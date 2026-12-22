@@ -331,6 +331,7 @@ export function breakObject(mat = 'wood', vol = 0.7, pan = 0) {
     if (!sample('break_' + (mat in { wood: 1, stone: 1, metal: 1, glass: 1 } ? mat : 'wood'), vol, pan, { rate: 0.85 })) noise(out(vol, pan), ctx.currentTime, 0.3, 500, 0.8, 0.8);
 }
 export function gliderOpen() { if (ready()) sample('glider', 0.6, 0, { jitter: 0.04 }); }
+export function gliderClose() { if (ready()) sample('glider', 0.3, 0, { rate: 1.5, jitter: 0.04 }); }
 export function land(hard) { if (ready()) sample(hard ? 'fall' : 'land', hard ? 0.8 : 0.6, 0, { jitter: 0.05 }); }
 export function explosion(vol = 1, pan = 0) {
     if (!ready() || vol < 0.02) return;

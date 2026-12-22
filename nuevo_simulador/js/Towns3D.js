@@ -5670,6 +5670,7 @@ function placeElement(e, t, out, pieceMap, parts, only, tagParts) {
             c.prop.items.push(c);
         }
         if (it.mdl) { c.mdl = it.mdl; c.mdlK = it.mdlK; }
+        if (it.roof) c.roof = { ...it.roof, x: c[0], y: c[1], z: c[2], ry: c[8] };   // forma del tejado, para pisarlo (World.roofCells)
         if (it.door) c.door = { inward: it.door.inward, leaf: it.door.leaf, main: it.door.main };
         c.el = e.id;
         if (part) c.part = part.id;

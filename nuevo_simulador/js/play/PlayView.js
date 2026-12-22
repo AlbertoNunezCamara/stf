@@ -320,6 +320,7 @@ export class PlayView extends Viewer3D {
             const m = this.match;
             if (act === 'jump' && !repeat) {
                 if (p.inBus) p.input.jump = true;      // saltar del dirigible
+                else if (p.isFlying) Human.toggleGlider(p);   // abrir / guardar el ala delta
                 else p.input.jumpAt = p.input.climbAt = Date.now();   // (climbAt, para trepar, no se renueva al mantener) salto con margen: vale pulsarlo justo antes de aterrizar
             }
             if (act === 'crouch' && !repeat) Human.crouchPress(p);   // agacharse / deslizarse esprintando
@@ -1359,7 +1360,8 @@ export class PlayView extends Viewer3D {
             ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
             : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;
         else if (p.isFlying && p._drop && !p._manualFly) prompt = `Cayendo a <b>${esc(p.spot)}</b> · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir tú`;
-        else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`;
+        else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`
+            + (Human.canToggleGlider(p) ? ` · <b>${esc(K('jump'))}</b> para ${p.glider ? 'guardar' : 'abrir'} el ala delta` : '');
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
         else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
@@ -1555,6 +1557,7 @@ export class PlayView extends Viewer3D {
         ev.shieldNow = p.shield;
         const glide = !!(p.isFlying && p.glider);
         if (glide && !ev.glide) Sound.gliderOpen();
+        else if (!glide && ev.glide && p.isFlying) Sound.gliderClose();
         ev.glide = glide;
         if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
         ev.landAt = p._landedAt || 0;
