@@ -26,6 +26,7 @@ window.addEventListener('stf-skins', async () => {
     for (const id of ACTIVE.picks.me) if (id !== 'default') await loadPick(id).catch(() => { });
     skinsVersion++;
 });
+import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
 import { poseAir, groundGlider } from './Air3D.js';
 import { gliderIds } from './Gliders3D.js';
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
@@ -475,16 +476,8 @@ export class Viewer3D {
         this.nextRing.visible = false;
         scene.add(this.nextRing);
 
-        // Bus de batalla: cuerpo + globo
-        const bus = this.bus = new THREE.Group();
-        const busBody = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 10), new THREE.MeshStandardMaterial({ color: '#2563eb' }));
-        const busRoof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.6, 10.2), new THREE.MeshStandardMaterial({ color: '#f8fafc' }));
-        busRoof.position.y = 2.2;
-        const balloon = new THREE.Mesh(new THREE.SphereGeometry(6, 20, 14), new THREE.MeshStandardMaterial({ color: '#38bdf8' }));
-        balloon.scale.set(1, 0.8, 1.4);
-        balloon.position.y = 11;
-        bus.add(busBody, busRoof, balloon);
-        scene.add(bus);
+        // Autocar volador: el mismo en todos los modos
+        scene.add(this.bus = makeSkyCoach());
 
         // Trazadoras de balas (un único LineSegments que se reescribe cada frame)
         this.maxTracers = 256;
@@ -841,6 +834,7 @@ export class Viewer3D {
         if (!visible) return;
         this.bus.position.set(toWorldX(b.x), BUS_ALT, toWorldZ(b.y));
         this.bus.rotation.y = Math.atan2(b.endX - b.startX, b.endY - b.startY);
+        animateSkyCoach(this.bus, performance.now() / 1000);
     }
 
     updateChests(match) {

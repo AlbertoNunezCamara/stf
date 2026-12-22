@@ -277,28 +277,6 @@ export class PlayView extends Viewer3D {
         g.visible = true;
     }
 
-    // ---------- Mundo: el autobús volador es aquí un dirigible ----------
-    buildWorld() {
-        super.buildWorld();
-        const b = this.bus;
-        while (b.children.length) b.remove(b.children[0]);
-        const hull = new THREE.Mesh(new THREE.SphereGeometry(5, 24, 16), new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.6 }));
-        hull.scale.set(1, 1, 3.2);
-        hull.position.y = 9;
-        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(5.05, 5.05, 2, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide }));
-        stripe.rotation.x = Math.PI / 2;
-        stripe.scale.set(1, 1, 1);
-        stripe.position.y = 9;
-        const gondola = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 8), new THREE.MeshStandardMaterial({ color: '#334155' }));
-        gondola.position.y = 2.6;
-        const finMat = new THREE.MeshStandardMaterial({ color: '#f97316' });
-        const finV = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5, 3), finMat);
-        finV.position.set(0, 12, -14);
-        const finH = new THREE.Mesh(new THREE.BoxGeometry(9, 0.4, 3), finMat);
-        finH.position.set(0, 9, -14);
-        b.add(hull, stripe, gondola, finV, finH);
-    }
-
     // ---------- Entrada ----------
     initKeyboard() {
         this.keys = new Set();
