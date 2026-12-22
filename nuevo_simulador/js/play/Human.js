@@ -18,7 +18,7 @@ const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
-const GLIDER_AT = 60;                                     // metros sobre el suelo: se abre el planeador
+export const GLIDER_AT = 60;                              // metros sobre el suelo: el ala delta se abre sola (y ya no se puede guardar)
 const SWING_MS = 420;
 const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
@@ -122,7 +122,7 @@ export function tick(p, match, dt, now, storm, bus) {
             inp.jump = false;
             p.inBus = false;
             p.isFlying = true;
-            p.airZ = BUS_ALT; p._airV = null;
+            p.airZ = BUS_ALT; p._airV = null; p.glider = false;
             // Si el dirigible le echa al final del trayecto (fuera del mapa), cae en el borde
             p.x = Math.max(1, Math.min(99, p.x));
             p.y = Math.max(1, Math.min(99, p.y));
@@ -189,8 +189,10 @@ export function tick(p, match, dt, now, storm, bus) {
 
 // ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
 // En m y m/s. Caída libre: hasta 30 m/s en horizontal bajando a 14 m/s; sin moverse, 22 m/s; picando
-// (adelante mirando abajo) 38 m/s. A GLIDER_AT m del suelo se abre solo el planeador: 16 m/s en
-// horizontal y 6,5 m/s hacia abajo. La velocidad cambia poco a poco (inercia).
+// (adelante mirando abajo) 38 m/s. Con el ala delta: 16 m/s en horizontal y 6,5 m/s
+// hacia abajo (más lento, pero por metro de altura llega más lejos). Se abre y se guarda cuando se
+// quiera (toggleGlider; los bots, con p.wantGlider) y a GLIDER_AT m del suelo se abre sola.
+// La velocidad cambia poco a poco (inercia).
 const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
@@ -200,12 +202,25 @@ const dropReach = (h) => Math.max(0, h - GLIDER_AT) / SKY_V * SKY_H + Math.min(h
 
 // Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
 // finalTarget): en recto si está lejos y picando si le sobra altura. Devuelve true al tocar suelo.
+const gliderOpen = (p, h, inp) => h < GLIDER_AT || !!(inp ? p.glider : p.wantGlider);
+
+// Tecla de saltar en el aire: abre o guarda el ala delta
+const GLIDER_GAP = 250;   // ms entre abrir y guardar
+export function toggleGlider(p, now = Date.now()) {
+    if (!p || !p.alive || !p.isFlying || paused() || now - (p._gliderAt || 0) < GLIDER_GAP) return false;
+    if (!canToggleGlider(p)) return false;
+    p.glider = !p.glider;
+    p._gliderAt = now;
+    return true;
+}
+export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= GLIDER_AT;
+
 export function dropStep(p, dt, inp = null) {
     const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
     if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
     const v = p._airV || (p._airV = { x: 0, y: 0, z: -6 });
     const h = p.airZ - ground(p.x, p.y);
-    p.glider = h < GLIDER_AT;
+    p.glider = gliderOpen(p, h, inp);
     let hx = 0, hy = 0, hv = 0, vz;
     const tgt = p._drop || (typeof p.finalTargetX === 'number' ? { x: p.finalTargetX, y: p.finalTargetY } : null);
     if ((!inp || (p._drop && !p._manualFly)) && tgt) {
@@ -234,9 +249,9 @@ export function dropStep(p, dt, inp = null) {
     p.y = Math.max(0.5, Math.min(99.5, p.y + v.y * dt / S));
     p.airZ += v.z * dt;
     const g = ground(p.x, p.y);
-    p.glider = p.airZ - g < GLIDER_AT;
+    p.glider = gliderOpen(p, p.airZ - g, inp);
     if (p.airZ > g + 0.2) return false;
-    p.airZ = g; p._airV = null; p.glider = false;
+    p.airZ = g; p._airV = null; p.glider = p.wantGlider = false;
     return true;
 }
 

@@ -12,7 +12,7 @@ export const ACTIONS = [
     { id: 'left', label: 'Izquierda', group: 'Movimiento', def: 'KeyA' },
     { id: 'right', label: 'Derecha', group: 'Movimiento', def: 'KeyD' },
     { id: 'sprint', label: 'Esprintar (mantener)', group: 'Movimiento', def: 'ShiftLeft' },
-    { id: 'jump', label: 'Saltar / trepar / saltar del dirigible', group: 'Movimiento', def: 'Space' },
+    { id: 'jump', label: 'Saltar / trepar / saltar del dirigible / ala delta', group: 'Movimiento', def: 'Space' },
     { id: 'crouch', label: 'Agacharse (esprintando: deslizarse)', group: 'Movimiento', def: 'ControlLeft' },
     { id: 'fire', label: 'Disparar / usar / colocar', group: 'Combate', def: 'Mouse0' },
     { id: 'aim', label: 'Apuntar (en construcción: material)', group: 'Combate', def: 'Mouse2' },
