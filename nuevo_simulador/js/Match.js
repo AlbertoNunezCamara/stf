@@ -1,3 +1,4 @@
+import { makeVigias, tickVigias } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, REBOOT_VAN_SPOTS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { MatchPlayer, JUMP_MS } from './MatchPlayer.js';
 import { World } from './World.js';
@@ -227,6 +228,9 @@ export class Match {
         // Loot en el suelo (Loot.js)
         this.floorLoot = [];
 
+        // Vigías de tormentas: quien lea el barómetro ve un círculo más (vigias.js)
+        this.vigias = makeVigias();
+
         this.updateStormTargets();
         this.log("Partida Iniciada - Autobús despechando", "system");
     }
@@ -303,67 +307,75 @@ export class Match {
         this.storm.prevRadius = this.storm.radius;
         this.storm.targetRadius = config.radius;
 
-        const R = config.radius;
-
         if (this.phaseIndex === 0) {
             // First circle must be fully inside Map Bounds (0-100)
-            const minC = Math.max(this.MAP_MARGIN, R);
+            const R = config.radius, minC = Math.max(this.MAP_MARGIN, R);
             const maxC = Math.min(100 - this.MAP_MARGIN, 100 - R);
             this.storm.targetX = minC + Math.random() * (maxC - minC);
             this.storm.targetY = minC + Math.random() * (maxC - minC);
         } else {
-            let tx, ty;
-            const kind = config.kind || phaseKind(config, this.phaseIndex);
-            if (kind === 'inside') {
-                // Phases 1-3: Safe zones (center inside previous circle)
-                const maxOffset = Math.max(0, this.storm.prevRadius - R);
-                const ang = Math.random() * Math.PI * 2;
-                const dist = Math.random() * maxOffset;
-                tx = this.storm.prevX + Math.cos(ang) * dist;
-                ty = this.storm.prevY + Math.sin(ang) * dist;
-            } else if (kind === 'edge') {
-                // Phase 4: 50/50 Zone (center is exactly on the edge of current safe zone)
-                const ang = Math.random() * Math.PI * 2;
-                const dist = this.storm.prevRadius; // Center on the edge
-                tx = this.storm.prevX + Math.cos(ang) * dist;
-                ty = this.storm.prevY + Math.sin(ang) * dist;
-            } else {
-                // Phases 5+: Moving Zones: el centro se desplaza siempre la misma distancia (moveDist);
-                // se prueba en varias direcciones hasta caer en tierra lejos del borde del mapa
-                const dist = config.moveDist || 4, a0 = Math.random() * Math.PI * 2;
-                for (let i = 0; i < 24; i++) {
-                    const ang = a0 + i * Math.PI * 2 / 24;
-                    tx = this.storm.prevX + Math.cos(ang) * dist;
-                    ty = this.storm.prevY + Math.sin(ang) * dist;
-                    if (getMapType(tx, ty) !== 'WATER' && getMapChar(tx, ty) !== '0' && !this.isNearMapEdge(tx, ty)) break;
-                }
-            }
-
-            // STricter Water Clamp: We REALLY don't want water centers
-            tx = Math.max(R + 5, Math.min(100 - (R + 5), tx));
-            ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
-
-            // Intensive land finding
-            if (kind !== 'moving' && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
-                for (let r = 2; r < 25; r += 2) {
-                    let found = false;
-                    for (let a = 0; a < 12; a++) {
-                        let ang = (a / 12) * Math.PI * 2;
-                        let nx = tx + Math.cos(ang) * r;
-                        let ny = ty + Math.sin(ang) * r;
-                        // USER REQUEST: Storm center cannot be '0' (Deep Water)
-                        if (getMapType(nx, ny) !== 'WATER' && getMapChar(nx, ny) !== '0' && nx > R && nx < 100 - R && ny > R && ny < 100 - R) {
-                            tx = nx; ty = ny; found = true; break;
-                        }
-                    }
-                    if (found) break;
-                }
-            }
-
-            this.storm.targetX = tx;
-            this.storm.targetY = ty;
-            this.zoneHistory.push({ x: tx, y: ty });
+            // (el que ya estaba decidido desde la fase anterior: es lo que enseñan los Vigías, vigias.js)
+            const a = this.storm.after, t = a && a.phase === this.phaseIndex ? a : this.pickZone(this.phaseIndex, this.storm.prevX, this.storm.prevY, this.storm.prevRadius);
+            this.storm.targetX = t.x;
+            this.storm.targetY = t.y;
+            this.zoneHistory.push({ x: t.x, y: t.y });
         }
+        // El de después sale de donde acabe este (una fase que no cierra deja la zona como está)
+        const st = this.storm, stays = !(config.close > 0), nx = this.STORM_CONFIG[this.phaseIndex + 1];
+        st.after = nx ? { phase: this.phaseIndex + 1, radius: nx.radius, ...this.pickZone(this.phaseIndex + 1, stays ? st.prevX : st.targetX, stays ? st.prevY : st.targetY, stays ? st.prevRadius : st.targetRadius) } : null;
+    }
+
+    // Centro de la zona de la fase i (>= 1) si la anterior acaba en (px, py) con radio pr
+    pickZone(i, px, py, pr) {
+        const config = this.STORM_CONFIG[i], R = config.radius;
+        let tx, ty;
+        const kind = config.kind || phaseKind(config, i);
+        if (kind === 'inside') {
+            // Phases 1-3: Safe zones (center inside previous circle)
+            const maxOffset = Math.max(0, pr - R);
+            const ang = Math.random() * Math.PI * 2;
+            const dist = Math.random() * maxOffset;
+            tx = px + Math.cos(ang) * dist;
+            ty = py + Math.sin(ang) * dist;
+        } else if (kind === 'edge') {
+            // Phase 4: 50/50 Zone (center is exactly on the edge of current safe zone)
+            const ang = Math.random() * Math.PI * 2;
+            const dist = pr; // Center on the edge
+            tx = px + Math.cos(ang) * dist;
+            ty = py + Math.sin(ang) * dist;
+        } else {
+            // Phases 5+: Moving Zones: el centro se desplaza siempre la misma distancia (moveDist);
+            // se prueba en varias direcciones hasta caer en tierra lejos del borde del mapa
+            const dist = config.moveDist || 4, a0 = Math.random() * Math.PI * 2;
+            for (let i = 0; i < 24; i++) {
+                const ang = a0 + i * Math.PI * 2 / 24;
+                tx = px + Math.cos(ang) * dist;
+                ty = py + Math.sin(ang) * dist;
+                if (getMapType(tx, ty) !== 'WATER' && getMapChar(tx, ty) !== '0' && !this.isNearMapEdge(tx, ty)) break;
+            }
+        }
+
+        // STricter Water Clamp: We REALLY don't want water centers
+        tx = Math.max(R + 5, Math.min(100 - (R + 5), tx));
+        ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
+
+        // Intensive land finding
+        if (kind !== 'moving' && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
+            for (let r = 2; r < 25; r += 2) {
+                let found = false;
+                for (let a = 0; a < 12; a++) {
+                    let ang = (a / 12) * Math.PI * 2;
+                    let nx = tx + Math.cos(ang) * r;
+                    let ny = ty + Math.sin(ang) * r;
+                    // USER REQUEST: Storm center cannot be '0' (Deep Water)
+                    if (getMapType(nx, ny) !== 'WATER' && getMapChar(nx, ny) !== '0' && nx > R && nx < 100 - R && ny > R && ny < 100 - R) {
+                        tx = nx; ty = ny; found = true; break;
+                    }
+                }
+                if (found) break;
+            }
+        }
+        return { x: tx, y: ty };
     }
 
     isNearMapEdge(x, y) {
@@ -754,6 +766,7 @@ export class Match {
         });
 
         this.tickRebootCards(dtSec);
+        tickVigias(this, now);
 
         // --- DISPAROS ---
         // Nada de "dados" de pelea por pareja: cada jugador dispara a quien su cerebro ha decidido

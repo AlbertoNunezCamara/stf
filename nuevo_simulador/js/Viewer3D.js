@@ -1,6 +1,8 @@
 // Visor 3D de una partida en vivo (prototipo).
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
+import { foreseen } from './vigias.js';
+import { VigiasView } from './Vigia3D.js';
 import * as THREE from 'three';
 import { FxView, flashGeometry } from './Fx3D.js';
 import { RebootVansView } from './RebootVans3D.js';
@@ -13,10 +15,10 @@ import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsReady, loadStoredSkin, skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
 import { activeList, pickActive, castOf } from './SkinStore.js';
-const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] } };
+const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
 let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
 async function loadActive() {
-    for (const k of ['skins', 'picks']) for (const w of ['me', 'bots']) ACTIVE[k][w] = await activeList(k, w);
+    for (const k of ['skins', 'picks', 'gliders']) for (const w of ['me', 'bots']) ACTIVE[k][w] = await activeList(k, w);
 }
 loadActive();
 window.addEventListener('stf-skins', async () => {
@@ -26,6 +28,9 @@ window.addEventListener('stf-skins', async () => {
     for (const id of ACTIVE.picks.me) if (id !== 'default') await loadPick(id).catch(() => { });
     skinsVersion++;
 });
+import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
+import { poseAir, groundGlider } from './Air3D.js';
+import { gliderIds } from './Gliders3D.js';
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
@@ -230,10 +235,8 @@ function makeCharacter(color, skin) {
         if (isGun(kind)) { dressGun(it, kind); body.add(it); } else armR.add(it);
     });
 
-    // Planeador (solo visible al caer)
-    const glider = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.6, 3), new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide }));
-    glider.position.y = 4.2;
-    glider.scale.set(1.4, 0.25, 0.8);
+    // Ala delta o paraguas: el modelo (Gliders3D.js) se pone al abrirlo por primera vez (Air3D.js)
+    const glider = new THREE.Group();
     glider.visible = false;
     g.add(glider);
 
@@ -474,17 +477,12 @@ export class Viewer3D {
         this.nextRing = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 }));
         this.nextRing.visible = false;
         scene.add(this.nextRing);
+        this.farRing = new THREE.Line(ringGeo.clone(), new THREE.LineBasicMaterial({ color: '#5eead4', transparent: true, opacity: 0.9 }));   // (Vigías: vigias.js)
+        this.farRing.visible = false; this.farRing.frustumCulled = false;
+        scene.add(this.farRing);
 
-        // Bus de batalla: cuerpo + globo
-        const bus = this.bus = new THREE.Group();
-        const busBody = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 10), new THREE.MeshStandardMaterial({ color: '#2563eb' }));
-        const busRoof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.6, 10.2), new THREE.MeshStandardMaterial({ color: '#f8fafc' }));
-        busRoof.position.y = 2.2;
-        const balloon = new THREE.Mesh(new THREE.SphereGeometry(6, 20, 14), new THREE.MeshStandardMaterial({ color: '#38bdf8' }));
-        balloon.scale.set(1, 0.8, 1.4);
-        balloon.position.y = 11;
-        bus.add(busBody, busRoof, balloon);
-        scene.add(bus);
+        // Autocar volador: el mismo en todos los modos
+        scene.add(this.bus = makeSkyCoach());
 
         // Trazadoras de balas (un único LineSegments que se reescribe cada frame)
         this.maxTracers = 256;
@@ -794,6 +792,7 @@ export class Viewer3D {
         this.updateTracers(match);
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
+        (this.vigias || (this.vigias = new VigiasView(this.scene))).update(match, dt, now, World);
         (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
@@ -820,17 +819,24 @@ export class Viewer3D {
 
         const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length;
         this.nextRing.visible = showNext;
-        if (showNext) {
-            const arr = this.nextRing.geometry.attributes.position.array;
+        if (showNext) this.layRing(this.nextRing, st.targetX, st.targetY, st.targetRadius);
+        // El de después: solo si el jugador al que se sigue ha leído un Vigía
+        const id = this.followId, who = (this.human && !this.spectating && this.human()) || (id != null && match.participants.find(p => String(p.id) === String(id))), far = foreseen(match, who);
+        this.farRing.visible = !!far;
+        if (far) this.layRing(this.farRing, far.x, far.y, far.radius);
+    }
+    layRing(ring, x, y, r) {
+        {
+            const arr = ring.geometry.attributes.position.array;
             for (let k = 0; k <= 128; k++) {
                 const a = (k / 128) * Math.PI * 2;
-                const mx = st.targetX + Math.cos(a) * st.targetRadius;
-                const my = st.targetY + Math.sin(a) * st.targetRadius;
+                const mx = x + Math.cos(a) * r;
+                const my = y + Math.sin(a) * r;
                 arr[k * 3] = toWorldX(mx);
                 arr[k * 3 + 1] = groundAt(mx, my) + 0.8;
                 arr[k * 3 + 2] = toWorldZ(my);
             }
-            this.nextRing.geometry.attributes.position.needsUpdate = true;
+            ring.geometry.attributes.position.needsUpdate = true;
         }
     }
 
@@ -841,6 +847,7 @@ export class Viewer3D {
         if (!visible) return;
         this.bus.position.set(toWorldX(b.x), BUS_ALT, toWorldZ(b.y));
         this.bus.rotation.y = Math.atan2(b.endX - b.startX, b.endY - b.startY);
+        animateSkyCoach(this.bus, performance.now() / 1000);
     }
 
     updateChests(match) {
@@ -925,7 +932,6 @@ export class Viewer3D {
             a.healRing.position.set(a.pos.x, a.pos.y + 0.05, a.pos.z);
 
             // Animación: caminar / planear / derribado
-            a.glider.visible = !!p.isFlying && p.glider !== false;   // en caída libre, sin planeador
             const speed = move / Math.max(dt, 1e-4);
             a.body.rotation.y = 0;
             if (p.isKnocked) {
@@ -936,17 +942,11 @@ export class Viewer3D {
                 a.legL.rotation.x = Math.sin(a.walk) * 0.3;
                 a.legR.rotation.x = -Math.sin(a.walk) * 0.3;
             } else {
-                const skydive = p.isFlying && p.glider === false;
-                a.body.rotation.x = skydive ? 1.3 : 0;     // caída libre: tumbado boca abajo, cabeza delante
+                a.body.rotation.x = 0;
                 a.body.position.y = 0;
-                a.body.position.z = skydive ? -1.15 : 0;
-                if (skydive) {
-                    a.legL.rotation.x = 0.25; a.legR.rotation.x = -0.1;
-                    a.armL.rotation.z = 1.6; a.armR.rotation.z = -1.6;
-                } else if (p.isFlying) {
-                    a.legL.rotation.x = a.legR.rotation.x = 0.2;
-                    a.armL.rotation.z = 2.6; a.armR.rotation.z = -2.6;
-                } else if (p.isShockwaving) {
+                a.body.position.z = 0;
+                if (p.isFlying) a.body.rotation.z = 0;     // (la caída entera la anima Air3D.js)
+                else if (p.isShockwaving) {
                     // En el aire por la onda de choque: brazos arriba, piernas recogidas y algo inclinado
                     a.armL.rotation.z = 2.2; a.armR.rotation.z = -2.2;
                     a.armL.rotation.x = a.armR.rotation.x = 0;
@@ -1074,15 +1074,14 @@ export class Viewer3D {
             a.skFrame = (a.skFrame || 0) + 1;   // (fotograma de animación nuevo: el tronco aún sin inclinar)
             animateSkinned(a.sk, st, sdt);
             // El cuerpo solo inclina al personaje derribado o en caída libre: lo demás ya lo hace la animación
-            if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
+            if (st.air) poseAir(a, p, this.gliderFor(a, p), sdt, now, a.group.position.y - groundAt(p.x, p.y), d > 110);
+            else if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
             else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); }
             a.group.updateMatrixWorld(true);   // (todo el muñeco: el brazo y el objeto acaban de moverse; si no, el arma va un fotograma por detrás de la mano)
+            if (!st.air) groundGlider(a, sdt);
+            a.label.sprite.position.y = 3.3 + 1.9 * (a.air ? a.air.open : 0);   // (el nombre, por encima del ala)
             // Manos al arma (o al objeto) que coloca el muñeco de cajas
-            if (st.glide && d < 90) {      // agarrado al planeador, brazos arriba
-                reachTo(a.sk, 'l', a.group.localToWorld(v.set(0.55, 3.7, 0.15)).clone());
-                reachTo(a.sk, 'r', a.group.localToWorld(v.set(-0.55, 3.7, 0.15)).clone());
-            }
-            a.skHands = !st.glide && !st.noHands;
+            a.skHands = !st.noHands;
             // Trepando, derribado o planeando no se lleva nada en la mano (no puede quedar flotando)
             const held = a.heldKind && a.held[a.heldKind];
             if (!a.skHands && held && held.visible && !isGun(a.heldKind)) { held.visible = false; a.skHid = held; }
@@ -1248,10 +1247,17 @@ export class Viewer3D {
         a.pickDone = true;
     }
 
+    // Ala delta o paraguas: como el pico, los bots el de su skin y los humanos el que elijan
+    gliderFor(a, p) {
+        const own = 'ala:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id;
+        const id = p.isHuman ? p.gliderId || pickActive(ACTIVE.gliders.me, p.id * 11 + 5, this.skinSeed()) : own;
+        return gliderIds.includes(id) ? id : own;
+    }
+
     // Qué animación toca: st = { loco, upper, speed, tilt, noHands }
     skinState(a, p, speed, now) {
         if (p.isKnocked) return { loco: speed > 0.4 ? 'knocked' : 'knockedIdle', speed: 0.8, tilt: true, noHands: true };
-        if (p.isFlying) return p.glider === false ? { loco: 'skydive', tilt: true, noHands: true } : { loco: 'glide', noHands: true, glide: true };
+        if (p.isFlying) { a.skAirAt = a.skFlewAt = now; return { loco: 'idle', noHands: true, air: true }; }
         if (p._mantle) return { loco: 'climb', noHands: true };
         if (p._slide || p.sliding) return { loco: 'slide' };
         const kind = a.heldKind;
@@ -1259,6 +1265,7 @@ export class Viewer3D {
         const air = !!(p.airborne || p.isShockwaving);
         if (air) { a.skAirAt = now; return { loco: 'air', upper }; }
         if (a.skAirAt && now - a.skAirAt < 260 && speed < 2) return { loco: 'land', upper };
+        if (a.skFlewAt && now - a.skFlewAt < 280) return { loco: 'crouchWalk', upper, speed: 1.4 };   // aterriza en marcha: encoge las piernas
         if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(1.6, Math.max(0.6, speed / 2.2)) } : { loco: 'crouchIdle', upper };
         if (speed < 0.4) return { loco: 'idle', upper };
         if (speed < 3) return { loco: 'walk', upper, speed: Math.max(0.6, speed / 1.6) };

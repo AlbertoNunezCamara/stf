@@ -56,6 +56,10 @@ const LIB = {
     bulletHit: ['ia/26_bala_pared.mp3'], knocked: ['ia/27_derribado.mp3'], revive: ['ia/28_reanimar.mp3'],
     reboot: ['ia/35_reboot.mp3'], shieldHit: ['ia/29_escudo_golpe.mp3'], jump: ['ia/30_salto.mp3'], slide: ['ia/31_deslizar.mp3'],
     surgeZap: ['ia/32_surge_rayo.mp3'], stormIn: ['ia/33_entrar_tormenta.mp3'], stormOut: ['ia/34_salir_tormenta.mp3'],
+    doorOpen: ['ia/36_puerta_abrir.mp3', 'ia/36_puerta_abrir_b.mp3'], doorClose: ['ia/37_puerta_cerrar.mp3', 'ia/37_puerta_cerrar_b.mp3'],
+    flutter: ['ia/38_ala_aleteo_loop.mp3'], wingOpen: ['ia/39_ala_abrir.mp3', 'ia/39_ala_abrir_b.mp3'], wingClose: ['ia/42_ala_guardar.mp3'],
+    umbOpen: ['ia/40_paraguas_abrir.mp3'], umbClose: ['ia/43_paraguas_cerrar.mp3'], cloudOpen: ['ia/41_nube_abrir.mp3'],
+    wingFar: ['ia/44_ala_rival.mp3'], landFar: ['ia/45_aterrizar_rival.mp3'],
     cloth: kr('cloth', [1, 2, 3, 4]), clothBelt: ['kenney/rpg-audio/clothBelt.ogg', 'kenney/rpg-audio/clothBelt2.ogg'],
     step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
     step_wood: kn('impact-sounds', 'footstep_wood', 5), step_snow: kn('impact-sounds', 'footstep_snow', 5),
@@ -81,8 +85,14 @@ const GAIN = {
     bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
     pick_wood: 1.5, pick_metal: 1.5, pick_air: 1.6, build_stone: 1.4, build_metal: 1.8,
 };
+// …y de cada fichero, cuando las variantes de un mismo sonido no vienen parejas
+const FILE_GAIN = {
+    'ia/36_puerta_abrir.mp3': 2.5, 'ia/36_puerta_abrir_b.mp3': 1.1, 'ia/37_puerta_cerrar.mp3': 0.6, 'ia/37_puerta_cerrar_b.mp3': 0.7,
+    'ia/39_ala_abrir.mp3': 0.45, 'ia/39_ala_abrir_b.mp3': 0.3, 'ia/42_ala_guardar.mp3': 0.35, 'ia/40_paraguas_abrir.mp3': 0.8,
+    'ia/43_paraguas_cerrar.mp3': 0.75, 'ia/41_nube_abrir.mp3': 5, 'ia/44_ala_rival.mp3': 1.8, 'ia/45_aterrizar_rival.mp3': 2.8,
+};
 // Lo mismo para los bucles (viento, río, tormenta, caída y cofre cerca)
-const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2 };
+const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2, flutter: 2 };
 const bufs = {};      // nombre -> [AudioBuffer]
 let loading = false;
 function loadSamples() {
@@ -93,7 +103,7 @@ function loadSamples() {
         for (const u of urls) {
             fetch(SFX + u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
                 .then(a => ctx.decodeAudioData(a))
-                .then(b => { bufs[name].push(b); refreshLoops(); })
+                .then(b => { b.gain = FILE_GAIN[u] || 1; bufs[name].push(b); refreshLoops(); })
                 .catch(() => { /* se queda la versión sintética */ });
         }
     }
@@ -111,7 +121,7 @@ function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lo
         f.type = 'lowpass'; f.frequency.value = lowpass;
         src.connect(f); node = f;
     }
-    node.connect(out(vol * (GAIN[name] || 1), pan));
+    node.connect(out(vol * (GAIN[name] || 1) * (src.buffer.gain || 1), pan));
     src.start(ctx.currentTime + delay);
     return true;
 }
@@ -128,7 +138,8 @@ function startLoop(name) {
     L.src.connect(L.gain);
     L.src.start(ctx.currentTime, Math.random() * L.src.buffer.duration);
 }
-export function setLoop(name, vol) {
+// (rate: velocidad de reproducción, para que el viento suba de tono al caer más deprisa)
+export function setLoop(name, vol, rate = 1) {
     if (!ctx) return;
     let L = loops[name];
     if (!L) {
@@ -138,6 +149,7 @@ export function setLoop(name, vol) {
         L.gain.connect(master);
     }
     startLoop(name);
+    if (L.src) L.src.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.3);
     L.gain.gain.setTargetAtTime(muted ? 0 : Math.max(0, vol) * (LOOP_GAIN[name] || 1), ctx.currentTime, 0.25);
 }
 export function stopLoops() { for (const name in loops) setLoop(name, 0); }
@@ -330,8 +342,18 @@ export function breakObject(mat = 'wood', vol = 0.7, pan = 0) {
     if (!ready() || vol < 0.02) return;
     if (!sample('break_' + (mat in { wood: 1, stone: 1, metal: 1, glass: 1 } ? mat : 'wood'), vol, pan, { rate: 0.85 })) noise(out(vol, pan), ctx.currentTime, 0.3, 500, 0.8, 0.8);
 }
-export function gliderOpen() { if (ready()) sample('glider', 0.6, 0, { jitter: 0.04 }); }
-export function gliderClose() { if (ready()) sample('glider', 0.3, 0, { rate: 1.5, jitter: 0.04 }); }
+// Ala delta o paraguas. fold: cómo se pliega ('ala' | 'copa' | 'nube', Gliders3D.js); far: de un rival lejos
+export function gliderOpen(fold = 'ala', vol = 0.6, pan = 0, far = false) {
+    if (!ready() || vol < 0.02) return;
+    if (!sample(far ? 'wingFar' : fold === 'copa' ? 'umbOpen' : fold === 'nube' ? 'cloudOpen' : 'wingOpen', vol, pan, { jitter: 0.05 })) sample('glider', vol, pan, { jitter: 0.04 });
+}
+export function gliderClose(fold = 'ala', vol = 0.45, pan = 0) {
+    if (!ready() || vol < 0.02) return;
+    if (!sample(fold === 'copa' ? 'umbClose' : 'wingClose', vol * (fold === 'nube' ? 0.5 : 1), pan, { jitter: 0.05 })) sample('glider', vol * 0.6, pan, { rate: 1.5 });
+}
+export function landFar(vol = 0.5, pan = 0) { if (ready() && vol > 0.02) sample('landFar', vol, pan, { jitter: 0.08 }); }
+// Puertas: al cerrar, el golpe llega cuando la hoja toca el marco
+export function door(open, vol = 0.6, pan = 0) { if (ready() && vol > 0.02) sample(open ? 'doorOpen' : 'doorClose', vol, pan, { jitter: 0.07, delay: open ? 0 : 0.22 }); }
 export function land(hard) { if (ready()) sample(hard ? 'fall' : 'land', hard ? 0.8 : 0.6, 0, { jitter: 0.05 }); }
 export function explosion(vol = 1, pan = 0) {
     if (!ready() || vol < 0.02) return;

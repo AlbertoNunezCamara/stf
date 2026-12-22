@@ -39,9 +39,9 @@ export const deleteSkin = (id) => tx('readwrite', st => st.delete(id));
 
 // Reparto propio (mismo orden que Outfit3D.CAST). Cada personaje es una skin (su id) y tiene su pico
 // (CastPicks3D.js), con id 'pico:' + el del personaje. body: maniquí sobre el que va.
-export const CAST_LIST = [['brasa', 'Brasa', 'f', 'Martillo de fragua'], ['marejada', 'Marejada', 'm', 'Ancla de cobre'], ['farolero', 'Farolero', 'm', 'Vara de farolero'],
-    ['zumbia', 'Zumbia', 'f', 'Cuchara de miel'], ['estafeta', 'Estafeta', 'm', 'Hélice postal'], ['maceta', 'Maceta', 'm', 'Azadilla trepadora'], ['nimbo', 'Nimbo', 'f', 'Luna afilada'],
-    ['tictac', 'Tictac', 'm', 'Agujas de reloj'], ['voltio', 'Voltio', 'm', 'Ecualizador'], ['musgo', 'Musgo', 'm', 'Cuña del bosque']].map(([id, name, body, pick]) => ({ id, name, body, pick }));
+export const CAST_LIST = [['brasa', 'Brasa', 'f', 'Martillo de fragua', 'Ala de fragua'], ['marejada', 'Marejada', 'm', 'Ancla de cobre', 'Raya de cobre'], ['farolero', 'Farolero', 'm', 'Vara de farolero', 'Paraguas farol'],
+    ['zumbia', 'Zumbia', 'f', 'Cuchara de miel', 'Alas de panal'], ['estafeta', 'Estafeta', 'm', 'Hélice postal', 'Correo aéreo'], ['maceta', 'Maceta', 'm', 'Azadilla trepadora', 'Flor del revés'], ['nimbo', 'Nimbo', 'f', 'Luna afilada', 'Nube de paseo'],
+    ['tictac', 'Tictac', 'm', 'Agujas de reloj', 'Paraguas de las doce'], ['voltio', 'Voltio', 'm', 'Ecualizador', 'Ala ecualizador'], ['musgo', 'Musgo', 'm', 'Cuña del bosque', 'Seta voladora']].map(([id, name, body, pick, glider]) => ({ id, name, body, pick, glider }));
 // Personaje de una skin: el suyo o, con los maniquíes 'm' / 'f' (reparto al azar), el que toca por el id del
 // jugador. null = skin subida
 export const castOf = (skinId, pid = 0) => CAST_LIST.find(c => c.id === skinId) || (skinId === 'm' || skinId === 'f' || !skinId ? CAST_LIST[Math.abs(pid | 0) % CAST_LIST.length] : null);
@@ -54,6 +54,10 @@ const changed = () => { if (typeof window !== 'undefined') window.dispatchEvent(
 export const skinChoices = async () => [...CAST_LIST.map(c => ({ id: c.id, name: c.name, builtin: true })), ...(await listSkins()).map(s => ({ id: s.id, name: s.name, builtin: false }))];
 // Picos: el primero, 'default', es «el de mi skin»
 export const pickChoices = async () => [{ id: 'default', name: 'El de mi skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'pico:' + c.id, name: c.pick, builtin: true })), ...(await listPicks()).map(p => ({ id: p.id, name: p.name, builtin: false }))];
+// Alas delta y paraguas (Gliders3D.js), igual que los picos
+export const gliderChoices = async () => [{ id: 'default', name: 'El de mi skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'ala:' + c.id, name: c.glider, builtin: true }))];
+export const chosenGlider = () => (activeIds('gliders', 'me') || ['default'])[0] || 'default';
+export function chooseGlider(id) { localStorage.setItem('stf_play_gliders_me', JSON.stringify([id])); changed(); }
 export const chosenSkin = () => { const id = (activeIds('skins', 'me') || ['m'])[0] || 'm'; return castOf(id, HUMAN_ID)?.id || id; };
 export const chosenPick = () => (activeIds('picks', 'me') || ['default'])[0] || 'default';
 export function chooseSkin(id) { localStorage.setItem('stf_play_skins_me', JSON.stringify([id])); changed(); }
@@ -75,12 +79,25 @@ export const pickThumb = (id, opt = {}) => {
     });
 };
 
+export const gliderThumb = (id, opt = {}) => {
+    if (id === 'default') id = 'ala:' + (castOf(chosenSkin(), HUMAN_ID)?.id || CAST_LIST[0].id);
+    return thumb('g' + id + JSON.stringify(opt), async () => {
+        const [{ renderObject }, G] = await Promise.all([import('./SkinPreview.js'), import('./Gliders3D.js')]);
+        // (renderObject tumba y gira lo que recibe, para ver los picos: aquí se deshace, y se mira un poco desde arriba)
+        const g = G.gliderModel(id), w = g.clone(false), { Quaternion, Euler } = await import('three'), R = (x, y) => new Quaternion().setFromEuler(new Euler(x, y, 0));
+        g.quaternion.copy(R(0, Math.PI / 2 + 0.35).multiply(R(-Math.PI / 2, 0)).invert().multiply(R(0.5, 0.6)));
+        w.add(g);
+        return renderObject(w, { w: 260, h: 260, ...opt });
+    });
+};
+
 // Skins y picos activos, por separado para ti ('me') y para los bots ('bots'): en cada partida cada
 // jugador lleva uno al azar de los activos. Listas de ids en localStorage (stf_play_skins_me, …);
 // 'm' / 'f' = reparto del juego al azar, 'default' = el pico de su skin (los bots llevan siempre ese).
 const SETS = {
     skins: { me: () => [localStorage.getItem('stf_play_skin') || 'm'], bots: () => localStorage.getItem('stf_play_bot_skins') === 'todas' ? null : ['m', 'f'] },
     picks: { me: () => [localStorage.getItem('stf_play_pick') || 'default'], bots: () => ['default'] },
+    gliders: { me: () => ['default'], bots: () => ['default'] },
 };
 // null = «todas» (lo que había antes con el modo «al azar entre todas»)
 export function activeIds(kind, who) {
@@ -90,6 +107,7 @@ export function activeIds(kind, who) {
 export async function activeList(kind, who) {
     const ids = activeIds(kind, who);
     if (ids) return ids;
+    if (kind === 'gliders') return ['default'];
     return kind === 'skins' ? ['m', 'f', ...(await listSkins()).map(s => s.id)] : ['default', ...(await listPicks()).map(p => p.id)];
 }
 export async function setActive(kind, who, id, on) {

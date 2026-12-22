@@ -35,5 +35,11 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 30_salto / 31_deslizar | movimiento |
 | 32_surge_rayo | descarga del storm surge |
 | 33_entrar_tormenta / 34_salir_tormenta | cruzar el borde de la tormenta |
+| 36_puerta_abrir (y _b) / 37_puerta_cerrar (y _b) | puertas de los edificios, tuyas o de quien esté cerca |
+| 38_ala_aleteo_loop | tela del ala mientras planeas |
+| 39_ala_abrir (y _b) / 42_ala_guardar | alas delta |
+| 40_paraguas_abrir / 43_paraguas_cerrar | paraguas |
+| 41_nube_abrir | la nube de Nimbo |
+| 44_ala_rival / 45_aterrizar_rival | un rival abre el ala lejos / aterriza cerca |
 
 Los `_loop` están generados para repetirse sin corte.

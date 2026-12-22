@@ -1,5 +1,7 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import { foreseen, vigiaFree } from '../vigias.js';
+import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
 import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
@@ -255,10 +257,10 @@ export class PlayView extends Viewer3D {
         for (const k of BUILD_ORDER) this.ghost[k].visible = false;
         if (!p || !this.buildKind || !this.match || !Human.canBuild(p) || this.spectating || p.editing) return;
         const kind = this.buildKind;
-        let q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
-        let ok = !!q && !!Human.buildMat(p);
-        if (!q) { const t = Human.buildTargets(this.match, p, kind, this.look.yaw, this.look.pitch)[0]; q = t && { base: 0, ...t }; }
+        // Solo se enseña donde se puede poner (en rojo, si faltan materiales)
+        const q = Human.buildPreview(this.match, p, kind, this.look.yaw, this.look.pitch);
         if (!q) return;
+        const ok = !!Human.buildMat(p);
         const g = this.ghost[kind];
         let mx = (q.gx + 0.5) * TILE, my = (q.gy + 0.5) * TILE, ry = 0;
         if (kind === 'wall') {
@@ -274,28 +276,6 @@ export class PlayView extends Viewer3D {
         g.userData.parts[0].material = gm[0];
         g.userData.parts[1].material = gm[1];
         g.visible = true;
-    }
-
-    // ---------- Mundo: el autobús volador es aquí un dirigible ----------
-    buildWorld() {
-        super.buildWorld();
-        const b = this.bus;
-        while (b.children.length) b.remove(b.children[0]);
-        const hull = new THREE.Mesh(new THREE.SphereGeometry(5, 24, 16), new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.6 }));
-        hull.scale.set(1, 1, 3.2);
-        hull.position.y = 9;
-        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(5.05, 5.05, 2, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide }));
-        stripe.rotation.x = Math.PI / 2;
-        stripe.scale.set(1, 1, 1);
-        stripe.position.y = 9;
-        const gondola = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 8), new THREE.MeshStandardMaterial({ color: '#334155' }));
-        gondola.position.y = 2.6;
-        const finMat = new THREE.MeshStandardMaterial({ color: '#f97316' });
-        const finV = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5, 3), finMat);
-        finV.position.set(0, 12, -14);
-        const finH = new THREE.Mesh(new THREE.BoxGeometry(9, 0.4, 3), finMat);
-        finH.position.set(0, 9, -14);
-        b.add(hull, stripe, gondola, finV, finH);
     }
 
     // ---------- Entrada ----------
@@ -744,7 +724,6 @@ export class PlayView extends Viewer3D {
         if (p.isFlying && typeof p.airZ === 'number') {
             a.pos.y = p.airZ;
             a.group.position.y = p.airZ;
-            a.glider.visible = !!p.glider;
         }
         if (!p.isKnocked) {
             a.heading = Math.atan2(-Math.sin(this.look.yaw), -Math.cos(this.look.yaw));
@@ -1126,6 +1105,7 @@ export class PlayView extends Viewer3D {
         const k = `<b>${esc(key)}</b>`;
         if (t.kind === 'chest') return `Pulsa ${k} para abrir el cofre`;
         if (t.kind === 'door') return `Pulsa ${k} para ${t.ref.open ? 'cerrar' : 'abrir'} la puerta`;
+        if (t.kind === 'vigia') return `Pulsa ${k} para leer el barómetro: verás un círculo más toda la partida`;
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
@@ -1363,6 +1343,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`
             + (Human.canToggleGlider(p) ? ` · <b>${esc(K('jump'))}</b> para ${p.glider ? 'guardar' : 'abrir'} el ala delta` : '');
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
+        else if (p.vigia) prompt = 'Leyendo el barómetro… no te muevas';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
         else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
         else if (p.inStorm) prompt = '⚠️ Estás en la tormenta';
@@ -1402,6 +1383,8 @@ export class PlayView extends Viewer3D {
             const focal = (H / 2) / Math.tan(this.camera.fov * Math.PI / 360);
             const r = focal * Math.tan(Human.spreadOf(p, w, now) * Math.PI / 180);
             cross.style.setProperty('--gap', `${Math.max(mode === 'shotgun' ? 11 : 3, r).toFixed(1)}px`);
+            // (la munición, por fuera de las esquinas de la escopeta)
+            this.el.ammo.style.left = mode === 'shotgun' ? `calc(50% + ${Math.max(24, r + 7).toFixed(0)}px)` : '';
         }
         // X de impacto: blanca, amarilla a la cabeza, roja al eliminar
         const kill = p._lastKill && now - p._lastKill.at < 450;
@@ -1556,8 +1539,8 @@ export class PlayView extends Viewer3D {
         if ((ev.shieldNow || 0) > 0 && p.shield <= 0 && p.alive) Sound.shieldBreak();
         ev.shieldNow = p.shield;
         const glide = !!(p.isFlying && p.glider);
-        if (glide && !ev.glide) Sound.gliderOpen();
-        else if (!glide && ev.glide && p.isFlying) Sound.gliderClose();
+        if (glide && !ev.glide) Sound.gliderOpen(this.foldOf(p));
+        else if (!glide && ev.glide && p.isFlying) Sound.gliderClose(this.foldOf(p));
         ev.glide = glide;
         if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
         ev.landAt = p._landedAt || 0;
@@ -1741,11 +1724,15 @@ export class PlayView extends Viewer3D {
             }
             Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
             Sound.setLoop('bus', alive && p.inBus ? 0.3 : 0);
-            Sound.setLoop('freefall', alive && p.isFlying ? (p.glider ? 0.25 : 0.55) : 0);
+            // Caída: el viento sube de volumen y de tono con la velocidad; con el ala abierta, aletea (más al girar)
+            const v = p._airV, fast = Math.max(0, Math.min(1, ((v ? Math.hypot(v.x, v.y, v.z) : 22) - 14) / 26)), fly = alive && p.isFlying;
+            Sound.setLoop('freefall', fly ? (p.glider ? 0.2 : 0.28 + 0.5 * fast) : 0, p.glider ? 0.9 : 0.85 + 0.45 * fast);
+            Sound.setLoop('flutter', fly && p.glider ? 0.35 + Math.min(0.35, Math.abs(this.actors.get(p.id)?.air?.roll || 0)) : 0);
             Sound.setLoop('river', water * 0.5);
             Sound.setLoop('storm', storm * 0.45);
             Sound.setLoop('chestHum', chest * 0.35);
         }
+        this.updateNearSounds(match, p, now);
         // Lo que se rompe cerca (árboles, coches, rocas, paredes...)
         const brk = World.breaks || [];
         const last = this._breakAt ?? (brk.length ? brk[brk.length - 1].at : 0);
@@ -1760,6 +1747,35 @@ export class PlayView extends Viewer3D {
         }
         if (brk.length) this._breakAt = Math.max(last, brk[brk.length - 1].at);
         else this._breakAt = last;
+    }
+
+    foldOf(e) { const a = this.actors.get(e.id); return a && a.sk ? gliderFold(this.gliderFor(a, e)) : 'ala'; }
+
+    // Puertas que alguien abre o cierra cerca, y rivales que abren el ala o aterrizan
+    updateNearSounds(match, p, now) {
+        const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
+        const pan = (o, d) => d > 0.05 ? (rx * (o.x - p.x) + ry * (o.y - p.y)) / d * Math.min(1, d) : 0;
+        const from = this._nearAt ?? now;
+        this._nearAt = now;
+        let n = 0;
+        for (const d of World.doors?.list() || []) {
+            if (!(d.at > from) || d.at > now || n > 2) continue;
+            const D = Math.hypot(d.x - p.x, d.y - p.y);
+            if (D > 3.5) continue;       // (hasta ~28 m)
+            n++;
+            Sound.door(d.open, 0.75 / (1 + D * 1.3), pan(d, D));
+        }
+        const st = this._airSnd || (this._airSnd = new Map()), high = (e) => e.isFlying && typeof e.airZ === 'number' ? e.airZ : (typeof e.z === 'number' ? e.z : 0);
+        for (const e of match.participants) {
+            if (e === p) continue;
+            const was = st.get(e.id), is = !e.alive || e.inBus ? 0 : !e.isFlying ? 1 : e.glider ? 3 : 2;   // 1 suelo, 2 caída libre, 3 con ala
+            if (was === is) continue;
+            st.set(e.id, is);
+            if (!was || !is || p.inBus) continue;
+            const D = Math.hypot(e.x - p.x, e.y - p.y), m = Math.hypot(D * S, high(e) - high(p));
+            if (is === 3 && m < 80) Sound.gliderOpen(this.foldOf(e), 0.6 / (1 + m / 18), pan(e, D), m > 30);
+            else if (is === 1 && was > 1 && m < 40) Sound.landFar(0.7 / (1 + m / 14), pan(e, D));
+        }
     }
 
     // Vida de lo dañado que tienes cerca (construcciones, edificios, árboles, rocas...): "150/200"
@@ -1957,6 +1973,24 @@ export class PlayView extends Viewer3D {
         return (ctx._storm = ctx.createPattern(c, 'repeat'));
     }
 
+    // Vigías de tormentas: rosa de tres cazoletas; ámbar si el barómetro está libre, gris si ya no
+    paintVigias(ctx, X, Y, match, big) {
+        const s = big ? 1.35 : 1;
+        for (const v of match.vigias || []) {
+            const free = vigiaFree(v);
+            ctx.save(); ctx.translate(X(v.tx), Y(v.ty, v.tx)); ctx.scale(s, s);
+            ctx.fillStyle = 'rgba(20,28,38,0.85)'; ctx.strokeStyle = free ? '#ffb648' : '#94a3b8'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = ctx.strokeStyle;
+            for (let i = 0; i < 3; i++) {
+                ctx.rotate(Math.PI * 2 / 3);
+                ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -4); ctx.stroke();
+                ctx.beginPath(); ctx.arc(0, -4.4, 2.2, -Math.PI / 2, Math.PI / 2); ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+
     // Dibuja el mapa en ctx (W px lógicos) mostrando la ventana [x0, x0+span] × [y0, y0+span] (unidades)
     paintMap(ctx, W, x0, y0, span, match, p, big) {
         const sc = W / span, X = (u) => (u - x0) * sc, Y = (v, u) => (v - y0 - (u === undefined ? 0 : this.mapLift(u, v))) * sc;
@@ -1992,8 +2026,16 @@ export class PlayView extends Viewer3D {
             ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4; ctx.stroke();
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
         }
+        // Un círculo más, para quien ha leído el barómetro de un Vigía (vigias.js)
+        const far = foreseen(match, p);
+        if (far) {
+            ctx.beginPath(); ctx.arc(X(far.x), Y(far.y), Math.max(0.3, far.radius) * sc, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 4; ctx.stroke();
+            ctx.strokeStyle = '#5eead4'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+        }
         // Nombres de los sitios: todos en el mapa grande, los que caben en el minimapa
         this.paintNames(ctx, W, X, Y, sc, big, p);
+        this.paintVigias(ctx, X, Y, match, big);
         this.paintVans(ctx, X, Y, match, big);       // (encima de los nombres: que no las tapen)
         const b = match.bus;
         if (b && b.progress < 1 && match.phaseIndex === 0) {
