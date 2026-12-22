@@ -545,7 +545,8 @@ export class Match {
                     // (bajando una escalera de casa, la superficie de debajo de los pies: MatchPlayer._navZ)
                     const goingDown = typeof p._navZ === 'number' && p._navZ < prevZ - 0.5;
                     const onMap = Builds.mapSurfaceAt(p.x, p.y, goingDown ? prevZ - 1.2 : prevZ);
-                    const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, prevZ) : -Infinity;
+                    let solidH = World.solidSurfaceAt ? World.solidSurfaceAt(p.x, p.y, prevZ) : -Infinity;
+                    if (solidH > prevZ + 1.3 && World.isIndoor(p.x, p.y)) solidH = -Infinity;   // (desde el último piso no se sube al tejado)
                     let z = Math.max(g, Builds.surfaceAt(this, p.x, p.y, prevZ), solidH, onMap);
 
                     // Si el bot tiene un suelo/rampa por la mitad del cuerpo o en phasing, salta para colocarse encima

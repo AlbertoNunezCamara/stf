@@ -12,3 +12,6 @@ ambientCG (ambientcg.com), licencia CC0. Solo el mapa de color (1K).
 - adoquines.jpg: PavingStones151 (plazas; se puede pintar)
 - asfalto.jpg: Road012B (calles de los pueblos; se puede pintar)
 - ladrillos.jpg: Bricks113A (aceras; se puede pintar)
+
+Ahora mismo no se usan: el suelo lleva texturas pintadas por código (`js/PaintedGround.js`). Para volver a
+las fotos basta con poner sus rutas en `TERRAIN_LAYERS.textures` (`js/Terrain3D.js`).

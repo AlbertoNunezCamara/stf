@@ -16,7 +16,7 @@ import { applyFields, mapKey } from './Sync.js';
 
 // Campos de su jugador que son suyos (física local): las instantáneas no los pisan
 const OWN = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', '_vel', 'airZ', 'airborne', 'crouched', 'sliding', 'sprinting', 'glider',
-    'isFlying', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
+    'isFlying', '_ducked', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
     '_slideAt', 'finalTargetX', 'finalTargetY', 'rotation', 'input', 'lookYaw', 'ads', 'held', '_switchAt', 'buildMat',
     'rampRot', 'buildMode', '_aimRay', 'jump', 'jumpAt', 'netSend']);
 const THROTTLE = { primary: 40, build: 40, editAim: 45 };   // ms: estas se llaman cada frame mientras pulsas
@@ -154,7 +154,7 @@ export class GuestSession {
         const step = () => {
             const me = this.me;
             if (!me || this.closed || !me.isShockwaving || !me.sw) { this._swRaf = 0; return; }
-            me.tickShockwave(Date.now());
+            me.tickShockwave(Date.now(), this.match, true);
             if (typeof me._swZ === 'number') me.z = me._swZ;
             me.vz = 0; me.airborne = false; me._fallFrom = null;
             this._swRaf = requestAnimationFrame(step);

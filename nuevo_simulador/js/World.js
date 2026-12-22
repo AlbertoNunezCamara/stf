@@ -82,6 +82,31 @@ export const World = {
         return this._thinHits(x1, y1, R, L).some(t => wall(t) && !was.has(t));
     },
 
+    // Muebles de los interiores: chocan con su forma (cajas giradas, por casillas de 1 unidad), no con la
+    // rejilla de 2 m. Se está encima si los pies ya vienen por arriba; andando no se suben nunca.
+    _furnHits(mx, my, r) {
+        const out = [];
+        if (this.furn && this.isIndoor(mx, my)) for (const t of this.furn.get(Math.floor(mx) + ',' + Math.floor(my)) || []) {
+            if (!t.ob.alive) continue;
+            const dx = mx - t.x, dy = my - t.y, u = dx * t.c - dy * t.s, v = dx * t.s + dy * t.c;
+            if (Math.abs(u) <= t.hx + r && Math.abs(v) <= t.hy + r) out.push(t);
+        }
+        return out;
+    },
+    furnSurfaceAt(mx, my, zRef = Infinity) {
+        let best = -Infinity;
+        for (const t of this._furnHits(mx, my, 0.02)) if (t.hi <= zRef + 1.3 && t.hi > best) best = t.hi;   // (como el resto de objetos; de lado los para furnBlocked)
+        return best;
+    },
+    furnBlocked(x0, y0, x1, y1, z) {
+        const R = 0.04, wall = (t) => t.lo < z + 2.2 && t.hi > z + 0.25;   // (0,32 m de cuerpo)
+        const now = this._furnHits(x1, y1, R).filter(wall);
+        if (!now.length) return false;
+        // (si ya lo tocaba, puede salir o rozarlo, pero no adentrarse más)
+        const out = (t, x, y) => { const dx = x - t.x, dy = y - t.y; return Math.max(Math.abs(dx * t.c - dy * t.s) - t.hx, Math.abs(dx * t.s + dy * t.c) - t.hy); };
+        return now.some(t => out(t, x1, y1) < Math.min(R, out(t, x0, y0)) - 1e-6);
+    },
+
     // Altura de la superficie de un objeto sólido o roca en (mx, my) si zRef está cerca o encima
     solidSurfaceAt(mx, my, zRef) {
         if (!this.ready || mx < 0 || my < 0 || mx > 100 || my > 100) return -Infinity;
@@ -781,12 +806,12 @@ class Heap {
 // ---------- Construcción de la rejilla a partir de los datos del mundo 3D ----------
 // Forma de cada pieza de los pueblos: rectángulo girado o círculo, y si su origen está en la base
 const CENTERED = new Set(['cylc', 'sphere', 'ico', 'rock']);
-const ROUND = new Set(['cyl', 'cylc', 'cone', 'sphere', 'dome', 'ico', 'rock']);
+const ROUND = new Set(['cyl', 'palmTrunk', 'cylc', 'cone', 'sphere', 'dome', 'ico', 'rock']);
 const SKIP_MATS = new Set(['neon', 'lamp', 'water', 'glass', 'pane']);
 // Qué material se recolecta al picar cada pieza: 1 madera, 2 ladrillo/piedra, 3 metal
 const WOOD_COLORS = new Set(['#8b5a2b', '#a0522d', '#6b4226', '#7a4b2a', '#6b4423']);
 function resourceOf(type, mat, color, sx, sy, sz) {
-    if (mat === 'metal' || type === 'cyl' || type === 'cylc') return 3;
+    if (mat === 'metal' || type === 'cyl' || type === 'palmTrunk' || type === 'cylc') return 3;
     if (sy < 1.6 && Math.min(sx, sz) >= 1.5 && Math.max(sx, sz) <= 5) return 3; // coches, cajas metálicas
     if (WOOD_COLORS.has(String(color).toLowerCase())) return 1;
     return 2;
@@ -1105,6 +1130,21 @@ export function initWorld() {
             for (const it of ob.items) {
                 const a = it[8] || 0;
                 W.thin.push({ ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] });
+            }
+        }
+
+        W.furn = new Map();
+        for (const ob of propObj.values()) {
+            if (ob.name !== 'mueble') continue;
+            ob.furn = true;
+            for (const it of ob.items) {
+                const a = it[8] || 0, t = { ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] };
+                const r = Math.hypot(t.hx, t.hy) + 0.05;
+                for (let j = Math.floor(t.y - r); j <= Math.floor(t.y + r); j++) for (let i = Math.floor(t.x - r); i <= Math.floor(t.x + r); i++) {
+                    const k = i + ',' + j;
+                    if (!W.furn.has(k)) W.furn.set(k, []);
+                    W.furn.get(k).push(t);
+                }
             }
         }
 

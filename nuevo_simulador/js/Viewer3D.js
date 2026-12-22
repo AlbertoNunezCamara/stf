@@ -2,6 +2,7 @@
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import * as THREE from 'three';
+import { FxView, flashGeometry } from './Fx3D.js';
 import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -10,11 +11,22 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf } from './Skins3D.js';
-import { activeList, pickActive } from './SkinStore.js';
+import { skinsReady, loadStoredSkin, skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
+import { activeList, pickActive, castOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] } };
-for (const k of ['skins', 'picks']) for (const w of ['me', 'bots']) activeList(k, w).then(l => { ACTIVE[k][w] = l; });
-import { pickModel, loadedPickIds, picksReady } from './Picks3D.js';
+let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
+async function loadActive() {
+    for (const k of ['skins', 'picks']) for (const w of ['me', 'bots']) ACTIVE[k][w] = await activeList(k, w);
+}
+loadActive();
+window.addEventListener('stf-skins', async () => {
+    await loadActive();
+    await skinsReady; await picksReady;
+    for (const id of ACTIVE.skins.me) if (!loadedSkinIds().includes(id)) await loadStoredSkin(id).catch(() => { });
+    for (const id of ACTIVE.picks.me) if (id !== 'default') await loadPick(id).catch(() => { });
+    skinsVersion++;
+});
+import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
 import { BuildsView } from './Builds3D.js';
@@ -485,7 +497,7 @@ export class Viewer3D {
         scene.add(this.tracers);
 
         // Fogonazos de los demás jugadores (el tuyo lo pone PlayView, con luz): una sola llamada
-        this.flashes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6),
+        this.flashes = new THREE.InstancedMesh(flashGeometry(0.2),
             new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), 24);
         this.flashes.frustumCulled = false;
         this.flashes.count = 0;
@@ -782,6 +794,7 @@ export class Viewer3D {
         this.updateTracers(match);
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
+        (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);
@@ -992,8 +1005,10 @@ export class Viewer3D {
     // ---------- Personajes con esqueleto (Skins3D.js) ----------
     // Skin de cada jugador: una al azar de las activas (las tuyas o las de los bots, en el editor → Skins),
     // la misma toda la partida. Los maniquíes del juego van del color de su equipo.
+    // (p.skinId / p.pickId: lo que ha elegido un humano de otro navegador, si llega con sus datos)
     skinFor(p) {
         const ids = loadedSkinIds();
+        if (p.isHuman && p.skinId) return ids.includes(p.skinId) ? p.skinId : 'm';
         const list = ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(id => ids.includes(id));
         return pickActive(list, p.id, this.skinSeed()) || 'm';
     }
@@ -1010,10 +1025,14 @@ export class Viewer3D {
         const cam = this.camera.position, v = this._skV || (this._skV = new THREE.Vector3()), m = this._skM || (this._skM = new THREE.Matrix4());
         for (const a of this.actors.values()) {
             const p = a.p;
+            if (p.isHuman && a.skVer !== skinsVersion) {   // ha cambiado de skin o de pico
+                if (a.sk) { a.body.remove(a.sk.root); a.sk = null; }
+                a.skVer = skinsVersion; a.pickDone = false; a.gripC = null;
+            }
             if (!a.sk) {
                 if (created >= 8) continue;
                 const id = this.skinFor(p);
-                a.sk = makeSkinned(id, id === 'm' || id === 'f' ? a.color : null);
+                a.sk = makeSkinned(id, castOf(id, p.id) ? a.color : null, p.id);
                 if (!a.sk) continue;
                 created++;
                 a.body.add(a.sk.root);
@@ -1043,7 +1062,7 @@ export class Viewer3D {
             // El cuerpo solo inclina al personaje derribado o en caída libre: lo demás ya lo hace la animación
             if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
             else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); }
-            a.sk.root.updateMatrixWorld(true);
+            a.group.updateMatrixWorld(true);   // (todo el muñeco: el brazo y el objeto acaban de moverse; si no, el arma va un fotograma por detrás de la mano)
             // Manos al arma (o al objeto) que coloca el muñeco de cajas
             if (st.glide && d < 90) {      // agarrado al planeador, brazos arriba
                 reachTo(a.sk, 'l', a.group.localToWorld(v.set(0.55, 3.7, 0.15)).clone());
@@ -1124,47 +1143,34 @@ export class Viewer3D {
     }
 
     // Pico con el personaje animado: se lleva en la mano derecha y se golpea a dos manos describiendo un
-    // arco por encima de la cabeza (coger impulso, golpe, acompañar y volver). Todo respecto al centro del
-    // pecho (entre los hombros), en unidades del muñeco. La mano se gira para que el mango pase por el
+    // arco por encima del hombro (coger impulso, golpe, acompañar y volver). Todo respecto al centro del
+    // pecho (entre los hombros), en unidades del muñeco y en los ejes del personaje (root: +Z al frente). La mano se gira para que el mango pase por el
     // puño, con el pulgar hacia la cabeza del pico.
     pickPose(a, item, reachPalm) {
-        const sk = a.sk, V = THREE.Vector3, body = a.body;
+        const sk = a.sk, V = THREE.Vector3, body = a.sk.root;
+        a.armR.updateWorldMatrix(true, false);   // (el pico cuelga de este brazo, que se acaba de mover)
         // La animación dura PICK_ANIM_MS aunque el golpe (daño, materiales) vaya cada SWING_MS: cada golpe
         // nuevo la empieza otra vez desde la postura en la que estaba (sin saltos al picar seguido)
         const raw = a.swingT, now = Date.now();
-        if (raw != null && (a.pkPrev == null || raw < a.pkPrev - 0.05)) { a.pkStart = now - raw * SWING_MS; a.pkFrom = a.pkLast || null; }
+        if (raw != null && (a.pkPrev == null || raw < a.pkPrev - 0.05)) { a.pkStart = now - raw * SWING_MS; a.pkFrom = a.pkLast || null; a.pkW0 = a.pkW || 0; }
         a.pkPrev = raw;
         let t = a.pkStart != null ? (now - a.pkStart) / PICK_ANIM_MS : null;
         if (t != null && t >= 1) { t = null; a.pkStart = null; }
-        // Arco: el agarre gira alrededor de un punto delante del pecho; phi = ángulo del agarre (0 = al frente,
-        // + arriba), cock = cuánto se queda atrás la cabeza del pico respecto al agarre (muñeca)
-        const arc = (phi, cock) => {
-            const g = new V(-0.1, Math.sin(phi) * 0.5 - 0.12, Math.cos(phi) * 0.5 + 0.08);
-            const ang = phi + cock;
-            return { g, h: new V(0.03, Math.sin(ang), Math.cos(ang)).normalize() };
-        };
-        const D = Math.PI / 180;
-        const carry = a.skLoco === 'sprint'
-            ? { g: new V(-0.34, -0.66, 0.05), h: new V(0.12, 0.9, -0.42).normalize(), lean: 0 }     // corriendo: mango hacia atrás
-            : { g: new V(-0.33, -0.7, 0.2), h: new V(0.08, 0.28, 0.96).normalize(), lean: 0 };       // en la mano, cabeza al frente
-        let pose = carry, lean = 0, twist = 0;
-        if (t != null) {
-            const mix = (p0, p1, u) => ({ g: p0.g.clone().lerp(p1.g, u), h: p0.h.clone().lerp(p1.h, u).normalize() });
-            if (t < 0.28) {                                   // coger impulso: de la mano a por encima del hombro
-                const u = easeOut(t / 0.28);
-                pose = mix(a.pkFrom || carry, arc(115 * D, 75 * D), u); lean = -0.1 * u; twist = 0.25 * u;
-            } else if (t < 0.47) {                            // golpe: arco rápido hacia delante y abajo
-                const u = easeIn((t - 0.28) / 0.19);
-                pose = arc((115 - 145 * u) * D, (75 - 65 * u) * D); lean = -0.1 + 0.32 * u; twist = 0.25 - 0.4 * u;
-            } else if (t < 0.62) {                            // acompañar
-                const u = easeOut((t - 0.47) / 0.15);
-                pose = arc((-30 - 20 * u) * D, (10 + 5 * u) * D); lean = 0.22; twist = -0.15;
-            } else {                                          // volver a llevarlo
-                const u = smooth01((t - 0.62) / 0.38);
-                pose = mix(arc(-50 * D, 15 * D), carry, u); lean = 0.22 * (1 - u); twist = -0.15 * (1 - u);
-            }
-        }
-        a.pkLast = { g: pose.g.clone(), h: pose.h.clone() };
+        const P = (gx, gy, gz, hx, hy, hz, lean = 0, twist = 0) => ({ g: new V(gx, gy, gz), h: new V(hx, hy, hz).normalize(), lean, twist });
+        const carry = a.skLoco === 'sprint' ? P(-0.34, -0.66, 0.05, 0.12, 0.9, -0.42)      // corriendo: mango hacia atrás
+            : P(-0.36, -0.68, 0.2, -0.1, 0.42, 0.9);                                       // en la mano, cabeza al frente
+        const UP = P(-0.34, 0.04, 0.32, -0.4, 0.88, -0.26, -0.12, 0.26);        // arriba, por encima del hombro derecho
+        const HIT = P(-0.08, -0.22, 0.38, 0.14, 0.1, 1, 0.16, -0.1);           // clavado al frente
+        const END = P(-0.02, -0.4, 0.32, 0.24, -0.42, 0.86, 0.24, -0.18);       // acompaña hacia abajo y a la izquierda
+        const mix = (p, q, u) => ({ g: p.g.clone().lerp(q.g, u), h: p.h.clone().lerp(q.h, u).normalize(), lean: lerp(p.lean || 0, q.lean, u), twist: lerp(p.twist || 0, q.twist, u) });
+        // El daño cuenta al pulsar, así que el golpe llega pronto (~165 ms) y lo lento es la vuelta
+        let pose = carry;
+        if (t != null) pose = t < 0.13 ? mix(a.pkFrom || carry, UP, easeOut(t / 0.13))
+            : t < 0.26 ? mix(UP, HIT, ((t - 0.13) / 0.13) ** 2)
+            : t < 0.44 ? mix(HIT, END, easeOut((t - 0.26) / 0.18))
+            : mix(END, carry, smooth01((t - 0.44) / 0.56));
+        const { lean, twist } = pose;
+        a.pkLast = pose;
         // Tronco (una vez por fotograma de animación)
         const sp = sk.bones.spine_01;
         if (sp && (lean || twist) && a.leanFrame !== a.skFrame) {
@@ -1194,26 +1200,34 @@ export class Viewer3D {
         reachPalm('r', body.localToWorld(grip.clone()));
         alignHand(sk, 'r', hw);
         curlFingers(sk, 'r');
-        const gR = body.worldToLocal(palmOf(sk, 'r'));
+        const gR = body.worldToLocal(fistOf(sk, 'r'));
         place(gR);
         // Mano izquierda: coge el mango por encima de la derecha mientras golpea (fundido al entrar y salir)
-        const w = t == null ? 0 : smooth01(Math.min(t / 0.14, (1 - t) / 0.3));
+        const w = a.pkW = t == null ? 0 : t < 0.12 ? lerp(a.pkW0, 1, smooth01(t / 0.12)) : smooth01((1 - t) / 0.4);
         if (w > 0.01) {
-            const hp = body.localToWorld(gR.clone().addScaledVector(z, 0.2));
-            reachPalm('l', palmOf(sk, 'l').lerp(hp, w));
-            if (w > 0.5) { alignHand(sk, 'l', hw); curlFingers(sk, 'l'); }
+            const hp = body.localToWorld(gR.clone().addScaledVector(z, 0.17));
+            const tgt = palmOf(sk, 'l').lerp(hp, w), pole = new V(0.7, -1, -0.2).transformDirection(body.matrixWorld);
+            reachPalm('l', tgt);
+            if (w > 0.5) {
+                curlFingers(sk, 'l'); alignHand(sk, 'l', hw);
+                for (let i = 0; i < 5; i++) {      // el puño, no la muñeca, sobre el mango
+                    const e = tgt.clone().sub(fistOf(sk, 'l'));
+                    if (e.lengthSq() < 1e-4) break;
+                    reachTo(sk, 'l', sk.bones.hand_l.getWorldPosition(new V()).addScaledVector(e, 0.8), pole);
+                    alignHand(sk, 'l', hw);
+                }
+            }
         }
     }
 
-    // Pico (Picks3D.js): uno al azar de los activos, como las skins
+    // Pico: los bots, siempre el de su skin (con una skin subida, uno del reparto por su id); los humanos, el
+    // que hayan elegido ('default' = el de su skin)
     applyPick(a, p) {
-        if (!picksLoaded) return;
-        const ids = loadedPickIds();
-        const list = ACTIVE.picks[p.isHuman ? 'me' : 'bots'].filter(id => id === 'default' || ids.includes(id));
-        const id = pickActive(list, p.id * 7 + 3, this.skinSeed()) || 'default';
-        if (id === 'default') { a.pickDone = true; return; }
-        const model = pickModel(id);
-        if (!model) return;                    // aún cargando
+        if (!picksLoaded || !a.sk) return;
+        const own = 'pico:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id, ids = loadedPickIds();
+        let id = own;
+        if (p.isHuman) id = p.pickId || pickActive(ACTIVE.picks.me.filter(k => k === 'default' || ids.includes(k)), p.id * 7 + 3, this.skinSeed());
+        const model = (id && id !== 'default' && ids.includes(id) && pickModel(id)) || pickModel(own);
         const g = a.held.PICKAXE;
         g.clear();
         g.add(model.clone(true));
@@ -1244,6 +1258,7 @@ export class Viewer3D {
     // Fogonazo en la punta del cañón de quien acaba de disparar
     updateFlashes(now) {
         const m = this._flashM || (this._flashM = new THREE.Matrix4()), v = this._flashV || (this._flashV = new THREE.Vector3());
+        this._flashS = this._flashS || new THREE.Vector3();
         let n = 0;
         for (const a of this.actors.values()) {
             const t = a.p.lastShotTime;
@@ -1254,7 +1269,7 @@ export class Viewer3D {
             if (!(now < a.flashUntil) || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p) || n >= 24) continue;
             drawnMuzzle(a, a.heldKind, v);
             const s = a.heldKind === 'SHOTGUN' ? 1.6 : 1;
-            this.flashes.setMatrixAt(n++, m.makeScale(s, s, s).setPosition(v));
+            this.flashes.setMatrixAt(n++, m.makeRotationZ(a.shotSeen % 6).scale(this._flashS.setScalar(s)).setPosition(v));
         }
         this.flashes.count = n;
         this.flashes.instanceMatrix.needsUpdate = true;

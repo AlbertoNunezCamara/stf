@@ -19,7 +19,7 @@ export async function renderPreview(skinId, { w = 900, h = 360, anims = PREVIEW_
     const sun = new THREE.DirectionalLight('#ffffff', 1.8); sun.position.set(3, 6, 5); scene.add(sun);
     const gap = SKIN_H * 0.9, n = anims.length;
     anims.forEach((k, i) => {
-        const sk = makeSkinned(skinId, tint);
+        const sk = makeSkinned(skinId, tint, i);
         if (!sk) return;
         sk.root.position.x = (i - (n - 1) / 2) * gap;
         if (k === 'skydive' || k === 'knocked') { sk.root.rotation.x = 1.2; sk.root.position.y = 0.6; }

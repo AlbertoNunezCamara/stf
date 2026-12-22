@@ -15,6 +15,8 @@ import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
 
+const SHOCK_CLIMB = 13;   // m por encima de los pies a los que la granada de impulso puede dejar al jugador
+
 export class MatchPlayer {
     constructor(globalPlayer, spotOverride = null) {
         this.globalPlayer = globalPlayer;
@@ -1472,11 +1474,22 @@ export class MatchPlayer {
         let y = this.y + (ty - this.y) / d * D + (Math.random() - 0.5) * err;
         if (x < 1 || y < 1 || x > 99 || y > 99) return null;
         if (World.ready) {
-            const w = World.nearestWalkable(x, y, 1.2);
-            if (!w || World.isWater(w.x, w.y)) return null;
-            x = w.x; y = w.y;
+            // El jugador cae donde apunta, también encima de un edificio (los bots, siempre a un sitio transitable)
+            if (!this.isHuman || !this._shockRoof(x, y)) {
+                const w = World.nearestWalkable(x, y, 1.2);
+                if (!w || World.isWater(w.x, w.y)) return null;
+                x = w.x; y = w.y;
+            }
         }
         return { x, y, D: Math.hypot(x - this.x, y - this.y) };
+    }
+
+    // Altura de lo que hay encima del suelo en (x, y) (tejado, azotea, construcción...) si la parábola
+    // puede llegar ahí arriba; null si solo hay suelo
+    _shockRoof(x, y, match = null) {
+        const z = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
+        const top = Human.groundUnder(match || {}, x, y, z + SHOCK_CLIMB);
+        return top > World.heightAt(x, y) + 0.5 ? top : null;
     }
 
     // Lanza la granada: sale volando quien la tira y también todo el que tenga a menos de "radius"
@@ -1493,25 +1506,26 @@ export class MatchPlayer {
         const lx = (land.x - this.x) / L, ly = (land.y - this.y) / L;
         const near = this.splashTargets(match, ITEMS.SHOCKWAVE.radius).filter(o => !o.isShockwaving);   // (antes de moverme)
         const ox = this.x, oy = this.y, t0 = Date.now();
-        this.startShockFlight(land, why, t0);
+        this.startShockFlight(land, why, t0, match);
         this.shockwavesUsed = (this.shockwavesUsed || 0) + 1;
         for (const o of near) {
             const side = (o.x - ox) * lx + (o.y - oy) * ly >= 0 ? 1 : -1;
             let x = Math.max(1, Math.min(99, o.x + lx * side * land.D));
             let y = Math.max(1, Math.min(99, o.y + ly * side * land.D));
             if (World.ready) {
-                const w = World.nearestWalkable(x, y, 2);
+                const w = o.isHuman && o._shockRoof(x, y, match) ? null : World.nearestWalkable(x, y, 2);
                 if (w && !World.isWater(w.x, w.y)) { x = w.x; y = w.y; }
             }
-            o.startShockFlight({ x, y, D: Math.hypot(x - o.x, y - o.y) }, 'me impulsa ' + this.nombre, t0);
+            o.startShockFlight({ x, y, D: Math.hypot(x - o.x, y - o.y) }, 'me impulsa ' + this.nombre, t0, match);
         }
         return true;
     }
 
-    startShockFlight(land, why, t0) {
+    startShockFlight(land, why, t0, match = null) {
         const g0 = World.ready ? World.heightAt(this.x, this.y) : 0;
         const z0 = typeof this.z === 'number' ? this.z : g0;
         this.sw = { x0: this.x, y0: this.y, z0, x1: land.x, y1: land.y, t0, last: t0, T: 1700 + land.D * 140, H: 11 + land.D * 1.3, why, dist: 0, fall: false, vz: 0 };
+        if (this.isHuman && World.ready) this.sw.z1 = this._shockRoof(land.x, land.y, match);   // (cae encima del edificio)
         this.isShockwaving = true;
         if (this.isHealing) { this.isHealing = false; this.activeHealItem = null; this.waitTime = 0; this.speed = this.normalSpeed; }
         this.isOpeningChest = false;
@@ -1549,7 +1563,8 @@ export class MatchPlayer {
 
     // Un tick de vuelo (Match.js usa _swZ como altura). Los primeros SHOCKWAVE.breakDist m rompe lo
     // que cruza; después choca: se queda donde está y cae a plomo. El terreno no se atraviesa nunca.
-    tickShockwave(now, match = null) {
+    // local: el invitado en red dibuja su vuelo con su copia de la partida; lo que rompe lo decide el anfitrión.
+    tickShockwave(now, match = null, local = false) {
         const s = this.sw;
         if (!s) { this.isShockwaving = false; return; }
         const dt = Math.max(0, Math.min(0.1, (now - s.last) / 1000));
@@ -1561,7 +1576,7 @@ export class MatchPlayer {
         else {
             nx = s.x0 + (s.x1 - s.x0) * f;
             ny = s.y0 + (s.y1 - s.y0) * f;
-            const g1 = World.ready ? World.heightAt(s.x1, s.y1) : 0;
+            const g1 = typeof s.z1 === 'number' ? s.z1 : World.ready ? World.heightAt(s.x1, s.y1) : 0;
             nz = s.z0 + (g1 - s.z0) * f + 4 * s.H * f * (1 - f);
         }
         if (!World.ready) {
@@ -1575,6 +1590,7 @@ export class MatchPlayer {
                 const hit = this.shockObstacle(match, [px, py, pz], [nx, ny, nz], now);
                 if (!hit) break;
                 if (s.dist < ITEMS.SHOCKWAVE.breakDist) {   // todavía en el impulso: lo rompe y sigue
+                    if (local) break;
                     if (hit.obj) World.damageObject(hit.obj, 1e6);
                     else if (hit.map) Builds.damageMap(hit.piece, 1e6);
                     else Builds.damage(match, hit.piece, 1e6);
@@ -1596,7 +1612,8 @@ export class MatchPlayer {
             let floor = World.heightAt(nx, ny);
             floor = Math.max(floor, Builds.mapSurfaceAt(nx, ny, pz));
             if (match) floor = Math.max(floor, Builds.surfaceAt(match, nx, ny, pz));
-            if (World.solidSurfaceAt) floor = Math.max(floor, World.solidSurfaceAt(nx, ny, pz));
+            const solid = World.solidSurfaceAt ? World.solidSurfaceAt(nx, ny, pz) : -Infinity;
+            if (solid <= pz + 1.3) floor = Math.max(floor, solid);   // (dentro de una casa no se sube a su tejado)
             if (nz <= floor + 0.05) { this.endShockwave(now, floor); return; }
         } else if (World.heightAt(nx, ny) > nz) this._swZ = World.heightAt(nx, ny);
         if (f >= 1 && !s.fall) { s.fall = true; s.vz = -8; }   // acaba la parábola en el aire: cae lo que quede

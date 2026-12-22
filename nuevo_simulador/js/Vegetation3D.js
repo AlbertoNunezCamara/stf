@@ -22,6 +22,7 @@
 // Dentro del juego cada ejemplar es [mx, my, y, sx, sy, sz, rx, ry, rz] (mx, my en unidades de mapa
 // 0-100); la IA (World.js) usa los 5 primeros.
 import * as THREE from 'three';
+import { foliageVariants, wind } from './Foliage3D.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const VEGETATION_URL = 'data/vegetacion.json';
@@ -154,7 +155,7 @@ function buildModels() {
 // Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) indicada, así la
 // colisión y los huecos no cambian.
 // Packs (en la dirección, ?naturaleza=...):
-//   (nada)  árboles y cactus del Ultimate Nature Pack + rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME)
+//   (nada)  árboles hechos por código (Foliage3D.js), cactus del Ultimate Nature Pack y rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME)
 //   pack2   Ultimate Nature Pack entero (naturaleza2, Quaternius, CC0)
 //   antes   Stylized Nature MegaKit (naturaleza, Quaternius, CC0)
 const PACK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('naturaleza') : null;
@@ -169,9 +170,10 @@ const DETAIL = NATURE_PACK === 'antes' ? {
     round: { specs: glbs('naturaleza', 'arbol', 1, 2, 3), height: 7.6 },
     rock: { specs: glbs('naturaleza', 'roca', 1, 2, 3), width: 3.4, bright: 1.35 },
 } : {
+    ...(NATURE_PACK === 'pack2' ? {
     pine: { specs: glbs('naturaleza2', 'PineTree', 1, 2, 3, 4, 5), height: 9.6 },
     snowPine: { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 },
-    round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 },
+    round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 } } : {}),
     cactus: { specs: glbs('naturaleza2', 'Cactus', 1, 2, 4), height: 3.6 },
     rock: NATURE_PACK === 'pack2'
         ? { specs: [...glbs('naturaleza2', 'Rock', 3, 4, 6), ...glbs('naturaleza2', 'Rock_Moss', 3, 5), ...glbs('naturaleza2', 'Rock_Snow', 3, 5, 6).map(s => ({ ...s, snow: true }))], width: 3.2 }
@@ -242,6 +244,7 @@ export function loadDetailModels() {
             }
             if (vars.length) out[type] = vars;
         }
+        if (NATURE_PACK === 'nuevo') Object.assign(out, foliageVariants());
         return Object.keys(out).length ? out : null;
     })().catch(e => { console.warn('[Vegetación] Sin modelos detallados:', e); return null; });
     return detailPromise;
@@ -307,7 +310,7 @@ export class VegetationSystem {
                     const meshes = parts.map(([geo, mat]) => make(geo, mat, `veg:${type}:${key}`));
                     // Lejos: con variantes, el modelo simple (sus propios colores, la matriz compartida);
                     // sin ellas, el LOD de pocos polígonos que comparte matrices y colores con la parte de origen
-                    const far = v ? (model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
+                    const far = v ? (v.lod || model.lod || model.parts.map((p, pi) => [p[0], p[1], pi])) : (model.lod || []);
                     const lod = far.map(([geo, mat, src]) => {
                         const m = make(geo, mat, `veg:${type}:${key}:lod`);
                         m.visible = false;
@@ -330,7 +333,7 @@ export class VegetationSystem {
                             if (color) mesh.setColorAt(k, _c.set(color(i, mi + 1)).multiplyScalar(0.85 + hash(i, mi + 7) * 0.3));
                         });
                         if (v) lod.forEach(({ m, src }) => {
-                            const color = model.parts[src][2];
+                            const color = (v.lod ? v : model).parts[src][2];
                             if (color) m.setColorAt(k, _c.set(color(i, src + 1)).multiplyScalar(0.85 + hash(i, src + 7) * 0.3));
                         });
                     });
@@ -382,6 +385,7 @@ export class VegetationSystem {
 
     update(camera) {
         this.frustum.setFromProjectionMatrix(_proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        wind.value = (performance.now() / 1000) % 3600;
         const cam = camera.position;
         let visible = 0;
         for (const chunk of this.chunks.values()) {

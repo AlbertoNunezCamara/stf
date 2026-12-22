@@ -44,18 +44,47 @@ const OBJ_N = 400, OBJ_CELL = 100 / OBJ_N;
 function objSurfaceAt(x, y, zRef = Infinity) {
     if (!World.cellObjs || x < 0 || y < 0 || x >= 100 || y >= 100 || World.isWalkable(x, y)) return -Infinity;
     const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
-    let best = -Infinity;
+    const inside = World.isIndoor(x, y);
+    let best = World.furnSurfaceAt(x, y, zRef);   // (muebles: con su forma; andando no se suben)
     if (list) for (const c of list) {
         const ob = World.objects[c.obj];
-        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt)
+        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || ob.furn || ob.roof || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt; tejado inclinado: roofSurfaceAt)
+        if (inside && (ob._base ??= Math.min(...ob.items.map(i => i[1]))) < World.heightAt(x, y) + 0.5 && ob.name !== 'rackShelf') continue;   // (dentro de una casa, no lo aparcado fuera cuya casilla asoma)
         if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
     }
     return best;
 }
+// Tejados inclinados (World.roofCells): lo que se pisa en (x, y), y por debajo, el techo del último piso
+const roofsAt = (x, y) => World.roofCells?.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL))?.filter(o => o.alive) || [];
+const roofSurfaceAt = (x, y, z) => roofsAt(x, y).length ? World.solidSurfaceAt(x, y, z) : -Infinity;
+function roofCeilingAt(x, y, z) {
+    let best = Infinity;
+    if (World.isIndoor(x, y)) for (const o of roofsAt(x, y)) if (o.roof.y > z + 1 && o.roof.y < best) best = o.roof.y;
+    return best;
+}
+// ¿Pasar a (x, y) con los pies en z es meterse en un tejado inclinado por el costado?
+const inRoof = (x, y, z) => roofsAt(x, y).some(o => o.roof.y < z + 1) && World.solidSurfaceAt(x, y, 1e6) > z + 1.3;
 // Suelo para unos pies a la altura z: terreno, construcciones, edificios del mapa y objetos
-function groundUnder(match, x, y, z) {
-    const solidH = World.solidSurfaceAt ? World.solidSurfaceAt(x, y, z) : -Infinity;
+// (from: de dónde vienen los pies; a un tejado no se sube desde el piso de debajo)
+export function groundUnder(match, x, y, z, from = z) {
+    let solidH = World.solidSurfaceAt ? World.solidSurfaceAt(x, y, z) : -Infinity;
+    if (solidH > from + 1.3 && roofsAt(x, y).length) solidH = -Infinity;
     return Math.max(World.heightAt(x, y), Builds.surfaceAt(match, x, y, z), Builds.mapSurfaceAt(x, y, z), objSurfaceAt(x, y, z), solidH);
+}
+
+// Volando (planeador): ¿hay una pared, una construcción o un objeto alto en el paso de (x0, y0) a (x, y) a la altura z?
+function flyBlocked(match, p, x, y, z) {
+    const z0 = p.z;
+    p.z = z;   // (las comprobaciones de paredes miran la altura de los pies en p.z)
+    const wall = Builds.moveBlocked(match, p, p.x, p.y, x, y) || Builds.mapMoveBlocked(p, p.x, p.y, x, y) || World.thinBlocked(p.x, p.y, x, y, z);
+    p.z = z0;
+    if (wall || (inRoof(x, y, z) && !inRoof(p.x, p.y, z))) return true;
+    if (!World.cellObjs || World.isWalkable(x, y) || World.isIndoor(x, y)) return false;
+    const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
+    return !!list && list.some(c => {
+        const ob = World.objects[c.obj];
+        return ob && ob.alive && ob.kind !== 'tree' && !ob.thin && !ob.furn && !ob.roof && c.hi != null && c.hi > z + 1.3 && c.lo < z + 1.5;
+    });
 }
 
 // Ganchos de la vista (PlayView): los impactos se calculan contra donde se VE a cada rival (el
@@ -143,7 +172,7 @@ export function tick(p, match, dt, now, storm, bus) {
     const viewDriven = now - (p._frameAt || 0) < 250;
 
     if (p.isFlying) {
-        if (!viewDriven) fly(p, inp, dt);
+        if (!viewDriven) fly(p, inp, dt, match);
         return;
     }
 
@@ -216,7 +245,9 @@ export function toggleGlider(p, now = Date.now()) {
 }
 export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= GLIDER_AT;
 
-export function dropStep(p, dt, inp = null) {
+// Con match (el jugador) se posa en lo primero que haya debajo: tejados, azoteas, construcciones,
+// coches... y no atraviesa las paredes. Sin él (los bots), al terreno, que no saben bajar de un tejado.
+export function dropStep(p, dt, inp = null, match = null) {
     const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
     if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
     const v = p._airV || (p._airV = { x: 0, y: 0, z: -6 });
@@ -252,28 +283,37 @@ export function dropStep(p, dt, inp = null) {
     const k = 1 - Math.exp(-AIR_ACCEL * dt);
     const kz = 1 - Math.exp(-(p.glider ? 2.5 : AIR_ACCEL) * dt);   // el planeador frena rápido al abrirse
     v.x += (hx * hv - v.x) * k; v.y += (hy * hv - v.y) * k; v.z += (-vz - v.z) * kz;
-    p.x = Math.max(0.5, Math.min(99.5, p.x + v.x * dt / S));
-    p.y = Math.max(0.5, Math.min(99.5, p.y + v.y * dt / S));
+    const nx = Math.max(0.5, Math.min(99.5, p.x + v.x * dt / S)), ny = Math.max(0.5, Math.min(99.5, p.y + v.y * dt / S));
+    const z0 = p.airZ;
+    if (!match || !World.ready || z0 - ground(p.x, p.y) > 80 || !flyBlocked(match, p, nx, ny, z0)) { p.x = nx; p.y = ny; }
+    else if (!flyBlocked(match, p, nx, p.y, z0)) { p.x = nx; v.y = 0; }   // roza la pared: sigue a lo largo
+    else if (!flyBlocked(match, p, p.x, ny, z0)) { p.y = ny; v.x = 0; }
+    else v.x = v.y = 0;
     p.airZ += v.z * dt;
     const g = ground(p.x, p.y);
     p.glider = gliderOpen(p, p.airZ - g, inp);
-    if (p.airZ > g + 0.2) return false;
-    p.airZ = g; p._airV = null; p.glider = p.wantGlider = false;
+    const floor = match && World.ready ? groundUnder(match, p.x, p.y, z0) : g;
+    if (p.airZ > floor + 0.2) return false;
+    p.airZ = floor; p._airV = null; p.glider = p.wantGlider = false;
     return true;
 }
 
-function fly(p, inp, dt) {
+function fly(p, inp, dt, match) {
     if (p._drop && !p._manualFly && Math.hypot(inp.dx || 0, inp.dy || 0) > 0.01) p._manualFly = true;
-    const landed = dropStep(p, dt, inp);
+    const landed = dropStep(p, dt, inp, match);
     p.finalTargetX = p.x; p.finalTargetY = p.y;
     inp.jump = false; inp.jumpAt = 0;
     if (landed) {
         p.isFlying = false;
         p.vz = 0; p.airborne = false;
         p.glider = false;
-        const w = World.nearestWalkable(p.x, p.y, 4);
-        if (w) { p.x = w.x; p.y = w.y; }
-        p.z = World.heightAt(p.x, p.y);
+        p.z = p.airZ;
+        // En el suelo y donde no se puede estar (agua honda, dentro de una roca): al sitio libre más cercano
+        if (p.z < World.heightAt(p.x, p.y) + 0.3 && !World.isIndoor(p.x, p.y)) {
+            const w = World.nearestWalkable(p.x, p.y, 4);
+            if (w) { p.x = w.x; p.y = w.y; }
+            p.z = World.heightAt(p.x, p.y);
+        }
         p._landedAt = Date.now();
         p._drop = null;
     }
@@ -287,6 +327,15 @@ function groundStep(p, match, inp, dt, now) {
         if (p.sliding) endSlide(p, true);
     } else moveGround(p, match, inp, dt, now);
     vertical(p, match, inp, dt, now);
+    autoDuck(p, match);
+}
+
+// Debajo de una rampa o un tejado construidos donde no cabe de pie se agacha solo (sin ir más
+// despacio) y se levanta al salir (Builds.bodyOverlap le deja pasar con DUCK_H de alto)
+function autoDuck(p, match) {
+    const low = !p.airborne && !p.sliding && !p._mantle && Builds.ceilingAt(match, p.x, p.y, p.z) < p.z + HEAD_H - 0.05;
+    if (low && !p.crouched) p.crouched = p._ducked = true;
+    else if (!low && p._ducked) { p.crouched = p._ducked = false; }
 }
 
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
@@ -296,7 +345,7 @@ export function frame(p, match, dt, now = Date.now()) {
     if (p.hp <= 0) return;
     p._frameAt = now;
     dt = Math.min(0.05, Math.max(0, dt));
-    if (p.isFlying) fly(p, p.input || {}, dt);
+    if (p.isFlying) fly(p, p.input || {}, dt, match);
     else groundStep(p, match, p.input || {}, dt, now);
 }
 
@@ -376,11 +425,11 @@ function vertical(p, match, inp, dt, now) {
         z += p.vz * dt;
         // Techo (construcción o planta de un edificio): la cabeza choca y empieza a caer
         if (p.vz > 0) {
-            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0), World.thinCeilingAt(p.x, p.y, z0));
+            const ceil = Math.min(Builds.ceilingAt(match, p.x, p.y, z0), Builds.mapCeilingAt(p.x, p.y, z0), World.thinCeilingAt(p.x, p.y, z0), roofCeilingAt(p.x, p.y, z0));
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = groundUnder(match, p.x, p.y, z - 1.0);   // superficies hasta 0,3 m por encima de los pies
+        const land = Math.max(groundUnder(match, p.x, p.y, z - 1.0, z0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0));   // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -419,7 +468,7 @@ function moveGround(p, match, inp, dt, now) {
     else {
         // Apuntando se anda algo más despacio (y más preciso); agachado, más despacio aún
         const sp = p.isHealing ? HEAL_WALK
-            : p.crouched ? (p.ads ? CROUCH * 0.85 : CROUCH)
+            : p.crouched && !p._ducked ? (p.ads ? CROUCH * 0.85 : CROUCH)
             : p.sprinting ? SPRINT : (p.ads ? RUN * 0.8 : RUN);
         const tvx = len > 0.01 ? inp.dx / len * sp : 0;
         const tvy = len > 0.01 ? inp.dy / len * sp : 0;
@@ -464,8 +513,8 @@ function stepMove(p, match, v, dt) {
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
-    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z);
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y) && !(inRoof(x, y, z) && !inRoof(p.x, p.y, z))
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
@@ -533,15 +582,17 @@ function findMantle(p, match, inp, z, minRise) {
     const dirs = [[inp.dx / len, inp.dy / len]];
     if (typeof p.lookYaw === 'number' && dirs[0][0] * -Math.sin(p.lookYaw) + dirs[0][1] * -Math.cos(p.lookYaw) < CLIMB_FACING) return null;
     const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
+    const under = roofCeilingAt(p.x, p.y, z) < Infinity;   // (desde dentro de la casa no se trepa a su tejado)
+    const objTop = (x, y) => Math.max(objSurfaceAt(x, y, ref), under ? -Infinity : roofSurfaceAt(x, y, ref));
     for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
         const g = World.heightAt(x, y);
-        const obj = objSurfaceAt(x, y, ref);
+        const obj = objTop(x, y);
         const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref), obj);
         if (top <= z + minRise || top > z + MANTLE_REACH || top < g + 0.3) continue;
         // De frente: corriendo pegado a un borde (rozándolo) no se trepa
-        const high = (hx, hy) => Math.max(Builds.surfaceAt(match, hx, hy, ref), Builds.mapSurfaceAt(hx, hy, ref), objSurfaceAt(hx, hy, ref)) > z + minRise;
+        const high = (hx, hy) => Math.max(Builds.surfaceAt(match, hx, hy, ref), Builds.mapSurfaceAt(hx, hy, ref), objTop(hx, hy)) > z + minRise;
         const hx = high(x, p.y), hy = high(p.x, y);
         if ((hx && !hy && Math.abs(dx) < CLIMB_FACING) || (hy && !hx && Math.abs(dy) < CLIMB_FACING)) continue;
         if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
