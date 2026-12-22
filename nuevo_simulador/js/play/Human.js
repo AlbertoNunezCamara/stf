@@ -44,10 +44,12 @@ const OBJ_N = 400, OBJ_CELL = 100 / OBJ_N;
 function objSurfaceAt(x, y, zRef = Infinity) {
     if (!World.cellObjs || x < 0 || y < 0 || x >= 100 || y >= 100 || World.isWalkable(x, y)) return -Infinity;
     const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
-    let best = -Infinity;
+    const inside = World.isIndoor(x, y);
+    let best = World.furnSurfaceAt(x, y, zRef);   // (muebles: con su forma; andando no se suben)
     if (list) for (const c of list) {
         const ob = World.objects[c.obj];
-        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt)
+        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || ob.furn || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt)
+        if (inside && (ob._base ??= Math.min(...ob.items.map(i => i[1]))) < World.heightAt(x, y) + 0.5 && ob.name !== 'rackShelf') continue;   // (dentro de una casa, no lo aparcado fuera cuya casilla asoma)
         if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
     }
     return best;
@@ -280,6 +282,15 @@ function groundStep(p, match, inp, dt, now) {
         if (p.sliding) endSlide(p, true);
     } else moveGround(p, match, inp, dt, now);
     vertical(p, match, inp, dt, now);
+    autoDuck(p, match);
+}
+
+// Debajo de una rampa o un tejado construidos donde no cabe de pie se agacha solo (sin ir más
+// despacio) y se levanta al salir (Builds.bodyOverlap le deja pasar con DUCK_H de alto)
+function autoDuck(p, match) {
+    const low = !p.airborne && !p.sliding && !p._mantle && Builds.ceilingAt(match, p.x, p.y, p.z) < p.z + HEAD_H - 0.05;
+    if (low && !p.crouched) p.crouched = p._ducked = true;
+    else if (!low && p._ducked) { p.crouched = p._ducked = false; }
 }
 
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
@@ -373,7 +384,7 @@ function vertical(p, match, inp, dt, now) {
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = groundUnder(match, p.x, p.y, z - 1.0);   // superficies hasta 0,3 m por encima de los pies
+        const land = Math.max(groundUnder(match, p.x, p.y, z - 1.0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0));   // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -412,7 +423,7 @@ function moveGround(p, match, inp, dt, now) {
     else {
         // Apuntando se anda algo más despacio (y más preciso); agachado, más despacio aún
         const sp = p.isHealing ? HEAL_WALK
-            : p.crouched ? (p.ads ? CROUCH * 0.85 : CROUCH)
+            : p.crouched && !p._ducked ? (p.ads ? CROUCH * 0.85 : CROUCH)
             : p.sprinting ? SPRINT : (p.ads ? RUN * 0.8 : RUN);
         const tvx = len > 0.01 ? inp.dx / len * sp : 0;
         const tvy = len > 0.01 ? inp.dy / len * sp : 0;
@@ -458,7 +469,7 @@ function stepMove(p, match, v, dt) {
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
     const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y)
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z);
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }

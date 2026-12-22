@@ -7,7 +7,7 @@
 // (va en it.vis, como las cajas: World.js).
 // Con ?modelos=antes no se usan (para comparar).
 import * as THREE from 'three';
-import { FURN_DIMS } from './furnitureSets.js';
+import { furnitureModels } from './Furniture3D.js';
 
 const DIR = new URL('../models/', import.meta.url).href;
 // nombre del arquetipo -> modelos (se elige uno por objeto, siempre el mismo) y cómo ajustarlo:
@@ -28,11 +28,6 @@ const SWAP = {
     silo: { files: ['granja/Silo.obj'], fit: 'height' },
     windmill: { files: ['granja/Windmill.obj'], fit: 'height' },
     waterTower: { files: ['granja/WaterTower.obj'], fit: 'height' },
-    // Muebles de dentro de las casas (Ultimate House Interior Pack)
-    f_bed: { files: ['interior/Bed_Single.obj', 'interior/Bed_King.obj'], fit: 'long' },
-    f_sofa: { files: ['interior/Couch_Medium1.obj', 'interior/Couch_Medium2.obj', 'interior/Couch_Large1.obj'], fit: 'long' },
-    f_table: { files: ['interior/Table_RoundLarge.obj'], fit: 'long', k: 0.7 },   // (las cajas incluyen las sillas)
-    f_shelf: { files: ['interior/Bookshelf.obj'], fit: 'height' },
     // Almacén (models/almacen, hechos en Blender: estantería con cajas del Furniture Kit de Kenney, CC0)
     rackShelf: { files: ['almacen/estanteria.glb'], fit: 'long' },
     // (contenedor: modelo de Clint Chilcott en poly.pizza, coloreado y abierto en Blender; palés hechos en Blender)
@@ -40,7 +35,6 @@ const SWAP = {
     shipContainer: { files: CONT.map(c => `almacen/contenedor_${c}.glb`), fit: 'long', byColor: true },
     shipContainerOpen: { files: CONT.map(c => `almacen/contenedor_${c}_abierto.glb`), fit: 'long', turn: Math.PI, double: true, byColor: true },   // (por dentro se ven las caras de atrás)
     shipContainerThru: { files: CONT.map(c => `almacen/contenedor_${c}_pasante.glb`), fit: 'long', double: true, byColor: true },
-    // Conjuntos de muebles (models/muebles: Furniture Kit de Kenney, CC0, montados en Blender)
     // Fondo de Socavón (models/socavon, hechos en Blender)
     meteorito: { files: ['socavon/meteorito.glb'], fit: 'long' },
     meteorShard: { files: ['socavon/fragmento_1.glb', 'socavon/fragmento_2.glb'], fit: 'long' },
@@ -48,10 +42,8 @@ const SWAP = {
     generator: { files: ['socavon/generador.glb'], fit: 'long' },
     probe: { files: ['socavon/instrumento.glb'], fit: 'height' },
     cableReel: { files: ['socavon/bobina.glb'], fit: 'long' },
-    f_heno: { files: ['muebles/heno.glb'], fit: 'long', turn: Math.PI },
     pallet: { files: ['almacen/pale.glb'], fit: 'long' },
     palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },
-    f_counter: { files: ['interior/Kitchen_2Drawers.obj', 'interior/Kitchen_3Drawers.obj'], fit: 'long' },
 };
 export const MODEL_NAMES = new Set(Object.keys(SWAP));
 const off = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('modelos') === 'antes';
@@ -64,8 +56,8 @@ function loadAll() {
     loading = (async () => {
         const [{ GLTFLoader }, { OBJLoader }, { MTLLoader }] = await Promise.all([
             import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js'), import('three/addons/loaders/MTLLoader.js')]);
-        const gltf = new GLTFLoader(), out = new Map();
-        const files = [...new Set([...Object.values(SWAP).flatMap(s => s.files), ...Object.keys(FURN_DIMS).map(kitFile)])];
+        const gltf = new GLTFLoader(), out = furnitureModels();   // (los muebles se modelan aquí mismo, sin archivos)
+        const files = [...new Set(Object.values(SWAP).flatMap(s => s.files))];
         await Promise.all(files.map(async (f) => {
             try {
                 let root;
@@ -123,7 +115,7 @@ function fixMat(m) {
 
 // ---------- Objetos de los pueblos con modelo ----------
 // Piezas sueltas de muebles (it.mdl): el modelo, a su tamaño real, en el sitio y el giro de su caja
-const kitFile = (m) => `muebles/k/${m}.glb`;
+const FURN_CHUNK = 64, FURN_FAR = 110;   // (los muebles, por trozos de mapa y solo de cerca: están dentro de las casas)
 const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 // Grupos { name, items } de lo que se dibuja con modelo
 function swapGroups(towns) {
@@ -135,7 +127,6 @@ function swapGroups(towns) {
         let key = null, name = null;
         if (it.mdl) { groups.set(it, { name: '@' + it.mdl, items: [it], one: it }); continue; }
         if (it.prop && SWAP[it.prop.name]) { key = it.prop; name = it.prop.name; }
-        else if (it.furn && SWAP[it.furn.name]) { key = it.furn; name = it.furn.name; }
         else { const n = elName.get(it.el); if (n && SWAP[n] && !it.prop) { key = 'el:' + it.el; name = n; } }
         if (!key) continue;
         if (!groups.has(key)) groups.set(key, { name, id: typeof key === 'string' ? key : null, items: [] });
@@ -177,8 +168,9 @@ function placeModels(group, towns, models) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (const g of groups) {
         if (g.one) {   // (pieza de mueble: tal cual, sin ajustar)
-            const it = g.one, file = kitFile(it.mdl);
-            if (!models.get(file)) continue;
+            const it = g.one, md = it.mdl;
+            if (!models.get(md)) continue;
+            const file = md + '|' + Math.floor(it[0] / FURN_CHUNK) + ',' + Math.floor(it[2] / FURN_CHUNK);
             m4.compose(p.set(it[0], it[1], it[2]), q.setFromAxisAngle(up, it[8] || 0), s.setScalar(it.mdlK || 1));
             if (!batches.has(file)) batches.set(file, []);
             batches.get(file).push([m4.clone(), g]);
@@ -215,7 +207,8 @@ function placeModels(group, towns, models) {
     const sub = new THREE.Group();
     sub.name = 'town-models';
     for (const [file, list] of batches) {
-        for (const part of models.get(file).parts) {
+        const furn = file.includes('|'), flat = furn && list[0][1].one[4] < 0.3;
+        for (const part of models.get(file.split('|')[0]).parts) {
             const mesh = new THREE.InstancedMesh(part.geo, part.mat, list.length);
             mesh.userData.items = list.map(([, g]) => g.items[0]);   // (el editor sabe qué ha pulsado)
             mesh.userData.shared = true;   // (geometría y material del modelo: no se tiran al rehacer)
@@ -228,11 +221,18 @@ function placeModels(group, towns, models) {
                 const v = [mesh, i];
                 if (dead) v.orig = mat.elements.slice();
                 it.vis.push(v);
+                // (cuadros y alfombras: se van con su pared o su suelo, Towns3D.setPieceVisible)
+                const q = !it.prop && it[12];
+                if (q) {
+                    (q._vis ||= []).push(v);
+                    if (q.hp <= 0) { v[2] = mat.clone(); mesh.setMatrixAt(i, ZERO); }
+                }
             });
             mesh.computeBoundingSphere();
-            mesh.castShadow = true;
+            mesh.castShadow = !flat && !(furn && list[0][1].one[11]);   // (ni alfombras ni cuadros)
             mesh.receiveShadow = true;
-            if (list.length && Math.max(md0(list).h, 0) < 3) mesh.userData.cullDist = 240;
+            if (furn) mesh.userData.cullDist = FURN_FAR;
+            else if (list.length && Math.max(md0(list).h, 0) < 3) mesh.userData.cullDist = 240;
             sub.add(mesh);
         }
     }

@@ -3,6 +3,7 @@
 // IA y no se edita. Siempre sale igual (semilla fija) y solo se dibuja cerca de la cámara.
 // Con ?naturaleza=antes no sale (para comparar con el aspecto anterior).
 import * as THREE from 'three';
+import { bushGeometry, foliageMaterial } from './Foliage3D.js';
 
 const DIR = new URL('../models/naturaleza2/', import.meta.url).href;
 const CHUNK = 64;          // metros
@@ -41,6 +42,10 @@ export async function createDecor(scene, { towns, vegetation, groundAt, terrainA
             models[name] = { geo, mat: mesh.material };
         } catch (e) { console.warn('[Decoración] No se pudo cargar', name, e); }
     }));
+
+    // Matas redondas del mismo estilo que los árboles (Foliage3D.js)
+    const bush = (name, i, ramp) => { models[name] = { geo: bushGeometry(i, ramp), mat: foliageMaterial('round') }; };
+    bush('Bush_1', 0); bush('Bush_2', 1); bush('BushBerries_1', 0, ['#2c6b45', '#46a05c', '#9adf74']); bush('Bush_Snow_1', 1, ['#5f9a86', '#cfe6f2', '#ffffff']);
 
     const names = Object.fromEntries(Object.entries(BIOME).map(([n, v]) => [v, n]));
     let seed = 5150;

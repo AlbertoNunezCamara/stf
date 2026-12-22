@@ -8,7 +8,8 @@
 // personaje (derribado, caída libre…) y sus brazos marcan dónde van las manos con el arma (las manos
 // del esqueleto se llevan allí con IK de dos huesos).
 import * as THREE from 'three';
-import { getSkin, activeList } from './SkinStore.js';
+import { getSkin, activeList, CAST_LIST, castOf } from './SkinStore.js';
+import { dress } from './Outfit3D.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
 export const SKIN_H = 2.7;          // altura del personaje (en unidades del muñeco, antes de CHAR_SCALE)
@@ -116,6 +117,8 @@ const baseReady = (async () => {
             const [bone, prop] = t.name.split('.');
             if (prop === 'quaternion' && /^(index|middle|ring|pinky|thumb)_0[123]_[lr]$/.test(bone)) lib.grip[bone] = new THREE.Quaternion().fromArray(t.values, 0);
         }
+        // (la izquierda, tan cerrada como la derecha: en ese fotograma va medio abierta. Los ejes de los huesos son simétricos)
+        for (const k of Object.keys(lib.grip)) if (k.endsWith('_l') && lib.grip[k.slice(0, -1) + 'r']) lib.grip[k] = lib.grip[k.slice(0, -1) + 'r'].clone();
         lib.src = prepare(a.scene);                 // maniquí (y esqueleto de referencia)
         lib.skins.set('m', { ...lib.src, clips: lib.clips, tintable: true });
         lib.skins.set('f', { ...prepare(f.scene), clips: lib.clips, tintable: true });
@@ -129,13 +132,13 @@ export const skinsReady = (async () => {
     await baseReady;
     if (lib.ready) {
         const ids = new Set([...await activeList('skins', 'me'), ...await activeList('skins', 'bots')]);
-        for (const id of ids) if (!lib.skins.has(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
+        for (const id of ids) if (!lib.skins.has(id) && !CAST_LIST.some(c => c.id === id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
     }
     lib.all = true;
     return lib.ready;
 })();
 export const skinsLoaded = () => lib.ready && lib.all;
-export const loadedSkinIds = () => [...lib.skins.keys()];
+export const loadedSkinIds = () => [...lib.skins.keys(), ...CAST_LIST.map(c => c.id)];
 
 const REF = { head: 0 };   // altura del hueso de la cabeza del maniquí (unidades del muñeco)
 // Normaliza una escena con esqueleto: de pie, mirando a +Z (la izquierda en +X), pies en 0, altura SKIN_H
@@ -271,20 +274,15 @@ function split(clip) {
     return s;
 }
 
-export function makeSkinned(skinId, tint) {
-    const def = lib.skins.get(skinId) || lib.skins.get('m');
+export function makeSkinned(skinId, tint, seed = 0) {
+    // (un personaje del reparto va siempre sobre su cuerpo; 'm' / 'f': el que le toque por su id)
+    const cast = castOf(skinId, seed), body = skinId === 'f' || skinId === 'm' ? skinId : cast?.body;
+    const def = lib.skins.get(cast ? body : skinId) || lib.skins.get('m');
     if (!def) return null;
     const root = SkeletonUtils.clone(def.holder);
     const bones = {};
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
-    if (def.tintable && tint) {
-        root.traverse(o => {
-            if (o.isMesh && o.material && /main/i.test(o.material.name)) {
-                o.material = o.material.clone();
-                o.material.color.set(tint);
-            }
-        });
-    }
+    if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm');   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
     const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
     // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
@@ -405,4 +403,10 @@ export function palmOf(sk, side) {
     if (mid) return H.lerp(mid.getWorldPosition(new THREE.Vector3()), 0.6);
     const l = sk.bones['lowerarm_' + side].getWorldPosition(new THREE.Vector3());
     return H.add(H.clone().sub(l).normalize().multiplyScalar(0.07));
+}
+// Hueco del puño cerrado (por donde pasa un mango): el centro entre la palma y el dedo corazón doblado
+export function fistOf(sk, side) {
+    const c = palmOf(sk, side); let n = 1, b = sk.hand && sk.hand[side] && sk.hand[side].mid;
+    for (; b && b.isBone && n < 4; b = b.children.find(o => o.isBone)) { c.add(b.getWorldPosition(new THREE.Vector3())); n++; }
+    return c.multiplyScalar(1 / n);
 }

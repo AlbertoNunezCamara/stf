@@ -1,6 +1,6 @@
 // Editor de mundo → «Skins»: subir personajes y picos .glb, elegir los tuyos y qué llevan los bots.
 // Se guardan en este navegador (IndexedDB, SkinStore.js) y los usa el modo Jugar.
-import { BUILTIN_SKINS, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
+import { BUILTIN_SKINS, CAST_LIST, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
 
 const css = `
 #skins-dlg{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,10,20,.45)}
@@ -51,8 +51,8 @@ function ensure() {
         </div>
         <div class="pane" data-pane="picks" hidden>
         <p class="hint">Sube picos en <b>.glb</b>. Se colocan solos en la mano (mango abajo, cabeza arriba) y se ajustan al tamaño
-        del pico del juego. Si alguno sale al revés o de lado, usa <b>Dar la vuelta</b> o <b>Girar 90°</b>. Como con las skins,
-        en cada partida se lleva uno al azar de los activos (para ti y para los bots).</p>
+        del pico del juego. Si alguno sale al revés o de lado, usa <b>Dar la vuelta</b> o <b>Girar 90°</b>. En cada
+        partida llevas uno al azar de los que tengas activos. Los bots llevan siempre el pico de su skin.</p>
         <div class="row">
             <label class="file">Subir pico…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label>
             <label class="file" title="Para los modelos que vienen en varios archivos (scene.gltf + scene.bin + texturas)">Subir carpeta…<input type="file" webkitdirectory multiple hidden></label>
@@ -117,6 +117,7 @@ async function upload(files) {
 function toggles(card, kind, id, lists, redraw) {
     const box = document.createElement('div'); box.className = 'act';
     for (const [who, label] of [['me', '🧑 Tú'], ['bots', '🤖 Bots']]) {
+        if (kind === 'picks' && who === 'bots') continue;   // (los bots llevan siempre el pico de su skin)
         const on = lists[who].includes(id);
         const l = document.createElement('label'); l.className = on ? 'on' : '';
         l.innerHTML = `<input type="checkbox"${on ? ' checked' : ''}> ${label}`;
@@ -128,12 +129,12 @@ function toggles(card, kind, id, lists, redraw) {
         box.appendChild(l);
     }
     card.querySelector('.meta').after(box);
-    if (lists.me.includes(id) || lists.bots.includes(id)) card.classList.add('on');
+    if (lists.me.includes(id) || (kind === 'skins' && lists.bots.includes(id))) card.classList.add('on');
 }
 
 async function render() {
     const list = dlg.querySelector('[data-pane=skins] .list');
-    const skins = [...BUILTIN_SKINS, ...(await listSkins())];
+    const skins = [...BUILTIN_SKINS, ...CAST_LIST.map(c => ({ ...c, builtin: true })), ...(await listSkins())];
     const lists = { me: await activeList('skins', 'me'), bots: await activeList('skins', 'bots') };
     list.innerHTML = '';
     const S = await import('./Skins3D.js');
@@ -186,7 +187,7 @@ async function uploadPicks(files) {
 
 async function renderPicks() {
     const pn = dlg.querySelector('[data-pane=picks]'), list = pn.querySelector('.list');
-    const picks = [{ id: 'default', name: 'Pico del juego', builtin: true }, ...(await listPicks())];
+    const picks = [{ id: 'default', name: 'El de su skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'pico:' + c.id, name: `${c.pick} (${c.name})`, builtin: true })), ...(await listPicks())];
     const lists = { me: await activeList('picks', 'me'), bots: await activeList('picks', 'bots') };
     list.innerHTML = '';
     const P = await import('./Picks3D.js');
@@ -230,7 +231,7 @@ async function renderPicks() {
         }
         list.appendChild(card);
         try {
-            if (s.builtin) card.querySelector('img').outerHTML = '<div style="height:120px;display:flex;align-items:center;justify-content:center;font-size:64px;background:linear-gradient(#1f2937,#111827);border-radius:8px">⛏️</div>';
+            if (s.id === 'default') card.querySelector('img').outerHTML = '<div style="height:120px;display:flex;align-items:center;justify-content:center;font-size:64px;background:linear-gradient(#1f2937,#111827);border-radius:8px">⛏️</div>';
             else card.querySelector('img').src = await renderObject((await P.loadPick(s.id)).clone(true), { w: 500, h: 240 });
         } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
     }

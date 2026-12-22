@@ -858,11 +858,129 @@ function applyCutoffConfigModal() {
     closeCutoffConfigModal();
 }
 
+// --- TU SKIN Y TU PICO (tarjeta "Participar yo") ---
+// Botón con la skin y el pico actuales; al pulsarlo, una ventana con dos apartados (Skins y Picos)
+// con las miniaturas de todos y el elegido marcado. Se eligen por separado, en cualquier
+// combinación (los bots llevan siempre el pico de su skin). Lo guarda y lo aplica SkinStore.js,
+// también en una partida en curso. Se carga con import() y solo aparece si SkinStore trae la API.
+async function initLookPicker() {
+    const btn = document.getElementById('play-join-look');
+    if (!btn) return;
+    let S;
+    try { S = await import('./SkinStore.js'); } catch (e) { return; }
+    if (typeof S.skinChoices !== 'function' || typeof S.chooseSkin !== 'function') return;
+
+    const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const SMALL = { w: 96, h: 112 }, BIG = { w: 150, h: 180 };
+    const thumbOf = (kind, id, size) => (kind === 'skin' ? S.skinThumb(id, size) : S.pickThumb(id, size)).catch(() => '');
+    const nameOf = async (kind, id) => {
+        const list = kind === 'skin' ? await S.skinChoices() : await S.pickChoices();
+        return (list.find(x => x.id === id) || {}).name || id;
+    };
+
+    if (!document.getElementById('look-style')) {
+        const st = document.createElement('style');
+        st.id = 'look-style';
+        st.textContent = `
+.look-btn { display:flex; align-items:center; gap:8px; padding:4px 10px 4px 4px; border-radius:10px; border:1px solid rgba(148,163,184,0.4); background:rgba(15,23,42,0.6); color:inherit; cursor:pointer; font:inherit; }
+.look-btn:hover { border-color:#f97316; }
+.look-thumbs { display:flex; }
+.look-thumbs img { width:38px; height:44px; object-fit:contain; border-radius:6px; background:rgba(255,255,255,0.05); }
+.look-thumbs img + img { margin-left:-6px; }
+.look-txt { display:flex; flex-direction:column; line-height:1.15; text-align:left; max-width:130px; }
+.look-txt b, .look-txt small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.look-txt small { opacity:0.75; font-size:0.75rem; }
+.look-modal { position:fixed; inset:0; z-index:10050; display:flex; align-items:center; justify-content:center; background:rgba(2,6,23,0.72); padding:16px; }
+.look-box { width:min(860px,100%); max-height:88vh; display:flex; flex-direction:column; border-radius:16px; border:1px solid rgba(139,92,246,0.45); background:#0f172a; color:#e2e8f0; box-shadow:0 20px 60px rgba(0,0,0,0.5); }
+.look-head { display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid rgba(148,163,184,0.2); }
+.look-head h3 { margin:0; flex:1; font-size:1.1rem; }
+.look-tab { padding:7px 14px; border-radius:8px; border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit; cursor:pointer; font:inherit; }
+.look-tab.on { background:#8b5cf6; border-color:#8b5cf6; color:#fff; }
+.look-close { background:none; border:none; color:inherit; font-size:1.5rem; cursor:pointer; padding:0 4px; }
+.look-note { padding:8px 18px 0; font-size:0.82rem; opacity:0.75; }
+.look-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; padding:14px 18px 18px; overflow:auto; }
+.look-item { display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px; border-radius:12px; border:2px solid rgba(148,163,184,0.2); background:rgba(30,41,59,0.6); color:inherit; cursor:pointer; font:inherit; }
+.look-item:hover { border-color:rgba(249,115,22,0.7); }
+.look-item.on { border-color:#f97316; background:rgba(249,115,22,0.14); }
+.look-item .ph { width:100%; aspect-ratio:5/6; display:flex; align-items:center; justify-content:center; border-radius:8px; background:rgba(255,255,255,0.04); font-size:0.75rem; opacity:0.85; }
+.look-item img { width:100%; height:100%; object-fit:contain; }
+.look-item span { font-size:0.82rem; text-align:center; line-height:1.2; }
+.look-item small { font-size:0.7rem; opacity:0.6; }`;
+        document.head.appendChild(st);
+    }
+
+    // Botón de la tarjeta: miniaturas y nombres de lo elegido ahora
+    let paint = 0;
+    const refreshButton = async () => {
+        const n = ++paint;
+        const skin = S.chosenSkin(), pick = S.chosenPick();
+        const [sName, pName, sImg, pImg] = await Promise.all([nameOf('skin', skin), nameOf('pick', pick), thumbOf('skin', skin, SMALL), thumbOf('pick', pick, SMALL)]);
+        if (n !== paint) return;
+        document.getElementById('play-join-look-skin-name').textContent = sName;
+        document.getElementById('play-join-look-pick-name').textContent = '⛏ ' + pName;
+        document.getElementById('play-join-look-skin').src = sImg || '';
+        document.getElementById('play-join-look-pick').src = pImg || '';
+    };
+    btn.hidden = false;
+    // Las miniaturas se hacen con WebGL: la del botón, cuando el navegador esté libre (no al cargar)
+    (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => refreshButton());
+    window.addEventListener('stf-skins', () => refreshButton());
+
+    let tab = 'skin', modal = null;
+    const close = () => { if (modal) { modal.remove(); modal = null; } };
+    const render = async () => {
+        if (!modal) return;
+        const list = tab === 'skin' ? await S.skinChoices() : await S.pickChoices();
+        const cur = tab === 'skin' ? S.chosenSkin() : S.chosenPick();
+        modal.querySelectorAll('.look-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+        modal.querySelector('.look-note').textContent = tab === 'skin'
+            ? 'Elige tu skin. El pico lo eliges aparte: cualquier pico con cualquier skin.'
+            : 'Elige tu pico. «El de mi skin» cambia contigo si cambias de skin. Los bots llevan siempre el de su skin.';
+        const grid = modal.querySelector('.look-grid');
+        grid.innerHTML = list.map(x => `<button type="button" class="look-item${x.id === cur ? ' on' : ''}" data-id="${esc(x.id)}">
+            <div class="ph">Cargando…</div><span>${esc(x.name)}</span>${x.builtin ? '' : '<small>Subida</small>'}</button>`).join('');
+        // Miniaturas de una en una (WebGL, con caché en SkinStore)
+        const want = tab;
+        for (const el of grid.querySelectorAll('.look-item')) {
+            if (!modal || tab !== want) return;
+            const src = await thumbOf(want, el.dataset.id, BIG);
+            if (!modal || tab !== want) return;
+            el.querySelector('.ph').innerHTML = src ? `<img alt="" src="${src}">` : 'Sin vista previa';
+        }
+    };
+    const open = () => {
+        close();
+        modal = document.createElement('div');
+        modal.className = 'look-modal';
+        modal.innerHTML = `<div class="look-box" role="dialog" aria-label="Tu skin y tu pico">
+            <div class="look-head"><h3>Tu skin y tu pico</h3>
+                <button type="button" class="look-tab" data-tab="skin">Skins</button>
+                <button type="button" class="look-tab" data-tab="pick">Picos</button>
+                <button type="button" class="look-close" title="Cerrar">×</button></div>
+            <div class="look-note"></div>
+            <div class="look-grid"></div></div>`;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.closest('.look-close')) return close();
+            const t = e.target.closest('.look-tab');
+            if (t) { tab = t.dataset.tab; render(); return; }
+            const it = e.target.closest('.look-item');
+            if (!it) return;
+            if (tab === 'skin') S.chooseSkin(it.dataset.id); else S.choosePick(it.dataset.id);
+            modal.querySelectorAll('.look-item').forEach(b => b.classList.toggle('on', b === it));
+        });
+        render();
+    };
+    btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); open(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal) close(); });
+}
+
 function init() {
     initTheme();
     window.launchTournament = launchTournament;
     TournamentPlay.init(); // modo Jugar dentro del torneo (casilla "Participar yo", Listo, vista jugable)
     initOnlineTourney();   // menú ONLINE: torneo y carrera con un amigo (play/net/tourney.js)
+    initLookPicker();      // tarjeta "Participar yo": tu skin y tu pico
 
     if (modalTotalCount) modalTotalCount.textContent = allPlayersData.length;
     renderPlayerSelection();

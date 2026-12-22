@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
@@ -504,11 +505,17 @@ export class MatchPlayer {
             }
             // Dentro de una casa (o yendo a un sitio de dentro) se gira en el acto y sin desvíos: con
             // la inercia normal daban vueltas alrededor de la puerta o de las casillas (4 m)
-            const tight = World.ready && (indoor || !!World.buildingAt(goal.x, goal.y));
+            // (haciendo 90s: a tope hasta la esquina de cada rampa, sin frenar ni desviarse; frenando en
+            // cada una tardaba 2 s por piso)
+            const spin = !!(this._ninety && this._buildGoal && goal === this._buildGoal);
+            // Encerrado en un sitio sin salida (callejón entre casas, hueco entre contenedores...): se abre camino
+            const esc = World.ready && !onBuild && !this.isHuman ? Escape.step(this, goal, nowMs) : null;
+            if (this._mantle) return;
+            const tight = World.ready && (!!esc || indoor || !!World.buildingAt(goal.x, goal.y));
             // (dando vueltas dentro de una casa sin encontrar la salida: va recto hacia donde quiere ir
             // y rompe la pared que se encuentre; lo activa Brain.watchdog)
             const forceOut = indoor && this._forceOut && nowMs < this._forceOut.until;
-            const steerTo = forceOut ? goal : World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal;
+            const steerTo = esc || (forceOut ? goal : World.ready && !onBuild ? World.steer(this, goal.x, goal.y, nowMs, goal.z) : goal);
             // Altura del siguiente punto dentro de una casa: si es más bajo, al bajar la escalera se
             // pisa la rampa de abajo y no la de arriba (están apiladas; ver Match: altura de los bots)
             this._navZ = tight && typeof steerTo.z === 'number' ? steerTo.z : null;
@@ -532,7 +539,7 @@ export class MatchPlayer {
                 const pY = nTX;
                 if (this._fearSeed === undefined) this._fearSeed = (this._rotateSeed !== undefined ? this._rotateSeed : (this.id * 0.1337));
                 const side = Math.sin(this._fearSeed * 3.7) >= 0 ? 1 : -1;
-                const dev = tight ? 0 : fear * (World.ready ? 0.2 : 0.55); // 0..0.55 (0 => línea recta); con caminos, menos desvío
+                const dev = tight || spin ? 0 : fear * (World.ready ? 0.2 : 0.55); // 0..0.55 (0 => línea recta); con caminos, menos desvío
                 const mixX = nTX + pX * dev * side;
                 const mixY = nTY + pY * dev * side;
                 const mixLen = Math.sqrt(mixX * mixX + mixY * mixY) || 0.0001;
@@ -546,8 +553,8 @@ export class MatchPlayer {
                 // (cerca del destino gira mucho más rápido: girando poco a poco a toda velocidad se
                 // quedaba orbitando alrededor del punto, dando vueltas sin llegar nunca)
                 const nearGoal = d < 2.5;
-                this.rotation = this.rotation + delta * (tight ? 1 : nearGoal ? 0.5 : 0.1);
-                if (!tight && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= 0.35;   // giro cerrado: frena
+                this.rotation = this.rotation + delta * (tight || spin ? 1 : nearGoal ? 0.5 : 0.1);
+                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
 
@@ -564,7 +571,7 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = tight ? 0.3 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = spin ? 0.2 : tight ? 0.3 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -577,7 +584,7 @@ export class MatchPlayer {
             let repelY = 0;
             // (dentro de una casa casi nada: con 12 m de espacio personal dos bots en la misma casa se
             // bloqueaban empujándose)
-            const repelRadius = tight ? 0.2 : 1.5; // Slightly increased for better personal space
+            const repelRadius = tight || spin ? 0.2 : 1.5; // Slightly increased for better personal space
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
@@ -599,7 +606,7 @@ export class MatchPlayer {
 
             // 2.5 Add "human" correction noise (lower skill = more wobble)
             // Kept small so it doesn't break pathing, but it prevents laser-straight lines.
-            if (!tight && !this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
+            if (!tight && !spin && !this.isHealing && this.intent !== 'Flying' && this.intent !== 'Run to Zone') {
                 const skill = (Builds.stat(this, 'movement') * 100);
                 const wobble = (1 - skill / 100) * 0.012; // 0..0.012
                 if (wobble > 0) {
@@ -642,7 +649,7 @@ export class MatchPlayer {
                 this.vy *= 0.92;
             }
             // Soft limit: blend direction gradually.
-            const blend = tight ? 1 : maxTurn;
+            const blend = tight ? 1 : spin ? Math.max(maxTurn, 0.6) : maxTurn;
             const blendedNX = curNX + (desNX - curNX) * blend;
             const blendedNY = curNY + (desNY - curNY) * blend;
             const blendedMag = Math.sqrt(blendedNX * blendedNX + blendedNY * blendedNY) || 1;
@@ -746,7 +753,7 @@ export class MatchPlayer {
         P.last = now;
         const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
         const forced = this._forceOut && now < this._forceOut.until;
-        const wait = this.inStorm || forced ? 250 : 800 + (1 - smart) * 1000;
+        const wait = this.inStorm || forced || Escape.active(this) ? 250 : 800 + (1 - smart) * 1000;
         if (now - P.t < wait) return;
         const inv = this.inventory || {}, wpn = inv.shotgun || inv.rifle;
         const dps = wpn ? Math.min(160, WEAPONS[wpn.type].stats[wpn.rarity].dps) : 60;
@@ -823,6 +830,13 @@ export class MatchPlayer {
         this._blockWall = wall;
         this._blockLast = nowMs;
         const blocked = nowMs - this._blockSince;
+        // Encerrado: lleva un rato contra paredes sin salir de un círculo pequeño (rodearlas solo le hace
+        // ir y venir por dentro). Deja de rodear y rompe la que tiene delante
+        const T = this._trap;
+        if (!T || Math.hypot(this.x - T.x, this.y - T.y) > 1 || nowMs - T.last > 1200) this._trap = { x: this.x, y: this.y, t: nowMs, last: nowMs };
+        else T.last = nowMs;
+        const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
+        const trapped = !this.isHuman && nowMs - this._trap.t > (this.inStorm ? 500 : 1800) + (1 - smart) * 700;
         // En la tormenta (zonas finales llenas de construcciones) no hay tiempo: su pared la quita
         // al momento y la del rival la rompe con todo (arma y pico); los buenos, más rápido
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
@@ -843,7 +857,7 @@ export class MatchPlayer {
         }
         // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival;
         // las paredes de las casas, mejor rodearlas; y si lleva rato picando una, también)
-        if (!this._threat || this.inStorm || wall.static || blocked > 2500) {
+        if (!trapped && (!this._threat || this.inStorm || wall.static || blocked > 2500)) {
             // Rodearla: deslizarse a lo largo de la pared (si va de frente contra ella, hacia un
             // lado, y sigue por ese lado un rato; si ese lado también está cerrado, prueba el otro)
             const dx = nx - this.x, dy = ny - this.y, stp = Math.hypot(dx, dy);

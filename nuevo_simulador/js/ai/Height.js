@@ -26,7 +26,11 @@ export function cap(match, p) {
         const above = (t.z - World.heightAt(p.x, p.y)) / H;
         floors = Math.max(floors, Math.ceil(above) + 1);
     }
-    p._heightCap = Math.min(5, floors) * H + 1;
+    // (el que pelea el high en el final sube lo que haga falta, con un tope)
+    const h = p.brain && p.brain.high;
+    const N = p._ninety && p._ninety.top != null ? p._ninety : null, high = (h && h.on) || N;
+    if (high) floors = Math.max(floors, Math.ceil((Math.max(N ? N.top : 0, h && h.on ? h.top : 0) - World.heightAt(p.x, p.y)) / H) + 1);
+    p._heightCap = Math.min(high ? 7 : 5, floors) * H + 1;
 }
 
 function surfaceAhead(match, x, y, z) {
@@ -79,7 +83,9 @@ export function tick(match, p, b, now, move) {
             const toE = near ? dirOf(near.x - p.x, near.y - p.y) : 0;
             const nearAbove = near && typeof near.z === 'number' && near.z > pz - 1.5 && nd < 8;
             const roofed = ['floor', 'cone', 'ramp'].some(k => Builds.has(match, k, gx, gy, Builds.bodyLvl(pz, B) + 1, 0, B));
-            put('floor', gx, gy, L, 0, 'Suelo bajo los pies (en alto)')
+            // (rotando por arriba: solo suelo; las paredes de apoyo en cada casilla le vaciaban los materiales)
+            const crossing = p._keepHigh && Math.hypot(p.vx || 0, p.vy || 0) > 0.012;
+            put('floor', gx, gy, L, 0, 'Suelo bajo los pies (en alto)') || crossing
                 || put('wall', gx, gy, L - 1, toE, 'Apoyo debajo')
                 || put('wall', gx, gy, L - 1, (toE + 2) % 4, 'Apoyo debajo')
                 || (nearAbove && !roofed && put('cone', gx, gy, Builds.bodyLvl(pz, B) + 1, 0, 'Cono encima (en alto)'))
@@ -94,7 +100,9 @@ export function tick(match, p, b, now, move) {
             const ax = p.x + dx / Lm * 0.4, ay = p.y + dy / Lm * 0.4;
             const drop = pz - surfaceAhead(match, ax, ay, pz);
             // (una caída que no hace daño, sin nadie encima: se tira y se ahorra los materiales)
-            const freeDrop = drop <= 9 && !(near && nd < 5);
+            // (el que tiene el high en el final no lo regala: si tiene que moverse, suelo delante y sigue arriba)
+            const keep = p._keepHigh && mats >= 120 && !p.inStorm;
+            const freeDrop = drop <= 9 && !(near && nd < 5) && !keep;
             if (drop <= 3.5 || freeDrop) p._edgeSince = 0;
             else {
                 const dir = dirOf(dx, dy), [sx, sy] = Builds.DIRS[dir];
@@ -105,7 +113,7 @@ export function tick(match, p, b, now, move) {
                     p._descAt = now + 150 + (1 - bs) * 350;
                     const mat = Builds.pickMat(p, 'fight', Phase.stage(match));
                     const straight = tx === gx + sx && ty === gy + sy;
-                    if (mat && straight && !Builds.has(match, 'ramp', tx, ty, Lf - 1, 0, B) && Builds.place(match, p, 'ramp', tx, ty, Lf - 1, (dir + 2) % 4, mat, B, now)) {
+                    if (mat && straight && !keep && !Builds.has(match, 'ramp', tx, ty, Lf - 1, 0, B) && Builds.place(match, p, 'ramp', tx, ty, Lf - 1, (dir + 2) % 4, mat, B, now)) {
                         p.buildAction = 'Baja rampeando'; p.buildActionAt = now;
                     } else if (mat && !Builds.has(match, 'floor', tx, ty, Lf, 0, B) && Builds.place(match, p, 'floor', tx, ty, Lf, 0, mat, B, now)) {
                         p.buildAction = 'Suelo delante (en alto)'; p.buildActionAt = now;
@@ -114,6 +122,10 @@ export function tick(match, p, b, now, move) {
                 // Mientras no haya dónde pisar, no da el paso (salvo que la caída le salga barata o la
                 // tormenta apriete)
                 const dmg = Math.max(0, drop - 9) * 6;
+                if (keep && dmg <= 0 && pz - surfaceAhead(match, ax, ay, pz) > 3.5) {   // (no regala la altura: espera a poner el suelo)
+                    if (!p._edgeSince) p._edgeSince = now;
+                    if (now - p._edgeSince < 1500) return null;
+                }
                 if (pz - surfaceAhead(match, ax, ay, pz) > 3.5 && dmg > 0) {
                     const life = (p.hp || 0) + (p.shield || 0);
                     if (!p._edgeSince) p._edgeSince = now;

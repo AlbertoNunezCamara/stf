@@ -16,7 +16,7 @@ import { applyFields, mapKey } from './Sync.js';
 
 // Campos de su jugador que son suyos (física local): las instantáneas no los pisan
 const OWN = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', '_vel', 'airZ', 'airborne', 'crouched', 'sliding', 'sprinting', 'glider',
-    'isFlying', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
+    'isFlying', '_ducked', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
     '_slideAt', 'finalTargetX', 'finalTargetY', 'rotation', 'input', 'lookYaw', 'ads', 'held', '_switchAt', 'buildMat',
     'rampRot', 'buildMode', '_aimRay', 'jump', 'jumpAt', 'netSend']);
 const THROTTLE = { primary: 40, build: 40, editAim: 45 };   // ms: estas se llaman cada frame mientras pulsas
