@@ -74,15 +74,15 @@ function paint(mat, u) {
 }
 
 // ---------- Piezas ----------
-const at = (g, p = [0, 0, 0], r = null) => { if (r) g.rotateX(r[0]).rotateY(r[1]).rotateZ(r[2]); return g.translate(...p); };
-const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, 18, 12).scale(...s), p, rot);
-const dome = (r, p, s = [1, 1, 1], rot, cut = 0.5) => at(new THREE.SphereGeometry(r, 20, 10, 0, PI * 2, 0, PI * cut).scale(...s), p, rot);
-const cyl = (a, b, h, p, rot, n = 18) => at(new THREE.CylinderGeometry(a, b, h, n), p, rot);
-const cone = (r, h, p, rot, s = [1, 1, 1], n = 10) => at(new THREE.ConeGeometry(r, h, n).scale(...s), p, rot);
-const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, 8, 24).scale(...s), p, rot);
-const box = (w, h, d, p, rot, r = 0.02) => at(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1)), p, rot);
-const lathe = (pts, p, s = [1, 1, 1], n = 20) => at(new THREE.LatheGeometry(pts.map(q => new THREE.Vector2(...q)), n).scale(...s), p);
-const leaf = (l, w, p, rot) => at(new THREE.SphereGeometry(0.5, 8, 6).scale(w, l, w * 0.25).translate(0, l * 0.45, 0), p, rot);   // (nace en p, hacia arriba)
+export const at = (g, p = [0, 0, 0], r = null) => { if (r) g.rotateX(r[0]).rotateY(r[1]).rotateZ(r[2]); return g.translate(...p); };
+export const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, 18, 12).scale(...s), p, rot);
+export const dome = (r, p, s = [1, 1, 1], rot, cut = 0.5) => at(new THREE.SphereGeometry(r, 20, 10, 0, PI * 2, 0, PI * cut).scale(...s), p, rot);
+export const cyl = (a, b, h, p, rot, n = 18) => at(new THREE.CylinderGeometry(a, b, h, n), p, rot);
+export const cone = (r, h, p, rot, s = [1, 1, 1], n = 10) => at(new THREE.ConeGeometry(r, h, n).scale(...s), p, rot);
+export const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, 8, 24).scale(...s), p, rot);
+export const box = (w, h, d, p, rot, r = 0.02) => at(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1)), p, rot);
+export const lathe = (pts, p, s = [1, 1, 1], n = 20) => at(new THREE.LatheGeometry(pts.map(q => new THREE.Vector2(...q)), n).scale(...s), p);
+export const leaf = (l, w, p, rot) => at(new THREE.SphereGeometry(0.5, 8, 6).scale(w, l, w * 0.25).translate(0, l * 0.45, 0), p, rot);   // (nace en p, hacia arriba)
 const H = [PI / 2, 0, 0], X = [0, 0, PI / 2];   // tumbado hacia delante / a lo ancho
 
 // Faldón o abrigo: tubo de la cadera hacia abajo que sigue a las piernas (a0..a1: ángulo que cubre; 0 = delante)
@@ -235,7 +235,7 @@ const CAST = [
 ];
 export const CAST_NAMES = CAST.map(c => c.name);
 
-function gear(r, d, p, rot) {
+export function gear(r, d, p, rot) {
     const out = [new THREE.CylinderGeometry(r, r, d, 18).rotateX(PI / 2)];
     for (let i = 0; i < 8; i++) out.push(new RoundedBoxGeometry(r * 0.36, r * 0.42, d, 1, 0.003).translate(0, r * 1.08, 0).rotateZ(i * PI / 4));
     return out.map(g => at(g, p, rot));
@@ -292,9 +292,9 @@ function shell(kit, body) {
 const partsMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide });
 const cache = new Map();   // personaje + cuerpo + equipo -> geometría de las piezas
 
-// Viste a un maniquí. seed: id del jugador (el mismo personaje en todas sus partidas)
-export function dress(root, tint, seed = 0, body = 'm') {
-    const i = Math.abs(seed | 0) % CAST.length, d = CAST[i], team = new THREE.Color(tint || '#3b82f6'), C = (c) => new THREE.Color(c);
+// Viste a un maniquí con el personaje i del reparto (SkinStore.CAST_LIST va en el mismo orden)
+export function dress(root, tint, i = 0, body = 'm') {
+    const d = CAST[i], team = new THREE.Color(tint || '#3b82f6'), C = (c) => new THREE.Color(c);
     const meshes = [];
     root.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
     if (!meshes.length) return;
