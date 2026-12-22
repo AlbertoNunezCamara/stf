@@ -1,7 +1,6 @@
 // Ambiente visual del visor 3D: cielo, luz del sol con sombras que siguen a la cámara,
 // iluminación de entorno, niebla, post-procesado (oclusión ambiental + brillo), nubes y agua.
 import * as THREE from 'three';
-import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -11,22 +10,41 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createNormalTexture } from './SplatMaterial.js';
 
-const SUN_ELEVATION = 36;   // (sol de media tarde: sombras más largas y luz más cálida)
-const SUN_ELEVATION_OLD = 42;   // grados
+const SUN_ELEVATION = 44;   // grados
 const SUN_AZIMUTH = 135;    // grados
-const FOG_COLOR = '#b4d6ee';
+const FOG_COLOR = '#a9dcff';   // (el azul del horizonte: lo lejano se funde con el cielo)
+// Cielo de dibujo: de azul intenso arriba a celeste en el horizonte
+const SKY = { zenith: '#1667d9', mid: '#3f9cf2', horizon: '#bfe6ff', sun: '#fff2c4' };
+
+// Tono final "neutro" (Khronos PBR Neutral) en vez de ACES: respeta el color de cada cosa y solo comprime
+// lo muy brillante, así los colores salen vivos y las paredes claras no se queman. Three.js r160 no lo
+// trae: ocupa el sitio de ACES en el trozo de shader que usan todos los materiales y la pasada final.
+{
+    const c = THREE.ShaderChunk.tonemapping_pars_fragment, i = c.indexOf('vec3 ACESFilmicToneMapping'), j = c.indexOf('\n}', i) + 2;
+    if (i >= 0 && j > i) THREE.ShaderChunk.tonemapping_pars_fragment = c.slice(0, i) + /* glsl */`vec3 ACESFilmicToneMapping( vec3 color ) {
+    const float start = 0.72, desat = 0.12;
+    color *= toneMappingExposure;
+    float x = min( color.r, min( color.g, color.b ) );
+    color -= x < 0.08 ? x - 6.25 * x * x : 0.04;
+    float peak = max( color.r, max( color.g, color.b ) );
+    if ( peak < start ) return max( color, vec3( 0.0 ) );
+    float d = 1.0 - start, np = 1.0 - d * d / ( peak + d - start );
+    color *= np / peak;
+    return saturate( mix( color, vec3( np ), 1.0 - 1.0 / ( desat * ( peak - np ) + 1.0 ) ) );
+}` + c.slice(j);
+}
 import { SEA_LEVEL } from './Terrain3D.js';
 
-// Color grading ligero sobre la imagen final (sRGB, después del tone mapping ACES): algo más de
+// Color grading ligero sobre la imagen final (sRGB, después del tone mapping): algo más de
 // contraste y saturación, sombras un poco frías, luces un poco cálidas y una viñeta suave.
 const GRADE_SHADER = {
     uniforms: {
         tDiffuse: { value: null },
-        uContrast: { value: 1.1 },
-        uSaturation: { value: 1.16 },
-        uShadowTint: { value: new THREE.Vector3(-0.018, 0.0, 0.03) },
-        uHighlightTint: { value: new THREE.Vector3(0.03, 0.014, -0.02) },
-        uVignette: { value: 0.18 },
+        uContrast: { value: 1.07 },
+        uSaturation: { value: 1.14 },
+        uShadowTint: { value: new THREE.Vector3(-0.012, 0.0, 0.035) },
+        uHighlightTint: { value: new THREE.Vector3(0.018, 0.01, -0.012) },
+        uVignette: { value: 0.07 },
     },
     vertexShader: /* glsl */`
         varying vec2 vUv;
@@ -69,41 +87,55 @@ export class Atmosphere {
         this.initSky();
         this.initLights();
         // Niebla algo más densa: recorta objetos muy lejanos y ahorra drawcalls
-        scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00058);
+        scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0006);
         this.initClouds();
     }
 
+    // Bóveda con degradado (dim: brillo; la de la luz de entorno va más floja, para que haya sombra)
+    makeSky(radius, dim = 1) {
+        const col = (c) => ({ value: new THREE.Color(c) });
+        const mat = new THREE.ShaderMaterial({
+            uniforms: { uZenith: col(SKY.zenith), uMid: col(SKY.mid), uHorizon: col(SKY.horizon), uSun: col(SKY.sun), uSunDir: { value: this.sunDir.clone() }, uDim: { value: dim } },
+            side: THREE.BackSide, depthWrite: false, fog: false,
+            vertexShader: `varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+            fragmentShader: /* glsl */`
+                uniform vec3 uZenith, uMid, uHorizon, uSun, uSunDir;
+                uniform float uDim;
+                varying vec3 vDir;
+                void main() {
+                    vec3 d = normalize(vDir);
+                    float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+                    vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.26, h));
+                    c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
+                    c += uSun * (pow(s, 7.0) * 0.12 + pow(s, 90.0) * 0.35);          // resplandor
+                    c = mix(c, uSun * 1.6, smoothstep(0.9991, 0.9995, s));            // disco
+                    gl_FragColor = vec4(c * uDim, 1.0);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
+                }`,
+        });
+        return new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 24), mat);
+    }
+
     initSky() {
-        const sky = this.sky = new Sky();
-        sky.scale.setScalar(4500);
-        const u = sky.material.uniforms;
-        u.turbidity.value = 4;
-        u.rayleigh.value = 1.2;
-        u.mieCoefficient.value = 0.004;
-        u.mieDirectionalG.value = 0.8;
-        u.sunPosition.value.copy(this.sunDir);
+        const sky = this.sky = this.makeSky(2200);
+        sky.renderOrder = -10;
+        sky.frustumCulled = false;
         this.scene.add(sky);
 
-        // Iluminación de entorno a partir del propio cielo (reflejos y luz ambiente realistas)
+        // Luz de entorno a partir del propio cielo: rellena las sombras de azul, no de gris
         const pmrem = new THREE.PMREMGenerator(this.renderer);
         const envScene = new THREE.Scene();
-        const envSky = new Sky();
-        envSky.scale.setScalar(100);
-        Object.assign(envSky.material.uniforms.turbidity, { value: 4 });
-        envSky.material.uniforms.rayleigh.value = 1.2;
-        envSky.material.uniforms.sunPosition.value.copy(this.sunDir);
-        envScene.add(envSky);
+        envScene.add(this.makeSky(90, 0.95));
         // Un suelo verde tenue para que el rebote de luz desde abajo no sea azul
-        const ground = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#56743a', side: THREE.BackSide }));
+        const ground = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4f7038', side: THREE.BackSide }));
         envScene.add(ground);
         this.scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-        // (algo menos de luz de entorno: las sombras del sol se marcan más, como a media tarde)
-        this.scene.environmentIntensity = 0.7;
         pmrem.dispose();
     }
 
     initLights() {
-        const sun = this.sun = new THREE.DirectionalLight('#ffe6bf', 3.6);
+        const sun = this.sun = new THREE.DirectionalLight('#fff0cc', 4.4);
         sun.castShadow = true;
         sun.shadow.mapSize.set(512, 512); // 512 por defecto para rendimiento máximo
         sun.shadow.bias = -0.0003;
@@ -112,14 +144,16 @@ export class Atmosphere {
         sun.shadow.camera.far = 1600;
         this.scene.add(sun, sun.target);
         // Relleno del cielo algo azulado: las sombras quedan frescas y con color, no grises
-        this.hemi = new THREE.HemisphereLight('#cbe3ff', '#7a8a4f', 0.35);
+        this.hemi = new THREE.HemisphereLight('#cfe2ff', '#a3b86a', 0.75);
         this.scene.add(this.hemi);
     }
 
     // Nubes "de algodón": grupos de esferas fusionadas en una sola geometría por nube
     initClouds() {
         const rand = (() => { let s = 99; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
-        const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#dfe9f5', emissiveIntensity: 0.35, roughness: 1, flatShading: false });
+        // Blancas arriba y celestes por debajo (color por vértice según hacia dónde mira la cara)
+        const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+        const top = new THREE.Color('#ffffff'), low = new THREE.Color('#9fcdf5'), cc = new THREE.Color();
         this.clouds = new THREE.Group();
         for (let k = 0; k < 26; k++) {
             const parts = [];
@@ -131,7 +165,10 @@ export class Atmosphere {
                 g.translate((i - n / 2) * 18 + rand() * 10, rand() * 8, (rand() - 0.5) * 26);
                 parts.push(g);
             }
-            const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+            const geo = mergeGeometries(parts), nr = geo.attributes.normal, col = new Float32Array(nr.count * 3);
+            for (let i = 0; i < nr.count; i++) cc.lerpColors(low, top, THREE.MathUtils.smoothstep(nr.getY(i) * 0.7 + nr.getX(i) * 0.25 - nr.getZ(i) * 0.25, -0.55, 0.45)).toArray(col, i * 3);
+            geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            const mesh = new THREE.Mesh(geo, mat);
             // Sobre el mar, alrededor de la isla: decoran el horizonte sin tapar el mapa
             const a = rand() * Math.PI * 2, d = 650 + rand() * 700;
             mesh.position.set(Math.cos(a) * d, 200 + rand() * 120, Math.sin(a) * d);
@@ -175,11 +212,11 @@ export class Atmosphere {
             uHalf: { value: HALF },
             uSunDir: { value: this.sunDir.clone() },
             uSunColor: { value: new THREE.Color('#fff3d6') },
-            uShallow: { value: new THREE.Color('#46d6cf') },
-            uDeep: { value: new THREE.Color('#0f5a9c') },
+            uShallow: { value: new THREE.Color('#3fe0d8') },
+            uDeep: { value: new THREE.Color('#0b6fc4') },
             uAbsorb: { value: new THREE.Vector3(0.55, 0.16, 0.09) }, // el rojo se absorbe antes (agua turquesa)
-            uHorizon: { value: new THREE.Color('#d4e8f4') },
-            uZenith: { value: new THREE.Color('#5a9fd6') },
+            uHorizon: { value: new THREE.Color('#a9dcff') },
+            uZenith: { value: new THREE.Color('#3f9cf2') },
         }]);
         uniforms.uDepth.value = depthTex;
         uniforms.uNormal.value = createNormalTexture(256, 4, 2.2);
@@ -224,7 +261,7 @@ export class Atmosphere {
                     // distancia (de lejos el detalle fino solo daría parpadeo) y en la orilla (agua quieta)
                     vec3 n1 = texture2D(uNormal, p * 0.045 + vec2(t * 0.021, t * 0.013)).xyz * 2.0 - 1.0;
                     vec3 n2 = texture2D(uNormal, vec2(p.y, -p.x) * 0.017 + vec2(-t * 0.009, t * 0.016)).xyz * 2.0 - 1.0;
-                    float waves = mix(0.55, 0.12, smoothstep(60.0, 900.0, dist)) * mix(0.35, 1.0, smoothstep(0.0, 2.0, dm));
+                    float waves = mix(0.3, 0.08, smoothstep(40.0, 600.0, dist)) * mix(0.35, 1.0, smoothstep(0.0, 2.0, dm));
                     vec3 n = normalize(vec3((n1.x + n2.x) * waves, 1.0, (n1.y + n2.y) * waves));
                     float NdV = max(dot(n, V), 0.0);
                     float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
@@ -238,14 +275,19 @@ export class Atmosphere {
                     // Cuerpo del agua: absorción por profundidad (rojo primero)
                     vec3 trans = exp(-uAbsorb * dm);
                     vec3 body = mix(uDeep, uShallow, trans.g) * (0.55 + 0.45 * max(uSunDir.y, 0.0));
-                    vec3 col = mix(body, sky, F) + uSunColor * spec;
+                    vec3 col = mix(body, sky, F * 0.75) + uSunColor * spec * 0.6;
+                    // Vetas claras de dibujo: líneas finas donde se cruzan las dos capas de olas
+                    float cell = abs(n1.x - n2.y) + abs(n1.y + n2.x) * 0.5;
+                    float lines = (1.0 - smoothstep(0.03, 0.09, cell)) * (1.0 - smoothstep(40.0, 260.0, dist));
+                    col = mix(col, vec3(0.75, 0.97, 1.0), lines * 0.28);
                     // Transparencia: se ve el fondo donde hay poca agua; transición suave con la costa
                     float alpha = clamp(1.0 - trans.b * 0.75, 0.0, 1.0);
                     alpha = max(alpha, F);
                     alpha *= smoothstep(0.0, 0.25, dm);
                     // Espuma: franja que va y viene en la orilla, rota por las propias normales
                     float shore = 1.0 - smoothstep(0.05, 0.75 + 0.3 * sin(t * 1.4 + dm * 5.0), dm);
-                    float foam = shore * smoothstep(0.1, 0.45, n1.x * 0.5 + n2.y * 0.5 + 0.2);
+                    float foam = shore * smoothstep(0.02, 0.2, n1.x * 0.5 + n2.y * 0.5 + 0.2);
+                    foam = max(foam, 1.0 - smoothstep(0.1, 0.22, dm));   // (cerco blanco pegado a la orilla)
                     col = mix(col, vec3(0.95, 0.98, 1.0), foam * 0.85);
                     alpha = max(alpha, foam * 0.85 * smoothstep(0.0, 0.12, dm));
                     gl_FragColor = vec4(col, alpha);
@@ -329,9 +371,9 @@ export class Atmosphere {
     // bordes los suaviza el MSAA. El AO es lo más caro con diferencia (vuelve a dibujar toda la escena
     // para sacar las normales), por eso solo va en Ultra.
     //  - Ultra: MSAA 4×, AO (a media resolución) + bloom, sombras 4096 suavizadas
-    //  - Alta:  MSAA 4×, AO (a media resolución) + bloom, sombras 2048 suavizadas
-    //  - Media: MSAA 2×, bloom y color, sombras 1024 filtradas (PCF)
-    //  - Baja:  antialias del canvas, sin posprocesado, sombras 512 (MÁXIMO RENDIMIENTO)
+    //  - Alta:  MSAA 4×, AO (a media resolución) + bloom, sombras 3072 suavizadas
+    //  - Media: MSAA 2×, bloom y color, sombras 2048 filtradas (PCF)
+    //  - Baja:  antialias del canvas, sin posprocesado, sombras 1024 (MÁXIMO RENDIMIENTO)
     applyQuality() {
         if (!this.composer) return;
         this.aoPass.enabled = this.quality === 'ultra' || this.quality === 'high';
@@ -346,7 +388,7 @@ export class Atmosphere {
             const s = this.renderer.getSize(new THREE.Vector2());
             this.resize(s.x, s.y);
         }
-        const mapSize = this.quality === 'ultra' ? 4096 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
+        const mapSize = this.quality === 'ultra' ? 4096 : this.quality === 'high' ? 3072 : this.quality === 'medium' ? 2048 : 1024;
         this.sun.shadow.mapSize.setScalar(mapSize);
         // Tipo de sombras: Básicas (rápidas) en Baja/Media; suavizadas en Alta/Ultra
         const needsSoft = this.quality === 'high' || this.quality === 'ultra';
@@ -376,7 +418,7 @@ export class Atmosphere {
         });
         const camDist = this.camera.position.distanceTo(focus);
         // Hasta 320 m: de más lejos las sombras apenas se distinguen y la pasada dibujaría casi todo el mapa
-        const size = THREE.MathUtils.clamp(camDist * 1.3, 70, 320);
+        const size = THREE.MathUtils.clamp(camDist * 1.3, 85, 320);
         const sc = this.sun.shadow.camera;
         if (Math.abs(sc.right - size) > size * 0.15) {
             sc.left = sc.bottom = -size; sc.right = sc.top = size;

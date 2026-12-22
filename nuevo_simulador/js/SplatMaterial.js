@@ -16,6 +16,7 @@
 //   const layers = createProceduralLayers();             // o await loadSplatLayers({ grass: 'img/hierba.jpg', ... })
 //   const mat = createSplatMaterial({ splat, layers, size: new THREE.Vector2(800, 800) });
 import * as THREE from 'three';
+import { paintedLayer, PAINT_N } from './PaintedGround.js';
 
 export const SPLAT_LAYERS = ['grass', 'rock', 'snow', 'sand']; // orden = canales R, G, B, A del splat
 export const TEXTURE_LAYERS = [...SPLAT_LAYERS, 'dirt'];       // la tierra sale de la hierba (ruido + pendiente)
@@ -24,7 +25,7 @@ export const TEXTURE_LAYERS = [...SPLAT_LAYERS, 'dirt'];       // la tierra sale
 export const EXTRA_LAYERS = ['gravel', 'ground', 'paving', 'asphalt', 'bricks'];
 const ARRAY_LAYERS = ['dirt', ...EXTRA_LAYERS];
 const ARRAY_RES = 1024;
-const EXTRA_TILE = [3.5, 6, 4, 9, 3];   // metros por repetición: grava, fondo, adoquines, asfalto, ladrillos
+const EXTRA_TILE = [4, 6, 7, 9, 5];   // metros por repetición: grava, fondo, adoquines, asfalto, ladrillos
 
 // ---------- Texturas repetibles procedurales ----------
 const TILE_RES = 512;
@@ -142,6 +143,7 @@ export function createNormalTexture(res = 256, base = 4, strength = 2.5) {
 const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5, gravel: 0, ground: 0, paving: 0, asphalt: 0, bricks: 0 };
 export async function loadSplatLayers(urls = {}) {
     const loader = new THREE.ImageLoader(), layers = createProceduralLayers();
+    for (const n of [...TEXTURE_LAYERS, ...EXTRA_LAYERS]) if (!urls[n]) { layers[n].dispose(); layers[n] = layerTexture(paintedLayer(n), PAINT_N); }   // (sin foto: pintada)
     const lin = (v) => Math.pow(v / 255, 2.2), srgb = (l) => Math.round(Math.pow(Math.max(0, Math.min(1, l)), 1 / 2.2) * 255);
     const avgLin = (d) => { const a = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) a[c] += lin(d[i + c]); const n = d.length / 4; return a.map(v => v / n); };
     await Promise.all([...TEXTURE_LAYERS, ...EXTRA_LAYERS].filter(n => urls[n]).map(async (name) => {
@@ -300,7 +302,7 @@ vec4 ov = texture(tOverlay, vTerrainUv);
 // suave, arcén de tierra y manchas de desgaste en vez de una línea gris plana
 if (ov.a > 0.01 && ov.a < 0.985) {
     float e = ov.a / 0.96;
-    ov.rgb *= 0.84 + 0.3 * nMid.b * (0.7 + 0.6 * nFine.r);
+    ov.rgb *= 0.92 + 0.14 * nMid.b;
     ov.rgb = mix(uDirtColor * (0.8 + 0.4 * nFine.g), ov.rgb, smoothstep(0.45, 0.95, e + (nFine.a - 0.5) * 0.3));
     ov.a = smoothstep(0.12, 0.7, e + (nFine.a - 0.5) * 0.45);
 }
@@ -419,7 +421,7 @@ const AO_MAIN = /* glsl */`
 //  - vertexAligned: el texel i del splat corresponde al vértice i (splat del mismo tamaño que el heightmap)
 export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4, 4, 4], blendDepth = 0.5, heightBlend = 0.35,
     colors = ['#ffffff', '#ffffff', '#ffffff', '#ffffff'], overlay = null, tint = null, ao = null, vertexAligned = false, paint = null,
-    slopeRock = [0.32, 0.55], peakRock = [26, 36], bump = 0.9, variation = 1, aoStrength = 0.85,
+    slopeRock = [0.32, 0.55], peakRock = [26, 36], bump = 0.45, variation = 1, aoStrength = 0.85,
     roughness = [0.95, 0.82, 0.55, 0.9], farRange = [60, 350] } = {}) {
     const base = THREE.ShaderLib.standard;
     // Se clonan solo los uniforms de MeshStandardMaterial (clonar los propios duplicaría las texturas en la GPU)
@@ -438,7 +440,7 @@ export function createSplatMaterial({ splat, layers, size, tileMeters = [4, 4, 4
         uSplatRes: { value: new THREE.Vector2(splat.image.width, splat.image.height) },
         uFarRange: { value: new THREE.Vector2(...farRange) },
         uLayerColors: { value: colors.map(c => new THREE.Color(c)) }, // Color convierte sRGB -> lineal
-        uDarkGrass: { value: new THREE.Vector3(0.6, 0.74, 0.52) },
+        uDarkGrass: { value: new THREE.Vector3(0.72, 0.86, 0.66) },
         uDirtColor: { value: new THREE.Color('#8a6a4a') },
         uSlopeRock: { value: new THREE.Vector2(...slopeRock) },
         uPeakRock: { value: new THREE.Vector2(...peakRock) },
