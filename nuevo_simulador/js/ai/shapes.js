@@ -32,7 +32,7 @@ const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase
     _phaseNoticeTime sgSit mind ctx van stashAt stash stashMem farm snapAt snap unstuck fireHp opp healTickAt
-    healWalls healWit wallTry letPass mmAt wd slideCd tradeHeal sgD0 sPerch patchAt close avoid closeSaid boxSince boxFail farmCheck
+    healWalls healWit wallTry letPass choice mmAt wd slideCd tradeHeal sgD0 sPerch patchAt close avoid closeSaid boxSince boxFail farmCheck
     farmCoverAt healBlock reactedShot fire patchSaid missT lowBoxSince coverUntil lowSaid stuckN badChests swCd
     swWait cover perch raid crouchHold sgProd hop hopCheck dRoute noLineSince climbDir lastSurprise surprisedAt
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg

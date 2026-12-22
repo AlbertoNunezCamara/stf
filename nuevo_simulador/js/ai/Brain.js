@@ -35,6 +35,7 @@ import * as Lessons from './Lessons.js';
 import * as Duo from './Duo.js';
 import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
+import * as Choice from './Choice.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
 import * as Targets from './Targets.js';
@@ -1069,6 +1070,12 @@ export function think(match, p, now) {
         }
     }
 
+    // Se cruza con alguien de cerca: pelea de verdad o se aparta (ai/Choice.js)
+    Choice.meet(match, p, b, c, add, now, {
+        visible: (m) => memVisible(m, now), unaware: (e) => unawareOf(e, p, now), value: (m) => fightValue(match, p, b, m, c, now),
+        caution: caution(match, p), crowd: clamp((match.alivePlayers.length - 4) / Math.max(6, match.participants.length - 4))
+    });
+
     // Surge: ponerse alto (una montaña con un cubo y una rampa, o una torre en llano) y dar balas
     // desde arriba. Lo prefieren los que se posicionan bien; los demás van a dar balas a pie (TAG)
     if (c.surge > 0.25 && p.inventory.rifle && !inStorm && phase >= 1 && rotUrgency < 0.65 && hpT >= 90 * (1 - c.sgRisk * 0.85) && mats >= 120) {
@@ -1127,6 +1134,7 @@ export function think(match, p, now) {
     if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
         for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
+    Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
@@ -2265,7 +2273,7 @@ function farmCover(match, p, b, now) {
 // casilla "por si acaso" le vaciaba los materiales. Los buenos casi siempre; los malos, a veces.
 function rotCover(match, p, b, now) {
     if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 80 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
-    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : null;
+    const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : Choice.shy(p, b, now);
     if (!att) return;
     b.rotCoverAt = now + 250;
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), key = gx + ',' + gy;
