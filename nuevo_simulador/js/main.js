@@ -872,7 +872,7 @@ async function initLookPicker() {
 
     const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const SMALL = { w: 96, h: 112 }, BIG = { w: 150, h: 180 };
-    const thumbOf = (kind, id, size) => (kind === 'skin' ? S.skinThumb(id, size) : S.pickThumb(id, size)).catch(() => '');
+    const thumbOf = (kind, id, size) => (kind === 'skin' ? S.skinThumb(id, size) : kind === 'glider' ? S.gliderThumb(id, size) : S.pickThumb(id, size)).catch(() => '');
     const nameOf = async (kind, id) => {
         const list = kind === 'skin' ? await S.skinChoices() : await S.pickChoices();
         return (list.find(x => x.id === id) || {}).name || id;
@@ -930,11 +930,12 @@ async function initLookPicker() {
     const close = () => { if (modal) { modal.remove(); modal = null; } };
     const render = async () => {
         if (!modal) return;
-        const list = tab === 'skin' ? await S.skinChoices() : await S.pickChoices();
-        const cur = tab === 'skin' ? S.chosenSkin() : S.chosenPick();
+        const list = tab === 'skin' ? await S.skinChoices() : tab === 'glider' ? await S.gliderChoices() : await S.pickChoices();
+        const cur = tab === 'skin' ? S.chosenSkin() : tab === 'glider' ? S.chosenGlider() : S.chosenPick();
         modal.querySelectorAll('.look-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
         modal.querySelector('.look-note').textContent = tab === 'skin'
             ? 'Elige tu skin. El pico lo eliges aparte: cualquier pico con cualquier skin.'
+            : tab === 'glider' ? 'Elige tu ala delta o paraguas para la caída. Los bots llevan siempre la de su skin.'
             : 'Elige tu pico. «El de mi skin» cambia contigo si cambias de skin. Los bots llevan siempre el de su skin.';
         const grid = modal.querySelector('.look-grid');
         grid.innerHTML = list.map(x => `<button type="button" class="look-item${x.id === cur ? ' on' : ''}" data-id="${esc(x.id)}">
@@ -952,10 +953,11 @@ async function initLookPicker() {
         close();
         modal = document.createElement('div');
         modal.className = 'look-modal';
-        modal.innerHTML = `<div class="look-box" role="dialog" aria-label="Tu skin y tu pico">
-            <div class="look-head"><h3>Tu skin y tu pico</h3>
+        modal.innerHTML = `<div class="look-box" role="dialog" aria-label="Tu aspecto">
+            <div class="look-head"><h3>Tu aspecto</h3>
                 <button type="button" class="look-tab" data-tab="skin">Skins</button>
                 <button type="button" class="look-tab" data-tab="pick">Picos</button>
+                <button type="button" class="look-tab" data-tab="glider">Alas delta</button>
                 <button type="button" class="look-close" title="Cerrar">×</button></div>
             <div class="look-note"></div>
             <div class="look-grid"></div></div>`;
@@ -966,7 +968,7 @@ async function initLookPicker() {
             if (t) { tab = t.dataset.tab; render(); return; }
             const it = e.target.closest('.look-item');
             if (!it) return;
-            if (tab === 'skin') S.chooseSkin(it.dataset.id); else S.choosePick(it.dataset.id);
+            if (tab === 'skin') S.chooseSkin(it.dataset.id); else if (tab === 'glider') S.chooseGlider(it.dataset.id); else S.choosePick(it.dataset.id);
             modal.querySelectorAll('.look-item').forEach(b => b.classList.toggle('on', b === it));
         });
         render();

@@ -744,7 +744,6 @@ export class PlayView extends Viewer3D {
         if (p.isFlying && typeof p.airZ === 'number') {
             a.pos.y = p.airZ;
             a.group.position.y = p.airZ;
-            a.glider.visible = !!p.glider;
         }
         if (!p.isKnocked) {
             a.heading = Math.atan2(-Math.sin(this.look.yaw), -Math.cos(this.look.yaw));
