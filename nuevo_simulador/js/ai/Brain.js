@@ -901,7 +901,7 @@ export function think(match, p, now) {
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
             // Dúo: repartirse el spot (los del lado del compañero son suyos) y no ir al que ha pedido él
-            const dc = d + Duo.chestCost(match, p, ch, now);
+            const dc = d + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch);   // (y hacia la torre, si va a por ella)
             if (dc >= bd) continue;
             best = ch; bd = dc;
         }
