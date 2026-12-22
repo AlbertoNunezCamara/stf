@@ -16,21 +16,22 @@ export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, rel
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
-const RUN = 0.72, SPRINT = 0.95, HEAL_WALK = 0.3;        // unidades de mapa por segundo (×8 = m/s)
-const GLIDER_AT = 60;                                     // metros sobre el suelo: se abre el planeador
+// Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
+const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
+export const GLIDER_AT = 60;                              // metros sobre el suelo: el ala delta se abre sola (y ya no se puede guardar)
 const SWING_MS = 420;
 const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
 // Agacharse, deslizarse y trepar
-const CROUCH = 0.42;                                      // u/s agachado (3,4 m/s)
+const CROUCH = 0.5;                                       // u/s agachado (4 m/s)
 const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima para que agacharse sea deslizarse (corriendo basta, sin esprintar)
-const SLIDE_START = 1.3, SLIDE_MAX = 1.8;                 // u/s al empezar (10,4 m/s) y tope cuesta abajo
+const SLIDE_START = 1.55, SLIDE_MAX = 2.1;                // u/s al empezar (12,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
 const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
-const MANTLE_GROUND_MIN = 1.0;                            // desde el suelo, lo más bajo se salta (no se trepa)
+const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
-export const eyeHeight = (p) => p.sliding ? 0.8 : p.crouched ? 1.0 : 1.45;   // (jugadores al 85 %)
+export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -121,7 +122,7 @@ export function tick(p, match, dt, now, storm, bus) {
             inp.jump = false;
             p.inBus = false;
             p.isFlying = true;
-            p.airZ = BUS_ALT; p._airV = null;
+            p.airZ = BUS_ALT; p._airV = null; p.glider = false;
             // Si el dirigible le echa al final del trayecto (fuera del mapa), cae en el borde
             p.x = Math.max(1, Math.min(99, p.x));
             p.y = Math.max(1, Math.min(99, p.y));
@@ -188,8 +189,10 @@ export function tick(p, match, dt, now, storm, bus) {
 
 // ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
 // En m y m/s. Caída libre: hasta 30 m/s en horizontal bajando a 14 m/s; sin moverse, 22 m/s; picando
-// (adelante mirando abajo) 38 m/s. A GLIDER_AT m del suelo se abre solo el planeador: 16 m/s en
-// horizontal y 6,5 m/s hacia abajo. La velocidad cambia poco a poco (inercia).
+// (adelante mirando abajo) 38 m/s. Con el ala delta: 16 m/s en horizontal y 6,5 m/s
+// hacia abajo (más lento, pero por metro de altura llega más lejos). Se abre y se guarda cuando se
+// quiera (toggleGlider; los bots, con p.wantGlider) y a GLIDER_AT m del suelo se abre sola.
+// La velocidad cambia poco a poco (inercia).
 const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
@@ -199,12 +202,25 @@ const dropReach = (h) => Math.max(0, h - GLIDER_AT) / SKY_V * SKY_H + Math.min(h
 
 // Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
 // finalTarget): en recto si está lejos y picando si le sobra altura. Devuelve true al tocar suelo.
+const gliderOpen = (p, h, inp) => h < GLIDER_AT || !!(inp ? p.glider : p.wantGlider);
+
+// Tecla de saltar en el aire: abre o guarda el ala delta
+const GLIDER_GAP = 250;   // ms entre abrir y guardar
+export function toggleGlider(p, now = Date.now()) {
+    if (!p || !p.alive || !p.isFlying || paused() || now - (p._gliderAt || 0) < GLIDER_GAP) return false;
+    if (!canToggleGlider(p)) return false;
+    p.glider = !p.glider;
+    p._gliderAt = now;
+    return true;
+}
+export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= GLIDER_AT;
+
 export function dropStep(p, dt, inp = null) {
     const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
     if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
     const v = p._airV || (p._airV = { x: 0, y: 0, z: -6 });
     const h = p.airZ - ground(p.x, p.y);
-    p.glider = h < GLIDER_AT;
+    p.glider = gliderOpen(p, h, inp);
     let hx = 0, hy = 0, hv = 0, vz;
     const tgt = p._drop || (typeof p.finalTargetX === 'number' ? { x: p.finalTargetX, y: p.finalTargetY } : null);
     if ((!inp || (p._drop && !p._manualFly)) && tgt) {
@@ -233,9 +249,9 @@ export function dropStep(p, dt, inp = null) {
     p.y = Math.max(0.5, Math.min(99.5, p.y + v.y * dt / S));
     p.airZ += v.z * dt;
     const g = ground(p.x, p.y);
-    p.glider = p.airZ - g < GLIDER_AT;
+    p.glider = gliderOpen(p, p.airZ - g, inp);
     if (p.airZ > g + 0.2) return false;
-    p.airZ = g; p._airV = null; p.glider = false;
+    p.airZ = g; p._airV = null; p.glider = p.wantGlider = false;
     return true;
 }
 
@@ -293,12 +309,12 @@ function knockedFall(p, match, dt) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 2,85 m)
+const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,94 m)
 function jumpNow(p, inp) {
     // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
     if (p.sliding) endSlide(p, false);
     p.crouched = false;
-    p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0;
+    p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; p._jumpPress = inp.climbAt || 0;
 }
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
@@ -306,6 +322,8 @@ function vertical(p, match, inp, dt, now) {
     const support = groundUnder(match, p.x, p.y, z);
     p.vz = p.vz || 0;
     const wantJump = !p.isOpeningChest && (inp.jump || now - (inp.jumpAt || 0) < JUMP_BUFFER);
+    // Trepar pide una pulsación nueva: con saltar mantenido se sigue saltando, sin agarrarse a nada
+    const wantClimb = wantJump && now - (inp.climbAt || 0) < JUMP_BUFFER;
 
     // Ayuda al jugador a colocarse sobre una construcción (suelo/rampa) al saltar si la tiene por la zona media
     if (wantJump && match && match.builds) {
@@ -328,7 +346,7 @@ function vertical(p, match, inp, dt, now) {
         if (support < z - STEP_DOWN) { p.airborne = true; p._coyote = now; } // se acabó el suelo bajo los pies: cae
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
         // Saltar junto a un borde a mano (hasta 4 m): trepa en vez de saltar
-        if (wantJump && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
+        if (wantClimb && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
         if (wantJump) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
@@ -340,11 +358,12 @@ function vertical(p, match, inp, dt, now) {
         // Acaba de pisar el vacío: aún puede saltar
         jumpNow(p, inp); p._fallFrom = z;
     }
-    const jumpPressed = wantJump;
     inp.jump = false;
     if (p.airborne) {
         // Pulsando saltar en el aire junto a un borde que queda a mano: se agarra y trepa
-        if (jumpPressed && tryMantle(p, match, inp, z, now, 0.35)) { inp.jumpAt = 0; p.z = z; return; }
+        // (con la misma pulsación con la que ha saltado, solo a lo que no se salta: MANTLE_GROUND_MIN desde donde despegó)
+        const rise = p._jumpPress === inp.climbAt ? Math.max(0.35, (p._fallFrom ?? z) + MANTLE_GROUND_MIN - z) : 0.35;
+        if (wantClimb && tryMantle(p, match, inp, z, now, rise)) { inp.jumpAt = 0; p.z = z; return; }
         p.vz -= GRAVITY * dt;
         const z0 = z;
         z += p.vz * dt;
@@ -496,19 +515,16 @@ function slideStep(p, match, inp, len, dt) {
 // ---------- Trepar ----------
 // Pulsando saltar junto a un borde (suelo construido, rampa, tejado o planta de un edificio, roca,
 // coche, contenedor…) que queda a mano (hasta MANTLE_REACH por encima de los pies: una pared entera),
-// se agarra y sube encima; desde el suelo o en el aire. Se mira en la dirección en la que empujas, en
-// la que vas y, quieto, en la que miras, a varias distancias. El HUD avisa cuando se puede (canClimb).
+// se agarra y sube encima; desde el suelo o en el aire. Tiene que ser a propósito: pulsación nueva (no
+// mantenida) y avanzando de frente hacia el borde. El HUD avisa cuando se puede (canClimb).
+const CLIMB_FACING = 0.65;   // coseno: hasta ~50° entre lo que avanzas y donde miras / la pared
 function findMantle(p, match, inp, z, minRise) {
-    if (p.isOpeningChest || p.isHealing) return null;
+    // Solo a propósito: avanzando hacia el borde y mirándolo; ni construyendo, ni apuntando, ni a tiros
+    if (p.isOpeningChest || p.isHealing || p.buildMode || p.ads || Date.now() - (p.lastShotTime || 0) < 500) return null;
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
-    const dirs = [];
-    if (len > 0.01) dirs.push([inp.dx / len, inp.dy / len]);
-    const v = p._vel, vl = v ? Math.hypot(v[0], v[1]) : 0;
-    if (vl > 0.2) {
-        const vx = v[0] / vl, vy = v[1] / vl;
-        if (!dirs.length || vx * dirs[0][0] + vy * dirs[0][1] > 0.3) dirs.push([vx, vy]);   // si va más o menos hacia allí
-    }
-    if (!dirs.length && typeof p.lookYaw === 'number') dirs.push([-Math.sin(p.lookYaw), -Math.cos(p.lookYaw)]);
+    if (len < 0.01) return null;
+    const dirs = [[inp.dx / len, inp.dy / len]];
+    if (typeof p.lookYaw === 'number' && dirs[0][0] * -Math.sin(p.lookYaw) + dirs[0][1] * -Math.cos(p.lookYaw) < CLIMB_FACING) return null;
     const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
     for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
@@ -517,6 +533,10 @@ function findMantle(p, match, inp, z, minRise) {
         const obj = objSurfaceAt(x, y, ref);
         const top = Math.max(Builds.surfaceAt(match, x, y, ref), Builds.mapSurfaceAt(x, y, ref), obj);
         if (top <= z + minRise || top > z + MANTLE_REACH || top < g + 0.3) continue;
+        // De frente: corriendo pegado a un borde (rozándolo) no se trepa
+        const high = (hx, hy) => Math.max(Builds.surfaceAt(match, hx, hy, ref), Builds.mapSurfaceAt(hx, hy, ref), objSurfaceAt(hx, hy, ref)) > z + minRise;
+        const hx = high(x, p.y), hy = high(p.x, y);
+        if ((hx && !hy && Math.abs(dx) < CLIMB_FACING) || (hy && !hx && Math.abs(dy) < CLIMB_FACING)) continue;
         if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
         // Sitio para la cabeza encima del borde
         if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top)) < top + HEAD_H) continue;
@@ -537,18 +557,19 @@ function findMantle(p, match, inp, z, minRise) {
         if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
         return { sx, sy, x, y, top };
     }
-    return p.buildMode ? null : findVault(p, match, dirs, z, minRise);   // (construyendo, saltar es saltar: subir rampas con pared)
+    return findVault(p, match, dirs, z, minRise);
 }
 // Pared construida sin nada donde subirse detrás: se trepa y se pasa al otro lado, donde se cae. La
 // cruza en perpendicular, por donde quepa el cuerpo entero (lo alto de la pared, o de la media pared
 // editada), si no hay otra encima, ni un techo, ni algo pegado al otro lado.
-const VAULT_DIST = 0.2;   // hasta 1,6 m de la pared
+const VAULT_DIST = 0.16;  // hasta 1,3 m de la pared (el cuerpo se queda a 0,84)
 function findVault(p, match, dirs, z, minRise) {
     if (!match.builds || !match.builds.length) return null;
     const now = Date.now(), noWall = (q) => q.kind !== 'wall';
     for (const [dx, dy] of dirs) {
         // La pared que tiene delante, en el eje hacia el que más va (las paredes van en x o en y)
         const n = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < CLIMB_FACING + 0.1) continue;   // en diagonal, no se sabe si la quiere trepar
         let dist = Infinity, low = Infinity;   // low: lo alto de la pared más baja que tiene delante
         for (const h of [0.5, 1.0, 1.7]) {
             const hit = Builds.segmentHit(match, p.x, p.y, z + h, p.x + n[0] * VAULT_DIST, p.y + n[1] * VAULT_DIST, z + h, now, noWall);
@@ -583,6 +604,7 @@ function tryMantle(p, match, inp, z, now, minRise) {
     if (!m) return false;
     // Cuanto más alto, más tarda (1 m: ~0,4 s; una pared entera: ~0,8 s)
     p._mantle = { x0: m.sx, y0: m.sy, z0: z, x1: m.x, y1: m.y, z1: m.top, over: !!m.over, t0: now, dur: 280 + 130 * (m.top - z) };
+    inp.climbAt = 0;
     p.vz = 0; p.crouched = false; p._fallFrom = null; p._crouchQueued = 0; p._vel = [0, 0];
     if (p.sliding) endSlide(p, false);
     return true;
@@ -641,6 +663,10 @@ export function selectSlot(p, slot) {
     p.held = slot;
     p._switchAt = p._equipAt = Date.now();
 }
+
+// Al dejar de construir o de editar se vuelve a sacar el arma: tarda lo mismo que al cambiar a ella
+// (EQUIP_MS) en poder disparar
+export const drawWeapon = (p) => { p._equipAt = Date.now(); };
 
 export function cycleSlot(p, step) {
     const usable = ['PICKAXE', ...order(p)].filter(s => s === 'PICKAXE' || p.inventory[s]);
@@ -756,11 +782,11 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
         const knocked = e.isKnocked;
         // Cabeza
-        const hc = [c[0], fz + (knocked ? 0.5 : e.crouch ? 1.36 : 2.04), c[2]]; // (bots agachados: más bajos)
+        const hc = [c[0], fz + (knocked ? 0.42 : e.crouch ? 1.15 : 1.73), c[2]]; // (bots agachados: más bajos)
         const th = (hc[0] - o[0]) * d[0] + (hc[1] - o[1]) * d[1] + (hc[2] - o[2]) * d[2];
         if (th > tMin && th < best.t) {
             const q = [o[0] + d[0] * th - hc[0], o[1] + d[1] * th - hc[1], o[2] + d[2] * th - hc[2]];
-            if (Math.hypot(...q) < 0.39) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
+            if (Math.hypot(...q) < 0.33) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
         }
         // Cuerpo: punto del rayo más cercano al eje vertical
         const hh = d[0] * d[0] + d[2] * d[2];
@@ -768,8 +794,8 @@ function castRay(match, p, o, d, tMin, tMax, now) {
         const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
         if (tb <= tMin || tb >= best.t) continue;
         const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
-        const top = fz + (knocked ? 0.85 : e.crouch ? 1.19 : 1.74);   // (tumbado: bajo pero largo)
-        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.95 : 0.53) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
+        const top = fz + (knocked ? 0.72 : e.crouch ? 1.01 : 1.47);   // (tumbado: bajo pero largo)
+        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.8 : 0.45) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
     }
     // Construcciones (en coordenadas de mapa)
     const a = [o[0] + d[0] * tMin, o[1] + d[1] * tMin, o[2] + d[2] * tMin];
@@ -884,7 +910,7 @@ function shoot(match, p, w, ray, now) {
         const vp = hooks.posOf && hooks.posOf(victim);
         const vz = vp ? vp.z : (typeof victim.z === 'number' ? victim.z : World.heightAt(victim.x, victim.y));
         p._lastHit = { at: now, dmg: Math.round(total), head, name: victim.nombre, shield: shieldBefore,
-            pos: [(vp ? vp.x : victim.x) * S, vz + 2.5, (vp ? vp.y : victim.y) * S] };
+            pos: [(vp ? vp.x : victim.x) * S, vz + 2.1, (vp ? vp.y : victim.y) * S] };
     }
     return { victim, built };
 }
@@ -965,7 +991,7 @@ function swing(match, p, ray, now) {
         const e = h.target, shield = e.shield > 0;
         hit(match, p, e, 20, now, false);
         const ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
-        p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.5, e.y * S] };
+        p._lastHit = { at: now, dmg: 20, head: false, name: e.nombre, shield, pos: [e.x * S, ez + 2.1, e.y * S] };
         p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
     }
@@ -1375,7 +1401,7 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
 
 // Un suelo recién puesto que corta al jugador por debajo de los ojos (medio cuerpo metido) lo
 // sube encima, aunque esté saltando.
-const EYE_H = 1.45;
+const EYE_H = 1.23;
 function liftOnto(p, q) {
     if (Builds.tileOf(p.x) !== q.gx || Builds.tileOf(p.y) !== q.gy) return;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -1473,6 +1499,7 @@ export function endEdit(p) {
     delete p.editing.piece._edit;
     if (p.editing.piece.editBy === p.id) delete p.editing.piece.editBy;
     p.editing = null;
+    drawWeapon(p);
 }
 
 // Recargar en edición: la pieza vuelve a estar entera

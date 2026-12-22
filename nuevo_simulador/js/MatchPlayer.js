@@ -1367,7 +1367,8 @@ export class MatchPlayer {
 
         // Storm math safety: abort if we would not survive the remaining cast with >5 HP.
         // (Purely mathematical, no fixed HP thresholds.)
-        const storm = this._lastStormRef || null;
+        // (solo los bots: el jugador decide si se cura aunque la tormenta le vaya a matar antes)
+        const storm = this.isHuman ? null : this._lastStormRef || null;
         if (storm) {
             const inStorm = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2) > storm.radius;
             if (inStorm) {
