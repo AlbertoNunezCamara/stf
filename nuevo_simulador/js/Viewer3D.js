@@ -2,6 +2,7 @@
 // Solo LEE el estado de Match / MatchPlayer en cada frame y lo escenifica en 3D:
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import * as THREE from 'three';
+import { FxView, flashGeometry } from './Fx3D.js';
 import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -485,7 +486,7 @@ export class Viewer3D {
         scene.add(this.tracers);
 
         // Fogonazos de los demás jugadores (el tuyo lo pone PlayView, con luz): una sola llamada
-        this.flashes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6),
+        this.flashes = new THREE.InstancedMesh(flashGeometry(0.2),
             new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), 24);
         this.flashes.frustumCulled = false;
         this.flashes.count = 0;
@@ -782,6 +783,7 @@ export class Viewer3D {
         this.updateTracers(match);
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
+        (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);
@@ -1013,7 +1015,7 @@ export class Viewer3D {
             if (!a.sk) {
                 if (created >= 8) continue;
                 const id = this.skinFor(p);
-                a.sk = makeSkinned(id, id === 'm' || id === 'f' ? a.color : null);
+                a.sk = makeSkinned(id, id === 'm' || id === 'f' ? a.color : null, p.id);
                 if (!a.sk) continue;
                 created++;
                 a.body.add(a.sk.root);
@@ -1244,6 +1246,7 @@ export class Viewer3D {
     // Fogonazo en la punta del cañón de quien acaba de disparar
     updateFlashes(now) {
         const m = this._flashM || (this._flashM = new THREE.Matrix4()), v = this._flashV || (this._flashV = new THREE.Vector3());
+        this._flashS = this._flashS || new THREE.Vector3();
         let n = 0;
         for (const a of this.actors.values()) {
             const t = a.p.lastShotTime;
@@ -1254,7 +1257,7 @@ export class Viewer3D {
             if (!(now < a.flashUntil) || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p) || n >= 24) continue;
             drawnMuzzle(a, a.heldKind, v);
             const s = a.heldKind === 'SHOTGUN' ? 1.6 : 1;
-            this.flashes.setMatrixAt(n++, m.makeScale(s, s, s).setPosition(v));
+            this.flashes.setMatrixAt(n++, m.makeRotationZ(a.shotSeen % 6).scale(this._flashS.setScalar(s)).setPosition(v));
         }
         this.flashes.count = n;
         this.flashes.instanceMatrix.needsUpdate = true;

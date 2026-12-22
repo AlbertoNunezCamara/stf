@@ -781,12 +781,12 @@ class Heap {
 // ---------- Construcción de la rejilla a partir de los datos del mundo 3D ----------
 // Forma de cada pieza de los pueblos: rectángulo girado o círculo, y si su origen está en la base
 const CENTERED = new Set(['cylc', 'sphere', 'ico', 'rock']);
-const ROUND = new Set(['cyl', 'cylc', 'cone', 'sphere', 'dome', 'ico', 'rock']);
+const ROUND = new Set(['cyl', 'palmTrunk', 'cylc', 'cone', 'sphere', 'dome', 'ico', 'rock']);
 const SKIP_MATS = new Set(['neon', 'lamp', 'water', 'glass', 'pane']);
 // Qué material se recolecta al picar cada pieza: 1 madera, 2 ladrillo/piedra, 3 metal
 const WOOD_COLORS = new Set(['#8b5a2b', '#a0522d', '#6b4226', '#7a4b2a', '#6b4423']);
 function resourceOf(type, mat, color, sx, sy, sz) {
-    if (mat === 'metal' || type === 'cyl' || type === 'cylc') return 3;
+    if (mat === 'metal' || type === 'cyl' || type === 'palmTrunk' || type === 'cylc') return 3;
     if (sy < 1.6 && Math.min(sx, sz) >= 1.5 && Math.max(sx, sz) <= 5) return 3; // coches, cajas metálicas
     if (WOOD_COLORS.has(String(color).toLowerCase())) return 1;
     return 2;

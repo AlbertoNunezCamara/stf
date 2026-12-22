@@ -1058,9 +1058,8 @@ const SPLAT_RES = 1024;        // splat map (≈0,8 m/px)
 // el alfa se usa como relieve para la mezcla. tileMeters: metros que cubre una repetición de cada capa.
 // blendDepth: suavidad de las transiciones; heightBlend: cuánto se nota el relieve de la capa en ellas.
 export const TERRAIN_LAYERS = {
-    // Fotos de ambientCG (CC0, img/terreno/LEEME.md); si alguna no carga, esa capa se genera
-    textures: { grass: 'img/terreno/hierba.jpg', rock: 'img/terreno/roca.jpg', snow: 'img/terreno/nieve.jpg', sand: 'img/terreno/arena.jpg', dirt: 'img/terreno/tierra.jpg',
-        gravel: 'img/terreno/grava.jpg', ground: 'img/terreno/fondo.jpg', paving: 'img/terreno/adoquines.jpg', asphalt: 'img/terreno/asfalto.jpg', bricks: 'img/terreno/ladrillos.jpg' },
+    // Pintadas por código (PaintedGround.js). Para usar una foto: { grass: 'img/terreno/hierba.jpg', ... }
+    textures: {},
     tileMeters: [5, 9, 7, 7, 6],   // hierba, roca, nieve, arena, tierra
     blendDepth: 0.5,
     heightBlend: 0.35,
@@ -1075,7 +1074,7 @@ const BIOME_COLORS = {          // tono de la hierba según el bioma (recolorea 
     [BIOME.FOREST]: '#3f8f35',
     [BIOME.PAVED]: '#6cbf47',
 };
-const ROAD_COLOR = new THREE.Color('#686d75');
+const ROAD_COLOR = new THREE.Color('#5f6773');
 const PLAZA_COLOR = new THREE.Color('#b9b6ae');
 const SIDEWALK_COLOR = new THREE.Color('#cfcac0');
 const SEA_COLOR = new THREE.Color(SEA_FLOOR);
@@ -1201,13 +1200,39 @@ function buildTintMap() {
 
 // Oclusión ambiental del relieve (NV×NV, un texel por vértice): cuánto queda cada punto por debajo de
 // la altura media de su entorno a 3 escalas (valles, pies de laderas, hondonadas)
-let aoTexture = null;
+let aoTexture = null, contact = null;   // contact: sombra suave al pie de edificios y árboles (NV×NV, 0..1)
+// Mancha oscura y difusa donde algo toca el suelo: así nada parece flotar, también de lejos
+function buildContact(towns, vegetation) {
+    const m = new Float32Array(NV * NV), cell = 100 * S / RES;
+    for (const list of towns?.kit?.items.values() || []) for (const [x, y, z, sx, sy, sz, , , ry = 0] of list) {
+        if (sy < 1.2 || Math.max(sx, sz) < 1.5) continue;
+        const mx = (x + HALF) / S, my = (z + HALF) / S;
+        if (y - groundAt(mx, my) > 1.2) continue;
+        const c = Math.cos(ry), s = Math.sin(ry);
+        for (let u = -sx / 2; u <= sx / 2 + 0.01; u += Math.min(cell, Math.max(0.3, sx))) for (let w = -sz / 2; w <= sz / 2 + 0.01; w += Math.min(cell, Math.max(0.3, sz))) {
+            const i = Math.round((x + u * c + w * s + HALF) / cell), j = Math.round((z - u * s + w * c + HALF) / cell);
+            if (i >= 0 && j >= 0 && i < NV && j < NV) m[j * NV + i] = 1;
+        }
+    }
+    const out = boxBlur(boxBlur(m, NV, 1), NV, 1);
+    const R0 = { round: 3.2, pine: 2.6, snowPine: 2.6, rock: 2.4, cactus: 1.2 };
+    for (const [type, list] of Object.entries(vegetation || {})) for (const it of list) {
+        const x = (it[0] * S) / cell, y = (it[1] * S) / cell, r = (R0[type] || 2) * Math.max(it[3], it[5]) / cell;
+        for (let j = Math.ceil(y - r); j <= y + r; j++) for (let i = Math.ceil(x - r); i <= x + r; i++) {
+            if (i < 0 || j < 0 || i >= NV || j >= NV) continue;
+            const d = Math.hypot(i - x, j - y) / r;
+            if (d < 1) out[j * NV + i] = Math.max(out[j * NV + i], 0.75 * (1 - d * d));
+        }
+    }
+    return out;
+}
 function buildTerrainAO() {
     const ao = new Float32Array(NV * NV).fill(1);
     for (const [r, k] of [[2, 0.06], [6, 0.035], [16, 0.02]]) {
         const avg = boxBlur(heights, NV, r);
         for (let i = 0; i < NV * NV; i++) if (heights[i] > SEA_LEVEL - 0.1) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
     }
+    if (contact) for (let i = 0; i < NV * NV; i++) ao[i] *= 1 - 0.55 * Math.min(1, contact[i] * 1.3);
     const out = new Uint8Array(NV * NV * 4);
     for (let y = 0; y < NV; y++) for (let x = 0; x < NV; x++) {
         const o = ((NV - 1 - y) * NV + x) * 4, v = Math.round(ao[y * NV + x] * 255);
@@ -1239,7 +1264,8 @@ function buildOverlay() {
             } else if (rd === 2) { c.copy(PLAZA_COLOR).multiplyScalar(0.95 + hash(x * 5, y * 3) * 0.1); a = ROAD_ALPHA; }
         }
         const o = (y * N + x) * 4;
-        d[o] = c.r * 255; d[o + 1] = c.g * 255; d[o + 2] = c.b * 255; d[o + 3] = a * 255;
+        const q = (v) => Math.pow(Math.min(1, v), 1 / 2.2) * 255;   // (THREE.Color es lineal y la textura va en sRGB)
+        d[o] = q(c.r); d[o + 1] = q(c.g); d[o + 2] = q(c.b); d[o + 3] = a * 255;
     }
     const small = document.createElement('canvas');
     small.width = small.height = N;
@@ -1720,6 +1746,7 @@ export function generateWorldData() {
 // Genera todo el mundo y lo añade a la escena
 export async function buildWorld3D(scene) {
     const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures)]);
+    contact = isEditor() ? null : buildContact(data.towns, data.vegetation);   // (en el editor las cosas se mueven)
     scene.add(buildTerrainMesh(layers));
     // Fondo marino más allá del borde del terreno (si no, se ve el "cuadrado" del mapa bajo el agua)
     const seaFloor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: SEA_FLOOR, roughness: 1 }));

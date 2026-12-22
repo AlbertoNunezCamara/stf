@@ -28,7 +28,33 @@ function makeGeometries() {
     const dome = new THREE.SphereGeometry(0.5, 16, 8, 0, PI * 2, 0, PI / 2);
     const ico = new THREE.IcosahedronGeometry(0.5, 0);
     const rock = new THREE.DodecahedronGeometry(0.5, 0);
-    return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock };
+    return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
+}
+// Hoja de palmera (en la caja unidad de la tabla que sustituye: largo en Z, sale de -Z): arco con el
+// nervio alto, foliolos en pico y punta caída; las dos caras
+function frondGeometry() {
+    const pos = [], n = 9, put = (...v) => { for (const p of v) pos.push(...p); };
+    const mid = (t) => [0, 0.5 + Math.sin(t * 2.4) * 3.2 - t * t * 5.5, -0.5 + t * 1.12];
+    for (let k = 0; k < n; k++) {
+        const t0 = k / n, t1 = (k + 1) / n, a = mid(t0), b = mid(t1), w = 0.95 * Math.sin(Math.min(1, t0 * 1.1 + 0.16) * Math.PI) + 0.05;
+        for (const s of [-1, 1]) {
+            const tip = [s * w, (a[1] + b[1]) / 2 - 1.5 * w, a[2] + 0.2];
+            if (s > 0) put(a, b, tip, a, tip, b); else put(a, tip, b, a, b, tip);
+        }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    // (normales hacia arriba por las dos caras: sin mitades negras)
+    const nr = new Float32Array(pos.length); for (let i = 0; i < pos.length; i += 3) { const x = pos[i] * 0.45, l = Math.hypot(x, 1); nr[i] = x / l; nr[i + 1] = 1 / l; }
+    g.setAttribute('normal', new THREE.BufferAttribute(nr, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+    return g;
+}
+// Tronco de palmera: anillos escalonados, más gordo abajo
+function palmTrunkGeometry() {
+    const pts = [], n = 11;
+    for (let k = 0; k < n; k++) { const r = 0.7 - 0.25 * Math.min(1, k / 7); pts.push(new THREE.Vector2(r * 0.86, k / n), new THREE.Vector2(r * 1.12, (k + 0.85) / n)); }
+    return new THREE.LatheGeometry(pts, 10);
 }
 
 // Detalle de superficie en el shader (sin texturas que cargar), para que las cajas lisas no parezcan
@@ -48,7 +74,7 @@ float stfNoise(vec2 p) {
 // casa con el dibujo de color del shader: revoco con grano y desconchones, ladrillos con llaga
 // hundida, tablas con junta y veta, y tejas con su escalón.
 const RELIEF_PERIOD = { ashlar: [2.0, 1.0], wall: [2, 2], brick: [1.2, 1.0], wood: [2.0, 1.1], roof: [0.42, 0.64] };
-const RELIEF_STRENGTH = { ashlar: 0.4, wall: 0.12, brick: 0.45, wood: 0.35, roof: 0.55 };
+const RELIEF_STRENGTH = { ashlar: 0.3, wall: 0.05, brick: 0.35, wood: 0.28, roof: 0.6 };
 const reliefCache = {};
 function rHash(x, y, s = 0) { const h = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return h - Math.floor(h); }
 // Ruido de valor repetible con periodo p (enteros) en cada eje
@@ -153,7 +179,7 @@ function surfaceDetail(mat, kind) {
                     if (${kind === 'roof' ? 'false' : 'an.y > 0.6'}) { T = vec3(1.0, 0.0, 0.0); Bt = vec3(0.0, 0.0, 1.0); ruv = vStfW.xz; }
                     else {
                         T = an.x > an.z ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-                        Bt = normalize(vec3(0.0, 1.0, 0.0) - Nw * Nw.y);
+                        Bt = an.y > 0.999 ? vec3(0.0, 0.0, 1.0) : normalize(vec3(0.0, 1.0, 0.0) - Nw * Nw.y);
                         ruv = vec2(an.x > an.z ? vStfW.z : vStfW.x, vStfW.y);
                     }
                     vec3 tn = texture2D(tStfRelief, ruv / uStfPeriod).xyz * 2.0 - 1.0;
@@ -164,7 +190,7 @@ function surfaceDetail(mat, kind) {
                 if (vStfBox > 0.5) {
                     vec3 p = (vStfL - vec3(0.0, 0.5, 0.0)) * vStfS, hs = vStfS * 0.5;
                     vec3 d = hs - abs(p);
-                    float r = min(0.07, 0.3 * min(vStfS.x, min(vStfS.y, vStfS.z)));
+                    float r = min(0.11, 0.3 * min(vStfS.x, min(vStfS.y, vStfS.z)));
                     vec3 off = vec3(0.0);
                     // (la cara en la que estamos es el eje con d más pequeño: ese no cuenta)
                     float fx = step(d.x, min(d.y, d.z)), fy = step(d.y, min(d.x, d.z)) * (1.0 - fx), fz = 1.0 - min(1.0, fx + fy);
@@ -181,7 +207,7 @@ function surfaceDetail(mat, kind) {
                     vec2 uv = n.y > 0.6 ? vStfW.xz : (n.x > n.z ? vStfW.zy : vStfW.xy);
                     float big = stfNoise(uv * 0.35) * 0.55 + stfNoise(uv * 1.3) * 0.3 + stfNoise(uv * 4.0) * 0.15;   // manchas
                     float fine = stfNoise(uv * 14.0);                                     // grano
-                    float v = 0.78 + 0.26 * big + 0.1 * (fine - 0.5);
+                    float v = 0.9 + 0.14 * big + 0.03 * (fine - 0.5);
                     ${kind === 'ashlar' ? `
                     if (n.y < 0.5) {
                         float along = n.x > n.z ? vStfW.z : vStfW.x;
@@ -240,7 +266,16 @@ function surfaceDetail(mat, kind) {
                         v *= 1.0 - 0.07 * smoothstep(0.55, 0.9, streak);
                     }`}
                     // (albedo algo más bajo: con el sol fuerte las paredes claras salían quemadas, sin detalle)
-                    diffuseColor.rgb *= v * ${kind === 'roof' ? '0.95' : '0.84'};
+                    diffuseColor.rgb *= v * ${kind === 'roof' ? '1.05' : '0.96'};
+                    // Colores algo más vivos y cantos aclarados, como pintados a mano
+                    diffuseColor.rgb = max(vec3(0.0), mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.18));
+                    if (vStfBox > 0.5) {
+                        vec3 dE = vStfS * 0.5 - abs((vStfL - vec3(0.0, 0.5, 0.0)) * vStfS);
+                        float lo = min(dE.x, min(dE.y, dE.z)), hi = max(dE.x, max(dE.y, dE.z)), md = dE.x + dE.y + dE.z - lo - hi;
+                        float tk = min(vStfS.x, min(vStfS.y, vStfS.z)), wd = min(0.09, tk * 0.3);
+                        bool slab = tk < 0.4 && vStfS.x + vStfS.y + vStfS.z - tk - max(vStfS.x, max(vStfS.y, vStfS.z)) > 0.6;
+                        if (!slab) diffuseColor.rgb *= 1.0 + 0.22 * (1.0 - smoothstep(wd * 0.4, wd, md));
+                    }
                 }`);
     };
     mat.customProgramCacheKey = () => 'stf-surf-' + kind;
@@ -255,6 +290,7 @@ function makeMaterials() {
         brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
         roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
         flat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }),
+        leaf: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }),
         glass: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
         metal: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.7 }),
         lamp: new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff1c1', emissiveIntensity: 1.2 }),
@@ -3463,10 +3499,10 @@ const A = {
         return 2.5;
     },
     palm(b, rng) {
-        b('cyl', 0, 0, 0, 0.6, 9, 0.6, '#8b5a2b', { rz: 0.08 });
+        b('palmTrunk', 0, 0, 0, 0.6, 9, 0.6, '#b98a58', { rz: 0.08, mat: 'leaf' });
         for (let k = 0; k < 7; k++) {
-            const a = k * PI * 2 / 7 + rng();
-            b('box', Math.sin(a) * 2.2, 8.8, Math.cos(a) * 2.2, 1.3, 0.25, 4.6, '#16a34a', { ry: a, rx: 0.35 });
+            const a = k * PI * 2 / 7 + rng() * 0.5;
+            b('frond', Math.sin(a) * 2.2, 8.8, Math.cos(a) * 2.2, 1.3, 0.25, 4.6, k % 2 ? '#3f9a38' : '#58ae40', { ry: a, rx: 0.12, mat: 'leaf' });
         }
         b('sphere', 0, 8.6, 0, 1.2, 1, 1.2, '#7c5a2a');
         return 3;
