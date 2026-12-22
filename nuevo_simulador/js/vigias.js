@@ -1,6 +1,6 @@
 // Vigías de tormentas: tres faros meteorológicos del mapa. Al pie de cada uno hay un barómetro que solo
 // puede usar UNA persona por partida. Quien lo usa ve, el resto de la partida, un círculo más que los
-// demás: en cuanto empieza a cerrarse el que todos tienen marcado, ya ve el que vendrá después.
+// demás (en dúo, también su compañero): en cuanto empieza a cerrarse el que todos tienen marcado, ya ve el que vendrá después.
 // Reglas puras (sin gráficos), iguales para humanos y bots y en todos los modos. El círculo de después lo
 // decide el motor por adelantado (Match.updateStormTargets -> storm.after): es el que saldrá de verdad.
 import { World } from './World.js';
@@ -56,6 +56,7 @@ export function tickVigias(match, now = Date.now()) {
         p.vigia = null;
         v.usedBy = p.id; v.usedAt = now;
         p.foresight = true;
+        if (p.teammate) p.teammate.foresight = true;     // (en dúo lo ven los dos, aunque el otro esté eliminado y vuelva)
         match.log(`${p.nombre} lee el barómetro de ${v.name}`, 'info');
     }
 }

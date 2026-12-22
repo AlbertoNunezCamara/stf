@@ -4505,9 +4505,14 @@ const A = {
     },
     // Vigía de tormentas (vigias.js): cajas de la física; se ven con su modelo (Vigia3D)
     vigia(b) {
-        b('cyl', 0, 0, 0, 4.8, 3, 4.8, '#a8a29e');
-        b('cyl', 0, 3, 0, 3.2, 12.2, 3.2, '#a8a29e');
-        b('cyl', 0, 15.2, 0, 4, 3.8, 4, '#a8a29e');
+        b('cyl', 0, 0, 0, 6.6, 0.6, 6.6, '#a8a29e');
+        b('cyl', 0, 0.6, 0, 0.7, 9.6, 0.7, '#a8a29e');
+        for (let k = 0; k < 3; k++) for (let y = 0.6; y < 16; y += 2.2) {   // (patas en remolino: por tramos)
+            const a = 0.3 + k * Math.PI * 2 / 3 + (y + 1.1) * 0.135, r = y < 4 ? 2.4 : y < 14 ? 2.1 : 1.6;
+            b('cyl', Math.sin(a) * r, y, Math.cos(a) * r, 0.8, 2.2, 0.8, '#a8a29e');
+        }
+        b('cyl', 0, 10.2, 0, 3.2, 4.2, 3.2, '#a8a29e');
+        b('cyl', 0, 16.5, 0, 3.4, 6.5, 3.4, '#a8a29e');
         return 3;
     },
     vigiaConsola(b) { b('box', 0, 0, 0, 1.6, 1.25, 1, '#64748b', { mat: 'metal' }); return 1; },
