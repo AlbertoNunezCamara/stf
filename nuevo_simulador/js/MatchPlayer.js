@@ -7,6 +7,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as Foresee from './ai/Foresee.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import { styleOf } from './Stats.js';
@@ -584,7 +585,10 @@ export class MatchPlayer {
             let repelY = 0;
             // (dentro de una casa casi nada: con 12 m de espacio personal dos bots en la misma casa se
             // bloqueaban empujándose)
-            const repelRadius = tight || spin ? 0.2 : 1.5; // Slightly increased for better personal space
+            // (rotando en las zonas finales, solo lo justo para no pisarse: con 12 m, y contando hasta a los que
+            // no ha visto, entre varios le empujaban hacia fuera y no llegaba a su sitio. De esquivar a
+            // los que sí conoce se ocupa ai/Danger.js)
+            const repelRadius = tight || spin ? 0.2 : Foresee.squeeze(tournamentInfo.match, this) ? 0.4 : 1.5;
             otherPlayers.forEach(p => {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)

@@ -36,6 +36,7 @@ import * as Duo from './Duo.js';
 import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Choice from './Choice.js';
+import * as Foresee from './Foresee.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
 import * as Targets from './Targets.js';
@@ -502,8 +503,11 @@ function planRotation(match, p, b) {
         }
     }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
+    // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
+    const fs = Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
-    if (pos > 0.55 && phase >= 2 && World.ready) {
+    if (!fs && pos > 0.55 && phase >= 2 && World.ready) {
         const hg = World.findHighGround(tx, ty, Math.min(3, zr * 0.5), 2, (x, y) => hyp(x, y, zx, zy) < zr * 0.9);
         if (hg) { tx = hg.x; ty = hg.y; }
     }
@@ -520,6 +524,7 @@ function planRotation(match, p, b) {
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
+    margin += Foresee.early(match, p, b);
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
     b.rot = { key, x: tx, y: ty, margin, by: p.id };
     if (board && (!board.rot || board.rot.key !== key) && (!p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
@@ -783,7 +788,7 @@ export function think(match, p, now) {
     const inStorm = hyp(p.x, p.y, s.x, s.y) > s.radius;
     const rot = phase >= 1 ? planRotation(match, p, b) : null;
     const tCatch = stormEdgeTime(match, p.x, p.y, now);
-    const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 : 0;
+    const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 * Foresee.detour(match, p) : 0;
     const safeAtRot = rot ? stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
     const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * (phase >= 3 ? 1.3 : 1.1);
 
