@@ -62,8 +62,8 @@ export const behind = (p) => !!(p._pairGo && p.teammate && hyp(p.x, p.y, p.teamm
 // Momento de ir pegados: de la zona 3 en adelante o quedando poca gente
 export const tight = (match) => Phase.stage(match) >= 3 || match.alivePlayers.length <= 14;
 
-const ROT = new Set(['ROTATE', 'STORM', 'HIGH', 'DISENGAGE', 'REGROUP']);
-const LONG = new Set(['ROTATE', 'STORM', 'HOLD', 'HIGH', 'IDLE', 'HEAL', 'PAIRBOX']);
+const ROT = new Set(['VIGIA', 'ROTATE', 'STORM', 'HIGH', 'DISENGAGE', 'REGROUP']);
+const LONG = new Set(['VIGIA', 'ROTATE', 'STORM', 'HOLD', 'HIGH', 'IDLE', 'HEAL', 'PAIRBOX']);
 
 // ---------- opciones (Duo.goals) ----------
 // L: el IGL. El otro decide ir con él; devuelve true si ya no hace falta el FOLLOW / PAIRBOX de siempre
