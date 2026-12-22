@@ -849,7 +849,12 @@ export class Viewer3D {
     }
 
     updateActors(match, dt, now) {
-        const smooth = 1 - Math.exp(-dt * 12);
+        // La partida avanza a pasos (~50 ms): entre paso y paso cada muñeco va a velocidad constante de
+        // donde se le ve a donde está. Persiguiendo el punto con un suavizado daba un tirón por paso
+        const ticks = (match.tickNo || 0) - (this._tickSeen || 0);
+        this._tickSeen = match.tickNo || 0;
+        this._tickAge = (this._tickAge || 0) + dt;
+        if (ticks > 0) { this._tickMs = (this._tickMs || 0.05) * 0.8 + Math.max(0.01, Math.min(0.12, this._tickAge)) * 0.2; this._tickAge = 0; }
         const target = new THREE.Vector3();
         for (const a of this.actors.values()) {
             const p = a.p;
@@ -888,9 +893,18 @@ export class Viewer3D {
             if (!a.placed || a.pos.distanceTo(target) > 40) {
                 a.pos.copy(target);
                 a.placed = true;
+                a.to = target.clone(); a.left = 0;
             }
             const prev = a.pos.clone();
-            a.pos.lerp(target, smooth);
+            if (ticks > 0 || a.to.distanceToSquared(target) > 1e-8) {
+                a.to.copy(target);
+                a.left = this._tickMs || 0.05;
+                // (un empujón al poner una pared, subirse a un suelo…: un paso rápido, no un salto)
+                const dd = a.pos.distanceTo(target);
+                if (ticks <= 1 && dd < 3 && !p._fall && !p.isShockwaving && !p.isFlying) a.left = Math.max(a.left, dd / 15);
+            }
+            a.pos.lerp(target, a.left > dt ? dt / a.left : 1);
+            a.left = Math.max(0, a.left - dt);
             const move = Math.hypot(a.pos.x - prev.x, a.pos.z - prev.z);
 
             // Orientación: hacia donde dispara si acaba de disparar; en pleno tiroteo (aimUntil, que
