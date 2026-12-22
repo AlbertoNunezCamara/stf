@@ -486,7 +486,20 @@ export class Match {
         if (this.phaseIndex === -1) return; // END
         this.tickNo = (this.tickNo || 0) + 1;   // (caché de puntuaciones del surge por tick: ai/Surge.js)
         World._curMatch = this;
-        try { return this._update(); } finally { World._curMatch = null; }
+        // Si el juego va a tirones, el rato perdido se da en pasos de 50 ms (los normales) y no en uno largo:
+        // a pasos largos los bots casi no disparaban ni construían y se los comía la tormenta
+        const clock = Date.now, end = clock(), from = this.lastUpdateTime, gap = end - from;
+        const n = gap > 75 ? Math.min(40, Math.round(gap / 50)) : 1;
+        try {
+            for (let i = 1; i < n && this.phaseIndex !== -1; i++) {
+                const t = Math.round(from + gap * i / n);
+                Date.now = () => t;
+                this._update();
+                this.tickNo++;
+            }
+            Date.now = clock;
+            if (this.phaseIndex !== -1) this._update();
+        } finally { Date.now = clock; World._curMatch = null; }
     }
     _update() {
 
