@@ -20,7 +20,7 @@ export const makeVigias = () => VIGIAS.map(v => ({
     id: v.id, name: v.name, tx: v.x, ty: v.y, x: v.x + Math.sin(v.rot) * CONSOLE_D / 8, y: v.y + Math.cos(v.rot) * CONSOLE_D / 8, usedBy: null, usedAt: 0,
 }));
 
-// El barómetro se puede romper, como todo: roto, ya no lo usa nadie (quien ya lo leyó no pierde nada)
+// El objeto del mapa de un barómetro. Torre y barómetro son indestructibles (World: ob.fixed)
 export function vigiaObject(v) {
     let best = null, bd = 0.6;
     for (const ob of World.objects || []) {
@@ -30,16 +30,14 @@ export function vigiaObject(v) {
     }
     return best;
 }
-const intact = (v) => { if (!World.ready) return true; const ob = vigiaObject(v); return !!ob && ob.alive !== false; };
-
-export const vigiaFree = (v) => !!v && v.usedBy == null && intact(v);
+export const vigiaFree = (v) => !!v && v.usedBy == null;
 export const canUseVigia = (match, p) => !!p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && !p.foresight && match.phaseIndex !== -1;
 // El barómetro libre que tiene al alcance, o null
 export function vigiaNear(match, p) {
     if (!canUseVigia(match, p)) return null;
     return (match.vigias || []).find(v => Math.hypot(v.x - p.x, v.y - p.y) < USE_R && vigiaFree(v)) || null;
 }
-// Empieza a leerlo (Match.tickVigias lo termina; se corta si se mueve, le tumban o lo rompen)
+// Empieza a leerlo (Match.tickVigias lo termina; se corta si se mueve o le tumban)
 export function startVigia(match, p, v, now = Date.now()) {
     if (!canUseVigia(match, p) || !vigiaFree(v) || Math.hypot(v.x - p.x, v.y - p.y) >= USE_R) return false;
     if (p.vigia && p.vigia.id === v.id) return true;

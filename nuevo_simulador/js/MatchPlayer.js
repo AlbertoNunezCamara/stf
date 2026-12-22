@@ -1591,7 +1591,7 @@ export class MatchPlayer {
             for (let i = 0; i < 12; i++) {
                 const hit = this.shockObstacle(match, [px, py, pz], [nx, ny, nz], now);
                 if (!hit) break;
-                if (s.dist < ITEMS.SHOCKWAVE.breakDist) {   // todavía en el impulso: lo rompe y sigue
+                if (s.dist < ITEMS.SHOCKWAVE.breakDist && !hit.obj?.fixed) {   // todavía en el impulso: lo rompe y sigue
                     if (local) break;
                     if (hit.obj) World.damageObject(hit.obj, 1e6);
                     else if (hit.map) Builds.damageMap(hit.piece, 1e6);

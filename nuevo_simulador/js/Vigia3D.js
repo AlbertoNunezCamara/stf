@@ -1,6 +1,5 @@
-// Vigía de tormentas (vigias.js): torre meteorológica (tres patas en remolino con un globo de tormenta dentro) y su barómetro. Diseño original del juego, hecho por
-// código. Lo fijo son dos modelos de los objetos rompibles 'vigia' y 'vigiaConsola' (Models3D), así que se
-// pican, se rompen y desaparecen como todo; lo que se mueve (anemómetro, nubes, rayos y aguja) lo
+// Vigía de tormentas (vigias.js): torre meteorológica (tres patas de acero con un globo de tormenta dentro) y su barómetro. Diseño original del juego, hecho por
+// código. Lo fijo son dos modelos de los objetos 'vigia' y 'vigiaConsola' (Models3D), indestructibles; lo que se mueve (anemómetro, nubes, rayos y aguja) lo
 // lleva VigiasView. Metros; base en y = 0; el barómetro queda al sur (+Z).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -9,11 +8,12 @@ import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
 import { vigiaObject, vigiaFree, USE_MS } from './vigias.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0];
-const C = { stone: '#b9b0a2', stone2: '#8f877b', cream: '#f4e9d2', coral: '#e8694a', copper: '#3fa08e', brass: '#d6a23f', dark: '#3a3f47', wood: '#8a5a34', ink: '#22303a' };
+const C = { stone: '#b9b0a2', stone2: '#8f877b', cream: '#f4e9d2', coral: '#e8694a', copper: '#3fa08e', brass: '#d6a23f', dark: '#4a423b', wood: '#6b6157', steel: '#ddd3bf', steel2: '#9a8f80', ink: '#22303a' };
 export const TOWER = [6.6, 23, 6.6], CONSOLE = [1.6, 1.25, 1];
 const TOP = 23.3, LAMP = 12.7;
 
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+const steelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.45 });
 function bag() {
     const list = [];
     const put = (color, gs) => {
@@ -33,64 +33,70 @@ const rod = (p, q, r, n = 7) => {
     const A = new THREE.Vector3(...p), d = new THREE.Vector3(...q).sub(A), l = d.length();
     return new THREE.CylinderGeometry(r, r, l, n).translate(0, l / 2, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(l))).translate(...p);
 };
-// Tres patas retorcidas como un remolino: radio y giro de cada una según la altura
-const PROFILE = [[0, 2.75], [4, 2.25], [8, 1.95], [12.5, 2.35], [17, 1.5], [19.6, 0.95]];
-export function legAt(k, y) {
-    let i = 0;
-    while (i < PROFILE.length - 2 && y > PROFILE[i + 1][0]) i++;
-    const [y0, r0] = PROFILE[i], [y1, r1] = PROFILE[i + 1], t = Math.min(1, Math.max(0, (y - y0) / (y1 - y0))), e = t * t * (3 - 2 * t);
-    const r = r0 + (r1 - r0) * e, a = 0.3 + k * PI * 2 / 3 + y * 0.135;
-    return [Math.sin(a) * r, y, Math.cos(a) * r];
+// Tres patas rectas de acero: radio en cada nudo (abajo se cierran, jaula recta en el globo, y se cierran arriba)
+const NODES = [[0.5, 2.7], [5.2, 2.3], [10, 1.95], [15, 1.95], [19.5, 1]];
+const nodeAt = (k, i) => { const a = PI / 3 + k * PI * 2 / 3, [y, r] = NODES[i]; return new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r); };
+// Viga de sección rectangular entre dos puntos, con su cara hacia fuera del eje de la torre
+function beam(p, q, w, d, off = 0) {
+    const y = q.clone().sub(p), l = y.length(); y.normalize();
+    const m = p.clone().add(q).multiplyScalar(0.5), z = new THREE.Vector3(m.x, 0, m.z).addScaledVector(y, -(m.x * y.x + m.z * y.z)).normalize();
+    return new THREE.BoxGeometry(w, l, d).translate(0, 0, off).applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(y, z), y, z).setPosition(m));
 }
 function towerGeo() {
-    const { put, done } = bag();
-    // Plataforma de sillares (baja 2 m: el terreno no es llano)
-    put(C.stone2, cyl(3.25, 3.35, 2.6, [0, -0.8, 0], null, 18));
-    for (let i = 0; i < 18; i++) put(i % 3 ? C.stone : '#a89f91', box(1.12, 0.42, 0.75, [0, 0.42, 2.95], null, 0.07).rotateY(i * PI / 9));
-    put(C.copper, tor(2.45, 0.07, [0, 0.52, 0], H));
-    // Patas: tubo curvo con abrazaderas y pie de piedra
+    const { put, done } = bag();          // pintado
+    const M = bag(), steel = M.put;       // acero visto
+    // Cimentación de hormigón (baja 2 m: el terreno no es llano) y chapa perimetral
+    put(C.stone2, cyl(3.2, 3.3, 2.6, [0, -0.8, 0], null, 6));
+    steel(C.steel2, cyl(3.28, 3.28, 0.16, [0, 0.46, 0], null, 6));
     for (let k = 0; k < 3; k++) {
-        const pts = []; for (let y = 0; y <= 19.6; y += 0.7) pts.push(new THREE.Vector3(...legAt(k, y)));
-        put(C.cream, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 56, 0.38, 10));
-        const f = legAt(k, 0.6);
-        put(C.stone, cyl(0.55, 0.75, 0.9, [f[0], 0.85, f[2]], null, 12));
-        for (const y of [2.4, 5.2, 9.4, 15.2, 17.8]) {
-            const p = new THREE.Vector3(...legAt(k, y)), q = new THREE.Vector3(...legAt(k, y + 0.45)), d = q.clone().sub(p).normalize();
-            put(C.coral, new THREE.CylinderGeometry(0.49, 0.49, 0.5, 14).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d)).translate(p.x, p.y, p.z));
+        // Patas en H: alma y dos alas
+        for (let i = 0; i < NODES.length - 1; i++) {
+            const p = nodeAt(k, i), q = nodeAt(k, i + 1);
+            steel(C.steel2, beam(p, q, 0.14, 0.4));
+            steel(C.steel, [beam(p, q, 0.52, 0.1, 0.22), beam(p, q, 0.52, 0.1, -0.22)]);
         }
-        // Brazos curvos que sostienen la cuna del globo
-        const g = legAt(k, 10.2), n = Math.hypot(g[0], g[2]);
-        put(C.brass, new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(...g), new THREE.Vector3(g[0] / n * 1.3, 9.9, g[2] / n * 1.3), new THREE.Vector3(g[0] / n * 1.05, 11.1, g[2] / n * 1.05)), 10, 0.09, 7));
+        const a = PI / 3 + k * PI * 2 / 3;
+        steel(C.steel2, box(1.15, 0.14, 1.15, [0, 0.6, NODES[0][1]], null, 0.02).rotateY(a));
+        for (const x of [-0.42, 0.42]) for (const z of [-0.42, 0.42]) steel(C.steel, cyl(0.07, 0.07, 0.18, [x, 0.74, NODES[0][1] + z], null, 6).rotateY(a));
+        // Nudos: placa pintada con cuatro pernos
+        for (let i = 1; i < 4; i++) {
+            const [y, r] = NODES[i];
+            put(C.coral, box(0.8, 0.8, 0.08, [0, y, r + 0.32], null, 0.02).rotateY(a));
+            for (const x of [-0.27, 0.27]) for (const h of [-0.27, 0.27]) steel(C.steel, cyl(0.055, 0.055, 0.08, [x, y + h, r + 0.39], H, 6).rotateY(a));
+        }
+        // Marcos horizontales y una riostra por cara
+        for (let i = 1; i < 4; i++) steel(C.steel, beam(nodeAt(k, i), nodeAt((k + 1) % 3, i), 0.26, 0.2));
+        steel(C.steel2, [beam(nodeAt(k, 0), nodeAt((k + 1) % 3, 1), 0.16, 0.12), beam(nodeAt((k + 1) % 3, 1), nodeAt(k, 2), 0.16, 0.12), beam(nodeAt(k, 3), nodeAt((k + 1) % 3, 4), 0.14, 0.1)]);
+        // Brazos rectos de la cuna y del aro de encima
+        const n = nodeAt(k, 2), t = nodeAt(k, 3), u = (v, r, y) => new THREE.Vector3(v.x / 1.95 * r, y, v.z / 1.95 * r);
+        steel(C.dark, [beam(n, u(n, 1, 11.05), 0.16, 0.16), beam(t, u(t, 0.8, 14.35), 0.16, 0.16)]);
     }
-    // Mástil con escalerilla, hasta la cuna
-    put(C.dark, cyl(0.2, 0.3, 9.9, [0, 5.4, 0], null, 12));
-    for (let y = 1.2; y < 9.6; y += 0.45) put(C.brass, rod([-0.3, y, -0.32], [0.3, y, -0.32], 0.03));
-    for (const x of [-0.3, 0.3]) put(C.brass, rod([x, 0.6, -0.32], [x, 9.8, -0.32], 0.035));
-    // Esfera grande, al sur, colgada entre las patas
-    const D = [0, 5.6, 2.05];
-    put(C.dark, rod([0, 5.6, 0], [0, 5.6, 1.9], 0.12));
-    put(C.brass, cyl(1.35, 1.35, 0.34, D, H, 32));
-    put('#fff8e6', cyl(1.16, 1.16, 0.06, [0, 5.6, 2.25], H, 32));
-    for (let i = 0; i < 11; i++) { const a = (-0.75 + i * 0.15) * PI; put(i < 4 ? C.copper : i < 7 ? C.brass : C.coral, box(0.1, i % 5 ? 0.2 : 0.34, 0.04, [0, 0.93, 0], null, 0.01).rotateZ(-a).translate(0, 5.6, 2.3)); }
-    put(C.ink, cyl(0.12, 0.12, 0.12, [0, 5.6, 2.32], H, 14));
-    // Cuna del globo de tormenta y aro de encima
-    put(C.brass, [cyl(0.5, 0.28, 0.5, [0, 10.45, 0], null, 18), tor(1.05, 0.08, [0, 11.1, 0], H), tor(0.8, 0.07, [0, 14.35, 0], H)]);
-    for (let k = 0; k < 3; k++) { const q = legAt(k, 15.2), n = Math.hypot(q[0], q[2]); put(C.brass, rod([q[0] / n * 0.8, 14.35, q[2] / n * 0.8], q, 0.06)); }
-    // Mirador entre las patas
-    put(C.wood, cyl(1.75, 1.55, 0.2, [0, 16.6, 0], null, 24));
-    for (let i = 0; i < 12; i++) put(C.brass, rod([0, 16.7, 1.65], [0, 17.5, 1.65], 0.035).rotateY(i * PI / 6));
-    put(C.brass, tor(1.65, 0.05, [0, 17.5, 0], H));
-    // Remate: caperuza de cobre con alero ondulado, y el eje del anemómetro
-    put(C.copper, [cyl(0.35, 1.5, 1.5, [0, 20.2, 0], null, 24), cyl(1.6, 1.5, 0.16, [0, 19.42, 0], null, 24)]);
-    for (let i = 0; i < 12; i++) put(i % 2 ? C.coral : C.cream, at(new THREE.SphereGeometry(0.3, 10, 6).scale(1, 0.8, 0.5), [0, 19.3, 1.5]).rotateY(i * PI / 6));
-    put(C.brass, [cyl(0.1, 0.18, 2.6, [0, 22, 0]), at(new THREE.SphereGeometry(0.3, 12, 8), [0, 21.1, 0])]);
-    // Mangas de viento, a distinta altura
-    [[0.6, 18.6], [2.9, 15.6], [4.9, 17.2]].forEach(([a, y], j) => {
-        const M = (g) => g.rotateY(a).translate(0, y, 0);
-        put(C.brass, M(rod([0, 0, 1.2], [0, 0.35, 3], 0.05)));
-        for (let i = 0; i < 4; i++) put((i + j) % 2 ? C.cream : C.coral, M(new THREE.CylinderGeometry(0.3 - i * 0.05, 0.35 - i * 0.05, 0.42, 12).rotateZ(-PI / 2 - 0.25).translate(0.25 + i * 0.4, 0.3 - i * 0.1, 3)));
-    });
-    return done();
+    // Mástil cuadrado con escalera de servicio
+    steel(C.dark, box(0.42, 9.9, 0.42, [0, 5.4, 0], null, 0.02));
+    for (let y = 1.2; y < 9.6; y += 0.45) steel(C.steel, rod([-0.3, y, -0.42], [0.3, y, -0.42], 0.03, 5));
+    for (const x of [-0.3, 0.3]) steel(C.steel, box(0.07, 9.2, 0.07, [x, 5.2, -0.42], null, 0.01));
+    // Esfera grande, al sur
+    steel(C.dark, box(0.22, 0.22, 2, [0, 6.9, 1], null, 0.02));
+    steel(C.steel2, cyl(1.35, 1.35, 0.34, [0, 6.9, 2.05], H, 12));
+    put('#fff8e6', cyl(1.14, 1.14, 0.06, [0, 6.9, 2.25], H, 32));
+    for (let i = 0; i < 11; i++) { const a = (-0.75 + i * 0.15) * PI; put(i < 4 ? C.copper : i < 7 ? C.brass : C.coral, box(0.1, i % 5 ? 0.2 : 0.34, 0.04, [0, 0.92, 0], null, 0.01).rotateZ(-a).translate(0, 6.9, 2.3)); }
+    put(C.ink, [cyl(0.12, 0.12, 0.12, [0, 6.9, 2.32], H, 14), box(0.09, 0.95, 0.04, [0, 0.36, 0], null, 0.01).rotateZ(-0.7).translate(0, 6.9, 2.34)]);
+    // Cuna y aro del globo
+    steel(C.steel2, [cyl(0.6, 0.34, 0.5, [0, 10.45, 0], null, 12), tor(1.05, 0.1, [0, 11.1, 0], H), tor(0.8, 0.09, [0, 14.35, 0], H)]);
+    // Plataforma de chapa con barandilla
+    steel(C.dark, cyl(1.95, 1.95, 0.16, [0, 16.6, 0], null, 12));
+    for (let i = 0; i < 12; i++) steel(C.steel, rod([0, 16.65, 1.85], [0, 17.6, 1.85], 0.04, 5).rotateY(i * PI / 6));
+    for (const y of [17.1, 17.6]) steel(C.steel, new THREE.TorusGeometry(1.85, 0.045, 5, 12).rotateX(PI / 2).rotateY(PI / 6).translate(0, y, 0));
+    // Remate facetado, eje del anemómetro y caja de instrumentos
+    steel(C.steel2, cyl(1.45, 1.45, 0.24, [0, 19.5, 0], null, 6));
+    put(C.copper, new THREE.CylinderGeometry(0.4, 1.4, 1.3, 6).toNonIndexed().translate(0, 20.27, 0));
+    steel(C.steel, [cyl(0.12, 0.18, 2.6, [0, 22, 0], null, 10), cyl(0.3, 0.3, 0.3, [0, 21.1, 0], null, 6)]);
+    put(C.coral, box(0.8, 1, 0.5, [0, 17.3, -1.1], null, 0.05));
+    // Veleta de chapa y manga de viento
+    steel(C.steel, [rod([0, 18.4, 0.6], [0, 18.4, 3.1], 0.06, 6).rotateY(2.2), rod([0, 16.4, 1.4], [0, 16.7, 3.1], 0.06, 6).rotateY(4.4)]);
+    put(C.coral, box(0.06, 0.7, 0.9, [0, 18.4, 3], null, 0.02).rotateY(2.2));
+    for (let i = 0; i < 4; i++) put(i % 2 ? C.cream : C.coral, new THREE.CylinderGeometry(0.3 - i * 0.05, 0.35 - i * 0.05, 0.42, 12).rotateZ(-PI / 2 - 0.25).translate(0.25 + i * 0.4, 16.65 - i * 0.1, 3.1).rotateY(4.4));
+    return [{ geo: done(), mat }, { geo: M.done(), mat: steelMat }];
 }
 
 function consoleGeo() {
@@ -105,7 +111,7 @@ function consoleGeo() {
     return done();
 }
 export const vigiaModels = () => new Map([
-    ['@vigia', { parts: [{ geo: towerGeo(), mat }], size: new THREE.Vector3(...TOWER) }],
+    ['@vigia', { parts: towerGeo(), size: new THREE.Vector3(...TOWER) }],
     ['@vigiaConsola', { parts: [{ geo: consoleGeo(), mat }], size: new THREE.Vector3(...CONSOLE) }],
 ]);
 
