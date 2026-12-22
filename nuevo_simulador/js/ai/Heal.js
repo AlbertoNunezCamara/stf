@@ -95,7 +95,7 @@ export function watch(match, p, b, now, foes, say) {
     let near = null, nd = Infinity;
     for (const f of foes) { const d = hyp(p.x, p.y, f.x, f.y); if (d < nd) { nd = d; near = f; } }
     const broken = prev != null && w < prev && nd < 9;
-    const onTop = nd < 2.2;
+    const onTop = nd < 2.2 && !(w >= 3 && outOfSight(match, p, near, now));   // (con la pared en medio, que esté pegado no obliga a soltarla)
     if (!broken && !onTop) return false;
     const k = nerve(p), bs = S(p, 'build');
     // Rehacer la caja: los que construyen bien enseguida
