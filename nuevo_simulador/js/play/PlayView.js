@@ -1386,7 +1386,7 @@ export class PlayView extends Viewer3D {
         this.setHtml('note', esc(note));
     }
 
-    // Punto de mira: cruz (fusil) o cuatro arcos (escopeta) del tamaño de la dispersión REAL del
+    // Punto de mira: cruz (fusil) o cuatro esquinas (escopeta) del tamaño de la dispersión REAL del
     // próximo disparo; punto con la piqueta u objetos; marca de impacto (X), recarga y munición.
     updateCrosshair(match, p, now) {
         const w = Human.heldWeapon(p);
