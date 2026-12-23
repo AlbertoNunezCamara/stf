@@ -20,6 +20,7 @@ import { World } from '../World.js';
 import { ITEMS, SPOT_COORDS } from '../constants_utils.js';
 import * as Phase from './Phase.js';
 import * as Targets from './Targets.js';
+import * as Marks from './Marks.js';
 
 let H = null;   // { st, memVisible, say, rangeOf, teamDamage, unawareOf }
 export function init(helpers) { H = helpers; }
@@ -415,6 +416,14 @@ export function goals(match, p, b, c, add, now, zoneOk) {
         }, now, zoneOk);
         if (pr) add('SURGE_POS', need * 0.75 + pos * 0.25 + 0.05 - c.rotUrgency * 0.6 - (inReach ? 0 : 0.2) - stale(pr), {
             x: pr.x, y: pr.y, perch: pr, why: 'Sube unos pisos en su spot para dar balas a los pueblos de al lado'
+        });
+    }
+
+    // La montaña que traía marcada (ai/Marks.js): ya con buen loot, da surge desde ella
+    if (mats >= 150 && c.rotUrgency < 0.6 && sg <= 4) {
+        const pr = perchObj(b, 'mark', () => { const o = Marks.perch(p, b, zoneOk); return o && { x: o.x, y: o.y, hill: true, until: now + 45000, kind: 'mark' }; }, now, zoneOk);
+        if (pr) add('SURGE_POS', need * 0.75 + pos * 0.25 + 0.14 - hyp(p.x, p.y, pr.x, pr.y) / 60 - c.rotUrgency * 0.6 - stale(pr), {
+            x: pr.x, y: pr.y, perch: pr, why: 'Da surge desde la montaña que tenía marcada'
         });
     }
 
