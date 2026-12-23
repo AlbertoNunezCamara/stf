@@ -1031,8 +1031,10 @@ export function aimPoint(match, p, ray) {
 //    de la rampa.
 //  · Suelo, tejado y rampa: al frente, en la casilla de delante, y si ya está puesta en la
 //    siguiente (hasta FAR_REACH); hacia abajo o con una pared en medio, en la suya. El suelo y el
-//    tejado, mirando muy arriba, de techo. La rampa sube hacia donde mira y encadena pisos.
+//    tejado, mirando muy arriba, de techo; el suelo de techo llega algo más lejos (ROOF_REACH).
+//    La rampa sube hacia donde mira y encadena pisos.
 const FAR_REACH = 5.3;   // m del jugador al borde de la segunda casilla de delante para construir en ella
+const ROOF_REACH = 6.5;  // lo mismo para un suelo puesto de techo (mirando hacia arriba)
 const PASS_M = 1.3;      // m a su borde: más cerca, la pared va en la casilla siguiente
 const NEAR_SLOPE = -0.61, NEAR_MIN = -0.37;   // caída de la mira: hacia abajo siempre (31°) / solo si da en su casilla (20°)
 const EDGE_PULL = 0.6;   // cuánto se acerca al centro de la casilla el punto desde el que se mira (0–1)
@@ -1067,7 +1069,7 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
     const lateral = Math.abs(side % 2 ? A.dy : A.dx) / cos > 0.58;      // la vista va más de 30° de lado
     // ¿Llega a la segunda casilla de delante, a la altura z?
     const fx2 = nx + DIRS[side][0], fy2 = ny + DIRS[side][1];
-    const second = (z) => !near && !lateral && pt + TILE * 8 <= FAR_REACH && !wallBetween(match, p.x, p.y, z, (fx2 + 0.5) * TILE, (fy2 + 0.5) * TILE);
+    const second = (z, reach = FAR_REACH) => !near && !lateral && pt + TILE * 8 <= reach && !wallBetween(match, p.x, p.y, z, (fx2 + 0.5) * TILE, (fy2 + 0.5) * TILE);
     const inOwn = A.hit && tileOf(A.x) === pgx && tileOf(A.y) === pgy;
     const steepUp = ray.d[1] / (Math.hypot(...ray.d) || 1) > 0.6;
     const under = rampUnderFeet(match, p.x, p.y, pz);
@@ -1140,7 +1142,15 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         return out;
     }
     // Suelo y tejado. Mirando muy arriba, de techo (en una rampa, el primero que no la corta)
-    if (steepUp) add(pgx, pgy, under ? Math.max(under.lvl + 1, Math.ceil((pz - base + BODY_H - 0.3) / LEVEL_H)) : feet + 1, 0);
+    // Techo liso: la mira da en el piso de arriba dentro de la casilla de delante (o de la siguiente, si ya está)
+    // Con una rampa delante no: la taparía.
+    const rampN = piecesOf(match, nx, ny).find(q => q.kind === 'ramp' && !q.static);
+    const roofL = feet + 1, canRoof = kind === 'floor' && !under && !blocked && !rampN && slope > 0.15;
+    const roofN = canRoof && has(match, kind, nx, ny, roofL, 0, base);
+    const roof = canRoof && zAt(pt + TILE * (roofN ? 16 : 8)) > base + roofL * LEVEL_H;
+    // El suyo ya puesto y sin mirar del todo arriba: sigue con el de delante
+    const roofOn = roof && slope < 1.2 && has(match, kind, pgx, pgy, roofL, 0, base);
+    if (steepUp && !roofOn) add(pgx, pgy, under ? Math.max(under.lvl + 1, Math.ceil((pz - base + BODY_H - 0.3) / LEVEL_H)) : feet + 1, 0);
     // El suyo ya puesto y sin mirarse del todo a los pies: el de delante (avanzar haciendo puente)
     const ownL = under ? under.lvl : feet;
     const mine = has(match, kind, pgx, pgy, ownL, 0, base) || (kind === 'cone' && !!under);
@@ -1151,7 +1161,10 @@ export function aimTargets(match, p, kind, ray, rampRot = 0) {
         down(pgx, pgy, L, 0);
         return out;
     }
-    const rampN = piecesOf(match, nx, ny).find(q => q.kind === 'ramp' && !q.static);
+    if (roof) {
+        if (roofN && !steepUp && second(pz, ROOF_REACH)) { add(fx2, fy2, roofL, 0); return out; }
+        add(nx, ny, roofL, 0);
+    }
     // Delante: desde una rampa, al piso al que lleva ese lado (arriba, el siguiente; abajo, el suyo)
     let L = under ? under.lvl + (side === under.dir || (side !== (under.dir + 2) % 4 && pz > bottomOf(under) + LEVEL_H / 2) ? 1 : 0) : feet;
     if (!under && rampN && kind === 'floor' && Math.abs(rampN.lvl - feet) <= 1) L = rampN.lvl;    // bajo la rampa de delante
