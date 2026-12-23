@@ -48,7 +48,7 @@ si necesitas tocar un archivo de otro tema, que sea un cambio mínimo y dilo en 
 
 | Tema | Archivos |
 |---|---|
-| Modo Jugar: jugabilidad | `js/play/Human.js`, `js/play/controls.js`, `js/play/spot.js`, `js/play/main.js`, `js/play/Sound.js`, entrada en `js/play/PlayView.js` |
+| Modo Jugar: jugabilidad | `js/play/Human.js`, `js/play/controls.js`, `js/play/spot.js`, `js/play/main.js`, `js/play/Sound.js`, `js/play/EventSounds.js` (sonidos de rivales cerca y de acciones propias), entrada en `js/play/PlayView.js` |
 | HUD e interfaz del modo Jugar | HUD en `js/play/PlayView.js`, `css/play.css`, `jugar.html`, `js/play/names.js`, `img/items/` |
 | Construcción y edición | `js/Builds.js`, `js/Builds3D.js` |
 | IA de los bots | `js/ai/Brain.js`, `js/MatchPlayer.js` |
