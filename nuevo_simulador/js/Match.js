@@ -1136,6 +1136,7 @@ export class Match {
         if (!w) return; // recargando todo
         const cfg = WEAPONS[w.type];
         if (a.weaponSwitchCooldown > now) return;
+        if (Hands.drawn(a)) a.lastWeaponUsed = w.type;   // (venía de construir: saca ya la que le toca, sin esperar dos veces)
         if (a.lastWeaponUsed && a.lastWeaponUsed !== w.type) {
             // Cambiar de arma: un pro lo hace casi al instante (200ms - 600ms)
             a.weaponSwitchCooldown = now + 600 - reflex * 400;
