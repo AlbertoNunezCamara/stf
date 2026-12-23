@@ -5,6 +5,7 @@
 // Los datos viven en match.builds (array serializable); el índice espacial no se guarda.
 import { World } from './World.js';
 import * as Hands from './ai/Hands.js';
+import * as Doors from './ai/Doors.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -1333,7 +1334,9 @@ export function mapMoveBlocked(p, x0, y0, x1, y1) {
     if (!World.mapMatch) return null;
     const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
-    if (w && w.shut && (!p.isHuman || World.autoDoors) && World.doors?.openOf(w, p)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    // (y espera a que la hoja le deje sitio: ai/Doors.js)
+    if (w && w.shut && World.doors && !p.isHuman) { Doors.open(p, w, Date.now()); return w; }
+    if (w && w.shut && World.autoDoors && World.doors?.openOf(w, p)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)

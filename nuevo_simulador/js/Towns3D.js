@@ -520,7 +520,14 @@ function openDoorOf(q, who = null) {
     toggleDoor(d, who);
     return true;
 }
-World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf };   // (Human: tecla de interactuar)
+// Y la cierra al pasar si le conviene (ai/Doors.js)
+function closeDoorOf(q, who = null) {
+    const d = DOORS.get(q);
+    if (!d || !d.open || q.hp <= 0) return false;
+    toggleDoor(d, who);
+    return true;
+}
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf, closeOf: closeDoorOf };   // (Human: tecla de interactuar)
 
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }

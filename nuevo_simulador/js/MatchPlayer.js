@@ -12,6 +12,7 @@ import * as Pair from './ai/Pair.js';
 import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
+import * as Doors from './ai/Doors.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
@@ -343,7 +344,7 @@ export class MatchPlayer {
         const startY = this.y;
 
         this._updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests, tournamentInfo);
-        if (!wasInBus && !this.isHuman) this._steady(startX, startY, Date.now());
+        if (!wasInBus && !this.isHuman) { this._steady(startX, startY, Date.now()); this._solid(startX, startY); }
 
         if (!wasInBus && this.alive) {
             const dist = Math.hypot(this.x - startX, this.y - startY);
@@ -677,9 +678,11 @@ export class MatchPlayer {
             let nextX = this.x + this.vx;
             let nextY = this.y + this.vy;
 
+            if (tight) Doors.ahead(this, this.vx, this.vy, nowMs);   // (abre la puerta de camino)
             const isBarrier = (tx, ty) => {
                 if (getMapChar(tx, ty) === '0' && !(World.ready && (World.isIndoor(tx, ty) || World.isWalkable(tx, ty)))) return true;   // (casas al borde del mapa)
-                if (!World.ready || onBuild) return false;
+                if (!World.ready) return false;
+                if (onBuild) return !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty);   // (tampoco desde lo alto de una construcción)
                 // Entrando, saliendo o dentro de una casa: lo que corta el paso son sus paredes
                 // (las puertas son huecos) y, hacia fuera, el suelo no transitable
                 if (indoor || tight || World.isIndoor(tx, ty)) {
@@ -691,7 +694,7 @@ export class MatchPlayer {
                     const z = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
                     return !(Builds.mapSurfaceAt(tx, ty, z) > z - 1.5);
                 }
-                return !World.isWalkable(tx, ty);
+                return !World.isWalkable(tx, ty) || !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty);
             };
 
             // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)
@@ -707,6 +710,8 @@ export class MatchPlayer {
 
             // If we hit a barrier or a storm edge we want to stay inside of
             const blockedByBarrier = isBarrier(nextX, nextY);
+            // (abriendo una puerta: un momento quieto hasta que gira la hoja)
+            if (Doors.waiting(this, nowMs)) { this.vx *= 0.3; this.vy *= 0.3; return; }
             const blockedByStorm = amISafe && !willBeSafe && this.intent !== 'Flee' &&
                 Math.sqrt((this.targetX - storm.x) ** 2 + (this.targetY - storm.y) ** 2) <= storm.radius;
 
@@ -733,6 +738,18 @@ export class MatchPlayer {
 
             this.x = Math.max(0.1, Math.min(99.9, nextX));
             this.y = Math.max(0.1, Math.min(99.9, nextY));
+        }
+    }
+
+    // ---------- Sin atravesar paredes (bots) ----------
+    // Venga de donde venga el paso (empujones, rodeos...), nadie cruza la pared de una casa ni una puerta cerrada
+    _solid(x0, y0) {
+        if (!World.ready || !World.mapMatch || (this.x === x0 && this.y === y0) || this.isFlying || this.isShockwaving) return;
+        const z = typeof this.z === 'number' ? this.z : World.heightAt(x0, y0);
+        for (const h of this._mantle ? [2.4] : [0.5, 1]) {
+            if (!Builds.segmentHit(World.mapMatch, x0, y0, z + h, this.x, this.y, z + h, 0, (q) => q.kind !== 'wall')) continue;
+            this.x = x0; this.y = y0; this.vx = 0; this.vy = 0; this._mantle = null;
+            return;
         }
     }
 
