@@ -741,6 +741,7 @@ export class Match {
                         : this.chests.find(c => Math.abs(c.x - p.x) < 1 && !c.opened && (typeof c.z === 'number'
                             // Colocado en el mundo 3D: al lado y en la misma planta (no a través del techo)
                             ? Math.hypot(c.x - p.x, c.y - p.y) < 0.4 && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
+                                && !World.mapHit?.(p.x, p.y, (typeof p.z === 'number' ? p.z : c.z) + 1, c.x, c.y, c.z + 0.6)   // (ni a través de la pared)
                             : Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0));
                     if (p.isHuman && !(p._interact && nearest)) { p._interact = false; /* espera a que pulse E junto al cofre */ }
                     else if (nearest) {
