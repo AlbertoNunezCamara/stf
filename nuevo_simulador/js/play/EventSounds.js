@@ -1,0 +1,150 @@
+// Sonidos de lo que hacen los demás cerca (construir, editar, curarse, recargar, picar, impulso, balas
+// que rozan) y de las acciones propias que no se oían (editar, cura lista, vida baja, tormenta, munición,
+// material). Solo mira el estado que ya tiene la vista (también el del invitado online), sin tocar el
+// motor. PlayView.updateEvents lo llama cada frame.
+//
+// Para que un final con ocho personas construyendo no sea ruido: cada tipo tiene su alcance, una espera
+// mínima por persona y un tope de sonidos seguidos (los más cercanos primero).
+
+import * as Sound from './Sound.js';
+
+const hyp = Math.hypot;
+// Alcances en unidades de mapa (1 = 8 m)
+const R = { build: 6.5, edit: 3.5, heal: 2.4, reload: 2.4, pick: 4.5, shock: 11, whiz: 0.55 };
+const LOW_HP = 40;
+
+export class EventSounds {
+    reset(match, p) {
+        this.match = match; this.p = p;
+        this.maxId = 0; this.edits = new Map(); this.st = new Map(); this.bul = new Set(); this.wait = new Map();
+        this.scanAt = 0; this.first = true; this.own = {};
+    }
+
+    // ¿Puede sonar ya? (tipo y persona)
+    can(key, now, ms) {
+        if (now < (this.wait.get(key) || 0)) return false;
+        this.wait.set(key, now + ms);
+        return true;
+    }
+
+    update(match, p, now, yaw) {
+        if (this.match !== match || this.p !== p) this.reset(match, p);
+        const rx = Math.cos(yaw), ry = -Math.sin(yaw);
+        const pan = (x, y) => { const dx = x - p.x, dy = y - p.y, d = hyp(dx, dy); return d > 0.05 ? (rx * dx + ry * dy) / d * Math.min(1, d) : 0; };
+        const hear = p.alive && !p.inBus;
+        this.pieces(match, p, now, pan, hear);
+        this.people(match, p, now, pan, hear);
+        this.bullets(match, p, now, pan, hear);
+        this.mine(match, p, now);
+        this.first = false;
+    }
+
+    // Piezas nuevas y editadas de otros
+    pieces(match, p, now, pan, hear) {
+        if (now < this.scanAt) return;
+        this.scanAt = now + 80;
+        const heard = [];
+        let max = this.maxId;
+        const seen = new Map();
+        for (const q of match.builds || []) {
+            if (q.static || typeof q.id !== 'number') continue;
+            const x = (q.gx + 0.5) * 0.5, y = (q.gy + 0.5) * 0.5, d = hyp(x - p.x, y - p.y);
+            if (q.id > max) max = q.id;
+            const other = q.owner !== p.id;
+            if (other && q.id > this.maxId && d < R.build) heard.push({ k: 'build', q, x, y, d });
+            if (d > R.edit) continue;
+            const at = q.editAt || 0, was = this.edits.get(q.id);
+            seen.set(q.id, at);
+            if (other && was !== undefined && at > was) heard.push({ k: 'edit', q, x, y, d });
+        }
+        this.maxId = max;
+        this.edits = seen;
+        if (this.first || !hear) return;
+        heard.sort((a, b) => a.d - b.d);
+        let n = 0;
+        for (const h of heard) {
+            if (n >= 3) break;
+            if (!this.can(h.k + h.q.owner, now, h.k === 'build' ? 110 : 250)) continue;
+            n++;
+            if (h.k === 'build') Sound.buildFar(h.q.mat, 0.5 / (1 + h.d * 0.75), pan(h.x, h.y), h.d > 2.5);
+            else Sound.editFar(0.6 / (1 + h.d), pan(h.x, h.y));
+        }
+    }
+
+    // Curas, recargas, pico, granada de impulso y derribos de los demás
+    people(match, p, now, pan, hear) {
+        let n = 0;
+        for (const e of match.alivePlayers || []) {
+            if (e === p) continue;
+            const a = e._ammo || {}, r = e._reloadUntil || {};
+            const s = { heal: !!e.isHealing, rifle: (a.RIFLE_r || r.RIFLE || 0) > now, shotgun: (a.SHOTGUN_r || r.SHOTGUN || 0) > now, sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
+            const o = this.st.get(e.id);
+            this.st.set(e.id, s);
+            if (!o) continue;
+            // (derribado por ti: suena estés donde estés)
+            const h = p._lastHit;
+            if (s.ko && !o.ko && h && h.name === e.nombre && now - h.at < 1200) Sound.enemyKnocked();
+            if (!hear || e.inBus || e.isFlying) continue;
+            const d = hyp(e.x - p.x, e.y - p.y);
+            if (s.sw && !o.sw && d < R.shock) Sound.shockFar(0.7 / (1 + d * 0.45), pan(e.x, e.y));
+            if (d > R.pick || n >= 4) continue;
+            const swing = e.isHuman ? s.swing > o.swing : e.isFarming && !e.isKnocked && this.can('pick' + e.id, now, 620);
+            if (swing) {
+                n++;
+                const f = e.brain && e.brain.farm;
+                Sound.pickFar((e._lastFarm && e._lastFarm.mat) || (f && f.mat) || 'wood', 0.5 / (1 + d * 0.9), pan(e.x, e.y), d > 1.5);
+            }
+            if (d > R.heal) continue;
+            const v = 0.6 / (1 + d * 1.1), low = d > 0.8;
+            if (s.heal && !o.heal && this.can('heal' + e.id, now, 700)) {
+                n++;
+                const t = e.activeHealItem && e.activeHealItem.info && e.activeHealItem.info.type;
+                Sound.healFar(t === 'HEAL_HP' ? 'hp' : 'shield', v, pan(e.x, e.y), low);
+            }
+            if ((s.rifle && !o.rifle) || (s.shotgun && !o.shotgun)) { n++; Sound.reloadFar(s.shotgun && !o.shotgun ? 'SHOTGUN' : 'RIFLE', v, pan(e.x, e.y), low); }
+        }
+    }
+
+    // Balas de otros que pasan rozando (las que dan ya suenan como daño)
+    bullets(match, p, now, pan, hear) {
+        const cur = new Set();
+        for (const b of match.bullets || []) {
+            const key = b.x + ',' + b.y + ',' + b.targetX + ',' + b.targetY;
+            cur.add(key);
+            if (this.bul.has(key) || this.first || !hear || b.own === p.id || b.hit) continue;
+            const dx = b.targetX - b.x, dy = b.targetY - b.y, L = hyp(dx, dy);
+            if (L < 0.8 || hyp(b.x - p.x, b.y - p.y) < 0.8) continue;
+            const t = Math.max(0, Math.min(1.15, ((p.x - b.x) * dx + (p.y - b.y) * dy) / (L * L)));   // (sigue un poco más allá del blanco)
+            const x = b.x + dx * t, y = b.y + dy * t, d = hyp(x - p.x, y - p.y);
+            if (d < R.whiz && this.can('whiz', now, 90)) Sound.whiz(0.6 * (1 - d / R.whiz * 0.6), pan(x, y));
+        }
+        this.bul = cur;
+    }
+
+    // Acciones propias
+    mine(match, p, now) {
+        const o = this.own, E = p.editing && p.editing.piece ? p.editing : null;
+        const sel = E && E.view ? E.view.sel || 0 : 0, total = (p.hp || 0) + (p.shield || 0);
+        if (!this.first) {
+            if (E && (!o.edit || o.edit.id !== E.piece.id)) Sound.editSelect(0.7);
+            else if (E && sel !== o.edit.sel) Sound.editSelect(1);
+            else if (!E && o.edit) {
+                // (confirmada o entera otra vez; si no ha cambiado —se aleja, la rompen—, nada)
+                const q = (match.builds || []).find(b => b.id === o.edit.id);
+                if (q && (q.editAt || 0) > o.edit.at) { if (q.edit || q.rp || o.edit.ramp && o.edit.sel) Sound.editConfirm(); else Sound.editReset(); }
+            }
+            if (o.heal && !p.isHealing && p.alive && total > o.total + 0.5) Sound.healDone();
+            const sd = p.lastStormDamageTime || 0;
+            if (sd && sd !== o.storm && p.alive && p.inStorm) Sound.stormHit();
+            if (p.isHuman && p.buildMat !== o.mat && o.mat && p.alive) Sound.matSwitch();
+        }
+        this.own = {
+            edit: E ? { id: E.piece.id, sel, at: o.edit && o.edit.id === E.piece.id ? o.edit.at : E.piece.editAt || 0, ramp: E.piece.kind === 'ramp' } : null,
+            heal: !!p.isHealing, total, storm: p.lastStormDamageTime || 0, mat: p.buildMat
+        };
+        // (con la partida ganada, ya no)
+        const foes = (match.alivePlayers || []).some(e => e !== p && (p.team == null || e.team !== p.team));
+        const low = foes && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && total > 0 && total <= LOW_HP;
+        Sound.setLoop('heart', low ? 0.25 + 0.35 * (1 - total / LOW_HP) : 0, 1 + (low ? 0.3 * (1 - total / LOW_HP) : 0));
+    }
+}

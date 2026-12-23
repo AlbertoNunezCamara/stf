@@ -1,5 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import { EventSounds } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
@@ -1198,12 +1199,13 @@ export class PlayView extends Viewer3D {
         const cut = (n) => half ? Math.ceil(n / 2) : n;
         if (what.pos != null) {
             const s = Human.slotAt(p, what.pos), it = p.inventory[s];
-            if (it) Human.dropSlot(this.match, p, s, it.count ? cut(it.count) : undefined);
+            if (it) { Human.dropSlot(this.match, p, s, it.count ? cut(it.count) : undefined); if (p.alive && !p.isKnocked && !p.inBus && !p.isFlying) Sound.drop(); }
             return;
         }
         const have = what.res === 'ammo' ? Loot.ammoOf(p)[what.t] || 0 : Math.floor((p.materials || {})[what.t] || 0);
         if (!have) return;
         (what.res === 'ammo' ? Human.dropAmmo : Human.dropMat)(this.match, p, what.t, cut(have));
+        if (p.alive && !p.isKnocked && !p.inBus && !p.isFlying) Sound.drop();
     }
 
     renderInventory() {
@@ -1279,7 +1281,7 @@ export class PlayView extends Viewer3D {
         this.drawMap(match, p);
         if (this.mapOpen) this.drawBigMap();
         this.updatePin(p);
-        if (!p || (this.spectating && !this.mateCam)) return;
+        if (!p || (this.spectating && !this.mateCam)) { Sound.setLoop('heart', 0); return; }
         this.updateEvents(match, p, now);
 
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
@@ -1516,7 +1518,10 @@ export class PlayView extends Viewer3D {
         this.updateHpTags(match, p, now);
         this.updatePickups(p, now);
         this.updateSteps(match, p, now);
-        if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head); }
+        if (p._lastHit && p._lastHit.at !== ev.hit) { ev.hit = p._lastHit.at; Sound.hit(p._lastHit.head);
+            // (el escudo del rival se rompe con este disparo)
+            if (p._lastHit.shield && !this.spectating) { const v = match.participants.find(o => o.nombre === p._lastHit.name); if (v && !(v.shield > 0)) Sound.enemyShieldBreak(); }
+        }
         if (p._lastKill && p._lastKill.at !== ev.kill) { ev.kill = p._lastKill.at; Sound.kill(); }
         if ((p._buildAt || 0) !== ev.build) { ev.build = p._buildAt; Sound.build(Human.buildMat(p)); }
         if (p._critAt && p._critAt !== ev.crit) { ev.crit = p._critAt; Sound.weak(); }
@@ -1573,6 +1578,7 @@ export class PlayView extends Viewer3D {
             if (!p.alive) { ev.end = true; Sound.defeat(); }
             else if (match.alivePlayers.length === 1 || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
         }
+        (this.evSnd || (this.evSnd = new EventSounds())).update(match, p, now, this.look.yaw);
         this.updateAmbience(match, p, now);
 
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
@@ -1646,6 +1652,7 @@ export class PlayView extends Viewer3D {
             }
             for (const t of ['RIFLE', 'SHOTGUN']) {
                 const d = sig['a:' + t] - (old['a:' + t] || 0);
+                if (d > 0) Sound.ammo();
                 if (d > 0) add(`${AMMO_NAMES[t]} +${d}${sig['a:' + t] >= Loot.AMMO_CAP[t] ? ' (máx.)' : ''}`, '#a3e635', itemIconHtml('AMMO_' + t, 'pk-img'));
             }
             // Materiales: lo que llega (cofres, bajas o picando). Picando seguido del mismo

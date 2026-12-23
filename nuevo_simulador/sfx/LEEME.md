@@ -41,5 +41,13 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 40_paraguas_abrir / 43_paraguas_cerrar | paraguas |
 | 41_nube_abrir | la nube de Nimbo |
 | 44_ala_rival / 45_aterrizar_rival | un rival abre el ala lejos / aterriza cerca |
+| 46_editar_marcar / 47_editar_confirmar / 48_editar_restablecer | editar tus piezas |
+| 49_editar_rival | un rival edita cerca |
+| 50_bala_roza (y _b) | bala de un rival que te pasa rozando |
+| 51_escudo_rival_roto / 52_rival_derribado | rompes el escudo de un rival / lo derribas en dúos |
+| 53_cura_lista | termina tu cura |
+| 54_latido_loop | te quedan 40 o menos entre vida y escudo |
+| 55_tormenta_golpe | cada golpe de la tormenta |
+| 56_soltar_objeto / 57_coger_municion / 58_cambiar_material | soltar, munición y material |
 
 Los `_loop` están generados para repetirse sin corte.

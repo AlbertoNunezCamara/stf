@@ -59,6 +59,11 @@ const LIB = {
     doorOpen: ['ia/36_puerta_abrir.mp3', 'ia/36_puerta_abrir_b.mp3'], doorClose: ['ia/37_puerta_cerrar.mp3', 'ia/37_puerta_cerrar_b.mp3'],
     flutter: ['ia/38_ala_aleteo_loop.mp3'], wingOpen: ['ia/39_ala_abrir.mp3', 'ia/39_ala_abrir_b.mp3'], wingClose: ['ia/42_ala_guardar.mp3'],
     umbOpen: ['ia/40_paraguas_abrir.mp3'], umbClose: ['ia/43_paraguas_cerrar.mp3'], cloudOpen: ['ia/41_nube_abrir.mp3'],
+    editSel: ['ia/46_editar_marcar.mp3'], editOk: ['ia/47_editar_confirmar.mp3'], editBack: ['ia/48_editar_restablecer.mp3'],
+    editFar: ['ia/49_editar_rival.mp3'], whiz: ['ia/50_bala_roza.mp3', 'ia/50_bala_roza_b.mp3'],
+    foeShield: ['ia/51_escudo_rival_roto.mp3'], foeKnock: ['ia/52_rival_derribado.mp3'], healDone: ['ia/53_cura_lista.mp3'],
+    heart: ['ia/54_latido_loop.mp3'], stormHit: ['ia/55_tormenta_golpe.mp3'], drop: ['ia/56_soltar_objeto.mp3'],
+    ammo: ['ia/57_coger_municion.mp3'], matSwitch: ['ia/58_cambiar_material.mp3'],
     wingFar: ['ia/44_ala_rival.mp3'], landFar: ['ia/45_aterrizar_rival.mp3'],
     cloth: kr('cloth', [1, 2, 3, 4]), clothBelt: ['kenney/rpg-audio/clothBelt.ogg', 'kenney/rpg-audio/clothBelt2.ogg'],
     step_grass: kn('impact-sounds', 'footstep_grass', 5), step_concrete: kn('impact-sounds', 'footstep_concrete', 5),
@@ -83,16 +88,19 @@ LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney
 const GAIN = {
     rifle: 9, rifleFar: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3,
     bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
+    editSel: 3, editOk: 1.6, editBack: 0.6, editFar: 2.2, foeShield: 0.6, foeKnock: 0.45, healDone: 3.5,
+    stormHit: 0.65, drop: 3, matSwitch: 1.4,
     pick_wood: 1.5, pick_metal: 1.5, pick_air: 1.6, build_stone: 1.4, build_metal: 1.8,
 };
 // …y de cada fichero, cuando las variantes de un mismo sonido no vienen parejas
 const FILE_GAIN = {
+    'ia/50_bala_roza.mp3': 0.45, 'ia/50_bala_roza_b.mp3': 1.7, 'ia/57_coger_municion.mp3': 4.5,
     'ia/36_puerta_abrir.mp3': 2.5, 'ia/36_puerta_abrir_b.mp3': 1.1, 'ia/37_puerta_cerrar.mp3': 0.6, 'ia/37_puerta_cerrar_b.mp3': 0.7,
     'ia/39_ala_abrir.mp3': 0.45, 'ia/39_ala_abrir_b.mp3': 0.3, 'ia/42_ala_guardar.mp3': 0.35, 'ia/40_paraguas_abrir.mp3': 0.8,
     'ia/43_paraguas_cerrar.mp3': 0.75, 'ia/41_nube_abrir.mp3': 5, 'ia/44_ala_rival.mp3': 1.8, 'ia/45_aterrizar_rival.mp3': 2.8,
 };
 // Lo mismo para los bucles (viento, río, tormenta, caída y cofre cerca)
-const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2, flutter: 2 };
+const LOOP_GAIN = { wind: 4, river: 3, storm: 1.8, freefall: 1.5, chestHum: 2, flutter: 2, heart: 1.5 };
 const bufs = {};      // nombre -> [AudioBuffer]
 let loading = false;
 function loadSamples() {
@@ -403,6 +411,26 @@ export function mantle() { if (ready()) sample('clothBelt', 0.45, 0, { jitter: 0
 export function crouch() { if (ready()) sample('cloth', 0.2, 0, { jitter: 0.1 }); }
 export function stormEnter() { if (ready()) sample('stormIn', 0.6, 0, { jitter: 0 }); }
 export function stormExit() { if (ready()) sample('stormOut', 0.5, 0, { jitter: 0 }); }
+// ---------- Rivales cerca y acciones propias que no se oían (EventSounds.js) ----------
+const near = (name, vol, pan, low, o = {}) => { if (ready() && vol > 0.02) sample(name, vol, pan, { jitter: 0.08, lowpass: low || 0, ...o }); };
+const matOf = (m) => m in { wood: 1, stone: 1, metal: 1 } ? m : 'wood';
+export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, pan, far ? 1500 : 0); }
+export function editFar(vol, pan) { near('editFar', vol, pan); }
+export function healFar(kind, vol, pan, low) { near(kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0); }
+export function reloadFar(type, vol, pan, low) { near('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), vol, pan, low ? 2000 : 0); }
+export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0); }
+export function shockFar(vol, pan) { if (!ready() || vol < 0.02) return; explosion(vol, pan); near('zone', vol * 0.7, pan, 0, { rate: 1.3 }); }
+export function whiz(vol, pan) { near('whiz', vol, pan, 0, { jitter: 0.12 }); }
+export function enemyShieldBreak() { near('foeShield', 0.6, 0, 0, { jitter: 0.03 }); }
+export function enemyKnocked() { near('foeKnock', 0.65, 0, 0, { jitter: 0 }); }
+export function editSelect(k = 1) { near('editSel', 0.35 * k, 0); }
+export function editConfirm() { near('editOk', 0.45, 0, 0, { jitter: 0.04 }); }
+export function editReset() { near('editBack', 0.45, 0, 0, { jitter: 0.04 }); }
+export function healDone() { near('healDone', 0.45, 0, 0, { jitter: 0 }); }
+export function stormHit() { near('stormHit', 0.35, 0); }
+export function drop() { near('drop', 0.45, 0); }
+export function ammo() { near('ammo', 0.4, 0); }
+export function matSwitch() { near('matSwitch', 0.35, 0); }
 export function shockwave() {
     if (!ready()) return;
     explosion(0.6, 0);
