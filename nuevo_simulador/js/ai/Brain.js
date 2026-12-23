@@ -1299,6 +1299,7 @@ export function act(match, p, now) {
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
     if (p._ninety) { p.shootTarget = null; p.shootMode = null; }   // (con las piezas en la mano no se dispara)
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
+    move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     return watchdog(match, p, b, now, move);

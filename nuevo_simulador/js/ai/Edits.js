@@ -182,7 +182,7 @@ function apply(match, p, e, now) {
     if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
     release(p, e.q);   // (confirmada: ya no está en modo edición)
     Hands.used(p, now);   // (y ahora, a sacar el arma)
-    e.open = true; e.lastUse = now; e.editAt = e.q.editAt;
+    e.open = true; e.openT = now; e.ax = undefined; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
     const s = editSkill(p);
     e.closeDelay = rnd() < (1 - s) * 0.15 ? Infinity : 90 + Math.pow(1 - s, 1.4) * 1200 + rnd() * 150;
@@ -202,9 +202,50 @@ function look(match, p, q, now) {
 const alive = (match, q) => q.hp > 0 && match.builds && match.builds.includes(q);
 
 // ¿Corta q la línea de visión de p a e? (mismos puntos que Match.sightBetween)
-function blocksSight(match, p, e, now) {
+function blocksSight(match, p, e, now, px = p.x, py = p.y, ex = e.x, ey = e.y) {
     const pz = zOf(p), ez = zOf(e);
-    return (q) => !!Builds.segmentHit(match, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3, now, (o) => o !== q);
+    return (q) => !!Builds.segmentHit(match, px, py, pz + 1.6, ex, ey, ez + 1.3, now, (o) => o !== q);
+}
+
+// Abre una ventana y aún no ha disparado por ella (editando o recién abierta): sacar el arma lleva un
+// momento, así que no vuelve a editar porque el rival se haya movido un paso: se queda en el hueco y
+// ajusta el cuerpo para volver a verle
+const FRESH = 1300;
+const fresh = (p, e, now) => e.mode === 'peek' && (!e.open || (now - e.openT < FRESH && !e.closeAt && (p.lastShotTime || 0) < e.openT));
+function align(match, p, e, foe, now) {
+    if (now < (e.alignAt || 0) || (e.hx !== undefined && !Hands.ready(p, now, foe))) return;   // (aún sacando el arma, tapado)
+    e.alignAt = now + 100; e.ax = undefined;
+    const T = Builds.TILE, x0 = Builds.tileOf(p.x) * T, y0 = Builds.tileOf(p.y) * T, dx = foe.x - p.x, dy = foe.y - p.y, L = Math.hypot(dx, dy) || 1;
+    for (const r of [0.05, 0.1, 0.16, 0.24]) for (const k of [1, -1]) {
+        const x = p.x - dy / L * r * k, y = p.y + dx / L * r * k;
+        if (x < x0 + 0.06 || x > x0 + T - 0.06 || y < y0 + 0.06 || y > y0 + T - 0.06) continue;
+        if (!blocksSight(match, p, foe, now, x, y)(e.q)) { e.ax = x; e.ay = y; return; }
+    }
+}
+// Asomarse como un pro: abre el hueco estando a un lado, saca el arma tapado y entonces sale por él (abrirlo
+// justo delante es regalarle al rival lo que tarda en sacarla). Busca ese lado sin salir de su casilla
+function aside(match, p, e, foe, now) {
+    e.hx = e.hy = undefined;
+    const T = Builds.TILE, x0 = Builds.tileOf(p.x) * T, y0 = Builds.tileOf(p.y) * T, dx = foe.x - p.x, dy = foe.y - p.y, L = Math.hypot(dx, dy) || 1;
+    const s0 = snap(e.q);
+    if (Builds.applyEdit(match, e.q, e.sel, e.strokes)) { restore(e.q, s0); return; }
+    for (const r of [0.08, 0.13, 0.18, 0.24]) for (const k of rnd() < 0.5 ? [1, -1] : [-1, 1]) {
+        const x = p.x - dy / L * r * k, y = p.y + dx / L * r * k;
+        if (e.hx !== undefined || x < x0 + 0.06 || x > x0 + T - 0.06 || y < y0 + 0.06 || y > y0 + T - 0.06) continue;
+        if (Builds.segmentHit(match, x, y, zOf(p) + 1.6, foe.x, foe.y, zOf(foe) + 1.3, now)) { e.hx = x; e.hy = y; }
+    }
+    restore(e.q, s0);
+}
+// Brain.act (al final): los que saben no se mueven del hueco hasta haber disparado
+export function hold(match, p, now, move) {
+    if (p.inStorm || p.isHealing || editSkill(p) < 0.45) return move;
+    const e = (p._edits || []).find(x => fresh(p, x, now));
+    // (tapado a un lado no le ve, pero sabe a quién va a salir a dispararle)
+    const foe = e && match._byId && match._byId.get(e.foe);
+    if (!foe || !foe.alive || foe.isKnocked || (p.shootTarget && p.shootTarget !== foe)) return move;
+    if (!p.shootTarget) { p.shootTarget = foe; p.shootMode = 'defend'; }
+    if (e.hx !== undefined && (!e.open || !Hands.ready(p, now, foe))) return { x: e.hx, y: e.hy };
+    return e.ax !== undefined ? { x: e.ax, y: e.ay } : null;
 }
 
 // ---------- asomarse a disparar ----------
@@ -216,6 +257,7 @@ export function peek(match, p, q, e, now) {
     if (en && en.mode === 'look') return true;   // (mirando a través: no dispara)
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (now < (p._edWait || 0)) return true;
+    if (en && en.open && fresh(p, en, now) && editSkill(p) > 0.45) { align(match, p, en, e, now); return true; }
     const s = editSkill(p), agr = Builds.stat(p, 'aggression');
     // Antes de asomarse (o en vez de, con un cono): edita su rampa o su cono para ver a través y
     // saber dónde está el otro y cómo va, sin que él le vea. No tiene riesgo: lo hacen aunque vayan mal de vida
@@ -242,9 +284,21 @@ export function peek(match, p, q, e, now) {
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
-    const c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq));
+    // (el que sabe abre un hueco que le sirva también para donde va a estar el rival cuando tenga el arma)
+    // De cerca, donde un paso le saca del hueco, lo busca grande: que le sirva vaya hacia el lado que vaya
+    let c = null;
+    if (s > 0.5) {
+        const k = 20 * 0.45, mx = (e.vx || 0) * k, my = (e.vy || 0) * k, L = dist || 1, w = 0.3;
+        const at = (x, y) => blocksSight(match, p, e, now, p.x, p.y, x, y);
+        const next = at(e.x + mx, e.y + my), a = at(e.x - (e.y - p.y) / L * w, e.y + (e.x - p.x) / L * w), b = at(e.x + (e.y - p.y) / L * w, e.y - (e.x - p.x) / L * w);
+        if (dist < 2.75) c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq) && !a(qq) && !b(qq)) || plan(match, p, q, cell, 'peek', (qq) => !blocks(qq) && !next(qq) && (!a(qq) || !b(qq)));
+        if (!c && Math.hypot(mx, my) > 0.1) c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq) && !next(qq));
+    }
+    if (!c) c = plan(match, p, q, cell, 'peek', (qq) => !blocks(qq));
     if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
-    schedule(match, p, q, 'peek', c, now, !!en);
+    const E = schedule(match, p, q, 'peek', c, now, !!en);
+    E.foe = e.id;
+    if (q.kind === 'wall' && s > 0.5 && rnd() < s) aside(match, p, E, e, now); else E.hx = E.hy = undefined;
     if (p._pk) p._pk.sel = c.sel || 0;
     return true;
 }
@@ -335,7 +389,7 @@ export function tick(match, p, now) {
             // abierta esperando su tiro, no la cierra a los 90 ms para volver a editar (un rato: si
             // el tiro no llega, la cierra)
             if (!e.openedAt) e.openedAt = now;
-            if (p.shootTarget && p.shootTarget.alive && (p.lastShotTime || 0) < e.openedAt && now - e.openedAt < 700 + (1 - s) * 400) e.lastUse = now;
+            if (p.shootTarget && p.shootTarget.alive && (p.lastShotTime || 0) < e.openedAt && now - e.openedAt < (s > 0.45 ? 1100 : 700) + (1 - s) * 400) e.lastUse = now;
             // (con el fusil, una ráfaga larga asomado es regalarse: los buenos cierran tras unas balas)
             if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
             if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
@@ -345,7 +399,10 @@ export function tick(match, p, now) {
             else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 120 + (1 - s) * 260;
             // Los buenos cierran al recargar o si les están dando con poca vida
             const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
-            if (s > 0.55 && (reloading || hurt) && !e.closeAt) e.closeAt = now + 120 + (1 - s) * 200;
+            // (si ha decidido asomarse, aguanta hasta su tiro mientras no le den: cerrarla por ir mal de vida antes
+            // de tener el arma en la mano era abrir y cerrar sin parar, sin disparar nunca)
+            const waiting = now - e.openT < 1000 && (p.lastShotTime || 0) < e.openT && (p.lastDamageTime || 0) < e.openT;
+            if (s > 0.55 && (reloading || (hurt && !waiting)) && !e.closeAt) e.closeAt = now + 120 + (1 - s) * 200;
             // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
             if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 120 + (1 - s) * 260;
             // Edita, dispara la escopeta y resetea (los buenos no dejan la ventana abierta tras el tiro)

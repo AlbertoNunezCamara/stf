@@ -4,12 +4,12 @@
 // de construir o de editar hay que volver a sacar el arma antes de poder disparar. Los muy buenos
 // encadenan casi sin pausa, pero nunca al instante.
 //
-// Estado: p._handsAt (última edición o pieza), p._handsN (piezas seguidas sin disparar), p._line = { id, t, at }
-// (desde cuándo le tiene a la vista)
+// Estado: p._handsAt (última edición o pieza), p._handsN (piezas seguidas sin disparar), p._line = { id, t, from, at }
+// (última vez y desde cuándo le tiene a la vista, y cuándo puede ya dispararle)
 
 import * as Builds from '../Builds.js';
 
-const EQUIP = { RIFLE: 250, SHOTGUN: 350 };          // (los mismos que el jugador)
+const EQUIP = { RIFLE: 250, SHOTGUN: 350 };          // (los del jugador: play/Human.js, EQUIP_MS)
 const slow = (p) => 1 - (Builds.stat(p, 'build') * 0.5 + Builds.stat(p, 'reflexes') * 0.5);
 
 // Acaba de editar o de colocar una pieza
@@ -18,15 +18,30 @@ export function used(p, now) {
     p._handsN = now - (p._handsAt || 0) < 700 && (p.lastShotTime || 0) < (p._handsAt || 0) ? (p._handsN || 0) + 1 : 1;
     p._handsAt = now;
 }
-// Lleva dos piezas seguidas y el rival le sigue teniendo a tiro: para de construir y saca el arma. Sin
-// esto, cada pieza volvía a empezar la espera y, encadenándolas, no llegaba a disparar nunca
-const drawing = (p, now) => (p._handsN || 0) >= 2 && now - (p._handsAt || 0) < 700 && !!p.shootTarget && !!p._line
-    && p._line.id === p.shootTarget.id && now - p._line.t < 120 && !p._ninety;
+// Le tiene a tiro: ¿sigue construyendo o le dispara? Construir sin parar delante del rival es no disparar
+// nunca (cada pieza vuelve a empezar la espera de sacar el arma). Los buenos disparan primero y, si les
+// dan, ponen una pieza para taparse y vuelven a sacar el arma; los flojos se lían a construir
+function drawing(p, now) {
+    const L = p._line, e = p.shootTarget, k = 1 - slow(p);
+    // (con su ventana recién abierta, tampoco: a por su tiro, salvo que le den)
+    if (k > 0.6 && e && (p._edits || []).some(x => x.mode === 'peek' && x.open && !x.closeAt && now - x.openT < 1000
+        && (p.lastShotTime || 0) < x.openT && (p.lastDamageTime || 0) < x.openT)) return true;
+    if (!e || !L || L.id !== e.id || now - L.t > 120 || p._ninety) return false;
+    const n = p._handsN || 0, since = now - (p._handsAt || 0);
+    const cap = k > 0.75 ? 1 : 2;                                        // piezas seguidas antes de sacar el arma
+    if (since < 700 && n >= cap) return true;
+    return k > 0.6 && now - L.from < 600 + k * 1200 && now - (p.lastDamageTime || 0) > 500;   // (sin que le den: a disparar)
+}
 
 // ¿Tiene ya el arma en la mano para disparar?
 export function armed(p, type, now) {
-    return p.isHuman || now - (p._handsAt || 0) >= (EQUIP[type] || 250) + slow(p) * 180;
+    // (los mejores encadenan algo más rápido, ~0,2 s con el fusil; los flojos tardan hasta el doble)
+    return p.isHuman || now - (p._handsAt || 0) >= (EQUIP[type] || 250) * 0.75 + slow(p) * 300;
 }
+// ¿Ya tiene en la mano el arma que va a usar contra e?
+export const ready = (p, now, e) => armed(p, Math.hypot(e.x - p.x, e.y - p.y) < 3 && p.inventory && p.inventory.shotgun ? 'SHOTGUN' : 'RIFLE', now);
+// ¿No ha disparado desde la última pieza o edición? (el arma que saque ahora es la que quiera)
+export const drawn = (p) => !p.isHuman && (p._handsAt || 0) > (p.lastShotTime || 0);
 // Del disparo a la primera pieza o a empezar a editar
 export function free(p, now) { return p.isHuman || (!drawing(p, now) && now - (p.lastShotTime || 0) >= 90 + slow(p) * 160); }
 // Lo que le queda para poder empezar a editar (tras disparar o colocar una pieza)
@@ -42,8 +57,8 @@ export function sees(p, e, now) {
     if (!L || L.id !== e.id || now - L.t > 450) {
         const r = 1 - Builds.stat(p, 'reflexes');
         // (le acaba de tener a la vista y le espera: solo volver a ponerle la mira, no reaccionar de cero)
-        const back = L && L.id === e.id && now - L.t < 2500;
-        p._line = { id: e.id, t: now, at: now + (back ? 40 + r * 120 : 110 + r * 220) + Math.random() * 50 };
+        const back = L && L.id === e.id && now - L.t < 4000;
+        p._line = { id: e.id, t: now, from: now, at: now + (back ? 40 + r * 120 : 110 + r * 220) + Math.random() * 50 };
         return false;
     }
     L.t = now;
