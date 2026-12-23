@@ -534,14 +534,29 @@ export const World = {
         const n = this.indoor[idxOf(mx, my)];
         return n ? this.buildings[n - 1] : null;
     },
-    // Casilla del edificio más cercana a (x, y) a la altura z (una planta pesa como 1 unidad)
+    // Casilla del edificio más cercana a (x, y) en la planta de la altura z (otra planta, solo si no hay)
     _bNode(B, x, y, z) {
         let best = -1, bd = Infinity;
+        // (nunca una casilla sin salida: las que quedan encerradas entre el hueco y la escalera de las torres)
+        const open = this._bOpen(B);
         B.nav.nodes.forEach((q, i) => {
-            const d = Math.hypot(q.x - x, q.y - y) + Math.abs(q.z - z) * 0.25;
+            if (open && !open[i]) return;
+            const dz = Math.abs(q.z - z), d = Math.hypot(q.x - x, q.y - y) + dz * 0.25 + (dz > 1.6 ? 6 : 0);
             if (d < bd) { bd = d; best = i; }
         });
         return best;
+    },
+    // Casillas a las que se llega desde alguna puerta (1) o no (0); null si el edificio no tiene puertas
+    _bOpen(B) {
+        if (B._open !== undefined) return B._open;
+        let open = null;
+        if (B.nav.doors.length) {
+            open = new Uint8Array(B.nav.nodes.length);
+            const q = B.nav.doors.map(d => d.node);
+            while (q.length) { const u = q.pop(); if (open[u]) continue; open[u] = 1; for (const e of B.adj[u]) q.push(e.to); }
+        }
+        Object.defineProperty(B, '_open', { value: open, enumerable: false });
+        return open;
     },
     // Camino más corto (Dijkstra, grafos de pocas decenas de casillas) de la casilla from a la
     // primera que cumpla isGoal. Devuelve { goal, pts: [{ x, y }] } empezando por from.
@@ -570,14 +585,17 @@ export const World = {
     },
     // Escalera por la que va subiendo o bajando el agente (encima de la rampa, entre dos plantas)
     _rampUnder(B, agent, z) {
+        let best = null, bo = 0.2;
         for (const r of B.ramps) {
             const ux = r.high.x - r.low.x, uy = r.high.y - r.low.y, L2 = ux * ux + uy * uy;
-            if (!L2 || z < r.low.z + 0.15 || z > r.high.z - 0.15) continue;
+            // (escalera en U: también el descansillo, al final del primer tramo o al principio del segundo)
+            const a = r.upRest?.length ? 1 : 0, c = r.downRest?.length ? 1 : 0;
+            if (!L2 || z < r.low.z + (c ? -0.2 : 0.15) || z > r.high.z + (a ? 0.2 : -0.15)) continue;
             const t = ((agent.x - r.low.x) * ux + (agent.y - r.low.y) * uy) / L2;
             const off = Math.abs((agent.x - r.low.x) * uy - (agent.y - r.low.y) * ux) / Math.sqrt(L2);
-            if (t > -0.1 && t < 1.1 && off < 0.2) return r;
+            if (t > (c ? -0.5 : -0.1) && t < (a ? 1.5 : 1.1) && off < bo) { bo = off; best = r; }
         }
-        return null;
+        return best;
     },
     // ¿Junto a una puerta de un edificio (umbral, escalón o rampa de entrada)?
     nearDoor(x, y, r = 0.45) {

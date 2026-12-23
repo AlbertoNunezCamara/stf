@@ -247,7 +247,8 @@ export function toggleGlider(p, now = Date.now()) {
 export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= GLIDER_AT;
 
 // Con match (el jugador) se posa en lo primero que haya debajo: tejados, azoteas, construcciones,
-// coches... y no atraviesa las paredes. Sin él (los bots), al terreno, que no saben bajar de un tejado.
+// coches... y no atraviesa las paredes. Sin él, al terreno: los bots que no
+// tienen el camino libre hasta su sitio (ai/Landing.js: los demás también lo pasan).
 export function dropStep(p, dt, inp = null, match = null) {
     const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
     if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
@@ -260,10 +261,12 @@ export function dropStep(p, dt, inp = null, match = null) {
     if ((!inp || (p._drop && !p._manualFly)) && tgt) {
         const dx = (tgt.x - p.x) * S, dy = (tgt.y - p.y) * S, D = Math.hypot(dx, dy);
         if (D > 0.3) { hx = dx / D; hy = dy / D; }
-        if (p.glider) { hv = Math.min(GLIDE_H, D * 0.7); vz = GLIDE_V; }
+        if (p.glider) { hv = Math.min(GLIDE_H, D * (L?.kp ?? 0.7)); vz = GLIDE_V; }
         else if (L) {                                                                // bots: como el jugador, o plano o picando
-            const hT = Math.min(h, p.airZ - ground(tgt.x, tgt.y));                   // (si su sitio está más alto, le queda menos caída)
-            const far = D > (Math.max(0, hT - GLIDER_AT) / SKY_V_DIVE * DIVE_H + GLIDE_REACH * 0.7) * L.dive;
+            const hT = Math.min(h, p.airZ - (L.z ?? ground(tgt.x, tgt.y)));                   // (si su sitio está más alto, le queda menos caída)
+            // (a una azotea, el ala se le abre ya cerca: planea menos)
+            const gl = L.z === undefined ? GLIDER_AT : Math.max(0, GLIDER_AT - (L.z - ground(tgt.x, tgt.y)));
+            const far = D > (Math.max(0, hT - gl) / SKY_V_DIVE * DIVE_H + gl / GLIDE_V * GLIDE_H * (L.glide ?? 0.7)) * L.dive;
             hv = far ? SKY_H : Math.min(DIVE_H, D * 0.7); vz = far ? SKY_V : SKY_V_DIVE;
         }
         else if (D > dropReach(h) * 0.8) { hv = SKY_H; vz = SKY_V; }                 // lejos: plano, a recorrer

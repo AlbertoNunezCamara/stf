@@ -51,6 +51,9 @@ import { STYLES } from '../Stats.js';
 import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
 import { shapeBrain } from './shapes.js';
+import * as Early from './Early.js';
+import * as Marks from './Marks.js';
+import * as Doors from './Doors.js';
 
 // ---------- utilidades ----------
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -508,7 +511,9 @@ function planRotation(match, p, b) {
     }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
     // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
-    const fs = F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    // (y en las primeras, la montaña que ya tenía marcada para ese lado: ai/Marks.js)
+    const mk = !moving && phase <= 3 ? Marks.pick(match, p, b, zx, zy, zr, Date.now()) : null;
+    const fs = F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : mk || Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
     if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
     if (!fs && pos > 0.55 && phase >= 2 && World.ready) {
@@ -896,25 +901,32 @@ export function think(match, p, now) {
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
     const lootQ = weaponQ(p);
-    if (!hasGun(p) || lootQ < (p.spot2 && phase <= 1 ? 0.9 : 0.75)) {   // (con dos spots hay loot de sobra: apura más)
+    const moreLoot = phase <= 1 && (Early.lacking(p) || Early.onRoute(match, p));
+    if (!hasGun(p) || moreLoot || lootQ < (p.spot2 && phase <= 1 ? 0.9 : 0.75)) {   // (con dos spots hay loot de sobra: apura más)
         const early = phase <= 1;
-        let best = null, bd = early ? 16 : 6;
+        let best = null, bd = early ? (moreLoot ? 22 : 16) : 6;
         const pz = typeof p.z === 'number' ? p.z : null;
         // Preparación: el que se sabe el spot conoce todos sus cofres y la escalera para llegar a los
         // de otra planta; el que no, solo va a los que ve o tiene muy cerca
         const prep = st(p, 'preparation');
+        // (el que toca según su ruta: ai/Early.js; y si está en una casa, los de esa casa los mira todos)
+        const nxt = early ? Early.next(match, p, b, now) : null, cur = b.goal && b.goal.type === 'LOOT' ? b.goal.chest : null;
+        const home = pz != null && World.ready ? World.buildingAt(p.x, p.y) : null;
         for (const ch of match.chests) {
             if (ch.opened) continue;
-            // (los cofres de otra planta de una casa están más lejos de lo que parece: escalera)
-            const d = hyp(p.x, p.y, ch.x, ch.y) + (pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) * (0.08 + (1 - prep) * 0.4) : 0);
-            if (d >= bd) continue;
-            if (!early || !inZone(p, ch.x, ch.y)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
+            const d = hyp(p.x, p.y, ch.x, ch.y), plan = ch === nxt || ch === cur;
+            if (d >= bd + 8) continue;
+            const same = home && World.buildingAt(ch.x, ch.y) === home;
+            if (plan || same) { /* (ya sabe que está ahí) */ }
+            else if (!early || !Early.mine(p, ch)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             else if (d > 3 + prep * 13 && !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue;
             if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
             // Dúo: repartirse el spot (los del lado del compañero son suyos) y no ir al que ha pedido él
-            const dc = d + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch);   // (y hacia la torre, si va a por ella)
+            // (lo que anda de verdad, por puertas y escaleras; el que no se sabe el sitio sube menos)
+            const w = Early.travel(p, ch), dz = pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) : 0;
+            const dc = w + (dz > 2.5 && ch !== cur ? (1 - prep) * 1.2 : 0) + Early.bias(b, ch, w, nxt, cur) - (same ? 1 + prep * 2.6 : 0) + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch);   // (y hacia la torre, si va a por ella)
             if (dc >= bd) continue;
             best = ch; bd = dc;
         }
@@ -928,7 +940,7 @@ export function think(match, p, now) {
             const goodLoot = hasGun(p) && lootQ >= 0.6 && mats < 700;
             // (sin curas y tocado: un cofre vale bastante más)
             const noHeals = heals === 0 && hpT < maxHP - 50 ? 0.18 + Heal.iq(p) * 0.2 : 0;
-            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + noHeals + (early ? (goodLoot ? 0.02 : 0.25) : 0) - (goodLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
+            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + noHeals + (early ? (goodLoot ? 0.02 : 0.25) + Early.want(match, p) : 0) - (goodLoot && !moreLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
 
@@ -1163,6 +1175,7 @@ export function think(match, p, now) {
     if (match.lobbyType === 'closed' && c.surge > 0.3 && p.inventory.rifle && heals > 0 && mats >= 150)
         for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
+    Early.filter(match, p, b, opts, c, now);   // (primero el loot: el surge y la torre, contados)
     Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1302,6 +1315,7 @@ export function act(match, p, now) {
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
+    Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
     return watchdog(match, p, b, now, move);
 }
 
@@ -1350,7 +1364,12 @@ function watchdog(match, p, b, now, move) {
         W.key = null; return move;
     }
     const key = g.type + ':' + (g.chest ? g.chest.id : (g.target ? g.target.id : Math.round(tgt.x * 2) + ',' + Math.round(tgt.y * 2)));
-    const d = hyp(p.x, p.y, tgt.x, tgt.y);
+    // (dentro de una casa, lo que le queda por el camino: subiendo una escalera parece que da vueltas)
+    const inL = World.ready ? Early.left(p, tgt.x, tgt.y) : null, d = inL ?? hyp(p.x, p.y, tgt.x, tgt.y);
+    if (inL != null) {
+        if (W.lk !== key || inL < W.lb - 0.1) { if (W.lk !== key) W.lb = Infinity; W.lk = key; if (inL < W.lb - 0.1) W.lt = now; W.lb = Math.min(W.lb, inL); }
+        if (now - (W.lt || 0) < 1500) { W.circSince = 0; W.key = key; W.best = d; W.t = now; W.x = p.x; W.y = p.y; return move; }
+    } else if (W.lk) { W.lk = null; W.key = null; }
     // (dando vueltas: eso no es moverse de verdad, cambie o no de plan)
     const circling = W.circSince && now - W.circSince > 1200;
     if (!circling) {
@@ -2729,4 +2748,6 @@ export function describe(p) {
 // Dúos (ai/Duo.js): le pasa las utilidades del cerebro
 Duo.init({ st, memVisible, say, boardOf, walkable: (x, y) => !World.ready || World.isWalkable(x, y) });
 Vigia.init({ edgeTime: stormEdgeTime, hasGun, WALK, say });
+Early.init({ say, hasGun });
+Marks.init({ say, compass });
 Surge.init({ st, memVisible, say, rangeOf, teamDamage: Duo.teamDamage, unawareOf });

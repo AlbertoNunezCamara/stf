@@ -34,7 +34,8 @@ textos del juego son propios (no copies los de ningún juego real).
   `World.mapMatch.builds` con `static: true` y huecos (`hole`) para puertas y ventanas.
 - Interiores de edificios: la IA no entra (celdas bloqueadas); el humano sí (`World.isIndoor`).
 - Jugador humano: `HUMAN_ID = 999999`; `Human.makeHuman(p)` convierte un `MatchPlayer` en controlado
-  por teclado. Los bots saltan del autobús en `jumpProgress` y vuelan a 5 unidades/s a su spot.
+  por teclado. Los bots ensayan su caída con la física
+  del jugador (`Human.dropStep`) y eligen cuándo saltar y si caen en azotea, puerta o cofre (`js/ai/Landing.js`).
 - Puntuación de torneo: bajas al momento (`scoring.kill`), colocación al caer
   (`scoring.placements[puesto]`).
 - Preferencias del jugador en `localStorage` con prefijo `stf_play_` (spot, controles, sensibilidad,

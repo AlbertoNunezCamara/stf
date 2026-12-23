@@ -12,6 +12,7 @@ import * as Pair from './ai/Pair.js';
 import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
+import * as Doors from './ai/Doors.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
@@ -343,7 +344,7 @@ export class MatchPlayer {
         const startY = this.y;
 
         this._updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests, tournamentInfo);
-        if (!wasInBus && !this.isHuman) this._steady(startX, startY, Date.now());
+        if (!wasInBus && !this.isHuman) { this._steady(startX, startY, Date.now()); this._solid(startX, startY); }
 
         if (!wasInBus && this.alive) {
             const dist = Math.hypot(this.x - startX, this.y - startY);
@@ -379,7 +380,6 @@ export class MatchPlayer {
                 this.inBus = false;
                 this.isFlying = true;
                 this.airZ = Human.BUS_ALT; this._airV = null;   // cae de verdad (Human.dropStep)
-                this._prepLanding(match);
             }
             return;
         }
@@ -390,11 +390,12 @@ export class MatchPlayer {
             this.lastDecision = 'Cayendo a su spot';
             // Caída libre y ala delta hacia su spot, con la física del jugador y las decisiones de ai/Landing.js
             Landing.steer(this, now);
-            if (Human.dropStep(this, dtSec)) {
+            if (Human.dropStep(this, dtSec, null, this._land && this._land.solid ? match : null)) {
                 this.isFlying = false;
                 this.speed = this.normalSpeed;
-                if (World.ready) {
-                    const w = World.nearestWalkable(this.x, this.y, 4);
+                if (World.ready && Landing.landed(this, now)) this.z = this.airZ;   // en la azotea que buscaba
+                else if (World.ready) {
+                    const w = World.nearDoor(this.x, this.y) ? null : World.nearestWalkable(this.x, this.y, 4);
                     if (w) { this.x = w.x; this.y = w.y; }
                     this.z = World.heightAt(this.x, this.y);
                 }
@@ -457,6 +458,8 @@ export class MatchPlayer {
                 this.boxTimer = 0;
             }
         }
+
+        if (this._roofIn && Landing.breakIn(this, now)) return;      // ha caído en la azotea: entra por arriba
 
         // 4. Cerebro: percibe (vista, oído, compañero, intuición), decide y dice a dónde ir
         let goal = null;
@@ -530,6 +533,7 @@ export class MatchPlayer {
             // Altura del siguiente punto dentro de una casa: si es más bajo, al bajar la escalera se
             // pisa la rampa de abajo y no la de arriba (están apiladas; ver Match: altura de los bots)
             this._navZ = tight && typeof steerTo.z === 'number' ? steerTo.z : null;
+            this._unplug(tournamentInfo.match, indoor ? this._navZ : null, nowMs);
             // (dentro de una casa el destino puede estar justo encima, en otra planta: cuenta lo que
             // falta hasta el siguiente punto del camino)
             const d = tight ? Math.max(Math.hypot(goal.x - this.x, goal.y - this.y), Math.hypot(steerTo.x - this.x, steerTo.y - this.y))
@@ -677,9 +681,11 @@ export class MatchPlayer {
             let nextX = this.x + this.vx;
             let nextY = this.y + this.vy;
 
+            if (tight) Doors.ahead(this, this.vx, this.vy, nowMs);   // (abre la puerta de camino)
             const isBarrier = (tx, ty) => {
                 if (getMapChar(tx, ty) === '0' && !(World.ready && (World.isIndoor(tx, ty) || World.isWalkable(tx, ty)))) return true;   // (casas al borde del mapa)
-                if (!World.ready || onBuild) return false;
+                if (!World.ready) return false;
+                if (onBuild) return !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty);   // (tampoco desde lo alto de una construcción)
                 // Entrando, saliendo o dentro de una casa: lo que corta el paso son sus paredes
                 // (las puertas son huecos) y, hacia fuera, el suelo no transitable
                 if (indoor || tight || World.isIndoor(tx, ty)) {
@@ -691,7 +697,7 @@ export class MatchPlayer {
                     const z = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
                     return !(Builds.mapSurfaceAt(tx, ty, z) > z - 1.5);
                 }
-                return !World.isWalkable(tx, ty);
+                return !World.isWalkable(tx, ty) || !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty);
             };
 
             // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)
@@ -707,6 +713,8 @@ export class MatchPlayer {
 
             // If we hit a barrier or a storm edge we want to stay inside of
             const blockedByBarrier = isBarrier(nextX, nextY);
+            // (abriendo una puerta: un momento quieto hasta que gira la hoja)
+            if (Doors.waiting(this, nowMs)) { this.vx *= 0.3; this.vy *= 0.3; return; }
             const blockedByStorm = amISafe && !willBeSafe && this.intent !== 'Flee' &&
                 Math.sqrt((this.targetX - storm.x) ** 2 + (this.targetY - storm.y) ** 2) <= storm.radius;
 
@@ -736,6 +744,42 @@ export class MatchPlayer {
         }
     }
 
+    // ---------- Escalera tapada (bots) ----------
+    // Baja por dentro de una casa, pero algo construido tapa el hueco: el camino sigue y él no baja. Lo quita
+    // (lo suyo, editándolo; lo de otro, a golpes) y vuelve a mirar por dónde va
+    _unplug(match, navZ, now) {
+        if (!match || navZ === null || typeof this.z !== 'number' || this._fall) { this._plugAt = 0; return; }
+        // (bajando de verdad, la diferencia con el siguiente punto se va en medio segundo)
+        if (navZ < this.z - 1.6) { this._plugOk = 0; if (!this._plugAt) this._plugAt = now; }
+        else { if (!this._plugOk) this._plugOk = now; if (now - this._plugOk > 700) this._plugAt = 0; return; }
+        if (!this._plugAt || now - this._plugAt < 1200) return;
+        const R = this._bRoute, tiles = new Set();
+        for (const q of [this, ...(R ? R.pts.slice(0, 3) : [])]) tiles.add(Builds.tileOf(q.x) + ',' + Builds.tileOf(q.y));
+        let left = false;
+        for (const t of tiles) {
+            const [gx, gy] = t.split(',').map(Number);
+            for (const q of [...Builds.piecesAt(match, gx, gy)]) {
+                const b = Builds.bottomOf(q);
+                if (q.kind === 'wall' || q.gx !== gx || q.gy !== gy || b > this.z + 0.3 || b < navZ - 0.5) continue;
+                if (!Builds.damage(match, q, Builds.isMine(q, this) ? 1e6 : 6)) left = true;
+                this.buildAction = 'Quita lo que tapa la escalera'; this.buildActionAt = now;
+            }
+        }
+        if (!left) { this._bRoute = null; this._plugAt = 0; }
+    }
+
+    // ---------- Sin atravesar paredes (bots) ----------
+    // Venga de donde venga el paso (empujones, rodeos...), nadie cruza la pared de una casa ni una puerta cerrada
+    _solid(x0, y0) {
+        if (!World.ready || !World.mapMatch || (this.x === x0 && this.y === y0) || this.isFlying || this.isShockwaving) return;
+        const z = typeof this.z === 'number' ? this.z : World.heightAt(x0, y0);
+        for (const h of this._mantle ? [2.4] : [0.5, 1]) {
+            if (!Builds.segmentHit(World.mapMatch, x0, y0, z + h, this.x, this.y, z + h, 0, (q) => q.kind !== 'wall')) continue;
+            this.x = x0; this.y = y0; this.vx = 0; this.vy = 0; this._mantle = null;
+            return;
+        }
+    }
+
     // ---------- Sin temblar (bots) ----------
     // Nadie cambia de sentido 10 veces por segundo: tras darse la vuelta mantiene el sentido un momento
     // (si no, contra una pared o entre dos caminos vibraba en el sitio). Si va y viene sin avanzar, más rato
@@ -751,28 +795,6 @@ export class MatchPlayer {
             R.t = now; R.ax = x0; R.ay = y0;
         }
         R.x = dx / d; R.y = dy / d;
-    }
-
-    // ---------- Preparación: caer junto a un cofre de su spot ----------
-    // El que se sabe el spot cae al lado de un cofre (y no del que va a coger otro que cae con él);
-    // el que no, cae donde sea dentro de su zona
-    _prepLanding(match) {
-        if (!match || !match.chests || !this.spot) return;
-        const prep = Builds.stat(this, 'preparation');
-        if (Math.random() > prep) return;
-        const taken = new Set();
-        for (const o of match.alivePlayers) if (o !== this && o._landChest) taken.add(o._landChest);
-        let best = null, bd = Infinity;
-        for (const ch of match.chests) {
-            if (ch.opened || taken.has(ch) || !isWithinSpotArea(ch.x, ch.y, this.spot)) continue;
-            if (typeof ch.z === 'number' && World.ready && ch.z > World.heightAt(ch.x, ch.y) + 2) continue;   // (en planta baja: cae al lado)
-            const d = Math.hypot(ch.x - this.finalTargetX, ch.y - this.finalTargetY);
-            if (d < bd) { bd = d; best = ch; }
-        }
-        if (!best) return;
-        this._landChest = best;
-        this.finalTargetX = this.targetX = best.x + (Math.random() - 0.5) * 0.3;
-        this.finalTargetY = this.targetY = best.y + (Math.random() - 0.5) * 0.3;
     }
 
     // ---------- Salir de un edificio rompiendo una pared (bots) ----------
