@@ -83,6 +83,7 @@ export function travel(a, o, A = undefined) {
 }
 // Lo que le queda de camino a (x, y) por dentro de la casa en la que está, según la ruta que lleva
 // (para saber si avanza: por una escalera, en línea recta parece que da vueltas). null si no va por una
+export const inside = (B, node) => dists(B, node);
 export function left(p, x, y) {
     const R = p._bRoute;
     if (!R || !R.pts.length || R.A !== World.buildingAt(p.x, p.y)) return null;
@@ -167,6 +168,9 @@ function build(match, p, b, now) {
     const his = mateRoute(p), n = p.teammate && p.teammate.alive ? 7 : 11;
     const cand = match.chests.filter(c => usable(b, c, now) && mine(p, c) && !(his && his.has(c)) && hyp(p.x, p.y, c.x, c.y) < 18);
     const list = order(p, cand, n, k, now);
+    // (el primero, el que venía a buscar desde el aire: ai/Landing.js)
+    const first = p._landChest;
+    if (first && usable(b, first, now) && hyp(p.x, p.y, first.x, first.y) < 3) { const i = list.indexOf(first); if (i >= 0) list.splice(i, 1); list.unshift(first); }
     const R = { k, kind: 'A', at: now, list, alt: null, side: null };
     // Los planes de repuesto, ya pensados: el otro lado del spot y el sitio de al lado
     if (k > 0.5 && list.length) { R.alt = other(match, p, b, list, k, now); R.side = aside(match, p, b, k, now); }

@@ -603,9 +603,10 @@ export function surfaceAt(match, x, y, zRef) {
     const I = ix(match);
     const gx = tileOf(x), gy = tileOf(y);
     const u = x / TILE - gx, v = y / TILE - gy;
+    const ghost = match === World.mapMatch ? World._curMatch?._ghost : null;   // (losas rotas solo en esa partida)
     let best = -Infinity;
     for (const q of piecesIn(I, gx, gy)) {
-        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy) continue;
+        if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (ghost && ghost.get(q) <= 0)) continue;
         const b = bottomOf(q);
         let z;
         if (q.kind === 'floor') { if (q.edit && !solidAt(q, u, v)) continue; z = b + 0.2; }

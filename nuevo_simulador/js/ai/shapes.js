@@ -7,7 +7,7 @@ const PLAYER = `
     globalPlayer id nombre spot spot2 alive inBus team teammate teamRef _teamDeathSnapshot isKnocked knockedHp
     isReviving reviveTimer isRebooting rebootTimer _rebootVanTarget isFlying hp visualHp shield visualShield kills
     inventory isOpeningChest chestTimer targetChest isBoxed boxTimer x y materials maxMaterials finalTargetX
-    finalTargetY targetX targetY normalSpeed speed jumpProgress waitTime lastKillTime isFleeingFromSpot
+    _roofIn _plugAt _plugOk finalTargetY targetX targetY normalSpeed speed jumpProgress waitTime lastKillTime isFleeingFromSpot
     targetChestId isRotatingForLoot surgeDiff surgeStatus intent lastDecision rotationPersonality confidence
     killTimestamps lastAttacker lastAttackerTime hasHealedSinceDamage lastDamageTime damageEvents
     lastStormDamageTime stormDamageTimer pendingDeath pendingDeathTime _lastHealthTotal tournamentRankAtEnd
