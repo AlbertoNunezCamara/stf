@@ -22,7 +22,7 @@ cambia el `.glb`. En blanco, no entra en el juego: deja el `.glb` al lado del `.
 
    - `id`: letras, números, `-` o `_`. No lo cambies después: es lo que recuerda quien la ha elegido.
    - `name`: lo que se lee en el selector.
-   - `visible`: `true` sale en el juego, `false` no (si no lo pones, sale). Sin comillas.
+   - `visible`: `true` sale en el juego (para elegirla y en los bots), `false` no (si no lo pones, sale). Sin comillas.
    - `file`: el archivo de esta carpeta.
 3. Si tiene varios estilos, añádelos a su línea. Cada estilo es otro `.glb`, o el mismo con otras
    texturas de color (el nombre del material, tal como sale en Blender, y la imagen):

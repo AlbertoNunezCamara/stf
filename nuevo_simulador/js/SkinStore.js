@@ -48,13 +48,11 @@ const styleMemo = () => { try { return JSON.parse(localStorage.getItem('stf_play
 // Último estilo usado de una skin de skinChoices() (id completo)
 export const lastStyle = (s) => { const id = s.id + (styleMemo()[s.id] || ''); return s.styles?.some(x => x.id === id) ? id : s.id; };
 const rememberStyle = (id) => localStorage.setItem('stf_play_styles', JSON.stringify({ ...styleMemo(), [baseOf(id)]: suffix(id) }));
-// Cambia el estilo de una skin allí donde esté activa (la tuya y la de los bots)
+// Cambia el estilo de una skin (si la llevas activa, al momento)
 export async function setStyle(id) {
     rememberStyle(id);
-    for (const w of ['me', 'bots']) {
-        const l = await activeList('skins', w);
-        if (l.some(x => baseOf(x) === baseOf(id))) localStorage.setItem(`stf_play_skins_${w}`, JSON.stringify(l.map(x => baseOf(x) === baseOf(id) ? id : x)));
-    }
+    const l = await activeList('skins', 'me');
+    if (l.some(x => baseOf(x) === baseOf(id))) localStorage.setItem('stf_play_skins_me', JSON.stringify(l.map(x => baseOf(x) === baseOf(id) ? id : x)));
     changed();
 }
 export const listPicks = async () => (await listAll()).filter(s => s.kind === 'pick');
@@ -191,11 +189,12 @@ export function activeIds(kind, who) {
     return SETS[kind][who]();
 }
 export async function activeList(kind, who) {
+    // (los bots, siempre todas las visibles de skins.json)
+    if (kind === 'skins' && who === 'bots') { const l = await inGame(); return l.length ? l.map(s => s.id) : ['m']; }
     const ids = activeIds(kind, who);
     if (kind === 'skins') {
         const l = await onlyInGame(ids || ['m', 'f', ...(await inGame()).filter(s => s.published).map(s => s.id)]);
-        if (who === 'me') mine = l;
-        return l;
+        return mine = l;
     }
     if (ids) return ids;
     return kind === 'gliders' ? ['default'] : ['default', ...(await listPicks()).map(p => p.id)];

@@ -45,7 +45,7 @@ function ensure() {
         Las animaciones del juego (correr, saltar, disparar, construir, caer, planear…) se adaptan solas a su esqueleto.
         Lo que subes aquí es un <b>borrador</b> para ver cómo queda: se guarda en este navegador y <b>no sale en el juego</b>.
         Para que salga, copia su .glb en <b>models/skins</b> y añade su línea a <b>skins.json</b> (con <b>visible: false</b> se oculta).
-        De las del juego, marca cuáles llevas <b>tú</b> y cuáles los <b>bots</b>: en cada partida cada uno lleva una al azar de sus activas.</p>
+        De las del juego, marca cuáles llevas <b>tú</b> (si son varias, una al azar en cada partida). Los <b>bots</b> llevan cualquiera de las visibles.</p>
         <div class="row">
             <label class="file">Subir skin…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label>
             <label class="file" title="Para los modelos que vienen en varios archivos (scene.gltf + scene.bin + texturas)">Subir carpeta…<input type="file" webkitdirectory multiple hidden></label>
@@ -124,11 +124,10 @@ async function upload(files, of = null) {
     render();
 }
 
-// Casillas «Tú» / «Bots» de una tarjeta (siempre queda al menos uno activo en cada lista)
+// Casilla «Tú» de una tarjeta (siempre queda al menos uno activo)
 function toggles(card, kind, id, lists, redraw) {
     const box = document.createElement('div'); box.className = 'act';
-    for (const [who, label] of [['me', '🧑 Tú'], ['bots', '🤖 Bots']]) {
-        if (kind !== 'skins' && who === 'bots') continue;   // (los bots llevan siempre el pico y el ala de su skin)
+    for (const [who, label] of [['me', '🧑 Tú']]) {   // (los bots: todas las visibles, con su pico y su ala)
         const on = lists[who].some(x => baseOf(x) === baseOf(id));
         const l = document.createElement('label'); l.className = on ? 'on' : '';
         l.innerHTML = `<input type="checkbox"${on ? ' checked' : ''}> ${label}`;
@@ -147,7 +146,7 @@ async function render() {
     const list = dlg.querySelector('[data-pane=skins] .list');
     const listed = await listedSkins(), cast = listed.some(s => s.visible && !s.published);
     const skins = [...BUILTIN_SKINS.map(s => ({ ...s, visible: cast })).filter(s => s.visible), ...listed, ...(await listSkins())];
-    const lists = { me: await activeList('skins', 'me'), bots: await activeList('skins', 'bots') };
+    const lists = { me: await activeList('skins', 'me') };
     list.innerHTML = '';
     const S = await import('./Skins3D.js');
     const { renderPreview } = await import('./SkinPreview.js');
@@ -156,7 +155,7 @@ async function render() {
         card.className = 'card';
         card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
             ${s.builtin ? '' : '<div class="row"><button data-act="line" title="Para pegarla en models/skins/skins.json">Copiar línea</button><label class="file" title="El mismo personaje con otros colores u otra ropa, en otro .glb">Añadir estilo…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label><button class="danger" data-act="del">Borrar</button></div>'}`;
-        const cur = [...lists.me, ...lists.bots].find(x => baseOf(x) === s.id) || lastStyle(s);   // (con su estilo)
+        const cur = lists.me.find(x => baseOf(x) === s.id) || lastStyle(s);   // (con su estilo)
         card.querySelector('.name').textContent = s.name;
         card.querySelector('.meta').textContent = s.published ? `En el juego · ${s.file}` : s.builtin ? 'En el juego · personaje propio' : `Borrador, no sale en el juego · ${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
         if (s.visible) toggles(card, 'skins', cur, lists, render);

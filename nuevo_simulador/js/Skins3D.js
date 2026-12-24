@@ -138,8 +138,10 @@ const baseReady = (async () => {
 export const skinsReady = (async () => {
     await baseReady;
     if (lib.ready) {
-        const ids = new Set([...await activeList('skins', 'me'), ...await activeList('skins', 'bots')]);
-        for (const id of ids) if (!skinLoaded(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
+        const load = (ids) => Promise.all(ids.filter(id => !skinLoaded(id)).map(id => loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e))));
+        await load(await activeList('skins', 'me'));
+        // Las de los bots, a la vez y sin esperar más de 8 s: con una conexión lenta, las que falten salen en la siguiente partida
+        await Promise.race([load(await activeList('skins', 'bots')), new Promise(r => setTimeout(r, 8000))]);
     }
     lib.all = true;
     return lib.ready;

@@ -1018,16 +1018,19 @@ export class Viewer3D {
     }
 
     // ---------- Personajes con esqueleto (Skins3D.js) ----------
-    // Skin de cada jugador: una al azar de las activas (las tuyas o las de los bots, en el editor → Skins),
+    // Skin de cada jugador: la tuya, la que elijas; los bots, una al azar de las visibles de skins.json,
     // la misma toda la partida. Los maniquíes del juego van del color de su equipo.
     // (p.skinId / p.pickId: lo que ha elegido un humano de otro navegador, si llega con sus datos)
     skinFor(p) {
         if (p.isHuman && p.skinId) return skinLoaded(p.skinId) ? p.skinId : 'm';
-        const list = ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(skinLoaded);
-        return pickActive(list, p.id, this.skinSeed()) || 'm';
+        const seed = this.skinSeed();
+        if (!p.isHuman && this._skinOf.has(p.id)) return this._skinOf.get(p.id);   // (aunque a mitad de partida se carguen más)
+        const id = pickActive(ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(skinLoaded), p.id, seed) || 'm';
+        if (!p.isHuman) this._skinOf.set(p.id, id);
+        return id;
     }
     skinSeed() {
-        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; }
+        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; this._skinOf = new Map(); }
         return this._seed;
     }
 
