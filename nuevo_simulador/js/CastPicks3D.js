@@ -3,22 +3,22 @@
 // como los quiere el visor: mango en +Z y cabeza extendida en Y (ver Viewer3D.pickPose y Picks3D.js).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { at, cyl, cone, box, leaf, gear } from './Outfit3D.js';
+import { at, cyl, cone, box, leaf, gear, finish, markFinish, pieceMaterial } from './Outfit3D.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0], X = [0, 0, PI / 2];
 // (menos caras que en los personajes: son piezas pequeñas y las llevan todos)
-const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, r < 0.03 ? 7 : 12, r < 0.03 ? 5 : 8).scale(...s), p, rot);
-const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, r < 0.015 ? 5 : 7, R < 0.06 ? 12 : 20).scale(...s), p, rot);
-const cap = (r, l, p, rot) => at(new THREE.CapsuleGeometry(r, l, 3, 8), p, rot);
-const bar = (x0, y0, x1, y1, r0, r1, z = 0) => cyl(r1, r0, Math.hypot(x1 - x0, y1 - y0), [(x0 + x1) / 2, (y0 + y1) / 2, z], [0, 0, Math.atan2(x0 - x1, y1 - y0)], 9);
+const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, r < 0.03 ? 8 : 20, r < 0.03 ? 6 : 14).scale(...s), p, rot);
+const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, r < 0.015 ? 6 : 9, R < 0.06 ? 18 : 30).scale(...s), p, rot);
+const cap = (r, l, p, rot) => at(new THREE.CapsuleGeometry(r, l, 5, 14), p, rot);
+const bar = (x0, y0, x1, y1, r0, r1, z = 0) => cyl(r1, r0, Math.hypot(x1 - x0, y1 - y0), [(x0 + x1) / 2, (y0 + y1) / 2, z], [0, 0, Math.atan2(x0 - x1, y1 - y0)], 14);
 // Silueta con grosor y bisel: pts en el plano XY
 function slab(pts, d, holes = []) {
     const s = new THREE.Shape(pts.map(p => new THREE.Vector2(...p)));
     for (const h of holes) s.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(...p))));
-    return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1, curveSegments: 10 }).translate(0, 0, -d / 2);
+    return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 3, curveSegments: 14 }).translate(0, 0, -d / 2);
 }
 // Punta curva de sección redonda que se afina: sigue un arco de centro (cx, cy) y radio R de a0 a a1
-function claw(cx, cy, R, a0, a1, r0, r1, n = 9) {
+function claw(cx, cy, R, a0, a1, r0, r1, n = 13) {
     const out = [];
     for (let i = 0; i < n; i++) {
         const f = (k) => a0 + (a1 - a0) * k / n, p = (a) => [cx + Math.cos(a) * R, cy + Math.sin(a) * R], w = (k) => r0 + (r1 - r0) * k / n;
@@ -105,7 +105,7 @@ const PICKS = {
     },
 };
 
-const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide });
+const mat = pieceMaterial(1.5, 'position.yzx');
 const cache = new Map();
 // Pico de un personaje (id de CAST_LIST): grupo nuevo con la geometría compartida
 export function castPick(id) {
@@ -114,13 +114,13 @@ export function castPick(id) {
     if (!g) {
         const list = [];
         PICKS[id]((color, geos, glow = 1) => {
-            const c = new THREE.Color(color).multiplyScalar(glow);
+            const c = new THREE.Color(color).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
             for (let q of [].concat(geos)) {
                 q.deleteAttribute('uv'); if (q.index) q = q.toNonIndexed(); q.clearGroups();
                 const col = new Float32Array(q.attributes.position.count * 3);
                 for (let i = 0; i < col.length; i += 3) c.toArray(col, i);
                 q.setAttribute('color', new THREE.BufferAttribute(col, 3));
-                list.push(q);
+                list.push(markFinish(q, mk));
             }
         });
         g = mergeGeometries(list);
