@@ -37,7 +37,8 @@ cambia el `.glb`. En blanco, no entra en el juego: deja el `.glb` al lado del `.
 4. Pruébala en local (editor → Skins) y sube los dos archivos a GitHub.
 
 Requisitos: esqueleto humanoide (vale el de Mixamo) y texturas dentro del `.glb`. Entre 10.000 y 20.000
-triángulos y texturas de 1024 van bien.
+triángulos y texturas de 1024 van bien. Un casco o unas gafas pueden ir aparte, con su propio
+esqueleto: el juego los sujeta a la cabeza.
 
 Publica solo modelos hechos por ti o con una licencia que lo permita (CC0, o CC-BY citando al autor en
 esta misma carpeta). Nada sacado de otros juegos.
