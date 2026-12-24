@@ -24,6 +24,7 @@ export const ACTIONS = [
     { id: 'slot4', label: 'Ranura 4', group: 'Inventario', def: 'Digit4' },
     { id: 'slot5', label: 'Ranura 5', group: 'Inventario', def: 'Digit5' },
     { id: 'interact', label: 'Coger objeto / abrir cofre', group: 'Inventario', def: 'KeyE' },
+    { id: 'carry', label: 'Coger / soltar a un derribado', group: 'Inventario', def: 'KeyY' },
     { id: 'inventory', label: 'Inventario (reordenar / tirar)', group: 'Inventario', def: 'Tab' },
     { id: 'cancel', label: 'Cancelar curación', group: 'Inventario', def: 'KeyH' },
     { id: 'build', label: 'Modo construcción (entrar / salir)', group: 'Construcción', def: 'KeyQ' },

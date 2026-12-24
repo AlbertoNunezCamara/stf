@@ -30,6 +30,7 @@ window.addEventListener('stf-skins', async () => {
 });
 import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
 import { poseAir, groundGlider } from './Air3D.js';
+import { poseDowned, isDowned, lifting } from './Downed3D.js';   // derribados y a cuestas
 import { gliderIds } from './Gliders3D.js';
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
@@ -116,7 +117,7 @@ function makeHeldItems() {
 
 // ¿Qué tiene en la mano ahora mismo? (lo deduce del estado de la simulación)
 function heldItemOf(p, now) {
-    if (p.isKnocked || p.isFlying || p.inBus) return null;
+    if (p.isKnocked || p.carrying != null || p.isFlying || p.inBus) return null;
     if (p.isHealing && p.activeHealItem) return p.activeHealItem.info?.key || 'MEDKIT';
     const inv = p.inventory || {};
     const recent = (t, ms) => t && now - t < ms;
@@ -935,9 +936,9 @@ export class Viewer3D {
             const speed = move / Math.max(dt, 1e-4);
             a.body.rotation.y = 0;
             if (p.isKnocked) {
-                a.body.rotation.x = 1.2;
-                a.body.position.y = -0.1;
-                a.body.position.z = -0.9;   // tumbado y centrado en su sitio: es donde reciben los tiros
+                a.body.rotation.x = a.sk ? 0 : 1.2;   // (al personaje con esqueleto lo tumba Downed3D)
+                a.body.position.y = a.sk ? 0 : -0.1;
+                a.body.position.z = a.sk ? 0 : -0.9;   // tumbado y centrado en su sitio: es donde reciben los tiros
                 a.walk += dt * 3;
                 a.legL.rotation.x = Math.sin(a.walk) * 0.3;
                 a.legR.rotation.x = -Math.sin(a.walk) * 0.3;
@@ -1058,7 +1059,7 @@ export class Viewer3D {
             // Lejos se anima menos a menudo
             const d = cam.distanceTo(a.group.position);
             a.skAcc += dt;
-            if (a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) {
+            if (!isDowned(a) && p.carrying == null && a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) {
                 // Entre una actualización y otra el muñeco vuelve a colocar el arma: se pega otra vez a la mano
                 const kind = a.heldKind, item = kind && a.held[kind];
                 if (a.skHands && d < 160 && item && item.visible) this.gripItem(a, kind, item);
@@ -1091,6 +1092,7 @@ export class Viewer3D {
                 if (item && item.visible) this.gripItem(a, kind, item);
             }
         }
+        poseDowned(this.actors, dt, now);
     }
 
     // Manos al objeto y objeto a la mano: los brazos del personaje no miden lo mismo que los del muñeco
@@ -1256,7 +1258,9 @@ export class Viewer3D {
 
     // Qué animación toca: st = { loco, upper, speed, tilt, noHands }
     skinState(a, p, speed, now) {
-        if (p.isKnocked) return { loco: speed > 0.4 ? 'knocked' : 'knockedIdle', speed: 0.8, tilt: true, noHands: true };
+        if (p.isKnocked) return { loco: 'idle', tilt: true, noHands: true };   // (la postura la pone Downed3D)
+        if (p.carrying != null) return lifting(this.actors, p) ? { loco: 'crouchIdle', noHands: true }
+            : speed < 0.4 ? { loco: 'idle', noHands: true } : { loco: speed < 3 ? 'walk' : 'jog', noHands: true, speed: Math.min(1.4, Math.max(0.6, speed / (speed < 3 ? 1.6 : 4.5))) };
         if (p.isFlying) { a.skAirAt = a.skFlewAt = now; return { loco: 'idle', noHands: true, air: true }; }
         if (p._mantle) return { loco: 'climb', noHands: true };
         if (p._slide || p.sliding) return { loco: 'slide' };

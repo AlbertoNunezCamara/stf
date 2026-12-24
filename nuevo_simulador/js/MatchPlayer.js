@@ -13,6 +13,7 @@ import * as Landing from './ai/Landing.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import * as Doors from './ai/Doors.js';
+import * as Carry from './Carry.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
@@ -44,6 +45,7 @@ export class MatchPlayer {
 
         // Duos (básico) — Derribado + Reanimar (Fase 2). Gestionados por Match.js.
         this.isKnocked = false;    // derribado: sigue "alive" en la partida, pero incapacitado
+        this.carrying = this.carriedBy = null;   // a cuestas: id del derribado que lleva / de quien le lleva (Carry.js)
         this.knockedHp = 100;      // "vida roja" del derribado (0-100) — baja con el tiempo y con la tormenta
         this.isReviving = false;   // este jugador está reanimando a su compañero derribado (quieto)
         this.reviveTimer = 0;      // ms restantes del canal de reanimación en curso
@@ -365,6 +367,7 @@ export class MatchPlayer {
             this.intent = 'Derribado';
             this.lastDecision = 'Esperando reanimación';
             this.shootTarget = null;
+            if (!this.isHuman) Carry.crawl(match, this, dtSec, now, storm);   // se arrastra (el jugador, con sus teclas)
             return;
         }
 
@@ -476,6 +479,8 @@ export class MatchPlayer {
             const g = this.brain.goal;
             if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
         }
+        const haul = match && Carry.haul(match, this, now, storm);   // saca a cuestas al compañero de la tormenta
+        if (haul) { goal = haul; this.targetX = haul.x; this.targetY = haul.y; this._buildGoal = null; }
         if (this._mantle) { this._tickMantle(Date.now()); return; }      // trepando un obstáculo (lo acaba antes de nada)
         if (this.isReviving || this.isRebooting || this.isOpeningChest) return; // quieto
         this._moveGoal = goal;
@@ -513,7 +518,7 @@ export class MatchPlayer {
             const onBuild = World.ready && !indoor && typeof this.z === 'number' && this.z > World.heightAt(this.x, this.y) + 1.5;
             // Trepar: si lo que tiene justo delante, camino de su destino, es un obstáculo bajo
             // (coche, cajas, valla, roca pequeña...), pasa por encima en vez de rodearlo (no dentro de casas)
-            if (World.ready && !onBuild && !indoor && this.isMoveGoalFar(goal) && nowMs >= (this._mantleCheck || 0)) {
+            if (World.ready && !onBuild && !indoor && this.carrying == null && this.isMoveGoalFar(goal) && nowMs >= (this._mantleCheck || 0)) {
                 this._mantleCheck = nowMs + 300;
                 if (this._tryMantle(goal.x, goal.y, nowMs)) return;
             }
@@ -540,7 +545,7 @@ export class MatchPlayer {
                 : Math.sqrt((goal.x - this.x) ** 2 + (goal.y - this.y) ** 2);
             let desiredVX = 0;
             let desiredVY = 0;
-            let moveSpeed = this.getSpeed(storm, otherPlayers, tournamentInfo);
+            let moveSpeed = this.getSpeed(storm, otherPlayers, tournamentInfo) * (this.carrying != null ? Carry.CARRY_MULT : 1);
 
             if (d > 0.01) {
                 // Suavizado de ruta (curvatura): "desvío por miedo" proporcional a (1 - confidence)
@@ -607,7 +612,7 @@ export class MatchPlayer {
                 if (p === this || !p.alive || p.inBus || p.isFlying) return;
                 // Al rival con el que pelea no le guarda distancia (si no, nunca se le echa encima)
                 const foe = this.team == null || p.team !== this.team;
-                if (!foe && Pair.able(this)) return;   // (con su compañero va pegado y comparte cubo: ai/Pair.js)
+                if (!foe && (p.isKnocked || Pair.able(this))) return;   // (con su compañero va pegado y comparte cubo: ai/Pair.js)
                 if (foe && (this._bf || this.shootTarget === p || (this.brain && this.brain.goal && this.brain.goal.target === p))) return;
                 const dx = this.x - p.x;
                 const dy = this.y - p.y;

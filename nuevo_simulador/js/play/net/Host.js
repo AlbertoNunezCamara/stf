@@ -18,7 +18,7 @@ export const GUEST_ID = 999998;
 export const PLAYER_SKIP = ['brain', 'globalPlayer', 'input', 'netSend', 'timeAlive', 'distanceTraveled'];
 // De los campos con _ (casi todos son memoria de la IA: _farm, _nav...) solo viajan los que usan
 // la vista, el HUD o las funciones de Human.js que el invitado llama en local
-const UNDER_OK = new Set(['_lastHit', '_lastKill', '_swingAt', '_vel', '_note', '_ammo', '_threat', '_slideAt', '_reloadUntil',
+const UNDER_OK = new Set(['_lastHit', '_lastKill', '_lastKnock', '_swingAt', '_vel', '_note', '_ammo', '_threat', '_slideAt', '_reloadUntil',
     '_buildAt', '_mantle', '_lastMuzzle', '_lastFarm', '_healTotal', '_healStart', '_impacts', '_shotSeq', '_slide', '_switchAt',
     '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit',
     '_weak', '_critAt']);
@@ -28,6 +28,8 @@ const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; f
 // Estado del invitado que manda su navegador (su movimiento es suyo)
 const STATE_FIELDS = ['x', 'y', 'z', 'airZ', 'isFlying', 'glider', 'airborne', 'vz', 'crouched', 'sliding', 'sprinting',
     '_vel', 'lookYaw', 'ads', 'buildMat', 'rampRot', 'buildMode', '_aimRay', 'finalTargetX', 'finalTargetY'];
+
+const HELD_SKIP = new Set(['x', 'y', 'z', 'airborne', 'vz', '_vel']);
 
 const MAX_BUFFER = 512 * 1024;   // si el canal va atascado, se salta instantáneas (las diferencias se acumulan)
 
@@ -148,7 +150,8 @@ export class HostSession {
         // En el dirigible manda el anfitrión (y lo que mandó el invitado antes de saber que ya saltó, no vale)
         if (p.inBus || st.inBus || st.dead) return;   // (dead: aún no sabe que ha reaparecido)
         if (p.buildMode && 'buildMode' in st && !st.buildMode) Human.drawWeapon(p);   // (deja de construir: saca el arma)
-        for (const f of STATE_FIELDS) if (f in st) p[f] = st[f];
+        const held = p.carriedBy != null;   // (a cuestas: su sitio lo pone quien le lleva)
+        for (const f of STATE_FIELDS) if (f in st && !(held && HELD_SKIP.has(f))) p[f] = st[f];
         if (p.input) { p.input.dx = +st.dx || 0; p.input.dy = +st.dy || 0; p.input.sprint = !!st.sprint; }
         p._frameAt = Date.now();    // su movimiento lo hace su navegador (Human.tick no lo mueve)
         if (st.held && st.held !== p.held) Human.selectSlot(p, st.held);
@@ -166,6 +169,7 @@ export class HostSession {
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
                 case 'interact': Human.interact(m, p); break;
                 case 'fall': if (m.fallDamage) m.fallDamage(p, Math.min(200, +a[0] || 0)); break;
+                case 'carry': Human.carry(m, p); break;
                 case 'revive': Human.setReviving(m, p, !!a[0]); break;
                 case 'reload': Human.reload(p); break;
                 case 'cancelUse': Human.cancelUse(p); break;

@@ -16,6 +16,7 @@ import * as Aim from './ai/Aim.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
+import * as Carry from './Carry.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
@@ -547,6 +548,8 @@ export class Match {
             this.bus.y = this.bus.startY + (this.bus.endY - this.bus.startY) * this.bus.progress;
         }
 
+        Carry.tick(this);   // derribados a cuestas
+
         // Update positions and Chest interaction
         this.participants.forEach(p => {
             if (!p.alive) return;
@@ -558,7 +561,8 @@ export class Match {
 
             // Con el mundo 3D: aterrizar en suelo libre y no quedarse nunca dentro de un muro
             if (World.ready && !p.inBus) {
-                if ((p.isShockwaving || p._mantle) && typeof p._swZ === 'number') {
+                if (p.carriedBy != null) p._fall = null;   // (a cuestas: su sitio es el de quien le lleva)
+                else if ((p.isShockwaving || p._mantle) && typeof p._swZ === 'number') {
                     p.z = p._swZ; p._fall = null; // en el aire (onda de choque) o trepando (MatchPlayer): sin choques ni daño de caída
                 } else if (p.isFlying) {
                     if (!p._landingSnapped) {
@@ -647,7 +651,7 @@ export class Match {
             // --- DUOS: DERRIBADO — "vida roja" (0-100): baja sola con el tiempo (1 cada 1/3
             // de segundo) y la tormenta también le afecta si está fuera del círculo.
             if (p.isKnocked) {
-                p.knockedHp -= dtSec * this.KNOCK_BLEED_RATE;
+                p.knockedHp -= dtSec * this.KNOCK_BLEED_RATE * (p.carriedBy != null ? Carry.CARRY_BLEED : 1);
                 const distToStormCenter = Math.sqrt((p.x - this.storm.x) ** 2 + (p.y - this.storm.y) ** 2);
                 if (distToStormCenter > this.storm.radius) {
                     p.knockedHp -= (this.storm.dmgConfig || 1) * dtSec;
@@ -655,10 +659,13 @@ export class Match {
                 if (p.knockedHp <= 0) {
                     this.processStormDeath(p, "se desangró");
                 }
+                // El bot se arrastra (y vuela si le da una granada); el jugador lo hace en su propia física
+                else if (!p.isHuman && p.carriedBy == null) p.updatePosition(dtSec, this.getPhaseName(), this.storm, this.participants, this.bus, this.chests, { match: this });
                 return;
             }
 
             // --- DUOS: CANAL DE REANIMACIÓN (el jugador ya está junto a su compañero derribado) ---
+            if (p.isReviving && p.teammate && p.teammate.isKnocked && p.teammate.carriedBy != null) p.isReviving = false;   // (lo lleva alguien)
             if (p.isReviving && p.teammate && p.teammate.isKnocked) {
                 p.reviveTimer = (p.reviveTimer > 0 ? p.reviveTimer : this.REVIVE_DURATION_MS) - dtSec * 1000;
                 if (p.reviveTimer <= 0) {
@@ -792,8 +799,10 @@ export class Match {
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
             if (p._deny && !p.isHuman && High.denyShot(this, p, now)) continue;   // le rompe la rampa al que le sube (ai/High.js)
+            // (a un derribado que llevan a cuestas no se le da: se dispara a quien le lleva)
+            if (p.shootTarget && p.shootTarget.carriedBy != null) { const q = Carry.carrierOf(this, p.shootTarget); p.shootTarget = q && q !== p && (p.team == null || q.team !== p.team) ? q : null; }
             const e = p.shootTarget;
-            if (!e || !p.alive || p.isKnocked || p.pendingDeath || p.inBus || p.isFlying || p.isHealing || p.isOpeningChest || p.isReviving || p.isRebooting) {
+            if (!e || !p.alive || p.isKnocked || p.carrying != null || p.pendingDeath || p.inBus || p.isFlying || p.isHealing || p.isOpeningChest || p.isReviving || p.isRebooting) {
                 // Perder el objetivo un instante (deja de verle un tick, cambia de idea y vuelve) no
                 // le hace reaccionar de nuevo: solo si lleva un rato sin apuntarle
                 if (!p._aimLostAt) p._aimLostAt = now;
@@ -1770,6 +1779,7 @@ export class Match {
             defender.lastAttacker = attacker;
             defender.lastAttackerTime = Date.now();
             defender.hasHealedSinceDamage = false;
+            if (attacker.isHuman) attacker._lastKnock = { at: Date.now(), name: defender.nombre };   // aviso en su HUD
         }
         const msg = attacker ? `derriba a ${defender.nombre}` : null;
         this.log(attacker ? `${attacker.nombre} ${msg}` : `${defender.nombre} cae derribado`, "kill");
