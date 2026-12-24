@@ -182,6 +182,55 @@ function prepare(scene) {
 
 // ---------- Retargeting (se hace una vez al cargar la skin) ----------
 const FPS = 30;
+// Primer hueso de los dedos de una mano: { index, middle, pinky } (para saber cómo está puesta la palma)
+function knuckles(root, side) {
+    const out = {};
+    root.traverse(o => {
+        if (!o.isBone) return;
+        const t = tokens(o.name);
+        if (t.includes('metacarpal') || !(t.includes('01') || t.includes('1')) || !(t.includes(side) || t.includes(side === 'l' ? 'left' : 'right'))) return;
+        for (const [k, re] of [['index', /^index/], ['middle', /^middle/], ['pinky', /^(pinky|little)/]]) if (!out[k] && t.some(w => re.test(w))) out[k] = o;
+    });
+    return out;
+}
+// Orientación de la mano en el mundo: hacia los dedos y a lo ancho de la palma (null si no hay dedos)
+function palmBasis(root, hand, side) {
+    const k = knuckles(root, side);
+    if (!hand || !k.index || !k.middle || !k.pinky) return null;
+    const p = (o) => o.getWorldPosition(new THREE.Vector3());
+    const x = p(k.middle).sub(p(hand)).normalize(), y = p(k.index).sub(p(k.pinky));
+    y.addScaledVector(x, -y.dot(x));
+    if (y.lengthSq() < 1e-10) return null;
+    y.normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
+}
+const boneChild = (b) => b.children.find(o => o.isBone);
+// Dedos cerrados de una skin con otro esqueleto: los del maniquí, pasados a los ejes de sus huesos.
+// Los dos esqueletos en reposo; RH: giro que lleva cada mano de la skin a como la tiene el maniquí
+function retargetGrip(sRoot, dRoot, RH) {
+    const wq = (o) => o.getWorldQuaternion(new THREE.Quaternion()), wp = (o) => o.getWorldPosition(new THREE.Vector3());
+    const out = {}, grip = new Map(), world = new Map();
+    const srcGrip = (b) => {      // giro de mundo del dedo del maniquí con la mano cerrada (la mano, en reposo)
+        if (!lib.grip[b.name]) return wq(b);
+        if (!grip.has(b)) grip.set(b, srcGrip(b.parent).multiply(lib.grip[b.name]));
+        return grip.get(b).clone();
+    };
+    dRoot.traverse(b => {
+        if (!b.isBone) return;
+        const name = b.name.replace(/_\d+$/, ''), side = name.slice(-1), sb = lib.grip[name] && (sRoot.getObjectByName(name));
+        if (!sb || !RH[side] || out[b.name]) return;
+        const pw = world.get(b.parent) || RH[side].clone().multiply(wq(b.parent));
+        const r = RH[side].clone(), dc = boneChild(b), sc = boneChild(sb);
+        if (dc && sc) {
+            const dd = wp(dc).sub(wp(b)).normalize().applyQuaternion(r), sd = wp(sc).sub(wp(sb)).normalize();
+            r.premultiply(new THREE.Quaternion().setFromUnitVectors(dd, sd));
+        } else if (world.has(b.parent)) r.copy(world.get('r' + b.parent.uuid));   // (la punta, como la falange anterior)
+        const w = srcGrip(sb).multiply(wq(sb).invert()).multiply(r).multiply(wq(b));
+        world.set(b, w); world.set('r' + b.uuid, r);
+        out[b.name] = pw.invert().multiply(w);
+    });
+    return out;
+}
 function retarget(dst) {
     const src = lib.src, out = {};
     const sClone = SkeletonUtils.clone(src.holder), dClone = SkeletonUtils.clone(dst.holder);
@@ -202,6 +251,21 @@ function retarget(dst) {
         }
         rest[n] = { s0inv: wq(sB[n]).invert(), d0: wq(dB[n]), R };
     }
+    // Manos: la palma como la del maniquí (la skin puede venir con los brazos bajados o las palmas de otra
+    // manera), y el antebrazo gira con ella para que no se retuerza la muñeca. Sin dedos, la mano sigue al antebrazo
+    const RH = {};
+    for (const side of ['l', 'r']) {
+        const h = 'hand_' + side, lo = 'lowerarm_' + side;
+        if (!rest[h] || !rest[lo]) continue;
+        const ps = palmBasis(sClone, sB[h], side), pd = palmBasis(dClone, dB[h], side);
+        if (ps && pd) {
+            rest[h].R.copy(ps).multiply(pd.invert());
+            const dd = wp(dB[h]).sub(wp(dB[lo])).normalize().applyQuaternion(rest[h].R), sd = wp(sB[h]).sub(wp(sB[lo])).normalize();
+            rest[lo].R.setFromUnitVectors(dd, sd).multiply(rest[h].R);
+        } else rest[h].R.copy(rest[lo].R);
+        RH[side] = rest[h].R;
+    }
+    dst.grip = retargetGrip(sClone, dClone, RH);
     const hipsH = Math.max(0.01, wp(dB.pelvis).y) / Math.max(0.01, wp(sB.pelvis).y);
     const sPel0 = wp(sB.pelvis), dPel0 = wp(dB.pelvis);
     // Orden de jerarquía del esqueleto destino (padres antes que hijos)
@@ -290,7 +354,7 @@ export function makeSkinned(skinId, tint, seed = 0) {
     root.traverse(o => { if (o.isBone) { const n = o.name.replace(/_\d+$/, ''); if (lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
     for (const [name, q] of Object.entries(lib.grip)) {
         const b = root.getObjectByName(name) || byName.get(name);
-        if (b) fingers[name.slice(-1)].push([b, q]);
+        if (b) fingers[name.slice(-1)].push([b, (def.grip && def.grip[b.name]) || q]);   // (grip: pasados a los ejes de su esqueleto)
     }
     // Dedo corazón y pulgar de cada mano (para orientar la mano alrededor de un mango)
     const hand = { l: {}, r: {} };
