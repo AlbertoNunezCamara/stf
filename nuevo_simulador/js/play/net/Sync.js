@@ -101,6 +101,4 @@ export function applyFields(obj, c, ctx, skip = null) {
     if (c.$del) for (const f of c.$del) if (!skip || !skip(f)) delete obj[f];
 }
 
-// Clave estable de una pieza de los edificios del mapa (igual en los dos navegadores: el mapa se
-// genera igual en todos; el orden de World.mapMatch.builds cambia al romperse y restaurarse)
-export const mapKey = (q) => `${q.kind}|${q.gx}|${q.gy}|${q.lvl}|${q.dir}|${q.base || 0}|${q.ax || ''}${q.ex ?? ''},${q.ey ?? ''}`;
+export { mapKey } from '../../Builds.js';

@@ -337,10 +337,29 @@ function groundStep(p, match, inp, dt, now) {
 
 // Debajo de una rampa o un tejado construidos donde no cabe de pie se agacha solo (sin ir más
 // despacio) y se levanta al salir (Builds.bodyOverlap le deja pasar con DUCK_H de alto)
+// Igual en un hueco por el que se ha metido agachado o deslizándose (p._low = 2): sigue agachado hasta salir
 function autoDuck(p, match) {
-    const low = !p.airborne && !p.sliding && !p._mantle && Builds.ceilingAt(match, p.x, p.y, p.z) < p.z + HEAD_H - 0.05;
+    p._low = p.airborne || p._mantle ? 0 : tightAt(p, match) ? 2 : Builds.ceilingAt(match, p.x, p.y, p.z) < p.z + HEAD_H - 0.05 ? 1 : 0;
+    const low = p._low && !p.sliding;
     if (low && !p.crouched) p.crouched = p._ducked = true;
     else if (!low && p._ducked) { p.crouched = p._ducked = false; }
+}
+
+// ¿De pie no cabe donde está? (algo encima, un mueble o el hueco bajo de una pared). Solo puede pasar si ha
+// entrado agachado o deslizándose
+function tightAt(p, match) {
+    if (!p.crouched && !p.sliding && !p._low) return false;
+    const z = p.z;
+    if (World.furnOver?.(p.x, p.y, z, HEAD_H)) return true;
+    for (const M of [match, World.mapMatch]) {
+        if (!M || !M.builds || !M.builds.length) continue;
+        const sum = (h) => { let t = 0; for (const o of Builds.bodyOverlap(M, p.x, p.y, z, null, false, h).values()) t += o; return t; };
+        if (sum(HEAD_H) > sum(Builds.SLIDE_H) + 0.02) return true;
+        const now = Date.now(), skip = (q) => q.kind !== 'wall' || q.phased, r = 0.05;
+        const hit = (h, dx, dy) => Builds.segmentHit(M, p.x - dx, p.y - dy, z + h, p.x + dx, p.y + dy, z + h, now, skip);
+        for (const [dx, dy] of [[r, 0], [0, r]]) if (!hit(0.6, dx, dy) && (hit(1.4, dx, dy) || hit(1.7, dx, dy))) return true;
+    }
+    return false;
 }
 
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
@@ -388,7 +407,7 @@ function knockedFall(p, match, dt) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = Builds.BODY_H;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,94 m)
+const HEAD_H = Builds.BODY_H, bodyH = Builds.bodyHeight;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,94 m)
 function jumpNow(p, inp) {
     // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
     if (p.sliding) endSlide(p, false);
@@ -426,7 +445,7 @@ function vertical(p, match, inp, dt, now) {
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
         // Saltar junto a un borde a mano (hasta 4 m): trepa en vez de saltar
         if (wantClimb && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
-        if (wantJump) {
+        if (wantJump && p._low !== 2) {   // (metido en un hueco no se salta: no puede ponerse de pie)
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
             const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z), World.thinCeilingAt(p.x, p.y, z));
@@ -483,8 +502,9 @@ function moveGround(p, match, inp, dt, now) {
     const yaw = p.lookYaw;
     const ahead = len < 0.01 || typeof yaw !== 'number' || (inp.dx * -Math.sin(yaw) + inp.dy * -Math.cos(yaw)) / len > 0.5;
     const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing && p.carrying == null;
-    if (wantSprint && p.crouched && !p.airborne) p.crouched = false;
-    p.sprinting = wantSprint && !p.sliding && !p.crouched;
+    if (p._low && !p.sliding && !p.airborne && !p.crouched) p.crouched = p._ducked = true;   // (se levanta al salir: autoDuck)
+    if (wantSprint && p.crouched && !p.airborne) { if (p._low) p._ducked = true; else p.crouched = false; }
+    p.sprinting = wantSprint && !p.sliding && (!p.crouched || !!p._ducked);
     const v = p._vel || (p._vel = [0, 0]);
     if (p.sliding && p.airborne) endSlide(p, false);   // se sale de un borde: sigue con la inercia en el aire
     if (p.sliding) slideStep(p, match, inp, len, dt);
@@ -537,8 +557,9 @@ function stepMove(p, match, v, dt) {
     };
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
+    const tall = bodyH(p) + 0.13;   // (agachado o deslizándose cabe por huecos más bajos)
     const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y) && !(inRoof(x, y, z) && !inRoof(p.x, p.y, z))
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z);
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z, tall) && !World.furnBlocked(p.x, p.y, x, y, z, tall);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
@@ -567,6 +588,7 @@ function crouchAction(p, now) {
         p._slideAt = now;
         return;
     }
+    if (p.crouched && p._low) { p._ducked = !p._ducked; return; }   // (no cabe de pie: se levantará al salir)
     p.crouched = !p.crouched;
 }
 function endSlide(p, toCrouch) { p.sliding = false; p._slide = null; p.crouched = !!toCrouch; }
@@ -1184,11 +1206,21 @@ export function cancelUse(p) {
 
 // E: coger lo que tenga más cerca (objeto del suelo) o abrir un cofre
 // (el cofre lo abre Match.js en 0,5 s)
-export function interact(match, p) {
-    if (p && p.netSend) return p.netSend('interact', []);   // invitado en red
+// (invitado en red: si es una puerta va cuál, y abrir o cerrar. El anfitrión le ve un poco por detrás de
+// donde está, y con las puertas pegado a ellas o corriendo a veces no la encontraba)
+export function interact(match, p, door = null, open = false) {
+    if (p && p.netSend) {
+        const t = !helpTarget(match, p) && nearestInteract(match, p);
+        return p.netSend('interact', t && t.kind === 'door' ? [Builds.mapKey(t.ref.q), !t.ref.open] : []);
+    }
     if (paused()) return;
     if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest) return;
     if (helpTarget(match, p)) return;   // junto al compañero derribado (o en la van), E es para reanimarle
+    if (door) {
+        const d = [...World.doors?.list() || []].find(o => Builds.mapKey(o.q) === door);
+        if (d && d.open !== !!open && hyp(d.x, d.y, p.x, p.y) < DOOR_R * 3 && Math.abs(d.z - footZ(p)) < 4) World.doors.toggle(d, p);
+        return;
+    }
     const t = nearestInteract(match, p);
     if (!t) return;
     if (t.kind === 'chest') p._interact = true;

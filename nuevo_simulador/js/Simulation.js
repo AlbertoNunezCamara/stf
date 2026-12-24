@@ -104,6 +104,9 @@ export class Simulation {
         return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => ids.includes(p.id))) || null;
     }
 
+    // ¿Alguna partida en marcha con una persona viva? (online, también la del invitado)
+    anyHuman() { return this.activeMatches.some(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => p.isHuman)); }
+
     // Tras caer en una partida, el humano espera unos segundos antes de volver a la cola
     humanCooldown() {
         this.humanState = 'cooldown';
@@ -385,7 +388,7 @@ export class Simulation {
             planDrops(this, lobbyTeams);   // dúos con dos spots: dónde cae cada uno
             const match = this.makeMatch(lobbyPlayers, lobbyTeams);
             Cups.onMatch(this, match, lobbyPlayers);
-            if (!this.humanMatch()) World.doors?.closeAll();
+            if (!this.anyHuman()) World.doors?.closeAll();
             this.activeMatches.push(match);
             this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
@@ -403,7 +406,7 @@ export class Simulation {
             match.elimFinal = !!this._elimCreatingFinal;
             match.elimPerGame = match.elimFinal ? 0 : this.elimPerGameAt();
         }
-        if (!this.humanMatch()) World.doors?.closeAll();   // (partida nueva sin humano: puertas cerradas; con humano, Human.makeHuman)
+        if (!this.anyHuman()) World.doors?.closeAll();   // (partida nueva sin humano: puertas cerradas; con humano, Human.makeHuman)
         this.activeMatches.push(match);
         this.startHumanMatch(match);
         // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.

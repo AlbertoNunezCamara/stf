@@ -1344,13 +1344,19 @@ export function mapHit(ax, ay, az, bx, by, bz) {
 export function mapSurfaceAt(x, y, zRef) {
     return World.mapMatch ? surfaceAt(World.mapMatch, x, y, zRef) : -Infinity;
 }
+// Clave estable de una pieza de los edificios del mapa (igual en los dos navegadores: el mapa se genera
+// igual en todos; el orden de World.mapMatch.builds cambia al romperse y restaurarse)
+export const mapKey = (q) => `${q.kind}|${q.gx}|${q.gy}|${q.lvl}|${q.dir}|${q.base || 0}|${q.ax || ''}${q.ex ?? ''},${q.ey ?? ''}`;
 export function mapMoveBlocked(p, x0, y0, x1, y1) {
     if (!World.mapMatch) return null;
     const w = moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
     // (un bot contra una puerta cerrada la abre y sigue: Towns3D)
     // (y espera a que la hoja le deje sitio: ai/Doors.js)
     if (w && w.shut && World.doors && !p.isHuman) { Doors.open(p, w, Date.now()); return w; }
-    if (w && w.shut && World.autoDoors && World.doors?.openOf(w, p)) return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    if (w && w.shut && World.autoDoors && World.doors?.openOf(w, p)) {
+        if (p.netSend) p.netSend('interact', [mapKey(w), true]);   // (invitado en red: que la abra también el anfitrión)
+        return moveBlocked(World.mapMatch, p, x0, y0, x1, y1);
+    }
     return w;
 }
 World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
@@ -1367,6 +1373,10 @@ export const BODY_H = 2.07;   // (jugadores al 72 %)
 // Alto agachado del todo: por debajo de una rampa o tejado construido se pasa agachando la cabeza
 // (Human.autoDuck), también bajo un rellano a media altura con un suelo puesto
 export const DUCK_H = 1.3;
+// Agachado y deslizándose: caben por el hueco de una casilla de pared (1,33 m) aunque pisen un suelo (0,2 m)
+export const CROUCH_H = 1.1, SLIDE_H = 0.95;
+export const bodyHeight = (p) => !p.isHuman ? BODY_H : p.sliding ? SLIDE_H : p.crouched ? CROUCH_H : BODY_H;
+const PROBES = [0.15, 0.5, 1.0, 1.7, 2.2], PROBES_CROUCH = [0.15, 0.5, 0.8, CROUCH_H], PROBES_SLIDE = [0.15, 0.5, SLIDE_H];
 const ARM_IN = 0.55;   // los hombros se encogen contra el canto de las piezas editadas y las rampas (× BODY_R)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
 export const PIECE_TH = 0.2;
@@ -1402,7 +1412,8 @@ const BODY_PTS = (() => {
 // los de los edificios del mapa: plantas y escaleras): Map pieza → metros de solape sumados por
 // los puntos del cuerpo. En el hueco de una escalera de edificio (pisando uno de sus tramos), el
 // tramo de encima de la misma casilla no cuenta: van apilados y se sube por debajo de él.
-export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
+// (tall: lo que mide el cuerpo ahora, bodyHeight)
+export function bodyOverlap(match, x, y, z, only = null, airborne = false, tall = BODY_H) {
     const out = new Map();
     if (!match || !match.builds || !match.builds.length) return out;
     const I = ix(match), now = Date.now();
@@ -1417,7 +1428,7 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false) {
         // Los 8 puntos de los hombros van dos veces: enteros para suelos y edificios; encogidos para
         // rampas, tejados y suelos editados (junto a media rampa quedaba un hueco por el que no se cabía)
         const slim = k >= BODY_PTS.length, arm = k >= 9;
-        const [bx, by, low0, top0] = BODY_PTS[slim ? k - 8 : k];
+        const [bx, by, low0, topB] = BODY_PTS[slim ? k - 8 : k], top0 = Math.min(topB, tall);
         const ox = slim ? bx * ARM_IN : bx, oy = slim ? by * ARM_IN : by;
         // En el aire solo se aterriza en lo que queda a 0,3 m de los pies (Human): lo más alto no
         // se puede pisar (antes, saltando, se metía con un suelo a la altura de las rodillas). En el
@@ -1479,7 +1490,8 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
     // Y la cabeza (2,2 m) contra paredes levantadas del suelo (con la base por encima de los pies):
     // en cuesta abajo se colaba por debajo. Con las demás no, que una puerta editada en cuesta se
     // queda baja; ni con los edificios del mapa (sus puertas son más bajas).
-    if (wallNear(match, x0, y0, probes)) for (const h of [0.15, 0.5, 1.0, 1.7, 2.2]) {
+    const tall = bodyHeight(p);   // (agachado o deslizándose, solo lo que ocupa)
+    if (wallNear(match, x0, y0, probes)) for (const h of tall === BODY_H ? PROBES : tall === CROUCH_H ? PROBES_CROUCH : PROBES_SLIDE) {
         for (const [ex, ey] of probes) {
             for (;;) {
                 const hit = segmentHit(match, x0, y0, z + h, ex, ey, z + h, now, h > 2 ? (q) => skip(q) || q.static : skip);
@@ -1506,7 +1518,7 @@ export function moveBlocked(match, p, x0, y0, x1, y1) {
             zd = Math.max(z, surfaceAt(m, x1, y1, z), World.mapMatch ? surfaceAt(World.mapMatch, x1, y1, z) : -Infinity);
         }
         const air = !!p.airborne;
-        const now0 = bodyOverlap(match, x0, y0, z, null, air), then = bodyOverlap(match, x1, y1, zd, null, air);
+        const now0 = bodyOverlap(match, x0, y0, z, null, air, tall), then = bodyOverlap(match, x1, y1, zd, null, air, tall);
         for (const [q, o] of then) if (o > (now0.get(q) || 0) + 0.01) return q;
     }
     return null;

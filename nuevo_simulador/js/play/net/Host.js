@@ -76,6 +76,7 @@ export class HostSession {
     // Empieza la partida: el invitado la monta igual (mismos jugadores) y recibe el estado completo.
     // En un torneo se llama en cada partida del invitado (roster: lo saca de los participantes).
     begin(match, roster = null) {
+        World.doors?.ensure?.();   // (aunque aquí no haya vista 3D, sus puertas se abren)
         this.match = match;
         this.gp = match.participants.find(p => p.id === this.pid) || null;
         // Vuelve a una partida en la que ya jugaba (se cortó y la llevaba la IA): sigue con lo que tenía
@@ -167,7 +168,7 @@ export class HostSession {
                 case 'jump': if (p.input) p.input.jump = true; break;
                 case 'primary': Human.primary(m, p, a[0]); break;
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
-                case 'interact': Human.interact(m, p); break;
+                case 'interact': Human.interact(m, p, a[0], a[1]); break;
                 case 'fall': if (m.fallDamage) m.fallDamage(p, Math.min(200, +a[0] || 0)); break;
                 case 'carry': Human.carry(m, p); break;
                 case 'revive': Human.setReviving(m, p, !!a[0]); break;

@@ -72,12 +72,13 @@ export const World = {
         return best;
     },
     // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z mete el cuerpo en una pared de un contenedor abierto?
-    thinBlocked(x0, y0, x1, y1, z) {
+    // (tall: lo que mide el cuerpo; agachado, menos: Human.stepMove)
+    thinBlocked(x0, y0, x1, y1, z, tall = 2.2) {
         // (y las hojas de las puertas abiertas: World.doorThin, de Towns3D)
         const L = this.doorThin && this.doorThin.length ? [...(this.thin || []), ...this.doorThin] : this.thin;
         if (!L || !L.length) return false;
         const R = 0.045;   // (0,35 m: dentro caben, entre las paredes)
-        const wall = (t) => t.lo < z + 2.2 && t.hi > z + 0.5;
+        const wall = (t) => t.lo < z + tall && t.hi > z + 0.5;
         const was = new Set(this._thinHits(x0, y0, R, L).filter(wall));
         return this._thinHits(x1, y1, R, L).some(t => wall(t) && !was.has(t));
     },
@@ -98,8 +99,10 @@ export const World = {
         for (const t of this._furnHits(mx, my, 0.02)) if (t.hi <= zRef + 1.3 && t.hi > best) best = t.hi;   // (como el resto de objetos; de lado los para furnBlocked)
         return best;
     },
-    furnBlocked(x0, y0, x1, y1, z) {
-        const R = 0.04, wall = (t) => t.lo < z + 2.2 && t.hi > z + 0.25;   // (0,32 m de cuerpo)
+    // ¿Hay un mueble por encima que no deja ponerse de pie?
+    furnOver(mx, my, z, tall) { return this._furnHits(mx, my, 0.03).some(t => t.lo > z + 0.5 && t.lo < z + tall); },
+    furnBlocked(x0, y0, x1, y1, z, tall = 2.2) {
+        const R = 0.04, wall = (t) => t.lo < z + tall && t.hi > z + 0.25;   // (0,32 m de cuerpo)
         const now = this._furnHits(x1, y1, R).filter(wall);
         if (!now.length) return false;
         // (si ya lo tocaba, puede salir o rozarlo, pero no adentrarse más)

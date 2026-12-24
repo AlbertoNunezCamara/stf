@@ -348,7 +348,7 @@ class Kit {
         // (enlaces que siguen valiendo: mallas de otra vista que sigue montada, o de esta construcción)
         const fresh = new Set(), live = (u) => u[0].parent || fresh.has(u[0]);
         // (las puertas son las de lo que se dibuja ahora: el editor rehace los elementos con copias)
-        for (const l of this.items.values()) if (l.some(it => it.door && it[12])) { DOORS.clear(); break; }
+        for (const l of this.items.values()) if (l.some(it => it.door && it[12])) { WAS = new Map(DOORS); DOORS.clear(); break; }
         for (const [key, all] of this.items) {
             const [type, mat] = key.split('|');
             const chunks = new Map();
@@ -423,12 +423,16 @@ function setPieceVisible(q, on) {
 // (Builds.hitShape). Una puerta = las hojas de una pared (las anchas tienen dos).
 const DOORS = new Map();   // pared -> { x, y (mapa), z (m), leaves, open, t }
 let animating = new Set(), rafOn = false, lastT = 0;
+let WAS = null;            // las de antes de montar otra vista (siguen abiertas las que lo estaban)
+let DOOR_KIT = null;       // elementos de los pueblos (ensureDoors)
 const DOOR_T = 0.35;       // s que tarda en abrirse o cerrarse
 function addDoor(it) {
     const q = it[12];
     if (!q) return;
     let d = DOORS.get(q);
     if (!d) DOORS.set(q, d = { q, x: 0, y: 0, z: it[1], leaves: [], parts: [], open: false, t: 0, side: 1 });
+    const old = WAS && WAS.get(q);
+    if (old) { WAS.delete(q); animating.delete(old); if (old.open) { d.open = true; d.t = 1; d.side = old.side; d.at = old.at; q.shut = false; } }
     if (!d.open && !animating.has(d)) q.shut = true;   // (sin vista 3D no hay hojas: el hueco queda abierto)
     if (!d.parts.includes(it)) d.parts.push(it);
     if (it.door.main && !d.leaves.includes(it)) {
@@ -482,6 +486,12 @@ function animateDoors(now) {
     }
     if (animating.size) requestAnimationFrame(animateDoors); else rafOn = false;
 }
+// Partida en red: el anfitrión lleva las puertas de la partida del invitado aunque él no tenga montada
+// la vista 3D (anfitrión dedicado, o sin partida propia): se apuntan sin dibujarlas (net/Host.js)
+export function ensureDoors() {
+    if (DOORS.size || !DOOR_KIT) return;
+    for (const l of DOOR_KIT.items.values()) for (const it of l) if (it.door && it[12]) addDoor(it);
+}
 // Puertas (para la tecla de interactuar: Human.nearestInteract)
 export const townDoors = () => DOORS.values();
 // Hacia qué lado se abre: lejos de quien la abre (who = { x, y } en el mapa) o side = 1 / -1
@@ -499,6 +509,8 @@ export function toggleDoor(d, who = null, side = 0) {
     d.open = !d.open;
     d.at = Date.now();              // (la vista del jugador la hace sonar: PlayView.updateNearSounds)
     if (d.open) d.q.shut = false;   // (se puede pasar en cuanto empieza a abrirse; al cerrar, al acabar)
+    // (con la pestaña en segundo plano no hay fotogramas: de golpe)
+    if (typeof document !== 'undefined' && document.hidden) { d.t = d.open ? 1 : 0; d.q.shut = !d.open; animating.delete(d); setLeaves(d); return; }
     animating.add(d);
     if (!rafOn && typeof requestAnimationFrame !== 'undefined') { rafOn = true; lastT = performance.now(); requestAnimationFrame(animateDoors); }
 }
@@ -527,7 +539,7 @@ function closeDoorOf(q, who = null) {
     toggleDoor(d, who);
     return true;
 }
-World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf, closeOf: closeDoorOf };   // (Human: tecla de interactuar)
+World.doors = { list: townDoors, toggle: toggleDoor, closeAll: closeAllDoors, openOf: openDoorOf, closeOf: closeDoorOf, ensure: ensureDoors };   // (Human: tecla de interactuar)
 
 // ---------- Plano del suelo ----------
 // Lista de figuras planas { t: 'rect'|'circle'|'ring', x, y (mapa), w, h (metros), r (giro), c, lw }
@@ -5409,7 +5421,7 @@ export function layoutTowns(env) {
     MAP = { pieces: [], indoor: [] };
     groundPlan = [];
     const kit = new Kit();
-    KIT = kit; PROPS = []; ELS = []; TREES = [];
+    KIT = DOOR_KIT = kit; PROPS = []; ELS = []; TREES = [];
     DOORS.clear();   // (puertas de la generación anterior)
     const rng = mulberry32(2024);
 
