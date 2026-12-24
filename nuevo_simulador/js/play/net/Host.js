@@ -168,7 +168,7 @@ export class HostSession {
                 case 'jump': if (p.input) p.input.jump = true; break;
                 case 'primary': Human.primary(m, p, a[0]); break;
                 case 'build': Human.build(m, p, a[0], a[1], a[2]); break;
-                case 'interact': Human.interact(m, p, a[0], a[1]); break;
+                case 'interact': Human.interact(m, p, a[0], a[1]); this.tick(); break;   // (contesta ya: con la pestaña oculta los envíos se retrasan)
                 case 'fall': if (m.fallDamage) m.fallDamage(p, Math.min(200, +a[0] || 0)); break;
                 case 'carry': Human.carry(m, p); break;
                 case 'revive': Human.setReviving(m, p, !!a[0]); break;

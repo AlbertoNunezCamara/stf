@@ -92,6 +92,8 @@ export class GuestSession {
         this.byId = new Map(match.participants.map(p => [String(p.id), p]));
         this.matchId = msg.matchId ?? null;
         const me = this.byId.get(String(msg.guestId));
+        World.doors?.ensure?.();    // (las puertas, ya: la vista 3D aún no está montada y la primera instantánea trae las abiertas)
+        this.openDoors = new Map();
         Human.makeHuman(me);
         me.netSend = (n, a) => this.cmd(n, a);
         this.match = match;
@@ -111,7 +113,7 @@ export class GuestSession {
         this.apply(msg.snap);
         match.chests = [...this.chests.values()];
         clearInterval(this.stT);
-        this.stT = setInterval(() => this.sendState(), 50);
+        this.stT = setInterval(() => { this.sendState(); this.syncDoors(); }, 50);
         this.onStart(match, me);
     }
 
@@ -185,12 +187,10 @@ export class GuestSession {
             this.mapPieces = new Map();
             for (const q of [...M.builds, ...(M.broken || [])]) this.mapPieces.set(mapKey(q), q);
         }
-        // (puertas: abiertas o cerradas como en el anfitrión)
-        const setDoor = (q, open, side = 0) => { const d = World.doors?.list && [...World.doors.list()].find(x => x.q === q); if (d && d.open !== open) World.doors.toggle(d, null, side); };
         for (const k in W.ch) {
             const q = this.mapPieces.get(k), c = W.ch[k];
             if (!q) continue;
-            if (c.door !== undefined || (c.$del && c.$del.includes('door'))) setDoor(q, c.door === 1 || c.door === -1, c.door === -1 ? -1 : 1);
+            if (c.door !== undefined || (c.$del && c.$del.includes('door'))) this.setDoor(k, c.door || 0);
             if (typeof c.hp !== 'number') continue;
             if (c.hp < 0) { if (M.builds.includes(q)) Builds.damageMap(q, 1e9); }
             else q.hp = c.hp;
@@ -198,7 +198,25 @@ export class GuestSession {
         for (const k of W.gone) {
             const q = this.mapPieces.get(k);
             if (q && M.builds.includes(q)) q.hp = q.max;
-            if (q) setDoor(q, false);
+            this.setDoor(k, 0);
+        }
+    }
+
+    // Puertas abiertas en el anfitrión (clave -> lado al que abre). Las suyas se ponen siempre igual, no solo
+    // cuando llega el cambio: si se quedara una distinta, su «abrir» no haría nada (allí ya lo está)
+    setDoor(k, side) {
+        if (side) this.openDoors.set(k, side); else this.openDoors.delete(k);
+        const q = this.mapPieces.get(k);
+        for (const d of World.doors?.list() || []) if (d.q === q && d.open !== !!side) World.doors.toggle(d, null, side);
+    }
+    syncDoors() {
+        const now = Date.now();
+        if (!World.doors || now - (this._doorsAt || 0) < 500) return;
+        this._doorsAt = now;
+        for (const d of World.doors.list()) {
+            if (now - (d.at || 0) < 3000) continue;   // (recién abierta aquí: el anfitrión aún no ha contestado)
+            const side = this.openDoors.get(d.key || (d.key = mapKey(d.q))) || 0;
+            if (d.open !== !!side) World.doors.toggle(d, null, side);
         }
     }
 
@@ -220,6 +238,7 @@ export class GuestSession {
 
     // Una acción de su jugador (Human.js -> p.netSend): al anfitrión
     cmd(n, a) {
+        if (n === 'interact') this.sendState();   // (que el anfitrión sepa ya dónde está: mira si llega a la puerta)
         const now = Date.now(), th = THROTTLE[n];
         if (th && now - (this.last[n] || 0) < th) return;
         this.last[n] = now;

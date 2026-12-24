@@ -1211,7 +1211,10 @@ export function cancelUse(p) {
 export function interact(match, p, door = null, open = false) {
     if (p && p.netSend) {
         const t = !helpTarget(match, p) && nearestInteract(match, p);
-        return p.netSend('interact', t && t.kind === 'door' ? [Builds.mapKey(t.ref.q), !t.ref.open] : []);
+        if (!t || t.kind !== 'door') return p.netSend('interact', []);
+        p.netSend('interact', [Builds.mapKey(t.ref.q), !t.ref.open]);
+        World.doors.toggle(t.ref, p);   // (en su pantalla ya, sin esperar; si el anfitrión no la abre, vuelve: Guest.syncDoors)
+        return;
     }
     if (paused()) return;
     if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest) return;
@@ -1254,10 +1257,22 @@ export function nearestInteract(match, p) {
     if (free) for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
     const c = free && nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
+    // (una puerta a mano gana a un objeto del suelo que no puedes coger: si no, no habría forma de abrirla)
+    const stuck = best && best.kind === 'loot' && !canTake(p, best.ref.loot) ? best : null;
+    if (stuck) best = null;
     if (!best || best.kind !== 'loot') for (const d of World.doors?.list() || []) if (d.q.hp > 0 && Math.abs(d.z - z) < 2.5 && Math.abs(d.x - p.x) < DOOR_R && Math.abs(d.y - p.y) < DOOR_R) consider('door', d, DOOR_R);
     const v = vigiaNear(match, p);
     if (v && free && !p.vigia) consider('vigia', v, USE_R);
-    return best;
+    return best || stuck;
+}
+// ¿Cogería algo de esto? (lo mismo que mira pickup: arma sin tenerla en la mano o inventario lleno, no)
+function canTake(p, l) {
+    const inv = p.inventory;
+    if (!inv) return true;
+    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') { const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun'; return !inv[s] || canSwapWeapon(p, s); }
+    if (l.type !== 'ITEM') return true;
+    const max = ITEMS[l.name] ? ITEMS[l.name].maxStack : 1;
+    return (isItemSlot(p.held) && !!inv[p.held]) || ['slot3', 'slot4', 'slot5'].some(s => !inv[s] || (inv[s].key === l.name && inv[s].count < max));
 }
 
 const order = (p) => p.slotOrder || (p.slotOrder = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5']);
