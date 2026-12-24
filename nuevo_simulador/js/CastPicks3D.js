@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { at, cyl, cone, box, leaf, gear, finish, markFinish, pieceMaterial } from './Outfit3D.js';
+import { recolor } from './castStyles.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0], X = [0, 0, PI / 2];
 // (menos caras que en los personajes: son piezas pequeñas y las llevan todos)
@@ -114,14 +115,15 @@ const PICKS = {
 
 const mat = pieceMaterial(1.5, 'position.yzx');
 const cache = new Map();
-// Pico de un personaje (id de CAST_LIST): grupo nuevo con la geometría compartida
+// Pico de un personaje (id de CAST_LIST, con su estilo si lleva: 'brasa@escarcha'): grupo nuevo con la geometría compartida
 export function castPick(id) {
-    if (!PICKS[id]) return null;
+    const make = PICKS[id.split('@')[0]], re = recolor(id);
+    if (!make) return null;
     let g = cache.get(id);
     if (!g) {
         const list = [];
-        PICKS[id]((color, geos, glow = 1) => {
-            const c = new THREE.Color(color).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
+        make((color, geos, glow = 1) => {
+            const c = new THREE.Color(re(color)).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
             for (let q of [].concat(geos)) {
                 q.deleteAttribute('uv'); if (q.index) q = q.toNonIndexed(); q.clearGroups();
                 const col = new Float32Array(q.attributes.position.count * 3);

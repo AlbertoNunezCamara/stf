@@ -13,8 +13,8 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsReady, loadStoredSkin, skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
-import { activeList, pickActive, castOf } from './SkinStore.js';
+import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
+import { activeList, pickActive, castOf, gearOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
 let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
 async function loadActive() {
@@ -24,7 +24,7 @@ loadActive();
 window.addEventListener('stf-skins', async () => {
     await loadActive();
     await skinsReady; await picksReady;
-    for (const id of ACTIVE.skins.me) if (!loadedSkinIds().includes(id)) await loadStoredSkin(id).catch(() => { });
+    for (const id of ACTIVE.skins.me) if (!skinLoaded(id)) await loadStoredSkin(id).catch(() => { });
     for (const id of ACTIVE.picks.me) if (id !== 'default') await loadPick(id).catch(() => { });
     skinsVersion++;
 });
@@ -1018,17 +1018,19 @@ export class Viewer3D {
     }
 
     // ---------- Personajes con esqueleto (Skins3D.js) ----------
-    // Skin de cada jugador: una al azar de las activas (las tuyas o las de los bots, en el editor → Skins),
+    // Skin de cada jugador: la tuya, la que elijas; los bots, una al azar de las visibles de skins.json,
     // la misma toda la partida. Los maniquíes del juego van del color de su equipo.
     // (p.skinId / p.pickId: lo que ha elegido un humano de otro navegador, si llega con sus datos)
     skinFor(p) {
-        const ids = loadedSkinIds();
-        if (p.isHuman && p.skinId) return ids.includes(p.skinId) ? p.skinId : 'm';
-        const list = ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(id => ids.includes(id));
-        return pickActive(list, p.id, this.skinSeed()) || 'm';
+        if (p.isHuman && p.skinId) return skinLoaded(p.skinId) ? p.skinId : 'm';
+        const seed = this.skinSeed();
+        if (!p.isHuman && this._skinOf.has(p.id)) return this._skinOf.get(p.id);   // (aunque a mitad de partida se carguen más)
+        const id = pickActive(ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(skinLoaded), p.id, seed) || 'm';
+        if (!p.isHuman) this._skinOf.set(p.id, id);
+        return id;
     }
     skinSeed() {
-        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; }
+        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; this._skinOf = new Map(); }
         return this._seed;
     }
 
@@ -1243,7 +1245,7 @@ export class Viewer3D {
     // que hayan elegido ('default' = el de su skin)
     applyPick(a, p) {
         if (!picksLoaded || !a.sk) return;
-        const own = 'pico:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id, ids = loadedPickIds();
+        const own = 'pico:' + gearOf(a.sk.skinId, p.id), ids = loadedPickIds();
         let id = own;
         if (p.isHuman) id = p.pickId || pickActive(ACTIVE.picks.me.filter(k => k === 'default' || ids.includes(k)), p.id * 7 + 3, this.skinSeed());
         const model = (id && id !== 'default' && ids.includes(id) && pickModel(id)) || pickModel(own);
@@ -1255,7 +1257,7 @@ export class Viewer3D {
 
     // Ala delta o paraguas: como el pico, los bots el de su skin y los humanos el que elijan
     gliderFor(a, p) {
-        const own = 'ala:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id;
+        const own = 'ala:' + gearOf(a.sk.skinId, p.id);
         const id = p.isHuman ? p.gliderId || pickActive(ACTIVE.gliders.me, p.id * 11 + 5, this.skinSeed()) : own;
         return gliderIds.includes(id) ? id : own;
     }

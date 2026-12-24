@@ -11,6 +11,7 @@ import { applyPick, spotsText } from '../spotPairs.js';
 import { savePick } from '../spotMap.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import { isQualified, winsLeft } from '../cupRules.js';
+import { openLook } from '../lookPicker.js';
 
 // Mismos spots que usa la Carrera y los bots (spot.js solo lista los 20 del modo Jugar)
 const spotNames = () => Object.keys(SPOT_COORDS);
@@ -68,7 +69,8 @@ function buildDom() {
         .concat(spotNames().sort((a, b) => a.localeCompare(b, 'es')).map(n => [n, '📍 ' + n]));
     w.innerHTML = `<div id="tp-wmain" style="display:contents"></div>
         <label class="tp-spotlabel" id="tp-spotlabel" title="Spot al que caerás en tu próxima partida">Spot <select id="tp-spot" class="tp-spot">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
-        <button class="tp-btn" id="tp-duospots" data-act="duospots" title="Spots a los que caerá tu dúo en la próxima partida" style="display:none"></button>`;
+        <button class="tp-btn" id="tp-duospots" data-act="duospots" title="Spots a los que caerá tu dúo en la próxima partida" style="display:none"></button>
+        <button class="tp-btn" data-act="look" title="Cambiar tu skin, tu pico y tu ala delta">👕 Aspecto</button>`;
     document.body.appendChild(w);
     w.addEventListener('click', (e) => {
         const a = e.target.closest('[data-act]');
@@ -143,6 +145,7 @@ async function pickMine() {
 
 function act(what) {
     if (what === 'duospots') { pickMine(); return; }
+    if (what === 'look') { openLook(); return; }
     if (what === 'close') closeOverlay();
     if (what === 'open' && current) openOverlay();
     if (what === 'spectate' && view) {
@@ -254,7 +257,7 @@ function watch() {
     if (endShown) {
         $('tp-end-standing').textContent = (st ? `Torneo: #${st.rank} de ${st.total} · ${st.points} pts · ` : '') + statusText(s);
         const spec = current && current.phaseIndex !== -1 ? `<button class="tp-btn" data-act="spectate">👁️ Espectar</button>` : '';
-        setHtml($('tp-end-btns'), `${spec}<button class="tp-btn" data-act="close">← Volver al torneo</button>`);
+        setHtml($('tp-end-btns'), `${spec}<button class="tp-btn" data-act="look">👕 Aspecto</button><button class="tp-btn" data-act="close">← Volver al torneo</button>`);
     }
 
     // Barra mientras espectas: estado y salir
