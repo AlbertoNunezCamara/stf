@@ -1,19 +1,22 @@
-# Skins publicadas con el juego
+# Las skins del juego
 
-Las skins de esta carpeta las ve todo el que abra la página, sin subir nada en el editor.
+`skins.json` es la lista de todas las skins. **Lo que no esté en ella no aparece en el juego**, y lo que está se
+oculta con `"visible": false` (también un estilo suelto). Los personajes propios (Brasa, Marejada…) no llevan
+`file` porque se hacen por código; los demás necesitan su `.glb` en esta carpeta. Para añadir uno:
 
 1. Copia aquí el `.glb` (nombre sin espacios ni acentos; mejor si pesa menos de 5 MB).
 2. Añade su línea a `skins.json`:
 
    ```json
    [
-     { "id": "mi_skin", "name": "Mi skin", "file": "mi_skin.glb" },
-     { "id": "otra", "name": "Otra skin", "file": "otra.glb" }
+     { "id": "mi_skin", "name": "Mi skin", "visible": true, "file": "mi_skin.glb" },
+     { "id": "otra", "name": "Otra skin", "visible": false, "file": "otra.glb" }
    ]
    ```
 
    - `id`: letras, números, `-` o `_`. No lo cambies después: es lo que recuerda quien la ha elegido.
    - `name`: lo que se lee en el selector.
+   - `visible`: `true` sale en el juego, `false` no (si no lo pones, sale). Sin comillas.
    - `file`: el archivo de esta carpeta.
 3. Si tiene varios estilos, añádelos a su línea. Cada estilo es otro `.glb`, o el mismo con otras
    texturas de color (el nombre del material, tal como sale en Blender, y la imagen):

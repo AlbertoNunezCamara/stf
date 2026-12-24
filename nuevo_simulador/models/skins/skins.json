@@ -1,3 +1,47 @@
 [
+    { "id": "brasa", "name": "Brasa", "visible": true, "styles": [
+        { "id": "escarcha", "name": "Fragua fría", "visible": true },
+        { "id": "carbon", "name": "Carbón", "visible": true }
+    ] },
+    { "id": "marejada", "name": "Marejada", "visible": true, "styles": [
+        { "id": "abisal", "name": "Abisal", "visible": true },
+        { "id": "coral", "name": "Coral", "visible": true }
+    ] },
+    { "id": "farolero", "name": "Farolero", "visible": true, "styles": [
+        { "id": "luna", "name": "Luna nueva", "visible": true },
+        { "id": "verbena", "name": "Verbena", "visible": true }
+    ] },
+    { "id": "zumbia", "name": "Zumbia", "visible": true, "styles": [
+        { "id": "azul", "name": "Abejorro azul", "visible": true },
+        { "id": "tostada", "name": "Miel tostada", "visible": true }
+    ] },
+    { "id": "estafeta", "name": "Estafeta", "visible": true, "styles": [
+        { "id": "nocturno", "name": "Correo nocturno", "visible": true },
+        { "id": "selva", "name": "Ruta de la selva", "visible": true }
+    ] },
+    { "id": "maceta", "name": "Maceta", "visible": true, "styles": [
+        { "id": "cactus", "name": "Desierto", "visible": true },
+        { "id": "otono", "name": "Otoño", "visible": true }
+    ] },
+    { "id": "nimbo", "name": "Nimbo", "visible": true, "styles": [
+        { "id": "tormenta", "name": "Tormenta", "visible": true },
+        { "id": "amanecer", "name": "Amanecer", "visible": true }
+    ] },
+    { "id": "tictac", "name": "Tictac", "visible": true, "styles": [
+        { "id": "esmeralda", "name": "Esmeralda y plata", "visible": true },
+        { "id": "pendulo", "name": "Reloj de pared", "visible": true }
+    ] },
+    { "id": "voltio", "name": "Voltio", "visible": true, "styles": [
+        { "id": "alta", "name": "Alta tensión", "visible": true },
+        { "id": "chicle", "name": "Chicle", "visible": true }
+    ] },
+    { "id": "musgo", "name": "Musgo", "visible": true, "styles": [
+        { "id": "hojarasca", "name": "Hojarasca", "visible": true },
+        { "id": "nevado", "name": "Bosque nevado", "visible": true }
+    ] },
+    { "id": "cornisa", "name": "Cornisa", "visible": true, "styles": [
+        { "id": "neon", "name": "Luces de azotea", "visible": true },
+        { "id": "arenisca", "name": "Arenisca", "visible": true }
+    ] },
     { "id": "aura", "name": "Aura", "file": "Aura.glb" }
 ]

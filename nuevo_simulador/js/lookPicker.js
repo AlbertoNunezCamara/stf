@@ -86,7 +86,7 @@ async function render() {
     const shown = (x) => tab !== 'skin' ? x.id : x.id === S.baseOf(cur) ? cur : S.lastStyle(x);
     const grid = modal.querySelector('.look-grid');
     grid.innerHTML = list.map(x => `<button type="button" class="look-item${shown(x) === cur ? ' on' : ''}" data-id="${esc(shown(x))}">
-        <div class="ph">Cargando…</div><span>${esc(x.name)}</span>${x.styles?.length ? `<small>${x.styles.length} estilos</small>` : x.builtin ? '' : '<small>Subida</small>'}</button>`).join('');
+        <div class="ph">Cargando…</div><span>${esc(x.name)}</span>${x.styles?.length ? `<small>${x.styles.length} estilos</small>` : ''}</button>`).join('');
     await renderStyles(list);
     // Miniaturas de una en una (WebGL, con caché en SkinStore)
     for (const el of grid.querySelectorAll('.look-item')) {
@@ -136,6 +136,7 @@ export function initLookButton() {
     addStyle();
     let paint = 0;
     const refresh = async () => {
+        await S.activeList('skins', 'me');   // (con skins.json leído)
         const n = ++paint, skin = S.chosenSkin(), pick = S.chosenPick();
         const [sName, pName, sImg, pImg] = await Promise.all([nameOf('skin', skin), nameOf('pick', pick), thumbOf('skin', skin, SMALL), thumbOf('pick', pick, SMALL)]);
         if (n !== paint) return;

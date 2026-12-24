@@ -1,6 +1,6 @@
 // Editor de mundo → «Skins»: subir personajes y picos .glb, elegir los tuyos y qué llevan los bots.
 // Se guardan en este navegador (IndexedDB, SkinStore.js) y los usa el modo Jugar.
-import { BUILTIN_SKINS, CAST_LIST, skinChoices, baseOf, lastStyle, setStyle, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
+import { BUILTIN_SKINS, CAST_LIST, listedSkins, baseOf, lastStyle, setStyle, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
 
 const css = `
 #skins-dlg{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,10,20,.45)}
@@ -43,8 +43,9 @@ function ensure() {
         <div class="pane" data-pane="skins">
         <p class="hint">Sube personajes en <b>.glb</b>, o con <b>Subir carpeta…</b> los que vienen en varios archivos (scene.gltf + scene.bin + texturas), que tengan <b>esqueleto humanoide</b>.
         Las animaciones del juego (correr, saltar, disparar, construir, caer, planear…) se adaptan solas a su esqueleto.
-        Se guardan en este navegador. Marca cuáles están activas para <b>ti</b> y para los <b>bots</b>: en cada partida
-        (Jugar, torneo, carrera, online) cada uno lleva una al azar de sus activas.</p>
+        Lo que subes aquí es un <b>borrador</b> para ver cómo queda: se guarda en este navegador y <b>no sale en el juego</b>.
+        Para que salga, copia su .glb en <b>models/skins</b> y añade su línea a <b>skins.json</b> (con <b>visible: false</b> se oculta).
+        De las del juego, marca cuáles llevas <b>tú</b> y cuáles los <b>bots</b>: en cada partida cada uno lleva una al azar de sus activas.</p>
         <div class="row">
             <label class="file">Subir skin…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label>
             <label class="file" title="Para los modelos que vienen en varios archivos (scene.gltf + scene.bin + texturas)">Subir carpeta…<input type="file" webkitdirectory multiple hidden></label>
@@ -144,8 +145,8 @@ function toggles(card, kind, id, lists, redraw) {
 
 async function render() {
     const list = dlg.querySelector('[data-pane=skins] .list');
-    const mine = new Map((await listSkins()).map(s => [s.id, s]));
-    const skins = [...BUILTIN_SKINS, ...(await skinChoices()).map(s => ({ ...s, ...mine.get(s.id) }))];
+    const listed = await listedSkins(), cast = listed.some(s => s.visible && !s.published);
+    const skins = [...BUILTIN_SKINS.map(s => ({ ...s, visible: cast })).filter(s => s.visible), ...listed, ...(await listSkins())];
     const lists = { me: await activeList('skins', 'me'), bots: await activeList('skins', 'bots') };
     list.innerHTML = '';
     const S = await import('./Skins3D.js');
@@ -154,11 +155,12 @@ async function render() {
         const card = document.createElement('div');
         card.className = 'card';
         card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
-            ${s.builtin ? '' : '<div class="row"><label class="file" title="El mismo personaje con otros colores u otra ropa, en otro .glb">Añadir estilo…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label><button class="danger" data-act="del">Borrar</button></div>'}`;
+            ${s.builtin ? '' : '<div class="row"><button data-act="line" title="Para pegarla en models/skins/skins.json">Copiar línea</button><label class="file" title="El mismo personaje con otros colores u otra ropa, en otro .glb">Añadir estilo…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label><button class="danger" data-act="del">Borrar</button></div>'}`;
         const cur = [...lists.me, ...lists.bots].find(x => baseOf(x) === s.id) || lastStyle(s);   // (con su estilo)
         card.querySelector('.name').textContent = s.name;
-        card.querySelector('.meta').textContent = s.published ? 'Publicada con el juego' : s.builtin ? 'Del juego' : `${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
-        toggles(card, 'skins', cur, lists, render);
+        card.querySelector('.meta').textContent = s.published ? `En el juego · ${s.file}` : s.builtin ? 'En el juego · personaje propio' : `Borrador, no sale en el juego · ${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
+        if (s.visible) toggles(card, 'skins', cur, lists, render);
+        else if (s.builtin) { card.querySelector('.meta').textContent = 'Oculta · visible: false en skins.json'; card.style.opacity = 0.55; }
         if (s.styles?.length) {
             const box = document.createElement('div'); box.className = 'sty';
             for (const e of s.styles) {
@@ -171,15 +173,20 @@ async function render() {
                     box.appendChild(x);
                 }
             }
-            card.querySelector('.act').after(box);
+            (card.querySelector('.act') || card.querySelector('.meta')).after(box);
         }
         const add = card.querySelector('.row input[type=file]');
         if (add) add.onchange = () => upload([...add.files], s);
+        const line = card.querySelector('[data-act=line]');
+        if (line) line.onclick = async () => {
+            const id = s.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'mi_skin';
+            const text = `{ "id": "${id}", "name": ${JSON.stringify(s.name)}, "visible": true, "file": "${id}.glb" }`;
+            try { await navigator.clipboard.writeText(text); msg(`✔ Línea copiada. Llama al archivo ${id}.glb y ponlo en models/skins`); } catch (e) { msg(text); }
+        };
         const del = card.querySelector('[data-act=del]');
         if (del) del.onclick = async () => {
             if (!confirm(`¿Borrar la skin «${s.name}»?`)) return;
             await deleteSkin(s.id);
-            for (const w of ['me', 'bots']) await setActive('skins', w, s.id, false);
             render();
         };
         list.appendChild(card);

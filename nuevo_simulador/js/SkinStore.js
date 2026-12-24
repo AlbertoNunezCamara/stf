@@ -33,6 +33,7 @@ export const BUILTIN_SKINS = [
 async function listAll() {
     try { return (await tx('readonly', st => st.getAll())) || []; } catch (e) { console.warn('Skins: IndexedDB no disponible', e); return []; }
 }
+// Skins subidas en el editor: son borradores para ver cómo quedan, no salen en el juego.
 // (los estilos de una skin subida son registros aparte: { id: 'skin@estilo', styleOf: 'skin', … })
 export const listSkins = async () => {
     const all = (await listAll()).filter(s => s.kind !== 'pick');
@@ -58,33 +59,51 @@ export async function setStyle(id) {
 }
 export const listPicks = async () => (await listAll()).filter(s => s.kind === 'pick');
 
-// Skins publicadas con el juego: models/skins/skins.json, [{ id, name, file, styles }] (ver LEEME.md de esa carpeta).
-// Aquí su id lleva delante 'pub:'. El .glb solo se descarga cuando hace falta esa skin.
+// ---------- La lista de skins: models/skins/skins.json ----------
+// Es la única: lo que no está ahí, o tiene "visible": false, no aparece en el juego (ver LEEME.md de esa carpeta).
+// [{ id, name, visible, file, styles }]. Sin file: un personaje del reparto (CAST_LIST). Con file: un .glb de esa
+// carpeta, que solo se descarga cuando hace falta; aquí su id lleva delante 'pub:'.
 const PUB = 'pub:', PUB_DIR = new URL('../models/skins/', import.meta.url).href;
 const GLB = /^[^/\\]+\.glb$/i, IMG = /^[^/\\]+\.(png|jpe?g|webp)$/i;
-let pubP = null;
-export const publishedSkins = () => pubP || (pubP = (async () => {
+let LISTED = null;      // la lista ya leída (null: aún no, o no se pudo leer)
+let listP = null;
+export const listedSkins = () => listP || (listP = (async () => {
     try {
         const r = await fetch(PUB_DIR + 'skins.json', { cache: 'no-cache' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const seen = new Set(), out = [];
         for (const s of await r.json()) {
-            const ok = s && /^[\w-]+$/.test(s.id) && GLB.test(s.file) && !seen.has(s.id);
+            const cast = s && !s.file && CAST_LIST.some(c => c.id === s.id);
+            const ok = s && /^[\w-]+$/.test(s.id) && (cast || GLB.test(s.file)) && !seen.has(s.id);
             if (!ok) { console.warn('skins.json: entrada no válida o repetida', s); continue; }
             seen.add(s.id);
-            const id = PUB + s.id, defs = (Array.isArray(s.styles) ? s.styles : []).filter((x, i, l) => {
-                const good = x && /^[\w-]+$/.test(x.id) && l.findIndex(y => y?.id === x.id) === i && (x.file ? GLB.test(x.file) : x.textures && Object.values(x.textures).every(f => IMG.test(f)));
+            const id = cast ? s.id : PUB + s.id, defs = (Array.isArray(s.styles) ? s.styles : []).filter((x, i, l) => {
+                const good = x && /^[\w-]+$/.test(x.id) && l.findIndex(y => y?.id === x.id) === i
+                    && (cast ? (CAST_STYLES[s.id] || []).some(q => q[0] === x.id) : x.file ? GLB.test(x.file) : x.textures && Object.values(x.textures).every(f => IMG.test(f)));
                 if (!good) console.warn(`skins.json: estilo no válido o repetido en «${s.id}»`, x);
-                return good;
+                return good && x.visible !== false;
             });
-            out.push({ id, name: String(s.name || s.id), file: s.file, builtin: true, published: true, defs,
+            out.push({ id, name: String(s.name || s.id), visible: s.visible !== false, file: s.file, builtin: true, published: !cast, defs,
                 styles: withBase(id, defs.map(x => ({ id: `${id}@${x.id}`, name: String(x.name || x.id) })), String(s.styleName || 'Original')) });
         }
-        return out;
-    } catch (e) { console.warn('No se pudo leer models/skins/skins.json', e); return []; }
+        return LISTED = out;
+    } catch (e) {       // (sin lista no habría personajes: el reparto propio, que no necesita archivos)
+        console.warn('No se pudo leer models/skins/skins.json: solo el reparto', e);
+        return CAST_LIST.map(c => ({ id: c.id, name: c.name, visible: true, builtin: true, published: false, defs: [], styles: castStyles(c.id) }));
+    }
 })());
+const inGame = async () => (await listedSkins()).filter(s => s.visible);
+// ¿Puede salir en el juego? Con su estilo. 'm' / 'f' (reparto al azar), si queda algún personaje del reparto
+const allowed = (l, id) => id === 'm' || id === 'f' ? l.some(s => !s.published) : l.some(s => s.id === id || s.styles.some(e => e.id === id));
+// Deja solo las que pueden salir (de un estilo quitado, su original); si no queda ninguna, el reparto o lo que haya
+async function onlyInGame(ids) {
+    const l = await inGame();
+    const out = [...new Set(ids.map(id => allowed(l, id) ? id : baseOf(id)).filter(id => allowed(l, id)))];
+    return out.length ? out : allowed(l, 'm') || !l.length ? ['m'] : l.map(s => s.id);
+}
+const listedCast = () => { const l = LISTED && CAST_LIST.filter(c => LISTED.some(s => s.visible && s.id === c.id)); return l && l.length ? l : CAST_LIST; };
 async function getPublished(id) {
-    const s = (await publishedSkins()).find(x => x.id === baseOf(id));
+    const s = (await listedSkins()).find(x => x.id === baseOf(id));
     if (!s) return undefined;
     // (un estilo es otro .glb, o el mismo con otros dibujos: textures = { material: imagen })
     const st = s.defs.find(x => '@' + x.id === suffix(id)), file = st?.file || s.file, url = (f) => PUB_DIR + encodeURIComponent(f);
@@ -107,25 +126,27 @@ export const CAST_LIST = [['brasa', 'Brasa', 'f', 'Martillo de fragua', 'Ala de 
     ['cornisa', 'Cornisa', 'f', 'Gancho de azotea', 'Toldo de ático']].map(([id, name, body, pick, glider]) => ({ id, name, body, pick, glider }));
 // Personaje de una skin: el suyo o, con los maniquíes 'm' / 'f' (reparto al azar), el que toca por el id del
 // jugador. null = skin subida
-export const castOf = (skinId, pid = 0) => CAST_LIST.find(c => c.id === baseOf(skinId)) || (skinId === 'm' || skinId === 'f' || !skinId ? CAST_LIST[Math.abs(pid | 0) % CAST_LIST.length] : null);
+export const castOf = (skinId, pid = 0) => CAST_LIST.find(c => c.id === baseOf(skinId)) || (skinId === 'm' || skinId === 'f' || !skinId ? listedCast()[Math.abs(pid | 0) % listedCast().length] : null);
 
 // ---------- Para los selectores (menú de torneos, Jugar…) ----------
 // Lo que elige el jugador vale para todos los modos y se aplica al momento, también en una partida en curso.
 const HUMAN_ID = 999999;   // = Human.HUMAN_ID
 // De qué personaje son el pico y el ala que van con una skin, con su estilo (una skin subida: uno del reparto por su id)
 export const gearOf = (skinId, pid = 0) => { const c = castOf(skinId, pid); return c ? c.id + (c.id === baseOf(skinId) ? suffix(skinId) : '') : castOf('m', pid).id; };
-const changed = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event('stf-skins')); };
-// [{ id, name, builtin }]: el reparto, las skins publicadas con el juego y las subidas
-export const skinChoices = async () => [...CAST_LIST.map(c => ({ id: c.id, name: c.name, builtin: true, styles: castStyles(c.id) })), ...(await publishedSkins()), ...(await listSkins()).map(s => ({ id: s.id, name: s.name, builtin: false, styles: s.styles }))];
+let mine = ['m'];         // tus skins activas, ya filtradas (activeList)
+const changed = async () => { mine = await activeList('skins', 'me'); if (typeof window !== 'undefined') window.dispatchEvent(new Event('stf-skins')); };
+// Las que salen en el juego: [{ id, name, builtin, styles }]
+export const skinChoices = inGame;
 // Picos: el primero, 'default', es «el de mi skin»
 export const pickChoices = async () => [{ id: 'default', name: 'El de mi skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'pico:' + c.id, name: c.pick, builtin: true })), ...(await listPicks()).map(p => ({ id: p.id, name: p.name, builtin: false }))];
 // Alas delta y paraguas (Gliders3D.js), igual que los picos
 export const gliderChoices = async () => [{ id: 'default', name: 'El de mi skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'ala:' + c.id, name: c.glider, builtin: true }))];
 export const chosenGlider = () => (activeIds('gliders', 'me') || ['default'])[0] || 'default';
 export function chooseGlider(id) { localStorage.setItem('stf_play_gliders_me', JSON.stringify([id])); changed(); }
-export const chosenSkin = () => { const id = (activeIds('skins', 'me') || ['m'])[0] || 'm'; return castOf(id, HUMAN_ID) ? gearOf(id, HUMAN_ID) : id; };
+// (hace falta haber esperado a skinChoices() o a skinsReady)
+export const chosenSkin = () => { const id = mine[0] || 'm'; return castOf(id, HUMAN_ID) ? gearOf(id, HUMAN_ID) : id; };
 export const chosenPick = () => (activeIds('picks', 'me') || ['default'])[0] || 'default';
-export function chooseSkin(id) { rememberStyle(id); localStorage.setItem('stf_play_skins_me', JSON.stringify([id])); changed(); }
+export function chooseSkin(id) { mine = [id]; rememberStyle(id); localStorage.setItem('stf_play_skins_me', JSON.stringify([id])); changed(); }
 export function choosePick(id) { localStorage.setItem('stf_play_picks_me', JSON.stringify([id])); changed(); }
 // Miniaturas (data URL). El 'default' de los picos: el de la skin elegida
 const thumbs = new Map();
@@ -171,9 +192,13 @@ export function activeIds(kind, who) {
 }
 export async function activeList(kind, who) {
     const ids = activeIds(kind, who);
+    if (kind === 'skins') {
+        const l = await onlyInGame(ids || ['m', 'f', ...(await inGame()).filter(s => s.published).map(s => s.id)]);
+        if (who === 'me') mine = l;
+        return l;
+    }
     if (ids) return ids;
-    if (kind === 'gliders') return ['default'];
-    return kind === 'skins' ? ['m', 'f', ...(await publishedSkins()).map(s => s.id), ...(await listSkins()).map(s => s.id)] : ['default', ...(await listPicks()).map(p => p.id)];
+    return kind === 'gliders' ? ['default'] : ['default', ...(await listPicks()).map(p => p.id)];
 }
 export async function setActive(kind, who, id, on) {
     // (de cada skin, un solo estilo)

@@ -338,7 +338,7 @@ async function swapTextures(root, textures) {
         } catch (e) { console.warn('Estilo: no se pudo cargar', url); }
     }
 }
-export async function loadStoredSkin(id) {
+export async function loadStoredSkin(id) {   // (del .glb publicado o, en el editor, de un borrador)
     if (lib.skins.has(id)) return lib.skins.get(id);
     const rec = await getSkin(id);
     if (!rec) throw new Error('No existe la skin ' + id);
