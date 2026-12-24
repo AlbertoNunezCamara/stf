@@ -1,3 +1,19 @@
 [
-    { "id": "aura", "name": "Aura", "file": "Aura.glb" }
+  { "id": "aura", "name": "Aura", "visible": true, "file": "aura.glb" },
+  { "id": "Artillera_del_BRUTO", "name": "Artillera del B.R.U.T.O.", "visible": true, "file": "Artillera_del_BRUTO"},
+  { "id": "Birdie", "name": "Birdie", "visible": true, "file": "Birdie.glb" },
+  { "id": "Bombardera_brillante", "name": "Bombardera brillante", "visible": true, "file": "Bombardera_brillante.glb" },
+  { "id": "Bombardera_chicle", "name": "Bombardera chicle", "visible": true, "file": "Bombarderachicle.glb" },
+  { "id": "mi_skin", "name": "Mi skin", "visible": true, "file": "mi_skin.glb" },
+  { "id": "Bombardera_oscura", "name": "Bombardera oscura", "visible": true, "file": "Bombardera oscura.glb" },
+  { "id": "Caballero_negro", "name": "Caballero negro", "visible": true, "file": "Caballero negro.glb" },
+  { "id": "Demonio_militar_PINK", "name": "Demonio militar - PINK", "visible": true, "file": "Demonio militar - PINK.glb" },
+  { "id": "Deriva", "name": "Deriva", "visible": true, "file": "Deriva.glb" },
+  { "id": "Diana_PIXEL_HEART", "name": "Diana - PIXEL HEART", "visible": true, "file": "Diana - PIXEL HEART.glb" },
+  { "id": "Diana", "name": "Diana", "visible": true, "file": "Diana.glb" },
+  { "id": "Dinamo", "name": "Dinamo", "visible": true, "file": "Dinamo.glb" },
+  { "id": "Enfoque", "name": "Enfoque", "visible": true, "file": "Enfoque.glb" },
+  { "id": "Lider_del_equipo_arrumacos", "name": "Líder del equipo arrumacos", "visible": true, "file": "Líder del equipo arrumacos.glb" },
+  { "id": "Lider_del_equipo_azul", "name": "Líder del equipo azul", "visible": true, "file": "Líder del equipo azul.glb" },
+  { "id": "Palito_de_pescado", "name": "Palito de pescado", "visible": true, "file": "Palito de pescado.glb" }
 ]
