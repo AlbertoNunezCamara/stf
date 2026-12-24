@@ -41,7 +41,8 @@ export const deleteSkin = (id) => tx('readwrite', st => st.delete(id));
 // (CastPicks3D.js), con id 'pico:' + el del personaje. body: maniquí sobre el que va.
 export const CAST_LIST = [['brasa', 'Brasa', 'f', 'Martillo de fragua', 'Ala de fragua'], ['marejada', 'Marejada', 'm', 'Ancla de cobre', 'Raya de cobre'], ['farolero', 'Farolero', 'm', 'Vara de farolero', 'Paraguas farol'],
     ['zumbia', 'Zumbia', 'f', 'Cuchara de miel', 'Alas de panal'], ['estafeta', 'Estafeta', 'm', 'Hélice postal', 'Correo aéreo'], ['maceta', 'Maceta', 'm', 'Azadilla trepadora', 'Flor del revés'], ['nimbo', 'Nimbo', 'f', 'Luna afilada', 'Nube de paseo'],
-    ['tictac', 'Tictac', 'm', 'Agujas de reloj', 'Paraguas de las doce'], ['voltio', 'Voltio', 'm', 'Ecualizador', 'Ala ecualizador'], ['musgo', 'Musgo', 'm', 'Cuña del bosque', 'Seta voladora']].map(([id, name, body, pick, glider]) => ({ id, name, body, pick, glider }));
+    ['tictac', 'Tictac', 'm', 'Agujas de reloj', 'Paraguas de las doce'], ['voltio', 'Voltio', 'm', 'Ecualizador', 'Ala ecualizador'], ['musgo', 'Musgo', 'm', 'Cuña del bosque', 'Seta voladora'],
+    ['cornisa', 'Cornisa', 'f', 'Gancho de azotea', 'Toldo de ático']].map(([id, name, body, pick, glider]) => ({ id, name, body, pick, glider }));
 // Personaje de una skin: el suyo o, con los maniquíes 'm' / 'f' (reparto al azar), el que toca por el id del
 // jugador. null = skin subida
 export const castOf = (skinId, pid = 0) => CAST_LIST.find(c => c.id === skinId) || (skinId === 'm' || skinId === 'f' || !skinId ? CAST_LIST[Math.abs(pid | 0) % CAST_LIST.length] : null);

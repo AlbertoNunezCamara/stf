@@ -6,7 +6,7 @@
 // Cómo se abren, se guardan y se agarran: Air3D.js.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { at, cyl, gear } from './Outfit3D.js';
+import { at, cyl, gear, finish, markFinish, pieceMaterial } from './Outfit3D.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0];
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -14,27 +14,30 @@ export const BAR_W = 0.36;          // de cada mano al centro de la barra
 const sph = (r, p, s = [1, 1, 1], n = 12) => at(new THREE.SphereGeometry(r, n, Math.round(n * 0.7)).scale(...s), p);
 const tor = (R, r, p, rot, n = 20) => at(new THREE.TorusGeometry(R, r, 6, n), p, rot);
 // Palo entre dos puntos
-function rod(p, q, r = 0.03, r1 = r, n = 7) {
+function rod(p, q, r = 0.03, r1 = r, n = 10) {
     const A = new THREE.Vector3(...p), d = new THREE.Vector3(...q).sub(A), l = d.length();
     return new THREE.CylinderGeometry(r1, r, l, n).translate(0, l / 2, 0)
         .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(l))).translate(...p);
 }
 // Superficie f(u, v) -> [x, y, z] con un color por casilla: col(u, v) -> color
 function sheet(f, nu, nv, col) {
-    const pos = [], idx = [], cols = [], c = new THREE.Color();
+    nu *= 2; nv *= 2;                // (bordes de color y curvas más finos)
+    const pos = [], idx = [], cols = [], mk = [], c = new THREE.Color();
     for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) pos.push(...f(i / nu, j / nv));
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
         const a = i * (nv + 1) + j, b = a + nv + 1;
         idx.push(a, a + 1, b, b, a + 1, b + 1);
         const k = [].concat(col((i + 0.5) / nu, (j + 0.5) / nv));
         c.set(k[0]).multiplyScalar(k[1] || 1);
-        for (let n = 0; n < 6; n++) cols.push(c.r, c.g, c.b);
+        let m = finish(k[0], k[1]); if (m[1] > 0.1) m = [0.5, 0.2, 1];      // (tela, aunque sea dorada)
+        for (let n = 0; n < 6; n++) { cols.push(c.r, c.g, c.b); mk.push(...m); }
     }
     let g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx); g.computeVertexNormals();
     g = g.toNonIndexed();
     g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    g.setAttribute('mk', new THREE.Float32BufferAttribute(mk, 3));
     return g;
 }
 // Media ala (x > 0). u: de la quilla a la punta; v: del borde de delante al de atrás
@@ -48,6 +51,9 @@ function wing({ span = 2.3, nose = 1.05, tail = -0.75, tip = -0.55, chord = 0.18
 // Triángulo con la barra de las manos y la quilla
 function frame(a, c1, c2, { nose = 1.0, tail = -0.7, w = 0.52 } = {}) {
     a('frame', c1, [rod([-w, 0, 0], [w, 0, 0], 0.032), rod([-w, 0, 0], [0, HW, 0.1], 0.024), rod([w, 0, 0], [0, HW, 0.1], 0.024), rod([0, HW, nose], [0, HW, tail], 0.036, 0.026)]);
+    // Tirantes de acero de la barra al morro y a la cola, con sus topes
+    a('frame', '#c8d3dd', [-1, 1].flatMap(s => [rod([s * w, 0, 0], [0, HW, nose * 0.92], 0.007, 0.007, 5), rod([s * w, 0, 0], [0, HW, tail * 0.92], 0.007, 0.007, 5)]));
+    a('frame', c2, [sph(0.055, [0, HW, 0.1]), cyl(0.05, 0.05, 0.05, [0, HW, nose * 0.92], H, 14), cyl(0.045, 0.045, 0.05, [0, HW, tail * 0.92], H, 14)]);
     a('frame', c2, [-1, 1].flatMap(s => [rod([s * (BAR_W - 0.11), 0, 0], [s * (BAR_W + 0.11), 0, 0], 0.045), sph(0.05, [s * w, 0, 0], [1, 1, 1], 8)]));
 }
 const edge = (a, f, color, r = 0.032, n = 6, v = 0) => a('L', color, [...Array(n)].map((_, i) => rod(f(i / n, v), f((i + 1) / n, v), r)));
@@ -146,22 +152,34 @@ const G = {
         a('top', '#78b347', [0.1, 0.17, 0.58, 0.62, 0.88].map((u, i) => sph(0.12 + i % 2 * 0.05, f(u, 0.92), [1.2, 0.5, 1.2], 8)));
         a('frame', '#efe2c6', rod([0, -0.3, 0], [0, TOP - 0.35, 0], 0.05, 0.075)); a('frame', '#7a5433', [-0.08, 0.02, 0.12, 0.22].map(y => tor(0.055, 0.018, [0, y, 0], H, 10))); a('frame', '#78b347', [sph(0.085, [0, -0.32, 0], [1, 0.8, 1], 9), tor(0.075, 0.03, [0, 0.85, 0], H, 10)]);
     }],
+    cornisa: ['barra', (a, s) => {      // toldo de ático: lona a rayas con faldón de ondas, banderines y farolillos
+        const f = (u, v) => [2.2 * u, HW + 0.12 - 0.26 * u * u + 0.2 * Math.sin(PI * v) * (1 - u * 0.4) + 0.02 * Math.abs(Math.sin(PI * 6 * u)), lerp(0.85 - 0.3 * u, -0.7 + 0.15 * u, v)];
+        const raya = (u) => Math.floor(u * 6) % 2 ? '#f6ead6' : '#ef6a5a';
+        s('L', sheet(f, 18, 8, (u, v) => v < 0.07 ? '#1f6f78' : raya(u)));
+        s('L', sheet((u, v) => { const p = f(u, 1); return [p[0], p[1] - v * (0.1 + 0.13 * Math.abs(Math.sin(PI * 6 * u))), p[2] - 0.05 * v]; }, 36, 2, raya));
+        edge(a, f, '#1f6f78', 0.036); edge(a, f, '#1f6f78', 0.022, 6, 1); a('L', '#1f6f78', [0, 1, 2, 3].map(i => rod(f(1, i / 4), f(1, (i + 1) / 4), 0.028)));
+        frame(a, '#1f6f78', '#f4c95d', { nose: 0.8, tail: -0.65 });
+        const hilo = (t) => { const A = f(0.06, 0), B = f(0.94, 0); return [lerp(A[0], B[0], t), lerp(A[1], B[1], t) - 0.26 * Math.sin(PI * t) - 0.04, lerp(A[2], B[2], t)]; };
+        a('L', '#3d4450', [...Array(8)].map((_, i) => rod(hilo(i / 8), hilo((i + 1) / 8), 0.009, 0.009, 5)));
+        a('L', '#fff3c4', [1, 3, 5, 7].map(i => { const p = hilo(i / 8); return sph(0.055, [p[0], p[1] - 0.06, p[2]], [1, 1.2, 1]); }), 1.8);
+        for (const [i, c] of [[2, '#f4c95d'], [4, '#6fe0bd'], [6, '#f4c95d']]) { const p = hilo(i / 8); a('L', c, at(new THREE.ConeGeometry(0.075, 0.17, 3).scale(1, 1, 0.15), [p[0], p[1] - 0.09, p[2]], [PI, 0, 0])); }
+    }],
 };
 
-const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.02, side: THREE.DoubleSide });
+const mat = pieceMaterial(1.2, 'position.xzy * 0.6');
 const cache = new Map();
 function build(id) {
     const [grip, make, fold] = G[id], parts = { frame: [], L: [], top: [] };
     const s = (part, g) => parts[part].push(g);
     const a = (part, color, geos, glow = 1) => {
-        const c = new THREE.Color(color).multiplyScalar(glow);
+        const c = new THREE.Color(color).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
         for (let q of [].concat(geos)) {
             if (q.index) q = q.toNonIndexed();
             q.deleteAttribute('uv'); q.clearGroups();
             const col = new Float32Array(q.attributes.position.count * 3);
             for (let i = 0; i < col.length; i += 3) c.toArray(col, i);
             q.setAttribute('color', new THREE.BufferAttribute(col, 3));
-            parts[part].push(q);
+            parts[part].push(markFinish(q, mk));
         }
     };
     make(a, s);

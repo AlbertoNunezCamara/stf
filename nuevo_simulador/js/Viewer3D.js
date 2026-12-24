@@ -32,6 +32,7 @@ import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
 import { poseAir, groundGlider } from './Air3D.js';
 import { poseDowned, isDowned, lifting } from './Downed3D.js';   // derribados y a cuestas
 import { gliderIds } from './Gliders3D.js';
+import { CONSUMABLES, consumableModel, poseConsumable } from './Consumables3D.js';   // vendas, botiquín, bebidas… y cómo se usan
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
@@ -79,28 +80,8 @@ function makeHeldItems() {
     pick.add(box(0.07, 0.07, 1.2, 0, 0, 0.35, wood), box(0.12, 0.85, 0.12, 0, 0, 0.95, itemMat('#8b5cf6', { metalness: 0.5, roughness: 0.4 })),
         box(0.08, 0.2, 0.08, 0, 0.5, 0.95, metal), box(0.08, 0.2, 0.08, 0, -0.5, 0.95, metal));
     items.PICKAXE = pick;
-    // Curaciones
-    const medkit = new THREE.Group();
-    medkit.add(box(0.5, 0.32, 0.4, 0, 0, 0.2, itemMat('#f8fafc')), box(0.08, 0.34, 0.26, 0, 0, 0.2, itemMat('#dc2626')), box(0.08, 0.34, 0.08, 0, 0, 0.2, itemMat('#dc2626')));
-    medkit.children[2].scale.set(1, 0.3, 3.2);
-    items.MEDKIT = medkit;
-    const bandage = new THREE.Group();
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
-    roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
-    bandage.add(roll);
-    items.BANDAGE = bandage;
-    const potion = (r, h, color) => {
-        const g = new THREE.Group();
-        const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 12), itemMat(color, { emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: 0.85 }));
-        glass.rotation.x = Math.PI / 2; glass.position.z = h / 2;
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.1, 8), metal);
-        cap.rotation.x = Math.PI / 2; cap.position.z = h + 0.05;
-        g.add(glass, cap);
-        return g;
-    };
-    items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
-    items.BIG_SHIELD = potion(0.16, 0.42, '#2563eb');
-    items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
+    // Consumibles (Consumables3D.js)
+    for (const k of CONSUMABLES) items[k] = consumableModel(k);
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
     plan.add(box(0.6, 0.6, 0.04, 0, 0, 0.3, itemMat('#56c8ff', { transparent: true, opacity: 0.7, emissive: '#1e90ff', emissiveIntensity: 0.5 })));
@@ -1098,7 +1079,7 @@ export class Viewer3D {
     // Manos al objeto y objeto a la mano: los brazos del personaje no miden lo mismo que los del muñeco
     // de cajas, así que primero se estiran hacia donde el muñeco pone el objeto (IK) y luego el objeto
     // se mueve hasta donde ha quedado la mano de verdad (sin cambiar hacia dónde apunta)
-    gripItem(a, kind, item) {
+    gripItem(a, kind, item, now = Date.now()) {
         const sk = a.sk, V = THREE.Vector3;
         const end = (arm) => arm.localToWorld(new V(0, -0.86, 0));
         const palm = (side) => {     // un poco más allá de la muñeca, en la palma
@@ -1149,6 +1130,10 @@ export class Viewer3D {
             a.gripC = { item, pos: item.position.clone(), grip, support };
         } else if (kind === 'PICKAXE') {
             this.pickPose(a, item, reachPalm);
+        } else if (item.userData.parts) {
+            const fresh = a.healFrame !== a.skFrame;
+            a.healFrame = a.skFrame;
+            poseConsumable(a, item, now, fresh);
         } else {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
