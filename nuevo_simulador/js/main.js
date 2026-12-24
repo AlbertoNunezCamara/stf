@@ -1872,7 +1872,25 @@ function launchTournament(playerDataList, config) {
 // cada partida; returnToQueueCallback es una función; lastAttacker es otro MatchPlayer y
 // puede formar un ciclo real A<->B si se atacaron mutuamente) y las deja como IDs simples
 // para poder re-enlazarlas en rehydrateMatch().
+//
+// Los campos de paso ('_...') de un jugador o de la partida pueden llevar dentro algo que no se puede guardar:
+// un rival (_bf, _ninety), una casa con su mapa de puertas (_enter), la puerta que acaba de cruzar (_thru) o el
+// objeto que está picando (_weakRef). Con la vista 3D montada, los del mundo llevan además sus mallas (vis /
+// _vis) y el guardado entero fallaba por circular. Se quita el campo ENTERO y la IA lo vuelve a calcular: a
+// medias (sin el rival o la puerta dentro) daba error al continuar.
+function holdsLive(v, depth = 4) {
+    if (!v || typeof v !== 'object') return false;
+    if (v instanceof MatchPlayer || v instanceof Map || v instanceof Set) return true;
+    if (v.isObject3D || v.vis || v._vis) return true;
+    if (v.id !== undefined && World.objects && World.objects[v.id] === v) return true;   // árbol, roca, coche...
+    if (v.static && v.kind) return true;                                                // pieza de un edificio
+    if (depth <= 0) return false;
+    for (const k in v) if (k !== 'lastAttacker' && holdsLive(v[k], depth - 1)) return true;   // (lastAttacker va como id)
+    return false;
+}
+
 function matchCheckpointReplacer(key, value) {
+    if (key === 'vis' || key === '_vis') return undefined;   // mallas de la vista 3D: nunca
     if (key === 'globalPlayer' || key === 'allPlayersInTournament' || key === 'returnToQueueCallback') return undefined;
     if (key === 'lastAttacker') return value ? value.id : null;
     // Cualquier otra referencia a un rival (la IA apunta en cada jugador a quién dispara, a quién presiona...):
@@ -1885,6 +1903,7 @@ function matchCheckpointReplacer(key, value) {
     if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_bRoute' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
     // Cerebro de la IA (memoria con referencias a otros jugadores, pizarra del dúo): se rehace solo
     if (key === 'brain' || key === 'shootTarget' || key === '_aimAt' || key === '_moveGoal' || key === '_byId' || key === '_boards') return undefined;
+    if (key[0] === '_' && (this instanceof MatchPlayer || this instanceof Match) && holdsLive(value)) return undefined;
     // alivePlayers/deadPlayers son los mismos MatchPlayer que participants: se guardan solo sus ids
     // (antes se guardaba cada jugador dos veces). rehydrateMatch() acepta ids u objetos.
     if ((key === 'alivePlayers' || key === 'deadPlayers') && Array.isArray(value)) {
