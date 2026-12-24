@@ -32,6 +32,7 @@ import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
 import { poseAir, groundGlider } from './Air3D.js';
 import { poseDowned, isDowned, lifting } from './Downed3D.js';   // derribados y a cuestas
 import { gliderIds } from './Gliders3D.js';
+import { hasHealPose, poseHeal } from './HealPose3D.js';   // beber el escudo y vendarse
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
@@ -79,16 +80,15 @@ function makeHeldItems() {
     pick.add(box(0.07, 0.07, 1.2, 0, 0, 0.35, wood), box(0.12, 0.85, 0.12, 0, 0, 0.95, itemMat('#8b5cf6', { metalness: 0.5, roughness: 0.4 })),
         box(0.08, 0.2, 0.08, 0, 0.5, 0.95, metal), box(0.08, 0.2, 0.08, 0, -0.5, 0.95, metal));
     items.PICKAXE = pick;
-    // Curaciones
-    const medkit = new THREE.Group();
-    medkit.add(box(0.5, 0.32, 0.4, 0, 0, 0.2, itemMat('#f8fafc')), box(0.08, 0.34, 0.26, 0, 0, 0.2, itemMat('#dc2626')), box(0.08, 0.34, 0.08, 0, 0, 0.2, itemMat('#dc2626')));
-    medkit.children[2].scale.set(1, 0.3, 3.2);
-    items.MEDKIT = medkit;
-    const bandage = new THREE.Group();
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
-    roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
-    bandage.add(roll);
-    items.BANDAGE = bandage;
+    // Curaciones: la vida se cura con las vendas en la mano y el escudo con el mini escudo (HealPose3D.js las anima)
+    const bandage = () => {
+        const g = new THREE.Group(), roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
+        roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
+        g.add(roll);
+        return g;
+    };
+    items.BANDAGE = bandage();
+    items.MEDKIT = bandage();
     const potion = (r, h, color) => {
         const g = new THREE.Group();
         const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 12), itemMat(color, { emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: 0.85 }));
@@ -99,7 +99,7 @@ function makeHeldItems() {
         return g;
     };
     items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
-    items.BIG_SHIELD = potion(0.16, 0.42, '#2563eb');
+    items.BIG_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
@@ -1149,6 +1149,10 @@ export class Viewer3D {
             a.gripC = { item, pos: item.position.clone(), grip, support };
         } else if (kind === 'PICKAXE') {
             this.pickPose(a, item, reachPalm);
+        } else if (hasHealPose(kind)) {
+            const fresh = a.healFrame !== a.skFrame;
+            a.healFrame = a.skFrame;
+            poseHeal(a, kind, item, Date.now(), fresh);
         } else {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
