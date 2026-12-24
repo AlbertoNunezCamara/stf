@@ -33,7 +33,33 @@ async function listAll() {
 }
 export const listSkins = async () => (await listAll()).filter(s => s.kind !== 'pick');
 export const listPicks = async () => (await listAll()).filter(s => s.kind === 'pick');
-export const getSkin = (id) => tx('readonly', st => st.get(id));
+
+// Skins publicadas con el juego: models/skins/skins.json, [{ id, name, file }] (ver LEEME.md de esa carpeta).
+// Aquí su id lleva delante 'pub:'. El .glb solo se descarga cuando hace falta esa skin.
+const PUB = 'pub:', PUB_DIR = new URL('../models/skins/', import.meta.url).href;
+let pubP = null;
+export const publishedSkins = () => pubP || (pubP = (async () => {
+    try {
+        const r = await fetch(PUB_DIR + 'skins.json', { cache: 'no-cache' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const seen = new Set(), out = [];
+        for (const s of await r.json()) {
+            const ok = s && /^[\w-]+$/.test(s.id) && /^[^/\\]+\.glb$/i.test(s.file) && !seen.has(s.id);
+            if (!ok) { console.warn('skins.json: entrada no válida o repetida', s); continue; }
+            seen.add(s.id);
+            out.push({ id: PUB + s.id, name: String(s.name || s.id), file: s.file, builtin: true, published: true });
+        }
+        return out;
+    } catch (e) { console.warn('No se pudo leer models/skins/skins.json', e); return []; }
+})());
+async function getPublished(id) {
+    const s = (await publishedSkins()).find(x => x.id === id);
+    if (!s) return undefined;
+    const r = await fetch(PUB_DIR + encodeURIComponent(s.file));
+    if (!r.ok) throw new Error(`No está el archivo models/skins/${s.file}`);
+    return { ...s, data: await r.arrayBuffer() };
+}
+export const getSkin = (id) => String(id).startsWith(PUB) ? getPublished(id) : tx('readonly', st => st.get(id));
 export const putSkin = (skin) => tx('readwrite', st => st.put(skin));
 export const deleteSkin = (id) => tx('readwrite', st => st.delete(id));
 
@@ -51,8 +77,8 @@ export const castOf = (skinId, pid = 0) => CAST_LIST.find(c => c.id === skinId) 
 // Lo que elige el jugador vale para todos los modos y se aplica al momento, también en una partida en curso.
 const HUMAN_ID = 999999;   // = Human.HUMAN_ID
 const changed = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event('stf-skins')); };
-// [{ id, name, builtin }]: el reparto y las skins subidas
-export const skinChoices = async () => [...CAST_LIST.map(c => ({ id: c.id, name: c.name, builtin: true })), ...(await listSkins()).map(s => ({ id: s.id, name: s.name, builtin: false }))];
+// [{ id, name, builtin }]: el reparto, las skins publicadas con el juego y las subidas
+export const skinChoices = async () => [...CAST_LIST.map(c => ({ id: c.id, name: c.name, builtin: true })), ...(await publishedSkins()), ...(await listSkins()).map(s => ({ id: s.id, name: s.name, builtin: false }))];
 // Picos: el primero, 'default', es «el de mi skin»
 export const pickChoices = async () => [{ id: 'default', name: 'El de mi skin', builtin: true }, ...CAST_LIST.map(c => ({ id: 'pico:' + c.id, name: c.pick, builtin: true })), ...(await listPicks()).map(p => ({ id: p.id, name: p.name, builtin: false }))];
 // Alas delta y paraguas (Gliders3D.js), igual que los picos
@@ -109,7 +135,7 @@ export async function activeList(kind, who) {
     const ids = activeIds(kind, who);
     if (ids) return ids;
     if (kind === 'gliders') return ['default'];
-    return kind === 'skins' ? ['m', 'f', ...(await listSkins()).map(s => s.id)] : ['default', ...(await listPicks()).map(p => p.id)];
+    return kind === 'skins' ? ['m', 'f', ...(await publishedSkins()).map(s => s.id), ...(await listSkins()).map(s => s.id)] : ['default', ...(await listPicks()).map(p => p.id)];
 }
 export async function setActive(kind, who, id, on) {
     const ids = new Set(await activeList(kind, who));
