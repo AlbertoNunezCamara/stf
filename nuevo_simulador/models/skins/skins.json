@@ -1,1 +1,3 @@
-[]
+[
+    { "id": "aura", "name": "Aura", "file": "aura.glb" }
+]
