@@ -2,8 +2,11 @@
 # encima de blend_a_glb.bat. A mano:
 #   blender -b --disable-autoexec personaje.blend -P blend_a_glb.py -- [--salida X.glb] [--textura 1024]
 #                                                                       [--rugosidad 0.8] [--clave Nombre=1]
+#                                                                       [--credito "mía"] [--carpeta DIR]
+# Con --credito (o la variable STF_CREDITO, que pregunta el .bat) la skin entra en el juego: el .glb va a
+# models/skins con un nombre válido y su línea a skins.json. Sin él, solo sale el .glb al lado del .blend.
 # El .blend no se modifica. Usa solo modelos tuyos o con licencia que lo permita.
-import argparse, os, re, sys
+import argparse, json, os, re, sys, unicodedata
 import bpy
 
 ap = argparse.ArgumentParser(prog='blend_a_glb')
@@ -11,6 +14,8 @@ ap.add_argument('--salida')
 ap.add_argument('--textura', type=int, default=1024, help='lado máximo de las texturas')
 ap.add_argument('--rugosidad', type=float, default=0.8)
 ap.add_argument('--clave', action='append', default=[], help='valor de una Shape Key: Nombre=1')
+ap.add_argument('--credito', default=os.environ.get('STF_CREDITO', ''), help='autor y licencia: sin esto no entra en el juego')
+ap.add_argument('--carpeta', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nuevo_simulador', 'models', 'skins'))
 op = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
 avisos = []
 
@@ -94,8 +99,43 @@ def fija_claves(o):      # deja la malla con la forma que tenga puesta y quita l
     me.vertices.foreach_set('co', co)
     me.update()
 
+def valido(nombre):      # «Mi Skin (Niño)» -> mi_skin_nino
+    s = unicodedata.normalize('NFKD', nombre).encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]+', '_', s).strip('_') or 'skin'
+
+class Registro:          # models/skins/skins.json: se lee antes de exportar, para no dejar nada a medias
+    def __init__(self, nombre):
+        self.ruta = os.path.join(os.path.abspath(op.carpeta), 'skins.json')
+        try:
+            with open(self.ruta, encoding='utf-8-sig') as f: self.texto = f.read()
+            self.lista = json.loads(self.texto)
+            assert isinstance(self.lista, list)
+        except Exception as e: sys.exit(f'✖ No puedo leer {self.ruta}, arréglalo antes: {e}')
+        self.nombre = ' '.join(nombre.split())
+        self.id = b = valido(nombre); n = 2
+        # (la misma skin otra vez: se actualiza. Un personaje propio con ese nombre, o un archivo ajeno: mi_skin_2)
+        while True:
+            self.ya = next((s for s in self.lista if s.get('id') == self.id), None)
+            if self.ya and self.ya.get('file'): self.archivo = self.ya['file']; break
+            self.archivo = self.id + '.glb'
+            if not self.ya and not any(self.archivo.lower() == str(x.get('file', '')).lower() for s in self.lista for x in [s, *s.get('styles', [])]): break
+            self.id = f'{b}_{n}'; n += 1
+        self.glb = os.path.join(os.path.dirname(self.ruta), self.archivo)
+
+    def apunta(self):
+        if self.ya: return f'actualizada en skins.json (id «{self.id}»; su nombre y su visible, como estaban)'
+        linea = json.dumps({'id': self.id, 'name': self.nombre, 'visible': True, 'file': self.archivo, 'credit': op.credito.strip()}, ensure_ascii=False)
+        i = self.texto.rindex(']')
+        nuevo = self.texto[:i].rstrip() + (',' if self.lista else '') + '\n    { ' + linea[1:-1] + ' }\n' + self.texto[i:]
+        assert len(json.loads(nuevo)) == len(self.lista) + 1
+        with open(self.ruta + '.tmp', 'w', encoding='utf-8', newline='\n') as f: f.write(nuevo)
+        os.replace(self.ruta + '.tmp', self.ruta)
+        return f'añadida a skins.json (id «{self.id}», nombre «{self.nombre}», visible)'
+
 def main():
     if not bpy.data.filepath: sys.exit('✖ No hay ningún .blend abierto')
+    nombre = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+    reg = Registro(nombre) if op.credito.strip() and not op.salida else None
     vl = bpy.context.view_layer
     visibles = [o for o in vl.objects if o.visible_get()]
     mallas = [o for o in visibles if o.type == 'MESH' and o.find_armature()]
@@ -111,16 +151,20 @@ def main():
         for uv in [u.name for u in o.data.uv_layers if not u.active_render]: o.data.uv_layers.remove(o.data.uv_layers[uv])
     for o in vl.objects: o.select_set(o in mallas or o in esq)
     vl.objects.active = next(iter(esq))
-    destino = os.path.abspath(op.salida or os.path.splitext(bpy.data.filepath)[0] + '.glb')
+    destino = os.path.abspath(op.salida or os.path.join(os.path.dirname(bpy.data.filepath), valido(nombre) + '.glb'))
+    if reg: destino = reg.glb
+    tmp = destino[:-4] + '.tmp.glb'      # (si algo falla, no se pisa el que hubiera)
     pide = dict(export_format='GLB', use_selection=True, export_skins=True, export_animations=False, export_morph=False,
                 export_vertex_color='NONE', export_rest_position_armature=True, export_yup=True)
     hay = bpy.ops.export_scene.gltf.get_rna_type().properties.keys()
-    bpy.ops.export_scene.gltf(filepath=destino, **{k: v for k, v in pide.items() if k in hay})
+    bpy.ops.export_scene.gltf(filepath=tmp, **{k: v for k, v in pide.items() if k in hay})
     tris = sum(len(p.vertices) - 2 for o in mallas for p in o.data.polygons)
+    os.replace(tmp, destino)
     mb = os.path.getsize(destino) / 1e6
     if tris > 20000: avisos.append(f'{tris} triángulos: para publicarla mejor menos de 20.000')
     if mb > 5: avisos.append(f'{mb:.1f} MB: para publicarla mejor menos de 5')
     print(f'\n✔ {destino}\n  {len(mallas)} mallas, {tris} triángulos, {mb:.1f} MB')
+    print('  ' + reg.apunta() if reg else '  No está en el juego: solo es el archivo .glb')
     for a in avisos: print('  ⚠ ' + a)
 
 try: main()

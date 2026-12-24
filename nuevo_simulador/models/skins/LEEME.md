@@ -2,7 +2,13 @@
 
 `skins.json` es la lista de todas las skins. **Lo que no esté en ella no aparece en el juego**, y lo que está se
 oculta con `"visible": false` (también un estilo suelto). Los personajes propios (Brasa, Marejada…) no llevan
-`file` porque se hacen por código; los demás necesitan su `.glb` en esta carpeta. Para añadir uno:
+`file` porque se hacen por código; los demás necesitan su `.glb` en esta carpeta.
+
+**Desde Blender, automático:** arrastra el `.blend` encima de `herramientas/blend_a_glb.bat` y escribe el autor y la
+licencia (se guardan en `credit`). Crea aquí el `.glb` con un nombre válido y añade su línea. Si repites la misma, solo
+cambia el `.glb`. En blanco, no entra en el juego: deja el `.glb` al lado del `.blend`.
+
+**A mano:**
 
 1. Copia aquí el `.glb` (nombre sin espacios ni acentos; mejor si pesa menos de 5 MB).
 2. Añade su línea a `skins.json`:
