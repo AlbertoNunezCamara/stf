@@ -5,7 +5,6 @@
 //    su rareza (armas) para verlo de lejos; la munición es una cajita verde.
 import * as THREE from 'three';
 import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
-import { consumableModel } from './Consumables3D.js';
 
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
@@ -219,9 +218,8 @@ export class FloorLootView {
         } else {
             const key = l.type === 'ITEM' ? l.name : l.type;
             const col = l.type === 'ITEM' ? '#e2e8f0' : (RARITY_COL[l.rarity] || RARITY_COL.COMUN);
-            // (los consumibles, con su modelo; las armas, con su icono)
-            const model = l.type === 'ITEM' && consumableModel(key), sp = model || new THREE.Sprite(spriteMat(key));
-            sp.scale.setScalar(model ? 1.5 : l.type === 'ITEM' ? 0.75 : 1.1);
+            const sp = new THREE.Sprite(spriteMat(key));
+            sp.scale.setScalar(l.type === 'ITEM' ? 0.75 : 1.1);
             sp.position.y = 0.6;
             g.add(sp);
             spin = sp;
@@ -247,7 +245,7 @@ export class FloorLootView {
             if (!v) { v = this.make(it); this.items.set(it.id, v); }
             const t = now / 1000 + v.phase;
             if (v.ammo) v.spin.rotation.y = t * 0.8;
-            else { v.spin.position.y = 0.6 + Math.sin(t * 2.2) * 0.08; if (!v.spin.isSprite) v.spin.rotation.y = t * 1.1; }
+            else v.spin.position.y = 0.6 + Math.sin(t * 2.2) * 0.08;
         }
         for (const [id, v] of this.items) {
             if (seen.has(id)) continue;
