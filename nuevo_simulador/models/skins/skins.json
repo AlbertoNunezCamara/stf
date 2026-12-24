@@ -1,11 +1,17 @@
 [
-  { "id": "aura", "name": "Aura", "visible": true, "file": "aura.glb" },
-  { "id": "Artillera_del_BRUTO", "name": "Artillera del B.R.U.T.O.", "visible": true, "file": "Artillera_del_BRUTO"},
+  { "id": "Agente_del_caos", "name": "Agente del caos", "visible": true, "file": "Agente_del_caos.glb" },
+  { "id": "Artillera_del_BRUTO", "name": "Artillera del B.R.U.T.O.", "visible": true, "file": "Artillera_del_BRUTO.glb" },
+  { "id": "Aura", "name": "Aura", "visible": true, "file": "Aura.glb" },
+  { "id": "Azar", "name": "Azar", "visible": true, "file": "Azar.glb" },
   { "id": "Birdie", "name": "Birdie", "visible": true, "file": "Birdie.glb" },
   { "id": "Bombardera_brillante", "name": "Bombardera brillante", "visible": true, "file": "Bombardera_brillante.glb" },
   { "id": "Bombardera_chicle", "name": "Bombardera chicle", "visible": true, "file": "Bombardera_chicle.glb" },
   { "id": "Bombardera_oscura", "name": "Bombardera oscura", "visible": true, "file": "Bombardera_oscura.glb" },
+  { "id": "Bruja_surfera_SURF_DEMON", "name": "Bruja surfera - SURF DEMON", "visible": true, "file": "Bruja_surfera_SURF_DEMON.glb" },
+  { "id": "Bruja_surfera", "name": "Bruja surfera", "visible": true, "file": "Bruja_surfera.glb" },
   { "id": "Caballero_negro", "name": "Caballero negro", "visible": true, "file": "Caballero_negro.glb" },
+  { "id": "Comandante_comodona", "name": "Comandante comodona", "visible": true, "file": "Comandante_comodona.glb" },
+  { "id": "Criogenica", "name": "Criogénica", "visible": true, "file": "Criogénica.glb" },
   { "id": "Demonio_militar", "name": "Demonio militar", "visible": true, "file": "Demonio_militar.glb" },
   { "id": "Demonio_militar_PINK", "name": "Demonio militar - PINK", "visible": true, "file": "Demonio_militar_PINK.glb" },
   { "id": "Deriva", "name": "Deriva", "visible": true, "file": "Deriva.glb" },
@@ -13,7 +19,9 @@
   { "id": "Diana", "name": "Diana", "visible": true, "file": "Diana.glb" },
   { "id": "Dinamo", "name": "Dinamo", "visible": true, "file": "Dinamo.glb" },
   { "id": "Enfoque", "name": "Enfoque", "visible": true, "file": "Enfoque.glb" },
+  { "id": "Enviada", "name": "Enviada", "visible": true, "file": "Enviada.glb" },
   { "id": "Lider_del_equipo_arrumacos", "name": "Líder del equipo arrumacos", "visible": true, "file": "Líder_del_equipo_arrumacos.glb" },
   { "id": "Lider_del_equipo_azul", "name": "Líder del equipo azul", "visible": true, "file": "Líder_del_equipo_azul.glb" },
-  { "id": "Palito_de_pescado", "name": "Palito de pescado", "visible": true, "file": "Palito_de_pescado.glb" }
+  { "id": "Palito_de_pescado", "name": "Palito de pescado", "visible": true, "file": "Palito_de_pescado.glb" },
+  { "id": "Silencio_Agente_doble_SHADOW_HUSH", "name": "Silencio Agente doble - SHADOW HUSH", "visible": true, "file": "Silencio_Agente_doble_SHADOW_HUSH.glb" }
 ]
