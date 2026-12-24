@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { at, cyl, gear, finish, markFinish, pieceMaterial } from './Outfit3D.js';
+import { recolor } from './castStyles.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0];
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -169,10 +170,10 @@ const G = {
 const mat = pieceMaterial(1.2, 'position.xzy * 0.6');
 const cache = new Map();
 function build(id) {
-    const [grip, make, fold] = G[id], parts = { frame: [], L: [], top: [] };
+    const [grip, make, fold] = G[id.split('@')[0]], re = recolor(id), parts = { frame: [], L: [], top: [] };
     const s = (part, g) => parts[part].push(g);
     const a = (part, color, geos, glow = 1) => {
-        const c = new THREE.Color(color).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
+        const c = new THREE.Color(re(color)).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
         for (let q of [].concat(geos)) {
             if (q.index) q = q.toNonIndexed();
             q.deleteAttribute('uv'); q.clearGroups();
@@ -197,12 +198,12 @@ function build(id) {
     return { grip, fold: fold || (grip === 'mango' ? 'copa' : 'ala'), geo };
 }
 // Cómo se pliega: 'ala' | 'copa' | 'nube' (también decide cómo suena: play/Sound.js)
-export const gliderFold = (id) => { const g = G[String(id).replace(/^ala:/, '')]; return !g ? 'ala' : g[2] || (g[0] === 'mango' ? 'copa' : 'ala'); };
+export const gliderFold = (id) => { const g = G[String(id).replace(/^ala:|@.*$/g, '')]; return !g ? 'ala' : g[2] || (g[0] === 'mango' ? 'copa' : 'ala'); };
 export const gliderIds = Object.keys(G).map(k => 'ala:' + k);
-// Ala o paraguas ('ala:' + id del personaje): grupo nuevo con la geometría compartida. userData: { grip, fold, parts }
+// Ala o paraguas ('ala:' + id del personaje, y su estilo si lleva: 'ala:brasa@escarcha'): grupo nuevo con la geometría compartida. userData: { grip, fold, parts }
 export function gliderModel(id) {
     const k = String(id).replace(/^ala:/, '');
-    if (!G[k]) return null;
+    if (!G[k.split('@')[0]]) return null;
     if (!cache.has(k)) cache.set(k, build(k));
     const d = cache.get(k), out = new THREE.Group(), parts = {};
     for (const [n, g] of Object.entries(d.geo)) {

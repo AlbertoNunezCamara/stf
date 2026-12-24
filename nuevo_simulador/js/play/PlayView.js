@@ -18,6 +18,7 @@ import { badgeHtml, paintBadge } from './pointsBadge.js';
 import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
+import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
 
@@ -857,6 +858,7 @@ export class PlayView extends Viewer3D {
                     <label>Sensibilidad <input type="range" min="0.2" max="3" step="0.05" data-el="sens"><span data-el="sensv"></span></label>
                     <label>Al apuntar <input type="range" min="0.2" max="1.2" step="0.05" data-el="adss"><span data-el="adsv"></span></label>
                     <div class="ph-lock-ctl" data-el="ctl">⌨️ Cambiar controles</div>
+                    <div class="ph-lock-ctl" data-el="look">👕 Skin, pico y ala delta</div>
                 </div>
             </div>`;
         this.container.appendChild(hud);
@@ -919,6 +921,7 @@ export class PlayView extends Viewer3D {
         for (const n of [sens, adss]) n.addEventListener('keydown', (e) => e.stopPropagation());
         q('lockgo').addEventListener('click', () => this.lockPointer && this.lockPointer());
         q('ctl').addEventListener('click', () => Controls.openControls());
+        q('look').addEventListener('click', () => openLook());
         Controls.onChange(() => { this._hudCache = {}; });   // las teclas que enseña el HUD se redibujan
     }
 

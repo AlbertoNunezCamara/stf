@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { recolor } from './castStyles.js';
 
 const PI = Math.PI, HEAD_C = 1.56;   // centro desde el que crece la cabeza
 
@@ -270,8 +271,8 @@ function band(a, b, h, t, p) {
 }
 
 class Kit {
-    constructor(skel, body, team, hair) {
-        this.hair = hair;
+    constructor(skel, body, team, hair, re = (c) => c) {
+        this.hair = hair; this.re = re;   // (re: los colores del estilo, castStyles.js)
         this.idx = Object.fromEntries(skel.bones.map((b, i) => [b.name, i])); this.team = team; this.list = [];
         const inv = (n) => skel.boneInverses[this.idx[n]].clone().invert().elements[12];
         this.sh = inv('upperarm_l'); this.el = inv('lowerarm_l'); this.wr = inv('hand_l');
@@ -280,7 +281,7 @@ class Kit {
     // glow: el color brilla (con el bloom)
     add(bone, color, geos, glow = 1, bone2 = null, w2 = null) {
         const mk = finish(color, glow, color === this.hair ? [0.5, 0, 2] : undefined);
-        const c = new THREE.Color(color === 'T' ? this.team : color).multiplyScalar(glow), i0 = this.idx[bone], tl = this.idx.thigh_l, tr = this.idx.thigh_r;
+        const c = new THREE.Color(color === 'T' ? this.team : this.re(color)).multiplyScalar(glow), i0 = this.idx[bone], tl = this.idx.thigh_l, tr = this.idx.thigh_r;
         if (i0 == null) return;
         for (let g of [].concat(geos)) {
             const top = g.userData.skirt;
@@ -320,7 +321,7 @@ class Kit {
             const pts = o.filter(q => q[1] <= z1), sh = new THREE.Shape([...pts, ...pts.slice().reverse().map(q => [-q[0], q[1]])].map(q => new THREE.Vector2(q[0], -q[1])));
             return new THREE.ExtrudeGeometry(sh, { depth: y1 - y0, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 6 }).rotateX(-PI / 2).translate(0, y0, 0);
         };
-        const kz = f ? 0.93 : 1.04, kx = f ? 0.95 : 1.06, dark = new THREE.Color(d.top2).multiplyScalar(0.62);
+        const kz = f ? 0.93 : 1.04, kx = f ? 0.95 : 1.06, dark = new THREE.Color(this.re(d.top2)).multiplyScalar(0.62);
         for (const s of [1, -1]) {
             const n = s > 0 ? '_l' : '_r';
             this.add('foot' + n, dark, [sole(0.004, 0.02, 1).scale(kx, 1, kz).translate(s * 0.0895, 0, 0), sole(-0.004, 0.012, -0.01).scale(kx, 1, kz).translate(s * 0.0895, 0, 0)], 1, 'ball' + n, (x, y, z2) => Math.min(1, Math.max(0, (z2 - 0.085) / 0.05)));
@@ -526,18 +527,18 @@ const farSwap = (m, geo) => (r, s, cam) => {
 };
 const cache = new Map();   // personaje + cuerpo + equipo -> geometría de las piezas
 
-// Viste a un maniquí con el personaje i del reparto (SkinStore.CAST_LIST va en el mismo orden)
-export function dress(root, tint, i = 0, body = 'm') {
-    const d = CAST[i], team = new THREE.Color(tint || '#3b82f6'), C = (c) => new THREE.Color(c);
+// Viste a un maniquí con el personaje i del reparto (SkinStore.CAST_LIST va en el mismo orden). look: 'brasa@escarcha'
+export function dress(root, tint, i = 0, body = 'm', look = '') {
+    const d = CAST[i], re = recolor(look), team = new THREE.Color(tint || '#3b82f6'), C = (c) => new THREE.Color(re(c));
     const meshes = [];
     root.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
     if (!meshes.length) return;
-    const ref = meshes[0], key = [i, body, team.getHexString()].join();
+    const ref = meshes[0], key = [i, body, team.getHexString(), look].join();
     let geo = cache.get(key);
-    const kit = new Kit(ref.skeleton, body, team, d.hair);
+    const kit = new Kit(ref.skeleton, body, team, d.hair, re);
     if (!geo) {
         geo = [false, true].map(l => {      // [de cerca, de lejos]
-            const k = l ? new Kit(ref.skeleton, body, team, d.hair) : kit;
+            const k = l ? new Kit(ref.skeleton, body, team, d.hair, re) : kit;
             low = l;
             try { k.basics(d, body); d.make(k); return mergeGeometries(k.list); } finally { low = false; }
         });

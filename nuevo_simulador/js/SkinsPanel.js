@@ -1,6 +1,6 @@
 // Editor de mundo → «Skins»: subir personajes y picos .glb, elegir los tuyos y qué llevan los bots.
 // Se guardan en este navegador (IndexedDB, SkinStore.js) y los usa el modo Jugar.
-import { BUILTIN_SKINS, CAST_LIST, publishedSkins, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
+import { BUILTIN_SKINS, CAST_LIST, skinChoices, baseOf, lastStyle, setStyle, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
 
 const css = `
 #skins-dlg{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,10,20,.45)}
@@ -26,7 +26,10 @@ const css = `
 #skins-dlg .act{display:flex;gap:6px;margin:6px 0 2px}
 #skins-dlg .act label{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 6px;border:1px solid #374151;border-radius:8px;background:#1f2937;cursor:pointer;font-size:13px;user-select:none}
 #skins-dlg .act label.on{background:#065f46;border-color:#10b981;color:#d1fae5}
-#skins-dlg .act input{margin:0}`;
+#skins-dlg .act input{margin:0}
+#skins-dlg .sty{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px}
+#skins-dlg .sty button{padding:3px 8px;border:1px solid #374151;border-radius:99px;background:#1f2937;color:inherit;font-size:12px;cursor:pointer}
+#skins-dlg .sty button.on{background:#7c3aed;border-color:#a78bfa;color:#fff}`;
 
 let dlg = null;
 function ensure() {
@@ -98,7 +101,8 @@ async function modelsOf(files) {
     return out;
 }
 
-async function upload(files) {
+// of: skin de la que es un estilo (si no, una skin nueva)
+async function upload(files, of = null) {
     const { parseSkin } = await import('./Skins3D.js');
     let models;
     try { models = await modelsOf(files); } catch (err) { msg('✖ ' + err.message); return; }
@@ -107,8 +111,8 @@ async function upload(files) {
         try {
             const bin = await f.data();
             const s = await parseSkin(bin);    // lanza un error si no tiene esqueleto o le faltan huesos
-            const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-            await putSkin({ id, name: f.name, data: bin, size: bin.byteLength, date: Date.now(), retarget: !s.native });
+            const id = (of ? of.id + '@' : '') + 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            await putSkin({ id, name: f.name, data: bin, size: bin.byteLength, date: Date.now(), retarget: !s.native, ...(of && { styleOf: of.id }) });
             msg(`✔ ${f.name} lista${s.native ? '' : ' (animaciones adaptadas a su esqueleto)'}`);
         } catch (err) {
             console.warn('Skin no válida', f.name, err);
@@ -124,7 +128,7 @@ function toggles(card, kind, id, lists, redraw) {
     const box = document.createElement('div'); box.className = 'act';
     for (const [who, label] of [['me', '🧑 Tú'], ['bots', '🤖 Bots']]) {
         if (kind !== 'skins' && who === 'bots') continue;   // (los bots llevan siempre el pico y el ala de su skin)
-        const on = lists[who].includes(id);
+        const on = lists[who].some(x => baseOf(x) === baseOf(id));
         const l = document.createElement('label'); l.className = on ? 'on' : '';
         l.innerHTML = `<input type="checkbox"${on ? ' checked' : ''}> ${label}`;
         l.querySelector('input').onchange = async (e) => {
@@ -135,12 +139,13 @@ function toggles(card, kind, id, lists, redraw) {
         box.appendChild(l);
     }
     card.querySelector('.meta').after(box);
-    if (lists.me.includes(id) || (kind === 'skins' && lists.bots.includes(id))) card.classList.add('on');
+    if (box.querySelector('input:checked')) card.classList.add('on');
 }
 
 async function render() {
     const list = dlg.querySelector('[data-pane=skins] .list');
-    const skins = [...BUILTIN_SKINS, ...CAST_LIST.map(c => ({ ...c, builtin: true })), ...(await publishedSkins()), ...(await listSkins())];
+    const mine = new Map((await listSkins()).map(s => [s.id, s]));
+    const skins = [...BUILTIN_SKINS, ...(await skinChoices()).map(s => ({ ...s, ...mine.get(s.id) }))];
     const lists = { me: await activeList('skins', 'me'), bots: await activeList('skins', 'bots') };
     list.innerHTML = '';
     const S = await import('./Skins3D.js');
@@ -149,10 +154,27 @@ async function render() {
         const card = document.createElement('div');
         card.className = 'card';
         card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
-            ${s.builtin ? '' : '<div class="row"><button class="danger" data-act="del">Borrar</button></div>'}`;
+            ${s.builtin ? '' : '<div class="row"><label class="file" title="El mismo personaje con otros colores u otra ropa, en otro .glb">Añadir estilo…<input type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden></label><button class="danger" data-act="del">Borrar</button></div>'}`;
+        const cur = [...lists.me, ...lists.bots].find(x => baseOf(x) === s.id) || lastStyle(s);   // (con su estilo)
         card.querySelector('.name').textContent = s.name;
         card.querySelector('.meta').textContent = s.published ? 'Publicada con el juego' : s.builtin ? 'Del juego' : `${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
-        toggles(card, 'skins', s.id, lists, render);
+        toggles(card, 'skins', cur, lists, render);
+        if (s.styles?.length) {
+            const box = document.createElement('div'); box.className = 'sty';
+            for (const e of s.styles) {
+                const b = document.createElement('button'); b.textContent = e.name; b.className = e.id === cur ? 'on' : '';
+                b.onclick = async () => { await setStyle(e.id); render(); };
+                box.appendChild(b);
+                if (!s.builtin && e.id !== s.id) {
+                    const x = document.createElement('button'); x.textContent = '✕'; x.title = `Borrar el estilo «${e.name}»`;
+                    x.onclick = async () => { if (!confirm(`¿Borrar el estilo «${e.name}»?`)) return; if (e.id === cur) await setStyle(s.id); await deleteSkin(e.id); render(); };
+                    box.appendChild(x);
+                }
+            }
+            card.querySelector('.act').after(box);
+        }
+        const add = card.querySelector('.row input[type=file]');
+        if (add) add.onchange = () => upload([...add.files], s);
         const del = card.querySelector('[data-act=del]');
         if (del) del.onclick = async () => {
             if (!confirm(`¿Borrar la skin «${s.name}»?`)) return;
@@ -163,8 +185,8 @@ async function render() {
         list.appendChild(card);
         // Miniatura: de pie, corriendo y con el arma
         try {
-            if (!s.builtin || s.published) await S.loadStoredSkin(s.id);
-            card.querySelector('img').src = await renderPreview(s.id, { w: 500, h: 240, anims: ['idle', 'jog', 'gun'] });
+            if (!S.skinLoaded(cur)) await S.loadStoredSkin(cur);
+            card.querySelector('img').src = await renderPreview(cur, { w: 500, h: 240, anims: ['idle', 'jog', 'gun'] });
         } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
     }
 }

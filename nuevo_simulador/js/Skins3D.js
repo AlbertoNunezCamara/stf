@@ -8,7 +8,7 @@
 // personaje (derribado, caída libre…) y sus brazos marcan dónde van las manos con el arma (las manos
 // del esqueleto se llevan allí con IK de dos huesos).
 import * as THREE from 'three';
-import { getSkin, activeList, CAST_LIST, castOf } from './SkinStore.js';
+import { getSkin, activeList, CAST_LIST, castOf, gearOf } from './SkinStore.js';
 import { dress } from './Outfit3D.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
@@ -139,12 +139,13 @@ export const skinsReady = (async () => {
     await baseReady;
     if (lib.ready) {
         const ids = new Set([...await activeList('skins', 'me'), ...await activeList('skins', 'bots')]);
-        for (const id of ids) if (!lib.skins.has(id) && !CAST_LIST.some(c => c.id === id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
+        for (const id of ids) if (!skinLoaded(id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
     }
     lib.all = true;
     return lib.ready;
 })();
 export const skinsLoaded = () => lib.ready && lib.all;
+export const skinLoaded = (id) => lib.skins.has(id) || !!castOf(id);
 export const loadedSkinIds = () => [...lib.skins.keys(), ...CAST_LIST.map(c => c.id)];
 
 const REF = { head: 0 };   // altura del hueso de la cabeza del maniquí (unidades del muñeco)
@@ -323,11 +324,26 @@ export async function parseSkin(data) {
     s.clips = s.native ? lib.clips : retarget(s);
     return s;
 }
+// Estilo que solo cambia dibujos: { nombre del material: dirección de la imagen de color }
+async function swapTextures(root, textures) {
+    const L = new THREE.TextureLoader();
+    for (const [name, url] of Object.entries(textures)) {
+        const mats = new Set();
+        root.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.name === name) mats.add(m); });
+        if (!mats.size) { console.warn(`Estilo: la skin no tiene ningún material «${name}»`); continue; }
+        try {
+            const t = await L.loadAsync(url);
+            t.flipY = false; t.colorSpace = THREE.SRGBColorSpace;
+            for (const m of mats) { if (m.map) { t.wrapS = m.map.wrapS; t.wrapT = m.map.wrapT; } m.map = t; m.color.set('#ffffff'); m.needsUpdate = true; }
+        } catch (e) { console.warn('Estilo: no se pudo cargar', url); }
+    }
+}
 export async function loadStoredSkin(id) {
     if (lib.skins.has(id)) return lib.skins.get(id);
     const rec = await getSkin(id);
     if (!rec) throw new Error('No existe la skin ' + id);
     const s = await parseSkin(rec.data);
+    if (rec.textures) await swapTextures(s.holder, rec.textures);
     lib.skins.set(id, s);
     return s;
 }
@@ -353,7 +369,7 @@ export function makeSkinned(skinId, tint, seed = 0) {
     const root = SkeletonUtils.clone(def.holder);
     const bones = {};
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
-    if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm');   // (los maniquíes del juego, vestidos: Outfit3D.js)
+    if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm', gearOf(skinId, seed));   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
     const fingers = { l: [], r: [] };      // (los que tenga la skin: fingerOf)
     const byName = new Map();
