@@ -306,6 +306,8 @@ export class PlayView extends Viewer3D {
             }
             if (act === 'crouch' && !repeat) Human.crouchPress(p);   // agacharse / deslizarse esprintando
             if (repeat && !BUILD_ACTS[act]) return;
+            // Con un derribado a cuestas: sacar algo o construir lo suelta
+            if (p.carrying != null && m && (act in SLOT_ACTS || BUILD_ACTS[act] || act === 'build' || act === 'edit' || act === 'edit2')) Human.carry(m, p);
             // Editando, cambiar de arma o de pieza sale de la edición (y no coloca nada con esa pulsación)
             if (p.editing && (act in SLOT_ACTS || BUILD_ACTS[act] || act === 'build')) {
                 Human.leaveEdit(m, p);
@@ -325,6 +327,7 @@ export class PlayView extends Viewer3D {
             }
             if (act === 'build') this.setBuild(this.buildKind ? null : this.lastBuildKind);
             if (act === 'interact' && m) Human.interact(m, p);
+            if (act === 'carry' && m) Human.carry(m, p);
             if (act === 'reload') {
                 if (p.editing && m) Human.editReset(m, p);                     // edición: pieza entera
                 else if (this.buildKind) p.rampRot = ((p.rampRot || 0) + 1) % 4;   // girar la rampa
@@ -599,7 +602,7 @@ export class PlayView extends Viewer3D {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
             cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
-            const low = p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
+            const low = p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
             cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(12);
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
@@ -777,7 +780,7 @@ export class PlayView extends Viewer3D {
     updateHeldItem(a, p, now) {
         if (!p.isHuman) return super.updateHeldItem(a, p, now);
         let kind = null, rarity = null;
-        if (!p.isFlying && !p.inBus && !p.isKnocked) {
+        if (!p.isFlying && !p.inBus && !p.isKnocked && p.carrying == null) {
             if (p.isHealing && p.activeHealItem) kind = p.activeHealItem.info?.key;
             else if (p.buildMode || (p.buildAction === 'Construyendo' && now - (p.buildActionAt || 0) < 700)) kind = 'BUILD';
             else if (p.held === 'PICKAXE') kind = 'PICKAXE';
@@ -1329,14 +1332,17 @@ export class PlayView extends Viewer3D {
         }).join(''));
 
         // Aviso contextual
-        let prompt = '';
+        let prompt = '', carry = null;
         const mate = p.teammate;
         const secs = (q) => Math.ceil((q.reviveTimer > 0 ? q.reviveTimer : this.match?.REVIVE_DURATION_MS || 4000) / 1000);
         if (window.sim && window.sim.isPaused) prompt = '⏸ Torneo en pausa';
-        else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s` : 'Derribado · espera a que tu compañero te reanime';
+        else if (p.isKnocked) prompt = mate && mate.isReviving ? `${esc(mate.nombre)} te está reanimando… ${secs(mate)} s`
+            : p.carriedBy != null ? `${esc(this.match?.participants.find(q => q.id === p.carriedBy)?.nombre || '')} te lleva a cuestas`
+            : `Derribado · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para arrastrarte hacia tu compañero`;
+        else if (p.carrying != null) prompt = `Llevas a <b>${esc(this.match?.participants.find(q => q.id === p.carrying)?.nombre || '')}</b> · <b>${esc(K('carry'))}</b> o ${esc(K('fire'))} para soltarlo`;
         else if (p.isReviving && mate) prompt = `Reanimando a ${esc(mate.nombre)}… ${secs(p)} s`;
         else if (p.isRebooting || this.mateCam) prompt = '';   // (el reboot lleva su temporizador)
-        else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}`;
+        else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}` + (Human.carryTarget(this.match, p) === mate ? ` · <b>${esc(K('carry'))}</b> para llevarlo a cuestas` : '');
         else if (Human.rebootTarget(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para devolver a ${esc(mate.nombre)} en la Reboot Van`;
         else if (p.inBus) prompt = p.autoDrop
             ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
@@ -1345,6 +1351,7 @@ export class PlayView extends Viewer3D {
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`
             + (Human.canToggleGlider(p) ? ` · <b>${esc(K('jump'))}</b> para ${p.glider ? 'guardar' : 'abrir'} el ala delta` : '');
         else if (p.isOpeningChest) prompt = 'Abriendo cofre...';
+        else if ((carry = Human.carryTarget(this.match, p))) prompt = `Pulsa <b>${esc(K('carry'))}</b> para llevar a cuestas a ${esc(carry.nombre)}`;
         else if (p.vigia) prompt = 'Leyendo el barómetro… no te muevas';
         else if (this.match && (this._near = Human.nearestInteract(this.match, p))) prompt = this.interactPrompt(p, this._near, K('interact'));
         else if (this.match && !this.buildKind && Human.canClimb(this.match, p)) prompt = `Pulsa <b>${esc(K('jump'))}</b> para trepar`;
@@ -1362,7 +1369,8 @@ export class PlayView extends Viewer3D {
 
         // Marcador de impacto / baja
         let hit = '';
-        if (p._lastKill && now - p._lastKill.at < 2200) hit = `<span class="kill">✖ Has eliminado a ${esc(p._lastKill.name)}</span>`;
+        const K0 = p._lastKill, N0 = p._lastKnock, knock = N0 && (!K0 || N0.at > K0.at) ? N0 : null, last = knock || K0;
+        if (last && now - last.at < 2200) hit = `<span class="kill">✖ Has ${knock ? 'derribado' : 'eliminado'} a ${esc(last.name)}</span>`;
         this.setHtml('hit', hit);
         this.updateCrosshair(match, p, now);
         this.updateFarm(p, now);
@@ -1378,7 +1386,7 @@ export class PlayView extends Viewer3D {
     updateCrosshair(match, p, now) {
         const w = Human.heldWeapon(p);
         const cross = this.el.cross;
-        const mode = this.buildKind || p.inBus || p.isFlying ? 'none' : (w ? (w.type === 'SHOTGUN' ? 'shotgun' : 'rifle') : 'dot');
+        const mode = this.buildKind || p.inBus || p.isFlying || p.isKnocked || p.carrying != null ? 'none' : (w ? (w.type === 'SHOTGUN' ? 'shotgun' : 'rifle') : 'dot');
         if (cross._mode !== mode) { cross._mode = mode; cross.className = 'ph-cross ' + mode; }
         if (w) {
             const H = this.renderer.domElement.clientHeight || 600;
@@ -1389,7 +1397,7 @@ export class PlayView extends Viewer3D {
             this.el.ammo.style.left = mode === 'shotgun' ? `calc(50% + ${Math.max(24, r + 7).toFixed(0)}px)` : '';
         }
         // X de impacto: blanca, amarilla a la cabeza, roja al eliminar
-        const kill = p._lastKill && now - p._lastKill.at < 450;
+        const kill = (p._lastKill && now - p._lastKill.at < 450) || (p._lastKnock && now - p._lastKnock.at < 450);
         const hitOn = kill || (p._lastHit && now - p._lastHit.at < 160);
         const hx = this.el.hx;
         hx.style.opacity = hitOn ? '1' : '0';

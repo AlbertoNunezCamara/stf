@@ -8,6 +8,7 @@ import { vigiaNear, startVigia, USE_R } from '../vigias.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
+import * as Carry from '../Carry.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
@@ -345,7 +346,7 @@ function autoDuck(p, match) {
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
 export function frame(p, match, dt, now = Date.now()) {
     if (!p || !p.alive || p.inBus || p.isShockwaving || paused()) return;
-    if (p.isKnocked) { p._frameAt = now; knockedFall(p, match, Math.min(0.05, Math.max(0, dt))); return; }
+    if (p.isKnocked) { p._frameAt = now; knockedStep(p, match, Math.min(0.05, Math.max(0, dt))); return; }
     if (p.hp <= 0) return;
     p._frameAt = now;
     dt = Math.min(0.05, Math.max(0, dt));
@@ -353,7 +354,25 @@ export function frame(p, match, dt, now = Date.now()) {
     else groundStep(p, match, p.input || {}, dt, now);
 }
 
-// Derribado no anda ni salta, pero la gravedad sigue: si le pilló en el aire, cae al suelo
+// Derribado: se arrastra despacio (quieto mientras le reanima su compañero). Si le llevan a cuestas, va con él
+function knockedStep(p, match, dt) {
+    const v = p._vel || (p._vel = [0, 0]), c = Carry.carrierOf(match, p);
+    if (c) {
+        const k = 1 - Math.exp(-dt * 18), z = typeof c.z === 'number' ? c.z : World.heightAt(c.x, c.y);
+        p.x += (c.x - p.x) * k; p.y += (c.y - p.y) * k; p.z = (p.z ?? z) + (z - (p.z ?? z)) * k;
+        v[0] = v[1] = p.vx = p.vy = p.vz = 0; p.airborne = false; p._fallFrom = null;
+        return;
+    }
+    const inp = p.input || {}, len = Math.hypot(inp.dx || 0, inp.dy || 0), go = len > 0.01 && !p.airborne && !Carry.heldStill(p);
+    const k = 1 - Math.exp(-dt * 10);
+    v[0] += ((go ? inp.dx / len * Carry.CRAWL : 0) - v[0]) * k;
+    v[1] += ((go ? inp.dy / len * Carry.CRAWL : 0) - v[1]) * k;
+    if (Math.abs(v[0]) < 1e-3 && Math.abs(v[1]) < 1e-3) v[0] = v[1] = 0;
+    p.vx = v[0] * 0.05; p.vy = v[1] * 0.05;
+    if (v[0] || v[1]) { if (go) p.rotation = Math.atan2(v[1], v[0]); stepMove(p, match, v, dt); }
+    knockedFall(p, match, dt);
+}
+// No salta, pero la gravedad sigue: si le pilló en el aire, cae al suelo
 function knockedFall(p, match, dt) {
     let z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const support = groundUnder(match, p.x, p.y, p.airborne ? z - 1.0 : z);
@@ -463,7 +482,7 @@ function moveGround(p, match, inp, dt, now) {
     // Esprintar levanta al que está agachado.
     const yaw = p.lookYaw;
     const ahead = len < 0.01 || typeof yaw !== 'number' || (inp.dx * -Math.sin(yaw) + inp.dy * -Math.cos(yaw)) / len > 0.5;
-    const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing;
+    const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing && p.carrying == null;
     if (wantSprint && p.crouched && !p.airborne) p.crouched = false;
     p.sprinting = wantSprint && !p.sliding && !p.crouched;
     const v = p._vel || (p._vel = [0, 0]);
@@ -473,6 +492,7 @@ function moveGround(p, match, inp, dt, now) {
         // Apuntando se anda algo más despacio (y más preciso); agachado, más despacio aún
         const sp = p.isHealing ? HEAL_WALK
             : p.crouched && !p._ducked ? (p.ads ? CROUCH * 0.85 : CROUCH)
+            : p.carrying != null ? RUN * Carry.CARRY_MULT
             : p.sprinting ? SPRINT : (p.ads ? RUN * 0.8 : RUN);
         const tvx = len > 0.01 ? inp.dx / len * sp : 0;
         const tvy = len > 0.01 ? inp.dy / len * sp : 0;
@@ -538,6 +558,7 @@ export function crouchPress(p, now = Date.now()) {
     crouchAction(p, now);
 }
 function crouchAction(p, now) {
+    if (p.carrying != null) return;                            // (con alguien a cuestas no se agacha)
     if (p.sliding) { endSlide(p, false); return; }            // otra vez: se levanta
     const v = p._vel || [0, 0], sp = Math.hypot(v[0], v[1]);
     if (!p.crouched && sp >= SLIDE_MIN && !p.isHealing && !p.isOpeningChest) {
@@ -580,7 +601,7 @@ function slideStep(p, match, inp, len, dt) {
 const CLIMB_FACING = 0.65;   // coseno: hasta ~50° entre lo que avanzas y donde miras / la pared
 function findMantle(p, match, inp, z, minRise) {
     // Solo a propósito: avanzando hacia el borde y mirándolo; ni construyendo, ni apuntando, ni a tiros
-    if (p.isOpeningChest || p.isHealing || p.buildMode || p.ads || Date.now() - (p.lastShotTime || 0) < 500) return null;
+    if (p.isOpeningChest || p.isHealing || p.buildMode || p.ads || p.carrying != null || Date.now() - (p.lastShotTime || 0) < 500) return null;
     const len = Math.hypot(inp.dx || 0, inp.dy || 0);
     if (len < 0.01) return null;
     const dirs = [[inp.dx / len, inp.dy / len]];
@@ -765,6 +786,7 @@ export function primary(match, p, ray, now = Date.now()) {
     if (p && p.netSend) return p.netSend('primary', [ray]);   // invitado en red
     if (paused()) return;
     if (!p.alive || p.isKnocked || p.inBus || p.isFlying || p.isOpeningChest || p.isShockwaving) return;
+    if (p.carrying != null) { if (Carry.canDrop(p, now)) { Carry.drop(match, p); p._switchAt = now; } return; }   // suelta a quien lleva
     if (now - (p._switchAt || 0) < 150 || p.buildMode) return;
     if (p.held === 'PICKAXE') return swing(match, p, ray, now);
     const w = heldWeapon(p);
@@ -838,7 +860,7 @@ function castRay(match, p, o, d, tMin, tMax, now) {
     let best = { t: tMax, kind: null };
     // Jugadores: cápsula vertical (cuerpo) + esfera (cabeza)
     for (const e of match.alivePlayers) {
-        if (e === p || e.inBus || !e.alive || (p.team != null && e.team === p.team)) continue;
+        if (e === p || e.inBus || !e.alive || e.carriedBy != null || (p.team != null && e.team === p.team)) continue;
         const vp = hooks.posOf && hooks.posOf(e);
         const fz = vp ? vp.z : (typeof e.z === 'number' ? e.z : (e.isFlying ? (e.airZ ?? World.heightAt(e.x, e.y)) : World.heightAt(e.x, e.y)));
         const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
@@ -1116,7 +1138,7 @@ function useItem(match, p, slot, ray, now) {
 const REVIVE_R = 1.2;   // en unidades de mapa, como los bots
 export function reviveTarget(p) {
     const m = p && p.teammate;
-    return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
+    return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && m.carriedBy == null && p.carrying == null && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
 }
 // Reboot Van: el compañero ha muerto del todo y tú estás junto a una
 const VAN_R = 1.5;
@@ -1139,6 +1161,20 @@ export function setReviving(match, p, on) {
     if (!van) p.rebootTimer = 0; else p._rebootVanTarget = van;
     p.isReviving = revive;
     p.isRebooting = !!van;
+}
+
+// Coger a cuestas al derribado que tienes delante (compañero o rival), o soltar al que llevas (Carry.js)
+export const carryTarget = (match, p) => Carry.target(match, p, (x, y, d) => facing(p, x, y, d));
+export function carry(match, p) {
+    if (p && p.netSend) return p.netSend('carry', []);   // invitado en red
+    if (paused() || !p.alive || p.isKnocked) return;
+    if (p.carrying != null) { if (Carry.canDrop(p)) Carry.drop(match, p); return; }
+    if (p.isReviving) setReviving(match, p, false);
+    const c = carryTarget(match, p);
+    if (!c) return;
+    if (p.isHealing) cancelHeal(p);
+    if (p.editing) leaveEdit(match, p);
+    Carry.pick(match, p, c);
 }
 
 export function cancelUse(p) {
@@ -1182,12 +1218,13 @@ export function nearestInteract(match, p) {
         const d = hyp(ref.x, ref.y, p.x, p.y);
         if (d < maxD && facing(p, ref.x, ref.y, d) && (!best || d < best.d)) best = { kind, ref, d };
     };
-    for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
-    const c = nearestChest(match, p);
+    const free = p.carrying == null;   // (con alguien a cuestas, solo las puertas)
+    if (free) for (const it of match.floorLoot || []) if (it.loot.type !== 'MATS' && it.loot.type !== 'CARD' && Math.abs((it.z ?? z) - z) < 3) consider('loot', it, PICK_R);
+    const c = free && nearestChest(match, p);
     if (c) consider('chest', c, CHEST_R);
     if (!best || best.kind !== 'loot') for (const d of World.doors?.list() || []) if (d.q.hp > 0 && Math.abs(d.z - z) < 2.5 && Math.abs(d.x - p.x) < DOOR_R && Math.abs(d.y - p.y) < DOOR_R) consider('door', d, DOOR_R);
     const v = vigiaNear(match, p);
-    if (v && !p.vigia) consider('vigia', v, USE_R);
+    if (v && free && !p.vigia) consider('vigia', v, USE_R);
     return best;
 }
 
@@ -1443,7 +1480,7 @@ export function buildMat(p) {
     return mat;
 }
 
-export const canBuild = (p) => p.alive && !p.inBus && !p.isFlying && !p.isShockwaving && !p.isKnocked;
+export const canBuild = (p) => p.alive && !p.inBus && !p.isFlying && !p.isShockwaving && !p.isKnocked && p.carrying == null;
 
 // Colocar la pieza (tecla o clic en modo construcción). Con el botón pulsado se llama sin parar:
 // el ritmo lo limita BUILD_GAP (construcción continua al moverse).

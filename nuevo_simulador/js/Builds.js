@@ -1657,7 +1657,7 @@ const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
 // Decide una acción de construcción por tick (como mucho). Ajusta p.tactic y p._buildGoal.
 export function think(match, p, now) {
-    if (!World.ready || !p.alive || p.isKnocked || p.inBus || p.isFlying || p.isShockwaving || p.pendingDeath || !p.materials) return;
+    if (!World.ready || !p.alive || p.isKnocked || p.carrying != null || p.inBus || p.isFlying || p.isShockwaving || p.pendingDeath || !p.materials) return;
     if (p._buildGoal && now > p._buildGoal.until) p._buildGoal = null;
     if (now < (p._buildCd || 0)) return;
     // Lo bueno que es construyendo depende de su sub-stat de construcción (micro); el estilo, de su agresividad

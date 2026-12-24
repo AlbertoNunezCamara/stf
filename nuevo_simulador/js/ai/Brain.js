@@ -1818,6 +1818,7 @@ function actInner(match, p, now) {
             const mate = p.teammate;
             if (!mate || !mate.isKnocked) { g.done = true; p.isReviving = false; return null; }
             const d = hyp(p.x, p.y, mate.x, mate.y);
+            if (mate.carriedBy != null) { p.isReviving = false; selfDefense(); return d > 1 ? { x: mate.x, y: mate.y } : null; }   // (se lo llevan a cuestas)
             if (d > (Pair.covers(p) ? 0.45 : 1.2)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
             // Con un rival cerca, primero se tapa (los buenos); luego reanima
             if (threat && td < 7 && p.totalMaterials >= 40 && Builds.enclosure(match, p).walls < 3 && rnd() < 0.4 + st(p, 'composure') * 0.6) {
