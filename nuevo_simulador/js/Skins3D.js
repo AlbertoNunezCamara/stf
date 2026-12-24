@@ -47,6 +47,13 @@ function tokens(name) {
     return name.replace(/^mixamorig\d*[:_]?/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])(\d)/g, '$1 $2')
         .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
+// Falange de cualquier esqueleto -> nombre en el maniquí (LeftHandIndex1, index_01_l_2… -> index_01_l), o null
+function fingerOf(name) {
+    const t = tokens(name), f = t.map(w => /^(index|middle|ring|pinky|little|thumb)$/.exec(w)).find(Boolean), n = t.find(w => /^\d+$/.test(w));
+    const side = t.includes('l') || t.includes('left') ? 'l' : t.includes('r') || t.includes('right') ? 'r' : null;
+    if (!f || !side || !(+n >= 1 && +n <= 3) || t.some(w => /^(metacarpal|deform|twist|end|toe|foot)$/.test(w))) return null;
+    return `${f[1] === 'little' ? 'pinky' : f[1]}_0${+n}_${side}`;
+}
 export function canonOf(name) {
     const t = tokens(name), has = (w) => t.includes(w);
     if (t.some(w => ['end', 'nub', 'top', 'twist', 'roll', 'ik', 'pole', 'target', 'ctrl', 'mch', 'helper', 'tip', 'leaf'].includes(w))) return null;
@@ -217,7 +224,7 @@ function retargetGrip(sRoot, dRoot, RH) {
     };
     dRoot.traverse(b => {
         if (!b.isBone) return;
-        const name = b.name.replace(/_\d+$/, ''), side = name.slice(-1), sb = lib.grip[name] && (sRoot.getObjectByName(name));
+        const name = fingerOf(b.name), side = name && name.slice(-1), sb = name && lib.grip[name] && sRoot.getObjectByName(name);
         if (!sb || !RH[side] || out[b.name]) return;
         const pw = world.get(b.parent) || RH[side].clone().multiply(wq(b.parent));
         const r = RH[side].clone(), dc = boneChild(b), sc = boneChild(sb);
@@ -348,10 +355,9 @@ export function makeSkinned(skinId, tint, seed = 0) {
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
     if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm');   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
-    const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
-    // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
+    const fingers = { l: [], r: [] };      // (los que tenga la skin: fingerOf)
     const byName = new Map();
-    root.traverse(o => { if (o.isBone) { const n = o.name.replace(/_\d+$/, ''); if (lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
+    root.traverse(o => { if (o.isBone) { const n = fingerOf(o.name); if (n && lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
     for (const [name, q] of Object.entries(lib.grip)) {
         const b = root.getObjectByName(name) || byName.get(name);
         if (b) fingers[name.slice(-1)].push([b, (def.grip && def.grip[b.name]) || q]);   // (grip: pasados a los ejes de su esqueleto)

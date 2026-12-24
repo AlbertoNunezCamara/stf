@@ -1,6 +1,6 @@
 // Editor de mundo → «Skins»: subir personajes y picos .glb, elegir los tuyos y qué llevan los bots.
 // Se guardan en este navegador (IndexedDB, SkinStore.js) y los usa el modo Jugar.
-import { BUILTIN_SKINS, CAST_LIST, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
+import { BUILTIN_SKINS, CAST_LIST, publishedSkins, listSkins, listPicks, getSkin, putSkin, deleteSkin, activeList, setActive } from './SkinStore.js';
 
 const css = `
 #skins-dlg{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,10,20,.45)}
@@ -140,7 +140,7 @@ function toggles(card, kind, id, lists, redraw) {
 
 async function render() {
     const list = dlg.querySelector('[data-pane=skins] .list');
-    const skins = [...BUILTIN_SKINS, ...CAST_LIST.map(c => ({ ...c, builtin: true })), ...(await listSkins())];
+    const skins = [...BUILTIN_SKINS, ...CAST_LIST.map(c => ({ ...c, builtin: true })), ...(await publishedSkins()), ...(await listSkins())];
     const lists = { me: await activeList('skins', 'me'), bots: await activeList('skins', 'bots') };
     list.innerHTML = '';
     const S = await import('./Skins3D.js');
@@ -151,7 +151,7 @@ async function render() {
         card.innerHTML = `<img alt=""><div class="name"></div><div class="meta"></div>
             ${s.builtin ? '' : '<div class="row"><button class="danger" data-act="del">Borrar</button></div>'}`;
         card.querySelector('.name').textContent = s.name;
-        card.querySelector('.meta').textContent = s.builtin ? 'Del juego' : `${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
+        card.querySelector('.meta').textContent = s.published ? 'Publicada con el juego' : s.builtin ? 'Del juego' : `${fmt(s.size || 0)}${s.retarget ? ' · animaciones adaptadas' : ''}`;
         toggles(card, 'skins', s.id, lists, render);
         const del = card.querySelector('[data-act=del]');
         if (del) del.onclick = async () => {
@@ -163,7 +163,7 @@ async function render() {
         list.appendChild(card);
         // Miniatura: de pie, corriendo y con el arma
         try {
-            if (!s.builtin) await S.loadStoredSkin(s.id);
+            if (!s.builtin || s.published) await S.loadStoredSkin(s.id);
             card.querySelector('img').src = await renderPreview(s.id, { w: 500, h: 240, anims: ['idle', 'jog', 'gun'] });
         } catch (err) { card.querySelector('.meta').textContent += ' · no se pudo cargar'; }
     }
