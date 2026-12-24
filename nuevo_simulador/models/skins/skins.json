@@ -4,7 +4,6 @@
   { "id": "Birdie", "name": "Birdie", "visible": true, "file": "Birdie.glb" },
   { "id": "Bombardera_brillante", "name": "Bombardera brillante", "visible": true, "file": "Bombardera_brillante.glb" },
   { "id": "Bombardera_chicle", "name": "Bombardera chicle", "visible": true, "file": "Bombardera_chicle.glb" },
-  { "id": "mi_skin", "name": "Mi skin", "visible": true, "file": "mi_skin.glb" },
   { "id": "Bombardera_oscura", "name": "Bombardera oscura", "visible": true, "file": "Bombardera_oscura.glb" },
   { "id": "Caballero_negro", "name": "Caballero negro", "visible": true, "file": "Caballero_negro.glb" },
   { "id": "Demonio_militar", "name": "Demonio militar", "visible": true, "file": "Demonio_militar.glb" },
