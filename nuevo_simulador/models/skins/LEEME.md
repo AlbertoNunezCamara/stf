@@ -17,9 +17,6 @@ Las skins de esta carpeta las ve todo el que abra la página, sin subir nada en 
    - `file`: el archivo de esta carpeta.
 3. Pruébala en local (editor → Skins) y sube los dos archivos a GitHub.
 
-¿La tienes en Blender? Arrastra el `.blend` encima de `herramientas/blend_a_glb.bat` y saldrá el `.glb`
-a su lado. Las Shape Keys se quedan como las tengas puestas al guardar.
-
 Requisitos: esqueleto humanoide (vale el de Mixamo) y texturas dentro del `.glb`. Entre 10.000 y 20.000
 triángulos y texturas de 1024 van bien.
 
