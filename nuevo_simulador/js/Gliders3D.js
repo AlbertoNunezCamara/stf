@@ -152,6 +152,18 @@ const G = {
         a('top', '#78b347', [0.1, 0.17, 0.58, 0.62, 0.88].map((u, i) => sph(0.12 + i % 2 * 0.05, f(u, 0.92), [1.2, 0.5, 1.2], 8)));
         a('frame', '#efe2c6', rod([0, -0.3, 0], [0, TOP - 0.35, 0], 0.05, 0.075)); a('frame', '#7a5433', [-0.08, 0.02, 0.12, 0.22].map(y => tor(0.055, 0.018, [0, y, 0], H, 10))); a('frame', '#78b347', [sph(0.085, [0, -0.32, 0], [1, 0.8, 1], 9), tor(0.075, 0.03, [0, 0.85, 0], H, 10)]);
     }],
+    cornisa: ['barra', (a, s) => {      // toldo de ático: lona a rayas con faldón de ondas, banderines y farolillos
+        const f = (u, v) => [2.2 * u, HW + 0.12 - 0.26 * u * u + 0.2 * Math.sin(PI * v) * (1 - u * 0.4) + 0.02 * Math.abs(Math.sin(PI * 6 * u)), lerp(0.85 - 0.3 * u, -0.7 + 0.15 * u, v)];
+        const raya = (u) => Math.floor(u * 6) % 2 ? '#f6ead6' : '#ef6a5a';
+        s('L', sheet(f, 18, 8, (u, v) => v < 0.07 ? '#1f6f78' : raya(u)));
+        s('L', sheet((u, v) => { const p = f(u, 1); return [p[0], p[1] - v * (0.1 + 0.13 * Math.abs(Math.sin(PI * 6 * u))), p[2] - 0.05 * v]; }, 36, 2, raya));
+        edge(a, f, '#1f6f78', 0.036); edge(a, f, '#1f6f78', 0.022, 6, 1); a('L', '#1f6f78', [0, 1, 2, 3].map(i => rod(f(1, i / 4), f(1, (i + 1) / 4), 0.028)));
+        frame(a, '#1f6f78', '#f4c95d', { nose: 0.8, tail: -0.65 });
+        const hilo = (t) => { const A = f(0.06, 0), B = f(0.94, 0); return [lerp(A[0], B[0], t), lerp(A[1], B[1], t) - 0.26 * Math.sin(PI * t) - 0.04, lerp(A[2], B[2], t)]; };
+        a('L', '#3d4450', [...Array(8)].map((_, i) => rod(hilo(i / 8), hilo((i + 1) / 8), 0.009, 0.009, 5)));
+        a('L', '#fff3c4', [1, 3, 5, 7].map(i => { const p = hilo(i / 8); return sph(0.055, [p[0], p[1] - 0.06, p[2]], [1, 1.2, 1]); }), 1.8);
+        for (const [i, c] of [[2, '#f4c95d'], [4, '#6fe0bd'], [6, '#f4c95d']]) { const p = hilo(i / 8); a('L', c, at(new THREE.ConeGeometry(0.075, 0.17, 3).scale(1, 1, 0.15), [p[0], p[1] - 0.09, p[2]], [PI, 0, 0])); }
+    }],
 };
 
 const mat = pieceMaterial(1.2, 'position.xzy * 0.6');
