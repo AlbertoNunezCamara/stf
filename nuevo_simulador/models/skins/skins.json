@@ -1,48 +1,48 @@
 [
-    { "id": "brasa", "name": "Brasa", "visible": true, "styles": [
-        { "id": "escarcha", "name": "Fragua fría", "visible": true },
-        { "id": "carbon", "name": "Carbón", "visible": true }
-    ] },
-    { "id": "marejada", "name": "Marejada", "visible": true, "styles": [
-        { "id": "abisal", "name": "Abisal", "visible": true },
-        { "id": "coral", "name": "Coral", "visible": true }
-    ] },
-    { "id": "farolero", "name": "Farolero", "visible": true, "styles": [
-        { "id": "luna", "name": "Luna nueva", "visible": true },
-        { "id": "verbena", "name": "Verbena", "visible": true }
-    ] },
-    { "id": "zumbia", "name": "Zumbia", "visible": true, "styles": [
-        { "id": "azul", "name": "Abejorro azul", "visible": true },
-        { "id": "tostada", "name": "Miel tostada", "visible": true }
-    ] },
-    { "id": "estafeta", "name": "Estafeta", "visible": true, "styles": [
-        { "id": "nocturno", "name": "Correo nocturno", "visible": true },
-        { "id": "selva", "name": "Ruta de la selva", "visible": true }
-    ] },
-    { "id": "maceta", "name": "Maceta", "visible": true, "styles": [
-        { "id": "cactus", "name": "Desierto", "visible": true },
-        { "id": "otono", "name": "Otoño", "visible": true }
-    ] },
-    { "id": "nimbo", "name": "Nimbo", "visible": true, "styles": [
-        { "id": "tormenta", "name": "Tormenta", "visible": true },
-        { "id": "amanecer", "name": "Amanecer", "visible": true }
-    ] },
-    { "id": "tictac", "name": "Tictac", "visible": true, "styles": [
-        { "id": "esmeralda", "name": "Esmeralda y plata", "visible": true },
-        { "id": "pendulo", "name": "Reloj de pared", "visible": true }
-    ] },
-    { "id": "voltio", "name": "Voltio", "visible": true, "styles": [
-        { "id": "alta", "name": "Alta tensión", "visible": true },
-        { "id": "chicle", "name": "Chicle", "visible": true }
-    ] },
-    { "id": "musgo", "name": "Musgo", "visible": true, "styles": [
-        { "id": "hojarasca", "name": "Hojarasca", "visible": true },
-        { "id": "nevado", "name": "Bosque nevado", "visible": true }
-    ] },
-    { "id": "cornisa", "name": "Cornisa", "visible": true, "styles": [
-        { "id": "neon", "name": "Luces de azotea", "visible": true },
-        { "id": "arenisca", "name": "Arenisca", "visible": true }
-    ] }
+  { "id": "brasa", "name": "Brasa", "visible": false, "styles": [
+      { "id": "escarcha", "name": "Fragua fría", "visible": false },
+      { "id": "carbon", "name": "Carbón", "visible": false }
+  ] },
+  { "id": "marejada", "name": "Marejada", "visible": false, "styles": [
+      { "id": "abisal", "name": "Abisal", "visible": false },
+      { "id": "coral", "name": "Coral", "visible": false }
+  ] },
+  { "id": "farolero", "name": "Farolero", "visible": false, "styles": [
+      { "id": "luna", "name": "Luna nueva", "visible": false },
+      { "id": "verbena", "name": "Verbena", "visible": false }
+  ] },
+  { "id": "zumbia", "name": "Zumbia", "visible": false, "styles": [
+      { "id": "azul", "name": "Abejorro azul", "visible": false },
+      { "id": "tostada", "name": "Miel tostada", "visible": false }
+  ] },
+  { "id": "estafeta", "name": "Estafeta", "visible": false, "styles": [
+      { "id": "nocturno", "name": "Correo nocturno", "visible": false },
+      { "id": "selva", "name": "Ruta de la selva", "visible": false }
+  ] },
+  { "id": "maceta", "name": "Maceta", "visible": false, "styles": [
+      { "id": "cactus", "name": "Desierto", "visible": false },
+      { "id": "otono", "name": "Otoño", "visible": false }
+  ] },
+  { "id": "nimbo", "name": "Nimbo", "visible": false, "styles": [
+      { "id": "tormenta", "name": "Tormenta", "visible": false },
+      { "id": "amanecer", "name": "Amanecer", "visible": false }
+  ] },
+  { "id": "tictac", "name": "Tictac", "visible": false, "styles": [
+      { "id": "esmeralda", "name": "Esmeralda y plata", "visible": false },
+      { "id": "pendulo", "name": "Reloj de pared", "visible": false }
+  ] },
+  { "id": "voltio", "name": "Voltio", "visible": false, "styles": [
+      { "id": "alta", "name": "Alta tensión", "visible": false },
+      { "id": "chicle", "name": "Chicle", "visible": false }
+  ] },
+  { "id": "musgo", "name": "Musgo", "visible": false, "styles": [
+      { "id": "hojarasca", "name": "Hojarasca", "visible": false },
+      { "id": "nevado", "name": "Bosque nevado", "visible": false }
+  ] },
+  { "id": "cornisa", "name": "Cornisa", "visible": false, "styles": [
+      { "id": "neon", "name": "Luces de azotea", "visible": false },
+      { "id": "arenisca", "name": "Arenisca", "visible": false }
+  ] },
   { "id": "Agente_del_caos", "name": "Agente del caos", "visible": true, "file": "Agente_del_caos.glb" },
   { "id": "Artillera_del_BRUTO", "name": "Artillera del B.R.U.T.O.", "visible": true, "file": "Artillera_del_BRUTO.glb" },
   { "id": "Aura", "name": "Aura", "visible": true, "file": "Aura.glb" },
@@ -65,7 +65,7 @@
   { "id": "Enfoque", "name": "Enfoque", "visible": true, "file": "Enfoque.glb" },
   { "id": "Enviada", "name": "Enviada", "visible": true, "file": "Enviada.glb" },
   { "id": "Lider_del_equipo_arrumacos", "name": "Líder del equipo arrumacos", "visible": true, "file": "Líder_del_equipo_arrumacos.glb" },
-  { "id": "Lider_del_equipo_azul", "name": "Líder del equipo azul", "visible": true, "file": "Líder_del_equipo_azul.glb" },
+  { "id": "Lider_del_equipo_azul", "name": "Líder del equipo azul", "visible": true, "file": "Lider_del_equipo_azul.glb" },
   { "id": "Palito_de_pescado", "name": "Palito de pescado", "visible": true, "file": "Palito_de_pescado.glb" },
   { "id": "Silencio_Agente_doble_SHADOW_HUSH", "name": "Silencio Agente doble - SHADOW HUSH", "visible": true, "file": "Silencio_Agente_doble_SHADOW_HUSH.glb" }
 ]
