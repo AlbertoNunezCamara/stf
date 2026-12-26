@@ -5,6 +5,7 @@
 // Coordenadas: las de la simulación (mapa 0-100). Para apuntar se trabaja en metros:
 // X = x·8, Z = y·8 e Y = altura (igual que el mundo 3D, sin el desplazamiento de HALF).
 import { vigiaNear, startVigia, USE_R } from '../vigias.js';
+import { PICK_R, AUTO_R, CHEST_R, DOOR_R, REVIVE_R, VAN_R, PICKAXE_R } from '../reach.js';   // (las mismas que los bots)
 import { World } from '../World.js';
 import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
@@ -20,7 +21,7 @@ export const HUMAN_ID = 999999;          // id del jugador humano en partidas y 
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
-const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
+const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
 export const gliderAt = (p) => p.gliderAt || GLIDER_AT;    // (en Reload, más abajo: Reload.js)
@@ -1253,13 +1254,11 @@ function useItem(match, p, slot, ray, now) {
 }
 
 // ---------- Reanimar al compañero (E una vez, ver play/Orders.js) ----------
-const REVIVE_R = 1.2;   // en unidades de mapa, como los bots
 export function reviveTarget(p) {
     const m = p && p.teammate;
     return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && m.carriedBy == null && p.carrying == null && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
 }
 // Reboot Van: el compañero ha muerto del todo y tú estás junto a una
-const VAN_R = 1.5;
 export function rebootTarget(match, p) {
     const m = p && p.teammate;
     if (!match || !p || !p.alive || p.isKnocked || p.inBus || p.isFlying || !m || m.alive || !m.cardTaken) return null;
@@ -1328,9 +1327,6 @@ export function interact(match, p, door = null, open = false) {
     else pickup(match, p, t.ref);
 }
 
-const PICK_R = 0.25;    // unidades de mapa (2 m) para coger loot del suelo
-const CHEST_R = 0.3;    // y 2,4 m para abrir un cofre
-const DOOR_R = 0.28;    // 2,2 m para abrir o cerrar una puerta
 const LOOK_COS = Math.cos(40 * Math.PI / 180);   // hay que mirarlo: como mucho 40° a un lado
 const footZ = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
@@ -1443,7 +1439,6 @@ export function pickup(match, p, it) {
 
 // Bajo los pies: la munición y los consumibles que ya llevas (hasta llenar la pila) se cogen
 // solos. Lo que acabas de tirar tú no, hasta que te alejes.
-const AUTO_R = 0.3;
 function autoPickup(match, p) {
     const fl = match.floorLoot;
     if (!fl || !fl.length) return;

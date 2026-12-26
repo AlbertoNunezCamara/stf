@@ -12,13 +12,13 @@
 //   { type: 'MAT', mat: 'wood'|'stone'|'metal', count }  (solo lo que suelta el jugador)
 import { World } from './World.js';
 import * as Builds from './Builds.js';
+import { PICK_R, AUTO_R } from './reach.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
 export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
 const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
 const MAX_FLOOR = 500;                                // tope de objetos en el suelo por partida
-const BOT_PICK_R = 0.35, BOT_AUTO_R = 0.3;            // unidades de mapa: lo que coge a mano (2,8 m) y lo que se coge solo (como el jugador)
 
 let seq = 1;
 
@@ -210,7 +210,7 @@ export function botTick(match, p, now) {
     if (now < (p._lootScanAt || 0)) return;
     p._lootScanAt = now + 100;
     ensure(match);
-    const it = p.isHealing ? null : near(match, p, BOT_PICK_R);
+    const it = p.isHealing ? null : near(match, p, PICK_R);
     if (!it) p._grab = null;
     else if (!p._grab || p._grab.id !== it.id) p._grab = { id: it.id, t: Math.max(now + 150 + (1 - hands(p)) * 250, it.at + REACT(p), p._grabAt || 0) };
     else if (now >= p._grab.t) {
@@ -221,8 +221,8 @@ export function botTick(match, p, now) {
     const pz = typeof p.z === 'number' ? p.z : null;
     for (let i = match.floorLoot.length - 1; i >= 0; i--) {
         const it = match.floorLoot[i];
-        if (Math.abs(it.x - p.x) > BOT_AUTO_R || Math.abs(it.y - p.y) > BOT_AUTO_R) continue;
-        if (pz != null && Math.abs(it.z - pz) > 3) continue;
+        if (Math.abs(it.x - p.x) > AUTO_R || Math.hypot(it.x - p.x, it.y - p.y) > AUTO_R) continue;
+        if (pz != null && Math.abs(it.z - pz) > 2.5) continue;
         if (!isAuto(p, it.loot) || !botWants(p, it.loot)) continue;
         if (it.by === p.id && now - it.at < 20000) continue;   // lo que acaba de soltar a su compañero
         match.floorLoot.splice(i, 1);

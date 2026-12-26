@@ -19,6 +19,7 @@ import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
+import { REVIVE_R } from '../reach.js';
 import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
 import * as Counter from './Counter.js';
@@ -1828,7 +1829,7 @@ function actInner(match, p, now) {
             if (!mate || !mate.isKnocked) { g.done = true; p.isReviving = false; return null; }
             const d = hyp(p.x, p.y, mate.x, mate.y);
             if (mate.carriedBy != null) { p.isReviving = false; selfDefense(); return d > 1 ? { x: mate.x, y: mate.y } : null; }   // (se lo llevan a cuestas)
-            if (d > (Pair.covers(p) ? 0.45 : 1.2)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
+            if (d > (Pair.covers(p) ? 0.45 : REVIVE_R)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
             // Con un rival cerca, primero se tapa (los buenos); luego reanima
             if (threat && td < 7 && p.totalMaterials >= 40 && Builds.enclosure(match, p).walls < 3 && rnd() < 0.4 + st(p, 'composure') * 0.6) {
                 p.isBoxed = true; p.boxTimer = 3000;
@@ -2299,13 +2300,14 @@ function farmMove(match, p, b, g, now, inZone) {
         const mat = (tgt && tgt.mat) || r.mat;
         // Tanda: hasta acercarse a lo que quiere llevar (los que gestionan bien, más larga)
         const short = Math.max(0, ((b.ctx && b.ctx.matTarget) || 400) - p.totalMaterials);
-        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
+        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, hx: tgt && tgt.hx, hy: tgt && tgt.hy, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
     }
-    p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
+    p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35 && Breaks.inReach(p, f);
     p._farm = f;
     // Va hacia lo que quiere picar y no se acerca (algo en medio): busca otra cosa
     if (!p.isFarming) {
-        const d = hyp(f.x, f.y, p.x, p.y);
+        let d = hyp(f.x, f.y, p.x, p.y);
+        if (d < 0.08 && f.hx != null) { f.x = f.hx; f.y = f.hy; f.hx = f.bestD = null; d = hyp(f.x, f.y, p.x, p.y); }   // (en su sitio y el pico no llega: se arrima a la pared)
         if (f.bestD == null || d < f.bestD - 0.05) { f.bestD = d; f.bestT = now; }
         else if (now - f.bestT > 2500) { b.farm = null; g.done = true; b.farmBlock = now + 2000; return null; }
     }

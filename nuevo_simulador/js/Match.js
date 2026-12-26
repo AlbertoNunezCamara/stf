@@ -17,6 +17,7 @@ import * as Aim from './ai/Aim.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
+import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
 import { phaseKind } from './stormConfig.js';
@@ -747,14 +748,13 @@ export class Match {
                     }
                 } else {
                     // Look for nearby chest
-                    // USER REQUEST: Must be "on top" of chest (< 1.0 distance)
-                    // (el jugador humano los abre con la tecla E, un poco más lejos)
+                    // Los bots, a la misma distancia que el jugador (él, con la tecla E): reach.js
                     const nearest = p.isHuman ? Human.nearestChest(this, p)
                         : this.chests.find(c => Math.abs(c.x - p.x) < 1 && !c.opened && (typeof c.z === 'number'
                             // Colocado en el mundo 3D: al lado y en la misma planta (no a través del techo)
-                            ? Math.hypot(c.x - p.x, c.y - p.y) < 0.4 && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
+                            ? Math.hypot(c.x - p.x, c.y - p.y) < CHEST_R && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
                                 && !World.mapHit?.(p.x, p.y, (typeof p.z === 'number' ? p.z : c.z) + 1, c.x, c.y, c.z + 0.6)   // (ni a través de la pared)
-                            : Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0));
+                            : Math.hypot(c.x - p.x, c.y - p.y) < CHEST_R));
                     if (p.isHuman && !(p._interact && nearest)) { p._interact = false; /* espera a que pulse E junto al cofre */ }
                     else if (nearest) {
                         p._interact = false;
@@ -1968,23 +1968,8 @@ export class Match {
             winner.inventory.minis = Math.min(6, winner.inventory.minis + loser.inventory.minis);
         }
 
-        const weaponTypes = ["rifle", "shotgun"];
-        const taken = [];
-        if (!winner.isHuman && takes) weaponTypes.forEach(wt => {   // el jugador humano recoge él lo que quiera del suelo
-            const winnerWeapon = winner.inventory[wt];
-            const loserWeapon = loser.inventory[wt];
-            if (loserWeapon) {
-                if (!winnerWeapon || winner.isBetterRarity(loserWeapon.rarity, winnerWeapon.rarity)) {
-                    winner.inventory[wt] = JSON.parse(JSON.stringify(loserWeapon)); // STEAL better loot
-                    taken.push(wt);
-                }
-            }
-        });
-        if (!winner.isHuman && takes) {
-            const res = Loot.ammoOf(loser);
-            for (const t of ['RIFLE', 'SHOTGUN']) res[t] = Loot.addAmmo(winner, t, res[t] || 0);
-        }
-        Loot.dropAll(this, loser, taken);   // lo que no se queda nadie, al suelo
+        // Armas, consumibles y munición: todo al suelo. Los bots tienen que ir a por ello, como el jugador
+        Loot.dropAll(this, loser);
 
         // SIPHON: +50 HP/Shield on elimination
         const siphonAmount = takes ? 50 : 0;
