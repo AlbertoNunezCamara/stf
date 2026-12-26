@@ -82,12 +82,8 @@ export class MatchPlayer {
         this.x = 50;
         this.y = 50;
 
-        // Resource Management
-        this.materials = {
-            wood: 150,
-            stone: 50,
-            metal: 0
-        };
+        // Materiales: se empieza sin nada (jugador y bots, en todos los modos)
+        this.materials = { wood: 0, stone: 0, metal: 0 };
         this.maxMaterials = 500; // Limit per type (Arena style)
 
         const coords = SPOT_COORDS[this.spot] || { x: 50, y: 50 };
