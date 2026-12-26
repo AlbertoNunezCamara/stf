@@ -814,6 +814,6 @@ export function calculateSeriesPoints(series, rank, lobby = 16) {
     if (t && t[r] !== undefined) return t[r];
     if (series === 'R3') return Math.max(10, 150 - (r - 16) * 10);
     if (series === 'R2') return r < 17 ? 0 : Math.max(5, 200 - (r - 48) * 5);
-    if (series === 'R1') return r < 49 ? 0 : Math.max(1, 50 - Math.floor((r - 49) / 10));
+    if (series === 'R1') return 0;   // (más allá de la tabla: los últimos del Open no suman)
     return 0;
 }
