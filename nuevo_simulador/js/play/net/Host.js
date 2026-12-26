@@ -10,6 +10,7 @@
 //    ejecutan con las mismas funciones de Human.js que usa el teclado del anfitrión.
 import * as Human from '../Human.js';
 import { World } from '../../World.js';
+import * as Reload from '../../Reload.js';
 import { KeyedDiff, mapKey } from './Sync.js';
 
 export const GUEST_ID = 999998;
@@ -107,6 +108,8 @@ export class HostSession {
             elim: match.elimPerGame ?? null,     // Elimination Cup: cuántos caen en esta partida (HUD)
             elimFinal: !!(window.sim && match.id === window.sim.elimFinalMatchId),
             bounty: match.bounty || null,        // Bounty Cup: lo que vale cada baja
+            // Modo Reload: sus reglas, las de este ordenador (el mundo del invitado puede tener otras)
+            reload: match.reload ? { rules: match.reload.rules, cutPhase: match.reload.cutPhase, off: !!match.reload.off } : null,
         });
     }
 
@@ -129,7 +132,8 @@ export class HostSession {
         put('P', this.pDiff.diff(m.participants, p => p.id, playerFields));
         const md = this.mDiff.diff([{
             phaseIndex: m.phaseIndex, phaseState: m.phaseState, lastPhaseChange: m.lastPhaseChange,
-            storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0, vigias: m.vigias, bullets: m.bullets, noises: m.noises,
+            storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0,
+            ...(m.reload ? { reloadOff: !!m.reload.off } : {}),   // Reload: ya no se reaparece vigias: m.vigias, bullets: m.bullets, noises: m.noises,
             ...(window.sim && window.sim.winners ? { winsLeft: window.sim.winners.seats - window.sim.winners.done.length } : {}),   // Winners Cup
         }], () => 'm');
         if (md && md.ch.m) put('m', md.ch.m);
@@ -182,6 +186,7 @@ export class HostSession {
                 case 'dropSlot': Human.dropSlot(m, p, a[0], a[1]); break;
                 case 'dropAmmo': Human.dropAmmo(m, p, a[0], a[1]); break;
                 case 'dropMat': Human.dropMat(m, p, a[0], a[1]); break;
+                case 'finishSelf': if (Reload.canFinishSelf(m, p)) Reload.finishSelf(m, p); break;   // Reload: rematarse derribado
             }
         } catch (e) { console.error('[red] orden del invitado', c.n, e); }
     }
