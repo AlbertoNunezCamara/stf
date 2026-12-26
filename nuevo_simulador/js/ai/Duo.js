@@ -209,7 +209,7 @@ export function goals(match, p, b, c, add, now) {
         if (d < 18) {
             const m = b.mem.get(att.id);
             const seen = m && H.memVisible(m, now);
-            const low = mate.hp + (mate.shield || 0) < 100;
+            const low = mate.hp + (mate.shield || 0) + (mate.extraShield || 0) < 100;
             add(seen || d < 4 ? 'FIGHT' : 'CHASE', 0.6 + agr * 0.2 + (mate.isHuman ? 0.3 : 0) + (low ? 0.15 : 0) - (c.hpT < 80 ? 0.3 : 0) + kk * 0.35, { target: att, x: att.x, y: att.y, why: `Le están dando a ${mate.nombre}: va a quitarle a ${att.nombre} de encima` });
         }
     }
@@ -503,13 +503,13 @@ export function coverMove(match, p, b, g, now, visibleFoe) {
 // Flanqueo: los dos contra el mismo y la pelea se alarga → uno rodea (devuelve el punto o null)
 export function flank(match, p, b, g, now, visibleFoe) {
     const mate = p.teammate, e = g.target;
-    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 - sync(p) * 1500 || p.hp + (p.shield || 0) < 90) return null;
+    if (!e || !up(mate) || !up(e) || now - (g.since || now) < 3000 - sync(p) * 1500 || p.hp + (p.shield || 0) + (p.extraShield || 0) < 90) return null;
     if (!mate.isHuman && sync(p) < 0.34) return null;   // un dúo que no se entiende no se coordina para rodear
     const mateOn = mate.isHuman ? humanTarget(match, mate, now) === e
         : !!(mate.brain && mate.brain.goal && mate.brain.goal.target === e && (mate.brain.goal.type === 'FIGHT' || mate.brain.goal.type === 'THIRD'));
     if (!mateOn) return null;
     // Rodea el bot (con el jugador), o el que tiene menos vida (el que tiene más entra de frente)
-    if (!mate.isHuman && p.hp + (p.shield || 0) >= mate.hp + (mate.shield || 0)) return null;
+    if (!mate.isHuman && p.hp + (p.shield || 0) + (p.extraShield || 0) >= mate.hp + (mate.shield || 0) + (mate.extraShield || 0)) return null;
     const dE = hyp(p.x, p.y, e.x, e.y);
     if (dE < 1.5 || dE > 12) return null;
     const md = hyp(mate.x, mate.y, e.x, e.y) || 1;
@@ -630,7 +630,7 @@ export function teamMargin(match, p) {
     const k = sync(p);
     let x = 0;
     if ((m.totalMaterials || 0) < 100) x += 2500;
-    if (m.hp + (m.shield || 0) < 100) x += 1500;
+    if (m.hp + (m.shield || 0) + (m.extraShield || 0) < 100) x += 1500;
     return x * (0.4 + k * 0.6);
 }
 
@@ -669,7 +669,7 @@ export function surgeRole(match, p) {
     if (!up(mate) || mate.isKnocked) return 1.15;
     const k = sync(p);
     const score = (q) => (q.inventory && q.inventory.rifle ? 1 + Math.max(0, RAR.indexOf(q.inventory.rifle.rarity)) * 0.15 : 0)
-        + H.st(q, 'aim') * 0.8 + Math.min(1, (q.hp + (q.shield || 0)) / 200) * 0.6;
+        + H.st(q, 'aim') * 0.8 + Math.min(1, (q.hp + (q.shield || 0) + (q.extraShield || 0)) / 200) * 0.6;
     const diff = Math.max(-1, Math.min(1, score(p) - score(mate)));
     return 1 + diff * 0.35 * (0.3 + k * 0.7);
 }

@@ -76,9 +76,9 @@ export function snapshot(match, p, b, now) {
     b.snap = {
         goal: g ? g.type : null, target: g && g.target ? g.target.id : null,
         x: p.x, y: p.y, mats: p.totalMaterials || 0, healing: !!p.isHealing, inStorm: !!p.inStorm,
-        walls: Builds.enclosure(match, p).walls, hp: p.hp + (p.shield || 0), phase: Phase.stage(match),
+        walls: Builds.enclosure(match, p).walls, hp: p.hp + (p.shield || 0) + (p.extraShield || 0), phase: Phase.stage(match),
         peekId: b.peek && b.peek.yes && now < b.peek.until ? b.peek.id : null,
-        hisHp: g && g.target ? g.target.hp + (g.target.shield || 0) : null
+        hisHp: g && g.target ? g.target.hp + (g.target.shield || 0) + (g.target.extraShield || 0) : null
     };
 }
 

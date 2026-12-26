@@ -58,7 +58,7 @@ export function notSittingDuck(match, p, b, now, move) {
     if (covered) return move;
     // Se mueve si no iba a moverse (o casi): pegado a él con escopeta, que pelee
     const dAtt = hyp(p.x, p.y, att.x, att.y);
-    if (dAtt < 1.6 && p.inventory && p.inventory.shotgun && (p.hp + (p.shield || 0)) > 60) return move;
+    if (dAtt < 1.6 && p.inventory && p.inventory.shotgun && (p.hp + (p.shield || 0) + (p.extraShield || 0)) > 60) return move;
     const still = !move || hyp(move.x, move.y, p.x, p.y) < 0.15;
     if (!still) return move;
     // Curándose a pelo con algo largo: lo deja (los que tienen cabeza, casi siempre)

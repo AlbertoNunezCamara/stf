@@ -9,7 +9,7 @@ import * as Builds from '../Builds.js';
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
 export function care(p) {
-    const hpT = (p.hp || 0) + (p.shield || 0);
+    const hpT = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
     const k = clamp((125 - hpT) / 85);
     if (k <= 0) return 0;
     const sense = 0.65 + Builds.stat(p, 'survival') * 0.2 + Builds.stat(p, 'composure') * 0.15;
@@ -17,7 +17,7 @@ export function care(p) {
 }
 
 export function finishable(e) {
-    return !!e && (e.isKnocked || (e.hp || 0) + (e.shield || 0) < 45);
+    return !!e && (e.isKnocked || (e.hp || 0) + (e.shield || 0) + (e.extraShield || 0) < 45);
 }
 
 // ¿Arriesga esta jugada (asomarse, abrir la caja, entrar a por él)? Con poca vida casi nunca,

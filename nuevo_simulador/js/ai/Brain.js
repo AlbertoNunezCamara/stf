@@ -52,6 +52,7 @@ import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
 import { shapeBrain } from './shapes.js';
 import * as Early from './Early.js';
+import * as Respawn from './Respawn.js';
 import * as Marks from './Marks.js';
 import * as Doors from './Doors.js';
 
@@ -86,7 +87,7 @@ export function brainOf(p) {
         mem: new Map(),          // id enemigo -> { ref, x, y, t, seenT, err, by, hpEst, noise }
         nextPerceive: 0, nextThink: 0, nextHunch: 0, heardUpTo: 0,
         goal: null, thought: 'En el autobús', why: '', tilt: 0,
-        lastHpT: p.hp + p.shield, lastShotSeen: 0,
+        lastHpT: p.hp + p.shield + (p.extraShield || 0), lastShotSeen: 0,
         rot: null, tagShots: 0, tagUntil: 0, tagCd: 0,
         seedA: seed, seedB: (seed * 7.13) % 1, seedC: (seed * 3.77) % 1,
         saidAt: {}, history: [],
@@ -130,7 +131,7 @@ function remember(b, e, x, y, now, by, err, seen, p = null) {
     if (seen && p) Read.observe(p, b, e, m, now);   // (se va haciendo una idea de cómo juega: ai/Read.js)
     m.x = clamp(x, 0, 100); m.y = clamp(y, 0, 100); m.t = now; m.err = err; m.by = by;
     if (seen) {
-        m.seenT = now; m.hpEst = (e.hp + (e.shield || 0)); m.fighting = e.shootTarget && now - (e.lastShotTime || 0) < 1500 ? e.shootTarget : null;
+        m.seenT = now; m.hpEst = (e.hp + (e.shield || 0) + (e.extraShield || 0)); m.fighting = e.shootTarget && now - (e.lastShotTime || 0) < 1500 ? e.shootTarget : null;
         // Hacia dónde iba (unidades/s, suavizado): para adivinar por dónde sale si se le pierde
         // (vx/vy van por tick de 50 ms; tope por si el humano los lleva en otra escala)
         let vx = (e.vx || 0) * 20, vy = (e.vy || 0) * 20;
@@ -360,7 +361,7 @@ export function caution(match, p) {
     const c = k ? clamp(k * (0.75 + st(p, 'survival') * 0.15 + st(p, 'fightPick') * 0.1)) : 0;
     // (y lo que le pide el torneo: ai/Situation.js. Solo baja: subirla al que asegura le dejaba sin
     // responder a los tiros y sumaba menos)
-    return clamp(c * (1 - S.risk * 0.65));
+    return clamp(c * (1 - S.risk * 0.65)) * Respawn.calm(match, p);   // (Reload: con vidas de sobra, menos prudencia)
 }
 
 // Qué partida quiere jugar según el torneo. En un lobby cerrado (final) todos tienen nivel y un
@@ -672,7 +673,7 @@ function fightValue(match, p, b, m, c, now) {
     // vez de ir "a ojo"; los demás, solo el instinto
     const head = clamp(pro(p, 'fightPick') * 0.6 + pro(p, 'preparation') * 0.4);
     if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8) * (1 - head * 0.6);
-    v += pointsEV(match, adv, easy) * head * 0.45;
+    v += pointsEV(match, adv, easy) * head * 0.45 + Respawn.fight(match, p, e, easy, now);
     // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
     // Sentido común con la zona (desde la fase 2): no seguir a un rival hacia donde la tormenta va
     // a llegar antes de poder volver (ir, pelear un rato y volver a la zona). Rematar al lado, sí
@@ -788,7 +789,7 @@ export function think(match, p, now) {
     Surge.plan(match, p, b, now);   // (plan de surge de esta fase, antes de planear la rotación)
 
     // Tilt: baja con el tiempo (más rápido cuanto más compostura); sube al perder vida a lo tonto
-    const hpT = p.hp + p.shield;
+    const hpS = p.hp + p.shield, hpT = hpS + (p.extraShield || 0);   // (hpS: lo que se puede curar; el extra de Reload, no)
     const comp = st(p, 'composure');
     const compP = pro(p, 'composure');
     if (hpT < b.lastHpT - 25) b.tilt = clamp(b.tilt + (b.lastHpT - hpT) / 400 * (1.2 - comp) * (1 - compP * 0.7));
@@ -863,7 +864,7 @@ export function think(match, p, now) {
     const mate = p.teammate;
     if (mate && mate.alive && mate.isKnocked) {
         const danger = nearest && nd < 6 && memVisible(nearest, now) ? 1 : 0;
-        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35) + (Duo.sync(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
+        add('REVIVE', 1.1 - danger * (0.3 + 0.4 * comp) - Duo.reviveRisk(match, p, b, now) * (0.35 + st(p, 'gameSense') * 0.35 + Respawn.reviveOff(match, p) * 0.4) + (Duo.sync(p) - 0.5) * 0.3, { x: mate.x, y: mate.y, why: danger ? 'Compañero derribado, aunque hay un rival cerca' : 'Compañero derribado: hay que levantarle' });
         say(match, mate, 'knocked', 'Me han tumbado, ¡levántame!', now, 12000);
     } else {
         // Eliminado: su tarjeta y la furgoneta, si sale a cuenta (ai/Reboot.js)
@@ -901,7 +902,8 @@ export function think(match, p, now) {
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
     const lootQ = weaponQ(p);
-    const moreLoot = phase <= 1 && (Early.lacking(p) || Early.onRoute(match, p));
+    const bringBack = Respawn.wantsChest(match, p, now);   // (Reload, dúos: abrir cofres le trae antes al compañero)
+    const moreLoot = phase <= 1 && (Early.lacking(p) || Early.onRoute(match, p)) || !!bringBack;
     if (!hasGun(p) || moreLoot || lootQ < (p.spot2 && phase <= 1 ? 0.9 : 0.75)) {   // (con dos spots hay loot de sobra: apura más)
         const early = phase <= 1;
         let best = null, bd = early ? (moreLoot ? 22 : 16) : 6;
@@ -914,7 +916,7 @@ export function think(match, p, now) {
         const home = pz != null && World.ready ? World.buildingAt(p.x, p.y) : null;
         for (const ch of match.chests) {
             if (ch.opened) continue;
-            const d = hyp(p.x, p.y, ch.x, ch.y), plan = ch === nxt || ch === cur;
+            const d = hyp(p.x, p.y, ch.x, ch.y), plan = ch === nxt || ch === cur || (match.reload && ch === p._landChest);   // (el que buscaba al volver a caer)
             if (d >= bd + 8) continue;
             const same = home && World.buildingAt(ch.x, ch.y) === home;
             if (plan || same) { /* (ya sabe que está ahí) */ }
@@ -939,7 +941,7 @@ export function think(match, p, now) {
             // con loot flojo sigue buscándolo)
             const goodLoot = hasGun(p) && lootQ >= 0.6 && mats < 700;
             // (sin curas y tocado: un cofre vale bastante más)
-            const noHeals = heals === 0 && hpT < maxHP - 50 ? 0.18 + Heal.iq(p) * 0.2 : 0;
+            const noHeals = heals === 0 && hpS < maxHP - 50 ? 0.18 + Heal.iq(p) * 0.2 : 0;
             add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + noHeals + (early ? (goodLoot ? 0.02 : 0.25) + Early.want(match, p) : 0) - (goodLoot && !moreLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
@@ -1006,8 +1008,8 @@ export function think(match, p, now) {
     }
 
     // Curarse
-    if (heals > 0 && hpT < maxHP - 10) {
-        const missing = (maxHP - hpT) / 200;
+    if (heals > 0 && hpS < maxHP - 10) {
+        const missing = (maxHP - hpS) / 200;
         const exposed = nearest && nd < 10 && memVisible(nearest, now) ? 1 : 0;
         const sc = missing * 1.25 + (hpT < 100 ? 0.25 : 0) + (p.hp < 50 ? 0.3 : 0) - exposed * (0.15 + res * 0.3) * (mats > 40 ? 0.5 : 1);
         // Reset: nadie a la vista y pelea recién acabada → curarse ya, antes de que llegue otro
@@ -1028,9 +1030,9 @@ export function think(match, p, now) {
         // tormenta a punto de pillarle, primero rotar y luego curarse dentro
         const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
-        const ht = Heal.timing(match, p, b, { inStorm, hpT, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
-        const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpT);
-        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpT)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpT)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpT)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpT)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpT)}/${Math.round(maxHP)})` });
+        const ht = Heal.timing(match, p, b, { inStorm, hpT: hpS, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
+        const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpS);
+        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpS)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpS)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpS)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpS)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpS)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -1047,7 +1049,7 @@ export function think(match, p, now) {
             const l = it.loot;
             let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
-                : (hpT < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
+                : (hpS < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
             val -= d * 0.05;
             if (val > bv) { bv = val; bestIt = it; }
         }
@@ -1176,6 +1178,7 @@ export function think(match, p, now) {
         for (const o of opts) if (o.type === 'LOOT' || o.type === 'FARM') o.score -= c.surge * (0.25 + st(p, 'gameSense') * 0.25);
     Duo.filter(match, p, b, opts, c, now);
     Early.filter(match, p, b, opts, c, now);   // (primero el loot: el surge y la torre, contados)
+    if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
     Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1289,7 +1292,7 @@ function setGoal(match, p, b, g, now) {
             if (g.type === 'THIRD') say(match, p, 'third', `Terceamos a ${g.target.nombre}`, now, 8000);
             else say(match, p, 'fight' + g.target.id, `Me pego con ${g.target.nombre}`, now, 8000);
         }
-        if (g.type === 'HEAL' && p.hp + p.shield < 100) say(match, p, 'low', `Estoy low (${Math.round(p.hp + p.shield)}), cúbreme`, now, 10000);
+        if (g.type === 'HEAL' && p.hp + p.shield + (p.extraShield || 0) < 100) say(match, p, 'low', `Estoy low (${Math.round(p.hp + p.shield + (p.extraShield || 0))}), cúbreme`, now, 10000);
         if (g.type === 'DISENGAGE') say(match, p, 'back', 'Me retiro, no la vamos a ganar', now, 10000);
     }
     if (g.type !== 'FARM') { p.isFarming = false; b.farm = null; }
@@ -1438,7 +1441,7 @@ function lowCover(match, p, b, now, move) {
     // a su lado es que te rompa la caja y te remate. Los que leen bien la pelea se escapan de
     // cobertura en cobertura y se curan lejos (think: b.avoid → DISENGAGE)
     if (match.lobbyType === 'closed' && Phase.stage(match) <= 2 && nd < 3) {
-        const myHp = (p.hp || 0) + (p.shield || 0), hisHp = (near.hp || 0) + (near.shield || 0);
+        const myHp = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0), hisHp = (near.hp || 0) + (near.shield || 0) + (near.extraShield || 0);
         if (hisHp > myHp + 40 && rnd() < 0.3 + st(p, 'fightPick') * 0.35 + st(p, 'survival') * 0.35) {
             if (!b.avoid || b.avoid.e !== near || now > b.avoid.until) b.avoid = { e: near, until: now + 6000 };
             return move;
@@ -1455,7 +1458,7 @@ function lowCover(match, p, b, now, move) {
     b.coverUntil = Math.max(b.coverUntil || 0, now + 1500);
     if (!b.lowSaid || now - b.lowSaid > 10000) {
         b.lowSaid = now;
-        b.history.unshift({ t: now, text: `Poca vida (${Math.round(p.hp + (p.shield || 0))}): se queda tapado (${near.nombre} cerca)` });
+        b.history.unshift({ t: now, text: `Poca vida (${Math.round(p.hp + (p.shield || 0) + (p.extraShield || 0))}): se queda tapado (${near.nombre} cerca)` });
         if (b.history.length > 6) b.history.length = 6;
     }
     return p.isHealing ? null : move;
@@ -1891,7 +1894,7 @@ function actInner(match, p, now) {
 //  · Sin materiales: devuelve el fuego si le ve y corre a la cobertura natural más cercana.
 //  · Picando, abriendo cofres o curándose a pelo: lo deja.
 function underFire(match, p, b, now, threat) {
-    const hpT = p.hp + (p.shield || 0);
+    const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0);
     if (b.fireHp == null) b.fireHp = hpT;
     const att0 = p.lastThreat && isFoe(p, p.lastThreat) ? p.lastThreat : null;
     const shotAt = att0 && now - (p.lastThreatTime || 0) < 600;
@@ -2161,8 +2164,8 @@ function spamBox(match, p, b, m, d, now) {
     const e = m.ref;
     const k = b.spam;
     if (k && now < k.until) return k.yes;
-    const hisHp = m.hpEst != null ? m.hpEst : e.hp + (e.shield || 0);
-    const myHp = p.hp + (p.shield || 0);
+    const hisHp = m.hpEst != null ? m.hpEst : e.hp + (e.shield || 0) + (e.extraShield || 0);
+    const myHp = p.hp + (p.shield || 0) + (p.extraShield || 0);
     const agr = clamp(st(p, 'aggression') + b.tilt * 0.3);
     const open = !b.mind || b.mind.type !== 'closed';
     let w = -0.35 + agr * 0.5 + st(p, 'gameSense') * 0.15;
@@ -2209,8 +2212,8 @@ function closeCall(match, p, b, e, d, now) {
     if (k && k.id === e.id && now < k.until) return k.yes;
     const pick = st(p, 'fightPick'), agr = st(p, 'aggression');
     const m = b.mem.get(e.id);
-    const hisHp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0);
-    const myHp = (p.hp || 0) + (p.shield || 0);
+    const hisHp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0) + (e.extraShield || 0);
+    const myHp = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
     const noise = (rnd() - 0.5) * (1 - pick) * 0.6;              // (los que eligen mal leen mal)
     let adv = (myHp - hisHp) / 200 + (weaponQ(p) - weaponQ(e)) * 0.5
         + clamp(((p.totalMaterials || 0) - (e.totalMaterials || 0)) / 300, -0.3, 0.3) * 0.5 + noise;
@@ -2229,11 +2232,11 @@ function closeCall(match, p, b, e, d, now) {
 
 function openOnPasser(match, p, b, e, d, now) {
     const back = unawareOf(e, p, now) || movingAway(e, p);
-    const hisHp = e.hp + (e.shield || 0), hurt = hisHp < 80;
+    const hisHp = e.hp + (e.shield || 0) + (e.extraShield || 0), hurt = hisHp < 80;
     const exp = !!e.isHuman && exposed(match, p, e, now);   // (entre bots, como antes)
     const k = b.peek;
     if (k && k.id === e.id && now < k.until && k.back === back && k.hurt === hurt && k.exp === exp) return k.yes;
-    const myHp = p.hp + (p.shield || 0);
+    const myHp = p.hp + (p.shield || 0) + (p.extraShield || 0);
     const agr = st(p, 'aggression');
     const sg = clamp((b.ctx && b.ctx.surge) || 0);
     const cau = caution(match, p) * (Phase.stage(match) >= 3 ? 1 : 0.6);
@@ -2576,7 +2579,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
         // Se esconde detrás de un árbol, una roca, un coche o una pared de casa: dispara a eso
     }
     // Distancia buscada: con escopeta y agresivo (o rival tocado), encima; con fusil, a media distancia
-    const hpT = p.hp + p.shield;
+    const hpT = p.hp + p.shield + (p.extraShield || 0);
     const weak = (mm.hpEst || 200) < 90;
     let pref = hasAR ? 4.5 - agr * 1.5 : 1.2;
     if (hasSG && (agr > 0.6 || weak) && hpT >= 70) pref = 1.0;
@@ -2682,7 +2685,7 @@ export function reactionMs(p, surprised) {
 // (strafe, saltos y piezas a tiempo); compostura pro: no se le va la mano yendo low
 export function shotEdge(a, b) {
     const aimP = pro(a, 'aim');
-    const lowA = a.hp + (a.shield || 0) < 80 ? pro(a, 'composure') * 0.1 : 0;
+    const lowA = a.hp + (a.shield || 0) + (a.extraShield || 0) < 80 ? pro(a, 'composure') * 0.1 : 0;
     // (y al pro, cuesta mucho más darle: strafe, saltos y piezas a tiempo)
     const dodge = 1 / (1 + pro(b, 'movement') * 0.35 + pro(b, 'build') * 0.15);
     // Postura: agachado y quieto es más estable al disparar y ofrece menos cuerpo; deslizándose o

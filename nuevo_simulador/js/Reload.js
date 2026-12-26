@@ -18,6 +18,7 @@ import { getMapChar } from './constants_utils.js';
 import { reloadRules, cutPhaseOf, lootFor } from './reloadRules.js';
 import * as Loot from './Loot.js';
 import { BUS_ALT, FALL } from './play/Human.js';
+import * as Landing from './ai/Landing.js';
 
 const S = 8;                 // m por unidad de mapa
 const ALIVE_HP = 100;
@@ -193,7 +194,7 @@ function giveLoot(match, p) {
 }
 
 export function comeBack(match, p) {
-    const at = spawnPoint(match, p), now = Date.now();
+    const at = spawnPoint(match, p), now = Date.now(), died = { x: p.respawn?.x ?? p.x, y: p.respawn?.y ?? p.y };
     p.respawn = null;
     p.alive = true;
     p.hp = p.visualHp = ALIVE_HP;
@@ -228,7 +229,8 @@ export function comeBack(match, p) {
     } else {
         // Cabeza limpia: lo que sabía es de antes de morir (se conserva lo que recuerda de otras partidas)
         const b = p.brain;
-        if (b) { b.mem.clear(); b.goal = null; b.rot = null; b.nextThink = 0; b.lastHpT = ALIVE_HP; }
+        if (b) { b.mem.clear(); b.goal = null; b.rot = null; b.nextThink = 0; b.lastHpT = ALIVE_HP + (p.extraShield || 0); }
+        Landing.comeBack(match, p, died);   // a dónde va, visto desde el cielo
     }
     p._lastHealthTotal = ALIVE_HP + (p.extraShield || 0);
     p.respawnedAt = now;

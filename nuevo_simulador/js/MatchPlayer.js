@@ -11,6 +11,7 @@ import * as Heal from './ai/Heal.js';
 import * as Foresee from './ai/Foresee.js';
 import * as Pair from './ai/Pair.js';
 import * as Landing from './ai/Landing.js';
+import * as Respawn from './ai/Respawn.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import * as Doors from './ai/Doors.js';
@@ -370,7 +371,8 @@ export class MatchPlayer {
             this.intent = 'Derribado';
             this.lastDecision = 'Esperando reanimación';
             this.shootTarget = null;
-            if (!this.isHuman) Carry.crawl(match, this, dtSec, now, storm);   // se arrastra (el jugador, con sus teclas)
+            if (!this.isHuman) Respawn.knocked(match, this, now);   // Reload: ¿se remata para volver antes?
+            if (!this.isHuman && this.isKnocked) Carry.crawl(match, this, dtSec, now, storm);   // se arrastra (el jugador, con sus teclas)
             return;
         }
 
@@ -395,7 +397,7 @@ export class MatchPlayer {
             this.intent = 'Flying';
             this.lastDecision = 'Cayendo a su spot';
             // Caída libre y ala delta hacia su spot, con la física del jugador y las decisiones de ai/Landing.js
-            Landing.steer(this, now);
+            Landing.steer(this, now, match);
             if (Human.dropStep(this, dtSec, null, this._land && this._land.solid ? match : null)) {
                 this.isFlying = false;
                 this.speed = this.normalSpeed;
