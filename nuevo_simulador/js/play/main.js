@@ -14,7 +14,13 @@ import { Team } from '../Team.js';
 import { reloadRules } from '../reloadRules.js';
 
 const HUMAN_ID = 999999;
-const BOTS = 15;
+const BOTS = 15;                 // (por defecto: el jugador elige cuántos hay en la partida)
+const MIN_PLAYERS = 2, MAX_PLAYERS = 100;
+// Jugadores de la partida, contándote a ti (lo que ponga el jugador, guardado en el navegador)
+function playerCount() {
+    const v = Math.round(Number($('players') && $('players').value));
+    return Number.isFinite(v) && v > 0 ? Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, v)) : BOTS + 1;
+}
 const $ = (id) => document.getElementById(id);
 
 let match = null, human = null, view = null, loop = null, ended = false;
@@ -60,7 +66,10 @@ function startMatch() {
     // Con spot elegido salta y cae solo, como los bots; si no, salta con Espacio
     const meData = { id: HUMAN_ID, nombre: name, microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() };
     const guestData = net.host && net.host.guest ? [net.host.guestPlayerData()] : [];
-    const records = [...pickBots(BOTS - guestData.length), meData, ...guestData];
+    let n = playerCount();
+    if ($('duo') && $('duo').checked && n % 2) n = n < MAX_PLAYERS ? n + 1 : n - 1;   // (en dúos, por parejas)
+    try { localStorage.setItem('stf_play_players', String(n)); } catch (e) { /* nada */ }
+    const records = [...pickBots(n - 1 - guestData.length), meData, ...guestData];
     const players = records.map(j => new Player(j));
     const me = players.find(p => p.id === HUMAN_ID);
     const bots = players.filter(p => p !== me);
@@ -159,6 +168,15 @@ function showMode() {
             : `Si caes, vuelves del cielo a los ${r.solo.wait} s: tienes ${r.solo.lives} vidas de más${r.solo.killLives ? ' y cada eliminación te devuelve una' : ''}. Al final ya no se vuelve y las que te sobren se hacen escudo.`;
 }
 for (const id of ['mode-normal', 'mode-reload', 'duo']) $(id).addEventListener('change', showMode);
+// Número de jugadores: el de la última vez
+{
+    const saved = Number(localStorage.getItem('stf_play_players'));
+    if (saved >= MIN_PLAYERS && saved <= MAX_PLAYERS) $('players').value = saved;
+    const sub = () => { const n = playerCount(); $('sub').textContent = `Tú contra ${n - 1} jugador${n - 1 === 1 ? '' : 'es'} del simulador en el mismo mapa.`; };
+    $('players').addEventListener('input', sub);
+    $('players').addEventListener('change', () => { $('players').value = playerCount(); sub(); });
+    sub();
+}
 showMode();
 fillSpotSelect($('spot'));
 

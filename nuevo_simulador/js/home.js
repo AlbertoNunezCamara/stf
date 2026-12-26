@@ -196,7 +196,8 @@ export function initHome() {
     document.body.classList.add('stf42');
     build();
     setupTournamentFiles();
-    show('home');
+    show(location.hash === '#offline' ? 'offline' : 'home');   // (jugar.html vuelve a Offline)
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     // Al entrar en una sala (creada, unida, o al volver solo tras recargar): a su torneo o carrera
     let inRoom = false;
     setInterval(() => {
