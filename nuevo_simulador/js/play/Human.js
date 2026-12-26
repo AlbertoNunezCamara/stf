@@ -268,17 +268,28 @@ export function tick(p, match, dt, now, storm, bus) {
 }
 
 // ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
-// En m y m/s. Caída libre: hasta 30 m/s en horizontal bajando a 14 m/s; sin moverse, 22 m/s; picando
-// (adelante mirando abajo) 38 m/s. Con el ala delta: 16 m/s en horizontal y 6,5 m/s
-// hacia abajo (más lento, pero por metro de altura llega más lejos). Se abre y se guarda cuando se
+// En m y m/s. Yendo hacia delante, la inclinación la decide la mirada (lookDrop): al frente, 30 m/s en
+// horizontal bajando a 14; cuanto más abajo se mira, menos avanza y más cae (a media altura 12 y 38, el
+// picado de los bots), hasta 4 y 40, casi en vertical. De lado o hacia atrás, plano. Sin teclas cae en
+// vertical, a 22 m/s mirando al frente y hasta 40 mirando abajo. Con el ala delta pasa igual, más suave: de 16 m/s en
+// horizontal y 6,5 hacia abajo (por metro de altura llega más lejos) a 4 y 9. Se abre y se guarda cuando se
 // quiera (toggleGlider; los bots, con p.wantGlider) y a GLIDER_AT m del suelo se abre sola.
 // La velocidad cambia poco a poco (inercia).
 const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
+const PLUNGE_H = 4, PLUNGE_V = 40, GLIDE_DOWN_H = 4, GLIDE_DOWN_V = 9;   // mirando abajo del todo
+const LOOK_FLAT = 0.1, LOOK_DOWN = 1.2;                  // rad por debajo del horizonte: hasta aquí, plano; desde aquí, lo más vertical
 export const FALL = { SKY_H, SKY_V, DIVE_V: SKY_V_DIVE, DIVE_H, GLIDE_H, GLIDE_V };   // (ai/Landing.js)
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
 // Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
 const dropReach = (h, at) => Math.max(0, h - at) / SKY_V * SKY_H + Math.min(h, at) / GLIDE_V * GLIDE_H;
+
+// Velocidad (horizontal y de bajada) yendo hacia delante según lo abajo que se mire. Va por un cuarto de
+// elipse: al bajar un poco la mirada ya se cae bastante más sin dejar de avanzar
+function lookDrop(pitch, h0, v0, h1, v1) {
+    const a = Math.max(0, Math.min(1, (-(pitch || 0) - LOOK_FLAT) / (LOOK_DOWN - LOOK_FLAT))) * Math.PI / 2;
+    return [h1 + (h0 - h1) * Math.cos(a), v0 + (v1 - v0) * Math.sin(a)];
+}
 
 // Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
 // finalTarget): en recto si está lejos y picando si le sobra altura. Devuelve true al tocar suelo.
@@ -328,10 +339,10 @@ export function dropStep(p, dt, inp = null, match = null) {
         if (len > 0.01) { hx = inp.dx / len; hy = inp.dy / len; }
         const yaw = p.lookYaw;
         const fwd = len > 0.01 && typeof yaw === 'number' && hx * -Math.sin(yaw) + hy * -Math.cos(yaw) > 0.5;
-        if (p.glider) { hv = len > 0.01 ? GLIDE_H : 0; vz = GLIDE_V; }
-        else if (fwd && (p.lookPitch ?? 0) < -0.6) { hv = DIVE_H; vz = SKY_V_DIVE; }   // picar
-        else if (len > 0.01) { hv = SKY_H; vz = SKY_V; }
-        else vz = SKY_V_IDLE;
+        const still = len <= 0.01, pitch = fwd || still ? p.lookPitch : 0;
+        [hv, vz] = p.glider ? lookDrop(pitch, GLIDE_H, GLIDE_V, GLIDE_DOWN_H, GLIDE_DOWN_V)
+            : lookDrop(pitch, SKY_H, still ? SKY_V_IDLE : SKY_V, PLUNGE_H, PLUNGE_V);
+        if (still) hv = 0;
     } else vz = SKY_V_IDLE;
     const k = 1 - Math.exp(-AIR_ACCEL * dt);
     const kz = 1 - Math.exp(-(p.glider ? 2.5 : AIR_ACCEL) * dt);   // el planeador frena rápido al abrirse
