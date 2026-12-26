@@ -557,103 +557,60 @@
         </div>
     </header>
 
-    <div id="setup-ui" style="max-width: 900px; margin: 3rem auto; display: none; flex-direction: column; gap: 2rem;">
-        <div style="text-align: center; margin-bottom: 1rem;">
-            <button id="btn-menu-back" style="position: absolute; left: 2rem; top: 5rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: var(--text-secondary); padding: 0.6rem 1.2rem; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s;" onmouseover="this.style.background='rgba(139,92,246,0.15)'; this.style.color='white'; this.style.borderColor='rgba(139,92,246,0.4)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'; this.style.color='var(--text-secondary)'; this.style.borderColor='rgba(255,255,255,0.1)'"><i class="fas fa-arrow-left"></i> Menú</button>
-            <h2
-                style="font-size: 2.5rem; font-weight: 800; background: linear-gradient(to right, #8b5cf6, #3b82f6); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0.5rem;">
-                CONFIGURACIÓN DEL TORNEO</h2>
-            <p style="color: var(--text-secondary); font-size: 1.1rem;">Ajusta los parámetros y selecciona a los
-                competidores</p>
+    <div id="setup-ui" class="cfg" style="display: none;">
+        <div class="cfg-head">
+            <button id="btn-menu-back" class="home-back" type="button"><i class="fas fa-arrow-left"></i> Atrás</button>
+            <div>
+                <h2>PERSONALIZAR <span>TORNEO</span></h2>
+                <p>Elige el formato, los jugadores y la puntuación</p>
+            </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
-            <!-- Card 1: Configuration -->
-            <div class="panel" style="padding: 1.5rem;">
-                <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem;">
-                    <span style="font-size: 1.5rem;">⚙️</span>
-                    <h3 style="margin: 0; font-size: 1.25rem;">Ajustes Generales</h3>
-                </div>
-
-                <div style="display: flex; gap: 0.6rem; margin-bottom: 1.25rem;">
-                    <button type="button" id="setup-mode-solo" class="preset-mode-btn active">
-                        <i class="fas fa-user"></i> Solo
-                    </button>
-                    <button type="button" id="setup-mode-duos" class="preset-mode-btn">
-                        <i class="fas fa-user-friends"></i> Duos
-                    </button>
+        <div class="cfg-grid">
+            <section class="cfg-col">
+                <h3 class="cfg-label">Formato</h3>
+                <div class="cfg-pick">
+                    <button type="button" id="setup-mode-solo" class="preset-mode-btn cfg-tile active" style="--c:#7c3aed"><i class="fas fa-user"></i><b>SOLO</b><small>Cada uno por su cuenta</small></button>
+                    <button type="button" id="setup-mode-duos" class="preset-mode-btn cfg-tile" style="--c:#db2777"><i class="fas fa-user-friends"></i><b>DÚOS</b><small>Por parejas</small></button>
                 </div>
 
                 <!-- Modo de la partida: normal o Reload (al morir se reaparece). No es el Modo Reboot -->
-                <div style="display: flex; gap: 0.6rem; margin-bottom: 0.6rem;">
-                    <button type="button" id="setup-reload-off" class="preset-mode-btn active">
-                        <i class="fas fa-skull"></i> Normal
-                    </button>
-                    <button type="button" id="setup-reload-on" class="preset-mode-btn">
-                        <i class="fas fa-parachute-box"></i> Reload
-                    </button>
+                <h3 class="cfg-label">Modo de partida</h3>
+                <div class="cfg-pick">
+                    <button type="button" id="setup-reload-off" class="preset-mode-btn cfg-tile active" style="--c:#0891b2"><i class="fas fa-skull"></i><b>NORMAL</b><small>Una vida</small></button>
+                    <button type="button" id="setup-reload-on" class="preset-mode-btn cfg-tile" style="--c:#e11d48"><i class="fas fa-parachute-box"></i><b>RELOAD</b><small>Vuelves a caer hasta el corte</small></button>
                 </div>
-                <p id="setup-reload-hint" style="display: none; margin: 0 0 0.6rem; font-size: 0.8rem; color: #67e8f9;"></p>
+                <p id="setup-reload-hint" class="cfg-hint" style="display: none;"></p>
 
-                <div style="display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem;">
-                    <div id="setup-summary-box" style="background: rgba(0,0,0,0.2); border-radius: 12px; padding: 1rem 1.1rem; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.85rem; color: var(--text-secondary);">
-                        <div style="display: flex; justify-content: space-between;"><span>Partidas Máximas</span><strong id="summary-max-matches" style="color: var(--text-primary);">10</strong></div>
-                        <div style="display: flex; justify-content: space-between;"><span>Tiempo Máximo</span><strong id="summary-max-time" style="color: var(--text-primary);">40 min</strong></div>
-                        <div style="display: flex; justify-content: space-between;" id="summary-players-row"><span id="summary-players-label">Jugadores por Partida</span><strong id="summary-players" style="color: var(--text-primary);">20</strong></div>
-                        <div style="display: flex; justify-content: space-between;"><span>Corte</span><strong id="summary-cutoff" style="color: var(--accent-color); text-align: right; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Sin tramos activos</strong></div>
-                        <div style="display: flex; justify-content: space-between;"><span>Modo de partida</span><strong id="summary-reload" style="color: var(--text-primary);">Normal</strong></div>
-                        <div style="display: flex; justify-content: space-between;"><span>Modo Reboot</span><strong id="summary-reboot" style="color: var(--text-primary);">Desactivado</strong></div>
-                    </div>
-
-                    <button type="button" id="btn-open-advanced-settings" class="btn btn-secondary" style="width:100%; border-radius:8px; padding: 0.9rem; display: flex; justify-content: center; align-items: center; gap: 0.6rem; font-weight: 700;">
-                        <i class="fas fa-sliders-h"></i> Ajustes Avanzados
-                    </button>
+                <h3 class="cfg-label">Resumen</h3>
+                <div id="setup-summary-box" class="cfg-stats">
+                    <div><span>Partidas</span><strong id="summary-max-matches">10</strong></div>
+                    <div><span>Tiempo</span><strong id="summary-max-time">40 min</strong></div>
+                    <div id="summary-players-row"><span id="summary-players-label">Jugadores por partida</span><strong id="summary-players">20</strong></div>
+                    <div class="wide"><span>Corte</span><strong id="summary-cutoff" class="accent">—</strong></div>
+                    <div><span>Modo de partida</span><strong id="summary-reload">Normal</strong></div>
+                    <div><span>Modo Reboot</span><strong id="summary-reboot">Desactivado</strong></div>
                 </div>
-            </div>
+                <button type="button" id="btn-open-advanced-settings" class="cfg-btn"><i class="fas fa-sliders-h"></i> Ajustes avanzados</button>
+            </section>
 
-            <!-- Card 2: Players -->
-            <div class="panel" style="padding: 1.5rem;">
-                <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem;">
-                    <span style="font-size: 1.5rem;">👥</span>
-                    <h3 style="margin: 0; font-size: 1.25rem;" id="label-players-selected">Jugadores Seleccionados</h3>
+            <section class="cfg-col">
+                <h3 class="cfg-label" id="label-players-selected">Jugadores</h3>
+                <div class="cfg-count">
+                    <div id="selected-count-big">0</div>
+                    <div id="label-players-ready">Jugadores Listos</div>
+                    <button id="btn-open-players" class="cfg-btn main" type="button"><i class="fas fa-users"></i> Seleccionar jugadores</button>
+                    <button id="btn-open-duos-setup" class="cfg-btn main" type="button" style="display: none;"><i class="fas fa-user-friends"></i> Seleccionar dúos</button>
                 </div>
 
-                <div
-                    style="background: rgba(0,0,0,0.2); border-radius: 12px; padding: 1.5rem; text-align: center; border: 1px dashed rgba(255,255,255,0.1);">
-                    <div style="font-size: 3rem; font-weight: 800; color: var(--accent-color); line-height: 1;"
-                        id="selected-count-big">0</div>
-                    <div
-                        style="color: var(--text-secondary); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 1px; margin-top: 0.5rem;" id="label-players-ready">
-                        Jugadores Listos</div>
-                    <button id="btn-open-players" class="btn btn-primary"
-                        style="margin-top: 1.5rem; border-radius: 8px; width: auto; padding: 0.75rem 1.5rem;">SELECCIONAR
-                        JUGADORES</button>
-                    <button id="btn-open-duos-setup" class="btn btn-primary" style="display: none; margin-top: 1.5rem; border-radius: 8px; width: auto; padding: 0.75rem 1.5rem;">SELECCIONAR
-                        DÚOS</button>
-                </div>
-
-                <div style="margin-top: 1.5rem;">
-                    <label
-                        style="display:block; margin-bottom:0.5rem; color:var(--text-secondary); font-size: 0.9rem;">Sistema
-                        de Puntos</label>
-                    <button id="btn-open-scoring" class="btn btn-secondary"
-                        style="width:100%; border-radius:8px; padding: 0.75rem; display: flex; justify-content: space-between; align-items: center;">
-                        <span>Ver Tabla de Puntos</span>
-                        <span style="opacity: 0.6;">➔</span>
-                    </button>
-                    <div id="scoring-summary"
-                        style="font-size: 0.75rem; color: var(--accent-color); margin-top: 0.5rem; text-align: center; font-weight: 600;">
-                        Kill: 1 | Win: 10 | Top 2: 5
-                    </div>
-                </div>
-            </div>
+                <h3 class="cfg-label">Puntuación</h3>
+                <button id="btn-open-scoring" class="cfg-btn" type="button"><i class="fas fa-list-ol"></i> Ver tabla de puntos</button>
+                <div id="scoring-summary" class="cfg-scoring">Kill: 1 | Win: 10 | Top 2: 5</div>
+            </section>
         </div>
 
-        <div style="margin-top: 1rem; display: flex; justify-content: center;">
-            <button id="btn-init-tournament" class="btn btn-primary"
-                style="width: 100%; max-width: 400px; padding: 1.25rem; font-size: 1.25rem; font-weight: 800; border-radius: 12px; box-shadow: 0 10px 20px -5px rgba(139, 92, 246, 0.4); text-transform: uppercase; letter-spacing: 2px;">
-                🚀 Comenzar Simulación
-            </button>
+        <div class="cfg-foot">
+            <button id="btn-init-tournament" class="cfg-start" type="button">EMPEZAR</button>
         </div>
     </div>
 
