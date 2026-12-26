@@ -297,3 +297,42 @@
 @keyframes ld-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .ld-state { font-variant-numeric: tabular-nums; }
 .ld-side p.ld-tip { margin-top: 24px; padding-left: 12px; border-left: 3px solid #f97316; font-size: 0.95rem; line-height: 1.45; }
+
+
+/* ---------- Modo Reload ---------- */
+.ph-bar.xs div { background: linear-gradient(90deg, #7c3aed, #c084fc); }
+.ph-bar.xs.grow div { animation: ph-xs-grow 1.6s ease-out; }
+@keyframes ph-xs-grow { from { width: 0; filter: brightness(2.2); } to { filter: none; } }
+.ph-lives { position: absolute; left: 306px; bottom: 44px; height: 20px; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+.ph-lives:empty { display: none; }
+.ph-lives .lv { width: 18px; height: 21px; display: block; }
+.ph-lives .lv svg { width: 100%; height: 100%; filter: drop-shadow(0 1px 2px #000); }
+.ph-lives .lv path { fill: #38bdf8; stroke: #e0f2fe; stroke-width: 1.5; }
+.ph-lives .lv.spent path { fill: #7f1d1d; stroke: #fca5a5; }
+.ph-lives .lv.spent path.x { fill: none; stroke: #f87171; stroke-width: 2.4; stroke-linecap: round; }
+.ph-lives .lv.merge { animation: ph-lv-merge 2.4s ease-in forwards; animation-delay: calc(var(--i) * 0.15s); }
+@keyframes ph-lv-merge { 0% { transform: none; } 25% { transform: scale(1.4); filter: brightness(1.8); } 100% { transform: translate(-150px, 0) scale(0.4); opacity: 0; } }
+.ph-wait { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; text-shadow: 0 3px 8px #000; text-align: center; }
+.ph-wait:empty { display: none; }
+.ph-wait .wt-lab { font-weight: 800; letter-spacing: 0.25em; font-size: 0.95rem; color: #bae6fd; }
+.ph-wait .wt-num { font-size: clamp(4.5rem, 12vw, 8rem); line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; color: #fff; }
+.ph-wait .wt-who { font-size: 1.05rem; font-weight: 700; padding: 3px 12px; border-radius: 6px; background: rgba(8,12,24,0.7); }
+.ph-wait .wt-who b { color: #fbbf24; }
+.ph-wait small { font-size: 0.85rem; color: #fde68a; font-weight: 700; }
+.ph-wait .wt-cuts { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 8px; min-height: 1px; }
+.ph-wait .wt-cuts em { font-style: normal; font-weight: 900; color: #4ade80; padding: 2px 10px; border-radius: 5px; background: rgba(8,12,24,0.75); opacity: calc(1 - var(--age) * var(--age)); transform: translateY(calc(var(--age) * -10px)); }
+.ph-rnote { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
+.ph-rnote:empty { display: none; }
+.ph-rnote .rn { padding: 4px 14px; border-radius: 6px; background: rgba(8,12,24,0.75); border: 1px solid rgba(148,163,184,0.5); font-weight: 800; font-size: 0.9rem; color: #e2e8f0; }
+.ph-rnote .rn.soon { border-color: #f59e0b; color: #fde68a; animation: ph-rn-pulse 0.9s ease-in-out infinite alternate; }
+.ph-rnote .rn.cut { border-color: #c084fc; color: #f3e8ff; font-size: 1.05rem; background: rgba(46,16,80,0.85); }
+@keyframes ph-rn-pulse { to { box-shadow: 0 0 14px rgba(245,158,11,0.7); } }
+.ph-fin { position: absolute; left: 50%; top: 68%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+.ph-fin:empty { display: none; }
+.ph-fin .fin-t { padding: 4px 12px; border-radius: 6px; background: rgba(0,0,0,0.55); font-weight: 700; }
+.ph-fin .fin-t b { color: #fbbf24; }
+.ph-fin .fin-bar { width: 180px; height: 8px; border-radius: 4px; background: rgba(0,0,0,0.6); overflow: hidden; }
+.ph-fin .fin-bar div { height: 100%; background: linear-gradient(90deg, #ef4444, #f97316); }
+.mt-card.wait { opacity: 0.9; }
+/* Esperando (solos): sin armas ni barras, solo mapa, puntos y la cuenta atrás */
+.wait-cam .ph-hotbar, .wait-cam .ph-bars, .wait-cam .ph-mats, .wait-cam .ph-nums, .wait-cam .ph-cross, .wait-cam .ph-hx, .wait-cam .ph-ammo, .wait-cam .ph-block, .wait-cam .ph-lives, .wait-cam .ph-lock, .wait-cam .ph-prompt { display: none !important; }
