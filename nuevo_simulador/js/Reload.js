@@ -7,6 +7,7 @@
 // Estado:
 //   match.reload = { rules, cutPhase, off }     off: ya no se reaparece
 //   p.lives        vidas que le quedan (solos)
+//   p.lifeGain     { at, lives } al recuperar una vida con una baja (para el HUD y el sonido)
 //   p.extraShield  escudo extra, no se cura (solos, desde el corte)
 //   p.respawn      null, o la espera: { left, total (ms), x, y (donde murió), killer (id), cuts: [{ s, why, at }] }
 //   p.reloadDeaths veces que ha muerto y vuelto
@@ -18,6 +19,7 @@ import { getMapChar } from './constants_utils.js';
 import { reloadRules, cutPhaseOf, lootFor } from './reloadRules.js';
 import * as Loot from './Loot.js';
 import { BUS_ALT, FALL } from './play/Human.js';
+import * as Landing from './ai/Landing.js';
 
 const S = 8;                 // m por unidad de mapa
 const ALIVE_HP = 100;
@@ -59,6 +61,17 @@ export function startWait(match, p, killer) {
     p.hp = p.shield = 0;
     match.alivePlayers = match.alivePlayers.filter(o => o !== p);
     match.clearCombatTargets(p);
+}
+
+// Solos: cada eliminación devuelve una vida, sin pasar de las del principio (tras el corte ya no hay vidas)
+export function gainLife(match, p) {
+    const R = match.reload;
+    if (!R || R.off || !p || p.team || !(p.alive || p.respawn)) return;
+    const n = Math.min(R.rules.solo.lives, p.lives + R.rules.solo.killLives);
+    if (n <= p.lives) return;
+    p.lives = n;
+    p.lifeGain = { at: Date.now(), lives: n };
+    match.log(`${p.nombre} recupera una vida`, 'success');
 }
 
 // Algo que ha hecho "by" le quita segundos a su compañero que espera. why: 'knock' | 'kill' | 'wipe' | 'chest'
@@ -193,7 +206,7 @@ function giveLoot(match, p) {
 }
 
 export function comeBack(match, p) {
-    const at = spawnPoint(match, p), now = Date.now();
+    const at = spawnPoint(match, p), now = Date.now(), died = { x: p.respawn?.x ?? p.x, y: p.respawn?.y ?? p.y };
     p.respawn = null;
     p.alive = true;
     p.hp = p.visualHp = ALIVE_HP;
@@ -228,7 +241,8 @@ export function comeBack(match, p) {
     } else {
         // Cabeza limpia: lo que sabía es de antes de morir (se conserva lo que recuerda de otras partidas)
         const b = p.brain;
-        if (b) { b.mem.clear(); b.goal = null; b.rot = null; b.nextThink = 0; b.lastHpT = ALIVE_HP; }
+        if (b) { b.mem.clear(); b.goal = null; b.rot = null; b.nextThink = 0; b.lastHpT = ALIVE_HP + (p.extraShield || 0); }
+        Landing.comeBack(match, p, died);   // a dónde va, visto desde el cielo
     }
     p._lastHealthTotal = ALIVE_HP + (p.extraShield || 0);
     p.respawnedAt = now;

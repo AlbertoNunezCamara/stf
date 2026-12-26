@@ -14,7 +14,7 @@ import { World } from '../World.js';
 const st = Builds.stat;
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const life = (p) => (p.hp || 0) + (p.shield || 0);
+const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const DECAY = 0.85;
 function dbg(k) { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; }   // (depuración: banco de pruebas)          // (lo de hace rato pesa menos)
 

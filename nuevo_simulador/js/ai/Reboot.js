@@ -123,7 +123,7 @@ export function move(match, p, b, g, now, threat, td, selfDefense) {
     p._rebootVanTarget = van;
     if (hyp(p.x, p.y, van.x, van.y) > NEAR_VAN) { p.isRebooting = false; selfDefense(); return { x: van.x, y: van.y }; }
     // En la furgoneta: si le dan o se le echan encima, lo deja (lo que llevaba se guarda) y se defiende
-    const hpT = p.hp + (p.shield || 0), left = p.rebootTimer > 0 ? p.rebootTimer : match.REBOOT_DURATION_MS;
+    const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0), left = p.rebootTimer > 0 ? p.rebootTimer : match.REBOOT_DURATION_MS;
     const shot = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 900;
     const onTop = threat && td < 3.5;
     if ((shot || onTop) && !(left < 2500 && hpT > 70)) {

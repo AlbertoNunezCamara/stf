@@ -15,6 +15,9 @@ import { World } from '../World.js';
 import * as Early from './Early.js';
 import { dropFrom, dropOk } from '../bus.js';
 import { BUS_ALT, gliderAt, FALL, dropStep } from '../play/Human.js';
+import * as Loot from '../Loot.js';
+import * as Reload from '../Reload.js';
+import * as Surge from './Surge.js';
 
 const S = 8;                       // m por unidad de mapa
 const TICKS = 20;                  // el dirigible avanza bus.speed por tick de 50 ms
@@ -26,8 +29,8 @@ export function skill(p) {
 }
 
 // Segundos de caída hasta un sitio a D m en horizontal, haciéndolo bien (plano lo justo y picar)
-function fallTime(D, at) {
-    const h = BUS_ALT - at, dive = h / FALL.DIVE_V;
+function fallTime(D, at, alt = BUS_ALT) {
+    const h = Math.max(0, alt - at), dive = h / FALL.DIVE_V;
     const near = dive * FALL.DIVE_H + at / FALL.GLIDE_V * FALL.GLIDE_H * 0.7;
     const flat = Math.max(0, D - near) / (FALL.SKY_H - FALL.SKY_V / FALL.DIVE_V * FALL.DIVE_H);
     return flat + Math.max(0, h - flat * FALL.SKY_V) / FALL.DIVE_V + at / FALL.GLIDE_V;
@@ -37,6 +40,8 @@ function fallTime(D, at) {
 // Sitios desde los que llega antes a un cofre suyo: al lado (si está fuera), en la puerta de la casa o en
 // la azotea (rompe la losa y cae dentro). Cuenta todo: caída, andar por dentro y picar. De mejor a peor.
 const WALK = 1;                    // u/s
+// s que se ahorra por posarse h m más arriba (lo que se planea cerca del suelo es lo lento)
+const saved = (p, h) => Math.min(h, gliderAt(p)) / FALL.GLIDE_V + Math.max(0, h - gliderAt(p)) / FALL.DIVE_V;
 const DIG = (p, q) => q.hp / ((q.mat === 'wood' ? 86 : q.mat === 'metal' ? 75 : 80) * (1 + Builds.stat(p, 'resources') * 0.4)) + 0.7;   // s: romperla y caer (Breaks.farmTick)
 // Altura del suelo de la última planta
 const topOf = (B) => {
@@ -53,11 +58,12 @@ export function roofTile(B, x, y) {
     if (!top) return null;
     return Builds.bottomOf(top) > topOf(B) + 1.5 ? top : null;       // (la de encima de la última planta, no un hueco)
 }
-function targets(match, p, s) {
+// (o: { chests, air } al reaparecer, que no hay dirigible: comeBack)
+function targets(match, p, s, o) {
     const bus = match.bus, bx = bus.endX - bus.startX, by = bus.endY - bus.startY, taken = new Set(), out = [];
     for (const o of match.alivePlayers) if (o !== p && o._landChest) taken.add(o._landChest);
-    const chests = match.chests.filter(c => !c.opened && Early.mine(p, c));
-    const air = (x, y) => {                                        // s desde que empieza la partida hasta el suelo
+    const chests = o ? o.chests : match.chests.filter(c => !c.opened && Early.mine(p, c));
+    const air = o ? o.air : (x, y) => {                                        // s desde que empieza la partida hasta el suelo
         let t = Infinity;
         for (let q = bus.q0 ?? 0.06; q <= (bus.q1 ?? 0.94); q += 0.03) t = Math.min(t, q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - x, bus.startY + by * q - y) * S, gliderAt(p)));
         return t;
@@ -80,7 +86,7 @@ function targets(match, p, s) {
             const q = roofTile(B, n.x, n.y);
             if (!q || n.z < topOf(B) - 0.5) continue;
             const z = Builds.bottomOf(q) + 0.2, dig = DIG(p, q);
-            out.push({ c, B, roof: q, z, x: n.x, y: n.y, v: t - (z - g) / FALL.GLIDE_V + dig + (0.2 + Early.inside(B, node)[N.indexOf(n)]) / WALK + base + noise() });
+            out.push({ c, B, roof: q, z, x: n.x, y: n.y, v: t - saved(p, z - g) + dig + (0.2 + Early.inside(B, node)[N.indexOf(n)]) / WALK + base + noise() });
         }
     }
     return out.filter(o => isFinite(o.v)).sort((a, b) => a.v - b.v);
@@ -88,11 +94,12 @@ function targets(match, p, s) {
 
 // ---------- la caída, ensayada ----------
 // Se tira en su cabeza desde el punto q del recorrido, con la misma física (Human.dropStep) y sus mismos fallos
-function rehearse(match, p, L, q, solid) {
+// (from: al reaparecer, desde donde está: { x, y, z, v })
+function rehearse(match, p, L, q, solid, from = null) {
     const bus = match.bus, auto = World.autoDoors;
     const d = {
-        isHuman: true, alive: true, id: p.id, team: p.team, gliderAt: p.gliderAt, isFlying: true, airZ: BUS_ALT, _airV: null, wantGlider: false,
-        x: bus.startX + (bus.endX - bus.startX) * q, y: bus.startY + (bus.endY - bus.startY) * q,
+        isHuman: true, alive: true, id: p.id, team: p.team, gliderAt: p.gliderAt, isFlying: true, airZ: from ? from.z : BUS_ALT, _airV: from && from.v ? { ...from.v } : null, wantGlider: false,
+        x: from ? from.x : bus.startX + (bus.endX - bus.startX) * q, y: from ? from.y : bus.startY + (bus.endY - bus.startY) * q,
         finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY, _land: { ...L, solid }
     };
     World.autoDoors = false;       // (pensarlo no abre puertas)
@@ -103,7 +110,7 @@ function rehearse(match, p, L, q, solid) {
             if (dropStep(d, 0.05, null, solid ? match : null) || (L.z !== undefined && d.airZ <= L.z + 0.2)) break;
         }
     } finally { World.autoDoors = auto; }
-    return { t: q / (bus.speed * TICKS) + t, x: d.x, y: d.y, z: d.airZ, off: Math.hypot(d.x - p.finalTargetX, d.y - p.finalTargetY) };
+    return { t: (from ? 0 : q / (bus.speed * TICKS)) + t, x: d.x, y: d.y, z: d.airZ, off: Math.hypot(d.x - p.finalTargetX, d.y - p.finalTargetY) };
 }
 // El mejor momento para saltar: a ojo primero y, los que se lo preparan, afinado ensayando la caída
 function bestJump(match, p, L, s) {
@@ -126,6 +133,9 @@ function bestJump(match, p, L, s) {
     return best;
 }
 
+// A qué altura corrige lo que apuntaba mal. Con el ala muy abajo (Reload) casi no planea: tiene que verlo antes
+const fixAt = (p, s) => gliderAt(p) * 0.5 + s * 200 + Math.max(0, 60 - gliderAt(p)) * 0.9;
+
 // Una vez, en el dirigible: a dónde va, cuándo salta y qué fallos va a tener. false: aún no le toca pensarlo
 export function plan(match, p) {
     const bus = match.bus, s = skill(p), bad = Math.min(1, 1.6 * Math.pow(1 - s, 1.5));   // (los mejores, casi sin fallos)
@@ -144,7 +154,7 @@ export function plan(match, p) {
         x: 0, y: 0,
         dive: 1, glide: 0.85, kp: 0.7 + s * 0.5,                         // (perfecto: solo plano lo que le falta, planea hasta el sitio)
         openAt: 0, closeIn: Math.random() < 0.2 + s * 0.7 ? 1200 + bad * 2500 : Infinity, openT: 0,   // se da cuenta y la guarda (o no)
-        ox: 0, oy: 0, fixAt: gliderAt(p) * 0.5 + s * 200, off: 0, a,
+        ox: 0, oy: 0, fixAt: fixAt(p, s), off: 0, a,
     };
     const errors = {
         dive: clamp(1 - bad * (0.3 + Math.random() * 0.7), 0.2, 1),      // <1: sigue plano cuando ya tocaba picar
@@ -176,6 +186,121 @@ export function plan(match, p) {
     if (!follow) p.jumpProgress = Math.max(bus.progress, jump - 0.001);
     p._land = Object.assign(L, errors);
     return true;
+}
+
+// ---------- al reaparecer (modo Reload) ----------
+// Vuelve a caer sin nada pensado: desde arriba mira qué tiene debajo y elige. Cuenta lo que tarda en llegar,
+// el botín que le hace falta (o lo que soltó al morir), los rivales que ve cerca, la zona que habrá cuando
+// aterrice y, en dúos, dónde está su compañero. Menos fino que la caída inicial, que trae preparada.
+// (mirar abajo sabe cualquiera: nadie baja de 0,3)
+const improv = (p) => 0.3 + clamp(Builds.stat(p, 'gameSense') * 0.45 + Builds.stat(p, 'positioning') * 0.3 + Builds.stat(p, 'movement') * 0.25) * 0.55;
+const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const RANK = ['COMUN', 'ESPECIAL', 'SUPERESPECIAL', 'EPICO', 'LEGENDARIO', 'MITICO'];
+
+// Lo que soltó al morir y aún le mejora (0: nada)
+function ownLoot(match, p, d) {
+    if (!d || !match.floorLoot) return 0;
+    let v = 0;
+    for (const it of match.floorLoot) {
+        if (hyp(it.x, it.y, d.x, d.y) > 0.8) continue;
+        const l = it.loot;
+        if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
+            const mine = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
+            v += mine ? Math.max(0, RANK.indexOf(l.rarity) - RANK.indexOf(mine.rarity)) * 1.1 : 3;
+        } else if (l.type === 'ITEM' && Loot.botWants(p, l)) v += 1.2;
+        else if (l.type === 'MAT') v += Math.min(1, (l.count || 0) / 250);
+    }
+    return Math.min(8, v);
+}
+
+// Los rivales que ve desde el cielo (dentro de una casa, casi nunca), con dónde están ahora
+function spotted(match, p, s) {
+    const out = [];
+    for (const q of match.alivePlayers) {
+        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isFlying) continue;
+        const d = hyp(q.x, q.y, p.x, p.y);
+        if (d > 22 || Math.random() > (0.6 + s * 0.5) * (World.isIndoor(q.x, q.y) ? 0.25 : 1)) continue;
+        out.push(q);
+    }
+    return out;
+}
+
+function choose(match, p, s, died, alt) {
+    const at = gliderAt(p), from = { x: p.x, y: p.y }, foes = spotted(match, p, s), mate = p.team ? p.teammate : null;
+    const reach = Math.min(12, alt / FALL.SKY_V * FALL.SKY_H * 0.6 / S), ph = match.phaseIndex;
+    const air = (x, y) => fallTime(hyp(x, y, from.x, from.y) * S, at, alt);
+    const need = ph <= 1 ? 1 : ph <= 3 ? 0.6 : 0.12;               // (al final, el botín ya viene puesto)
+    const sg = Surge.situation(match, p), hunt = sg.band === 'below' || (sg.on && sg.band === 'near');   // (le hace falta dar balas)
+    const st = match.storm, eyeZ = 0.4 + s * 0.7;
+    // Lo que tiene de malo un sitio (s de más)
+    const cost = (x, y) => {
+        const t = air(x, y), z = Reload.zoneIn(match, t + 25), out = hyp(x, y, z.x, z.y) - (z.r - 1);
+        let v = out > 0 ? 4 + out * 3 : 0;
+        v += Math.max(0, hyp(x, y, st.targetX, st.targetY) - st.targetRadius) * (ph >= 3 ? 0.5 : 0.12) * eyeZ;
+        let near = 0;
+        for (const q of foes) {
+            const d = hyp(q.x, q.y, x, y);
+            if (d < 6.5) v += (1 - d / 6.5) * 15 * eyeZ * (q.isKnocked ? 0.3 : 1);
+            else if (hunt && d < 12) near = 1;
+            else if (d < 12 && World.hasLineOfSight(q.x, q.y, x, y)) v += 1.6 * eyeZ;   // (a tiro y sin nada en medio)
+        }
+        if (hunt) v -= near * 2.5 * eyeZ;                          // (a tiro de fusil, no encima)
+        if (mate && mate.alive) { const d = hyp(mate.x, mate.y, x, y); v += Math.max(0, d - 1.5) * 1.3 + (d > 6 ? 3 : 0); }
+        return v;
+    };
+    const chests = match.chests.filter(c => !c.opened && hyp(c.x, c.y, from.x, from.y) < reach && Math.random() < 0.35 + s);
+    const list = need > 0.2 && match._chestsPlaced ? targets(match, p, s, { chests, air }) : [];
+    for (const o of list) o.v += cost(o.x, o.y) - need * 6;
+    // Lo suyo, si le compensa volver
+    const own = ownLoot(match, p, died);
+    if (own > 1.5 && hyp(died.x, died.y, from.x, from.y) < reach * 1.6 && World.isWalkable(died.x, died.y))
+        list.push({ own: true, x: died.x, y: died.y, v: air(died.x, died.y) + cost(died.x, died.y) - own + (Math.random() - 0.5) * (1 - s) * 6 });
+    // Y si no, un sitio tranquilo: donde está o alrededor
+    for (let i = 0; i <= 16; i++) {
+        const a = i * 2.4, r = i ? Math.min(reach, 1 + i * 0.5) : 0, x = from.x + Math.cos(a) * r, y = from.y + Math.sin(a) * r;
+        if (i && (!World.isWalkable(x, y) || World.isWater(x, y) || World.isIndoor(x, y))) continue;
+        list.push({ x, y, v: air(x, y) + cost(x, y) + (Math.random() - 0.5) * (1 - s) * 5 });
+    }
+    return list.sort((a, b) => a.v - b.v);
+}
+
+// Reload.comeBack lo llama con el bot ya en el cielo. died: dónde murió
+export function comeBack(match, p, died) {
+    p._land = null; p._landChest = null;
+    if (p.brain) { p.brain.lr = null; p.brain.choice = null; }     // (la ruta de loot, desde donde caiga)
+    if (!World.ready) return;
+    aim(match, p, died, false);
+}
+function aim(match, p, died, again) {
+    const s = improv(p), bad = Math.min(1, 0.06 + 1.3 * Math.pow(1 - s, 1.6)), a = Math.random() * Math.PI * 2, miss = Math.abs(gauss()) * bad;
+    const alt = p.airZ, from = { x: p.x, y: p.y, z: alt, v: p._airV };
+    const errors = {
+        dive: clamp(1 - bad * (0.2 + Math.random() * 0.6), 0.2, 1), openAt: !again && Math.random() < bad * 0.6 ? gliderAt(p) + 10 + Math.random() * 70 * bad : 0,
+        ox: again ? 0 : Math.cos(a) * miss * 4, oy: again ? 0 : Math.sin(a) * miss * 4, off: miss * 1.2,
+    };
+    const L = { x: 0, y: 0, dive: 1, glide: 0.85, kp: 0.7 + s * 0.5, openAt: 0, closeIn: 1200 + bad * 2500, openT: 0, ox: 0, oy: 0, fixAt: fixAt(p, s), off: 0, a, back: true, seen: again, died };
+    const list = choose(match, p, s, died, alt);
+    let T = null, solid = false;
+    for (const o of list.slice(0, 4)) {
+        p.finalTargetX = L.tx = o.x; p.finalTargetY = L.ty = o.y; L.z = o.z;
+        const r = rehearse(match, p, { ...L, ...errors }, 0, true, from);
+        const good = o.roof ? !!roofTile(o.B, r.x, r.y) && Math.abs(r.z - o.z) < 0.6 : r.z < World.heightAt(r.x, r.y) + 0.5 && r.off < 2.5;
+        if (good || (!T && !o.roof)) { T = o; solid = good; }
+        if (good) break;
+    }
+    if (!T) T = list.find(o => !o.roof) || { x: p.x, y: p.y };
+    p.finalTargetX = p.targetX = L.tx = T.x; p.finalTargetY = p.targetY = L.ty = T.y;
+    L.z = T.z; L.solid = solid; L.roof = !!T.roof;
+    L.kind = T.own ? 'lo suyo' : T.roof ? 'azotea' : T.door ? 'puerta' : T.c ? 'cofre' : 'sitio';
+    p._landChest = T.c || null; p._landingSnapped = true;
+    p._land = Object.assign(L, errors);
+}
+// A media caída vuelve a mirar: si se le ha metido alguien donde iba, a otro lado
+function rethink(match, p) {
+    const L = p._land, s = improv(p);
+    L.seen = true;
+    if (!World.ready || L.tx === undefined || Math.random() > 0.4 + s * 0.7) return;
+    if (spotted(match, p, s).some(q => !q.isKnocked && hyp(q.x, q.y, L.tx, L.ty) < 3.5)) aim(match, p, L.died, true);
 }
 
 // En la azotea: pica la losa que pisa hasta caer dentro (si ahí no se puede, se mueve a la de al lado).
@@ -217,9 +342,10 @@ export function landed(p, now) {
 }
 
 // Cada tick en el aire, antes de Human.dropStep: hacia dónde va y si lleva el ala abierta
-export function steer(p, now) {
-    const L = p._land;
+export function steer(p, now, match = null) {
+    let L = p._land;
     if (!L) return;
+    if (L.back && !L.seen && match && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) < 230) { rethink(match, p); L = p._land; }
     if (L.tx !== undefined && Math.hypot(p.finalTargetX - L.tx, p.finalTargetY - L.ty) > 0.01) { L.tx = undefined; L.z = undefined; L.solid = L.roof = false; }   // (le cambian el sitio: va con su compañero)
     const g = World.ready ? World.heightAt(p.x, p.y) : 0, h = p.airZ - g;
     let x = p.finalTargetX + Math.cos(L.a) * L.off, y = p.finalTargetY + Math.sin(L.a) * L.off;

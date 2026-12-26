@@ -1,6 +1,6 @@
 // Pantalla de carga al entrar en una partida de torneo (también Carrera y online). La partida espera
 // mientras tanto (Match.waitLoading) y, si el mapa 3D aún no está listo, la pantalla aguanta hasta que lo esté.
-import { World } from '../World.js';
+import { drawMap, liftAt, mapImageReady } from '../mapImage.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import * as Controls from './controls.js';
 
@@ -60,6 +60,7 @@ export class LoadingScreen {
         bar.style.animation = `ld-fill ${Math.max(1500, left)}ms linear forwards`;
         this.root.style.display = 'flex';
         this.draw(match, spot);
+        mapImageReady.then(() => { if (this.on && this.match === match) this.draw(match, spot); });   // (la primera vez puede no haber llegado aún)
     }
 
     // El mapa con el recorrido del autocar y tu spot
@@ -67,7 +68,7 @@ export class LoadingScreen {
         const c = this.root.querySelector('canvas'), g = c.getContext('2d'), k = c.width / 100, b = match.bus;
         g.fillStyle = '#1d5a80';
         g.fillRect(0, 0, c.width, c.height);
-        if (World.topDown) g.drawImage(World.topDown, 0, 0, c.width, c.height);
+        drawMap(g, 0, 0, c.width);
         if (b) {
             const x0 = b.startX * k, y0 = b.startY * k, x1 = b.endX * k, y1 = b.endY * k, a = Math.atan2(y1 - y0, x1 - x0);
             const line = (w, col, dash) => { g.lineWidth = w; g.strokeStyle = col; g.setLineDash(dash); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
@@ -84,7 +85,7 @@ export class LoadingScreen {
         const s = spot && SPOT_COORDS[spot];
         if (s) {
             g.fillStyle = '#facc15'; g.strokeStyle = '#000'; g.lineWidth = 3;
-            g.beginPath(); g.arc(s.x * k, s.y * k, 9, 0, Math.PI * 2); g.fill(); g.stroke();
+            g.beginPath(); g.arc(s.x * k, (s.y - liftAt(s.x, s.y)) * k, 9, 0, Math.PI * 2); g.fill(); g.stroke();
         }
     }
 }

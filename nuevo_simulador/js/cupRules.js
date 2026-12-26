@@ -5,6 +5,11 @@
 //   sim.bounty  = true                     cada partida nace con match.bounty = { id: puntos que da su baja }
 //   sim.reverse = { perGame, start }        se empieza con todos los puntos y se van restando: gana quien menos tiene
 
+import { TOURNAMENT_PRESETS } from './tournament-presets.js';
+
+// Copas en modo Reload (Reload.js): RELOAD_CUP y RELOAD_CUP_FINAL, solos y dúos (tournament-presets.js)
+export const isReloadPreset = (presetId) => !!TOURNAMENT_PRESETS[presetId]?.reload;
+
 // ---------- Bounty Cup ----------
 export const BOUNTY_NEW = 2;                                                  // sin partidas jugadas
 export const BOUNTY_TIERS = [[5, 10], [20, 8], [40, 6], [60, 4], [90, 2], [100, 0]];   // [hasta el top %, puntos]

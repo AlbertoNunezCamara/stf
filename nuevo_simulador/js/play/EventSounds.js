@@ -7,6 +7,7 @@
 // mínima por persona y un tope de sonidos seguidos (los más cercanos primero).
 
 import * as Sound from './Sound.js';
+import { HUMAN_ID } from './Human.js';
 
 const hyp = Math.hypot;
 // Alcances en unidades de mapa (1 = 8 m)
@@ -28,6 +29,7 @@ export class EventSounds {
     }
 
     update(match, p, now, yaw) {
+        if (match.reload) this.reload(match);
         if (this.match !== match || this.p !== p) this.reset(match, p);
         const rx = Math.cos(yaw), ry = -Math.sin(yaw);
         const pan = (x, y) => { const dx = x - p.x, dy = y - p.y, d = hyp(dx, dy); return d > 0.05 ? (rx * dx + ry * dy) / d * Math.min(1, d) : 0; };
@@ -37,6 +39,22 @@ export class EventSounds {
         this.bullets(match, p, now, pan, hear);
         this.mine(match, p, now);
         this.first = false;
+    }
+
+    // Modo Reload: perder una vida, la cuenta atrás, volver y las vidas hechas escudo. Siempre lo del jugador
+    // de esta pantalla (p puede ser su compañero, si le está mirando mientras espera)
+    reload(match) {
+        const me = match.participants.find(q => q.netSend) || match.participants.find(q => q.id === HUMAN_ID);
+        if (!me) return;
+        const w = me.respawn, o = this.rl;
+        const s = this.rl = { match, wait: !!w, sec: w ? Math.ceil(w.left / 1000) : 0, cuts: w ? w.cuts.length : 0, back: me.respawnedAt || 0, cut: me.reloadCut ? me.reloadCut.at : 0, gain: me.lifeGain ? me.lifeGain.at : 0 };
+        if (!o || o.match !== match) return;
+        if (s.wait && !o.wait) Sound.lifeLost(me.team == null ? me.lives : undefined);
+        else if (s.wait && s.cuts > o.cuts) Sound.respawnCut();
+        else if (s.wait && s.sec < o.sec && s.sec >= 1 && s.sec <= 5) Sound.respawnTick(s.sec);
+        if (s.back !== o.back) Sound.respawn();
+        if (s.gain !== o.gain && s.gain) Sound.lifeGained();
+        if (s.cut !== o.cut && me.reloadCut.lives > 0) Sound.livesToShield(me.reloadCut.lives);
     }
 
     // Piezas nuevas y editadas de otros

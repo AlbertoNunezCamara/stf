@@ -11,6 +11,7 @@ import { fillSpotSelect, chosenSpot } from './spot.js';
 import * as Controls from './controls.js';
 import { initOnline } from './net/online.js';
 import { Team } from '../Team.js';
+import { reloadRules } from '../reloadRules.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;
@@ -47,6 +48,7 @@ async function boot() {
     view.start();
     if (!World.ready) initWorld();
     while (!World.ready || !view.ready) await new Promise(r => setTimeout(r, 150));
+    showMode();   // (ya con las reglas del editor de mundo)
     setStatus('');
     $('play').disabled = false;
 }
@@ -73,7 +75,9 @@ function startMatch() {
         teams = [new Team(1, me, bots[0], me.spot || null)];
         for (let i = 1; i + 1 < bots.length; i += 2) teams.push(new Team(teams.length + 1, bots[i], bots[i + 1], bots[i].spot || null));
     }
-    match = createMatch({ id: 1, players, allPlayers: players, scoring, rebootMode: false, teams });
+    const reload = $('mode-reload').checked;   // modo Reload: se muere y se vuelve (js/Reload.js)
+    try { localStorage.setItem('stf_play_mode', reload ? 'reload' : ''); } catch (e) { /* nada */ }
+    match = createMatch({ id: 1, players, allPlayers: players, scoring, rebootMode: false, teams, reload });
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
     if (net.host && net.host.guest) net.host.begin(match, { hostId: HUMAN_ID, records });
@@ -112,14 +116,15 @@ function tick() {
     }
     if (ended) return;
     // En dúos la partida acaba para ti cuando caéis los dos (mientras, la vista sigue a tu compañero)
-    const duo = human.team != null, mate = duo ? human.teammate : null;
-    if (!human.alive && !(mate && mate.alive)) {
+    // (Reload: quien espera para volver, p.respawn, sigue en la partida)
+    const duo = human.team != null, mate = duo ? human.teammate : null, inGame = (p) => !!p && (p.alive || !!p.respawn);
+    if (!inGame(human) && !inGame(mate)) {
         ended = true;
         // (en la copia del invitado no hay lista de equipos: se cuentan aquí)
-        const place = (duo ? new Set(match.alivePlayers.map(p => p.team)).size : match.alivePlayers.length) + 1;
+        const place = (duo ? new Set(match.alivePlayers.map(p => p.team)).size : match.aliveTeamsUnits()) + 1;
         const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
         showEnd(`#${place}`, duo ? 'Tu dúo ha sido eliminado' : killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', match.phaseIndex !== -1);
-    } else if (match.phaseIndex === -1 || match.alivePlayers.length === 1 || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
+    } else if (match.phaseIndex === -1 || (human.team == null && match.aliveTeamsUnits() === 1) || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
         ended = true;
         showEnd('#1', duo ? '¡Habéis ganado!' : '¡Último en pie!', false);
     }
@@ -139,13 +144,22 @@ function showEnd(place, title, canSpectate) {
 // En mitad de la partida, cerrar o recargar la pestaña pide confirmación (Ctrl agacha y Ctrl+W no
 // se puede bloquear: así un Ctrl+W sin querer no te saca de la partida)
 window.addEventListener('beforeunload', (e) => {
-    if (match && !ended && human && human.alive) { e.preventDefault(); e.returnValue = ''; }
+    if (match && !ended && human && (human.alive || human.respawn)) { e.preventDefault(); e.returnValue = ''; }
 });
 
 $('play').addEventListener('click', startMatch);
 $('again').addEventListener('click', () => { clearInterval(loop); location.reload(); });
 $('spectate').addEventListener('click', () => { $('end').style.display = 'none'; view.spectate(); });
-try { $('name').value = localStorage.getItem('stf_play_name') || ''; if ($('duo')) $('duo').checked = localStorage.getItem('stf_play_duo') === '1'; } catch (e) { /* nada */ }
+try { $('name').value = localStorage.getItem('stf_play_name') || ''; if ($('duo')) $('duo').checked = localStorage.getItem('stf_play_duo') === '1'; if (localStorage.getItem('stf_play_mode') === 'reload') $('mode-reload').checked = true; } catch (e) { /* nada */ }
+// Modo elegido: su explicación, según sea en solos o en dúos
+function showMode() {
+    const duo = $('duo').checked, r = reloadRules(World.worldConfig?.reload);
+    $('mode-info').textContent = !$('mode-reload').checked ? 'Una sola vida: el último en pie gana.'
+        : duo ? `Si caes y tu compañero sigue en pie, vuelves a los ${r.duo.wait} s; con derribos, bajas y cofres él te trae antes. Si caéis los dos, se acabó.`
+            : `Si caes, vuelves del cielo a los ${r.solo.wait} s: tienes ${r.solo.lives} vidas de más${r.solo.killLives ? ' y cada eliminación te devuelve una' : ''}. Al final ya no se vuelve y las que te sobren se hacen escudo.`;
+}
+for (const id of ['mode-normal', 'mode-reload', 'duo']) $(id).addEventListener('change', showMode);
+showMode();
 fillSpotSelect($('spot'));
 
 // Resumen de los controles (configurables y guardados en el navegador: js/play/controls.js)

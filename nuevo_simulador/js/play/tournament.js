@@ -170,6 +170,9 @@ function hookFeed() {
     };
 }
 
+// Modo Reload: mientras espera a reaparecer sigue en la partida
+const waiting = () => !!(me && me.respawn && current && current.phaseIndex !== -1);
+
 function statusText(s) {
     const h = s.human;
     const entry = s.humanTeam || h;   // (dúos: en la cola va el equipo)
@@ -182,7 +185,7 @@ function statusText(s) {
             return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
         }
         case 'cooldown': return `⏳ Vuelves a la cola en ${Math.ceil(s.humanRejoinLeft() / 1000)} s · ${games}`;
-        case 'playing': return `🎮 En partida · ${games}`;
+        case 'playing': return waiting() ? `🪂 Reapareces en ${Math.max(0, Math.ceil(me.respawn.left / 1000))} s · ${games}` : `🎮 En partida · ${games}`;
         case 'done': return s.rebootMode && h.totalPoints >= 1000 ? `🏆 Has llegado a 1000 pts · ¡fuera del torneo!` : `🏁 Has jugado todas tus partidas`;
         default: return s.timeUp() ? `⏱ Se acabó el tiempo del torneo · ${games}` : `⏳ Esperando partida · ${games}`;
     }
@@ -206,7 +209,7 @@ function watch() {
     const stand = st ? ` · #${st.rank}/${st.total} · ${st.points} pts` : '';
     w.style.display = overlayOpen ? 'none' : 'flex';
     const mateAlive = !!(me && me.teammate && me.teammate.alive);   // (dúos: la partida sigue siendo tuya)
-    const back = s.humanState === 'playing' && current && me && (me.alive || mateAlive) ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
+    const back = s.humanState === 'playing' && current && me && (me.alive || waiting() || mateAlive) ? `<button class="tp-btn ok" data-act="open">🎮 Volver a mi partida</button>` : '';
     // El selector de spot solo entre partidas, y se sincroniza una vez por torneo
     const sel = $('tp-spot'), lab = $('tp-spotlabel');
     if (sel && lab) {
@@ -235,7 +238,7 @@ function watch() {
     // se queda con el compañero) y con el puesto y los puntos del equipo
     if (me && current && !endShown) {
         const duo = !!me.team, mate = duo ? me.teammate : null;
-        const standing = me.alive || !!(mate && mate.alive);
+        const standing = me.alive || !!(mate && mate.alive) || waiting();
         const won = standing && current.phaseIndex === -1;
         if (!standing || won) {
             endShown = true;
@@ -243,7 +246,7 @@ function watch() {
             view.firing = false;
             const team = duo ? me.teamRef || s.humanTeam : null;
             const hist = ((team || s.human).matchHistory || []).find(x => x.matchId === current.id);
-            const left = duo ? new Set(current.alivePlayers.map(q => q.team)).size : current.alivePlayers.length;
+            const left = current.aliveTeamsUnits();
             const place = hist ? hist.rank : (won ? 1 : left + 1);
             const kills = me.kills + ((mate && mate.kills) || 0);
             const damage = (me.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
@@ -263,7 +266,7 @@ function watch() {
 
     // Barra mientras espectas: estado y salir
     const sb = $('tp-spec');
-    if (view.spectating && !view.mateCam) {   // (mirando a tu dúo sigues en tu partida: sin barra)
+    if (view.spectating && !view.mateCam && !waiting()) {   // (mirando a tu dúo sigues en tu partida: sin barra)
         sb.style.display = 'flex';
         setHtml(sb, `<span>👁️ Espectando · ${statusText(s)}</span><button class="tp-btn" data-act="close">← Salir</button>`);
     } else sb.style.display = 'none';

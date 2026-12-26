@@ -34,7 +34,7 @@ export function isLate(match) {
 }
 // Cómo va para jugar arriba (0..1)
 export function form(p) {
-    const hp = p.hp + (p.shield || 0), m = p.totalMaterials || 0;
+    const hp = p.hp + (p.shield || 0) + (p.extraShield || 0), m = p.totalMaterials || 0;
     return clamp((hp - 80) / 100) * 0.35 + clamp((m - 100) / 350) * 0.4 + st(p, 'build') * 0.25;
 }
 const nerve = (p) => st(p, 'build') * 0.35 + st(p, 'positioning') * 0.25 + st(p, 'fightPick') * 0.2 + st(p, 'aggression') * 0.2;
@@ -112,7 +112,7 @@ export function goals(match, p, b, c, add, now, safe, edge) {
         // (pelear un high ajeno cuesta 200-300 de materiales: antes de la zona en movimiento, solo con reservas)
         if (!retake && !h.on && c.mats < (stg <= 4 ? 650 : stg === 5 ? R + 120 : 180)) { h.on = false; return false; }
         // (uno mucho más entero que él y sin haberlo tenido: no se mete)
-        if (!retake && (T.m.hpEst ?? 150) > p.hp + (p.shield || 0) + 60 + st(p, 'aggression') * 60) { h.on = false; return false; }
+        if (!retake && (T.m.hpEst ?? 150) > p.hp + (p.shield || 0) + (p.extraShield || 0) + 60 + st(p, 'aggression') * 60) { h.on = false; return false; }
         top = Math.max(top, T.z + 3);
         if (T.d > 3.5) { const k = 2.6 / T.d; x = T.m.x + (p.x - T.m.x) * k; y = T.m.y + (p.y - T.m.y) * k; }
     } else {

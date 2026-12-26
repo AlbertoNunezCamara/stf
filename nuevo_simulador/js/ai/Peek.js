@@ -24,7 +24,7 @@ const rnd = Math.random;
 const st = Builds.stat;
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const NEAR = 2.75;                                   // (alcance de la escopeta)
-const total = (p) => p.hp + (p.shield || 0);
+const total = (p) => p.hp + (p.shield || 0) + (p.extraShield || 0);
 const FIGHTS = new Set(['FIGHT', 'THIRD']);
 const STAY = new Set(['FIGHT', 'THIRD', 'HOLD', 'TAG', 'SURGE_POS', 'IDLE']);
 

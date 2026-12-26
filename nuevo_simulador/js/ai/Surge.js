@@ -226,7 +226,7 @@ export function situation(match, p, now = Date.now()) {
         else band = 'comfy';
     }
     const need0 = need(match, p);
-    const hpT = (p.hp || 0) + (p.shield || 0);
+    const hpT = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
     let urg = 0;
     if (band === 'below') {
         // (con el surge activo, la vida que le queda es el tiempo que tiene; avisado, hasta que cierre)

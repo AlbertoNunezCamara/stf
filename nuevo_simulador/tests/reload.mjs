@@ -50,6 +50,9 @@ console.log('Reglas en solos');
     wait(m, 0.2); ok(b.alive && b.isFlying && b.airZ === 420 && b.hp === 100 && b.shield === 0, 'vuelve cayendo');
     ok(Math.hypot(b.x - from.x, b.y - from.y) * 8 >= 100, 'a 100 m o más');
     ok(b.materials.wood === 100 && b.materials.stone === 0 && b.inventory.rifle.rarity === 'COMUN' && !b.inventory.shotgun && b._ammo.RIFLE + b.ammoReserve.RIFLE === 80, 'botín de la fase 0');
+    ok(a.lives === 2 && !a.lifeGain, 'con todas las vidas, una baja no suma');
+    m.processKill(b, c, 'x'); ok(b.lives === 2 && b.lifeGain && c.lives === 1, 'una baja devuelve una vida');
+    wait(m, 5); b.lives = 1; c.lives = 2;
     toPhase(m, 2);
     m.processStormDeath(b); wait(m, 5);
     ok(b.alive && b.lives === 0 && b.materials.wood === 150 && b.inventory.shotgun.rarity === 'ESPECIAL' && b.ammoReserve.SHOTGUN + b._ammo.SHOTGUN === 20 && b.inventory.slot3.count === 3, 'botín de la fase 2');
@@ -65,7 +68,7 @@ console.log('Reglas en solos');
     ok(a.extraShield === 100 && a.hp === 80, 'la tormenta ignora el extra');
     a.takeDamage(120);
     ok(a.extraShield === 0 && a.shield === 30 && a.hp === 80, 'el extra va primero');
-    m.processKill(a, d, 'x'); ok(!d.respawn && m.deadPlayers.includes(d), 'tras el corte no se vuelve');
+    m.processKill(a, d, 'x'); ok(a.lives === 0, 'tras el corte las bajas no dan vidas'); ok(!d.respawn && m.deadPlayers.includes(d), 'tras el corte no se vuelve');
 }
 
 console.log('Reglas en dúos');

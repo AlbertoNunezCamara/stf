@@ -1991,6 +1991,7 @@ export class Match {
         this.clearCombatTargets(loser);
 
         this.creditKill(creditPlayer, loser, shot);
+        if (this.reload) Reload.gainLife(this, creditPlayer);
         if (loser.team && !back && !teammateStillAlive) Reload.credit(this, creditPlayer, 'wipe');
         winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
 
