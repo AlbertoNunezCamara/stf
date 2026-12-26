@@ -124,10 +124,10 @@ export class FastSimulation extends Simulation {
             }
         }
         if (r.alive) {
-            const on = new Set(r.alive);
-            m.participants.forEach(p => { p.alive = on.has(p.id); });
+            const on = new Set(r.alive), wait = new Set(r.wait || []);   // (wait: Reload, esperan para volver: ni vivos ni eliminados)
+            m.participants.forEach(p => { p.alive = on.has(p.id); p.respawn = wait.has(p.id) || null; });
             m.alivePlayers = m.participants.filter(p => p.alive);
-            m.deadPlayers = m.participants.filter(p => !p.alive);
+            m.deadPlayers = m.participants.filter(p => !p.alive && !p.respawn);
         }
         if (r.heat) this.deathHeatmap.push(...r.heat);
         if (r.kills) this.killLog.push(...r.kills);

@@ -174,7 +174,7 @@ export function checkFormats() {
 export function presetCut(presetId, L, isDuos) {
     const n = isDuos ? Math.floor(L / 2) : L, c = cupCuts(n), f = fncsOf(L), s1 = f.semis[1];
     switch (presetId.replace('DUOS_', '').replace('SOLO_', '')) {
-        case 'CASH_CUP_OPEN': return c.final;
+        case 'CASH_CUP_OPEN': case 'RELOAD_CUP_OPEN': return c.final;
         case 'DREAMHACK': case 'DREAMHACK_OPEN': return c.dhOpen;
         case 'DREAMHACK_HEAT1': case 'DREAMHACK_HEAT2': return c.dhHeat;
         case 'FNCS_OPEN': return FNCS[L] ? f.clasificatorios[1].r1 : 3 * n;

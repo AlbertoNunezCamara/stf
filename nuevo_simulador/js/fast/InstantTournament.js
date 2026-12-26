@@ -16,7 +16,7 @@ const MATS = 5;
 export class InstantSimulation extends FastSimulation {
     _send(m) {
         const S = this.scoring, duos = !!m._teams, size = m._players.length;
-        const { events, end, units } = playMatch(m._players, m._teams, S, World.worldConfig);
+        const { events, end, units } = playMatch(m._players, m._teams, S, World.worldConfig, !!this.reload);
         const at = (s) => this.vt + Math.round((s + Math.random()) * 1000 / TICK) * TICK;
         const U = new Map(units.map(u => [u.id, { u, kills: 0, kp: 0, t: 0 }]));
         const teamOf = new Map();
@@ -61,6 +61,7 @@ export class InstantSimulation extends FastSimulation {
                 if (kt) r.ch.push(['t', kt.id, { totalKills: 1, totalPoints: kp }], ['p', e.killer, { totalKills: 1, ...hs }]);
                 else r.ch.push(['p', e.killer, { totalKills: 1, totalPoints: kp, ...hs }]);
             }
+            if (e.wait) { m._log.push(r); continue; }   // (Reload: muere pero vuelve; la baja ya cuenta)
             v.t = e.t;
             r.ch.push(['p', e.victim, personal(v, e.t)]);
             const rank = duos ? new Set(alive.map(i => teamOf.get(i))).size : alive.length;

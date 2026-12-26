@@ -86,7 +86,8 @@ function play(L, job) {
     const track = [...job.players.map(p => ['p', p]), ...(teams || []).map(t => ['t', t])]
         .map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));
     const learnt = new Map(job.players.map(p => [p.id, JSON.stringify(mem[p.id])]));
-    let heat = 0, kills = 0, alive = match.alivePlayers.length, n = 0, errors = 0;
+    const aliveKey = () => match.alivePlayers.length + '/' + match.participants.filter(p => p.respawn).length;   // (Reload: quien espera no está ni vivo ni eliminado)
+    let heat = 0, kills = 0, alive = aliveKey(), n = 0, errors = 0;
 
     for (; ; now += TICK, n++) {
         // (un error suelto de la IA no para el torneo, como en directo: allí solo se pierde ese paso)
@@ -97,7 +98,7 @@ function play(L, job) {
         if (back.length) { match._lessonsAt = 0; Lessons.sweep(match, now); }
         const r = { t: 'go', at: now, end };
         for (const x of track) { const c = changes(x.o, x.last); if (c) (r.ch || (r.ch = [])).push([x.k, x.o.id, c]); }
-        if (match.alivePlayers.length !== alive) { alive = match.alivePlayers.length; r.alive = match.alivePlayers.map(p => p.id); }
+        if (aliveKey() !== alive) { alive = aliveKey(); r.alive = match.alivePlayers.map(p => p.id); r.wait = match.participants.filter(p => p.respawn).map(p => p.id); }
         if (sim.deathHeatmap.length > heat) { r.heat = sim.deathHeatmap.slice(heat); heat = sim.deathHeatmap.length; }
         if (sim.killLog.length > kills) { r.kills = sim.killLog.slice(kills); kills = sim.killLog.length; }
         if (back.length || end) {
