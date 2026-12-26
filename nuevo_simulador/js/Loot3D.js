@@ -152,11 +152,11 @@ function iconTex(key) {
     return texCache.get(key);
 }
 const MAT_BOX = { wood: ['MADERA', '#7c4f24'], stone: ['PIEDRA', '#6b7280'], metal: ['ACERO', '#475f78'] };
-let AMMO_GEO = null, AMMO_MATS = null, BEAM_GEO = null, RING_GEO = null;
-const beamMats = new Map(), ringMats = new Map(), spriteMats = new Map();
+let AMMO_GEO = null, AMMO_MATS = null, BEAM_GEO = null, RING_GEO = null, ICON_GEO = null;
 function ammoBox() {
     if (!AMMO_GEO) {
         AMMO_GEO = new THREE.BoxGeometry(0.55, 0.32, 0.36);
+        AMMO_GEO.clearGroups(); AMMO_GEO.addGroup(0, 24, 0); AMMO_GEO.addGroup(24, 12, 1);   // cuatro caras lisas y dos con letrero
         const lbl = (txt) => canvas(128, 64, (g, w, h) => {
             g.fillStyle = '#3f5f2a'; g.fillRect(0, 0, w, h);
             g.fillStyle = '#2c4520'; g.fillRect(0, 0, w, 8); g.fillRect(0, h - 8, w, 8);
@@ -164,7 +164,7 @@ function ammoBox() {
             g.fillText(txt, w / 2, h / 2 + 1);
         });
         const plain = new THREE.MeshStandardMaterial({ color: '#3f5f2a', roughness: 0.8 });
-        const mk = (txt) => { const l = new THREE.MeshStandardMaterial({ map: lbl(txt), roughness: 0.8 }); return [plain, plain, plain, plain, l, l]; };
+        const mk = (txt) => { const l = new THREE.MeshStandardMaterial({ map: lbl(txt), roughness: 0.8 }); return [plain, l]; };
         AMMO_MATS = { RIFLE: mk('CARAB.'), SHOTGUN: mk('ESCOP.') };
         for (const [mat, [txt, col]] of Object.entries(MAT_BOX)) {
             const side = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
@@ -173,98 +173,160 @@ function ammoBox() {
                 g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
                 g.fillText(txt, w / 2, h / 2 + 1);
             }), roughness: 0.85 });
-            AMMO_MATS[mat] = [side, side, side, side, front, front];
+            AMMO_MATS[mat] = [side, front];
         }
     }
     return AMMO_GEO;
 }
-function beamMat(col) {
-    if (!beamMats.has(col)) beamMats.set(col, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-    return beamMats.get(col);
+// Todo el botín se dibuja con una InstancedMesh por clase (aro, haz, cada icono y cada caja): unas pocas órdenes de
+// dibujo haya lo que haya en el suelo. Con un grupo de mallas por objeto eran 5 por arma, y al final de una partida
+// (sobre todo en Reload, donde cada muerte deja otro botín) pasaban de 1.600 por fotograma.
+const mats = {};
+const ringMat = () => mats.ring || (mats.ring = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }));
+// (forceSinglePass: con transparencia y dos caras, three lo dibujaría dos veces; en un haz que solo suma luz da igual)
+const beamMat = () => mats.beam || (mats.beam = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true }));
+// Icono que mira siempre a la cámara (como un Sprite, pero por instancias): la matriz solo lleva sitio y tamaño
+function iconMat(key) {
+    const k = 'icon:' + key;
+    if (mats[k]) return mats[k];
+    const m = mats[k] = new THREE.MeshBasicMaterial({ map: iconTex(key), transparent: true, depthWrite: false });
+    m.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', [
+            'vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
+            'mvPosition.xy += position.xy * length(instanceMatrix[0].xyz);',
+            'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
+    };
+    m.customProgramCacheKey = () => 'stf-loot-icon';
+    return m;
 }
-function ringMat(col) {
-    if (!ringMats.has(col)) ringMats.set(col, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
-    return ringMats.get(col);
+function geos() {
+    if (!RING_GEO) {
+        RING_GEO = new THREE.RingGeometry(0.32, 0.42, 24); RING_GEO.rotateX(-Math.PI / 2);
+        BEAM_GEO = new THREE.CylinderGeometry(0.07, 0.16, 3.2, 8, 1, true); BEAM_GEO.translate(0, 1.6, 0);
+        ICON_GEO = new THREE.PlaneGeometry(1, 1);
+    }
+    return { ring: RING_GEO, beam: BEAM_GEO, icon: ICON_GEO };
 }
-function spriteMat(key) {
-    if (!spriteMats.has(key)) spriteMats.set(key, new THREE.SpriteMaterial({ map: iconTex(key), transparent: true, depthWrite: false }));
-    return spriteMats.get(key);
-}
+const isBox = (l) => l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS';
+const COLORS = new Map();
+const colorOf = (c) => COLORS.get(c) || COLORS.set(c, new THREE.Color(c)).get(c);
+const START = 64;   // instancias por clase al empezar (si no caben, el doble)
 
 export class FloorLootView {
     constructor(scene) {
         this.scene = scene;
-        this.items = new Map();   // id -> { group, spin }
+        this.meshes = new Map();   // clase -> InstancedMesh
+        this.items = new Map();    // id -> { x, y, z, phase, kind, ... }
+        this.cards = new Map();    // id -> grupo (tarjetas de reboot: hay muy pocas)
+        this.ids = [];
     }
-    make(it) {
-        const l = it.loot, g = new THREE.Group();
-        let spin = null;
-        if (l.type === 'CARD') {   // tarjeta de reboot: carné azul girando, con haz para verlo de lejos
-            const card = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.04), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
-            const strip = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: '#f8fafc' }));
-            strip.position.y = 0.07;
-            card.add(strip);
-            card.position.y = 0.6;
-            g.add(card);
-            spin = card;
-            if (!BEAM_GEO) { BEAM_GEO = new THREE.CylinderGeometry(0.07, 0.16, 3.2, 8, 1, true); BEAM_GEO.translate(0, 1.6, 0); }
-            g.add(new THREE.Mesh(BEAM_GEO, beamMat('#38bdf8')));
-        } else if (l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS') {
-            const geo = ammoBox();
-            const box = new THREE.Mesh(geo, AMMO_MATS[l.ammo || l.mat] || AMMO_MATS.RIFLE);
-            box.position.y = 0.16;
-            g.add(box);
-            spin = box;
-        } else {
-            const key = l.type === 'ITEM' ? l.name : l.type;
-            const col = l.type === 'ITEM' ? '#e2e8f0' : (RARITY_COL[l.rarity] || RARITY_COL.COMUN);
-            const sp = new THREE.Sprite(spriteMat(key));
-            sp.scale.setScalar(l.type === 'ITEM' ? 0.75 : 1.1);
-            sp.position.y = 0.6;
-            g.add(sp);
-            spin = sp;
-            if (!RING_GEO) { RING_GEO = new THREE.RingGeometry(0.32, 0.42, 24); RING_GEO.rotateX(-Math.PI / 2); }
-            const ring = new THREE.Mesh(RING_GEO, ringMat(col));
-            ring.position.y = 0.04;
-            g.add(ring);
-            if (l.type !== 'ITEM') {   // haz de luz de la rareza (se ve de lejos)
-                if (!BEAM_GEO) { BEAM_GEO = new THREE.CylinderGeometry(0.07, 0.16, 3.2, 8, 1, true); BEAM_GEO.translate(0, 1.6, 0); }
-                g.add(new THREE.Mesh(BEAM_GEO, beamMat(col)));
-            }
-        }
-        g.position.set(toWorldX(it.x), (typeof it.z === 'number' ? it.z : groundAt(it.x, it.y)) + 0.05, toWorldZ(it.y));
+    mesh(kind, need = 1) {
+        const old = this.meshes.get(kind);
+        if (old && old.instanceMatrix.count >= need) return old;
+        const G = geos(), box = kind.startsWith('box:');
+        const geo = box ? ammoBox() : kind.startsWith('icon:') ? G.icon : G[kind];
+        const mat = box ? AMMO_MATS[kind.slice(4)] || AMMO_MATS.RIFLE : kind === 'ring' ? ringMat() : kind === 'beam' ? beamMat() : iconMat(kind.slice(5));
+        let cap = old ? old.instanceMatrix.count : START;
+        while (cap < need) cap *= 2;
+        const m = new THREE.InstancedMesh(geo, mat, cap);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if (kind === 'ring' || kind === 'beam') m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        m.frustumCulled = false;   // (repartidas por todo el mapa)
+        m.renderOrder = kind === 'ring' ? 0.001 : kind === 'beam' ? 0.003 : box ? 0 : 0.002;   // (siempre aro, icono y haz por encima)
+        m.count = 0;
+        if (old) { this.scene.remove(old); old.dispose(); }
+        this.scene.add(m);
+        this.meshes.set(kind, m);
+        return m;
+    }
+    // Tarjeta de reboot: carné azul girando, con haz para verlo de lejos
+    makeCard(v) {
+        const g = new THREE.Group();
+        const card = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.04), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: '#f8fafc' }));
+        strip.position.y = 0.07;
+        card.add(strip);
+        card.position.y = 0.6;
+        g.add(card);
+        g.position.set(v.x, v.y, v.z);
+        g.userData.spin = card;
         this.scene.add(g);
-        return { group: g, spin, phase: Math.random() * 6, ammo: l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS' };
+        return g;
+    }
+    // Datos de dibujo de un objeto (no cambia de sitio mientras está en el suelo)
+    make(it) {
+        const l = it.loot, v = { x: toWorldX(it.x), y: (typeof it.z === 'number' ? it.z : groundAt(it.x, it.y)) + 0.05, z: toWorldZ(it.y), phase: Math.random() * 6 };
+        if (l.type === 'CARD') { v.kind = null; v.beam = '#38bdf8'; v.card = true; }
+        else if (isBox(l)) v.kind = 'box:' + (l.ammo || l.mat);
+        else {
+            const item = l.type === 'ITEM';
+            v.kind = 'icon:' + (item ? l.name : l.type);
+            v.size = item ? 0.75 : 1.1;
+            v.ring = item ? '#e2e8f0' : (RARITY_COL[l.rarity] || RARITY_COL.COMUN);
+            if (!item) v.beam = v.ring;   // haz de luz de la rareza (se ve de lejos)
+        }
+        return v;
+    }
+    // Ha cambiado lo que hay en el suelo: quién va en cada malla, y aros y haces (que no se mueven)
+    rebuild(list) {
+        const items = new Map(), by = new Map(), rings = [], beams = [];
+        for (const it of list) {
+            const v = this.items.get(it.id) || this.make(it);
+            items.set(it.id, v);
+            if (v.kind) { if (!by.has(v.kind)) by.set(v.kind, []); by.get(v.kind).push(v); }
+            if (v.ring) rings.push(v);
+            if (v.beam) beams.push(v);
+            if (v.card && !this.cards.has(it.id)) this.cards.set(it.id, this.makeCard(v));
+        }
+        for (const [id, g] of this.cards) if (!items.has(id)) { this.scene.remove(g); this.cards.delete(id); }
+        this.items = items; this.by = by;
+        for (const m of this.meshes.values()) m.count = 0;
+        for (const [kind, vs, up] of [['ring', rings, 0.04], ['beam', beams, 0]]) {
+            if (!vs.length) continue;
+            const m = this.mesh(kind, vs.length), a = m.instanceMatrix.array;
+            vs.forEach((v, i) => { place(a, i, 1, v.x, v.y + up, v.z); m.setColorAt(i, colorOf(v[kind])); });
+            m.count = vs.length;
+            m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true;
+        }
+        for (const [kind, vs] of by) this.mesh(kind, vs.length).count = vs.length;
     }
     update(match, now) {
-        const list = match ? (match.floorLoot || []) : [];
-        const seen = new Set();
-        for (const it of list) {
-            seen.add(it.id);
-            let v = this.items.get(it.id);
-            if (!v) { v = this.make(it); this.items.set(it.id, v); }
-            const t = now / 1000 + v.phase;
-            if (v.ammo) v.spin.rotation.y = t * 0.8;
-            else v.spin.position.y = 0.6 + Math.sin(t * 2.2) * 0.08;
+        const list = match ? (match.floorLoot || []) : [], ids = this.ids;
+        let same = ids.length === list.length;
+        for (let i = 0; same && i < list.length; i++) same = ids[i] === list[i].id;
+        if (!same) { this.ids = list.map(it => it.id); this.rebuild(list); }
+        if (!list.length) return;
+        for (const [kind, vs] of this.by) {
+            const m = this.meshes.get(kind), a = m.instanceMatrix.array, box = kind.startsWith('box:');
+            for (let i = 0; i < vs.length; i++) {
+                const v = vs[i], t = now / 1000 + v.phase;
+                if (box) place(a, i, 1, v.x, v.y + 0.16, v.z, t * 0.8);                      // las cajas giran
+                else place(a, i, v.size, v.x, v.y + 0.6 + Math.sin(t * 2.2) * 0.08, v.z);    // lo demás flota
+            }
+            m.instanceMatrix.needsUpdate = true;
         }
-        for (const [id, v] of this.items) {
-            if (seen.has(id)) continue;
-            this.scene.remove(v.group);
-            this.items.delete(id);
-        }
+        for (const [id, g] of this.cards) g.userData.spin.position.y = 0.6 + Math.sin((now / 1000 + this.items.get(id).phase) * 2.2) * 0.08;
     }
     clear() { this.update(null, 0); }
+}
+// Escribe la matriz i: tamaño s, sitio (x, y, z) y giro (alrededor de la vertical)
+function place(a, i, s, x, y, z, turn = 0) {
+    const o = i * 16, c = turn ? Math.cos(turn) * s : s, n = turn ? Math.sin(turn) * s : 0;
+    a[o] = c; a[o + 1] = 0; a[o + 2] = -n; a[o + 3] = 0;
+    a[o + 4] = 0; a[o + 5] = s; a[o + 6] = 0; a[o + 7] = 0;
+    a[o + 8] = n; a[o + 9] = 0; a[o + 10] = c; a[o + 11] = 0;
+    a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
 }
 
 // Un objeto de cada tipo y rareza, para precalentar la GPU (Viewer3D.warmUp): así el primer arma,
 // botiquín o munición que cae al suelo no tiene que compilar shaders ni subir texturas en plena
 // partida. También empieza a cargar los iconos, que llegan en asíncrono.
 export function lootWarmGroup() {
-    const g = new THREE.Group(), view = { scene: g };
-    const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' },
+    const g = new THREE.Group(), view = new FloorLootView(g);
+    const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' }, { type: 'CARD' },
         ...Object.keys(MAT_BOX).map(mat => ({ type: 'MAT', mat }))];
     for (const name of Object.keys(ITEM_IMG)) loots.push({ type: 'ITEM', name });
     for (const type of ['RIFLE', 'SHOTGUN']) for (const rarity of Object.keys(RARITY_COL)) loots.push({ type, rarity });
-    loots.forEach((loot, k) => FloorLootView.prototype.make.call(view, { id: -1 - k, x: 50, y: 50, z: 0, loot }));
+    view.update({ floorLoot: loots.map((loot, k) => ({ id: -1 - k, x: 50, y: 50, z: 0, loot })) }, 0);
     return g;
 }
