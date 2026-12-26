@@ -390,7 +390,11 @@ export class PlayView extends Viewer3D {
             }
             const acts = Controls.actionsOf(code);
             if (p.editing && acts.includes('editReset')) { Human.editReset(m, p); return; }
-            if (acts.includes('edit') || acts.includes('edit2')) Human.editFront(m, p, this.ray());
+            if (acts.includes('edit') || acts.includes('edit2')) {
+                // Construyendo con el clic mantenido: ese clic no marca casillas ni confirma al soltarlo
+                if (!p.editing && this.buildKind) this.firing = false;
+                Human.editFront(m, p, this.ray());
+            }
         };
         this.onKeyDown = (e) => {
             if (!this.running || Controls.isOpen()) return;

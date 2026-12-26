@@ -1484,8 +1484,8 @@ function editRayHit(match, ray, now, only = null, p = null) {
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
     // Para empezar a editar: tu pieza a la que apuntas o, si la mira no da justo, la más cercana
     if (!only && p) {
-        // Con una pieza elegida para construir, mejor las de ese tipo (p.buildMode, ver PlayView.setBuild)
-        const q = Builds.aimEditPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null);
+        // Con una pieza elegida para construir y una de ese tipo cerca, solo ese tipo (p.buildMode, ver PlayView.setBuild)
+        const q = Builds.aimEditPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null, ray);
         return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
     }
     // Editando una pieza: la casilla bajo la mira (o la del borde más cercana, Builds.editCellOnRay)
