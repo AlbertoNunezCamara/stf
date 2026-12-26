@@ -463,6 +463,12 @@ export function lifeLost(left) {
     for (let i = 0; i < (left || 0); i++) tone(d, t + 0.72 + i * 0.16, 0.14, 660, 660, 'sine', 0.35);   // (un toque por vida que queda)
     if (left === 0) tone(d, t + 0.72, 0.6, 98, 82, 'sawtooth', 0.25);                                    // (era la última)
 }
+// Vida recuperada con una eliminación: tres notas que suben
+export function lifeGained() {
+    if (!ready()) return;
+    const t = ctx.currentTime + 0.12, d = out(0.5, 0);
+    [523, 784, 1046].forEach((f, i) => tone(d, t + i * 0.09, 0.26, f, f, 'triangle', 0.4));
+}
 // Se acaban las reapariciones y las vidas se hacen escudo: un cristal por vida y el escudo que se cierra
 export function livesToShield(lives) {
     if (!ready()) return;

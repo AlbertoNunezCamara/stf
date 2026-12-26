@@ -1114,16 +1114,17 @@ export class PlayView extends Viewer3D {
         }
         // Vidas (solos): escudos azules a la derecha de la vida; el gastado, rojo y tachado
         const cut = own.reloadCut, cutting = !!(cut && now - cut.at < 2600);
+        const gain = own.lifeGain && !R.off && now - own.lifeGain.at < 2400;   // (vida recuperada con una baja)
         let lives = '';
         if (!match.teamsInMatch && (!R.off || cutting)) {
             const n = R.rules.solo.lives, left = cutting ? cut.lives : Math.max(0, own.lives);
             for (let i = 0; i < n; i++) {
                 const ok = i >= n - left;
-                lives += `<i class="lv ${ok ? (cutting ? 'merge' : 'on') : 'spent'}" style="--i:${i - (n - left)}" title="${ok ? 'Vida' : 'Vida gastada'}">`
+                lives += `<i class="lv ${ok ? (cutting ? 'merge' : gain && i === n - left ? 'gain' : 'on') : 'spent'}" style="--i:${i - (n - left)}" title="${ok ? 'Vida' : 'Vida gastada'}">`
                     + `<svg viewBox="0 0 24 28"><path d="M12 1.5 22 5.5v7.8c0 6.6-4.2 11-10 13.2C6.2 24.300 2 19.900 2 13.300V5.500z"/>${ok ? '' : '<path class="x" d="M6 7 18 21M18 7 6 21"/>'}</svg></i>`;
             }
         }
-        this.setHtml('lives', lives);
+        this.setHtml('lives', lives + (lives && gain ? '<b class="lv-up">+1 vida</b>' : ''));
         // Tercera barra (escudo extra): encima del escudo; vacía no sale
         const xs = Math.max(0, p.extraShield || 0), xsOn = xs > 0;
         if (xsOn !== !!this._xsOn) { this.el.xs.style.display = xsOn ? '' : 'none'; this._xsOn = xsOn; }

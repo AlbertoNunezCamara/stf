@@ -310,6 +310,10 @@
 .ph-lives .lv path { fill: #38bdf8; stroke: #e0f2fe; stroke-width: 1.5; }
 .ph-lives .lv.spent path { fill: #7f1d1d; stroke: #fca5a5; }
 .ph-lives .lv.spent path.x { fill: none; stroke: #f87171; stroke-width: 2.4; stroke-linecap: round; }
+.ph-lives .lv.gain { animation: ph-lv-gain 0.9s ease-out; }
+@keyframes ph-lv-gain { from { transform: scale(2.2); filter: brightness(2.4); opacity: 0; } 40% { opacity: 1; } to { transform: none; filter: none; } }
+.ph-lives .lv-up { margin-left: 4px; color: #7dd3fc; font-size: 0.9rem; white-space: nowrap; text-shadow: 0 1px 4px #000; animation: ph-lv-up 2.4s ease-out forwards; }
+@keyframes ph-lv-up { 0% { opacity: 0; transform: translateY(6px); } 12%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 .ph-lives .lv.merge { animation: ph-lv-merge 2.4s ease-in forwards; animation-delay: calc(var(--i) * 0.15s); }
 @keyframes ph-lv-merge { 0% { transform: none; } 25% { transform: scale(1.4); filter: brightness(1.8); } 100% { transform: translate(-150px, 0) scale(0.4); opacity: 0; } }
 .ph-wait { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; text-shadow: 0 3px 8px #000; text-align: center; }

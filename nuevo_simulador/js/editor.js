@@ -1083,7 +1083,7 @@ function reloadPage() {
             <div class="fields">${sel('cutPhase', 'Fase del corte', withPhase([['', `Automática: la 50/50 (${phaseName(auto, st.length)} · ${mmss(cutTime({ cutPhase: null }, st))})`], ...phases.slice(1)], r.cutPhase), r.cutPhase)}
             ${n('glider', 'El ala se abre sola a', L.glider, 'm', 'Metros sobre el suelo')}</div></section>
         <section class="item-card"><header><b>Solos</b></header><div class="fields">
-            ${n('solo.lives', 'Vidas', L.solo.lives, '', 'Veces que se puede reaparecer')}${n('solo.wait', 'Espera', L.solo.wait, 's')}
+            ${n('solo.lives', 'Vidas', L.solo.lives, '', 'Veces que se puede reaparecer. También es el máximo que se puede tener')}${n('solo.killLives', 'Vidas por eliminación', L.solo.killLives, '', 'Las que se recuperan con cada baja, sin pasar del máximo')}${n('solo.wait', 'Espera', L.solo.wait, 's')}
             ${n('solo.shield', 'Escudo extra por vida', L.solo.shield, 'pts', 'Por cada vida sin gastar al llegar el corte (100 como mucho)')}
             ${n('solo.minDist', 'Lejos de la muerte', L.solo.minDist, 'm', 'Distancia mínima entre donde muere y donde vuelve')}
             ${n('solo.edge', 'Al borde de la zona', L.solo.edge, 'm', 'Como mucho, si la zona no da para la distancia mínima')}</div></section>

@@ -142,6 +142,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
         if (!killer) return;
         cutSec(killer, RL ? RL.duo.kill : 0);
         if (RL && killer.mate && u.mate && !back && !u.mate.alive) cutSec(killer, RL.duo.wipe);
+        if (RL && !killer.mate && ph < cut) killer.lives = Math.min(RL.solo.lives, killer.lives + RL.solo.killLives);   // (cada baja, una vida)
         killer.kills++; killer.atk += K.snow; killer.def += K.snow;
         if (loot && killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
             const need = Math.min(50, 100 - killer.hp);

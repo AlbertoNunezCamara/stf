@@ -10,6 +10,7 @@ export const DEFAULT_RELOAD = {
     glider: 12,              // m del suelo a los que el ala se abre sola
     solo: {
         lives: 2,            // veces que se puede reaparecer
+        killLives: 1,        // vidas que se recuperan con cada eliminación, sin pasar de «lives»
         wait: 5,             // s de cuenta atrás
         shield: 50,          // escudo extra por cada vida sin gastar
         minDist: 100,        // m entre la muerte y la reaparición
@@ -31,7 +32,7 @@ export const DEFAULT_RELOAD = {
 const num = (v, def, lo, hi) => typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def;
 export const RELOAD_LIMITS = {
     cutPhase: [1, 20], glider: [5, 200],
-    solo: { lives: [0, 5], wait: [0, 60], shield: [0, 100], minDist: [0, 800], edge: [1, 50] },
+    solo: { lives: [0, 5], killLives: [0, 5], wait: [0, 60], shield: [0, 100], minDist: [0, 800], edge: [1, 50] },
     duo: { wait: [0, 120], mateDist: [0, 200], knock: [0, 60], kill: [0, 60], wipe: [0, 60], chest: [0, 60] },
     loot: { from: [0, 20], mat: [0, 500], ammo: [1, 999], items: 3 },
 };
@@ -59,6 +60,7 @@ export function reloadRules(ed) {
         loot: (Array.isArray(ed?.loot) && ed.loot.some(l => l) ? ed.loot.filter(l => l) : DEFAULT_RELOAD.loot).map(tier),
     };
     r.solo.lives = Math.round(r.solo.lives);
+    r.solo.killLives = Math.round(r.solo.killLives);
     r.loot.sort((a, b) => a.from - b.from);
     return r;
 }

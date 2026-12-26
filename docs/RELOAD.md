@@ -17,7 +17,8 @@ Comunes
 - Todas las bajas puntúan, también las repetidas al mismo rival.
 
 Solos
-- 2 vidas: eliminado a la 3ª muerte. 5 s de espera. Se vuelve a 100 m o más de la muerte; si la zona no da, en el lado
+- 2 vidas: eliminado a la 3ª muerte seguida sin bajas. Cada eliminación devuelve una (`solo.killLives`), con 2 como máximo
+  y solo hasta el corte; la recibe quien se lleva la baja. 5 s de espera. Se vuelve a 100 m o más de la muerte; si la zona no da, en el lado
   más lejano, a 5 m del borde como mucho.
 - En el corte cada vida sin gastar son 50 de escudo extra (máximo 100). No se cura, recibe el daño primero y la tormenta
   lo ignora. Quien esté esperando vuelve igualmente.
@@ -36,6 +37,7 @@ Dúos
 |---|---|
 | `match.reload` | `null` en el modo normal; `{ rules, cutPhase, off }` (`off`: ya no se reaparece) |
 | `p.lives` | vidas que quedan (solos). Las de serie, en `match.reload.rules.solo.lives` |
+| `p.lifeGain` | `{ at, lives }` al recuperar una vida con una baja |
 | `p.extraShield` | escudo extra (0 o sin definir: no hay) |
 | `p.respawn` | `null` o `{ left, total (ms), x, y, killer (id), cuts: [{ s, why, at }] }`; `why`: knock, kill, wipe, chest |
 | `p.reloadCut` | `{ lives, shield, at }` cuando las vidas se convierten en escudo |

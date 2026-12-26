@@ -757,7 +757,7 @@ function setCustomReload(on) {
         const r = reloadRules(World.worldConfig?.reload), n = r.solo.lives;
         hint.style.display = on ? '' : 'none';
         hint.textContent = customTournamentIsDuos ? `Al caer se vuelve del cielo a los ${r.duo.wait} s, mientras el compañero siga en pie. En las últimas zonas ya no.`
-            : `Al caer se vuelve del cielo a los ${r.solo.wait} s: ${n} ${n === 1 ? 'vez' : 'veces'} por partida. En las últimas zonas ya no.`;
+            : `Al caer se vuelve del cielo a los ${r.solo.wait} s: ${n} ${n === 1 ? 'vez' : 'veces'} por partida${r.solo.killLives ? ', y cada eliminación devuelve una' : ''}. En las últimas zonas ya no.`;
     }
     updateSetupSummary();
 }

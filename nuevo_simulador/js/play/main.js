@@ -156,7 +156,7 @@ function showMode() {
     const duo = $('duo').checked, r = reloadRules(World.worldConfig?.reload);
     $('mode-info').textContent = !$('mode-reload').checked ? 'Una sola vida: el último en pie gana.'
         : duo ? `Si caes y tu compañero sigue en pie, vuelves a los ${r.duo.wait} s; con derribos, bajas y cofres él te trae antes. Si caéis los dos, se acabó.`
-            : `Si caes, vuelves del cielo a los ${r.solo.wait} s: tienes ${r.solo.lives} vidas de más. Al final ya no se vuelve y las que te sobren se hacen escudo.`;
+            : `Si caes, vuelves del cielo a los ${r.solo.wait} s: tienes ${r.solo.lives} vidas de más${r.solo.killLives ? ' y cada eliminación te devuelve una' : ''}. Al final ya no se vuelve y las que te sobren se hacen escudo.`;
 }
 for (const id of ['mode-normal', 'mode-reload', 'duo']) $(id).addEventListener('change', showMode);
 showMode();

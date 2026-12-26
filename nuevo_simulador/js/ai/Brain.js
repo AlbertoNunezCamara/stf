@@ -673,7 +673,7 @@ function fightValue(match, p, b, m, c, now) {
     // vez de ir "a ojo"; los demás, solo el instinto
     const head = clamp(pro(p, 'fightPick') * 0.6 + pro(p, 'preparation') * 0.4);
     if (!easy) v -= aliveK * (0.16 + survS * 0.2 + pick * 0.06) * (mind.type === 'closed' ? 1.4 : 0.8) * (1 - head * 0.6);
-    v += pointsEV(match, adv, easy) * head * 0.45 + Respawn.fight(match, p, e, easy, now);
+    v += pointsEV(match, adv, easy) * head * 0.45 + Respawn.fight(match, p, e, easy, now, adv);
     // Con poca vida no se busca una pelea: primero curarse (rematar a uno casi muerto, sí)
     // Sentido común con la zona (desde la fase 2): no seguir a un rival hacia donde la tormenta va
     // a llegar antes de poder volver (ir, pelear un rato y volver a la zona). Rematar al lado, sí

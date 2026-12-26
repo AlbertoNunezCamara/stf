@@ -652,7 +652,7 @@ derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bou
 // (ahí quien gana una partida deja de jugar). cutLike: los que pasan, como en ese torneo.
 for (const d of ['', 'DUOS_']) {
     const solo = !d, pre = solo ? '' : 'Duos ', open = solo ? 'SOLO_CASH_CUP_OPEN' : 'DUOS_CASH_CUP_OPEN', final = solo ? 'SOLO_CASH_CUP_FINAL' : 'DUOS_CASH_CUP_FINALS';
-    const rule = solo ? 'Cada jugador tiene unas pocas vidas por partida.' : 'Mientras tu compañero siga en pie, vuelves a la partida.';
+    const rule = solo ? 'Cada jugador tiene unas pocas vidas, y recupera una con cada eliminación.' : 'Mientras tu compañero siga en pie, vuelves a la partida.';
     derive(open, `${d}RELOAD_CUP`, { name: `${pre}Reload Cup`, shortName: `${pre}Reload`, icon: 'fas fa-parachute-box', color: '#22d3ee', lobbyType: 'open', reload: true, cutLike: open, prMultiplier: 0.5, scoring: { kill: 1 }, description: `Modo Reload: si caes, vuelves del cielo. ${rule}` });
     derive(final, `${d}RELOAD_CUP_FINAL`, { name: `${pre}Reload Cup Final`, shortName: `${pre}Reload F`, icon: 'fas fa-parachute-box', color: '#f59e0b', lobbyType: 'closed', reload: true, prMultiplier: 1, scoring: { kill: 1 }, description: `Final de la Reload Cup, 6 partidas. ${rule}` });
 }

@@ -4,7 +4,8 @@
 // Todo depende de match.reload: en el modo normal ninguna de estas funciones cambia nada.
 //  · Solos: con vidas de sobra y lejos del corte, morir cuesta poco y las bajas puntúan: se pelea más.
 //    Cuando el corte se acerca, cada vida sin gastar son 50 de escudo extra: se guarda. Sin vidas, como
-//    en una partida normal.
+//    en una partida normal. Cada eliminación devuelve una vida (hasta las del principio): a quien le
+//    faltan le valen más las bajas que ve ganables, y más aún sin ninguna.
 //  · Dúos: con el compañero esperando, lo primero es no morir (caen los dos). Los cofres y las bajas
 //    seguras le traen antes, y más si si no no llega al corte.
 //  · Derribado: rematarse uno mismo si nadie le va a levantar a tiempo y le da tiempo a volver.
@@ -37,6 +38,12 @@ function spare(match, p, now) {
     const k = clamp((toCut(match, now) - 30) / 70), full = Math.max(1, match.reload.rules.solo.lives);
     return { ease: k * (0.5 + 0.5 * Math.min(1, p.lives / full)) * eye(p), keep: (1 - k) * eye(p) };
 }
+// Solos: lo que vale recuperar una vida con una baja (0: las tiene todas, o ya no da tiempo antes del corte · 1: mucho)
+export function lifeWorth(match, p, now = Date.now()) {
+    const R = match.reload;
+    if (!R || R.off || p.team || !R.rules.solo.killLives || p.lives >= R.rules.solo.lives) return 0;
+    return clamp((toCut(match, now) - 4) / 12) * (p.lives > 0 ? 0.6 : 1) * eye(p);
+}
 // Dúos con los dos en pie y tiempo de sobra: si cae uno, vuelve (0..1)
 function backup(match, p, now) {
     if (!match.reload || match.reload.off || !p.team || !up(p.teammate)) return 0;
@@ -53,8 +60,8 @@ export function mateBack(match, p, now = Date.now()) {
     return { left, short: Math.max(0, left + 1 - toCut(match, now)) };
 }
 
-// Lo que cambia el valor de una pelea (Brain.fightValue). easy: rival tumbado, casi muerto, ocupado...
-export function fight(match, p, e, easy, now) {
+// Lo que cambia el valor de una pelea (Brain.fightValue). easy: rival tumbado, casi muerto, ocupado... adv: ventaja que cree tener
+export function fight(match, p, e, easy, now, adv = 0) {
     if (!match.reload) return 0;
     const k = eye(p);
     let v = 0;
@@ -64,6 +71,8 @@ export function fight(match, p, e, easy, now) {
         const s = spare(match, p, now);
         v += s.ease * 0.16;
         if (!easy) v -= s.keep * 0.22;
+        // Le faltan vidas y una baja le devuelve una: a por las ganables; las que pintan mal, menos que nunca
+        v += lifeWorth(match, p, now) * (easy ? 0.2 : clamp(adv * 1.2, -0.15, 0.12));
         return v;
     }
     const W = mateBack(match, p, now), T = toCut(match, now);
@@ -97,6 +106,10 @@ export function filter(match, p, b, opts, c, now) {
             if (can && (o.type === 'TAG' || o.type === 'FIGHT' || o.type === 'THIRD')) o.score += 0.3 * e;
             else if (o.type === 'FARM' || o.type === 'LOOT') o.score -= 0.25 * e;
         }
+    }
+    if (lifeWorth(match, p, now) > 0.2) for (const o of opts) {
+        const q = (o.type === 'FIGHT' || o.type === 'THIRD' || o.type === 'CHASE') && o.target, m = q && b.mem.get(q.id);
+        if (m && m.hpEst != null && m.hpEst < 90) o.why = `${q.nombre} va tocado: si le elimina recupera una vida`;
     }
     if (!W) return;
     const k = eye(p), hurry = clamp(W.short / 8), mate = p.teammate;

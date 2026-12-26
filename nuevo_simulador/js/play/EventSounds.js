@@ -47,12 +47,13 @@ export class EventSounds {
         const me = match.participants.find(q => q.netSend) || match.participants.find(q => q.id === HUMAN_ID);
         if (!me) return;
         const w = me.respawn, o = this.rl;
-        const s = this.rl = { match, wait: !!w, sec: w ? Math.ceil(w.left / 1000) : 0, cuts: w ? w.cuts.length : 0, back: me.respawnedAt || 0, cut: me.reloadCut ? me.reloadCut.at : 0 };
+        const s = this.rl = { match, wait: !!w, sec: w ? Math.ceil(w.left / 1000) : 0, cuts: w ? w.cuts.length : 0, back: me.respawnedAt || 0, cut: me.reloadCut ? me.reloadCut.at : 0, gain: me.lifeGain ? me.lifeGain.at : 0 };
         if (!o || o.match !== match) return;
         if (s.wait && !o.wait) Sound.lifeLost(me.team == null ? me.lives : undefined);
         else if (s.wait && s.cuts > o.cuts) Sound.respawnCut();
         else if (s.wait && s.sec < o.sec && s.sec >= 1 && s.sec <= 5) Sound.respawnTick(s.sec);
         if (s.back !== o.back) Sound.respawn();
+        if (s.gain !== o.gain && s.gain) Sound.lifeGained();
         if (s.cut !== o.cut && me.reloadCut.lives > 0) Sound.livesToShield(me.reloadCut.lives);
     }
 

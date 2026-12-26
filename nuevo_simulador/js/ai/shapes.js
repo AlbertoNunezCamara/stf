@@ -28,7 +28,7 @@ const PLAYER = `
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
     _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _handsAt _handsN _line foresight vigia
-    _door _inB _thru lives extraShield respawn respawnedAt reloadDeaths reloadCut gliderAt _fin`.trim().split(/\s+/);
+    _door _inB _thru lives lifeGain extraShield respawn respawnedAt reloadDeaths reloadCut gliderAt _fin`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase

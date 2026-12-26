@@ -28,7 +28,7 @@ export const CUPS = {
     SOLO_WINNERS: { name: 'Winners Cup', icon: 'fa-crown', color: '#eab308', desc: 'Gana una partida antes de que se llene la Final: una sola partida al día siguiente.', rounds: openFinal('WINNERS_CUP', 'WINNERS_CUP_FINAL', [0, 0.5], WIN) },
     DUO_WINNERS:  { name: 'Duos Winners Cup', duos: true, icon: 'fa-crown', color: '#eab308', desc: 'Ganad una partida antes de que se llene la Final: una sola partida al día siguiente.', rounds: openFinal('DUOS_WINNERS_CUP', 'DUOS_WINNERS_CUP_FINAL', [0, 0.5], WIN) },
     REVERSE:      { name: 'Reverse Cup', icon: 'fa-rotate', color: '#14b8a6', desc: 'Empiezas con muchos puntos y los vas restando: gana quien menos tenga.', rounds: single('REVERSE_CUP', 0.5) },
-    SOLO_RELOAD:  { name: 'Reload Cup', reload: true, icon: 'fa-parachute-box', color: '#22d3ee', desc: 'Open y Final en modo Reload: al caer se vuelve a saltar (dos vidas) hasta el corte.', rounds: openFinal('RELOAD_CUP', 'RELOAD_CUP_FINAL', [1, 1.5], CASH) },
+    SOLO_RELOAD:  { name: 'Reload Cup', reload: true, icon: 'fa-parachute-box', color: '#22d3ee', desc: 'Open y Final en modo Reload: al caer se vuelve a saltar (dos vidas, y cada eliminación devuelve una) hasta el corte.', rounds: openFinal('RELOAD_CUP', 'RELOAD_CUP_FINAL', [1, 1.5], CASH) },
     DUO_RELOAD:   { name: 'Duos Reload Cup', duos: true, reload: true, icon: 'fa-parachute-box', color: '#22d3ee', desc: 'Open y Final en modo Reload: quien cae vuelve junto a su compañero si este sigue en pie, hasta el corte.', rounds: openFinal('DUOS_RELOAD_CUP', 'DUOS_RELOAD_CUP_FINAL', [1, 1.5], CASH) },
     BOUNTY:       { name: 'Bounty Cup', icon: 'fa-bullseye', color: '#f97316', desc: 'Cuanto mejor va tu rival, más puntos da su baja.', rounds: single('BOUNTY_CUP', 0.5) },
 };
