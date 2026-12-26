@@ -1,4 +1,4 @@
-# STF V4 — guía para Claude
+# STF V4.2 — guía para Claude
 
 Simulador de torneos estilo battle royale + modo Jugar en 3D, todo en el navegador (HTML + módulos ES,
 sin build ni backend, datos en `localStorage`). La app vive en `nuevo_simulador/`; el `README.md` tiene
@@ -63,6 +63,10 @@ Archivos compartidos con cuidado: `js/play/PlayView.js` (entrada vs HUD), `js/ma
 menús), `js/Match.js` (IA vs torneo), `js/constants_utils.js` (datos comunes).
 
 ## Git
+
+Esta carpeta (`STF - V4.2`) es la versión activa: todo el trabajo nuevo se hace aquí y es lo que se sube a
+GitHub (`origin`, rama `main`). `STF - V4.1` queda congelada (etiqueta `v4.1`); no se edita.
+
 
 Repositorio en `main`. Trabaja en tu rama, commits pequeños con mensaje en español, y no hagas
 push ni merge a `main` sin que el usuario lo pida.
