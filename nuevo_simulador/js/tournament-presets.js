@@ -648,6 +648,15 @@ derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', i
 derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Empiezas con los puntos de quedar último en todas las partidas. Cada partida resta según tu puesto (ganar, lo que más) y cada baja resta 1. Gana quien menos puntos tenga. 6 partidas en 20 minutos.' });
 derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-bullseye', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
 
+// Copa Reload: al morir se vuelve a caer (Reload.js, docs/RELOAD.md). No es el modo Reboot de los Heats de FNCS
+// (ahí quien gana una partida deja de jugar). cutLike: los que pasan, como en ese torneo.
+for (const d of ['', 'DUOS_']) {
+    const solo = !d, pre = solo ? '' : 'Duos ', open = solo ? 'SOLO_CASH_CUP_OPEN' : 'DUOS_CASH_CUP_OPEN', final = solo ? 'SOLO_CASH_CUP_FINAL' : 'DUOS_CASH_CUP_FINALS';
+    const rule = solo ? 'Cada jugador tiene unas pocas vidas por partida.' : 'Mientras tu compañero siga en pie, vuelves a la partida.';
+    derive(open, `${d}RELOAD_CUP`, { name: `${pre}Reload Cup`, shortName: `${pre}Reload`, icon: 'fas fa-parachute-box', color: '#22d3ee', lobbyType: 'open', reload: true, cutLike: open, prMultiplier: 0.5, scoring: { kill: 1 }, description: `Modo Reload: si caes, vuelves del cielo. ${rule}` });
+    derive(final, `${d}RELOAD_CUP_FINAL`, { name: `${pre}Reload Cup Final`, shortName: `${pre}Reload F`, icon: 'fas fa-parachute-box', color: '#f59e0b', lobbyType: 'closed', reload: true, prMultiplier: 1, scoring: { kill: 1 }, description: `Final de la Reload Cup, 6 partidas. ${rule}` });
+}
+
 // Texto de cada torneo bajo su título en el menú de la Carrera: una o dos frases, sin números que dependan de los
 // jugadores por partida. Los de dúos que no estén aquí usan el de solos.
 const CARD_TEXT = {
@@ -664,6 +673,8 @@ const CARD_TEXT = {
     KILL_RACE: 'El puesto da igual: solo cuentan las bajas. Sal a cazar y no te escondas.',
     REVERSE_CUP: 'Todo al revés: empiezas cargado de puntos y tienes que quitártelos de encima.',
     BOUNTY_CUP: 'Cada rival tiene un precio. Cuanto mejor vaya en la tabla, más puntos vale su cabeza.',
+    RELOAD_CUP: 'Caer no es el final: vuelves del cielo y sigues peleando. Eso sí, solo hasta que la zona se cierra.',
+    RELOAD_CUP_FINAL: 'Los mejores de la Reload Cup, en la misma partida. Aprovecha cada regreso: al final ya no los hay.',
     PR_CUP: 'La élite del Power Ranking, cara a cara. Aquí nadie entra por casualidad.',
     DREAMHACK_OPEN: 'El gran fin de semana abre sus puertas. Cada baja vale oro en el camino a los Heats.',
     DREAMHACK_HEAT1: 'Los clasificados del Open, divididos en dos grupos. Solo la mitad llegará a la Final.',
@@ -700,9 +711,9 @@ function pointsKind(p) {
 }
 
 // Formatos disponibles en "Nuevo Torneo" (ver menu.js), en solos y en dúos
-export const PRESET_LIST = ['SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL', 'SPRINT_CUP', 'WINNERS_CUP', 'WINNERS_CUP_FINAL', 'ELIMINATION_CUP', 'KILL_RACE', 'REVERSE_CUP', 'BOUNTY_CUP', 'PR_CUP',
+export const PRESET_LIST = ['SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL', 'SPRINT_CUP', 'WINNERS_CUP', 'WINNERS_CUP_FINAL', 'ELIMINATION_CUP', 'KILL_RACE', 'REVERSE_CUP', 'BOUNTY_CUP', 'RELOAD_CUP', 'RELOAD_CUP_FINAL', 'PR_CUP',
     'DREAMHACK_OPEN', 'DREAMHACK_HEAT1', 'DREAMHACK_FINAL', 'FNCS_OPEN', 'FNCS_R2', 'FNCS_R3', 'FNCS_HEAT', 'FNCS_HEAT_REBOOT', 'FNCS_REPESCA', 'FNCS_GRAND_FINALS'].map(id => P[id]);
-export const PRESET_LIST_DUOS = ['DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS', 'DUOS_SPRINT_CUP', 'DUOS_WINNERS_CUP', 'DUOS_WINNERS_CUP_FINAL',
+export const PRESET_LIST_DUOS = ['DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS', 'DUOS_SPRINT_CUP', 'DUOS_WINNERS_CUP', 'DUOS_WINNERS_CUP_FINAL', 'DUOS_RELOAD_CUP', 'DUOS_RELOAD_CUP_FINAL',
     'DUOS_DREAMHACK', 'DUOS_DREAMHACK_HEAT1', 'DUOS_DREAMHACK_FINAL'].map(id => P[id]);
 
 // Open (abierto a todos: nivel muy desigual) o cerrado (finales, rondas y heats: solo clasificados)
@@ -730,14 +741,15 @@ export function getPresetConfig(presetId, lobby = 0) {
         elimination: preset.elimination ? { ...preset.elimination } : null,
         winners: preset.winners ? { seats: n } : null,      // Winners Cup: plazas de la final
         bounty: !!preset.bounty,                            // Bounty Cup
-        reverse: !!preset.reverse                           // Reverse Cup
+        reverse: !!preset.reverse,                          // Reverse Cup
+        reload: !!preset.reload                             // modo Reload: se reaparece al morir (no es rebootMode)
     };
     if (preset.scoring.placements[1] === 1000 || preset.winTakesAll) cfg.scoring.placements[1] = 1000;   // Reboot, Repesca: la victoria manda
     if (cfg.elimination) {
         cfg.elimination.perGame = Math.max(1, Math.round(cfg.elimination.perGame * L / 20));
         cfg.elimination.finalSize = L;
     }
-    const top = presetCut(presetId, L, cfg.isDuos);
+    const top = presetCut(preset.cutLike || presetId, L, cfg.isDuos);
     if (cfg.cutoff.enabled && top !== undefined) cfg.cutoff.top = top;
     return cfg;
 }
