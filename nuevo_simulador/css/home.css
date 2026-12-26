@@ -124,3 +124,33 @@ body[data-theme="light"] .cfg-btn { color: #1b1436; background: rgba(0,0,0,.05);
     .cfg-stats > div.wide { grid-column: span 2; }
     .cfg-start { width: 100%; }
 }
+
+/* ---------- Ventanas (modales) con el estilo nuevo ---------- */
+body.stf42 .modal-overlay, body.stf42 .menu-modal-overlay, body.stf42 .alert-modal-overlay { background: rgba(8, 5, 24, .82) !important; backdrop-filter: blur(6px); }
+body.stf42 .modal-content, body.stf42 .menu-modal-card, body.stf42 .alert-modal-card {
+    background: linear-gradient(180deg, #2a1d5c 0%, #17102f 140px, #120c26 100%) !important; border: 0 !important; border-top: 4px solid #facc15 !important;
+    border-radius: 18px !important; box-shadow: 0 30px 80px rgba(0,0,0,.6) !important; color: #fff; }
+body.stf42 .modal-content h2, body.stf42 .modal-content > div:first-child h3, body.stf42 .menu-modal-header h3, body.stf42 .alert-modal-card h3 {
+    font-family: 'Outfit', sans-serif !important; font-style: italic; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .03em; color: #fff !important; }
+body.stf42 .modal-content h2 { font-size: clamp(1.4rem, 2.4vw, 2rem) !important; }
+body.stf42 .modal-content h2 i, body.stf42 .modal-content h3 i, body.stf42 .menu-modal-header h3 i { color: #facc15 !important; }
+body.stf42 .menu-modal-header { border-bottom-color: rgba(255,255,255,.1); }
+body.stf42 .menu-modal-close, body.stf42 .alert-modal-close, body.stf42 .modal-content [id^="btn-close"], body.stf42 .modal-content [id$="-close"], body.stf42 .modal-content .close-btn {
+    width: 2.4rem; height: 2.4rem; display: inline-flex !important; align-items: center; justify-content: center; padding: 0 !important; border-radius: 10px !important;
+    background: rgba(255,255,255,.1) !important; border: 1px solid rgba(255,255,255,.2) !important; color: #fff !important; font-size: 1.3rem !important; line-height: 1; cursor: pointer; transition: background .15s, color .15s; }
+body.stf42 .menu-modal-close:hover, body.stf42 .alert-modal-close:hover, body.stf42 .modal-content [id^="btn-close"]:hover, body.stf42 .modal-content [id$="-close"]:hover { background: #facc15 !important; color: #1b1436 !important; }
+body.stf42 .modal-content .btn-primary, body.stf42 .menu-modal-card .btn-primary, body.stf42 .alert-modal-card .btn-primary {
+    background: #facc15 !important; color: #1b1436 !important; border: 0 !important; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; box-shadow: 0 4px 0 #a16207 !important; }
+body.stf42 .modal-content .btn-primary:hover, body.stf42 .menu-modal-card .btn-primary:hover { filter: brightness(1.08); }
+body.stf42 .modal-content .btn-primary:disabled { opacity: .45; box-shadow: none !important; }
+body.stf42 .modal-content .btn-secondary, body.stf42 .menu-modal-card .btn-secondary, body.stf42 .alert-modal-card .btn-secondary {
+    background: rgba(255,255,255,.08) !important; color: #fff !important; border: 1px solid rgba(255,255,255,.2) !important; font-weight: 700; }
+body.stf42 .modal-content .btn-secondary:hover, body.stf42 .menu-modal-card .btn-secondary:hover { border-color: #facc15 !important; background: rgba(255,255,255,.14) !important; }
+body.stf42 .modal-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), body.stf42 .modal-content select, body.stf42 .modal-content textarea,
+body.stf42 .menu-modal-card input:not([type="checkbox"]):not([type="radio"]) {
+    background: rgba(0,0,0,.35) !important; color: #fff !important; border: 1px solid rgba(255,255,255,.18) !important; border-radius: 10px !important; }
+body.stf42 .modal-content input:focus, body.stf42 .modal-content select:focus, body.stf42 .modal-content textarea:focus { outline: none; border-color: #facc15 !important; box-shadow: 0 0 0 3px rgba(250,204,21,.25); }
+body.stf42 .modal-content input[type="range"], body.stf42 .modal-content input[type="checkbox"] { accent-color: #facc15; }
+body.stf42 .preset-mode-btn.active:not(.cfg-tile) { background: #facc15 !important; color: #1b1436 !important; border-color: #facc15 !important; }
+body[data-theme="light"].stf42 .modal-content, body[data-theme="light"].stf42 .menu-modal-card, body[data-theme="light"].stf42 .alert-modal-card { background: linear-gradient(180deg, #ede9fe 0%, #fff 140px) !important; color: #1b1436; }
+body[data-theme="light"].stf42 .modal-content h2, body[data-theme="light"].stf42 .modal-content > div:first-child h3, body[data-theme="light"].stf42 .menu-modal-header h3 { color: #1b1436 !important; }
