@@ -42,6 +42,5 @@
     { "id": "cornisa", "name": "Cornisa", "visible": true, "styles": [
         { "id": "neon", "name": "Luces de azotea", "visible": true },
         { "id": "arenisca", "name": "Arenisca", "visible": true }
-    ] },
-    { "id": "aura", "name": "Aura", "file": "Aura.glb" }
+    ] }
 ]

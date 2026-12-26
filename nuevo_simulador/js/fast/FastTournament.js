@@ -86,7 +86,7 @@ export class FastSimulation extends Simulation {
             sim: {
                 board: this.isDuos ? this.teams.map(t => ({ id: t.id, totalPoints: t.totalPoints, gamesPlayed: t.gamesPlayed, totalWins: t.totalWins, totalKills: t.totalKills })) : null,   // (clasificación: ai/Situation.js)
                 lobbyType: this.lobbyType, presetId: this.presetId, maxGames: this.maxGames, totalGames: this.totalGames || 0, maxTime: this.maxTime,
-                startTime: this.startTime, isDuos: this.isDuos, rebootMode: this.rebootMode, scoring: this.scoring, cutoffTop: this.cutoffTop || 0, cuts: this.cuts || null,
+                startTime: this.startTime, isDuos: this.isDuos, rebootMode: this.rebootMode, reload: this.reload, scoring: this.scoring, cutoffTop: this.cutoffTop || 0, cuts: this.cuts || null,
             },
         };
         this._waiting.push(m);

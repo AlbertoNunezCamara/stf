@@ -18,8 +18,12 @@ export const BASE_STORM = [
 ];
 
 // Fases de tormenta de una partida: las del editor de mundo si las hay (worldStorm = World.worldConfig?.storm)
+// El autocar sale de más atrás (bus.js): la primera fase dura eso más, para no quitar tiempo de lootear
+export const BUS_LEAD_MS = 4000;
 export function matchStorm(worldStorm) {
-    return buildStorm(BASE_STORM, worldStorm);
+    const S = buildStorm(BASE_STORM, worldStorm);
+    S[0].wait += BUS_LEAD_MS;
+    return S;
 }
 
 // Storm surge: los valores del lobby de 100 (su primer valor = tamaño del lobby: 16, 20 o 100).

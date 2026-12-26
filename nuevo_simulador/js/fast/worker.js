@@ -75,7 +75,7 @@ function play(L, job) {
     const all = job.all.map(p => byId.get(p.id) || p);
     let back = [];
     const match = createMatch({
-        id: job.id, players: job.players, allPlayers: all, scoring: S.scoring, rebootMode: S.rebootMode, teams,
+        id: job.id, players: job.players, allPlayers: all, scoring: S.scoring, rebootMode: S.rebootMode, teams, reload: S.reload,
         onReturnToQueue: (who, info) => back.push({ id: who.id, info: info || null }),
     });
     match.elimFinal = job.elimFinal;

@@ -284,3 +284,16 @@
 .ph-stormwarn .active { color: #fff; background: rgba(127,29,29,0.9); border: 1px solid #ef4444; box-shadow: 0 0 24px rgba(239,68,68,0.55); animation: ph-sw-in 0.3s ease-out, ph-sw-pulse 0.5s ease-in-out infinite alternate; }
 @keyframes ph-sw-in { from { transform: translateY(-14px); opacity: 0; } }
 @keyframes ph-sw-pulse { to { box-shadow: 0 0 36px rgba(239,68,68,0.85); } }
+/* Pantalla de carga de las partidas de torneo (LoadingScreen.js) */
+.ph-load { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; padding: 60px 24px 24px; box-sizing: border-box; background: radial-gradient(circle at 50% 35%, #1b2a4a, #0b1020 70%); color: #fff; font-family: Inter, sans-serif; user-select: none; overflow: auto; }
+.ld-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 40px; margin: auto; }
+.ld-box canvas { width: min(52vh, 80vw); height: min(52vh, 80vw); border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 16px 50px rgba(0,0,0,0.5); }
+.ld-side { width: min(380px, 84vw); }
+.ld-side h2 { margin: 0 0 6px; font-family: Outfit, sans-serif; font-size: 2.3rem; color: #fff; }
+.ld-side p { margin: 0; color: #cbd5e1; }
+.ld-side b { color: #facc15; }
+.ld-bar { height: 12px; margin: 22px 0 8px; border-radius: 6px; background: rgba(255,255,255,0.14); overflow: hidden; }
+.ld-bar i { display: block; height: 100%; border-radius: 6px; background: #f97316; transform-origin: left; transform: scaleX(0); }
+@keyframes ld-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.ld-state { font-variant-numeric: tabular-nums; }
+.ld-side p.ld-tip { margin-top: 24px; padding-left: 12px; border-left: 3px solid #f97316; font-size: 0.95rem; line-height: 1.45; }

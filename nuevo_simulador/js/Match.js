@@ -2,6 +2,7 @@ import { makeVigias, tickVigias } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, REBOOT_VAN_SPOTS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { MatchPlayer, JUMP_MS } from './MatchPlayer.js';
 import { World } from './World.js';
+import { makeBus, LOADING_MS } from './bus.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
 import * as Situation from './ai/Situation.js';
@@ -17,6 +18,7 @@ import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import * as Carry from './Carry.js';
+import * as Reload from './Reload.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
@@ -32,7 +34,7 @@ function spotsOf(a, b) {
 }
 
 export class Match {
-    constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null) {
+    constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null, reload = false) {
         this.id = id;
         this.allPlayersInTournament = allTournamentPlayers; // Store reference for ranking
         this.scoring = scoring;
@@ -120,24 +122,14 @@ export class Match {
         this.surgeLimits = surgeLimits;
         this.STORM_CONFIG.forEach((ph, i) => { ph.surge = surgeLimits[Math.min(i, surgeLimits.length - 1)]; });
 
+        this.reload = null;
+        if (reload) Reload.setup(this);   // modo Reload: se muere y se vuelve (Reload.js)
+
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
         this.MAP_MARGIN = 12; // Adjusted margin
 
         // Battle Bus State
-        const side = Math.floor(Math.random() * 4);
-        let start = { x: 0, y: 0 }, end = { x: 100, y: 100 };
-        if (side === 0) { start = { x: Math.random() * 100, y: -5 }; end = { x: Math.random() * 100, y: 105 }; }
-        else if (side === 1) { start = { x: Math.random() * 100, y: 105 }; end = { x: Math.random() * 100, y: -5 }; }
-        else if (side === 2) { start = { x: -5, y: Math.random() * 100 }; end = { x: 105, y: Math.random() * 100 }; }
-        else { start = { x: 105, y: Math.random() * 100 }; end = { x: -5, y: Math.random() * 100 }; }
-
-        this.bus = {
-            startX: start.x, startY: start.y,
-            endX: end.x, endY: end.y,
-            x: start.x, y: start.y,
-            progress: 0,
-            speed: 0.004 // Approx 12-15 seconds total path
-        };
+        this.bus = makeBus();                       // recorrido y dónde se puede saltar (bus.js)
 
         // Storm State
         this.storm = {
@@ -156,7 +148,7 @@ export class Match {
             const dy = this.bus.endY - this.bus.startY;
             const lenSq = dx * dx + dy * dy;
             const dot = ((p.finalTargetX - this.bus.startX) * dx + (p.finalTargetY - this.bus.startY) * dy) / lenSq;
-            p.jumpProgress = Math.max(0.1, Math.min(0.9, dot));
+            p.jumpProgress = Math.max(this.bus.q0, Math.min(this.bus.q1, dot));
         });
         this.alivePlayers = [...this.participants];
         this.deadPlayers = [];
@@ -386,7 +378,7 @@ export class Match {
     // Duos: "unidades" vivas = equipos con al menos un miembro vivo (no jugadores sueltos).
     // Fuera de Duos equivale exactamente a alivePlayers.length (comportamiento Solo intacto).
     aliveTeamsUnits() {
-        if (!this.teamsInMatch) return this.alivePlayers.length;
+        if (!this.teamsInMatch) return this.alivePlayers.length + Reload.waiting(this).length;   // (Reload: quien espera sigue en la partida)
         const ids = new Set();
         this.alivePlayers.forEach(p => ids.add(p.team));
         return ids.size;
@@ -396,7 +388,7 @@ export class Match {
     // En Duos, EQUIPOS vivos (incluido el equipo del que muere ahora) — solo tiene sentido
     // cuando el equipo queda eliminado con esta muerte (ver resolvePlacement).
     computeRank(loser) {
-        return loser.team ? this.aliveTeamsUnits() : this.alivePlayers.length;
+        return this.aliveTeamsUnits();
     }
 
     // Puntos por las bajas de un jugador en esta partida (en individual)
@@ -483,8 +475,20 @@ export class Match {
         return (this.participants || []).some(p => p && p.isHuman);
     }
 
+    // Pantalla de carga (torneos con alguien jugando): la partida espera, con la tormenta y el autocar
+    // parados, `loading` ms. Se guardan los que quedan, no una hora: vale con pausas, guardados y en red
+    startLoading() { if (!this.tickNo) this.loading = LOADING_MS; }   // (ya empezada, no)
+    waitLoading() {
+        const now = Date.now();
+        this.loading = Math.max(0, this.loading - Math.max(0, now - this.lastUpdateTime));
+        this.startTime += now - this.lastUpdateTime;
+        this.lastUpdateTime = this.lastPhaseChange = now;
+        if (World.ready && !this._chestsPlaced) { World._curMatch = this; try { this.placeChestsInWorld(); } finally { World._curMatch = null; } }   // (el tirón, ahora que no se ve)
+    }
+
     update() {
         if (this.phaseIndex === -1) return; // END
+        if (this.loading > 0) { this.waitLoading(); return; }
         this.tickNo = (this.tickNo || 0) + 1;   // (caché de puntuaciones del surge por tick: ai/Surge.js)
         World._curMatch = this;
         // Si el juego va a tirones, el rato perdido se da en pasos de 50 ms (los normales) y no en uno largo:
@@ -549,6 +553,7 @@ export class Match {
         }
 
         Carry.tick(this);   // derribados a cuestas
+        if (this.reload) Reload.tick(this, dtSec);
 
         // Update positions and Chest interaction
         this.participants.forEach(p => {
@@ -954,11 +959,15 @@ export class Match {
                     if (now - this.stormSurge.lastDmgTime >= 5000) {
                         this.stormSurge.lastDmgTime = now;
                         this.alivePlayers.forEach(p => {
-                            if (p.surgeStatus === 'BELOW' && !p.isKnocked) {
+                            if (p.surgeStatus === 'BELOW' && !p.isKnocked && !(this.reload && p.isFlying)) {   // (cayendo tras reaparecer, tampoco le da la tormenta)
                                 let damage = 25;
                                 // "Jugadores más afectados por Storm Surge": daño total recibido (antes de
                                 // que el escudo lo absorba, igual que cualquier otro daño entrante).
                                 if (p.globalPlayer) p.globalPlayer.totalStormSurgeDamageTaken = (p.globalPlayer.totalStormSurgeDamageTaken || 0) + damage;
+                                if (p.extraShield > 0) {
+                                    const k = Math.min(p.extraShield, damage);
+                                    p.extraShield -= k; damage -= k;
+                                }
                                 if (p.shield > 0) {
                                     if (p.shield >= damage) {
                                         p.shield -= damage;
@@ -1284,6 +1293,7 @@ export class Match {
             this.phaseState = 'WAITING';
             this.lastPhaseChange = Date.now();
             this.updateStormTargets();
+            if (this.reload) Reload.onPhase(this);
             this.log(`Fase: ${this.getPhaseName()} - Aviso`, "info");
             this.degradeLoot();
         }
@@ -1305,6 +1315,7 @@ export class Match {
 
 
     endMatch() {
+        if (this.reload) Reload.beforeEnd(this);
         const winner = this.alivePlayers[0] || (this.deadPlayers.length > 0 ? this.deadPlayers[this.deadPlayers.length - 1] : null);
         this.phaseIndex = -1;
         Builds.clearLater(this);   // las construcciones de la partida se borran al minuto
@@ -1441,6 +1452,7 @@ export class Match {
         // Arma + consumible + munición. El bot se queda con lo que le mejora; el resto (y todo,
         // si es el jugador humano) se queda en el suelo junto al cofre (Loot.js)
         Loot.openChest(this, p, p.targetChest);
+        Reload.credit(this, p, 'chest');
     }
 
     // USER REQUEST: rematar a un derribado requiere disparar de verdad (arma, alcance,
@@ -1759,6 +1771,7 @@ export class Match {
 
     knockPlayer(defender, attacker) {   // attacker null: tormenta, surge o caída
         defender.isKnocked = true;
+        Reload.credit(this, attacker, 'knock');
         defender.knockedBy = attacker ? attacker.id : null;   // la baja es suya aunque remate otro
         defender.hp = 0;
         defender.knockedHp = 100; // "vida roja" — se agota con el tiempo y la tormenta (ver update())
@@ -1859,15 +1872,22 @@ export class Match {
         this.alivePlayers = this.alivePlayers.filter(p => p !== mp);
         this.clearCombatTargets(mp);
         if (mp.globalPlayer) {
-            mp.globalPlayer.gamesPlayed++;
             mp.hp = 100;
             mp.shield = 100;
-            mp.globalPlayer.totalTimeAlive = (mp.globalPlayer.totalTimeAlive || 0) + (mp.timeAlive || 0);
-            mp.globalPlayer.totalDamageDealt = (mp.globalPlayer.totalDamageDealt || 0) + (mp.matchDamageDealt || 0);
-            mp.globalPlayer.totalDamageTaken = (mp.globalPlayer.totalDamageTaken || 0) + (mp.totalDamageTaken || 0);
-            mp.globalPlayer.totalDistanceTraveled = (mp.globalPlayer.totalDistanceTraveled || 0) + (mp.distanceTraveled || 0);
-            mp.globalPlayer.totalTimeInStorm = (mp.globalPlayer.totalTimeInStorm || 0) + (mp.timeInStorm || 0);
+            this.closeStats(mp);
         }
+    }
+
+    // Fin de la partida para un jugador: su partida jugada y sus totales del torneo
+    closeStats(p) {
+        const g = p.globalPlayer;
+        if (!g) return;
+        g.gamesPlayed++;
+        g.totalTimeAlive = (g.totalTimeAlive || 0) + (p.timeAlive || 0);
+        g.totalDamageDealt = (g.totalDamageDealt || 0) + (p.matchDamageDealt || 0);
+        g.totalDamageTaken = (g.totalDamageTaken || 0) + (p.totalDamageTaken || 0);
+        g.totalDistanceTraveled = (g.totalDistanceTraveled || 0) + (p.distanceTraveled || 0);
+        g.totalTimeInStorm = (g.totalTimeInStorm || 0) + (p.timeInStorm || 0);
     }
 
     clearCombatTargets(deadPlayer) {
@@ -1881,7 +1901,7 @@ export class Match {
 
     // Quien derribó a un derribado, si sigue vivo
     knockerOf(p) {
-        return (p.isKnocked && p.knockedBy != null && this.participants.find(x => x.id === p.knockedBy && x.alive)) || null;
+        return (p.isKnocked && p.knockedBy != null && this.participants.find(x => x.id === p.knockedBy && (x.alive || x.respawn))) || null;   // (Reload: también si espera para volver)
     }
 
     // Apunta la baja de "loser" a "creditPlayer": registro, estadísticas, kills y puntos.
@@ -1901,6 +1921,7 @@ export class Match {
         }
 
         creditPlayer.kills++;
+        Reload.credit(this, creditPlayer, 'kill');
         if (!creditPlayer.killTimestamps) creditPlayer.killTimestamps = [];
         creditPlayer.killTimestamps.push(Date.now());
         creditPlayer.currentMicro += 5;
@@ -1921,12 +1942,13 @@ export class Match {
 
     processKill(winner, loser, context) {
         // Make idempotent: allow calling even if loser.alive is already false.
-        if (this.deadPlayers.includes(loser)) return;
+        if (this.deadPlayers.includes(loser) || loser.respawn) return;
+        const back = Reload.canReturn(this, loser);   // Reload: muere, pero volverá
 
         // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
         this.snapshotDeathContext(loser);
 
-        this.grantKillMats(winner, loser);
+        if (winner.alive || !this.reload) this.grantKillMats(winner, loser);   // (en Reload el que derribó puede estar esperando)
 
         // Duos: si el compañero está derribado (no puede seguir jugando ni reanimarse a sí
         // mismo), el equipo queda eliminado ahora mismo con esta muerte — se le da por caído
@@ -1946,7 +1968,7 @@ export class Match {
         const teammateStillAlive = !!(loser.team && loser.teammate && loser.teammate.alive && !loser.teammate.isKnocked);
         const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
         const verb = context === 'Remate' ? 'remata a' : 'eliminó a';
-        if (teammateStillAlive) {
+        if (teammateStillAlive || back) {
             // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
             this.log(`${winner.nombre} ${verb} ${loser.nombre}`, "kill");
             this.dropRebootCard(loser);
@@ -1964,21 +1986,23 @@ export class Match {
         loser.alive = false;
         loser.isKnocked = false;
         loser.pendingDeath = false;
-        this.deadPlayers.push(loser);
+        if (!back) this.deadPlayers.push(loser);
         this.alivePlayers = this.alivePlayers.filter(p => p !== loser);
         this.clearCombatTargets(loser);
 
         this.creditKill(creditPlayer, loser, shot);
+        if (loser.team && !back && !teammateStillAlive) Reload.credit(this, creditPlayer, 'wipe');
         winner.lastKillTime = Date.now(); // efecto visual (anillo dorado) sobre quien remata de verdad
 
         // Loot Transfer & Stealing
+        const takes = winner.alive || !this.reload;
         if (loser.inventory.minis > 0) {
             winner.inventory.minis = Math.min(6, winner.inventory.minis + loser.inventory.minis);
         }
 
         const weaponTypes = ["rifle", "shotgun"];
         const taken = [];
-        if (!winner.isHuman) weaponTypes.forEach(wt => {   // el jugador humano recoge él lo que quiera del suelo
+        if (!winner.isHuman && takes) weaponTypes.forEach(wt => {   // el jugador humano recoge él lo que quiera del suelo
             const winnerWeapon = winner.inventory[wt];
             const loserWeapon = loser.inventory[wt];
             if (loserWeapon) {
@@ -1988,14 +2012,14 @@ export class Match {
                 }
             }
         });
-        if (!winner.isHuman) {
+        if (!winner.isHuman && takes) {
             const res = Loot.ammoOf(loser);
             for (const t of ['RIFLE', 'SHOTGUN']) res[t] = Loot.addAmmo(winner, t, res[t] || 0);
         }
         Loot.dropAll(this, loser, taken);   // lo que no se queda nadie, al suelo
 
         // SIPHON: +50 HP/Shield on elimination
-        const siphonAmount = 50;
+        const siphonAmount = takes ? 50 : 0;
         let remaining = siphonAmount;
 
         // First, fill HP up to 100
@@ -2011,14 +2035,11 @@ export class Match {
             winner.shield += shieldGain;
         }
 
-        loser.globalPlayer.gamesPlayed++;
+        if (back) { Reload.startWait(this, loser, creditPlayer); return; }
         loser.hp = 100;
         loser.shield = 100;
-        loser.globalPlayer.totalTimeAlive = (loser.globalPlayer.totalTimeAlive || 0) + (loser.timeAlive || 0);
-        loser.globalPlayer.totalDamageDealt = (loser.globalPlayer.totalDamageDealt || 0) + (loser.matchDamageDealt || 0);
-        loser.globalPlayer.totalDamageTaken = (loser.globalPlayer.totalDamageTaken || 0) + (loser.totalDamageTaken || 0);
-        loser.globalPlayer.totalDistanceTraveled = (loser.globalPlayer.totalDistanceTraveled || 0) + (loser.distanceTraveled || 0);
-        loser.globalPlayer.totalTimeInStorm = (loser.globalPlayer.totalTimeInStorm || 0) + (loser.timeInStorm || 0);
+        this.closeStats(loser);
+        if (loser.team && this.reload && loser.teammate) Reload.giveUp(this, loser.teammate);   // (caen los dos: el que esperaba ya no vuelve)
 
         // (log emitido antes del cleanup)
         // this.log(`${winner.nombre} eliminó a ${loser.nombre} (${rank}º -> ${placementPts < 0 ? '' : '+'}${placementPts}pts)`, "kill");
@@ -2031,7 +2052,8 @@ export class Match {
 
     processStormDeath(victim, customMsg = null) {
         // Make idempotent: allow calling even if victim.alive is already false.
-        if (this.deadPlayers.includes(victim)) return;
+        if (this.deadPlayers.includes(victim) || victim.respawn) return;
+        const back = Reload.canReturn(this, victim);
 
         // Persistencia de datos antes de limpieza (evita muertes tipo "(cleanup)")
         this.snapshotDeathContext(victim);
@@ -2056,7 +2078,7 @@ export class Match {
         const teammateStillAlive = !!(victim.team && victim.teammate && victim.teammate.alive && !victim.teammate.isKnocked);
         const placementPts = teammateStillAlive ? 0 : (this.scoring.placements[rank] || 0);
         const msg = customMsg ? `${victim.nombre} ${customMsg}` : `${victim.nombre} murió por la tormenta`;
-        if (teammateStillAlive) {
+        if (teammateStillAlive || back) {
             // Duos: el equipo aún no está eliminado — sin colocación que anunciar todavía.
             this.log(msg, "kill");
             this.dropRebootCard(victim);
@@ -2070,6 +2092,8 @@ export class Match {
             if (sim.deathHeatmap) sim.deathHeatmap.push({ x: victim.x, y: victim.y, phase: this.phaseIndex });
         }
 
+        if (back) { Reload.startWait(this, victim, null); return; }
+
         // CLEANUP (solo después del log)
         victim.alive = false;
         victim.isKnocked = false;
@@ -2077,14 +2101,10 @@ export class Match {
         this.deadPlayers.push(victim);
         this.alivePlayers = this.alivePlayers.filter(p => p !== victim);
         this.clearCombatTargets(victim);
-        victim.globalPlayer.gamesPlayed++;
         victim.hp = 100;
         victim.shield = 100;
-        victim.globalPlayer.totalTimeAlive = (victim.globalPlayer.totalTimeAlive || 0) + (victim.timeAlive || 0);
-        victim.globalPlayer.totalDamageDealt = (victim.globalPlayer.totalDamageDealt || 0) + (victim.matchDamageDealt || 0);
-        victim.globalPlayer.totalDamageTaken = (victim.globalPlayer.totalDamageTaken || 0) + (victim.totalDamageTaken || 0);
-        victim.globalPlayer.totalDistanceTraveled = (victim.globalPlayer.totalDistanceTraveled || 0) + (victim.distanceTraveled || 0);
-        victim.globalPlayer.totalTimeInStorm = (victim.globalPlayer.totalTimeInStorm || 0) + (victim.timeInStorm || 0);
+        this.closeStats(victim);
+        if (victim.team && this.reload && victim.teammate) Reload.giveUp(this, victim.teammate);
         // (log emitido antes del cleanup)
 
         // rank/placementPts calculados antes de la limpieza. En Duos esto difiere la

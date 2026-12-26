@@ -24,6 +24,7 @@ export class Simulation {
         this.scoring = scoring;
         this.playersPerMatch = playersPerMatch;
         this.rebootMode = rebootMode;
+        this.reload = false;   // modo Reload (Reload.js): lo pone quien crea el torneo
         this.isDuos = isDuos;
         this.teams = teams; // Array of Team (vacío/ignorado fuera de Duos)
         this.matchesStartedCount = 0;
@@ -371,7 +372,7 @@ export class Simulation {
 
     // (la simulación a cámara rápida la cambia: fast/FastTournament.js juega cada partida en un hilo)
     makeMatch(players, teams) {
-        return createMatch({ id: this.matchIdCounter, players, allPlayers: this.allPlayers, scoring: this.scoring, onReturnToQueue: (entity, info) => this.returnToQueue(entity, info), rebootMode: this.rebootMode, teams });
+        return createMatch({ id: this.matchIdCounter, players, allPlayers: this.allPlayers, scoring: this.scoring, onReturnToQueue: (entity, info) => this.returnToQueue(entity, info), rebootMode: this.rebootMode, teams, reload: this.reload });
     }
 
     createMatch() {

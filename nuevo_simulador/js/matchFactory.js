@@ -4,11 +4,13 @@
 
 import { Match } from './Match.js';
 
-// opts: { id, players, allPlayers, scoring, onReturnToQueue, rebootMode, teams }
+// opts: { id, players, allPlayers, scoring, onReturnToQueue, rebootMode, teams, reload }
 //   players      → jugadores de la partida (lobby)
 //   allPlayers   → todos los del torneo (ranking al inicio)
 //   onReturnToQueue → callback(entity, info) al volver a cola (torneo); en Jugar/online: () => {}
 //   teams        → equipos (Duos) o null
+//   reload       → modo Reload: se reaparece al morir (Reload.js). No confundir con rebootMode, que es quien
+//                  gana una partida ya no vuelve a la cola
 export function createMatch(opts) {
     return new Match(
         opts.id,
@@ -18,5 +20,6 @@ export function createMatch(opts) {
         opts.onReturnToQueue ?? (() => { }),
         opts.rebootMode ?? false,
         opts.teams ?? null,
+        opts.reload ?? false,
     );
 }
