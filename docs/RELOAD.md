@@ -9,7 +9,7 @@ Prueba: `node nuevo_simulador/tests/reload.mjs`. El modo normal no puede cambiar
 Comunes
 - Al morir se suelta todo. Se vuelve cayendo desde la altura del dirigible, sobre tierra y dentro de la zona que
   habrá al aterrizar. El punto lo elige el juego; la caída la controla cada uno.
-- El ala se abre sola a 12 m (también al salir del dirigible). En el modo normal sigue en 60 m.
+- El ala se abre sola a 30 m (también al salir del dirigible). En el modo normal sigue en 60 m.
 - Botín al volver: fases 0-1, 100 madera y fusil común; 2-3, 150/50 y fusil y escopeta especiales (poco común) y 3 minis;
   4 en adelante, 150/100/50, fusil y escopeta superespeciales (raro), 3 minis y 3 salpicones. 80 y 20 balas, contando el cargador.
 - Corte: al empezar la fase 50/50 (índice 5 en el mundo actual, 4:15) ya no se reaparece.
