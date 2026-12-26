@@ -284,7 +284,9 @@ export class Simulation {
             const timeUp = this.maxTime > 0 && elapsed >= this.maxTime;
             const noActive = this.activeMatches.filter(m => m.phaseIndex !== -1).length === 0;
             // Sin partidas en juego, nadie más va a volver a la cola: si los que esperan no llenan una partida, se acaba
-            const stuck = noActive && this.queue.length > 0 && !this.isWaitingForMatch && !['playing', 'cooldown'].includes(this.humanState) && this.queue.length < this.lobbyThreshold();
+            // (salvo que el humano esté en la cola con alguien más: tryCreateMatch le hace partida con los que hay)
+            const humanNext = this.humanState === 'queued' && this.queue.length >= 2 && !(this.winners && !Cups.winsLeft(this));
+            const stuck = noActive && !humanNext && this.queue.length > 0 && !this.isWaitingForMatch && !['playing', 'cooldown'].includes(this.humanState) && this.queue.length < this.lobbyThreshold();
 
             if (allDone || (timeUp && noActive) || stuck) {
                 this._completed = true;
