@@ -1710,15 +1710,13 @@ export class PlayView extends Viewer3D {
         }
         if (p.isOpeningChest && !ev.chest) Sound.chest();
         ev.chest = !!p.isOpeningChest;
-        // Recarga, sin munición, cambio de arma, curas, escudo roto, planeador y aterrizaje
+        // Recarga, sin munición, cambio de arma, escudo roto, planeador y aterrizaje
         const rl = p._reloadUntil || {};
         for (const t of ['RIFLE', 'SHOTGUN']) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
         if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
         ev.dry = p._dryAt || 0;
         if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();
         ev.swap = p._switchAt || 0;
-        if (p.isHealing && !ev.heal) Sound.heal(p.activeHealItem && p.activeHealItem.info && p.activeHealItem.info.type === 'HEAL_SHIELD' ? 'shield' : 'hp');
-        ev.heal = !!p.isHealing;
         if ((ev.shieldNow || 0) > 0 && p.shield <= 0 && p.alive) Sound.shieldBreak();
         ev.shieldNow = p.shield;
         const glide = !!(p.isFlying && p.glider);

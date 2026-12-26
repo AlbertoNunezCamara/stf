@@ -16,6 +16,8 @@ const R = { build: 4, edit: 1.4, heal: 2.4, reload: 2.4, pick: 3, shock: 11, whi
 const STEP_M = 38, CROUCH_M = 9;   // metros a los que se oyen los pasos de un rival, y agachado
 const LOW_HP = 40;
 
+const healKind = (i) => { const t = i && i.type; return t === 'HEAL_HP' ? 'hp' : t === 'HEAL_BOTH' ? 'both' : 'shield'; };
+
 export class EventSounds {
     reset(match, p) {
         this.match = match; this.p = p;
@@ -149,8 +151,8 @@ export class EventSounds {
             const v = 0.6 / (1 + d * 1.1), low = d > 0.8;
             if (s.heal && !o.heal && this.can('heal' + e.id, now, 700)) {
                 n++;
-                const t = e.activeHealItem && e.activeHealItem.info && e.activeHealItem.info.type;
-                Sound.healFar(t === 'HEAL_HP' ? 'hp' : 'shield', v, pan(e.x, e.y), low);
+                const i = e.activeHealItem && e.activeHealItem.info;
+                Sound.healFar(healKind(i), v, pan(e.x, e.y), low, ((i && i.timeToUse) || 2000) / 1000);
             }
             if ((s.rifle && !o.rifle) || (s.shotgun && !o.shotgun)) { n++; Sound.reloadFar(s.shotgun && !o.shotgun ? 'SHOTGUN' : 'RIFLE', v, pan(e.x, e.y), low); }
         }
@@ -176,6 +178,7 @@ export class EventSounds {
     mine(match, p, now) {
         const o = this.own, E = p.editing && p.editing.piece ? p.editing : null;
         const sel = E && E.view ? E.view.sel || 0 : 0, total = (p.hp || 0) + (p.shield || 0);
+        const info = p.isHealing && p.activeHealItem && p.activeHealItem.info, heal = p.isHealing ? healKind(info) : null;
         if (!this.first) {
             if (E && (!o.edit || o.edit.id !== E.piece.id)) Sound.editSelect(0.7);
             else if (E && sel !== o.edit.sel) Sound.editSelect(1);
@@ -184,14 +187,16 @@ export class EventSounds {
                 const q = (match.builds || []).find(b => b.id === o.edit.id);
                 if (q && (q.editAt || 0) > o.edit.at) { if (q.edit || q.rp || o.edit.ramp && o.edit.sel) Sound.editConfirm(); else Sound.editReset(); }
             }
-            if (o.heal && !p.isHealing && p.alive && total > o.total + 0.5) Sound.healDone();
+            // Tu cura: suena mientras dura (por lo que falta de verdad) y acaba distinto si la has terminado o cortado
+            if (o.heal && !p.isHealing && p.alive) { if (total > o.total + 0.5 || o.heal === 'both') Sound.healDone(o.heal); else Sound.healCancel(); }
+            else if (heal && heal !== 'both') Sound.heal(heal, info ? Math.max(0, Math.min(1, 1 - (p.waitTime || 0) / info.timeToUse)) : 0);
             const sd = p.lastStormDamageTime || 0;
             if (sd && sd !== o.storm && p.alive && p.inStorm) Sound.stormHit();
             if (p.isHuman && p.buildMat !== o.mat && o.mat && p.alive) Sound.matSwitch();
         }
         this.own = {
             edit: E ? { id: E.piece.id, sel, at: o.edit && o.edit.id === E.piece.id ? o.edit.at : E.piece.editAt || 0, ramp: E.piece.kind === 'ramp' } : null,
-            heal: !!p.isHealing, total, storm: p.lastStormDamageTime || 0, mat: p.buildMat
+            heal, total, storm: p.lastStormDamageTime || 0, mat: p.buildMat
         };
         // (con la partida ganada, ya no)
         const foes = (match.alivePlayers || []).some(e => e !== p && (p.team == null || e.team !== p.team));

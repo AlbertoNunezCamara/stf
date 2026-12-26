@@ -129,7 +129,7 @@ function loadSamples() {
     }
 }
 // Reproduce una muestra; devuelve false si aún no está cargada (y entonces se sintetiza)
-function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lowpass = 0, bus = master } = {}) {
+function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lowpass = 0, bus = master, from = 0, dur = 0 } = {}) {
     const list = bufs[name];
     if (!list || !list.length) return false;
     const src = ctx.createBufferSource();
@@ -143,7 +143,8 @@ function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lo
     }
     node.connect(out(vol * (GAIN[name] || 1) * (src.buffer.gain || 1), pan, bus));
     if (window.__snd) window.__snd.push({ name, vol, pan, lowpass, t: Date.now() });   // (depuración: window.__snd = [] apunta lo que suena)
-    src.start(ctx.currentTime + delay);
+    if (dur) src.start(ctx.currentTime + delay, from, dur);   // (solo un trozo)
+    else src.start(ctx.currentTime + delay, from);
     return true;
 }
 
@@ -384,7 +385,60 @@ export function dryFire() {
 }
 export function swapWeapon() { if (ready()) sample(Math.random() < 0.5 ? 'swap' : 'swapClick', 0.35, 0, { jitter: 0.1 }); }
 // Cura: 'shield' (poción) o 'hp' (venda/botiquín)
-export function heal(kind) { if (ready()) sample(kind === 'shield' ? 'potion' : 'bandage', 0.5, 0, { jitter: 0.03 }); }
+// Curándote: cada frame con lo que llevas (k, 0..1). Un tono que sube y sorbos o vueltas de venda que siguen hasta el
+// final de verdad, dure lo que dure la cura; al acabar, healDone, y si se corta, healCancel
+const TROZOS = { shield: [[0.45, 0.3], [1.1, 0.35], [1.45, 0.35]], hp: [[0.45, 0.45], [0.95, 0.45], [1.3, 0.35], [1.75, 0.45]] };
+let healing = null;
+export function heal(kind, k) {
+    if (!ready()) return;
+    const t = ctx.currentTime;
+    if (!healing) {
+        const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'triangle'; o2.type = 'sine';
+        g.gain.value = 0;
+        o.connect(g); o2.connect(g); g.connect(master);
+        o.start(); o2.start();
+        healing = { o, o2, g, next: t, n: 0, f: 0 };
+    }
+    const H = healing, f = (kind === 'shield' ? 262 : 220) * Math.pow(2, k * 0.8);   // (sube sin llegar a la octava: esa la da healDone)
+    if (H.f) { H.o.frequency.setTargetAtTime(f, t, 0.05); H.o2.frequency.setTargetAtTime(f * 1.5, t, 0.05); }
+    else { H.o.frequency.value = f; H.o2.frequency.value = f * 1.5; }
+    H.f = f;
+    H.g.gain.cancelScheduledValues(t);
+    H.g.gain.setTargetAtTime(0.06 + 0.08 * k, t, 0.05);
+    H.g.gain.setTargetAtTime(0, t + 0.6, 0.05);           // (si nadie vuelve a llamar —te matan, cambia la cámara—, se apaga sola)
+    if (t < H.next) return;
+    const L = TROZOS[kind] || TROZOS.hp, [from, dur] = L[H.n++ % L.length];
+    H.next = t + dur + 0.12;
+    sample(kind === 'shield' ? 'potion' : 'bandage', 0.5, 0, { jitter: 0.04, from, dur });
+}
+function healStop() {
+    if (!healing) return;
+    const { o, o2, g } = healing, t = ctx.currentTime;
+    healing = null;
+    g.gain.cancelScheduledValues(t);
+    g.gain.setTargetAtTime(0, t, 0.02);
+    o.stop(t + 0.2); o2.stop(t + 0.2);
+}
+// Cura cortada a medias: dos notas que caen, sin nada que se parezca a "listo"
+export function healCancel() {
+    healStop();
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.4, 0);
+    tone(d, t, 0.12, 330, 300, 'triangle', 0.5);
+    tone(d, t + 0.1, 0.22, 220, 165, 'triangle', 0.5);
+}
+// Fin de tu cura: la octava del tono y la campanita
+export function healDone(kind) {
+    healStop();
+    if (!ready()) return;
+    const t = ctx.currentTime, f = kind === 'shield' ? 523 : 440, d = out(0.5, 0);
+    if (kind === 'both') sample('splash', 0.6, 0);
+    tone(d, t, 0.12, f, f, 'triangle', 0.45);
+    tone(d, t + 0.08, 0.4, f * 1.5, f * 1.5, 'triangle', 0.45);
+    tone(d, t + 0.08, 0.4, f * 2, f * 2, 'sine', 0.3);
+    sample('healDone', 0.55, 0, { jitter: 0 });
+}
 export function shieldBreak() { if (ready()) sample('shieldBreak', 0.65, 0, { jitter: 0.03 }); }
 export function pickup() { if (ready()) sample('pickup', 0.4, 0, { jitter: 0.1 }); }
 // Romper un objeto o pieza (material: wood | stone | metal | glass)
@@ -458,7 +512,8 @@ const near = (name, vol, pan, low, o = {}) => { if (ready() && vol > 0.02) sampl
 const matOf = (m) => m in { wood: 1, stone: 1, metal: 1 } ? m : 'wood';
 export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, pan, far ? 1500 : 0, { bus: world }); }
 export function editFar(vol, pan) { near('edit_foe', vol, pan, 1200, { bus: world }); }   // (un toque sordo de madera)
-export function healFar(kind, vol, pan, low) { near(kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0); }
+// (sec: lo que tarda esa cura; no suena más que eso)
+export function healFar(kind, vol, pan, low, sec) { near(kind === 'both' ? 'splash' : kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0, kind === 'both' ? {} : { dur: sec }); }
 export function reloadFar(type, vol, pan, low) { near('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), vol, pan, low ? 2000 : 0); }
 export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0, { bus: world }); }
 export function shockFar(vol, pan) { if (!ready() || vol < 0.02) return; explosion(vol, pan); near('zone', vol * 0.7, pan, 0, { rate: 1.3 }); }
@@ -468,7 +523,6 @@ export function enemyKnocked() { near('foeKnock', 0.65, 0, 0, { jitter: 0 }); }
 export function editSelect(k = 1) { near('editSel', 0.35 * k, 0); }
 export function editConfirm() { near('editOk', 0.45, 0, 0, { jitter: 0.04 }); }
 export function editReset() { near('editBack', 0.45, 0, 0, { jitter: 0.04 }); }
-export function healDone() { near('healDone', 0.45, 0, 0, { jitter: 0 }); }
 export function stormHit() { near('stormHit', 0.35, 0); }
 export function drop() { near('drop', 0.45, 0); }
 export function ammo() { near('ammo', 0.4, 0); }
