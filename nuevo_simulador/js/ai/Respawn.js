@@ -37,8 +37,13 @@ function spare(match, p, now) {
     const k = clamp((toCut(match, now) - 30) / 70), full = Math.max(1, match.reload.rules.solo.lives);
     return { ease: k * (0.5 + 0.5 * Math.min(1, p.lives / full)) * eye(p), keep: (1 - k) * eye(p) };
 }
+// Dúos con los dos en pie y tiempo de sobra: si cae uno, vuelve (0..1)
+function backup(match, p, now) {
+    if (!match.reload || match.reload.off || !p.team || !up(p.teammate)) return 0;
+    return clamp((toCut(match, now) - match.reload.rules.duo.wait - 15) / 40) * eye(p);
+}
 // Lo que baja la prudencia de torneo (Brain.caution): por delante de las vidas no hay puesto que perder
-export const calm = (match, p, now = Date.now()) => match.reload ? 1 - spare(match, p, now).ease * 0.5 : 1;
+export const calm = (match, p, now = Date.now()) => match.reload ? 1 - spare(match, p, now).ease * 0.5 - backup(match, p, now) * 0.3 : 1;
 
 // Compañero esperando para volver: { left, short } (s que le quedan, y los que le faltan para llegar al corte)
 export function mateBack(match, p, now = Date.now()) {
@@ -64,8 +69,9 @@ export function fight(match, p, e, easy, now) {
     const W = mateBack(match, p, now), T = toCut(match, now);
     if (W) {
         const hurry = clamp(W.short / 8);                 // (si no quita segundos, al compañero le echa el corte)
-        v += easy ? 0.14 * k + hurry * 0.3 * k : -(0.22 + 0.24 * k) * (1 - hurry * 0.6);
+        v += easy ? 0.14 * k + hurry * 0.3 * k : -(0.22 + 0.24 * k) * (1 - hurry * 0.6) * (sunk(match, p) ? 0.4 : 1);
     } else if (!easy && T > 0 && T < 40) v -= 0.2 * k;    // (el que caiga ahora ya no llega a volver)
+    v += backup(match, p, now) * 0.12;
     // Su compañero está esperando: si cae este, fuera los dos
     if (e.teammate && e.teammate.respawn && !match.reload.off) v += 0.06 + st(p, 'fightPick') * 0.12;
     return v;
