@@ -182,7 +182,7 @@ function statusText(s) {
     switch (s.humanState) {
         case 'queued': {
             const pos = s.queue.indexOf(entry) + 1;
-            return `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;
+            return s.holdFrom != null ? `🎯 Buscando rivales con tus puntos · ${games}` : `⏳ En cola (${pos}º de ${s.queue.length}) · ${games}`;   // (pointsQueue.js)
         }
         case 'cooldown': return `⏳ Vuelves a la cola en ${Math.ceil(s.humanRejoinLeft() / 1000)} s · ${games}`;
         case 'playing': return waiting() ? `🪂 Reapareces en ${Math.max(0, Math.ceil(me.respawn.left / 1000))} s · ${games}` : `🎮 En partida · ${games}`;

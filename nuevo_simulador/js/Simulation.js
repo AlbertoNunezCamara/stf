@@ -7,6 +7,7 @@ import { maybeMoveSpotAfterMatch } from './spotMoves.js';
 import { planDrops, reviewSecond } from './spotPairs.js';
 import * as Clock from './simClock.js';
 import * as Cups from './cupRules.js';
+import { pointsQueue } from './pointsQueue.js';
 
 const TICK_MS = 50;            // paso de la simulación
 const BUDGET_MS = 40;          // a cámara rápida, lo que puede ocupar cada tanda de pasos (el resto, para pintar)
@@ -364,7 +365,7 @@ export class Simulation {
                     const countdownContainer = document.getElementById('next-match-countdown-container');
                     if (countdownContainer) countdownContainer.style.display = 'none';
                 }
-            } else {
+            } else if (pointsQueue(this, threshold)) {   // (open: puede aguantar unos segundos para repartir una oleada por puntos)
                 // More players in tournament than one lobby, or more than one lobby ready: create immediately
                 this.createMatch();
                 this.isWaitingForMatch = false;
@@ -378,6 +379,7 @@ export class Simulation {
             this.isWaitingForMatch = false;
         } else {
             // Reset if queue drops below one lobby
+            this.holdFrom = null; this._wave = 0;
             this.isWaitingForMatch = false;
             this.nextMatchTimer = 0;
             const countdownContainer = document.getElementById('next-match-countdown-container');
@@ -405,6 +407,7 @@ export class Simulation {
             const match = this.makeMatch(lobbyPlayers, lobbyTeams);
             Cups.onMatch(this, match, lobbyPlayers);
             if (!this.anyHuman()) World.doors?.closeAll();
+            match.bornAt = this.elapsedMs();   // (pointsQueue.js)
             this.activeMatches.push(match);
             this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
@@ -423,6 +426,7 @@ export class Simulation {
             match.elimPerGame = match.elimFinal ? 0 : this.elimPerGameAt();
         }
         if (!this.anyHuman()) World.doors?.closeAll();   // (partida nueva sin humano: puertas cerradas; con humano, Human.makeHuman)
+        match.bornAt = this.elapsedMs();   // (pointsQueue.js)
         this.activeMatches.push(match);
         this.startHumanMatch(match);
         // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
