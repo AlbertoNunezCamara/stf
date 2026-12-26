@@ -268,27 +268,46 @@ export function tick(p, match, dt, now, storm, bus) {
 }
 
 // ---------- Caída desde el dirigible (humano y bots: MatchPlayer usa dropStep) ----------
-// En m y m/s. Yendo hacia delante, la inclinación la decide la mirada (lookDrop): al frente, 30 m/s en
-// horizontal bajando a 14; cuanto más abajo se mira, menos avanza y más cae (a media altura 12 y 38, el
-// picado de los bots), hasta 4 y 40, casi en vertical. De lado o hacia atrás, plano. Sin teclas cae en
-// vertical, a 22 m/s mirando al frente y hasta 40 mirando abajo. Con el ala delta pasa igual, más suave: de 16 m/s en
-// horizontal y 6,5 hacia abajo (por metro de altura llega más lejos) a 4 y 9. Se abre y se guarda cuando se
+// En m y m/s. El jugador manda con la mirada. En caída libre (lookFall): al frente cae muy despacio (8) y
+// sin avanzar; al bajar la mirada va cayendo y avanzando más, hasta el tope de avance (14) entre 35° y 45°, y desde
+// ahí cada vez más vertical, hasta 3 de avance y 40 de caída a 75°. Para llegar lejos está el ala delta
+// (lookGlide): al frente 20 en horizontal y 6,5 hacia abajo; mirando abajo, hasta 4 y 9.
+// Los bots (sin plan nuevo todavía, ai/Landing.js) usan FALL: plano 30 y 14, picado 12 y 38, ala 16 y 6,5.
+// El ala se abre y se guarda cuando se
 // quiera (toggleGlider; los bots, con p.wantGlider) y a GLIDER_AT m del suelo se abre sola.
 // La velocidad cambia poco a poco (inercia).
 const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
-const PLUNGE_H = 4, PLUNGE_V = 40, GLIDE_DOWN_H = 4, GLIDE_DOWN_V = 9;   // mirando abajo del todo
-const LOOK_FLAT = 0.1, LOOK_DOWN = 1.2;                  // rad por debajo del horizonte: hasta aquí, plano; desde aquí, lo más vertical
+const FREE_V = 8, FREE_H = 14, PLUNGE_H = 3, PLUNGE_V = 40, SIDE_H = 6;       // jugador, caída libre (SIDE_H: de lado o atrás, para corregir)
+const LOOK_FWD0 = 35, LOOK_FWD1 = 45, LOOK_DOWN = 75;    // grados por debajo del horizonte
+const SOAR_H = 20, GLIDE_DOWN_H = 4, GLIDE_DOWN_V = 9;   // jugador, ala delta
 export const FALL = { SKY_H, SKY_V, DIVE_V: SKY_V_DIVE, DIVE_H, GLIDE_H, GLIDE_V };   // (ai/Landing.js)
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
 // Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
 const dropReach = (h, at) => Math.max(0, h - at) / SKY_V * SKY_H + Math.min(h, at) / GLIDE_V * GLIDE_H;
-
-// Velocidad (horizontal y de bajada) yendo hacia delante según lo abajo que se mire. Va por un cuarto de
-// elipse: al bajar un poco la mirada ya se cae bastante más sin dejar de avanzar
-function lookDrop(pitch, h0, v0, h1, v1) {
-    const a = Math.max(0, Math.min(1, (-(pitch || 0) - LOOK_FLAT) / (LOOK_DOWN - LOOK_FLAT))) * Math.PI / 2;
-    return [h1 + (h0 - h1) * Math.cos(a), v0 + (v1 - v0) * Math.sin(a)];
+// [horizontal, bajada] del jugador según los grados que mira por debajo del horizonte
+const ease = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+export function lookFall(deg) {
+    const d = Math.max(0, Math.min(LOOK_DOWN, deg));
+    const h = d < LOOK_FWD1 ? FREE_H * ease(d / LOOK_FWD0) : FREE_H + (PLUNGE_H - FREE_H) * ease((d - LOOK_FWD1) / (LOOK_DOWN - LOOK_FWD1));
+    return [h, FREE_V + (PLUNGE_V - FREE_V) * d / LOOK_DOWN];
+}
+export function lookGlide(deg) {
+    const a = Math.max(0, Math.min(1, deg / LOOK_DOWN)) * Math.PI / 2;
+    return [GLIDE_DOWN_H + (SOAR_H - GLIDE_DOWN_H) * Math.cos(a), GLIDE_V + (GLIDE_DOWN_V - GLIDE_V) * Math.sin(a)];
+}
+// Piloto automático del jugador (cae solo a su spot), con sus mismas reglas: si no llega cayendo abre el
+// ala, y si le sobra altura la guarda y cae con la inclinación más vertical que le deja llegar
+function pilot(p, D, h, at) {
+    const last = Math.min(h, at) / GLIDE_V * SOAR_H * 0.3, free = Math.max(0, h - at), need = Math.max(0, D - last);
+    const top = lookFall(LOOK_FWD1), reach = free / top[1] * top[0];
+    if (need > reach * 0.95) p.glider = true;
+    else if (need < reach * 0.7) p.glider = false;
+    if (p.glider || h < at) { p.glider = true; return [Math.min(SOAR_H, D * 0.7), GLIDE_V]; }
+    let deg = LOOK_DOWN;
+    while (deg > LOOK_FWD1) { const [a, v] = lookFall(deg); if (free / v * a >= need) break; deg -= 2; }
+    const [a, v] = lookFall(deg);
+    return [Math.min(a, D * 0.7), v];
 }
 
 // Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
@@ -321,7 +340,8 @@ export function dropStep(p, dt, inp = null, match = null) {
     if ((!inp || (p._drop && !p._manualFly)) && tgt) {
         const dx = (tgt.x - p.x) * S, dy = (tgt.y - p.y) * S, D = Math.hypot(dx, dy);
         if (D > 0.3) { hx = dx / D; hy = dy / D; }
-        if (p.glider) { hv = Math.min(GLIDE_H, D * (L?.kp ?? 0.7)); vz = GLIDE_V; }
+        if (inp) [hv, vz] = pilot(p, D, h, at);
+        else if (p.glider) { hv = Math.min(GLIDE_H, D * (L?.kp ?? 0.7)); vz = GLIDE_V; }
         else if (L) {                                                                // bots: como el jugador, o plano o picando
             const hT = Math.min(h, p.airZ - (L.z ?? ground(tgt.x, tgt.y)));                   // (si su sitio está más alto, le queda menos caída)
             // (a una azotea, el ala se le abre ya cerca: planea menos)
@@ -339,10 +359,10 @@ export function dropStep(p, dt, inp = null, match = null) {
         if (len > 0.01) { hx = inp.dx / len; hy = inp.dy / len; }
         const yaw = p.lookYaw;
         const fwd = len > 0.01 && typeof yaw === 'number' && hx * -Math.sin(yaw) + hy * -Math.cos(yaw) > 0.5;
-        const still = len <= 0.01, pitch = fwd || still ? p.lookPitch : 0;
-        [hv, vz] = p.glider ? lookDrop(pitch, GLIDE_H, GLIDE_V, GLIDE_DOWN_H, GLIDE_DOWN_V)
-            : lookDrop(pitch, SKY_H, still ? SKY_V_IDLE : SKY_V, PLUNGE_H, PLUNGE_V);
-        if (still) hv = 0;
+        const deg = -(p.lookPitch || 0) * 180 / Math.PI;
+        [hv, vz] = p.glider ? lookGlide(deg) : lookFall(deg);
+        if (len <= 0.01) hv = 0;
+        else if (!fwd) hv = p.glider ? GLIDE_H : Math.max(SIDE_H, hv);
     } else vz = SKY_V_IDLE;
     const k = 1 - Math.exp(-AIR_ACCEL * dt);
     const kz = 1 - Math.exp(-(p.glider ? 2.5 : AIR_ACCEL) * dt);   // el planeador frena rápido al abrirse
