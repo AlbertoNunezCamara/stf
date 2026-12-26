@@ -897,60 +897,7 @@ export class Match {
                 const playersToDie = aliveCount - currentEnforcedLimit;
                 this.stormSurge.playersToDie = playersToDie;
 
-                if (this.teamsInMatch) {
-                    // Duos: el umbral se calcula por EQUIPO (daño combinado de sus dos
-                    // miembros). Cuántos jugadores "deberían morir" se sigue calculando igual
-                    // que en Solo (población total), pero como un equipo no se puede partir,
-                    // se redondea hacia arriba a equipos completos: si "deberían morir" 3
-                    // jugadores, se ven afectados los 2 equipos con menos daño combinado.
-                    const aliveTeamIds = [...new Set(this.alivePlayers.map(p => p.team))];
-                    const teamDamage = new Map();
-                    const teamDiff = new Map();
-                    aliveTeamIds.forEach(teamId => {
-                        // El dúo empieza en -30 como un jugador solo: cada uno aporta su daño (lleva su propio -30)
-                        const dmg = this.participants
-                            .filter(p => p.team === teamId)
-                            .reduce((sum, p) => sum + p.damageDealt + 30, -30);
-                        teamDamage.set(teamId, dmg);
-                        // Clasificación: daño dado - recibido del equipo (el -30 solo cuenta para la puerta)
-                        teamDiff.set(teamId, dmg + 30 - this.participants
-                            .filter(p => p.team === teamId)
-                            .reduce((sum, p) => sum + (p.damageTaken || 0), 0));
-                    });
-                    const teamsToDie = Math.min(aliveTeamIds.length, Math.ceil(playersToDie / 2));
-                    const sortedTeamIds = [...aliveTeamIds].sort((a, b) => {
-                        if (teamDiff.get(b) !== teamDiff.get(a)) return teamDiff.get(b) - teamDiff.get(a);
-                        return a - b;
-                    });
-                    const safeTeamCount = sortedTeamIds.length - teamsToDie;
-                    // A salvo: puntuación POSITIVA (más de lo que se empieza debiendo) y además entrar
-                    // en las plazas, superando al primer equipo que no cabe (sin sorteo en empates)
-                    const firstBelowTeamId = sortedTeamIds[safeTeamCount];
-                    const cut = firstBelowTeamId !== undefined ? teamDiff.get(firstBelowTeamId) : -Infinity;
-                    const lastInTeamId = sortedTeamIds[safeTeamCount - 1];
-                    const lastIn = lastInTeamId !== undefined ? teamDiff.get(lastInTeamId) : Infinity;
-                    const inTeams = new Set(sortedTeamIds.slice(0, safeTeamCount));
-                    this.stormSurge.threshold = isFinite(cut) ? cut : 0;
-                    this.applySurgeStatus(p => teamDamage.get(p.team) || 0, p => teamDiff.get(p.team) || 0, cut, lastIn, p => inTeams.has(p.team));
-                } else {
-                    // Solo (comportamiento original, intacto)
-                    const diffOf = (p) => p.damageDealt + 30 - (p.damageTaken || 0);
-                    const sortedByDmg = [...this.alivePlayers].sort((a, b) => {
-                        if (diffOf(b) !== diffOf(a)) return diffOf(b) - diffOf(a);
-                        return this.participants.indexOf(a) - this.participants.indexOf(b);
-                    });
-
-                    // A salvo: puntuación POSITIVA (más de 30 de daño, que todos empiezan en -30) y
-                    // además entrar en las plazas, superando al primero que no cabe (sin sorteo en
-                    // empates). Aunque queden plazas libres, en 0 o en negativo se está por debajo.
-                    const firstBelow = sortedByDmg[currentEnforcedLimit];
-                    const cut = firstBelow ? diffOf(firstBelow) : -Infinity;
-                    const lastInP = sortedByDmg[currentEnforcedLimit - 1];
-                    const lastIn = lastInP ? diffOf(lastInP) : Infinity;
-                    const inSlots = new Set(sortedByDmg.slice(0, currentEnforcedLimit));
-                    this.stormSurge.threshold = isFinite(cut) ? cut : 0;
-                    this.applySurgeStatus(p => p.damageDealt, diffOf, cut, lastIn, p => inSlots.has(p));
-                }
+                this.applySurgeStatus(playersToDie);
 
                 // Apply Surge Damage (25 HP every 5 seconds) — por jugador, igual en Solo y Duos.
                 // Un derribado ya tiene su propio temporizador de desangrado — no se le aplica
@@ -1719,27 +1666,48 @@ export class Match {
         }
     }
 
-    // Estado y número del Storm Surge de cada vivo (la del equipo, en dúos).
-    //   dealt(p) = daño dado con el -30 de salida (>0: ya hizo sus 30), diff(p) = dado - recibido,
-    //   cut = diff del primero que no cabe en las plazas (-Infinity si caben todos),
-    //   lastIn = diff del último que cabe, inSlots(p) = si está dentro de las plazas.
-    // Para estar a salvo hacen falta las dos cosas: haber hecho 30 y superar el corte.
-    // El número es lo que falta de lo más lejano de las dos: max(corte - diff, 30 - dado).
+    // Estado y número del Storm Surge de cada vivo, cuando sobran "toDie" jugadores.
+    // Va por equipos: en dúos, los dos juntos (también el daño del compañero caído); en solos, cada uno.
+    //   dealt = daño dado con el -30 de salida (>0: ya hizo sus 30; en dúos el -30 cuenta una vez),
+    //   diff = dado - recibido.
+    // Para estar a salvo hacen falta las dos cosas: haber hecho más de 30 y tener por debajo a otros que
+    // sumen los jugadores que sobran (un dúo entero cuenta por dos). Los que no han hecho sus 30 van
+    // detrás de todos: están por debajo igual, así que no gastan plaza. Sin sorteo: los empates no bastan.
+    // El número es lo que falta de lo más lejano: max(diff del que hay que superar - diff, 30 - dado).
     // Positivo o cero = Below (le falta eso); negativo = Above (le sobra eso).
-    // El que se queda fuera de las plazas tiene que adelantar al último que cabe (si se midiera con
-    // el corte, el primero de fuera ES el corte: siempre le faltaría 0 → "1 below" aunque diera balas).
-    applySurgeStatus(dealt, diff, cut, lastIn = cut, inSlots = null) {
-        this.alivePlayers.forEach(p => {
-            const out = inSlots && !inSlots(p) && isFinite(lastIn);
-            const need = Math.max(out ? lastIn - diff(p) : cut - diff(p), -dealt(p));
-            if (need >= 0) {
-                p.surgeStatus = 'BELOW';
-                p.surgeDiff = -Math.max(1, Math.ceil(need));
-            } else {
-                p.surgeStatus = 'SAFE';
-                p.surgeDiff = Math.max(1, Math.floor(-need));
+    applySurgeStatus(toDie) {
+        const duos = !!this.teamsInMatch, units = new Map();
+        for (const p of this.alivePlayers) {
+            const k = duos ? p.team : p;
+            if (units.has(k)) units.get(k).alive.push(p);
+            else units.set(k, { alive: [p], dealt: -30, diff: 0 });
+        }
+        for (const p of duos ? this.participants : this.alivePlayers) {
+            const u = units.get(duos ? p.team : p);
+            if (!u) continue;
+            u.dealt += p.damageDealt + 30;
+            u.diff += p.damageDealt + 30 - (p.damageTaken || 0);
+        }
+        // De peor a mejor; quien no ha hecho sus 30, el primero en caer (basta con hacerlos para pasarle)
+        const list = [...units.values()];
+        for (const u of list) u.rank = u.dealt > 0 ? u.diff : -Infinity;
+        list.sort((a, b) => a.rank === b.rank ? 0 : a.rank - b.rank);
+        let cut = -Infinity;   // (el corte: el mejor de los que están por debajo)
+        for (const u of list) {
+            let ref = -Infinity;
+            for (let i = 0, n = 0; i < list.length && n < toDie; i++) {
+                if (list[i] === u) continue;
+                n += list[i].alive.length;
+                ref = list[i].rank;
             }
-        });
+            const need = Math.max(ref - u.diff, -u.dealt), below = need >= 0;
+            if (below) cut = Math.max(cut, u.rank);
+            for (const p of u.alive) {
+                p.surgeStatus = below ? 'BELOW' : 'SAFE';
+                p.surgeDiff = below ? -Math.max(1, Math.ceil(need)) : Math.max(1, Math.floor(-need));
+            }
+        }
+        this.stormSurge.threshold = isFinite(cut) ? cut : 0;
     }
 
     // Daño de caída (bots y jugadores, en todos los modos): desde 3 pisos (12 m), solo a la vida
