@@ -13,6 +13,7 @@ import { DRAFT_KEY, setEditsSource, readPublished, publishedStamp, encodeRelief,
 import { ICON } from './editorIcons.js';
 import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
 import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
+import { DEFAULT_RELOAD, RELOAD_LIMITS, reloadRules, cutPhaseOf, cutTime } from './reloadRules.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { preloadModels } from './Models3D.js';
@@ -891,7 +892,7 @@ function oddsPage() {
 }
 
 // ---------- Ajustes: tormenta y Storm Surge ----------
-// cfg = { storm?: [fases], surge?: { pct } } (ver stormConfig.js); sin storm/surge, los de serie
+// cfg = { storm?: [fases], surge?: { pct }, reload?: {…} } (ver stormConfig.js y reloadRules.js); lo que falte, de serie
 let cfg = JSON.parse(JSON.stringify(info.edits?.config || {}));
 if (cfg.surge && !cfg.surge.pct) { const p = surgePct(cfg.surge, (cfg.storm || DEFAULT_STORM).length); if (p) cfg.surge = { pct: p }; else delete cfg.surge; }
 const stormNow = () => cfg.storm || DEFAULT_STORM;
@@ -941,6 +942,7 @@ function addPhase(i) {
             : { wait: 1, close: 30000, radius: 0, dmg: a.dmg, kind: 'moving', moveDist: 4 };
         if (ph.kind === 'moving') ph.moveDist = b?.moveDist || 4;
         st.splice(i + 1, 0, ph);
+        if (cfg.reload?.cutPhase > i) cfg.reload.cutPhase++;   // (el corte sigue en la misma fase)
         if (pct) pct.splice(i + 1, 0, b ? Math.round((pct[i] + (pct[i + 1] ?? pct[i])) / 2 * 100) / 100 : pct[i]);
     });
 }
@@ -949,6 +951,7 @@ function delPhase(i) {
         const st = cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM));
         st.splice(i, 1);
         if (cfg.surge) cfg.surge.pct.splice(i, 1);
+        if (cfg.reload?.cutPhase > i) cfg.reload.cutPhase--;
     });
 }
 // Mapa visto desde arriba (una foto del mundo 3D con una cámara ortográfica, una vez) y las fases encima
@@ -1030,6 +1033,98 @@ function surgePage() {
         ${st.map((p, i) => `<tr><th><i class="dot" style="background:${PHASE_COLORS[i % PHASE_COLORS.length]}"></i>${phaseName(i, st.length)}</th><td class="muted">${r1(p.radius * S)} m</td>
             <td class="w"><div class="pct"><div class="pbar"><i style="width:${Math.round(pct[i] * 100)}%"></i></div><label class="fld"><input type="number" min="0" max="100" step="1" data-surge="${i}" value="${Math.round(pct[i] * 100)}"><em>%</em></label></div></td>
             ${LOBBIES.map(n => `<td class="num">${surgeCaps(pct, n)[i]}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+}
+
+// ---------- Modo Reload (config.reload; reglas y límites en reloadRules.js) ----------
+// Se edita siempre el juego de reglas completo y se guarda solo lo que no es de serie
+const reloadNow = () => reloadRules(cfg.reload);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function reloadDiff(r) {
+    const d = reloadRules(null), out = {};
+    for (const k of ['cutPhase', 'glider', 'loot']) if (!same(r[k], d[k])) out[k] = r[k];
+    for (const g of ['solo', 'duo']) for (const f in d[g]) if (r[g][f] !== d[g][f]) (out[g] ||= {})[f] = r[g][f];
+    return Object.keys(out).length ? out : null;
+}
+function editReload(fn) {
+    const r = reloadNow();
+    fn(r);
+    const d = reloadDiff(reloadRules(r));
+    editCfg(() => { if (d) cfg.reload = d; else delete cfg.reload; });
+    renderPage();   // (aunque no cambie nada: el campo vuelve a su valor si se ha salido del límite)
+}
+const at = (o, path) => path.split('.').reduce((q, k) => q?.[k], o);
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+function reloadPage() {
+    const r = reloadNow(), d = reloadRules(null), st = stormNow(), auto = cutPhaseOf({ cutPhase: null }, st), L = RELOAD_LIMITS;
+    const orig = (path) => { const v = at(d, path); return v === undefined || v !== null && typeof v === 'object' ? null : v; };
+    const cls = (path) => at(r, path) !== (at(d, path) ?? undefined) && !(at(r, path) == null && at(d, path) == null) ? ' changed' : '';
+    const tip = (path, extra = '') => { const v = orig(path); return `title="${extra}${cls(path) && v !== null ? `${extra ? ' · ' : ''}De serie: ${esc(v)}` : ''}"`; };
+    const n = (path, label, [min, max], unit = '', extra = '') => `<label class="fld${cls(path)}" ${tip(path, extra)}><span>${label}</span>
+        <input type="number" min="${min}" max="${max}" step="1" data-reload="${path}" value="${at(r, path)}">${unit ? `<em>${unit}</em>` : ''}</label>`;
+    const opts = (list, v) => list.map(([k, t]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
+    const sel = (path, label, list, v) => `<label class="fld${cls(path)}"><span>${label}</span><select data-reload="${path}">${opts(list, v)}</select></label>`;
+    const phases = st.map((p, i) => [i, `${phaseName(i, st.length)} · ${mmss(cutTime({ cutPhase: i }, st))}`]);
+    const cut = cutPhaseOf(r, st);
+    // (una fase elegida que la tormenta ya no tiene se sigue viendo, para poder cambiarla)
+    const withPhase = (list, v) => v == null || v < st.length ? list : [...list, [v, `Fase ${v} (no existe)`]];
+    const gunRow = (i, slot, type, label) => {
+        const g = r.loot[i][slot], p = `loot.${i}.${slot}`;
+        return `<div class="fields"><img src="${ITEM_IMG(type)}" alt="">${sel(p + '.rarity', label, [['', type === 'SHOTGUN' ? 'Ninguna' : 'Ninguno'], ...RARITY_KEYS.filter(k => WEAPONS[type].stats[k]).map(k => [k, RARITIES[k].name])], g?.rarity)}
+            ${g ? n(p + '.ammo', '', L.loot.ammo, 'balas', 'Balas en total, contando las del cargador') : ''}</div>`;
+    };
+    const itemRow = (i, k) => {
+        const it = r.loot[i].items[k], p = `loot.${i}.items.${k}`;
+        return `<div class="fields">${it ? `<img src="${ITEM_IMG(it.key)}" alt="">` : '<i class="no-img"></i>'}${sel(p + '.key', '', [['', k ? 'Nada más' : 'Nada'], ...Object.keys(ITEMS).map(q => [q, ITEMS[q].name])], it?.key)}
+            ${it ? n(p + '.count', '', [1, ITEMS[it.key].maxStack || 99], 'uds.') : ''}</div>`;
+    };
+    return `<div class="el-page items-page reload-page">${NOTE('Reglas del modo Reload: al morir se vuelve a caer del cielo hasta que llega el corte. Los valores de serie se ven al pasar el ratón por un campo cambiado.')}
+        <section class="item-card wide"><header><b>Corte y regreso</b><small>Se deja de reaparecer al empezar «${phaseName(cut, st.length)}», a los ${mmss(cutTime(r, st))}</small>
+            <button class="btn sm ghost" id="reload-reset" ${cfg.reload ? '' : 'disabled'} title="Volver a todas las reglas de serie">${ICON('reset')}Restablecer</button></header>
+            <div class="fields">${sel('cutPhase', 'Fase del corte', withPhase([['', `Automática: la 50/50 (${phaseName(auto, st.length)} · ${mmss(cutTime({ cutPhase: null }, st))})`], ...phases.slice(1)], r.cutPhase), r.cutPhase)}
+            ${n('glider', 'El ala se abre sola a', L.glider, 'm', 'Metros sobre el suelo')}</div></section>
+        <section class="item-card"><header><b>Solos</b></header><div class="fields">
+            ${n('solo.lives', 'Vidas', L.solo.lives, '', 'Veces que se puede reaparecer')}${n('solo.wait', 'Espera', L.solo.wait, 's')}
+            ${n('solo.shield', 'Escudo extra por vida', L.solo.shield, 'pts', 'Por cada vida sin gastar al llegar el corte (100 como mucho)')}
+            ${n('solo.minDist', 'Lejos de la muerte', L.solo.minDist, 'm', 'Distancia mínima entre donde muere y donde vuelve')}
+            ${n('solo.edge', 'Al borde de la zona', L.solo.edge, 'm', 'Como mucho, si la zona no da para la distancia mínima')}</div></section>
+        <section class="item-card"><header><b>Dúos</b></header><div class="fields">
+            ${n('duo.wait', 'Espera', L.duo.wait, 's')}${n('duo.mateDist', 'Cerca del compañero', L.duo.mateDist, 'm', 'Distancia máxima al compañero')}</div>
+            <h4>Lo que quita el compañero a la espera</h4><div class="fields">
+            ${n('duo.knock', 'Derribar', L.duo.knock, 's')}${n('duo.kill', 'Eliminar', L.duo.kill, 's')}${n('duo.wipe', 'Dúo entero', L.duo.wipe, 's', 'Además de lo de la baja')}${n('duo.chest', 'Cofre', L.duo.chest, 's')}</div></section>
+        <h4 class="wide">Botín al volver <small>vale el último tramo cuya fase ya ha empezado</small>
+            <button class="btn sm" id="reload-loot-add" ${r.loot.length > st.length - 1 ? 'disabled' : ''}>${ICON('plus')}Añadir tramo</button></h4>
+        ${r.loot.map((l, i) => `<section class="item-card loot-card"><header>${i ? sel(`loot.${i}.from`, 'Desde', withPhase(phases.filter(([k]) => k > 0 && (k === l.from || !r.loot.some(q => q.from === k))), l.from), l.from) : '<b>Desde el principio</b>'}
+            ${i ? `<span class="row-btns"><button class="ib" data-loot-del="${i}" title="Quitar este tramo">${ICON('trash')}</button></span>` : ''}</header>
+            <div class="fields">${[['wood', 'madera'], ['stone', 'piedra'], ['metal', 'metal']].map(([k, img]) => n(`loot.${i}.${k}`, `<img src="img/items/${img}.png" alt="${img}">`, L.loot.mat, '', img[0].toUpperCase() + img.slice(1))).join('')}</div>
+            ${gunRow(i, 'rifle', 'RIFLE', 'Fusil')}${gunRow(i, 'shotgun', 'SHOTGUN', 'Escopeta')}
+            ${Array.from({ length: Math.min(L.loot.items, l.items.length + 1) }, (_, k) => itemRow(i, k)).join('')}</section>`).join('')}</div>`;
+}
+function setReload(path, value) {
+    editReload(r => {
+        const ks = path.split('.'), k = ks.pop();
+        if (path === 'cutPhase') { r.cutPhase = value === '' ? null : +value; return; }
+        if (k === 'rarity') {   // (elegir «Ninguno» quita el arma)
+            const slot = ks.pop(), l = at(r, ks.join('.'));
+            l[slot] = value ? { rarity: value, ammo: l[slot]?.ammo ?? (slot === 'rifle' ? 80 : 20) } : null;
+            return;
+        }
+        if (k === 'key') {
+            const i = +ks.pop(), items = at(r, ks.join('.'));
+            if (value) items[i] = { key: value, count: items[i]?.count || Math.min(3, ITEMS[value].maxStack || 3) }; else items.splice(i, 1);
+            return;
+        }
+        const v = parseFloat(value);
+        if (Number.isFinite(v)) (ks.length ? at(r, ks.join('.')) : r)[k] = v;
+    });
+}
+// Tramo nuevo: copia del último, desde la primera fase libre detrás de él (o la primera libre que haya)
+function addLoot() {
+    editReload(r => {
+        const free = stormNow().map((_, i) => i).filter(i => i && !r.loot.some(l => l.from === i)), last = r.loot[r.loot.length - 1];
+        if (!free.length) return;
+        const from = free.find(i => i > last.from) ?? free[0];
+        r.loot.push({ ...JSON.parse(JSON.stringify(r.loot.filter(l => l.from <= from).pop() || last)), from });
+    });
 }
 
 // ---------- Áreas de las ciudades (polígonos con nodos sobre el mapa en 2D) ----------
@@ -1621,10 +1716,12 @@ const PAGES = {
     config: { title: 'Ajustes', tiles: [
         { go: 'storm', icon: 'storm', label: 'Tormenta' },
         { go: 'surge', icon: 'chart', label: 'Storm Surge' },
+        { go: 'reload', icon: 'reset', label: 'Reload' },
         { go: 'areas', icon: 'storm', label: 'Áreas de ciudades' },
     ] },
     storm: { title: 'Tormenta', parent: 'config', render: stormPage },
     surge: { title: 'Storm Surge', parent: 'config', render: surgePage },
+    reload: { title: 'Reload', parent: 'config', render: reloadPage },
     areas: { title: 'Áreas de ciudades', parent: 'config', render: areasPage },
 };
 let page = null;   // página abierta (null = panel cerrado)
@@ -1686,7 +1783,7 @@ function naturePage() {
 }
 
 const MODAL_ROOTS = { items: 'weapons', config: 'storm' };   // (en una ventana en medio: no hace falta ver el mapa; se abre la primera pestaña)
-const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge', 'areas'] };
+const MODAL_TABS = { items: ['weapons', 'heals', 'odds'], config: ['storm', 'surge', 'reload', 'areas'] };
 function openPage(id) {
     if (MODAL_ROOTS[id]) id = MODAL_ROOTS[id];
     page = id;
@@ -1734,6 +1831,9 @@ $('sheet-body').addEventListener('click', (e) => {
     if (b.id === 'area-square') { editArea(P => P.splice(0, P.length, ...orthogonalize(P))); return; }
     if (b.id === 'area-reset') { editCfg(() => { delete cfg.areas[areaSel]; if (!Object.keys(cfg.areas).length) delete cfg.areas; }); applyAreaEdits(cfg.areas); drawAreas(); return; }
     if (b.id === 'surge-reset') { editCfg(() => { delete cfg.surge; }); return; }
+    if (b.id === 'reload-reset') { editCfg(() => { delete cfg.reload; }); return; }
+    if (b.id === 'reload-loot-add') { addLoot(); return; }
+    if (b.dataset.lootDel) { editReload(r => { r.loot.splice(+b.dataset.lootDel, 1); }); return; }
     if (b.dataset.phaseAdd !== undefined) { addPhase(+b.dataset.phaseAdd); return; }
     if (b.dataset.phaseDel !== undefined) { delPhase(+b.dataset.phaseDel); return; }
     if (b.dataset.itemReset) { resetItems(b.dataset.itemReset); return; }
@@ -1802,6 +1902,7 @@ $('sheet-body').addEventListener('change', (e) => {
         if (Number.isFinite(v) && v >= 0) editCfg(() => { cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)); cfg.storm[+i][f] = Math.round(col[4](v) * 1000) / 1000; });
         else renderPage();
     }
+    else if (el.dataset.reload) setReload(el.dataset.reload, el.value);
     else if (el.dataset.kind) editCfg(() => { const st = cfg.storm ||= JSON.parse(JSON.stringify(DEFAULT_STORM)), ph = st[+el.dataset.kind]; ph.kind = el.value; if (el.value === 'moving' && !ph.moveDist) ph.moveDist = 4; });
     else if (el.dataset.lobby) {
         const v = Math.round(+el.value);
@@ -2020,7 +2121,7 @@ async function currentWorld() {
         elements: Object.keys(els.edits).length || els.add.length || els.prefabs.length ? els : null,
         chests: Object.keys(chests).length ? chests : null,
         items: Object.keys(itemEd).length ? itemEd : null,
-        config: cfg.storm || cfg.surge || cfg.areas ? cfg : null,
+        config: cfg.storm || cfg.surge || cfg.areas || cfg.reload ? cfg : null,
     };
 }
 let saveTimer = null;

@@ -311,3 +311,20 @@ i.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; marg
 .areas-wrap .storm-map figcaption .row-btns { display: flex; gap: 4px; }
 .surge-tab .lobby-fld { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
 .surge-tab .lobby-fld input { width: 52px; text-align: right; }
+
+/* Reload */
+#sheet.modal .reload-page { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.reload-page > section { grid-column: span 3; }
+.reload-page > .loot-card { grid-column: span 2; }
+@media (max-width: 1000px) { .reload-page > section, .reload-page > .loot-card { grid-column: 1 / -1; } }
+.reload-page > .wide { grid-column: 1 / -1; }
+.reload-page h4.wide { display: flex; align-items: center; gap: 8px; }
+.reload-page h4.wide .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.reload-page .fld input { width: 62px; }
+.reload-page .fld select { height: 30px; max-width: 100%; padding: 0 6px; border: 1px solid var(--line); border-radius: 7px; background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; font-size: 12.5px; }
+.reload-page .fld.changed select { border-color: rgba(255, 122, 26, 0.7); background: rgba(255, 122, 26, 0.08); }
+.reload-page .fields > img, .reload-page .no-img { width: 24px; height: 24px; object-fit: contain; }
+.reload-page .loot-card .fields { flex-wrap: nowrap; align-items: center; gap: 8px; }
+.reload-page .loot-card .fld input { width: 50px; }
+.reload-page .btn:disabled { opacity: 0.4; }
+.reload-page .loot-card .row-btns { margin-left: auto; }
