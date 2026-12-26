@@ -33,6 +33,8 @@ export const World = {
 
     // --- Consultas básicas ---
     heightAt(mx, my) { return this._groundAt(mx, my); },
+    // ¿Hay tierra, río o lago justo debajo? (fuera del mapa o sobre el mar, no: no se salta del autocar)
+    dropAt(mx, my) { return mx > 1 && mx < 99 && my > 1 && my < 99 && !(this.sea && this.sea[idxOf(mx, my)]); },
     isWater(mx, my) { return this.water[idxOf(mx, my)] > 0; },
     // ¿Dentro de un edificio con interior? (bloqueadas en la rejilla: los bots entran por las
     // puertas con el grafo de cada edificio, ver _steerIndoor)
@@ -1029,6 +1031,7 @@ export function initWorld() {
         const NN = N * N;
         W.ground = new Float32Array(NN);
         W.water = new Uint8Array(NN);
+        W.sea = new Uint8Array(NN);   // 1 = mar (los ríos y lagos, no)
         W.blocked = new Uint8Array(NN);
         W.solidLo = new Float32Array(NN).fill(1e9);
         W.solidHi = new Float32Array(NN).fill(-1e9);
@@ -1044,6 +1047,7 @@ export function initWorld() {
             const t = data.terrainAt(mx, my);
             const sea = data.seaLevel ?? -0.4;
             W.water[k] = t < sea - 2.4 ? 2 : t < sea - 0.1 ? 1 : 0;
+            W.sea[k] = t < sea - 0.1 && !Number.isFinite(data.waterSurfaceAt(mx, my)) ? 1 : 0;
             // ríos y lagos del editor: hondo (más de 2,4 m) no se cruza, poco hondo frena
             const bw = data.bodyWaterAt ? data.bodyWaterAt(mx, my) : NaN;
             if (bw === bw) W.water[k] = Math.max(W.water[k], bw - t > 2.4 ? 2 : bw - t > 0.1 ? 1 : 0);

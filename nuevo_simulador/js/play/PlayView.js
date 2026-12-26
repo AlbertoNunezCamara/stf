@@ -21,6 +21,8 @@ import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names
 import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
+import { LoadingScreen } from './LoadingScreen.js';
+import { canDrop } from '../bus.js';
 
 const LOOK = 0.0024;          // rad por píxel (con sensibilidad 1)
 const loadNum = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; } catch (e) { return d; } };
@@ -495,6 +497,7 @@ export class PlayView extends Viewer3D {
         const m = this.getMatch();
         if (m && m.bus) this.look.yaw = Math.atan2(-(m.bus.endX - m.bus.startX), -(m.bus.endY - m.bus.startY));
         this.look.pitch = -0.35;
+        this.updateLoading();         // (ya: el primer frame puede tardar)
     }
 
     // Dúos: has caído pero tu compañero sigue en pie -> la cámara se queda con él hasta que caiga
@@ -1256,7 +1259,19 @@ export class PlayView extends Viewer3D {
         if (html !== this._invHtml) { this._invHtml = html; this.invEl.innerHTML = html; }   // (redibujar a medio arrastre lo cortaría)
     }
 
+    // Pantalla de carga (torneos): tapa la vista mientras la partida espera o el mapa 3D no está
+    frame() {
+        this.updateLoading();
+        super.frame();
+    }
+    updateLoading() {
+        const m = this.getMatch();
+        if (!this.load && !(m && m.loading !== undefined)) return;   // (jugar.html carga el mapa en su menú)
+        (this.load || (this.load = new LoadingScreen(this.container))).update(this.spectating ? null : m, this.human(), this.ready);
+    }
+
     updateHud(match) {
+        if (match.loading > 0) return;
         const now = Date.now();
         const own = this.human(), p = this.viewed();
         const alive = match.alivePlayers.length;
@@ -1347,8 +1362,8 @@ export class PlayView extends Viewer3D {
         else if (p.isRebooting || this.mateCam) prompt = '';   // (el reboot lleva su temporizador)
         else if (Human.reviveTarget(p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para reanimar a ${esc(mate.nombre)}` + (Human.carryTarget(this.match, p) === mate ? ` · <b>${esc(K('carry'))}</b> para llevarlo a cuestas` : '');
         else if (Human.rebootTarget(this.match, p)) prompt = `Pulsa <b>${esc(K('interact'))}</b> para devolver a ${esc(mate.nombre)} en la Reboot Van`;
-        else if (p.inBus) prompt = p.autoDrop
-            ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
+        else if (p.inBus) prompt = !canDrop(this.match.bus) ? (p.autoDrop ? `Saltarás solo hacia <b>${esc(p.spot)}</b>` : 'Aún no se puede saltar: debajo solo hay mar')
+            : p.autoDrop ? `Saltarás solo hacia <b>${esc(p.spot)}</b> · <b>${esc(K('jump'))}</b> para saltar ya`
             : `Pulsa <b>${esc(K('jump'))}</b> para saltar del dirigible`;
         else if (p.isFlying && p._drop && !p._manualFly) prompt = `Cayendo a <b>${esc(p.spot)}</b> · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir tú`;
         else if (p.isFlying) prompt = (p.glider ? 'Planeando' : 'Caída libre') + ` · ${esc([K('forward'), K('left'), K('back'), K('right')].join(' '))} para dirigir`
@@ -1560,9 +1575,9 @@ export class PlayView extends Viewer3D {
         ev.glide = glide;
         if ((p._landedAt || 0) !== (ev.landAt ?? (p._landedAt || 0))) Sound.land(false);
         ev.landAt = p._landedAt || 0;
-        // Autobús: cuenta atrás al empezar y bocina al llegar sobre la isla (ya se puede saltar)
+        // Autobús: cuenta atrás al empezar y bocina al llegar a la primera tierra (ya se puede saltar)
         const bus = match.bus || {};
-        const overMap = bus.x > 1 && bus.x < 99 && bus.y > 1 && bus.y < 99;
+        const overMap = p.inBus && canDrop(bus);
         if (p.inBus && !ev.countdown) { ev.countdown = true; Sound.countdown(); }
         if (p.inBus && overMap && !ev.horn) { ev.horn = true; Sound.horn(); }
         // Derribado, reanimar, golpes al escudo, salto, trepar, agacharse, tormenta y shockwave

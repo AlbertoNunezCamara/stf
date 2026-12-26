@@ -6,6 +6,7 @@
 // X = x·8, Z = y·8 e Y = altura (igual que el mundo 3D, sin el desplazamiento de HALF).
 import { vigiaNear, startVigia, USE_R } from '../vigias.js';
 import { World } from '../World.js';
+import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
@@ -147,14 +148,14 @@ export function tick(p, match, dt, now, storm, bus) {
 
     if (p.inBus) {
         p.x = bus.x; p.y = bus.y;
-        const overMap = bus.x > 1 && bus.x < 99 && bus.y > 1 && bus.y < 99;
-        const autoJump = p.autoDrop && overMap && bus.progress >= p.jumpProgress;
-        if ((inp.jump && overMap) || autoJump || bus.progress >= 0.98) {
-            inp.jump = false;
+        const can = canDrop(bus);   // (tierra, río o lago justo debajo: sobre el mar no se salta)
+        const autoJump = p.autoDrop && bus.progress >= p.jumpProgress;
+        const jump = inp.jump;
+        inp.jump = false;           // (pulsar sobre el mar no deja el salto pendiente)
+        if ((can && (jump || autoJump)) || mustDrop(bus)) {
             p.inBus = false;
             p.isFlying = true;
             p.airZ = BUS_ALT; p._airV = null; p.glider = false;
-            // Si el dirigible le echa al final del trayecto (fuera del mapa), cae en el borde
             p.x = Math.max(1, Math.min(99, p.x));
             p.y = Math.max(1, Math.min(99, p.y));
             p._landingSnapped = true;

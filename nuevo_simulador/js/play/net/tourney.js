@@ -303,7 +303,7 @@ function hostGuestMatch(match) {
     if (!g) return;
     if (g.globalPlayer) g.globalPlayer.isHuman = true;   // (que no le cambien el spot: spotMoves.js)
     const h = S.role === 'host' && bySlot(GUEST_ID);
-    if (h) h.begin(match);
+    if (h) { match.startLoading(); h.begin(match); }
 }
 
 // ------------------------------------------------------------------------------------
@@ -316,7 +316,7 @@ function startDedicated() {
     globalThis.onHumanMatch = (match, mp) => {
         if (!S.dedicated) return orig && orig(match, mp);
         const h = bySlot(HUMAN_ID);
-        if (h) h.begin(match);
+        if (h) { match.startLoading(); h.begin(match); }
         else toAI(mp);   // nadie lo juega ahora: la IA (al conectarse, lo retoma él)
     };
     const lock = async () => {

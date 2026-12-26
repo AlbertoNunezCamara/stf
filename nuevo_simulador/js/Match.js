@@ -2,6 +2,7 @@ import { makeVigias, tickVigias } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, REBOOT_VAN_SPOTS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { MatchPlayer, JUMP_MS } from './MatchPlayer.js';
 import { World } from './World.js';
+import { makeBus, LOADING_MS } from './bus.js';
 import * as Builds from './Builds.js';
 import * as Brain from './ai/Brain.js';
 import * as Situation from './ai/Situation.js';
@@ -124,20 +125,7 @@ export class Match {
         this.MAP_MARGIN = 12; // Adjusted margin
 
         // Battle Bus State
-        const side = Math.floor(Math.random() * 4);
-        let start = { x: 0, y: 0 }, end = { x: 100, y: 100 };
-        if (side === 0) { start = { x: Math.random() * 100, y: -5 }; end = { x: Math.random() * 100, y: 105 }; }
-        else if (side === 1) { start = { x: Math.random() * 100, y: 105 }; end = { x: Math.random() * 100, y: -5 }; }
-        else if (side === 2) { start = { x: -5, y: Math.random() * 100 }; end = { x: 105, y: Math.random() * 100 }; }
-        else { start = { x: 105, y: Math.random() * 100 }; end = { x: -5, y: Math.random() * 100 }; }
-
-        this.bus = {
-            startX: start.x, startY: start.y,
-            endX: end.x, endY: end.y,
-            x: start.x, y: start.y,
-            progress: 0,
-            speed: 0.004 // Approx 12-15 seconds total path
-        };
+        this.bus = makeBus();                       // recorrido y dónde se puede saltar (bus.js)
 
         // Storm State
         this.storm = {
@@ -156,7 +144,7 @@ export class Match {
             const dy = this.bus.endY - this.bus.startY;
             const lenSq = dx * dx + dy * dy;
             const dot = ((p.finalTargetX - this.bus.startX) * dx + (p.finalTargetY - this.bus.startY) * dy) / lenSq;
-            p.jumpProgress = Math.max(0.1, Math.min(0.9, dot));
+            p.jumpProgress = Math.max(this.bus.q0, Math.min(this.bus.q1, dot));
         });
         this.alivePlayers = [...this.participants];
         this.deadPlayers = [];
@@ -483,8 +471,20 @@ export class Match {
         return (this.participants || []).some(p => p && p.isHuman);
     }
 
+    // Pantalla de carga (torneos con alguien jugando): la partida espera, con la tormenta y el autocar
+    // parados, `loading` ms. Se guardan los que quedan, no una hora: vale con pausas, guardados y en red
+    startLoading() { if (!this.tickNo) this.loading = LOADING_MS; }   // (ya empezada, no)
+    waitLoading() {
+        const now = Date.now();
+        this.loading = Math.max(0, this.loading - Math.max(0, now - this.lastUpdateTime));
+        this.startTime += now - this.lastUpdateTime;
+        this.lastUpdateTime = this.lastPhaseChange = now;
+        if (World.ready && !this._chestsPlaced) { World._curMatch = this; try { this.placeChestsInWorld(); } finally { World._curMatch = null; } }   // (el tirón, ahora que no se ve)
+    }
+
     update() {
         if (this.phaseIndex === -1) return; // END
+        if (this.loading > 0) { this.waitLoading(); return; }
         this.tickNo = (this.tickNo || 0) + 1;   // (caché de puntuaciones del surge por tick: ai/Surge.js)
         World._curMatch = this;
         // Si el juego va a tirones, el rato perdido se da en pasos de 50 ms (los normales) y no en uno largo:

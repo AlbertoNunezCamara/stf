@@ -1737,7 +1737,7 @@ export function generateWorldData() {
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
             if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
-            return { gridY0: GRID_Y0, bodyWaterAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            return { gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }
