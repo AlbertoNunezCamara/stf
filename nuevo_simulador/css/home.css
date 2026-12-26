@@ -55,3 +55,23 @@ body[data-theme="light"] .home-small, body[data-theme="light"] .home-back, body[
     .home-card i { position: absolute; right: 1.25rem; top: 1.25rem; font-size: 2.2rem; }
     .home-join { flex-direction: column; align-items: center; }
 }
+
+/* ---------- Paneles de Torneo, Carrera y Jugadores con el estilo nuevo ---------- */
+body.home-panel #menu-ui .menu-content { padding: 1.5rem 3rem 3rem; color: #fff; }
+body.home-panel .menu-panel-header h2 { font-family: 'Outfit', sans-serif; font-size: clamp(2.2rem, 4vw, 3.4rem); font-weight: 800; font-style: italic; letter-spacing: .03em; color: #fff; }
+body.home-panel .menu-panel-header h2 i { color: #facc15; }
+body.home-panel .menu-panel-header p { font-size: 1.05rem; }
+body.home-panel .menu-panel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1.25rem; }
+body.home-panel .menu-option-card { --c: #7c3aed; position: relative; overflow: hidden; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: .4rem; min-height: 220px;
+    padding: 1.4rem; border: 3px solid transparent; border-radius: 16px; background: var(--c); transform: skewX(-3deg); transition: transform .15s, border-color .15s, filter .15s; }
+body.home-panel .menu-option-card > * { transform: skewX(3deg); position: relative; }
+body.home-panel .menu-option-card::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(0,0,0,.4)); pointer-events: none; transform: none; }
+body.home-panel .menu-option-card:hover:not(.disabled) { background: var(--c); transform: skewX(-3deg) translateY(-5px); border-color: #facc15; filter: brightness(1.08); }
+body.home-panel .menu-option-card.disabled { filter: grayscale(.85) brightness(.6); }
+body.home-panel .menu-option-icon { position: absolute !important; top: 1.2rem; left: 1.3rem; width: auto; height: auto; background: none !important; color: #fff !important; font-size: 2.4rem; }
+body.home-panel .menu-option-info h3 { font-family: 'Outfit', sans-serif; font-size: 1.7rem; font-weight: 800; font-style: italic; text-transform: uppercase; line-height: 1.05; color: #fff; margin: 0; }
+body.home-panel .menu-option-info p { color: rgba(255,255,255,.88); font-size: .9rem; margin: .35rem 0 0; }
+body.home-panel .menu-option-arrow { display: none; }
+body.home-panel .menu-option-badge { position: absolute !important; top: 1.1rem; right: 1.1rem; background: #facc15; color: #1b1436; border: 0; font-weight: 800; }
+body.home-panel .menu-option-card.highlight { border-color: rgba(250,204,21,.6); }
+body.home-panel .menu-option-info { flex: none; margin-top: auto; padding-top: 3.2rem; }

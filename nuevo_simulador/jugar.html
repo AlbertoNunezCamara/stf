@@ -53,41 +53,83 @@
         #net-status { margin-top: 8px; font-size: 0.85rem; color: #94a3b8; min-height: 1em; }
         #net-status.err { color: #fca5a5; }
         #end-place { font-family: Outfit, sans-serif; font-size: 4rem; font-weight: 800; color: #f97316; line-height: 1; }
+        /* Menú tipo sala de espera: ajustes a la izquierda, modos en grande y el botón JUGAR abajo a la derecha */
+        .overlay.lobby { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 56px 48px 32px; box-sizing: border-box; background: linear-gradient(160deg, rgba(27,20,54,.92), rgba(5,8,20,.85)); }
+        .overlay.lobby { z-index: 60; }
+        .lobby-side .keys { grid-template-columns: 1fr; gap: 2px; font-size: .8rem; }
+        .lobby-side .keys > :nth-child(odd) { margin-top: 8px; color: #facc15; font-weight: 700; }
+        .lobby-top h1 { font-family: Outfit, sans-serif; font-weight: 800; font-style: italic; font-size: clamp(2.2rem, 5vw, 3.6rem); margin: 0; letter-spacing: .03em; }
+        .lobby-top h1 span { color: #facc15; }
+        .lobby-top .sub { margin: 4px 0 0; color: #cbd5e1; }
+        .lobby-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 28px; margin-top: 22px; }
+        .lobby-side.panel { width: auto; max-height: none; overflow-y: auto; border: 1px solid rgba(255,255,255,.14); background: rgba(15,23,42,.75); padding: 20px; }
+        .spot-pick.check { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
+        .spot-pick.check input { width: auto; margin: 0; }
+        .lobby-modes { display: flex; flex-direction: column; min-height: 0; }
+        .lobby-modes .modes { flex: 1; gap: 22px; margin: 0; }
+        .lobby-modes .modes span.mode-card { --c: #0891b2; position: relative; height: 100%; min-height: 220px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; text-align: left;
+            padding: 24px; border-radius: 18px; border: 4px solid transparent; background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(0,0,0,.35)), var(--c); transform: skewX(-3deg); transition: transform .15s, border-color .15s, filter .15s; filter: brightness(.7) saturate(.8); }
+        .lobby-modes .modes span.mode-card > * { transform: skewX(3deg); }
+        .lobby-modes .modes span.mode-card i { font-style: normal; font-size: 3rem; margin-bottom: auto; }
+        .lobby-modes .modes span.mode-card b { font-family: Outfit, sans-serif; font-weight: 800; font-style: italic; font-size: clamp(2rem, 4vw, 3.2rem); line-height: 1; }
+        .lobby-modes .modes span.mode-card small { font-weight: 400; font-size: 1rem; margin-top: 6px; opacity: .9; }
+        .lobby-modes .modes span.mode-card:hover { filter: brightness(.9); }
+        .lobby-modes .modes input:checked + span.mode-card { border-color: #facc15; background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(0,0,0,.35)), var(--c); filter: none; transform: skewX(-3deg) translateY(-4px); }
+        .lobby-modes #mode-info { margin: 14px 0 0; color: #cbd5e1; font-size: .95rem; }
+        .lobby-bottom { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin-top: 18px; }
+        .lobby-bottom #status { margin: 0; }
+        #play.play-big { padding: 18px 64px; border: 0; border-radius: 14px; background: #facc15; color: #1b1436; font-family: Outfit, sans-serif; font-size: 2.2rem; font-weight: 800; font-style: italic; letter-spacing: .04em; cursor: pointer; transform: skewX(-6deg); box-shadow: 0 6px 0 #a16207; transition: transform .1s, filter .1s; }
+        #play.play-big:hover:not(:disabled) { filter: brightness(1.08); transform: skewX(-6deg) translateY(-2px); }
+        #play.play-big:active:not(:disabled) { transform: skewX(-6deg) translateY(3px); box-shadow: 0 3px 0 #a16207; }
+        #play.play-big:disabled { opacity: .5; cursor: wait; }
+        .back { font-weight: 700; color: #e2e8f0; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); padding: 6px 12px; border-radius: 10px; }
+        #end .panel { border: 3px solid #facc15; }
+        #end-place { color: #facc15; font-style: italic; }
+        @media (max-width: 820px) {
+            .overlay.lobby { padding: 52px 14px 16px; overflow-y: auto; }
+            .lobby-main { grid-template-columns: 1fr; }
+            .lobby-modes .modes span.mode-card { min-height: 130px; transform: none; }
+            .lobby-modes .modes span.mode-card > * { transform: none; }
+            #play.play-big { width: 100%; }
+        }
 
     </style>
 </head>
 
 <body>
     <div id="game"></div>
-    <a class="back" href="index.html">← Volver al simulador</a>
+    <a class="back" href="index.html">← Inicio</a>
 
-    <div id="menu" class="overlay">
-        <div class="panel">
-            <h1>Modo <span>Jugar</span></h1>
-            <p class="sub">Tú contra 15 jugadores del simulador en el mismo mapa. </p>
-            <input id="name" maxlength="18" placeholder="Tu nombre">
-            <label class="spot-pick">Spot de caída
-                <select id="spot" title="Con un spot elegido saltas y caes solo, como los bots"></select>
-            </label>
-            <label class="spot-pick"><input type="checkbox" id="duo" style="width:auto;margin-right:6px">Jugar en dúo (un bot de compañero; tú eres el IGL)</label>
-            <fieldset class="modes" aria-label="Modo de juego">
-                <label><input type="radio" name="mode" id="mode-normal" checked><span>Normal</span></label>
-                <label><input type="radio" name="mode" id="mode-reload"><span>Reload</span></label>
-            </fieldset>
-            <p id="mode-info"></p>
-            <div class="keys" id="keys"></div>
-            <button id="controls" type="button" class="ctl-open">⌨️ Cambiar controles</button>
-            <div id="net" class="net-box">
-                <b>🌐 Jugar online con un amigo (2 jugadores, prototipo)</b>
-                <div class="net-row">
-                    <button id="net-host" type="button" class="ghost">Crear sala</button>
-                    <input id="net-code" maxlength="8" placeholder="Código" autocomplete="off" spellcheck="false">
-                    <button id="net-join" type="button" class="ghost">Unirse</button>
+    <div id="menu" class="overlay lobby">
+        <div class="lobby-top"><h1>MODO <span>JUGAR</span></h1><p class="sub">Tú contra 15 jugadores del simulador en el mismo mapa.</p></div>
+        <div class="lobby-main">
+            <aside class="lobby-side panel">
+                <input id="name" maxlength="18" placeholder="Tu nombre">
+                <label class="spot-pick">Spot de caída
+                    <select id="spot" title="Con un spot elegido saltas y caes solo, como los bots"></select>
+                </label>
+                <label class="spot-pick check"><input type="checkbox" id="duo">Jugar en dúo (un bot de compañero; tú eres el IGL)</label>
+                <button id="controls" type="button" class="ctl-open">⌨️ Cambiar controles</button>
+                <div class="keys" id="keys"></div>
+                <div id="net" class="net-box">
+                    <b>🌐 Online con un amigo (prototipo)</b>
+                    <div class="net-row">
+                        <button id="net-host" type="button" class="ghost">Crear sala</button>
+                        <input id="net-code" maxlength="8" placeholder="Código" autocomplete="off" spellcheck="false">
+                        <button id="net-join" type="button" class="ghost">Unirse</button>
+                    </div>
+                    <div id="net-status"></div>
                 </div>
-                <div id="net-status"></div>
-            </div>
-            <button id="play" disabled>▶ Empezar partida</button><span id="status"></span>
+            </aside>
+            <section class="lobby-modes">
+                <fieldset class="modes" aria-label="Modo de juego">
+                    <label><input type="radio" name="mode" id="mode-normal" checked><span class="mode-card" style="--c:#0891b2"><i>⚔️</i><b>NORMAL</b><small>Una vida. El último en pie gana.</small></span></label>
+                    <label><input type="radio" name="mode" id="mode-reload"><span class="mode-card" style="--c:#e11d48"><i>♻️</i><b>RELOAD</b><small>Mueres y vuelves a caer hasta el corte.</small></span></label>
+                </fieldset>
+                <p id="mode-info"></p>
+            </section>
         </div>
+        <div class="lobby-bottom"><span id="status"></span><button id="play" class="play-big" disabled>JUGAR</button></div>
     </div>
 
     <div id="end" class="overlay" style="display:none">

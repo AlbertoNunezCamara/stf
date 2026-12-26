@@ -15,7 +15,7 @@ textos del juego son propios (no copies los de ningún juego real).
   movimiento, ejecuta la lógica en bucle por JS (p. ej. `Human.frame` a 0,05 s) en vez de esperar frames.
 - Ganchos de depuración:
   - `window.__play` en `jugar.html`: `{ match, human, view }`. Empezar partida:
-    `[...document.querySelectorAll('button')].find(b => b.textContent.includes('Empezar partida')).click()`
+    `document.getElementById('play').click()`
     (espera a que el mapa esté generado). Para que no te maten mientras pruebas: `__play.human.takeDamage = () => {}`.
   - `window.sim` en `index.html`: la `Simulation` del torneo en curso (`sim.human`, `sim.humanState`,
     `sim.queue`, `sim.humanMatch()`). Botón de empezar torneo: `#btn-init-tournament`.

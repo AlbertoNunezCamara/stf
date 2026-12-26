@@ -136,6 +136,11 @@ function openPanel(section, back = 'home') {
     from = back;
     document.body.classList.remove('home-on');
     document.body.classList.add('home-panel');
+    // Color de cada tarjeta: el de su icono
+    document.querySelectorAll('#menu-ui .menu-option-card').forEach(c => {
+        const ic = c.querySelector('.menu-option-icon');
+        if (ic && !c.style.getPropertyValue('--c')) c.style.setProperty('--c', ic.style.color || getComputedStyle(ic).color);
+    });
     const nav = document.querySelector(`.menu-nav-item[data-section="${section}"]`);
     if (nav && !nav.classList.contains('active')) nav.click();
     else if (nav) { nav.classList.remove('active'); nav.click(); }
