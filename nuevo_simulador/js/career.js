@@ -490,7 +490,8 @@ class Career {
         const cfg = getPresetConfig(event.presetId, event.lobby || (TOURNAMENT_PRESETS[event.presetId]?.isDuos ? this.lobbyDuos : this.lobbySize));
         if (!cfg) return null;
         Object.assign(cfg, event.cfg || {});
-        if (isReloadPreset(event.presetId)) cfg.reload = true;   // (Reload Cup: main.js lo pasa a sim.reload)
+        if (isReloadPreset(event.presetId)) cfg.reload = true;
+        if (/^FNCS_LOWER[12]$/.test(event.presetId)) cfg.maxTime = TOURNAMENT_PRESETS.FNCS_OPEN.maxTime;   // (Lower 1 y 2: el tiempo de un open, también en carreras guardadas)   // (Reload Cup: main.js lo pasa a sim.reload)
         const top = this.getEventCutoffInfo(event).top;
         cfg.cutoff = { ...cfg.cutoff, enabled: top > 0, top };
         return cfg;

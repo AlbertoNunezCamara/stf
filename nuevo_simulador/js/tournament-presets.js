@@ -816,7 +816,20 @@ export const SERIES_POINTS = {
 
 // series: ronda (R3 la última de la semana; R2 y R1 las anteriores; R2B y R1B las dos primeras de los clasificatorios de
 // 4 rondas: ver careerFormat.js). lobby: jugadores por partida; la tabla de 16 se desplaza para los demás tamaños.
+// Partidas de 20: tabla propia por puesto de la semana (R3: 1-20 · R2: 21-60 · R1: 61-100; el 1º de la R3 no suma)
+const SERIES_20 = (() => {
+    const t = { 1: 0, 2: 600, 3: 580, 4: 560 };
+    for (let r = 5; r <= 20; r++) t[r] = 550 - (r - 5) * 10;          // 550 ... 400
+    for (let r = 21; r <= 60; r++) t[r] = 350 - (r - 21) * 5;         // 350 ... 155
+    for (let r = 61; r <= 100; r++) t[r] = 100 - Math.floor((r - 61) / 10) * 25;   // 100, 75, 50, 25 (de 10 en 10)
+    return t;
+})();
+
 export function calculateSeriesPoints(series, rank, lobby = 16) {
+    if (lobby === 20 && ['R3', 'R2', 'R1'].includes(series)) {
+        const lo = { R3: 1, R2: 21, R1: 61 }[series], hi = { R3: 20, R2: 60, R1: 100 }[series];
+        return rank >= lo && rank <= hi ? SERIES_20[rank] : 0;
+    }
     if (series === 'R3' && lobby !== 16 && rank > 16) return Math.max(10, 400 - (rank - 16) * 5);
     const r = adaptSeriesRank(series, rank, lobby); // puesto equivalente en la tabla de 16
     // (quien pasa de ronda no cobra por esta: cobra en la siguiente)
@@ -826,6 +839,6 @@ export function calculateSeriesPoints(series, rank, lobby = 16) {
     if (t && t[r] !== undefined) return t[r];
     if (series === 'R3') return Math.max(10, 150 - (r - 16) * 10);
     if (series === 'R2') return r < 17 ? 0 : Math.max(5, 200 - (r - 48) * 5);
-    if (series === 'R1') return r < 49 ? 0 : Math.max(1, 50 - Math.floor((r - 49) / 10));
+    if (series === 'R1') return 0;   // (más allá de la tabla: los últimos del Open no suman)
     return 0;
 }
