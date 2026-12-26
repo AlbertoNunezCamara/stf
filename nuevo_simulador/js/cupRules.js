@@ -5,6 +5,25 @@
 //   sim.bounty  = true                     cada partida nace con match.bounty = { id: puntos que da su baja }
 //   sim.reverse = { perGame, start }        se empieza con todos los puntos y se van restando: gana quien menos tiene
 
+import { TOURNAMENT_PRESETS } from './tournament-presets.js';
+
+// ---------- Reload Cup ----------
+// Copas de la Carrera en modo Reload (Reload.js, docs/RELOAD.md: se vuelve a caer al morir). La configuración del
+// torneo lleva reload: true (Career.eventConfig) y main.js lo pasa a sim.reload. No es el formato «Heats Reboot» de
+// las FNCS (rebootMode: quien gana deja de jugar). Si tournament-presets.js ya trae alguno con el mismo id, vale el suyo.
+const RELOAD_TEXT = {
+    open: 'Al caer vuelves a saltar: dos vidas en solitario y vuelta junto a tu compañero en dúos, hasta el corte. Suma para llegar a la Final.',
+    final: 'Los mejores del Open en la misma partida. Aquí morir no te echa hasta el corte: cada baja cuenta, aunque sea al mismo rival.',
+};
+for (const [d, open, final] of [['', 'SOLO_CASH_CUP_OPEN', 'SOLO_CASH_CUP_FINAL'], ['DUOS_', 'DUOS_CASH_CUP_OPEN', 'DUOS_CASH_CUP_FINALS']]) {
+    const pre = d ? 'Duos ' : '';
+    for (const [id, from, name, short, lobbyType, text] of [
+        [`${d}RELOAD_CUP_OPEN`, open, `${pre}Reload Cup Open`, `${pre}Reload Open`, 'open', RELOAD_TEXT.open],
+        [`${d}RELOAD_CUP_FINAL`, final, `${pre}Reload Cup Final`, `${pre}Reload Final`, 'closed', RELOAD_TEXT.final],
+    ]) TOURNAMENT_PRESETS[id] ??= { ...TOURNAMENT_PRESETS[from], id, name, shortName: short, lobbyType, icon: 'fas fa-heartbeat', color: '#f43f5e', reload: true, description: text };
+}
+export const isReloadPreset = (presetId) => !!TOURNAMENT_PRESETS[presetId]?.reload;
+
 // ---------- Bounty Cup ----------
 export const BOUNTY_NEW = 2;                                                  // sin partidas jugadas
 export const BOUNTY_TIERS = [[5, 10], [20, 8], [40, 6], [60, 4], [90, 2], [100, 0]];   // [hasta el top %, puntos]

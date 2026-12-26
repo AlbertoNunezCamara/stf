@@ -11,7 +11,7 @@ import { semisRounds, directSeats, SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY 
 import { seasonRounds, cleanCircuit } from './circuit.js';
 import { askCircuit, circuitHtml, formatTabs, passText } from './circuitUI.js';
 import { jugadoresDb } from './localdb.js';
-import { cupCompare } from './cupRules.js';
+import { cupCompare, isReloadPreset } from './cupRules.js';
 import { planSeconds, spotsText, cleanPick, canPair } from './spotPairs.js';
 import { drawSpotMap, mapReady, pickSpots } from './spotMap.js';
 import { currentDuoPairs, dailyDuoMoves, afterDuoEvent, chemistryOf, teamOf, CHEM_MAX, duoRequestsFor, sendDuoRequest, answerDuoRequest, leaveDuo, seedRosterDuos } from './duos.js';
@@ -490,6 +490,7 @@ class Career {
         const cfg = getPresetConfig(event.presetId, event.lobby || (TOURNAMENT_PRESETS[event.presetId]?.isDuos ? this.lobbyDuos : this.lobbySize));
         if (!cfg) return null;
         Object.assign(cfg, event.cfg || {});
+        if (isReloadPreset(event.presetId)) cfg.reload = true;   // (Reload Cup: main.js lo pasa a sim.reload)
         const top = this.getEventCutoffInfo(event).top;
         cfg.cutoff = { ...cfg.cutoff, enabled: top > 0, top };
         return cfg;
@@ -803,6 +804,7 @@ class Career {
         const setup = this.getEventParticipants(event).length ? this._eventSetup(event, true) : null;
         if (!setup) { event.status = 'COMPLETED'; event.results = []; return []; }
         const sim = window.createTournamentSim(setup.playerDataList.map(d => new Player(d)), setup.launchConfig, InstantSimulation);
+        sim.reload = !!setup.launchConfig.reload;
         sim.play(setup.launchConfig.maxTime);
         return this._applySim(sim, event);
     }
@@ -1306,6 +1308,7 @@ class Career {
         try {
             const { FastSimulation } = await import('./fast/FastTournament.js');
             const sim = window.createTournamentSim(playerDataList.map(d => new Player(d)), launchConfig, FastSimulation);
+            sim.reload = !!launchConfig.reload;
             sim.cutoffTop = launchConfig.cutoff?.enabled ? launchConfig.cutoff.top : 0;
             sim.cuts = launchConfig.cutoff || null;   // (los demás tramos: ai/Situation.js)
             await sim.run(launchConfig.maxTime, (s) => {

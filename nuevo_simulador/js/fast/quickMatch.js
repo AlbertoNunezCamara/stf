@@ -10,6 +10,7 @@ import { simulateStorm } from '../stormConfig.js';
 import { matchStorm, matchSurgeLimits } from '../matchRules.js';
 import { CITY_AREAS, SPOT_COORDS } from '../constants_utils.js';
 import { spotFamiliarity } from '../spotMoves.js';
+import { reloadRules, cutPhaseOf, lootFor } from '../reloadRules.js';
 
 const SOLO = {
     land: 24.0,       // s: autobús y vuelo hasta el suelo
@@ -50,7 +51,23 @@ const DUO = {
     heal: 21.1, rot: 0.305, revive: 16.0, finish: 0.23, bleed: 11.1, credit: 7.47, slip: 0.000752, snow: 0.0625, bold: 0.112,
     late2: 3.41,
 };
-export const TUNING = { SOLO, DUO };
+// Modo Reload (Reload.js, docs/RELOAD.md): las reglas salen de reloadRules.js (vidas, esperas, corte, botín), igual
+// que en el motor. Aquí solo lo que el modelo no puede sacar de ellas. Para recalibrar cuando cambie la IA de
+// Reload: jugar copas Reload con la simulación rápida (motor real) y con esta, comparar con calibrateReload() de
+// fast/reloadCalib.js (bajas por partida, duración, reparto de puestos y ventaja del mejor) y mover esto.
+// Ajuste de dic. 2026 (Reload Cup Open, 100 jugadores, motor real -> modelo): solos 28,6 -> 28,3 bajas por partida,
+// 6,1 -> 6,0 min; dúos 21,6 -> 22,6 bajas, 6,0 -> 5,6 min.
+const RELOAD = {
+    SOLO: {
+        reland: 12,       // s desde que vuelve hasta que pelea (cae del dirigible con el ala a 12 m)
+        fight: 2.0,       // más ganas de pelear: perder la vida no echa de la partida
+        gear: { COMUN: 0.35, ESPECIAL: 0.6, SUPERESPECIAL: 0.8, RARO: 0.8, EPICO: 0.9 },   // calidad del botín de vuelta
+        heals: 0.6,       // curas (en «heals», de 0 a 5) por cada consumible del botín de vuelta
+    },
+    DUO: { fight: 1.1, chest: 0.02 },   // chest: cofres por segundo loteando (cada uno quita segundos al que espera)
+};
+RELOAD.DUO = { ...RELOAD.SOLO, ...RELOAD.DUO };
+export const TUNING = { SOLO, DUO, RELOAD };
 
 const R = Math.random;
 const gauss = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R());
@@ -59,11 +76,15 @@ const st = (p, k) => (p.stats && typeof p.stats[k] === 'number' ? p.stats[k] : 5
 
 // players: [{ id, stats, spot, spotStars }] (Player.js) · teams: dúos ({ id, player1, player2, spot, chemistry }) o null
 // scoring: la del torneo (lleva los límites del surge) · world: World.worldConfig (tormenta del editor) o null
-// Devuelve { events, end, units }: events = [{ t (s), victim, killer (id o null), x, y, phase }] en orden,
+// Devuelve { events, end, units }: events = [{ t (s), victim, killer (id o null), x, y, phase, wait }] en orden (wait: Reload,
+// muere pero vuelve: la baja cuenta y sigue en la partida),
 // end = segundo en que acaba, units = los jugadores con sus datos (kills, daño, tiempo en tormenta...).
-export function playMatch(players, teams, scoring, world = null) {
+// reload: modo Reload (vuelven al morir, con las reglas de World.worldConfig.reload como el motor)
+export function playMatch(players, teams, scoring, world = null, reload = false) {
     const K = teams ? DUO : SOLO;
     const phases = matchStorm(world?.storm);
+    const RL = reload ? reloadRules(world?.reload) : null, RK = teams ? RELOAD.DUO : RELOAD.SOLO;
+    const cut = RL ? cutPhaseOf(RL, phases) : Infinity;
     const zones = simulateStorm(phases);
     const caps = matchSurgeLimits(scoring, players.length, !!teams, phases.length, world?.surge);
     const teamOf = new Map();
@@ -83,6 +104,7 @@ export function playMatch(players, teams, scoring, world = null) {
             aggr: st(p, 'aggression'), pick: st(p, 'fightPick'), pos: st(p, 'positioning'), surv: st(p, 'survival'), see: st(p, 'perception'), res: st(p, 'resources'),
             prep: 0.35 + 0.65 * st(p, 'preparation') * know, chests: Math.min(2, ((area?.chests || 8) + (CITY_AREAS[spot2]?.chests || 0)) / 12),
             land: K.land + R() * 12, hp: 100, sh: 0, gear: 0.15, mats: 0, heals: 0, kills: 0, dealt: 0, taken: 0, storm: 0, dist: 0, spent: 0,
+            lives: RL && !team ? RL.solo.lives : 0, esh: 0, wait: 0, back: 0, deaths: 0,
             foe: null, luck: 0, hitBy: null, hitAt: -99, down: 0, downHp: 0, downBy: null, rev: 0, alive: true, deadAt: 0, gx: 0, gy: 0, goal: -1, go: 0,
         };
     });
@@ -94,14 +116,32 @@ export function playMatch(players, teams, scoring, world = null) {
     let alive = [...U], t = 0, ph = 0, closing = false, left = phases[0].wait / 1000, surgeOn = Infinity;
     let cx = 50, cy = 50, r = 100, px = 50, py = 50, pr = 100;      // zona actual y la de la que viene
     const events = [];
-    const units = () => { if (!teams) return alive.length; const s = new Set(); alive.forEach(u => s.add(u.team)); return s.size; };
+    let waiting = [];      // (Reload) los que esperan para volver: siguen en la partida
+    const units = () => { const all = waiting.length ? alive.concat(waiting) : alive; if (!teams) return all.length; const s = new Set(); all.forEach(u => s.add(u.team)); return s.size; };
+    // (Reload) ¿vuelve si muere ahora? En solos con vidas; en dúos con el compañero en pie
+    const canReturn = (u) => RL && ph < cut && (u.mate ? u.mate.alive && !u.mate.down : u.lives > 0);
+    const cutSec = (u, s) => { const w = u.mate; if (RL && w && w.wait) w.back -= s; };
 
-    const die = (u, killer, loot = true) => {
-        u.alive = false; u.deadAt = t; u.down = 0;
+    // out: eliminado sí o sí (Reload: cuando caen los dos del dúo)
+    const die = (u, killer, loot = true, out = false) => {
+        const back = !out && canReturn(u);
+        u.alive = false; u.down = 0;
         alive = alive.filter(x => x !== u);
         for (const x of alive) if (x.foe === u) x.foe = null;
-        events.push({ t, victim: u.id, killer: killer ? killer.id : null, x: u.x, y: u.y, phase: ph });
+        events.push({ t, victim: u.id, killer: killer ? killer.id : null, x: u.x, y: u.y, phase: ph, ...(back ? { wait: true } : {}) });
+        if (back) {
+            u.wait = t; u.back = t + (u.mate ? RL.duo.wait : RL.solo.wait); u.deaths++; if (!u.mate) u.lives--;
+            u.foe = null; u.hp = u.sh = 0; u.mats = 0; u.gear = 0; u.heals = 0; u.esh = 0;
+            waiting.push(u);
+        } else {
+            u.deadAt = t;
+            // (Reload) si su compañero esperaba para volver, se queda fuera con él
+            const m = u.mate;
+            if (m && m.wait) { m.wait = 0; m.alive = false; m.deadAt = t; waiting = waiting.filter(x => x !== m); events.push({ t, victim: m.id, killer: null, x: m.x, y: m.y, phase: ph }); }
+        }
         if (!killer) return;
+        cutSec(killer, RL ? RL.duo.kill : 0);
+        if (RL && killer.mate && u.mate && !back && !u.mate.alive) cutSec(killer, RL.duo.wipe);
         killer.kills++; killer.atk += K.snow; killer.def += K.snow;
         if (loot && killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
             const need = Math.min(50, 100 - killer.hp);
@@ -115,17 +155,20 @@ export function playMatch(players, teams, scoring, world = null) {
         const m = u.mate;
         if (m && m.alive && !m.down) {          // dúos: derribado
             u.down = t; u.downHp = 100; u.downBy = killer; u.rev = 0; u.foe = null; u.hp = 1;
+            if (killer) cutSec(killer, RL ? RL.duo.knock : 0);
             const near = Math.hypot(u.x - m.x, u.y - m.y) < K.near;
             for (const x of alive) if (x.foe === u) { x.foe = near ? m : null; }
             return;
         }
         // Si su compañero estaba derribado, caen los dos a la vez (baja de quien lo derribó, como en Match.js)
-        if (m && m.alive) die(m, m.downBy ? (m.downBy.alive ? m.downBy : killer) : null, false);
-        die(u, killer);
+        const both = !!(m && m.alive);
+        if (both) die(m, m.downBy ? (m.downBy.alive ? m.downBy : killer) : null, false, true);
+        die(u, killer, true, both);
     };
     // Morir por la tormenta, el surge o desangrado cuenta para quien le pegó hace poco
     const credit = (u) => u.hitBy && u.hitBy.alive && t - u.hitAt < K.credit ? u.hitBy : null;
     const hurt = (u, d, by) => {
+        if (u.esh > 0) { const e = Math.min(u.esh, d); u.esh -= e; u.taken += e; if (by) { by.dealt += e; u.hitBy = by; u.hitAt = t; } d -= e; if (d <= 0) return; }   // (Reload: escudo extra, primero)
         const s = Math.min(u.sh, d);
         u.sh -= s; u.hp -= d - s; u.taken += d;
         if (by) { by.dealt += d; u.hitBy = by; u.hitAt = t; }
@@ -133,8 +176,36 @@ export function playMatch(players, teams, scoring, world = null) {
     };
     const strength = (u) => (u.hp + u.sh) / 200 * 0.9 + u.gear * 0.6 + (u.atk + u.def) * 0.5 + Math.min(1, u.mats / 200) * 0.25;
 
+    // (Reload) vuelve a caer: dentro de la zona que habrá, lejos de donde murió (en dúos, cerca del compañero), con el botín de la fase
+    const comeBack = (u) => {
+        const z = zones[ph], rr = phases[ph].radius, m = u.mate;
+        let x, y;
+        if (m && m.alive) { const a = R() * 6.283; x = m.x + Math.cos(a) * RL.duo.mateDist / 8 * R(); y = m.y + Math.sin(a) * RL.duo.mateDist / 8 * R(); }
+        else for (let k = 0; k < 12; k++) {
+            const a = R() * 6.283, q = rr * Math.sqrt(R());
+            x = z.x + Math.cos(a) * q; y = z.y + Math.sin(a) * q;
+            if (Math.hypot(x - u.x, y - u.y) * 8 >= RL.solo.minDist) break;
+        }
+        const L = lootFor(RL, ph), g = (w) => w ? RK.gear[w.rarity] ?? 0.5 : 0;
+        u.x = clamp(x, 1, 99); u.y = clamp(y, 1, 99); u.alive = true; u.wait = 0; u.land = t + RK.reland; u.goal = -1; u.go = 0;
+        u.hp = 100; u.sh = 0; u.gear = Math.max(g(L.rifle), g(L.shotgun) * 0.9) + (L.shotgun ? 0.1 : 0);
+        u.mats = (L.wood || 0) + (L.stone || 0) + (L.metal || 0);
+        u.heals = Math.min(5, (L.items || []).reduce((n, it) => n + it.count, 0) * RK.heals);
+        u.hitBy = null; u.foe = null;
+        waiting = waiting.filter(o => o !== u);
+        alive.push(u);
+    };
+    let cutDone = !RL;
+
     while (units() > 1 && t < 900) {
         t++;
+        // (Reload) corte: ya no se vuelve; en solos las vidas que quedan son escudo, en dúos quien espera queda fuera
+        if (!cutDone && ph >= cut) {
+            cutDone = true;
+            for (const u of alive) if (!u.mate && u.lives > 0) { u.esh = Math.min(100, u.lives * RL.solo.shield); u.lives = 0; }
+            for (const u of waiting.slice()) if (u.mate) { u.wait = 0; u.alive = false; u.deadAt = t; waiting = waiting.filter(x => x !== u); events.push({ t, victim: u.id, killer: null, x: u.x, y: u.y, phase: ph }); }
+        }
+        for (const u of waiting.slice()) if (t >= u.back) comeBack(u);
         // Tormenta
         if (--left <= 0) {
             if (!closing && phases[ph].close > 0) { closing = true; left = phases[ph].close / 1000; px = cx; py = cy; pr = r; }
@@ -199,6 +270,7 @@ export function playMatch(players, teams, scoring, world = null) {
                     if (u.gear > 0.3) u.sh = Math.min(100, u.sh + K.shield * u.prep * share);
                     u.heals = Math.min(5, u.heals + 0.02 * u.prep * (0.5 + u.res));
                     u.mats = Math.min(500, u.mats + K.mats * (0.4 + 0.9 * u.res));
+                    if (RL && u.mate && u.mate.wait && R() < RK.chest) cutSec(u, RL.duo.chest);
                 }
                 if (!u.foe && u.heals > 0 && t - u.hitAt > 3 && u.hp + u.sh < 190) {       // curarse
                     const h = Math.min(K.heal * (0.6 + 0.6 * u.res) * (out ? 0.3 : 1), 200 - u.hp - u.sh), a = Math.min(h, 100 - u.hp);
@@ -217,7 +289,7 @@ export function playMatch(players, teams, scoring, world = null) {
                     if (dx > lim || dx < -lim || dy > lim || dy < -lim) continue;
                     const busy = o.foe && o.foe !== u;
                     const edge = strength(u) - strength(o) + gauss() * 0.5 * (1.2 - u.pick) + (busy ? 0.3 : 0);
-                    let v = base * (0.5 + 0.8 * u.see) * Math.exp(K.aggr * (u.aggr - 0.5) + K.pick * (0.3 + u.pick) * clamp(edge, -1.2, 0.8));
+                    let v = (RL && ph < cut ? RK.fight : 1) * base * (0.5 + 0.8 * u.see) * Math.exp(K.aggr * (u.aggr - 0.5) + K.pick * (0.3 + u.pick) * clamp(edge, -1.2, 0.8));
                     if (busy) v *= K.third;
                     if (u.mate && u.mate.foe === o) v += 0.5;       // ayudar al compañero
                     if (R() < v && v > bv) { best = o; bv = v; }
@@ -244,10 +316,11 @@ export function playMatch(players, teams, scoring, world = null) {
         }
     }
     // Se acabó el tiempo y aún quedan varios (raro: nadie se decide a pelear): caen del más débil al más fuerte
+    for (const u of waiting.slice()) comeBack(u);
     while (units() > 1) {
         const w = alive.reduce((a, b) => strength(b) < strength(a) ? b : a);
-        if (w.mate && w.mate.alive) die(w.mate, null);
-        die(w, null);
+        if (w.mate && w.mate.alive) die(w.mate, null, true, true);
+        die(w, null, true, true);
     }
     return { events, end: t, phase: ph, units: U };
 }
