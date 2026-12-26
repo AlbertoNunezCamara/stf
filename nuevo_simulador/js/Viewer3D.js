@@ -13,8 +13,8 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsReady, loadStoredSkin, skinsLoaded, loadedSkinIds, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
-import { activeList, pickActive, castOf } from './SkinStore.js';
+import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
+import { activeList, pickActive, castOf, gearOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
 let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
 async function loadActive() {
@@ -24,7 +24,7 @@ loadActive();
 window.addEventListener('stf-skins', async () => {
     await loadActive();
     await skinsReady; await picksReady;
-    for (const id of ACTIVE.skins.me) if (!loadedSkinIds().includes(id)) await loadStoredSkin(id).catch(() => { });
+    for (const id of ACTIVE.skins.me) if (!skinLoaded(id)) await loadStoredSkin(id).catch(() => { });
     for (const id of ACTIVE.picks.me) if (id !== 'default') await loadPick(id).catch(() => { });
     skinsVersion++;
 });
@@ -32,6 +32,7 @@ import { makeSkyCoach, animateSkyCoach } from './SkyCoach3D.js';
 import { poseAir, groundGlider } from './Air3D.js';
 import { poseDowned, isDowned, lifting } from './Downed3D.js';   // derribados y a cuestas
 import { gliderIds } from './Gliders3D.js';
+import { hasHealPose, poseHeal } from './HealPose3D.js';   // beber el escudo y vendarse
 import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
@@ -79,16 +80,15 @@ function makeHeldItems() {
     pick.add(box(0.07, 0.07, 1.2, 0, 0, 0.35, wood), box(0.12, 0.85, 0.12, 0, 0, 0.95, itemMat('#8b5cf6', { metalness: 0.5, roughness: 0.4 })),
         box(0.08, 0.2, 0.08, 0, 0.5, 0.95, metal), box(0.08, 0.2, 0.08, 0, -0.5, 0.95, metal));
     items.PICKAXE = pick;
-    // Curaciones
-    const medkit = new THREE.Group();
-    medkit.add(box(0.5, 0.32, 0.4, 0, 0, 0.2, itemMat('#f8fafc')), box(0.08, 0.34, 0.26, 0, 0, 0.2, itemMat('#dc2626')), box(0.08, 0.34, 0.08, 0, 0, 0.2, itemMat('#dc2626')));
-    medkit.children[2].scale.set(1, 0.3, 3.2);
-    items.MEDKIT = medkit;
-    const bandage = new THREE.Group();
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
-    roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
-    bandage.add(roll);
-    items.BANDAGE = bandage;
+    // Curaciones: la vida se cura con las vendas en la mano y el escudo con el mini escudo (HealPose3D.js las anima)
+    const bandage = () => {
+        const g = new THREE.Group(), roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 12), itemMat('#f5f5dc'));
+        roll.rotation.z = Math.PI / 2; roll.position.z = 0.15;
+        g.add(roll);
+        return g;
+    };
+    items.BANDAGE = bandage();
+    items.MEDKIT = bandage();
     const potion = (r, h, color) => {
         const g = new THREE.Group();
         const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 12), itemMat(color, { emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: 0.85 }));
@@ -99,7 +99,7 @@ function makeHeldItems() {
         return g;
     };
     items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
-    items.BIG_SHIELD = potion(0.16, 0.42, '#2563eb');
+    items.BIG_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
@@ -1018,17 +1018,19 @@ export class Viewer3D {
     }
 
     // ---------- Personajes con esqueleto (Skins3D.js) ----------
-    // Skin de cada jugador: una al azar de las activas (las tuyas o las de los bots, en el editor → Skins),
+    // Skin de cada jugador: la tuya, la que elijas; los bots, una al azar de las visibles de skins.json,
     // la misma toda la partida. Los maniquíes del juego van del color de su equipo.
     // (p.skinId / p.pickId: lo que ha elegido un humano de otro navegador, si llega con sus datos)
     skinFor(p) {
-        const ids = loadedSkinIds();
-        if (p.isHuman && p.skinId) return ids.includes(p.skinId) ? p.skinId : 'm';
-        const list = ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(id => ids.includes(id));
-        return pickActive(list, p.id, this.skinSeed()) || 'm';
+        if (p.isHuman && p.skinId) return skinLoaded(p.skinId) ? p.skinId : 'm';
+        const seed = this.skinSeed();
+        if (!p.isHuman && this._skinOf.has(p.id)) return this._skinOf.get(p.id);   // (aunque a mitad de partida se carguen más)
+        const id = pickActive(ACTIVE.skins[p.isHuman ? 'me' : 'bots'].filter(skinLoaded), p.id, seed) || 'm';
+        if (!p.isHuman) this._skinOf.set(p.id, id);
+        return id;
     }
     skinSeed() {
-        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; }
+        if (this._seedFor !== this.match) { this._seedFor = this.match; this._seed = (Math.random() * 2 ** 31) | 0; this._skinOf = new Map(); }
         return this._seed;
     }
 
@@ -1149,6 +1151,10 @@ export class Viewer3D {
             a.gripC = { item, pos: item.position.clone(), grip, support };
         } else if (kind === 'PICKAXE') {
             this.pickPose(a, item, reachPalm);
+        } else if (hasHealPose(kind)) {
+            const fresh = a.healFrame !== a.skFrame;
+            a.healFrame = a.skFrame;
+            poseHeal(a, kind, item, Date.now(), fresh);
         } else {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
@@ -1239,7 +1245,7 @@ export class Viewer3D {
     // que hayan elegido ('default' = el de su skin)
     applyPick(a, p) {
         if (!picksLoaded || !a.sk) return;
-        const own = 'pico:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id, ids = loadedPickIds();
+        const own = 'pico:' + gearOf(a.sk.skinId, p.id), ids = loadedPickIds();
         let id = own;
         if (p.isHuman) id = p.pickId || pickActive(ACTIVE.picks.me.filter(k => k === 'default' || ids.includes(k)), p.id * 7 + 3, this.skinSeed());
         const model = (id && id !== 'default' && ids.includes(id) && pickModel(id)) || pickModel(own);
@@ -1251,7 +1257,7 @@ export class Viewer3D {
 
     // Ala delta o paraguas: como el pico, los bots el de su skin y los humanos el que elijan
     gliderFor(a, p) {
-        const own = 'ala:' + (castOf(a.sk.skinId, p.id) || castOf('m', p.id)).id;
+        const own = 'ala:' + gearOf(a.sk.skinId, p.id);
         const id = p.isHuman ? p.gliderId || pickActive(ACTIVE.gliders.me, p.id * 11 + 5, this.skinSeed()) : own;
         return gliderIds.includes(id) ? id : own;
     }

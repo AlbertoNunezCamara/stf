@@ -5771,7 +5771,95 @@ export function applyElementEdits(towns, edits, tagParts = false) {
     groundPlan.push(...out.ground);
     towns.ground = groundPlan;
     towns._slabs = false;
+    mergeSharedWalls(towns);
     return towns;
+}
+
+// Dos edificios pegados (el garaje y su casa, casas en hilera…) ponen cada uno su pared en el mismo borde
+// de casilla: se queda una sola, lisa y con el acabado de dentro por los dos lados, que se rompe de una vez.
+// También sobran los tramos de tapia pegados a la pared de un edificio. (Siempre sobre las copias de
+// applyElementEdits, nunca sobre el original.)
+function mergeSharedWalls(towns) {
+    const X0 = ENV.toWorldX(0), Z0 = ENV.toWorldZ(0), at = new Map(), swap = new Map(), solid = new Set();
+    const keyOf = (ax, ex, ey, y) => ax + ex + ',' + ey + ',' + Math.round(y);
+    const isDoor = (q) => q.hole && q.hole.z0 < 0.2;
+    for (const q of towns.mapPieces) {
+        if (q.kind !== 'wall') continue;
+        const k = keyOf(q.ax, q.ex, q.ey, q.base + q.lvl * WALL_H), p = at.get(k);
+        if (!p) { at.set(k, q); continue; }
+        // (una puerta entre los dos se respeta; si no, la más resistente)
+        const keep = isDoor(q) && !isDoor(p) || (isDoor(q) === isDoor(p) && q.max > p.max) ? q : p, lose = keep === q ? p : q;
+        at.set(k, keep); swap.set(lose, keep);
+        if (!isDoor(keep)) solid.add(keep);
+    }
+    const last = (q) => { while (swap.has(q)) q = swap.get(q); return q; };
+    // Lo que se dibuja en el plano de la pared (sus dos capas, marcos, cristales, postigos, zócalo…)
+    const onWall = (it, q) => {
+        if (it.mdl || it.prop || Math.max(it[3], it[4], it[5]) > CELL * 1.6) return false;
+        const pl = q.ax === 'v' ? it[0] - X0 - q.ex * CELL : it[2] - Z0 - q.ey * CELL, y = q.base + q.lvl * WALL_H;
+        return Math.abs(pl) < 0.7 && it[1] + it[4] < y + WALL_H + 0.05;
+    };
+    const inner = new Map();   // pared que queda -> una caja de su cara de dentro por cada lado
+    const wall = new Set([...swap.keys(), ...solid]);
+    for (const [k, list] of towns.kit.items) {
+        const out = [];
+        for (const it of list) {
+            const q = it[12];
+            if (!q || !wall.has(q)) { out.push(it); continue; }
+            const to = last(q);
+            if (onWall(it, q) && (solid.has(to) || q !== to)) {
+                if (solid.has(to) && k === 'box|room') {
+                    const off = to.ax === 'v' ? it[0] - X0 - to.ex * CELL : it[2] - Z0 - to.ey * CELL, s = off < 0 ? 0 : 1;
+                    if (!inner.has(to)) inner.set(to, []);
+                    inner.get(to)[s] ||= it;
+                }
+                continue;
+            }
+            it[12] = to;
+            out.push(it);
+        }
+        towns.kit.items.set(k, out);
+    }
+    const room = towns.kit.items.get('box|room');
+    for (const q of solid) {
+        q.hole = null;
+        const sides = inner.get(q) || [];
+        for (const s of [0, 1]) {
+            const from = sides[s] || sides[1 - s];
+            if (!from) continue;
+            const c = from.slice(), n = (s ? 1 : -1) * 0.075, m = (e) => (e + 0.5) * CELL;
+            const v = q.ax === 'v';
+            c[0] = X0 + (v ? q.ex * CELL + n : m(q.ex)); c[2] = Z0 + (v ? m(q.ey) : q.ey * CELL + n);
+            c[1] = q.base + q.lvl * WALL_H; c[3] = v ? 0.15 : CELL; c[4] = WALL_H; c[5] = v ? CELL : 0.15;
+            c[7] = c[8] = c[9] = 0; c[12] = q; c.el = from.el;
+            room.push(c);
+        }
+    }
+    towns.mapPieces = towns.mapPieces.filter(q => !swap.has(q));
+    // Tapias: fuera el tramo que va pegado a la pared de un edificio
+    const gone = new Set();
+    for (const g of towns.props) {
+        if (g.on) g.on = [...new Set(g.on.map(last))];
+        if (g.name !== 'brickWall') continue;
+        const it = g.items.reduce((a, b) => (b[3] * b[4] * b[5] > a[3] * a[4] * a[5] ? b : a));
+        const n = Math.round(it[8] / (PI / 2));
+        if (Math.abs(it[8] - n * PI / 2) > 0.01) continue;
+        const w = n % 2 ? it[5] : it[3], d = n % 2 ? it[3] : it[5], ax = w > d ? 'h' : 'v', len = Math.max(w, d);
+        const pl = (ax === 'v' ? it[0] - X0 : it[2] - Z0) / CELL, e = Math.round(pl), c = (ax === 'v' ? it[2] - Z0 : it[0] - X0) / CELL;
+        if (Math.abs(pl - e) * CELL > 0.7) continue;
+        let cover = 0;
+        for (const q of towns.mapPieces) {
+            if (q.kind !== 'wall' || q.ax !== ax || (ax === 'v' ? q.ex : q.ey) !== e || Math.abs(q.base + q.lvl * WALL_H + 2 - it[1] - it[4] / 2) > 3) continue;
+            const t = ax === 'v' ? q.ey : q.ex, h = len / 2 / CELL;
+            cover += Math.max(0, Math.min(t + 1, c + h) - Math.max(t, c - h)) * CELL;
+        }
+        if (cover > len * 0.8) gone.add(g);
+    }
+    if (gone.size) {
+        towns.props = towns.props.filter(g => !gone.has(g));
+        for (const [k, l] of towns.kit.items) towns.kit.items.set(k, l.filter(it => !gone.has(it.prop)));
+        towns.parts = towns.kit.items;
+    }
 }
 export const elementTransform = (e, t, pivot) => makeXform(e, t, pivot);
 

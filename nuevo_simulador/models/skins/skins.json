@@ -1,0 +1,71 @@
+[
+  { "id": "brasa", "name": "Brasa", "visible": false, "styles": [
+      { "id": "escarcha", "name": "Fragua fría", "visible": false },
+      { "id": "carbon", "name": "Carbón", "visible": false }
+  ] },
+  { "id": "marejada", "name": "Marejada", "visible": false, "styles": [
+      { "id": "abisal", "name": "Abisal", "visible": false },
+      { "id": "coral", "name": "Coral", "visible": false }
+  ] },
+  { "id": "farolero", "name": "Farolero", "visible": false, "styles": [
+      { "id": "luna", "name": "Luna nueva", "visible": false },
+      { "id": "verbena", "name": "Verbena", "visible": false }
+  ] },
+  { "id": "zumbia", "name": "Zumbia", "visible": false, "styles": [
+      { "id": "azul", "name": "Abejorro azul", "visible": false },
+      { "id": "tostada", "name": "Miel tostada", "visible": false }
+  ] },
+  { "id": "estafeta", "name": "Estafeta", "visible": false, "styles": [
+      { "id": "nocturno", "name": "Correo nocturno", "visible": false },
+      { "id": "selva", "name": "Ruta de la selva", "visible": false }
+  ] },
+  { "id": "maceta", "name": "Maceta", "visible": false, "styles": [
+      { "id": "cactus", "name": "Desierto", "visible": false },
+      { "id": "otono", "name": "Otoño", "visible": false }
+  ] },
+  { "id": "nimbo", "name": "Nimbo", "visible": false, "styles": [
+      { "id": "tormenta", "name": "Tormenta", "visible": false },
+      { "id": "amanecer", "name": "Amanecer", "visible": false }
+  ] },
+  { "id": "tictac", "name": "Tictac", "visible": false, "styles": [
+      { "id": "esmeralda", "name": "Esmeralda y plata", "visible": false },
+      { "id": "pendulo", "name": "Reloj de pared", "visible": false }
+  ] },
+  { "id": "voltio", "name": "Voltio", "visible": false, "styles": [
+      { "id": "alta", "name": "Alta tensión", "visible": false },
+      { "id": "chicle", "name": "Chicle", "visible": false }
+  ] },
+  { "id": "musgo", "name": "Musgo", "visible": false, "styles": [
+      { "id": "hojarasca", "name": "Hojarasca", "visible": false },
+      { "id": "nevado", "name": "Bosque nevado", "visible": false }
+  ] },
+  { "id": "cornisa", "name": "Cornisa", "visible": false, "styles": [
+      { "id": "neon", "name": "Luces de azotea", "visible": false },
+      { "id": "arenisca", "name": "Arenisca", "visible": false }
+  ] },
+  { "id": "Agente_del_caos", "name": "Agente del caos", "visible": true, "file": "Agente_del_caos.glb" },
+  { "id": "Artillera_del_BRUTO", "name": "Artillera del B.R.U.T.O.", "visible": true, "file": "Artillera_del_BRUTO.glb" },
+  { "id": "Aura", "name": "Aura", "visible": true, "file": "Aura.glb" },
+  { "id": "Azar", "name": "Azar", "visible": true, "file": "Azar.glb" },
+  { "id": "Birdie", "name": "Birdie", "visible": true, "file": "Birdie.glb" },
+  { "id": "Bombardera_brillante", "name": "Bombardera brillante", "visible": true, "file": "Bombardera_brillante.glb" },
+  { "id": "Bombardera_chicle", "name": "Bombardera chicle", "visible": true, "file": "Bombardera_chicle.glb" },
+  { "id": "Bombardera_oscura", "name": "Bombardera oscura", "visible": true, "file": "Bombardera_oscura.glb" },
+  { "id": "Bruja_surfera_SURF_DEMON", "name": "Bruja surfera - SURF DEMON", "visible": true, "file": "Bruja_surfera_SURF_DEMON.glb" },
+  { "id": "Bruja_surfera", "name": "Bruja surfera", "visible": true, "file": "Bruja_surfera.glb" },
+  { "id": "Caballero_negro", "name": "Caballero negro", "visible": true, "file": "Caballero_negro.glb" },
+  { "id": "Comandante_comodona", "name": "Comandante comodona", "visible": true, "file": "Comandante_comodona.glb" },
+  { "id": "Criogenica", "name": "Criogénica", "visible": true, "file": "Criogénica.glb" },
+  { "id": "Demonio_militar", "name": "Demonio militar", "visible": true, "file": "Demonio_militar.glb" },
+  { "id": "Demonio_militar_PINK", "name": "Demonio militar - PINK", "visible": true, "file": "Demonio_militar_PINK.glb" },
+  { "id": "Deriva", "name": "Deriva", "visible": true, "file": "Deriva.glb" },
+  { "id": "Diana_PIXEL_HEART", "name": "Diana - PIXEL HEART", "visible": true, "file": "Diana_PIXEL_HEART.glb" },
+  { "id": "Diana", "name": "Diana", "visible": true, "file": "Diana.glb" },
+  { "id": "Dinamo", "name": "Dinamo", "visible": true, "file": "Dinamo.glb" },
+  { "id": "Enfoque", "name": "Enfoque", "visible": true, "file": "Enfoque.glb" },
+  { "id": "Enviada", "name": "Enviada", "visible": true, "file": "Enviada.glb" },
+  { "id": "Lider_del_equipo_arrumacos", "name": "Líder del equipo arrumacos", "visible": true, "file": "Líder_del_equipo_arrumacos.glb" },
+  { "id": "Lider_del_equipo_azul", "name": "Líder del equipo azul", "visible": true, "file": "Lider_del_equipo_azul.glb" },
+  { "id": "Palito_de_pescado", "name": "Palito de pescado", "visible": true, "file": "Palito_de_pescado.glb" },
+  { "id": "Silencio_Agente_doble_SHADOW_HUSH", "name": "Silencio Agente doble - SHADOW HUSH", "visible": true, "file": "Silencio_Agente_doble_SHADOW_HUSH.glb" }
+]

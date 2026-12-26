@@ -1704,7 +1704,8 @@ export function generateWorldData() {
             try { applyItemEdits(edits?.items); } catch (e) { console.warn('[Mundo] Items editados ilegibles:', e); }
             try { applyAreaEdits(edits?.config?.areas); } catch (e) { console.warn('[Mundo] Áreas de ciudades ilegibles:', e); }
             // Casas y objetos movidos, copiados o quitados en el editor
-            if (edits?.elements) try { applyElementEdits(towns, edits.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
+            // (y, aunque no haya cambios, se quitan las paredes dobles de los edificios pegados)
+            try { applyElementEdits(towns, edits?.elements); } catch (e) { console.warn('[Mundo] Elementos editados ilegibles:', e); }
             try {
                 const delta = await decodeRelief(edits?.relief, NV);
                 if (delta) for (let k = 0; k < heights.length; k++) heights[k] += delta[k];

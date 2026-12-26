@@ -15,3 +15,6 @@
 *.wav    binary
 *.glb    binary
 *.piskel binary
+
+# Los .bat de Windows, con CRLF
+*.bat    text eol=crlf

@@ -3,22 +3,23 @@
 // como los quiere el visor: mango en +Z y cabeza extendida en Y (ver Viewer3D.pickPose y Picks3D.js).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { at, cyl, cone, box, leaf, gear } from './Outfit3D.js';
+import { at, cyl, cone, box, leaf, gear, finish, markFinish, pieceMaterial } from './Outfit3D.js';
+import { recolor } from './castStyles.js';
 
 const PI = Math.PI, H = [PI / 2, 0, 0], X = [0, 0, PI / 2];
 // (menos caras que en los personajes: son piezas pequeñas y las llevan todos)
-const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, r < 0.03 ? 7 : 12, r < 0.03 ? 5 : 8).scale(...s), p, rot);
-const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, r < 0.015 ? 5 : 7, R < 0.06 ? 12 : 20).scale(...s), p, rot);
-const cap = (r, l, p, rot) => at(new THREE.CapsuleGeometry(r, l, 3, 8), p, rot);
-const bar = (x0, y0, x1, y1, r0, r1, z = 0) => cyl(r1, r0, Math.hypot(x1 - x0, y1 - y0), [(x0 + x1) / 2, (y0 + y1) / 2, z], [0, 0, Math.atan2(x0 - x1, y1 - y0)], 9);
+const sph = (r, p, s = [1, 1, 1], rot) => at(new THREE.SphereGeometry(r, r < 0.03 ? 8 : 20, r < 0.03 ? 6 : 14).scale(...s), p, rot);
+const tor = (R, r, p, rot, s = [1, 1, 1]) => at(new THREE.TorusGeometry(R, r, r < 0.015 ? 6 : 9, R < 0.06 ? 18 : 30).scale(...s), p, rot);
+const cap = (r, l, p, rot) => at(new THREE.CapsuleGeometry(r, l, 5, 14), p, rot);
+const bar = (x0, y0, x1, y1, r0, r1, z = 0) => cyl(r1, r0, Math.hypot(x1 - x0, y1 - y0), [(x0 + x1) / 2, (y0 + y1) / 2, z], [0, 0, Math.atan2(x0 - x1, y1 - y0)], 14);
 // Silueta con grosor y bisel: pts en el plano XY
 function slab(pts, d, holes = []) {
     const s = new THREE.Shape(pts.map(p => new THREE.Vector2(...p)));
     for (const h of holes) s.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(...p))));
-    return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1, curveSegments: 10 }).translate(0, 0, -d / 2);
+    return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 3, curveSegments: 14 }).translate(0, 0, -d / 2);
 }
 // Punta curva de sección redonda que se afina: sigue un arco de centro (cx, cy) y radio R de a0 a a1
-function claw(cx, cy, R, a0, a1, r0, r1, n = 9) {
+function claw(cx, cy, R, a0, a1, r0, r1, n = 13) {
     const out = [];
     for (let i = 0; i < n; i++) {
         const f = (k) => a0 + (a1 - a0) * k / n, p = (a) => [cx + Math.cos(a) * R, cy + Math.sin(a) * R], w = (k) => r0 + (r1 - r0) * k / n;
@@ -103,24 +104,32 @@ const PICKS = {
         a('#f4ead8', [cyl(0.015, 0.018, 0.09, [0.14, 0.97, 0.01]), cyl(0.012, 0.014, 0.06, [0.2, 0.93, -0.03])]); a('#d9583b', [at(new THREE.SphereGeometry(0.05, 14, 8, 0, PI * 2, 0, PI / 2), [0.14, 1.0, 0.01]), at(new THREE.SphereGeometry(0.036, 14, 8, 0, PI * 2, 0, PI / 2), [0.2, 0.95, -0.03])]);
         a('#3f2c1d', [-0.14, -0.07, 0, 0.07].map(y => tor(0.043, 0.012, [0.005, y, 0], H)));
     },
+    cornisa(a) {    // gancho de azotea: garfio de acero a un lado, cuña al otro y cuerda enrollada en el mango
+        a('#1f6f78', [cyl(0.03, 0.037, 1.0, [0, 0.27, 0]), sph(0.045, [0, -0.24, 0])]); a('#ef6a5a', [-0.14, -0.07, 0, 0.07, 0.14].map(y => tor(0.038, 0.013, [0, y, 0], H)));
+        a('#8fb7c9', [...claw(-0.03, 0.56, 0.28, PI / 2, PI + 0.15, 0.05, 0.01), slab([[0.03, 0.05], [0.2, 0.075], [0.31, 0.13], [0.33, 0], [0.31, -0.13], [0.2, -0.075], [0.03, -0.05]], 0.03).translate(0, 0.83, 0)]);
+        a('#3d4450', [cyl(0.055, 0.055, 0.15, [0, 0.83, 0]), sph(0.056, [0, 0.905, 0], [1, 0.5, 1])]); a('#ef6a5a', [tor(0.058, 0.012, [0, 0.785, 0], H), tor(0.058, 0.012, [0, 0.875, 0], H)]);
+        a('#f4c95d', [0.36, 0.4, 0.44, 0.48, 0.52].map((y, i) => tor(0.046 + (i % 2) * 0.006, 0.02, [0, y, 0], H))); a('#f4c95d', [bar(0.05, 0.36, 0.1, 0.2, 0.013, 0.013), sph(0.022, [0.1, 0.19, 0])]);
+        a('#ef6a5a', at(new THREE.TorusGeometry(0.036, 0.009, 8, 20).scale(0.8, 1.4, 1), [0.045, 0.63, 0], [0, 0, 0.3]));
+    },
 };
 
-const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide });
+const mat = pieceMaterial(1.5, 'position.yzx');
 const cache = new Map();
-// Pico de un personaje (id de CAST_LIST): grupo nuevo con la geometría compartida
+// Pico de un personaje (id de CAST_LIST, con su estilo si lleva: 'brasa@escarcha'): grupo nuevo con la geometría compartida
 export function castPick(id) {
-    if (!PICKS[id]) return null;
+    const make = PICKS[id.split('@')[0]], re = recolor(id);
+    if (!make) return null;
     let g = cache.get(id);
     if (!g) {
         const list = [];
-        PICKS[id]((color, geos, glow = 1) => {
-            const c = new THREE.Color(color).multiplyScalar(glow);
+        make((color, geos, glow = 1) => {
+            const c = new THREE.Color(re(color)).multiplyScalar(glow), mk = finish(color, glow, [0.5, 0, 0]);
             for (let q of [].concat(geos)) {
                 q.deleteAttribute('uv'); if (q.index) q = q.toNonIndexed(); q.clearGroups();
                 const col = new Float32Array(q.attributes.position.count * 3);
                 for (let i = 0; i < col.length; i += 3) c.toArray(col, i);
                 q.setAttribute('color', new THREE.BufferAttribute(col, 3));
-                list.push(q);
+                list.push(markFinish(q, mk));
             }
         });
         g = mergeGeometries(list);

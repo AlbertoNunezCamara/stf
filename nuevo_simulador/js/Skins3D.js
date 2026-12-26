@@ -8,7 +8,7 @@
 // personaje (derribado, caída libre…) y sus brazos marcan dónde van las manos con el arma (las manos
 // del esqueleto se llevan allí con IK de dos huesos).
 import * as THREE from 'three';
-import { getSkin, activeList, CAST_LIST, castOf } from './SkinStore.js';
+import { getSkin, activeList, CAST_LIST, castOf, gearOf } from './SkinStore.js';
 import { dress } from './Outfit3D.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
@@ -47,6 +47,13 @@ function tokens(name) {
     return name.replace(/^mixamorig\d*[:_]?/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])(\d)/g, '$1 $2')
         .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
+// Falange de cualquier esqueleto -> nombre en el maniquí (LeftHandIndex1, index_01_l_2… -> index_01_l), o null
+function fingerOf(name) {
+    const t = tokens(name), f = t.map(w => /^(index|middle|ring|pinky|little|thumb)$/.exec(w)).find(Boolean), n = t.find(w => /^\d+$/.test(w));
+    const side = t.includes('l') || t.includes('left') ? 'l' : t.includes('r') || t.includes('right') ? 'r' : null;
+    if (!f || !side || !(+n >= 1 && +n <= 3) || t.some(w => /^(metacarpal|deform|twist|end|toe|foot)$/.test(w))) return null;
+    return `${f[1] === 'little' ? 'pinky' : f[1]}_0${+n}_${side}`;
+}
 export function canonOf(name) {
     const t = tokens(name), has = (w) => t.includes(w);
     if (t.some(w => ['end', 'nub', 'top', 'twist', 'roll', 'ik', 'pole', 'target', 'ctrl', 'mch', 'helper', 'tip', 'leaf'].includes(w))) return null;
@@ -69,19 +76,31 @@ export function canonOf(name) {
     if (has('spine') || has('chest') || has('torso') || has('abdomen')) return 'spine';
     return null;
 }
+// Huesos auxiliares (corrigen el volumen de una articulación, ropa que se mueve…): nunca son el hueso principal
+const HELPER = /^(disc|deform|corrective|correctives|volume|sub|subthigh|split|dyn|attach|support|socket|bck|fwd|jiggle|phys)$/;
+const isHelper = (name) => { const t = tokens(name); return t.some(w => HELPER.test(w)) || (t.includes('base') && !t.includes('toe')); };
+const nameOf = (b) => b.userData.name || b.name;      // (el cargador cambia los nombres repetidos: root -> root_1)
+const under = (b, a) => { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; };
 // { canónico: hueso } de una skin (los de la columna se reparten en spine_01..03 por orden)
 export function mapBones(bones) {
-    const map = {}, spines = [];
-    for (const b of bones) {
-        if (MAIN.includes(b.name)) { map[b.name] = b; continue; }
-    }
+    const map = {}, spines = [], cands = {};
+    for (const b of bones) if (MAIN.includes(b.name)) map[b.name] = b;
     if (MAIN.every(n => map[n])) return { map, native: true };
     for (const k of Object.keys(map)) delete map[k];
+    // Primero, los que se llaman justo así; luego los que lo parecen, y los auxiliares solo si no hay otro.
+    // (dentro de cada grupo, en orden de jerarquía: el primero es el más cercano al tronco)
+    const rank = (b, c) => nameOf(b).toLowerCase() === c.toLowerCase() ? 0 : isHelper(nameOf(b)) ? 2 : 1;
     for (const b of bones) {
-        const c = canonOf(b.name);
+        const c = canonOf(nameOf(b));
         if (!c) continue;
-        if (c === 'spine') { spines.push(b); continue; }
-        if (!map[c]) map[c] = b;     // (en orden de jerarquía: el primero es el más cercano al tronco)
+        if (c === 'spine') { if (!isHelper(nameOf(b))) spines.push(b); continue; }
+        (cands[c] ||= []).push(b);
+    }
+    for (const [c, l] of Object.entries(cands)) { l.sort((x, y) => rank(x, c) - rank(y, c)); map[c] = l[0]; }
+    // Piernas y brazos: tres huesos que cuelguen uno de otro (muslo > pantorrilla > pie)
+    for (const s of ['l', 'r']) for (const [A, B, C] of [['thigh_', 'calf_', 'foot_'], ['upperarm_', 'lowerarm_', 'hand_']]) {
+        const [as, bs, cs] = [A, B, C].map(n => cands[n + s] || []);
+        out: for (const c of cs) for (const b of bs) if (under(c, b)) for (const a of as) if (under(b, a)) { map[A + s] = a; map[B + s] = b; map[C + s] = c; break out; }
     }
     if (spines.length) {
         map.spine_01 = spines[0];
@@ -131,14 +150,78 @@ const baseReady = (async () => {
 export const skinsReady = (async () => {
     await baseReady;
     if (lib.ready) {
-        const ids = new Set([...await activeList('skins', 'me'), ...await activeList('skins', 'bots')]);
-        for (const id of ids) if (!lib.skins.has(id) && !CAST_LIST.some(c => c.id === id)) await loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e));
+        const load = (ids) => Promise.all(ids.filter(id => !skinLoaded(id)).map(id => loadStoredSkin(id).catch(e => console.warn('Skin no válida', id, e))));
+        await load(await activeList('skins', 'me'));
+        // Las de los bots, a la vez y sin esperar más de 8 s: con una conexión lenta, las que falten salen en la siguiente partida
+        await Promise.race([load(await activeList('skins', 'bots')), new Promise(r => setTimeout(r, 8000))]);
     }
     lib.all = true;
     return lib.ready;
 })();
 export const skinsLoaded = () => lib.ready && lib.all;
+export const skinLoaded = (id) => lib.skins.has(id) || !!castOf(id);
 export const loadedSkinIds = () => [...lib.skins.keys(), ...CAST_LIST.map(c => c.id)];
+
+// ---------- Piezas con su propio esqueleto (cascos, gafas, pelo) ----------
+const topBone = (b) => { let t = b; for (let p = b.parent; p; p = p.parent) if (p.isBone) t = p; return t; };
+// Huesos del esqueleto principal: el que tiene el cuerpo (el modelo puede traer uno más por cada accesorio)
+function mainBones(bones) {
+    const groups = new Map();
+    for (const b of bones) { const t = topBone(b); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(b); }
+    if (groups.size < 2) return bones;
+    const l = [...groups.values()].map(g => ({ g, miss: missingBones(mapBones(g).map).length })).sort((x, y) => x.miss - y.miss || y.g.length - x.g.length);
+    return l[0].miss ? bones : l[0].g;       // (si el cuerpo está repartido, todos juntos)
+}
+// Une al cuerpo lo que va suelto. Cada hueso del accesorio sigue al del cuerpo que se llama igual; lo que no
+// tiene pareja (un casco con un solo hueso, una malla sin huesos) va con el hueso que tenga más cerca. Muchos
+// cascos se modelan con el origen en la cabeza y salen en el suelo: esos se suben antes hasta ella.
+function joinParts(scene, bones, map) {
+    const main = new Set(bones), byName = new Map(), box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const b of bones) if (!byName.has(nameOf(b).toLowerCase())) byName.set(nameOf(b).toLowerCase(), b);
+    const twin = (b) => { const n = nameOf(b).toLowerCase(), m = byName.get(n) || byName.get(n.replace(/[._]\d+$/, '')); return m && /^(root|armature|attach|reference)$/.test(nameOf(m).toLowerCase()) ? null : m; };
+    const head = map.Head.getWorldPosition(new THREE.Vector3()), feet = map.foot_l.getWorldPosition(new THREE.Vector3()).add(map.foot_r.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+    const tall = head.y - feet.y;
+    const isMain = (o) => o.isSkinnedMesh ? o.skeleton.bones.some(b => main.has(b)) : (() => { for (let p = o.parent; p; p = p.parent) if (main.has(p)) return true; return false; })();
+    const loose = [];
+    scene.traverse(o => { if (o.isMesh && !isMain(o)) loose.push(o); });
+    // Lo que se mueve entero -> sus mallas (con varios materiales hay varias por pieza). Se apunta antes de
+    // mover nada: una vez colgada del cuerpo, el hueso más alto de la pieza ya sería el del cuerpo.
+    const units = new Map();
+    for (const o of loose) {
+        const unit = o.isSkinnedMesh && o.skeleton.bones.length ? topBone(o.skeleton.bones[0]) : o;
+        if (!units.has(unit)) units.set(unit, []);
+        units.get(unit).push(o);
+    }
+    for (const [unit, group] of units) {
+        const own = group.flatMap(q => q.isSkinnedMesh ? q.skeleton.bones : []);
+        if (own.some(twin)) {
+            // (de fuera adentro no: primero se apuntan las parejas y luego se cuelga cada hueso de la suya)
+            const all = new Set(group.flatMap(q => q.skeleton.bones));
+            const pairs = [...all].map(b => { let m = null; for (let p = b; p && !m; p = p.parent) if (p.isBone) m = twin(p); return [b, m, !!twin(b)]; });
+            for (const [b, m, same] of pairs) if (same || !m) (m || map.Head).attach(b);
+            continue;
+        }
+        box.makeEmpty();
+        for (const q of group) box.union(new THREE.Box3().setFromObject(q, true));
+        if (box.isEmpty()) continue;
+        const c = box.getCenter(new THREE.Vector3()), origin = unit.getWorldPosition(new THREE.Vector3());
+        // En el suelo y pequeño, alrededor de su origen: es una pieza de la cabeza
+        if (c.y - feet.y < tall * 0.3 && box.getSize(v).y < tall * 0.45 && Math.hypot(origin.x - feet.x, origin.z - feet.z) < tall * 0.25 && Math.abs(c.y - origin.y) < tall * 0.25) {
+            const p = unit.parent, to = origin.add(head).sub(unit.getWorldPosition(new THREE.Vector3()));
+            unit.position.copy(p.worldToLocal(to)); unit.updateMatrixWorld(true);
+            map.Head.attach(unit);
+            continue;
+        }
+        let best = map.Head, bd = Infinity;
+        for (const n of ['Head', 'neck_01', 'spine_03', 'spine_01', 'pelvis', 'hand_l', 'hand_r', 'foot_l', 'foot_r', 'calf_l', 'calf_r', 'thigh_l', 'thigh_r', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r']) {
+            if (!map[n]) continue;
+            const d = c.y >= head.y ? (n === 'Head' ? 0 : 1) : map[n].getWorldPosition(v).distanceTo(c);
+            if (d < bd) { bd = d; best = map[n]; }
+        }
+        best.attach(unit);
+    }
+    scene.updateMatrixWorld(true);
+}
 
 const REF = { head: 0 };   // altura del hueso de la cabeza del maniquí (unidades del muñeco)
 // Normaliza una escena con esqueleto: de pie, mirando a +Z (la izquierda en +X), pies en 0, altura SKIN_H
@@ -150,10 +233,14 @@ function prepare(scene) {
     if (!skinned) throw new Error('El modelo no tiene esqueleto (SkinnedMesh)');
     const bones = [];
     scene.traverse(o => { if (o.isBone) bones.push(o); });
-    const { map, native } = mapBones(bones);
+    const body = mainBones(bones);
+    let { map, native } = mapBones(body);
     const miss = missingBones(map);
     if (miss.length) throw new Error('Faltan huesos: ' + miss.join(', '));
+    // (los mismos nombres que el maniquí no bastan: con otros ejes, sus animaciones doblarían los huesos al revés)
+    if (native && lib.src) native = MAIN.every(n => map[n].quaternion.angleTo(lib.src.map[n].quaternion) < 0.35);
     holder.updateMatrixWorld(true);
+    joinParts(scene, body, map);
     // Orientación: la izquierda (thigh_l) hacia +X
     const wl = map.thigh_l.getWorldPosition(new THREE.Vector3()), wr = map.thigh_r.getWorldPosition(new THREE.Vector3());
     const side = wl.sub(wr); side.y = 0;
@@ -182,6 +269,55 @@ function prepare(scene) {
 
 // ---------- Retargeting (se hace una vez al cargar la skin) ----------
 const FPS = 30;
+// Primer hueso de los dedos de una mano: { index, middle, pinky } (para saber cómo está puesta la palma)
+function knuckles(root, side) {
+    const out = {};
+    root.traverse(o => {
+        if (!o.isBone) return;
+        const t = tokens(o.name);
+        if (t.includes('metacarpal') || !(t.includes('01') || t.includes('1')) || !(t.includes(side) || t.includes(side === 'l' ? 'left' : 'right'))) return;
+        for (const [k, re] of [['index', /^index/], ['middle', /^middle/], ['pinky', /^(pinky|little)/]]) if (!out[k] && t.some(w => re.test(w))) out[k] = o;
+    });
+    return out;
+}
+// Orientación de la mano en el mundo: hacia los dedos y a lo ancho de la palma (null si no hay dedos)
+function palmBasis(root, hand, side) {
+    const k = knuckles(root, side);
+    if (!hand || !k.index || !k.middle || !k.pinky) return null;
+    const p = (o) => o.getWorldPosition(new THREE.Vector3());
+    const x = p(k.middle).sub(p(hand)).normalize(), y = p(k.index).sub(p(k.pinky));
+    y.addScaledVector(x, -y.dot(x));
+    if (y.lengthSq() < 1e-10) return null;
+    y.normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
+}
+const boneChild = (b) => b.children.find(o => o.isBone);
+// Dedos cerrados de una skin con otro esqueleto: los del maniquí, pasados a los ejes de sus huesos.
+// Los dos esqueletos en reposo; RH: giro que lleva cada mano de la skin a como la tiene el maniquí
+function retargetGrip(sRoot, dRoot, RH) {
+    const wq = (o) => o.getWorldQuaternion(new THREE.Quaternion()), wp = (o) => o.getWorldPosition(new THREE.Vector3());
+    const out = {}, grip = new Map(), world = new Map();
+    const srcGrip = (b) => {      // giro de mundo del dedo del maniquí con la mano cerrada (la mano, en reposo)
+        if (!lib.grip[b.name]) return wq(b);
+        if (!grip.has(b)) grip.set(b, srcGrip(b.parent).multiply(lib.grip[b.name]));
+        return grip.get(b).clone();
+    };
+    dRoot.traverse(b => {
+        if (!b.isBone) return;
+        const name = fingerOf(b.name), side = name && name.slice(-1), sb = name && lib.grip[name] && sRoot.getObjectByName(name);
+        if (!sb || !RH[side] || out[b.name]) return;
+        const pw = world.get(b.parent) || RH[side].clone().multiply(wq(b.parent));
+        const r = RH[side].clone(), dc = boneChild(b), sc = boneChild(sb);
+        if (dc && sc) {
+            const dd = wp(dc).sub(wp(b)).normalize().applyQuaternion(r), sd = wp(sc).sub(wp(sb)).normalize();
+            r.premultiply(new THREE.Quaternion().setFromUnitVectors(dd, sd));
+        } else if (world.has(b.parent)) r.copy(world.get('r' + b.parent.uuid));   // (la punta, como la falange anterior)
+        const w = srcGrip(sb).multiply(wq(sb).invert()).multiply(r).multiply(wq(b));
+        world.set(b, w); world.set('r' + b.uuid, r);
+        out[b.name] = pw.invert().multiply(w);
+    });
+    return out;
+}
 function retarget(dst) {
     const src = lib.src, out = {};
     const sClone = SkeletonUtils.clone(src.holder), dClone = SkeletonUtils.clone(dst.holder);
@@ -202,6 +338,21 @@ function retarget(dst) {
         }
         rest[n] = { s0inv: wq(sB[n]).invert(), d0: wq(dB[n]), R };
     }
+    // Manos: la palma como la del maniquí (la skin puede venir con los brazos bajados o las palmas de otra
+    // manera), y el antebrazo gira con ella para que no se retuerza la muñeca. Sin dedos, la mano sigue al antebrazo
+    const RH = {};
+    for (const side of ['l', 'r']) {
+        const h = 'hand_' + side, lo = 'lowerarm_' + side;
+        if (!rest[h] || !rest[lo]) continue;
+        const ps = palmBasis(sClone, sB[h], side), pd = palmBasis(dClone, dB[h], side);
+        if (ps && pd) {
+            rest[h].R.copy(ps).multiply(pd.invert());
+            const dd = wp(dB[h]).sub(wp(dB[lo])).normalize().applyQuaternion(rest[h].R), sd = wp(sB[h]).sub(wp(sB[lo])).normalize();
+            rest[lo].R.setFromUnitVectors(dd, sd).multiply(rest[h].R);
+        } else rest[h].R.copy(rest[lo].R);
+        RH[side] = rest[h].R;
+    }
+    dst.grip = retargetGrip(sClone, dClone, RH);
     const hipsH = Math.max(0.01, wp(dB.pelvis).y) / Math.max(0.01, wp(sB.pelvis).y);
     const sPel0 = wp(sB.pelvis), dPel0 = wp(dB.pelvis);
     // Orden de jerarquía del esqueleto destino (padres antes que hijos)
@@ -210,6 +361,37 @@ function retarget(dst) {
     const restLocal = new Map(dBones.map(b => [b, b.quaternion.clone()]));
     const pelParentInv = new THREE.Matrix4().copy(dB.pelvis.parent.matrixWorld).invert();
     const topParentQ = new Map(dBones.map(b => [b, b.parent && !b.parent.isBone ? wq(b.parent) : null]));
+    // Auxiliares de cadera y rodilla: en su juego los mueve un programa; aquí van a medio camino entre los dos
+    // huesos de la articulación (quietos, al doblar la pierna sacaban picos). [hueso, de, a, reposo…]
+    const helpers = [], restM = new Map(dBones.map(b => [b, b.matrixWorld.clone()]));
+    const nearest = (b) => { let p = b.parent; while (p && !canonOfBone.has(p)) p = p.parent; return p && canonOfBone.get(p); };
+    for (const b of dBones) {
+        if (canonOfBone.has(b) || helpers.some(h => under(b, h.b))) continue;
+        const t = tokens(b.name), s = t.includes('l') || t.includes('left') ? 'l' : t.includes('r') || t.includes('right') ? 'r' : null;
+        if (!s || t.includes('ik') || t.includes('dyn')) continue;
+        const near = nearest(b), knee = t.includes('knee') && (near === 'calf_' + s || near === 'thigh_' + s), hip = near === 'pelvis' && t.some(w => /^(thigh|leg|upleg|hip|glute|butt)$/.test(w));
+        if (knee || hip) helpers.push({ b, A: dB[knee ? 'thigh_' + s : 'pelvis'], B: dB[knee ? 'calf_' + s : 'thigh_' + s], q: [], p: [] });
+    }
+    const rot = (m) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(m));
+    function helperTracks(times, qv, pv) {
+        const n = times.length;
+        for (const h of helpers) { h.q = new Float32Array(n * 4); h.p = new Float32Array(n * 3); }
+        for (let f = 0; f < n; f++) {
+            for (const k of used) dB[k].quaternion.fromArray(qv[k], f * 4);
+            dB.pelvis.position.fromArray(pv, f * 3);
+            dClone.updateMatrixWorld(true);
+            for (const h of helpers) {
+                const turn = (o) => rot(o.matrixWorld).multiply(rot(restM.get(o)).invert());
+                const R = turn(h.A).slerp(turn(h.B), 0.5), J0 = new THREE.Vector3().setFromMatrixPosition(restM.get(h.B)), M0 = restM.get(h.b);
+                const p = new THREE.Vector3().setFromMatrixPosition(M0).sub(J0).applyQuaternion(R).add(wp(h.B));
+                R.multiply(rot(M0));
+                h.b.parent.worldToLocal(p).toArray(h.p, f * 3);
+                rot(h.b.parent.matrixWorld).invert().multiply(R).toArray(h.q, f * 4);
+            }
+        }
+        for (const b of dBones) b.quaternion.copy(restLocal.get(b));
+        return helpers.flatMap(h => [new THREE.QuaternionKeyframeTrack(h.b.name + '.quaternion', times, h.q), new THREE.VectorKeyframeTrack(h.b.name + '.position', times, h.p)]);
+    }
     const mixer = new THREE.AnimationMixer(sClone);
     for (const [key, clip] of Object.entries(lib.clips)) {
         const act = mixer.clipAction(clip); act.play();
@@ -234,9 +416,11 @@ function retarget(dst) {
             const off = wp(sB.pelvis).sub(sPel0).multiplyScalar(hipsH).add(dPel0).applyMatrix4(pelParentInv);
             off.toArray(pv, f * 3);
         }
+        const extra = helpers.length ? helperTracks(times, qv, pv) : [];
         act.stop(); mixer.uncacheAction(clip);
         const tracks = used.map(n => new THREE.QuaternionKeyframeTrack(dst.names[n] + '.quaternion', times, qv[n]));
         tracks.push(new THREE.VectorKeyframeTrack(dst.names.pelvis + '.position', times, pv));
+        tracks.push(...extra);
         out[key] = new THREE.AnimationClip(clip.name, clip.duration, tracks);
     }
     return out;
@@ -252,11 +436,26 @@ export async function parseSkin(data) {
     s.clips = s.native ? lib.clips : retarget(s);
     return s;
 }
-export async function loadStoredSkin(id) {
+// Estilo que solo cambia dibujos: { nombre del material: dirección de la imagen de color }
+async function swapTextures(root, textures) {
+    const L = new THREE.TextureLoader();
+    for (const [name, url] of Object.entries(textures)) {
+        const mats = new Set();
+        root.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.name === name) mats.add(m); });
+        if (!mats.size) { console.warn(`Estilo: la skin no tiene ningún material «${name}»`); continue; }
+        try {
+            const t = await L.loadAsync(url);
+            t.flipY = false; t.colorSpace = THREE.SRGBColorSpace;
+            for (const m of mats) { if (m.map) { t.wrapS = m.map.wrapS; t.wrapT = m.map.wrapT; } m.map = t; m.color.set('#ffffff'); m.needsUpdate = true; }
+        } catch (e) { console.warn('Estilo: no se pudo cargar', url); }
+    }
+}
+export async function loadStoredSkin(id) {   // (del .glb publicado o, en el editor, de un borrador)
     if (lib.skins.has(id)) return lib.skins.get(id);
     const rec = await getSkin(id);
     if (!rec) throw new Error('No existe la skin ' + id);
     const s = await parseSkin(rec.data);
+    if (rec.textures) await swapTextures(s.holder, rec.textures);
     lib.skins.set(id, s);
     return s;
 }
@@ -282,15 +481,14 @@ export function makeSkinned(skinId, tint, seed = 0) {
     const root = SkeletonUtils.clone(def.holder);
     const bones = {};
     for (const [n, name] of Object.entries(def.names)) bones[n] = root.getObjectByName(name);
-    if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm');   // (los maniquíes del juego, vestidos: Outfit3D.js)
+    if (def.tintable) dress(root, tint, CAST_LIST.indexOf(cast || CAST_LIST[0]), body || 'm', gearOf(skinId, seed));   // (los maniquíes del juego, vestidos: Outfit3D.js)
     const mixer = new THREE.AnimationMixer(root);
-    const fingers = { l: [], r: [] };      // (solo si la skin tiene los dedos del maniquí)
-    // (también si llevan un número detrás: index_01_l_2, como en algunas exportaciones)
+    const fingers = { l: [], r: [] };      // (los que tenga la skin: fingerOf)
     const byName = new Map();
-    root.traverse(o => { if (o.isBone) { const n = o.name.replace(/_\d+$/, ''); if (lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
+    root.traverse(o => { if (o.isBone) { const n = fingerOf(o.name); if (n && lib.grip[n] && !byName.has(n)) byName.set(n, o); } });
     for (const [name, q] of Object.entries(lib.grip)) {
         const b = root.getObjectByName(name) || byName.get(name);
-        if (b) fingers[name.slice(-1)].push([b, q]);
+        if (b) fingers[name.slice(-1)].push([b, (def.grip && def.grip[b.name]) || q]);   // (grip: pasados a los ejes de su esqueleto)
     }
     // Dedo corazón y pulgar de cada mano (para orientar la mano alrededor de un mango)
     const hand = { l: {}, r: {} };

@@ -1,11 +1,14 @@
 // Vista previa de skins (editor.html y pruebas): una fila de personajes, cada uno con una animación.
 // Usa un solo renderer para todas las miniaturas (los navegadores limitan los contextos WebGL).
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { skinsReady, makeSkinned, animateSkinned, SKIN_H } from './Skins3D.js';
 
 export const PREVIEW_ANIMS = ['idle', 'jog', 'sprint', 'crouchWalk', 'air', 'gun', 'build', 'slide', 'glide', 'skydive', 'knocked', 'dance'];
 
-let renderer = null;
+let renderer = null, env = null;
+// (reflejos suaves: sin nada que reflejar, el metal saldría negro)
+const light = (scene) => { env ??= new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environment = env; scene.environmentIntensity = 0.45; };
 export async function renderPreview(skinId, { w = 900, h = 360, anims = PREVIEW_ANIMS.slice(0, 6), t = 0.4, tint = null } = {}) {
     await skinsReady;
     if (!renderer) {
@@ -14,7 +17,7 @@ export async function renderPreview(skinId, { w = 900, h = 360, anims = PREVIEW_
     }
     renderer.setSize(w, h, false);
     renderer.setClearColor(0x000000, 0);
-    const scene = new THREE.Scene();
+    const scene = new THREE.Scene(); light(scene);
     scene.add(new THREE.HemisphereLight('#ffffff', '#556070', 1.6));
     const sun = new THREE.DirectionalLight('#ffffff', 1.8); sun.position.set(3, 6, 5); scene.add(sun);
     const gap = SKIN_H * 0.9, n = anims.length;
@@ -44,7 +47,7 @@ export async function renderObject(obj, { w = 500, h = 240 } = {}) {
     }
     renderer.setSize(w, h, false);
     renderer.setClearColor(0x000000, 0);
-    const scene = new THREE.Scene();
+    const scene = new THREE.Scene(); light(scene);
     scene.add(new THREE.HemisphereLight('#ffffff', '#556070', 1.6));
     const sun = new THREE.DirectionalLight('#ffffff', 1.8); sun.position.set(3, 6, 5); scene.add(sun);
     // De pie (mango abajo), visto de lado
