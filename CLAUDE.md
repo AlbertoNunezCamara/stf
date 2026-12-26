@@ -38,6 +38,8 @@ textos del juego son propios (no copies los de ningún juego real).
   del jugador (`Human.dropStep`) y eligen cuándo saltar y si caen en azotea, puerta o cofre (`js/ai/Landing.js`).
 - Puntuación de torneo: bajas al momento (`scoring.kill`), colocación al caer
   (`scoring.placements[puesto]`).
+- Modo **Reload** (morir y reaparecer): motor en `js/Reload.js` y `js/reloadRules.js`, guía en `docs/RELOAD.md`, prueba
+  `node nuevo_simulador/tests/reload.mjs`. No confundir con `rebootMode`.
 - Preferencias del jugador en `localStorage` con prefijo `stf_play_` (spot, controles, sensibilidad,
   participar en torneo…).
 

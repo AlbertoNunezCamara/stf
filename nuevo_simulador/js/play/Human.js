@@ -20,6 +20,7 @@ const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
+export const gliderAt = (p) => p.gliderAt || GLIDER_AT;    // (en Reload, más abajo: Reload.js)
 export const GLIDER_AT = 60;                              // metros sobre el suelo: el ala delta se abre sola (y ya no se puede guardar)
 const SWING_MS = 420;
 const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
@@ -193,7 +194,7 @@ export function tick(p, match, dt, now, storm, bus) {
     if (p.hp <= 0) return;
 
     // Un disparo recibido corta la curación
-    const total = p.hp + p.shield;
+    const total = p.hp + p.shield + (p.extraShield || 0);
     if (p.isHealing && total < (p._lastTotal ?? total) && now - (p.lastStormDamageTime || 0) > 100) cancelHeal(p);
     p._lastTotal = total;
     p.tickVisuals();
@@ -228,13 +229,12 @@ const SKY_H = 30, SKY_V = 14, SKY_V_IDLE = 22, SKY_V_DIVE = 38, DIVE_H = 12;
 const GLIDE_H = 16, GLIDE_V = 6.5;
 export const FALL = { SKY_H, SKY_V, DIVE_V: SKY_V_DIVE, DIVE_H, GLIDE_H, GLIDE_V };   // (ai/Landing.js)
 const AIR_ACCEL = 1.8;                                    // 1/s: lo rápido que se llega a la velocidad buscada
-const GLIDE_REACH = GLIDER_AT / GLIDE_V * GLIDE_H;        // m que se recorren con el planeador
 // Metros en horizontal que se pueden recorrer cayendo desde h m sobre el suelo
-const dropReach = (h) => Math.max(0, h - GLIDER_AT) / SKY_V * SKY_H + Math.min(h, GLIDER_AT) / GLIDE_V * GLIDE_H;
+const dropReach = (h, at) => Math.max(0, h - at) / SKY_V * SKY_H + Math.min(h, at) / GLIDE_V * GLIDE_H;
 
 // Un paso de caída. Sin inp (bots) o con el piloto automático, va a su spot (p._drop o
 // finalTarget): en recto si está lejos y picando si le sobra altura. Devuelve true al tocar suelo.
-const gliderOpen = (p, h, inp) => h < GLIDER_AT || !!(inp ? p.glider : p.wantGlider);
+const gliderOpen = (p, h, inp) => h < gliderAt(p) || !!(inp ? p.glider : p.wantGlider);
 
 // Tecla de saltar en el aire: abre o guarda el ala delta
 const GLIDER_GAP = 250;   // ms entre abrir y guardar
@@ -245,7 +245,7 @@ export function toggleGlider(p, now = Date.now()) {
     p._gliderAt = now;
     return true;
 }
-export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= GLIDER_AT;
+export const canToggleGlider = (p) => p.isFlying && typeof p.airZ === 'number' && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) >= gliderAt(p);
 
 // Con match (el jugador) se posa en lo primero que haya debajo: tejados, azoteas, construcciones,
 // coches... y no atraviesa las paredes. Sin él, al terreno: los bots que no
@@ -254,7 +254,7 @@ export function dropStep(p, dt, inp = null, match = null) {
     const ground = (x, y) => World.ready ? World.heightAt(x, y) : 0;
     if (typeof p.airZ !== 'number') p.airZ = BUS_ALT;
     const v = p._airV || (p._airV = { x: 0, y: 0, z: -6 });
-    const h = p.airZ - ground(p.x, p.y);
+    const h = p.airZ - ground(p.x, p.y), at = gliderAt(p);
     p.glider = gliderOpen(p, h, inp);
     let hx = 0, hy = 0, hv = 0, vz;
     const L = !inp && p._land;                             // plan de caída del bot (ai/Landing.js)
@@ -266,14 +266,14 @@ export function dropStep(p, dt, inp = null, match = null) {
         else if (L) {                                                                // bots: como el jugador, o plano o picando
             const hT = Math.min(h, p.airZ - (L.z ?? ground(tgt.x, tgt.y)));                   // (si su sitio está más alto, le queda menos caída)
             // (a una azotea, el ala se le abre ya cerca: planea menos)
-            const gl = L.z === undefined ? GLIDER_AT : Math.max(0, GLIDER_AT - (L.z - ground(tgt.x, tgt.y)));
+            const gl = L.z === undefined ? at : Math.max(0, at - (L.z - ground(tgt.x, tgt.y)));
             const far = D > (Math.max(0, hT - gl) / SKY_V_DIVE * DIVE_H + gl / GLIDE_V * GLIDE_H * (L.glide ?? 0.7)) * L.dive;
             hv = far ? SKY_H : Math.min(DIVE_H, D * 0.7); vz = far ? SKY_V : SKY_V_DIVE;
         }
-        else if (D > dropReach(h) * 0.8) { hv = SKY_H; vz = SKY_V; }                 // lejos: plano, a recorrer
+        else if (D > dropReach(h, at) * 0.8) { hv = SKY_H; vz = SKY_V; }                 // lejos: plano, a recorrer
         else {                                                                       // le sobra altura: picar
-            const t = Math.max(0.5, (h - GLIDER_AT) / SKY_V_DIVE);
-            hv = Math.min(SKY_H, Math.max(0, D - GLIDE_REACH * 0.5) / t); vz = SKY_V_DIVE;
+            const t = Math.max(0.5, (h - at) / SKY_V_DIVE);
+            hv = Math.min(SKY_H, Math.max(0, D - at / GLIDE_V * GLIDE_H * 0.5) / t); vz = SKY_V_DIVE;
         }
     } else if (inp) {
         const len = Math.hypot(inp.dx || 0, inp.dy || 0);

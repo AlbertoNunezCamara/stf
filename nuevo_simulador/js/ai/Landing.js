@@ -13,7 +13,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Early from './Early.js';
-import { BUS_ALT, GLIDER_AT, FALL, dropStep } from '../play/Human.js';
+import { BUS_ALT, gliderAt, FALL, dropStep } from '../play/Human.js';
 
 const S = 8;                       // m por unidad de mapa
 const TICKS = 20;                  // el dirigible avanza bus.speed por tick de 50 ms
@@ -25,11 +25,11 @@ export function skill(p) {
 }
 
 // Segundos de caída hasta un sitio a D m en horizontal, haciéndolo bien (plano lo justo y picar)
-function fallTime(D) {
-    const h = BUS_ALT - GLIDER_AT, dive = h / FALL.DIVE_V;
-    const near = dive * FALL.DIVE_H + GLIDER_AT / FALL.GLIDE_V * FALL.GLIDE_H * 0.7;
+function fallTime(D, at) {
+    const h = BUS_ALT - at, dive = h / FALL.DIVE_V;
+    const near = dive * FALL.DIVE_H + at / FALL.GLIDE_V * FALL.GLIDE_H * 0.7;
     const flat = Math.max(0, D - near) / (FALL.SKY_H - FALL.SKY_V / FALL.DIVE_V * FALL.DIVE_H);
-    return flat + Math.max(0, h - flat * FALL.SKY_V) / FALL.DIVE_V + GLIDER_AT / FALL.GLIDE_V;
+    return flat + Math.max(0, h - flat * FALL.SKY_V) / FALL.DIVE_V + at / FALL.GLIDE_V;
 }
 
 // ---------- a dónde cae ----------
@@ -58,7 +58,7 @@ function targets(match, p, s) {
     const chests = match.chests.filter(c => !c.opened && Early.mine(p, c));
     const air = (x, y) => {                                        // s desde que empieza la partida hasta el suelo
         let t = Infinity;
-        for (let q = 0.06; q <= 0.94; q += 0.04) t = Math.min(t, q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - x, bus.startY + by * q - y) * S));
+        for (let q = 0.06; q <= 0.94; q += 0.04) t = Math.min(t, q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - x, bus.startY + by * q - y) * S, gliderAt(p)));
         return t;
     };
     const airOf = new Map();                                       // (una vez por casa: dentro de una apenas cambia)
@@ -90,7 +90,7 @@ function targets(match, p, s) {
 function rehearse(match, p, L, q, solid) {
     const bus = match.bus, auto = World.autoDoors;
     const d = {
-        isHuman: true, alive: true, id: p.id, team: p.team, isFlying: true, airZ: BUS_ALT, _airV: null, wantGlider: false,
+        isHuman: true, alive: true, id: p.id, team: p.team, gliderAt: p.gliderAt, isFlying: true, airZ: BUS_ALT, _airV: null, wantGlider: false,
         x: bus.startX + (bus.endX - bus.startX) * q, y: bus.startY + (bus.endY - bus.startY) * q,
         finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY, _land: { ...L, solid }
     };
@@ -111,7 +111,7 @@ function bestJump(match, p, L, s) {
     let best = p.jumpProgress, bt = Infinity;
     for (let q = 0.02; q <= 0.95; q += 0.01) {
         if (!over(q) || q <= bus.progress) continue;
-        const t = q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - p.finalTargetX, bus.startY + by * q - p.finalTargetY) * S);
+        const t = q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - p.finalTargetX, bus.startY + by * q - p.finalTargetY) * S, gliderAt(p));
         if (t < bt) { bt = t; best = q; }
     }
     if (s < 0.6 || !World.ready) return best;
@@ -143,11 +143,11 @@ export function plan(match, p) {
         x: 0, y: 0,
         dive: 1, glide: 0.85, kp: 0.7 + s * 0.5,                         // (perfecto: solo plano lo que le falta, planea hasta el sitio)
         openAt: 0, closeIn: Math.random() < 0.2 + s * 0.7 ? 1200 + bad * 2500 : Infinity, openT: 0,   // se da cuenta y la guarda (o no)
-        ox: 0, oy: 0, fixAt: GLIDER_AT * 0.5 + s * 200, off: 0, a,
+        ox: 0, oy: 0, fixAt: gliderAt(p) * 0.5 + s * 200, off: 0, a,
     };
     const errors = {
         dive: clamp(1 - bad * (0.3 + Math.random() * 0.7), 0.2, 1),      // <1: sigue plano cuando ya tocaba picar
-        openAt: early ? GLIDER_AT + 15 + Math.random() * 110 * bad : 0,
+        openAt: early ? gliderAt(p) + 15 + Math.random() * 110 * bad : 0,
         ox: Math.cos(a) * miss * 5, oy: Math.sin(a) * miss * 5,          // apunta mal desde arriba y lo corrige a fixAt
         off: miss * 1.4,                                                 // lo que se queda sin corregir (unidades)
     };

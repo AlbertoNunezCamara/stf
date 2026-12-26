@@ -45,7 +45,7 @@ const CALL_SITES = [
     { file: 'js/play/main.js', label: 'jugar / online-host' },
     { file: 'js/play/net/Guest.js', label: 'online-guest' },
 ];
-const EXPECTED_KEYS = ['id', 'players', 'allPlayers', 'scoring', 'rebootMode', 'teams', 'onReturnToQueue'];
+const EXPECTED_KEYS = ['id', 'players', 'allPlayers', 'scoring', 'rebootMode', 'teams', 'onReturnToQueue', 'reload'];
 
 function callSiteKeys(file) {
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');

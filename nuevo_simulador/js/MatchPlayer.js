@@ -296,7 +296,13 @@ export class MatchPlayer {
         } else {
             // Normal damage: Shield first, then HP.
             let remaining = amount;
-            if (this.shield > 0) {
+            if (this.extraShield > 0) {   // (Reload: el extra va primero y no se cura)
+                const k = Math.min(this.extraShield, remaining);
+                this.extraShield -= k;
+                remaining -= k;
+                this.damageEvents.push({ amount: k, type: 'extra', timestamp: Date.now() });
+            }
+            if (this.shield > 0 && remaining > 0) {
                 const toShield = Math.min(this.shield, remaining);
                 this.shield -= toShield;
                 remaining -= toShield;
@@ -410,7 +416,7 @@ export class MatchPlayer {
         const distToStormCenter = Math.sqrt((this.x - storm.x) ** 2 + (this.y - storm.y) ** 2);
         this.inStorm = distToStormCenter > storm.radius;
 
-        const healthTotalNow = this.hp + this.shield;
+        const healthTotalNow = this.hp + this.shield + (this.extraShield || 0);
         const tookDamageThisTick = healthTotalNow < (this._lastHealthTotal || healthTotalNow);
         const wasStormDamage = (now - (this.lastStormDamageTime || 0)) < 100;
         // (bots: deciden si la dejan o la acaban — ai/Heal.js; el jugador, siempre se corta)
