@@ -953,6 +953,31 @@ function mountJoinBlock(beforeEl) {
         block.className = 'career-me-block join-block';
         block.innerHTML = '<div class="career-me-title"><i class="fas fa-gamepad"></i> Tu jugador</div>';
         block.appendChild(label);
+        // Compacto: una fila con casilla, nombre, spot (lista + mapa), spots del dúo y skin
+        const sel = label.querySelector('#play-join-spot');
+        if (sel && !label.querySelector('#play-join-solospot')) {
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.id = 'play-join-solospot'; btn.className = 'spot-pick-btn';
+            btn.title = 'Elegir tu spot en el mapa (solos)';
+            btn.innerHTML = '<i class="fas fa-map-location-dot"></i> Mapa';
+            btn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                const cur = [...sel.options].some(o => o.value === sel.value && o.textContent.startsWith('📍')) ? sel.value : null;
+                let note = 'Al jugar tú puedes caer en los pueblos con nombre.';
+                for (;;) {
+                    const p = await pickSpots({ title: 'Tu spot (solos)', spot: cur, allow2: false, note });
+                    if (!p) return;
+                    if ([...sel.options].some(o => o.value === p.spot)) { sel.value = p.spot; break; }
+                    note = `«${p.spot}» es un sitio pequeño: elige un pueblo con nombre.`;
+                }
+                sel.dispatchEvent(new Event('change'));
+                return;
+                sel.value = p.spot; sel.dispatchEvent(new Event('change'));
+            });
+            sel.after(btn);
+        }
+        const nm = label.querySelector('#play-join-name');
+        if (nm) nm.title = 'Tu nombre';
     }
     beforeEl.parentNode.insertBefore(block, beforeEl);
     block.style.display = '';

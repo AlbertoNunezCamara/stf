@@ -161,3 +161,14 @@ body[data-theme="light"].stf42 .modal-content h2, body[data-theme="light"].stf42
 .join-block label.play-join { margin-top: 0; padding: 0; border: 0; background: none; flex-wrap: wrap; }
 #tab-content-select > .join-block, #custom-duo-modal .join-block { margin: 0 0 .5rem; }
 body:has(#setup-ui[style*="flex"]) { overflow-y: auto !important; }
+/* «Tu jugador» compacto: todo en una fila */
+.join-block { padding: .6rem .9rem !important; gap: .4rem !important; }
+.join-block .career-me-title { display: none; }
+.join-block label.play-join { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.join-block label.play-join > span { flex: 0 0 auto !important; }
+.join-block label.play-join > span small { display: none; }
+.join-block label.play-join input[type=text] { width: 140px; }
+.join-block label.play-join select { max-width: 200px; }
+.join-block .spot-pick-btn { padding: .45rem .7rem; font-size: .8rem; white-space: nowrap; }
+.join-block .look-btn { padding: .25rem .5rem; margin-left: auto; }
+.join-block .look-btn img { height: 32px; }
