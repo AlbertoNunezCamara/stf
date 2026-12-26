@@ -431,6 +431,48 @@ export function stormHit() { near('stormHit', 0.35, 0); }
 export function drop() { near('drop', 0.45, 0); }
 export function ammo() { near('ammo', 0.4, 0); }
 export function matSwitch() { near('matSwitch', 0.35, 0); }
+// ---------- Modo Reload (EventSounds.reload) ----------
+// Cuenta atrás para volver: un golpe por segundo; los tres últimos, más altos
+export function respawnTick(left) {
+    if (!ready()) return;
+    const t = ctx.currentTime, last = left <= 3, d = out(last ? 0.5 : 0.28, 0), f = last ? 520 + (3 - left) * 110 : 330;
+    tone(d, t, last ? 0.16 : 0.09, f, f, 'triangle', 0.55);
+    tone(d, t, 0.05, f * 2, f * 2, 'sine', 0.2);
+}
+// Tu compañero te ha quitado segundos de espera
+export function respawnCut() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.35, 0);
+    [784, 988, 1175].forEach((f, i) => tone(d, t + i * 0.05, 0.12, f, f, 'triangle', 0.4));
+}
+// Vuelves a caer del cielo: soplo que sube y acorde abierto
+export function respawn() {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    tone(d, t, 0.45, 180, 720, 'sawtooth', 0.14);
+    [600, 1100, 1900].forEach((f, i) => noise(d, t + i * 0.11, 0.3, f, 0.8, 0.35));
+    [392, 587, 784, 1175].forEach((f, i) => tone(d, t + 0.32 + i * 0.05, 0.75, f, f, 'triangle', 0.32));
+}
+// Caes, pero vas a volver. left: vidas que quedan (dúos: nada)
+export function lifeLost(left) {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    tone(d, t, 0.3, 440, 220, 'triangle', 0.5);
+    tone(d, t + 0.16, 0.5, 294, 110, 'triangle', 0.5);
+    noise(d, t, 0.25, 260, 0.9, 0.4);
+    for (let i = 0; i < (left || 0); i++) tone(d, t + 0.72 + i * 0.16, 0.14, 660, 660, 'sine', 0.35);   // (un toque por vida que queda)
+    if (left === 0) tone(d, t + 0.72, 0.6, 98, 82, 'sawtooth', 0.25);                                    // (era la última)
+}
+// Se acaban las reapariciones y las vidas se hacen escudo: un cristal por vida y el escudo que se cierra
+export function livesToShield(lives) {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.55, 0);
+    for (let i = 0; i < lives; i++) [880, 1320, 1760].forEach((f, k) => tone(d, t + i * 0.28 + k * 0.05, 0.3, f * (1 + i * 0.12), f * (1 + i * 0.12), 'sine', 0.3));
+    const e = t + lives * 0.28;
+    tone(d, e, 0.5, 140, 420, 'triangle', 0.5);
+    noise(d, e + 0.05, 0.4, 2400, 1.2, 0.3);
+    tone(d, e + 0.3, 0.7, 1046, 1046, 'sine', 0.3);
+}
 export function shockwave() {
     if (!ready()) return;
     explosion(0.6, 0);

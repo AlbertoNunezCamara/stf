@@ -25,6 +25,7 @@ export const ACTIONS = [
     { id: 'slot5', label: 'Ranura 5', group: 'Inventario', def: 'Digit5' },
     { id: 'interact', label: 'Coger objeto / abrir cofre', group: 'Inventario', def: 'KeyE' },
     { id: 'carry', label: 'Coger / soltar a un derribado', group: 'Inventario', def: 'KeyY' },
+    { id: 'finish', label: 'Rematarte estando derribado (dúos de Reload, mantener)', group: 'Inventario', def: 'KeyK' },
     { id: 'inventory', label: 'Inventario (reordenar / tirar)', group: 'Inventario', def: 'Tab' },
     { id: 'cancel', label: 'Cancelar curación', group: 'Inventario', def: 'KeyH' },
     { id: 'build', label: 'Modo construcción (entrar / salir)', group: 'Construcción', def: 'KeyQ' },
@@ -76,6 +77,18 @@ export function actionOf(code) {
 }
 // Todas las acciones de un código (editar y reiniciar la edición pueden compartir tecla)
 export const actionsOf = (code) => code ? ACTIONS.filter(a => binds[a.id] === code).map(a => a.id) : [];
+
+// ¿Está pulsada ahora mismo la tecla de una acción? (para las que se mantienen: rematarse, Human.finishStep)
+const down = new Set();
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const typing = (t) => t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+    window.addEventListener('keydown', (e) => { if (!typing(e.target)) down.add(e.code); });
+    window.addEventListener('keyup', (e) => down.delete(e.code));
+    window.addEventListener('mousedown', (e) => down.add('Mouse' + e.button));
+    window.addEventListener('mouseup', (e) => down.delete('Mouse' + e.button));
+    window.addEventListener('blur', () => down.clear());
+}
+export const isDown = (id) => !isOpen() && [...down].some(c => actionOf(c) === id);
 
 // Edición: confirmar al soltar el clic con el que se marcan las casillas (true) o pulsando otra
 // vez la tecla de editar (false)

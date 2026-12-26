@@ -31,6 +31,13 @@
         .panel button { padding: 11px 20px; border-radius: 8px; border: 0; background: #f97316; color: #111; font-weight: 900; font-size: 1rem; cursor: pointer; }
         .panel button:disabled { opacity: 0.4; cursor: wait; }
         .panel button.ghost { background: transparent; color: #fff; border: 1px solid #475569; }
+        .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border: 0; margin: 0 0 6px; padding: 0; }
+        .modes input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+        .modes span { display: block; padding: 11px 14px; border-radius: 8px; border: 2px solid #334155; background: #0f172a; font-weight: 700; text-align: center; cursor: pointer; }
+        .modes span:hover { border-color: #64748b; }
+        .modes input:checked + span { border-color: #f97316; background: #2a1a10; }
+        .modes input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+        #mode-info { margin: 0 0 16px; min-height: 2.6em; font-size: 0.85rem; line-height: 1.3; color: #94a3b8; }
         .keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 0.88rem; color: #cbd5e1; margin: 16px 0; }
         .ctl-open { display: block; margin: -6px 0 16px; padding: 7px 12px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
         .ctl-open:hover { border-color: #f97316; }
@@ -57,12 +64,17 @@
     <div id="menu" class="overlay">
         <div class="panel">
             <h1>Modo <span>Jugar</span></h1>
-            <p class="sub">Tú contra 15 jugadores del simulador en el mismo mapa. Último en pie gana.</p>
+            <p class="sub">Tú contra 15 jugadores del simulador en el mismo mapa. </p>
             <input id="name" maxlength="18" placeholder="Tu nombre">
             <label class="spot-pick">Spot de caída
                 <select id="spot" title="Con un spot elegido saltas y caes solo, como los bots"></select>
             </label>
             <label class="spot-pick"><input type="checkbox" id="duo" style="width:auto;margin-right:6px">Jugar en dúo (un bot de compañero; tú eres el IGL)</label>
+            <fieldset class="modes" aria-label="Modo de juego">
+                <label><input type="radio" name="mode" id="mode-normal" checked><span>Normal</span></label>
+                <label><input type="radio" name="mode" id="mode-reload"><span>Reload</span></label>
+            </fieldset>
+            <p id="mode-info"></p>
             <div class="keys" id="keys"></div>
             <button id="controls" type="button" class="ctl-open">⌨️ Cambiar controles</button>
             <div id="net" class="net-box">
