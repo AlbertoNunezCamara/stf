@@ -279,8 +279,10 @@ export class Simulation {
             const allDone = this.finishedPlayers.length + humanOut === this.allPlayers.length;
             const timeUp = this.maxTime > 0 && elapsed >= this.maxTime;
             const noActive = this.activeMatches.filter(m => m.phaseIndex !== -1).length === 0;
+            // Sin partidas en juego, nadie más va a volver a la cola: si los que esperan no llenan una partida, se acaba
+            const stuck = noActive && this.queue.length > 0 && !this.isWaitingForMatch && !['playing', 'cooldown'].includes(this.humanState) && this.queue.length < this.lobbyThreshold();
 
-            if (allDone || (timeUp && noActive)) {
+            if (allDone || (timeUp && noActive) || stuck) {
                 this._completed = true;
                 this.isRunning = false;
                 clearInterval(this.loopId);
@@ -290,6 +292,16 @@ export class Simulation {
                 if (typeof this.onComplete === 'function') this.onComplete(this);
             }
         }
+    }
+
+    // Plazas (jugadores, o dúos en dúos) que hacen falta en cola para empezar una partida
+    lobbyThreshold() {
+        if (this.elimination && this.elimFinalMatchId === null && this.allPlayers.length - this.finishedPlayers.length <= this.elimination.finalSize) return Math.min(this.elimination.finalSize, this.allPlayers.length - this.finishedPlayers.length);
+        let threshold = this.isDuos ? Math.max(1, Math.floor(this.playersPerMatch / 2)) : this.playersPerMatch;
+        if (this.rebootMode) threshold = Math.max(1, this.playersPerMatch - this.matchesStartedCount);
+        threshold = Math.min(threshold, this.isDuos ? this.teams.length : this.allPlayers.length);
+        if (this.winners || this.rebootMode) threshold = Math.min(threshold, Math.max(1, Cups.unitsLeft(this)));
+        return threshold;
     }
 
     tryCreateMatch(elapsed = 0) {
