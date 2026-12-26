@@ -1396,8 +1396,7 @@ export class Match {
         }
         if (p.globalPlayer) p.globalPlayer.totalChestsOpened = (p.globalPlayer.totalChestsOpened || 0) + 1;
 
-        // Arma + consumible + munición. El bot se queda con lo que le mejora; el resto (y todo,
-        // si es el jugador humano) se queda en el suelo junto al cofre (Loot.js)
+        // Arma + consumible + munición, al suelo delante del cofre: cada uno coge lo que quiere (Loot.js)
         Loot.openChest(this, p, p.targetChest);
         Reload.credit(this, p, 'chest');
     }

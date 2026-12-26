@@ -1,8 +1,7 @@
 // Loot en el suelo, munición y cajas de munición (lo comparten bots y jugador humano).
 //
-// · Al abrir un cofre sale un arma, un consumible y munición. Un bot se queda con lo que le
-//   mejora (MatchPlayer.addLoot) y lo que no quiere o suelta al cambiar se queda en el suelo.
-//   El jugador humano no recibe nada solo: todo cae al suelo y lo recoge él (play/Human.js).
+// · Al abrir un cofre sale un arma, un consumible y munición: todo cae al suelo, lo abra quien lo abra. El jugador
+//   lo recoge con la E (play/Human.js) y los bots, de una en una y con su tiempo de reacción (botTick).
 // · Balas limitadas: munición de reserva por jugador con tope (AMMO_CAP: 500 de carabina y 100
 //   de escopeta). Solo sale de los cofres (y de lo que sueltan los eliminados); recargar gasta de ella.
 // · Al eliminar a alguien, lo que no se queda el ganador cae al suelo donde murió.
@@ -12,13 +11,14 @@
 //   · { type: 'MATS', mat: 'wood'|'stone'|'metal', count } (lo que se sueltan los compañeros de dúo: ai/Duo.js)
 //   { type: 'MAT', mat: 'wood'|'stone'|'metal', count }  (solo lo que suelta el jugador)
 import { World } from './World.js';
+import * as Builds from './Builds.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
 export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
 const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
 const MAX_FLOOR = 500;                                // tope de objetos en el suelo por partida
-const BOT_PICK_R = 0.5;                               // unidades de mapa (4 m)
+const BOT_PICK_R = 0.35, BOT_AUTO_R = 0.3;            // unidades de mapa: lo que coge a mano (2,8 m) y lo que se coge solo (como el jugador)
 
 let seq = 1;
 
@@ -116,7 +116,7 @@ export function botWants(p, l) {
     if (l.type === 'ITEM') {
         const info = ITEMS[l.name];
         if (!info) return false;
-        for (const s of ['slot3', 'slot4', 'slot5']) {
+        for (const s of ITEM_SLOTS) {
             const it = inv[s];
             if (!it || (it.key === l.name && it.count < info.maxStack)) return true;
         }
@@ -181,18 +181,49 @@ export function addMats(p, l) {
     return l.count - k > 0 ? [{ ...l, count: l.count - k }] : [];
 }
 
-// Cada tick: los bots cogen lo que les sirve del suelo al pasar
+// Lo que tarda un bot en coger algo (ms): desde que cae al suelo hasta que reacciona, y entre una cosa y otra. Va de una en
+// una, como el jugador con la E; el rápido tarda la mitad que el lento
+const hands = (p) => (Builds.stat(p, 'reflexes') * 0.6 + Builds.stat(p, 'movement') * 0.4);
+const REACT = (p) => 1050 - hands(p) * 550 + Math.random() * 250, GAP = (p) => 950 - hands(p) * 450 + Math.random() * 200;
+const ITEM_SLOTS = ['slot3', 'slot4', 'slot5'];
+// ¿Se coge solo al pasar? Munición, materiales y consumibles que ya lleva
+const isAuto = (p, l) => l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS' || (l.type === 'ITEM' && ITEM_SLOTS.some(s => p.inventory[s] && p.inventory[s].key === l.name));
+// Lo que más falta le hace primero: el arma que no tiene, curas, y luego lo que mejora
+const worth = (p, l) => l.type === 'ITEM' ? 2 : !p.inventory.rifle && !p.inventory.shotgun ? 4 : p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 1 : 3;
+// Lo mejor que le queda por coger a mano a menos de r de él (un cofre recién abierto, sobre todo)
+export function near(match, p, r) {
+    let best = null, bv = -Infinity;
+    const pz = typeof p.z === 'number' ? p.z : null;
+    for (const it of match.floorLoot || []) {
+        if (Math.abs(it.x - p.x) > r || Math.abs(it.y - p.y) > r) continue;
+        const d = Math.hypot(it.x - p.x, it.y - p.y);
+        if (d > r || (pz != null && Math.abs(it.z - pz) > 2.5) || isAuto(p, it.loot) || !botWants(p, it.loot) || (it.by === p.id && Date.now() - it.at < 20000)) continue;
+        const v = worth(p, it.loot) - d;
+        if (v > bv) { bv = v; best = it; }
+    }
+    return best;
+}
+
+// Cada tick: los bots cogen lo que les sirve del suelo. La munición y lo que ya llevan, al pasar; lo demás, a mano
 export function botTick(match, p, now) {
     if (p.isHuman || !p.alive || p.inBus || p.isFlying || p.isKnocked) return;
     if (now < (p._lootScanAt || 0)) return;
-    p._lootScanAt = now + 200 + Math.random() * 150;
+    p._lootScanAt = now + 100;
     ensure(match);
+    const it = p.isHealing ? null : near(match, p, BOT_PICK_R);
+    if (!it) p._grab = null;
+    else if (!p._grab || p._grab.id !== it.id) p._grab = { id: it.id, t: Math.max(now + 150 + (1 - hands(p)) * 250, it.at + REACT(p), p._grabAt || 0) };
+    else if (now >= p._grab.t) {
+        removeFloor(match, it);
+        for (const rest of botTake(p, it.loot)) drop(match, p.x, p.y, p.z, rest, 0.2);
+        p._grab = null; p._grabAt = now + GAP(p);
+    }
     const pz = typeof p.z === 'number' ? p.z : null;
     for (let i = match.floorLoot.length - 1; i >= 0; i--) {
         const it = match.floorLoot[i];
-        if (Math.abs(it.x - p.x) > BOT_PICK_R || Math.abs(it.y - p.y) > BOT_PICK_R) continue;
+        if (Math.abs(it.x - p.x) > BOT_AUTO_R || Math.abs(it.y - p.y) > BOT_AUTO_R) continue;
         if (pz != null && Math.abs(it.z - pz) > 3) continue;
-        if (!botWants(p, it.loot)) continue;
+        if (!isAuto(p, it.loot) || !botWants(p, it.loot)) continue;
         if (it.by === p.id && now - it.at < 20000) continue;   // lo que acaba de soltar a su compañero
         match.floorLoot.splice(i, 1);
         for (const rest of botTake(p, it.loot)) drop(match, p.x, p.y, p.z, rest, 0.2);
@@ -207,8 +238,8 @@ const chestRot = (c) => typeof c.rot === 'number' ? c.rot : Math.floor(hash(c.id
 export function openChest(match, p, chest) {
     const loot = rollChest();
     const rot = chestRot(chest), front = Math.atan2(Math.cos(rot), Math.sin(rot));   // (sin rot, cos rot) en el mapa
-    const out = [];
-    for (const l of loot) out.push(...(p.isHuman ? [l] : botTake(p, l)));
+    const out = loot;                                    // (todo al suelo: también los bots tienen que cogerlo)
+    if (!p.isHuman) p._openedAt = Date.now();
     // Solo hacia delante: en abanico de ±35° delante del cofre, entre 1,4 y 1,9 m
     out.forEach((r, i) => {
         const fan = out.length > 1 ? (i / (out.length - 1) - 0.5) * 1.2 : 0;
