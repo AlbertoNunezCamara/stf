@@ -991,7 +991,7 @@ export class MatchPlayer {
         for (let s of slots) {
             if (!this.inventory[s]) {
                 let initialCount = 1;
-                if (itemKey === 'BANDAGE') initialCount = 5;
+                if (itemKey === 'BANDAGE') initialCount = 4;
                 else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
                 else if (itemKey === 'SHOCKWAVE') initialCount = 2;
 
@@ -1044,7 +1044,7 @@ export class MatchPlayer {
 
         if (worstSlot) {
             let initialCount = 1;
-            if (itemKey === 'BANDAGE') initialCount = 5;
+            if (itemKey === 'BANDAGE') initialCount = 4;
             else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
             else if (itemKey === 'SHOCKWAVE') initialCount = 2;
 
@@ -1084,7 +1084,7 @@ export class MatchPlayer {
                 case 'BIG_SHIELD': return clamp01(count / 3) * 100;
                 case 'CHUG_SPLASH': return clamp01(count / 6) * 100;
                 case 'MEDKIT': return clamp01(count / 3) * 70;
-                case 'BANDAGE': return clamp01(count / 15) * 40;
+                case 'BANDAGE': return clamp01(count / 4) * 40;
                 case 'SHOCKWAVE': return clamp01(count / 6) * 90;
                 default: return 0;
             }

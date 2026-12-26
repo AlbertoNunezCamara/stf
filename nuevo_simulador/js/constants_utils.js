@@ -248,7 +248,7 @@ export const ITEMS = {
         type: "HEAL_HP",
         healAmount: 30,
         maxCap: 100,
-        maxStack: 15,
+        maxStack: 4,
         timeToUse: 2000
     },
     CHUG_SPLASH: {
