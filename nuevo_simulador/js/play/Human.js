@@ -10,6 +10,8 @@ import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
+import * as Reload from '../Reload.js';
+import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
@@ -142,10 +144,55 @@ export function makeHuman(p) {
     return p;
 }
 
+// ---------- Modo Reload (js/Reload.js) ----------
+// ¿Acaba de volver? (una vez por reaparición; aparte del jugador, que sus campos viajan por la red)
+const backAt = new WeakMap();
+function back(p) {
+    const at = p.respawnedAt || 0;
+    if (at === (backAt.get(p) || 0)) return false;
+    backAt.set(p, at);
+    return !!at;
+}
+// Vuelve sin nada a medias de cuando murió: edición, impulso, mira abierta, agachado, teclas guardadas...
+function cleanBack(p) {
+    if (!p.netSend) endEdit(p);                    // (en red la edición la lleva el anfitrión)
+    p.editing = p._editTarget = null;
+    p.crouched = p.sliding = p.sprinting = p.ads = p._ducked = p.airborne = false;
+    p._slide = p._mantle = p._fallFrom = null;
+    p._vel = [0, 0];
+    p._low = p._crouchQueued = p._bloom = p._bloomAt = p._finishHold = 0;
+    if (p.input) p.input.jump = false, p.input.jumpAt = p.input.climbAt = 0;
+    // El fusil con el que vuelve, ya en la mano y cargado
+    if (p.inventory && p.inventory.rifle) p.held = 'rifle';
+    p._equipAt = p._switchAt = Date.now();
+}
+
+// Derribado en dúos: rematarse para que empiece ya la cuenta atrás. Se mantiene pulsada la tecla
+// («finish», controls.js) FINISH_MS; p._finishHold (0..1) es lo que lleva, para el HUD.
+export const FINISH_MS = 1000;
+let finishFrom = 0;
+export const canFinishSelf = (match, p) => Reload.canFinishSelf(match, p);
+export function finishSelf(match, p) {
+    if (p && p.netSend) return p.netSend('finishSelf', []);   // invitado en red: lo decide el anfitrión
+    if (paused()) return false;
+    return Reload.finishSelf(match, p);
+}
+function finishStep(match, p, now) {
+    if (!isDown('finish')) finishFrom = 0;
+    if (!finishFrom && isDown('finish') && canFinishSelf(match, p)) finishFrom = now;
+    if (!(finishFrom > 0) || !canFinishSelf(match, p)) { if (p._finishHold) p._finishHold = 0; return; }
+    p._finishHold = Math.min(1, (now - finishFrom) / FINISH_MS);
+    if (p._finishHold < 1) return;
+    p._finishHold = 0;
+    finishFrom = -1;                               // (hasta que suelte la tecla, no empieza otra vez)
+    finishSelf(match, p);
+}
+
 // ---------- Un tick (50 ms) ----------
 export function tick(p, match, dt, now, storm, bus) {
     const inp = p.input || {};
     p.shootTarget = null;
+    if (back(p)) cleanBack(p);
 
     if (p.inBus) {
         p.x = bus.x; p.y = bus.y;
@@ -366,6 +413,8 @@ function tightAt(p, match) {
 // Movimiento de un frame (lo llama la vista con el dt real del navegador)
 export function frame(p, match, dt, now = Date.now()) {
     if (!p || !p.alive || p.inBus || p.isShockwaving || paused()) return;
+    if (p.netSend && back(p)) cleanBack(p);   // (invitado en red: aquí no hay tick)
+    finishStep(match, p, now);
     if (p.isKnocked) { p._frameAt = now; knockedStep(p, match, Math.min(0.05, Math.max(0, dt))); return; }
     if (p.hp <= 0) return;
     p._frameAt = now;
