@@ -8,6 +8,7 @@ import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
+import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
@@ -45,16 +46,6 @@ const HUD_SVG = {
     target: svg('<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>'),
     surge: svg('<path d="M12 2.2 22.6 20.6H1.4z" fill="currentColor"/><path d="M13.4 7.5 8.6 14h3.2l-1.2 5 4.8-6.6h-3.2z" fill="#0f172a"/>'),
 };
-// Mapa del HUD: resolución del fondo y colores por bioma
-const MAP_RES = 800;
-// Tejados del mapa: teja, pizarra, verde, azul, arena, marrón, blanco, burdeos...
-const ROOF_RGB = [[178, 84, 58], [96, 104, 122], [92, 128, 86], [74, 110, 160], [196, 168, 120], [128, 86, 60], [214, 210, 200], [140, 52, 60], [200, 120, 70], [70, 80, 70]];
-const MAP_LIFT = 0.06;          // mapa inclinado: unidades que sube cada metro de altura
-const BIOME_RGB = {
-    [BIOME.WATER]: [70, 156, 204], [BIOME.SNOW]: [214, 224, 234], [BIOME.SAND]: [206, 178, 112],
-    [BIOME.GRASS]: [84, 148, 66], [BIOME.DRY]: [146, 150, 78], [BIOME.FOREST]: [52, 112, 56], [BIOME.PAVED]: [150, 150, 146],
-};
-const BIOME_TAPS = [[0, 0], [-0.45, -0.2], [0.45, 0.2], [-0.2, 0.45], [0.2, -0.45], [0.7, -0.6], [-0.7, 0.6]];
 // Casilla de la cuadrícula del mapa (columnas A–J, filas 1–10)
 const gridRef = (x, y) => 'ABCDEFGHIJ'[Math.max(0, Math.min(9, Math.floor(x / 10)))] + Math.max(1, Math.min(10, Math.floor(y / 10) + 1));
 // Sitio con nombre en el que estás (dentro de su zona), o null
@@ -1876,108 +1867,11 @@ export class PlayView extends Viewer3D {
     }
 
     // ---------- Mapas ----------
-    // Relieve del mapa (una vez, 4 px por unidad): agua, edificios/rocas y altura del terreno
-    // Fondo del mapa (una vez por partida): biomas, agua por profundidad, relieve sombreado,
-    // carreteras, edificios y árboles, a MAP_RES px para que no se vea pixelado al acercar
-    mapBg() {
-        if (this._mapBg || !World.ready) return this._mapBg;
-        const N = MAP_RES, c = document.createElement('canvas');
-        c.width = c.height = N;
-        const g = c.getContext('2d');
-        const img = g.createImageData(N, N), d = img.data;
-        const GN = 400, st = 100 / N;                        // rejilla de World (celdas de 0,25)
-        // Cada edificio (zona de interior conectada) con su color de tejado
-        const roofId = new Uint16Array(GN * GN);
-        for (let k0 = 0, id = 0; k0 < GN * GN; k0++) {
-            if (!World.indoor[k0] || roofId[k0]) continue;
-            id++; const h = ((id * 2654435761) >>> 0) % 977 + 1, st2 = [k0]; roofId[k0] = h;
-            while (st2.length) {
-                const q = st2.pop(), qx = q % GN;
-                for (const n of [q - 1, q + 1, q - GN, q + GN]) {
-                    if (n < 0 || n >= GN * GN || (n === q - 1 && qx === 0) || (n === q + 1 && qx === GN - 1)) continue;
-                    if (World.indoor[n] && !roofId[n]) { roofId[n] = h; st2.push(n); }
-                }
-            }
-        }
-        const land = new Uint8Array(N * N), hgt = new Float32Array(N * N), roof = new Uint8Array(N * N);
-        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-            const i = (y * N + x) * 4, ux = (x + 0.5) * st, uy = (y + 0.5) * st;
-            const k = Math.min(GN - 1, (uy * 4) | 0) * GN + Math.min(GN - 1, (ux * 4) | 0);
-            let r, gg, b;
-            if (World.water[k]) {
-                // Agua: más clara en la orilla y en los ríos, más oscura cuanto más hondo
-                const t = Math.max(0, Math.min(1, -terrainAt(ux, uy) / 9));
-                r = 70 - t * 44; gg = 156 - t * 78; b = 204 - t * 52;
-            } else {
-                land[y * N + x] = 1;
-                const h = groundAt(ux, uy), t = Math.max(0, Math.min(1, h / 60));
-                // Color del bioma promediado alrededor (los bordes de la nieve o el desierto, suaves)
-                r = gg = b = 0;
-                for (const [ox, oy] of BIOME_TAPS) {
-                    const cc = BIOME_RGB[biomeAt(ux + ox, uy + oy)] || BIOME_RGB[BIOME.GRASS];
-                    r += cc[0]; gg += cc[1]; b += cc[2];
-                }
-                r /= BIOME_TAPS.length; gg /= BIOME_TAPS.length; b /= BIOME_TAPS.length;
-                r += t * 34; gg += t * 26; b += t * 30;               // lo alto, algo más claro
-                const road = roadAt(ux, uy);
-                if (World.indoor[k]) {                                 // tejados
-                    const edge = !World.indoor[k - 1] || !World.indoor[k + 1] || !World.indoor[k - GN] || !World.indoor[k + GN];
-                    const rc = ROOF_RGB[roofId[k] % ROOF_RGB.length];
-                    const e2 = edge ? 0.55 : ((x + y) & 3) === 0 ? 0.92 : 1;      // borde oscuro y algo de textura
-                    r = rc[0] * e2; gg = rc[1] * e2; b = rc[2] * e2;
-                } else if (road === 1) { r = 214; gg = 208; b = 196; }
-                else if (road === 2) { r = 176; gg = 174; b = 168; }
-                else if (World.blocked[k]) { r = r * 0.55 + 40; gg = gg * 0.55 + 36; b = b * 0.55 + 34; }   // rocas, muros, coches
-                else if (World._treeCell && World._treeCell[k]) { r *= 0.62; gg *= 0.72; b *= 0.6; }      // árboles
-                // Sombreado del relieve (luz del noroeste)
-                const sh = Math.max(-1, Math.min(1, (groundAt(ux - 0.25, uy - 0.25) - h) * 0.4));
-                r -= sh * 22; gg -= sh * 22; b -= sh * 18;
-            }
-            d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
-            // Altura de lo que se ve desde arriba (suelo, agua o tejado), para la vista inclinada
-            let h = groundAt(ux, uy);
-            if (World.water[k]) { const ws = waterSurfaceAt(ux, uy); h = Number.isFinite(ws) ? ws : SEA_LEVEL; }
-            if (World.indoor[k] && World.solidHi[k] > h) { h = World.solidHi[k]; roof[y * N + x] = 1; }
-            hgt[y * N + x] = Math.max(0, h);
-        }
-        // Línea de costa: borde fino entre tierra y agua
-        for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
-            const q = y * N + x;
-            if (land[q] || !(land[q - 1] || land[q + 1] || land[q - N] || land[q + N])) continue;
-            const i = q * 4;
-            d[i] = 214; d[i + 1] = 228; d[i + 2] = 236;
-        }
-        // Vista inclinada (como desde un avión un poco al sur): cada punto sube según su altura y
-        // los desniveles y las fachadas que miran al sur se ven, más oscuros. De delante atrás por columnas.
-        const KP = MAP_LIFT * N / 100;                         // px por metro de altura
-        let maxH = 0; for (let q = 0; q < N * N; q++) if (hgt[q] > maxH) maxH = hgt[q];
-        const M = Math.ceil(maxH * KP) + 2, H2 = N + M;
-        const o = document.createElement('canvas'); o.width = N; o.height = H2;
-        const og = o.getContext('2d'), oimg = og.createImageData(N, H2), od = oimg.data;
-        for (let x = 0; x < N; x++) {
-            let top = H2;
-            for (let y = N - 1; y >= 0; y--) {
-                const q = y * N + x, sy = Math.round(y + M - hgt[q] * KP);
-                if (sy >= top) continue;                       // tapado por lo de delante
-                const i = q * 4, wall = roof[q] ? 0.62 : 0.78;
-                for (let r = Math.max(0, sy); r < top; r++) {
-                    const f = r === sy ? 1 : wall - Math.min(0.12, (r - sy) * 0.01), j = (r * N + x) * 4;
-                    od[j] = d[i] * f; od[j + 1] = d[i + 1] * f; od[j + 2] = d[i + 2] * f; od[j + 3] = 255;
-                }
-                top = sy;
-            }
-        }
-        og.putImageData(oimg, 0, 0);
-        o._lift = M * 100 / N;                                  // unidades de margen por arriba
-        return (this._mapBg = o);
-    }
-
     // Cuánto sube en el mapa inclinado un punto del suelo (unidades)
     mapLift(u, v) {
         if (u < 0 || v < 0 || u > 100 || v > 100) return 0;
-        const k = Math.min(399, (v * 4) | 0) * 400 + Math.min(399, (u * 4) | 0);
-        const h = World.water && World.water[k] ? 0 : groundAt(u, v);
-        return Math.max(0, h) * MAP_LIFT;
+        const w = waterSurfaceAt(u, v);
+        return Math.max(0, groundAt(u, v), w === w ? w : 0) * MAP_LIFT;
     }
 
     // Trama de la tormenta (rayas diagonales), una por contexto
@@ -2013,8 +1907,8 @@ export class PlayView extends Viewer3D {
     paintMap(ctx, W, x0, y0, span, match, p, big) {
         const sc = W / span, X = (u) => (u - x0) * sc, Y = (v, u) => (v - y0 - (u === undefined ? 0 : this.mapLift(u, v))) * sc;
         ctx.fillStyle = '#17406b'; ctx.fillRect(0, 0, W, W);         // fuera del mapa: mar
-        const bg = this.mapBg();
-        if (bg) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bg, X(0), Y(0) - bg._lift * sc, 100 * sc, (100 + bg._lift) * sc); }
+        const bg = mapPhoto();                                      // (mapImage.js)
+        if (bg) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bg, X(0), Y(0) - MAP_TOP * sc, 100 * sc, (100 + MAP_TOP) * sc); }
         // Cuadrícula A–J / 1–10 (en el minimapa, muy suave y sin letras)
         ctx.strokeStyle = big ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
         ctx.beginPath();

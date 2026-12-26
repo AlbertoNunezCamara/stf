@@ -7,6 +7,7 @@ import { Simulation } from './Simulation.js';
 import { Team } from './Team.js';
 import { duosDb, jugadoresDb } from './localdb.js';
 import { initWorld, World } from './World.js';
+import { drawMap, liftAt, mapImageReady } from './mapImage.js';
 import { PlayerCard } from './PlayerCard.js';
 import * as TournamentPlay from './play/tournament.js';
 import { initOnlineTourney } from './play/net/tourney.js';
@@ -539,7 +540,9 @@ const btnCloseSpotMap = document.getElementById('btn-close-spot-map');
 // Match Map Elements
 const matchMapCanvas = document.getElementById('match-map-canvas');
 const matchMapCtx = matchMapCanvas ? matchMapCanvas.getContext('2d') : null;
-const mapImage = new Image();
+// Alto en el mapa 2D (inclinado: lo que está en alto sube; mapImage.js)
+const mapY = (x, y, h) => (y - liftAt(x, y)) / 100 * h;
+const mapImage = new Image();   // (solo para leer el relieve antiguo: analyzeMap)
 mapImage.src = 'img/mapa.png';
 mapImage.onload = () => {
     analyzeMap();
@@ -1069,7 +1072,7 @@ function init() {
                     if (!p.alive || p.inBus) continue;
 
                     const px = (p.x / 100) * w;
-                    const py = (p.y / 100) * h;
+                    const py = mapY(p.x, p.y, h);
                     const sx = (px - w / 2) * mapZoom + w / 2 + mapPanX;
                     const sy = (py - h / 2) * mapZoom + h / 2 + mapPanY;
                     const dist = Math.sqrt((sx - clickX) ** 2 + (sy - clickY) ** 2);
@@ -2993,7 +2996,7 @@ function renderDeathHeatmapCanvas(container) {
 
     const draw = () => {
         ctx.clearRect(0, 0, size, size);
-        try { ctx.drawImage(World.ready && World.topDown ? World.topDown : mapImage, 0, 0, size, size); } catch (e) { /* imagen aún no lista */ }
+        drawMap(ctx, 0, 0, size);
         if (heatmap.length === 0) return;
 
         const gridN = 25;
@@ -3016,7 +3019,10 @@ function renderDeathHeatmapCanvas(container) {
                 const alpha = 0.18 + intensity * 0.55;
                 const hue = 55 - intensity * 55; // amarillo (pocas) -> rojo (muchas)
                 ctx.fillStyle = `hsla(${hue}, 90%, 50%, ${alpha})`;
-                ctx.fillRect(gx * cellSize, gy * cellSize, cellSize, cellSize);
+                // (cada esquina sube con el terreno, como la foto)
+                ctx.beginPath();
+                for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 1]]) ctx.lineTo((gx + a) * cellSize, mapY((gx + a) * 100 / gridN, (gy + b) * 100 / gridN, size));
+                ctx.fill();
             }
         }
 
@@ -3054,11 +3060,7 @@ function renderDeathHeatmapCanvas(container) {
         ctx.fillText(`${max} muerte${max === 1 ? '' : 's'}`, gradX + gradW, gradY + gradH + 10);
     };
 
-    if (mapImage.complete && mapImage.naturalWidth > 0) {
-        draw();
-    } else {
-        mapImage.addEventListener('load', draw, { once: true });
-    }
+    mapImageReady.then(draw);
 }
 
 // Gráfico de barras SVG genérico. bars: [{ label, value, color }]. Muestra el valor exacto
@@ -3795,12 +3797,8 @@ function renderMatchMap(match) {
 
     ctx.clearRect(0, 0, w, h);
 
-    // Draw Map Background (con el mundo 3D listo, su vista cenital: el 2D es un reflejo del 3D)
-    if (World.ready && World.topDown) {
-        ctx.drawImage(World.topDown, 0, 0, w, h);
-    } else if (mapImage.complete) {
-        ctx.drawImage(mapImage, 0, 0, w, h);
-    } else {
+    // Fondo: la foto del mundo 3D (mapImage.js)
+    if (!drawMap(ctx, 0, 0, w, h)) {
         ctx.fillStyle = '#0c1220';
         ctx.fillRect(0, 0, w, h);
     }
@@ -3922,7 +3920,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
     match.chests.forEach(c => {
         if (!c.opened) {
             const rx = (c.x / 100) * w;
-            const ry = (c.y / 100) * h;
+            const ry = mapY(c.x, c.y, h);
             if (chestImage.complete) {
                 ctx.drawImage(chestImage, rx - chestSize / 2, ry - chestSize / 2, chestSize, chestSize);
             } else {
@@ -3937,7 +3935,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
         const vanSize = (pw_chest * 2.2 * 2.5) / mapZoom;
         match.rebootVans.forEach(v => {
             const rx = (v.x / 100) * w;
-            const ry = (v.y / 100) * h;
+            const ry = mapY(v.x, v.y, h);
             if (rebootVanImage.complete && rebootVanImage.naturalWidth > 0) {
                 ctx.drawImage(rebootVanImage, rx - vanSize / 2, ry - vanSize / 2, vanSize, vanSize);
             } else {
@@ -3949,7 +3947,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
 
     // Vigías de tormentas (vigias.js): ámbar con el barómetro libre, gris si ya no
     for (const v of match.vigias || []) {
-        const rx = (v.tx / 100) * w, ry = (v.ty / 100) * h, r = 6 / mapZoom;
+        const rx = (v.tx / 100) * w, ry = mapY(v.tx, v.ty, h), r = 6 / mapZoom;
         ctx.beginPath(); ctx.arc(rx, ry, r, 0, Math.PI * 2);
         ctx.fillStyle = '#141c26'; ctx.fill();
         ctx.strokeStyle = vigiaFree(v) ? '#ffb648' : '#94a3b8'; ctx.lineWidth = 2 / mapZoom; ctx.stroke();
@@ -4055,7 +4053,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
     match.participants.forEach(p => {
         if (!p.alive || p.inBus || p.isFlying) return;
         const px = (p.x / 100) * w;
-        const py = (p.y / 100) * h;
+        const py = mapY(p.x, p.y, h);
 
         const myInHouse = getMapType(p.x, p.y) === 'BUILDING';
 
@@ -4100,11 +4098,11 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
         const currentY = bullet.y + (bullet.targetY - bullet.y) * bullet.progress;
 
         const bx = (currentX / 100) * w;
-        const by = (currentY / 100) * h;
+        const by = mapY(currentX, currentY, h);
 
         // Draw bullet trail
         const startX = (bullet.x / 100) * w;
-        const startY = (bullet.y / 100) * h;
+        const startY = mapY(bullet.x, bullet.y, h);
 
         ctx.save();
 
@@ -4161,13 +4159,13 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
     // 5. Draw Players
     match.participants.forEach(p => {
         const px = (p.x / 100) * w;
-        const py = (p.y / 100) * h;
+        const py = mapY(p.x, p.y, h);
 
         if (p.alive && !p.inBus) {
             // DRAW DEBUG TARGET LINE
             if (window.DEBUG_AI && p.targetX !== undefined && p.targetY !== undefined) {
                 const targetPx = (p.targetX / 100) * w;
-                const targetPy = (p.targetY / 100) * h;
+                const targetPy = mapY(p.targetX, p.targetY, h);
                 ctx.save();
                 ctx.beginPath();
                 ctx.moveTo(px, py);
@@ -4362,12 +4360,12 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
             const w = matchMapCanvas.width;
             const h = matchMapCanvas.height;
             const px = (p.x / 100) * w;
-            const py = (p.y / 100) * h;
+            const py = mapY(p.x, p.y, h);
 
             // Draw target line
             if (p.targetX !== undefined && p.targetY !== undefined) {
                 const tx = (p.targetX / 100) * w;
-                const ty = (p.targetY / 100) * h;
+                const ty = mapY(p.targetX, p.targetY, h);
                 ctx.save();
                 ctx.setLineDash([5 / mapZoom, 5 / mapZoom]);
                 ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';

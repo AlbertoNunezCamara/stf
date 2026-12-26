@@ -5,7 +5,7 @@ import { World, initWorld } from '../World.js';
 import * as CU from '../constants_utils.js';
 
 const SKIP = new Set(['vis', '_vis', '_setVis']);
-const SKIP_WORLD = new Set(['topDown', 'doors', 'doorThin', '_curMatch', '_heap']);   // (solo los de World: los edificios también tienen «doors»)
+const SKIP_WORLD = new Set(['doors', 'doorThin', '_curMatch', '_heap']);   // (solo los de World: los edificios también tienen «doors»)
 const plain = (v) => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
 
 // Copia en profundidad conservando las referencias repetidas (y los ciclos). Sin recursión: el mapa es grande.

@@ -10,6 +10,8 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShap
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, publishedStamp, encodeRelief, encodePaint } from './WorldEdits.js';
+import { shootMap, mapHeightAt } from './MapShot3D.js';
+import { MAP_LIFT, drawMap, encodeHeights, mapImageReady } from './mapImage.js';
 import { ICON } from './editorIcons.js';
 import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
 import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
@@ -951,53 +953,48 @@ function delPhase(i) {
         if (cfg.surge) cfg.surge.pct.splice(i, 1);
     });
 }
-// Mapa visto desde arriba (una foto del mundo 3D con una cámara ortográfica, una vez) y las fases encima
-let stormShot = null, stormRun = null;
-function mapShot() {
-    if (stormShot) return stormShot;
-    const cam = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 1, 3000);
-    cam.position.set(0, 1500, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
-    const w = renderer.domElement.width, h = renderer.domElement.height, side = Math.min(w, h);
-    const fog = scene.fog; scene.fog = null;
-    renderer.setViewport(0, 0, side / renderer.getPixelRatio(), side / renderer.getPixelRatio());
-    renderer.render(scene, cam);
-    const c = document.createElement('canvas');
-    c.width = c.height = 560;
-    c.getContext('2d').drawImage(renderer.domElement, 0, h - side, side, side, 0, 0, 560, 560);
-    renderer.setViewport(0, 0, w / renderer.getPixelRatio(), h / renderer.getPixelRatio());
-    scene.fog = fog;
-    return (stormShot = c);
+// Fondo de los mapas de esta página: la foto del mundo (mapImage.js). Vale la publicada mientras el mundo no cambie; si
+// ha cambiado se hace otra, que también es la que se publica
+let photo = null, photoOf = null, shooting = null, stormRun = null;
+const worldSig = async () => JSON.stringify({ ...(await currentWorld()), config: null });
+let loadedSig = Promise.resolve(null);               // (la del mundo publicado, tal como se ha cargado; null si hay un borrador)
+async function freshPhoto(force = false) {
+    if (shooting) await shooting;
+    const sig = await worldSig();
+    if (sig === photoOf || (!force && !photo && sig === await loadedSig)) return photo;
+    shooting = (async () => {
+        renderer.setAnimationLoop(null);
+        renderer.domElement.style.opacity = 0;
+        try {
+            photo = await shootMap({ renderer, scene, atm: atmosphere, info: world, hide: [ring, mark, grid, handles, gizmoObj, gizmo, selBox, eObj, egizmo, chestGroup],
+                onTile: (i, n) => { if (i % 8 === 0) status(`Haciendo la foto del mapa: ${Math.round(i / n * 100)} %…`); } });
+            photoOf = sig;
+        } finally {
+            renderer.domElement.style.opacity = '';
+            renderer.setAnimationLoop(frame);
+            shooting = null;
+        }
+    })();
+    await shooting;
+    return photo;
 }
-// Igual pero nítida para el mapa de las áreas (con zoom): 4×4 trozos de 512 px = 2048 px (≈0,4 m/px)
-let areaShot = null;
-function mapShotHi() {
-    if (areaShot) return areaShot;
-    const N = 4, T = 512, step = HALF * 2 / N;
-    const w = renderer.domElement.width, h = renderer.domElement.height, side = Math.min(w, h), pr = renderer.getPixelRatio();
-    const c = document.createElement('canvas');
-    c.width = c.height = N * T;
-    const g = c.getContext('2d');
-    const fog = scene.fog; scene.fog = null;
-    renderer.setViewport(0, 0, side / pr, side / pr);
-    for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
-        const l = -HALF + tx * step, t = HALF - ty * step;
-        const cam = new THREE.OrthographicCamera(l, l + step, t, t - step, 1, 3000);
-        cam.position.set(0, 1500, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
-        renderer.render(scene, cam);
-        g.drawImage(renderer.domElement, 0, h - side, side, side, tx * T, ty * T, T, T);
-    }
-    renderer.setViewport(0, 0, w / pr, h / pr);
-    scene.fog = fog;
-    return (areaShot = c);
+// Al abrir un mapa: con la foto que haya y, si el mundo ha cambiado, otra vez con la nueva
+async function photoThen(draw) {
+    await mapImageReady;
+    draw();
+    const old = photo;
+    try { if (await freshPhoto() !== old) { draw(); status('Mapa al día.'); } } catch (e) { console.error(e); status('⚠ No se pudo hacer la foto del mapa.'); }
 }
+const drawPhoto = (g, x, y, w) => { g.fillStyle = '#0b1220'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); drawMap(g, x, y, w, w, photo || undefined); };
 const PHASE_COLORS = ['#f8fafc', '#7dd3fc', '#38bdf8', '#a78bfa', '#c084fc', '#f472b6', '#fb7185'];
-function drawStormMap(reroll = false) {
+function drawStormMap(reroll) {
+    reroll = reroll === true;
     const cv = $('storm-map');
     if (!cv) return;
     if (!stormRun || reroll) stormRun = simulateStorm(stormNow());
     else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => z.r !== stormNow()[i].radius)) stormRun = simulateStorm(stormNow());
     const g = cv.getContext('2d'), k = cv.width / 100;
-    g.drawImage(mapShot(), 0, 0);
+    drawPhoto(g, 0, 0, cv.width);
     // Fuera de la última zona con espacio, oscuro (la tormenta al final)
     const last = stormRun.filter(z => z.r > 0).pop();
     if (last) {
@@ -1101,14 +1098,17 @@ function areaFocus() {
     areaView.w = w; areaView.x = (Math.min(...xs) + Math.max(...xs)) / 2 - w / 2; areaView.y = (Math.min(...ys) + Math.max(...ys)) / 2 - w / 2;
     areaClamp();
 }
+// Cuánto sube un área en la foto: lo que sube el terreno en el centro de su pueblo
+const areaLift = (n) => mapHeightAt(SPOT_COORDS[n].x, SPOT_COORDS[n].y) * MAP_LIFT;
 function drawAreas() {
     const cv = $('area-map');
     if (!cv) return;
-    const g = cv.getContext('2d'), k = cv.width / areaView.w, X = (x) => (x - areaView.x) * k, Y = (y) => (y - areaView.y) * k;
-    const img = mapShotHi(), ik = img.width / 100;
-    g.fillStyle = '#0b1220'; g.fillRect(0, 0, cv.width, cv.height);
-    g.drawImage(img, areaView.x * ik, areaView.y * ik, areaView.w * ik, areaView.w * ik, 0, 0, cv.width, cv.height);
+    const g = cv.getContext('2d'), k = cv.width / areaView.w, X = (x) => (x - areaView.x) * k;
+    let up = 0;                                           // (cada área sube con el terreno, como la foto)
+    const Y = (y) => (y - up - areaView.y) * k;
+    drawPhoto(g, -areaView.x * k, -areaView.y * k, 100 * k);
     for (const n of TOWN_NAMES) {
+        up = areaLift(n);
         const P = nodesOf(n), on = n === areaSel;
         g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.closePath();
         g.fillStyle = on ? 'rgba(255, 122, 26, 0.22)' : 'rgba(255, 255, 255, 0.08)'; g.fill();
@@ -1119,6 +1119,7 @@ function drawAreas() {
             g.fillText(n, X(c.x), Y(c.y));
         }
     }
+    up = areaLift(areaSel);
     const P = nodesOf(areaSel);
     if (areaDrag?.edge != null) {   // lado que se arrastra, resaltado
         const a = P[areaDrag.edge], b = P[(areaDrag.edge + 1) % P.length];
@@ -1136,7 +1137,8 @@ function drawAreas() {
     g.fillStyle = '#fff'; g.fillRect(12, cv.height - 18, m / S * scale, 3);
     g.font = '600 10px Inter, system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`${m} m`, m / S * scale + 18, cv.height - 13);
 }
-const areaPt = (e) => { const cv = $('area-map'), r = cv.getBoundingClientRect(); return [areaView.x + (e.clientX - r.left) / r.width * areaView.w, areaView.y + (e.clientY - r.top) / r.height * areaView.w, areaView.w / r.width]; };
+// Punto del suelo bajo el ratón, a la altura del área seleccionada
+const areaPt = (e) => { const cv = $('area-map'), r = cv.getBoundingClientRect(); return [areaView.x + (e.clientX - r.left) / r.width * areaView.w, areaView.y + (e.clientY - r.top) / r.height * areaView.w + areaLift(areaSel), areaView.w / r.width]; };
 function nearNode(x, y, px) { const P = nodesOf(areaSel); let best = -1, bd = 9 * px; P.forEach(([a, b], i) => { const d = Math.hypot(a - x, b - y); if (d < bd) { bd = d; best = i; } }); return best; }
 function nearEdge(x, y, px) {
     const P = nodesOf(areaSel); let best = -1, bd = 8 * px, at = null;
@@ -1219,7 +1221,7 @@ $('sheet-body').addEventListener('pointerup', (e) => {
     const d = areaDrag;
     areaDrag = null;
     if (d.pan) {
-        if (!d.moved) { const other = TOWN_NAMES.find(n => n !== areaSel && inPoly(nodesOf(n), d.x, d.y)); if (other) { areaSel = other; renderPage(); } }
+        if (!d.moved) { const other = TOWN_NAMES.find(n => n !== areaSel && inPoly(nodesOf(n), d.x, d.y - areaLift(areaSel) + areaLift(n))); if (other) { areaSel = other; renderPage(); } }
         return;
     }
     if (cfg.areas?.[areaSel]) cfg.areas[areaSel] = dedupe(cfg.areas[areaSel]);
@@ -1230,7 +1232,7 @@ $('sheet-body').addEventListener('wheel', (e) => {
     if (e.target.id !== 'area-map') return;
     e.preventDefault();
     const [x, y] = areaPt(e);
-    areaZoomBy(e.deltaY > 0 ? 1.2 : 1 / 1.2, x, y);
+    areaZoomBy(e.deltaY > 0 ? 1.2 : 1 / 1.2, x, y - areaLift(areaSel));
 }, { passive: false });
 $('sheet-body').addEventListener('dblclick', (e) => {
     if (e.target.id !== 'area-map' || areaTool) return;
@@ -1717,8 +1719,8 @@ function renderPage() {
     $('sheet-body').innerHTML = p.render ? p.render() : `<div class="tiles">${p.tiles.map(tileHTML).join('')}</div>`;
     thumbQueue.length = 0;
     fillThumbs();
-    if (page === 'storm') drawStormMap();
-    if (page === 'areas') drawAreas();
+    if (page === 'storm') photoThen(drawStormMap);
+    if (page === 'areas') photoThen(drawAreas);
 }
 $('scrim').onclick = () => openPage(null);
 $('sheet-body').addEventListener('click', (e) => {
@@ -2041,27 +2043,49 @@ addEventListener('beforeunload', (e) => { if (saveTimer) e.preventDefault(); });
 $('undo').onclick = () => travel(undoStack, redoStack);
 $('redo').onclick = () => travel(redoStack, undoStack);
 $('play').onclick = async () => { await saveDraft(); window.open('jugar.html?borrador=1', '_blank'); };
+// Publicar: el mundo y la foto del mapa con sus alturas, los tres en nuevo_simulador/data
 $('publish').onclick = async () => {
-    await saveDraft();
-    const text = JSON.stringify(await currentWorld());
-    if (window.showSaveFilePicker) {
+    let dir = null;
+    if (window.showDirectoryPicker) {
+        status('Elige la carpeta nuevo_simulador/data.');
         try {
-            const file = await window.showSaveFilePicker({ suggestedName: 'mundo.json', id: 'stf-mundo', types: [{ accept: { 'application/json': ['.json'] } }] });
-            const w = await file.createWritable();
-            await w.write(text);
-            await w.close();
-            status(file.name === 'mundo.json' ? 'Publicado. Si lo has guardado en la carpeta data, el juego ya usa este mapa.' : '⚠ Guardado, pero el juego solo lee data/mundo.json.');
+            dir = await window.showDirectoryPicker({ id: 'stf-data', mode: 'readwrite' });
+            // (vale elegir también la carpeta de encima)
+            if (dir.name !== 'data') {
+                dir = await dir.getDirectoryHandle('data').catch(() => null);
+                if (!dir) { status('⚠ No se ha publicado: elige la carpeta data, dentro de nuevo_simulador.'); return; }
+            }
         } catch (e) {
-            if (e.name !== 'AbortError') { console.error(e); status('⚠ No se pudo escribir el archivo.'); }
+            if (e.name === 'AbortError') status('Publicación cancelada.');
+            else { console.error(e); status('⚠ No se pudo abrir la carpeta.'); }
+            return;
         }
-        return;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    a.download = 'mundo.json';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    status('Descargado mundo.json: muévelo a nuevo_simulador/data/.');
+    try {
+        await saveDraft();
+        const text = JSON.stringify(await currentWorld());
+        // (siempre foto nueva, salvo que ya haya una de este mismo mundo)
+        const shot = await freshPhoto(true).catch(e => { console.error(e); return null; });
+        const files = [['mundo.json', new Blob([text], { type: 'application/json' })]];
+        const blob = shot && await new Promise(r => shot.toBlob(r, 'image/webp', 0.9));
+        if (blob) files.push(['mapa.webp', blob], ['mapa_alturas.json', new Blob([encodeHeights(mapHeightAt)], { type: 'application/json' })]);
+        for (const [name, data] of files) {
+            if (dir) {
+                const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+                await w.write(data);
+                await w.close();
+                continue;
+            }
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(data);
+            a.download = name;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        }
+        const names = files.map(f => f[0]).join(', ');
+        if (!blob) status('⚠ Publicado el mundo, pero no se pudo hacer la foto del mapa: en los mapas saldrá la anterior.');
+        else status(dir ? `Publicado (${names}). El juego ya usa este mapa.` : `Descargados ${names}: muévelos a nuevo_simulador/data/.`);
+    } catch (e) { console.error(e); status('⚠ No se pudieron escribir los archivos.'); }
 };
 function restart(draft) {
     clearTimeout(saveTimer);
@@ -2149,5 +2173,6 @@ function frame() {
     atmosphere.update(dt, controls.target);
     atmosphere.render();
 }
+if (!localStorage.getItem(DRAFT_KEY)) loadedSig = worldSig();
 renderer.setAnimationLoop(frame);
 window.__editor = { get partSel() { return partSel; }, set partSel(v) { partSel = v; drawPartSel(); }, partInfo, elementParts, get els() { return els; }, applyEls, pickElement, placeEl, elInfo, get elSel() { return elSel; }, set elSel(v) { elSel = v; drawElSel(); }, towns, get chests() { return chests; }, scene, handles, get water() { return water; }, get sel() { return sel; }, applyWater, setWater, cloneWater, pushUndo, saveDraft, rebuildVegetation, copyVeg: copy, touchVeg: () => { vegChanged = true; }, world, get items() { return items; }, camera, controls, setTool, openPage, setGrid, setSea, get sea() { return sea; }, step: frame, currentWorld };

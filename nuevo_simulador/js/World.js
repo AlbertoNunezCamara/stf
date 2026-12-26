@@ -971,52 +971,6 @@ function shakeObject(ob) {
 }
 
 let initPromise = null;
-// Vista cenital del mundo 3D para el mapa 2D: el mismo terreno, agua, caminos, pueblos y
-// bosques que se ven en 3D (con menos detalle: sin construcciones ni objetos pequeños).
-const BIOME_RGB = [[60, 130, 200], [232, 238, 242], [227, 210, 154], [111, 184, 74], [181, 165, 96], [79, 150, 58], [150, 150, 150]];
-const PAINT_RGB = [null, [108, 191, 71], [154, 148, 140], [238, 244, 248], [226, 204, 143], [138, 106, 72], [150, 142, 128], [96, 104, 92], [176, 170, 160], [82, 84, 88], [150, 84, 64]];   // (1 hierba … 6 grava, 7 fondo, 8 adoquines, 9 asfalto, 10 ladrillos)
-function renderTopDown(data, W, size = 800) {
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
-    const g = c.getContext('2d');
-    const img = g.createImageData(size, size);
-    const px = img.data, step = 100 / size;
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const mx = (x + 0.5) * step, my = (y + 0.5) * step, o = (y * size + x) * 4;
-        const t = data.terrainAt(mx, my);
-        let r, gg, b;
-        if (t < (data.seaLevel ?? -0.4) - 0.1) {
-            // Agua: más oscura cuanto más profunda
-            const d = Math.min(1, ((data.seaLevel ?? -0.4) - 0.1 - t) / 12);
-            r = 70 - 40 * d; gg = 160 - 70 * d; b = 215 - 60 * d;
-        } else {
-            [r, gg, b] = BIOME_RGB[data.biomeAt(mx, my)] || BIOME_RGB[3];
-            if (data.roadAt(mx, my)) { r = 138; gg = 131; b = 120; }
-            const painted = data.paintAt ? data.paintAt(mx, my) : 0;
-            if (painted && PAINT_RGB[painted]) [r, gg, b] = PAINT_RGB[painted];
-            // Sombreado del relieve (luz del noroeste) y un poco más claro en lo alto
-            const e = 0.3;
-            const dzx = data.groundAt(mx + e, my) - data.groundAt(mx - e, my);
-            const dzy = data.groundAt(mx, my + e) - data.groundAt(mx, my - e);
-            const shade = Math.max(0.55, Math.min(1.3, 1 - (dzx + dzy) * 0.045)) * (1 + Math.min(0.15, Math.max(0, t) / 400));
-            r *= shade; gg *= shade; b *= shade;
-            const k = idxOf(mx, my);
-            // Copas de los árboles
-            if (W.canopy[k] > 0.45) { const f = Math.min(0.6, W.canopy[k] * 0.6); r = r * (1 - f) + 40 * f; gg = gg * (1 - f) + 105 * f; b = b * (1 - f) + 40 * f; }
-            // Edificios (tejados) y rocas/objetos altos
-            const tall = W.solidHi[k] - W.ground[k];
-            if (tall > 2.5 && W.blocked[k]) {
-                const roof = W.res[k] === 2 ? [128, 128, 122] : [150, 92, 70];
-                const f = Math.min(1, (tall - 2.5) / 3);
-                r = r * (1 - f) + roof[0] * f; gg = gg * (1 - f) + roof[1] * f; b = b * (1 - f) + roof[2] * f;
-            }
-        }
-        px[o] = r; px[o + 1] = gg; px[o + 2] = b; px[o + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return c;
-}
-
 export function initWorld() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
@@ -1301,7 +1255,6 @@ export function initWorld() {
             }]);
             return { nav, adj, ramps, doorOf: new Map(nav.doors.map(d => [d.node, d])), slots: nav.doors.length ? (r.slots || []) : [] };
         });
-        W.topDown = renderTopDown(data, W);
         W.ready = true;
         console.log(`[World] IA 3D lista en ${Math.round(performance.now() - t0)} ms`);
         return W;

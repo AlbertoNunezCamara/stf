@@ -1,19 +1,20 @@
 // Mapa de spots: el mismo dibujo en el torneo, en el tablón de la Carrera, en el creador de dúos y al marcar los
 // spots de tu dúo. Cada spot sale con la forma de su área en mundo.json (config.areas) y los dos de un dúo, unidos.
 import { CITY_AREAS } from './constants_utils.js';
-import { areaOf, inPoly, applyAreaEdits } from './townAreas.js';
+import { areaOf as flatArea, inPoly, applyAreaEdits } from './townAreas.js';
 import { loadWorldEdits } from './WorldEdits.js';
-import { centerOf, closest, neighborsOf, canPair, cleanPick, isSpot, spotsText } from './spotPairs.js';
+import { drawMap, liftAt, mapImageReady } from './mapImage.js';
+import { centerOf as flatCenter, closest, neighborsOf, canPair, cleanPick, isSpot, spotsText } from './spotPairs.js';
 
-const img = new Image();
-img.src = 'img/mapa.png';
 // Las áreas las pone el mundo 3D al generarse, que tarda: aquí se leen antes, para que los mapas no salgan con los
 // rectángulos de serie
 const areasReady = loadWorldEdits().then(e => {
     if (e?.config?.areas && !Object.values(CITY_AREAS).some(a => a.poly)) applyAreaEdits(e.config.areas);
 }).catch(() => { });
-const imgReady = new Promise(r => { if (img.complete) r(); else { img.onload = r; img.onerror = r; } });
-export const mapReady = Promise.all([areasReady, imgReady]);
+export const mapReady = Promise.all([areasReady, mapImageReady]);
+// El mapa está inclinado: cada área sube entera lo que sube el terreno en su centro
+const centerOf = (n) => { const c = flatCenter(n); return { x: c.x, y: c.y - liftAt(c.x, c.y) }; };
+const areaOf = (n) => { const c = flatCenter(n), d = liftAt(c.x, c.y); return flatArea(n).map(([x, y]) => [x, y - d]); };
 
 const names = () => Object.keys(CITY_AREAS).filter(isSpot);
 
@@ -64,8 +65,7 @@ export function drawSpotMap(canvas, units, { pick = null, near = null } = {}) {
     canvas.width = canvas.height = Math.round(size * dpr);
     const ctx = canvas.getContext('2d'), u = size / 100;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (img.naturalWidth) ctx.drawImage(img, 0, 0, size, size);
-    else { ctx.fillStyle = '#0c1220'; ctx.fillRect(0, 0, size, size); }
+    if (!drawMap(ctx, 0, 0, size)) { ctx.fillStyle = '#0c1220'; ctx.fillRect(0, 0, size, size); }
     ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(0, 0, size, size);
 
     const list = units.filter(x => isSpot(x.spot)).map(x => ({ ...x, spot2: canPair(x.spot, x.spot2) ? x.spot2 : null }));
