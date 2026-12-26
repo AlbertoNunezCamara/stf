@@ -299,11 +299,17 @@ export function lookGlide(deg) {
 // Piloto automático del jugador (cae solo a su spot), con sus mismas reglas: si no llega cayendo abre el
 // ala, y si le sobra altura la guarda y cae con la inclinación más vertical que le deja llegar
 function pilot(p, D, h, at) {
-    const last = Math.min(h, at) / GLIDE_V * SOAR_H * 0.3, free = Math.max(0, h - at), need = Math.max(0, D - last);
+    const last = Math.min(h, at) / GLIDE_V * SOAR_H * 0.35, free = Math.max(0, h - at), need = Math.max(0, D - last);
     const top = lookFall(LOOK_FWD1), reach = free / top[1] * top[0];
     if (need > reach * 0.95) p.glider = true;
     else if (need < reach * 0.7) p.glider = false;
-    if (p.glider || h < at) { p.glider = true; return [Math.min(SOAR_H, D * 0.7), GLIDE_V]; }
+    if (p.glider || h < at) {   // con el ala, también lo más vertical que le deja llegar
+        p.glider = true;
+        let g = h < at ? LOOK_DOWN : 0;
+        while (g > 0) { const [a, v] = lookGlide(g); if (h / v * a >= D * 1.1 + 6) break; g -= 2; }
+        const [a, v] = lookGlide(g);
+        return [Math.min(a, D * 0.7), v];
+    }
     let deg = LOOK_DOWN;
     while (deg > LOOK_FWD1) { const [a, v] = lookFall(deg); if (free / v * a >= need) break; deg -= 2; }
     const [a, v] = lookFall(deg);
