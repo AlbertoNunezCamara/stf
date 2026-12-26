@@ -59,7 +59,7 @@ const DUO = {
 // 6,1 -> 6,0 min; dúos 21,6 -> 22,6 bajas, 6,0 -> 5,6 min.
 const RELOAD = {
     SOLO: {
-        reland: 12,       // s desde que vuelve hasta que pelea (cae del dirigible con el ala a 12 m)
+        reland: 14,       // s desde que vuelve hasta que pelea (cae del dirigible con el ala a 30 m)
         fight: 2.0,       // más ganas de pelear: perder la vida no echa de la partida
         gear: { COMUN: 0.35, ESPECIAL: 0.6, SUPERESPECIAL: 0.8, RARO: 0.8, EPICO: 0.9 },   // calidad del botín de vuelta
         heals: 0.6,       // curas (en «heals», de 0 a 5) por cada consumible del botín de vuelta

@@ -38,7 +38,7 @@ console.log('Reglas en solos');
 {
     const { m, P } = make(false), [a, b, c, d] = P;
     ok(m.reload.cutPhase === 5, `corte en la fase ${m.reload.cutPhase}, no en la 5`);
-    ok(a.gliderAt === 12, 'altura del ala');
+    ok(a.gliderAt === 30, 'altura del ala');
     b.inventory.rifle = { type: 'RIFLE', rarity: 'EPICO' };
     m.processKill(a, b, 'x');
     ok(b.respawn && !b.alive && b.lives === 1 && a.kills === 1, 'primera muerte: espera y gasta vida');

@@ -7,7 +7,7 @@ const gun = (rarity, ammo) => ({ rarity, ammo });   // ammo: balas en total, con
 
 export const DEFAULT_RELOAD = {
     cutPhase: null,          // fase en la que se acaban las reapariciones; null: la primera 50/50 de la tormenta
-    glider: 12,              // m del suelo a los que el ala se abre sola
+    glider: 30,              // m del suelo a los que el ala se abre sola
     solo: {
         lives: 2,            // veces que se puede reaparecer
         killLives: 1,        // vidas que se recuperan con cada eliminación, sin pasar de «lives»
