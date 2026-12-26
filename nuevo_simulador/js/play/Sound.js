@@ -2,7 +2,7 @@
 // con respaldo sintetizado con Web Audio mientras cargan: disparos (propios y de los rivales, con
 // volumen por distancia y panorámica según de dónde vienen), impactos, bajas, construcción, piqueta,
 // cofres, daño, recargas, curas, pasos según el suelo y ambientes en bucle. M silencia.
-let ctx = null, master = null, noiseBuf = null;
+let ctx = null, master = null, world = null, noiseBuf = null;   // (world: lo que hacen los demás y no es peligro; ver duck)
 let muted = false;
 try { muted = localStorage.getItem('stf_play_mute') === '1'; } catch (e) { /* sin almacenamiento */ }
 
@@ -19,11 +19,13 @@ export function unlock() {
         lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12;
         lim.attack.value = 0.002; lim.release.value = 0.15;
         master.connect(lim); lim.connect(ctx.destination);
+        world = ctx.createGain();
+        world.connect(master);
         noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state !== 'running') ctx.resume();
     loadSamples();
 }
 
@@ -36,6 +38,14 @@ export function toggleMute() {
 export const isMuted = () => muted;
 
 const ready = () => ctx && ctx.state === 'running' && !muted;
+
+// Prioridad: al sonar algo importante (te dan, pasos de un rival pegado), las obras y roturas de alrededor bajan un momento
+function duck(to = 0.35, sec = 0.5) {
+    const t = ctx.currentTime, g = world.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(to, t, 0.02);
+    g.setTargetAtTime(1, t + sec, 0.25);
+}
 
 // ---------- Muestras de audio (sfx/): packs CC0 de Kenney y efectos generados con IA ----------
 // Se cargan tras el primer gesto; mientras no estén (o si falla alguna) suena la versión sintética.
@@ -60,7 +70,7 @@ const LIB = {
     flutter: ['ia/38_ala_aleteo_loop.mp3'], wingOpen: ['ia/39_ala_abrir.mp3', 'ia/39_ala_abrir_b.mp3'], wingClose: ['ia/42_ala_guardar.mp3'],
     umbOpen: ['ia/40_paraguas_abrir.mp3'], umbClose: ['ia/43_paraguas_cerrar.mp3'], cloudOpen: ['ia/41_nube_abrir.mp3'],
     editSel: ['ia/46_editar_marcar.mp3'], editOk: ['ia/47_editar_confirmar.mp3'], editBack: ['ia/48_editar_restablecer.mp3'],
-    editFar: ['ia/49_editar_rival.mp3'], whiz: ['ia/50_bala_roza.mp3', 'ia/50_bala_roza_b.mp3'],
+    whiz: ['ia/50_bala_roza.mp3', 'ia/50_bala_roza_b.mp3'],
     foeShield: ['ia/51_escudo_rival_roto.mp3'], foeKnock: ['ia/52_rival_derribado.mp3'], healDone: ['ia/53_cura_lista.mp3'],
     heart: ['ia/54_latido_loop.mp3'], stormHit: ['ia/55_tormenta_golpe.mp3'], drop: ['ia/56_soltar_objeto.mp3'],
     ammo: ['ia/57_coger_municion.mp3'], matSwitch: ['ia/58_cambiar_material.mp3'],
@@ -74,7 +84,8 @@ const LIB = {
     break_wood: kn('impact-sounds', 'impactWood_heavy', 5), break_stone: kn('impact-sounds', 'impactPlate_heavy', 5),
     break_metal: kn('impact-sounds', 'impactMetal_heavy', 5), break_glass: kn('impact-sounds', 'impactGlass_heavy', 5),
     build_wood: kn('impact-sounds', 'impactPlank_medium', 5), build_stone: kn('impact-sounds', 'impactPlate_medium', 5),
-    build_metal: kn('impact-sounds', 'impactTin_medium', 5),
+    build_metal: kn('impact-sounds', 'impactTin_medium', 5), edit_foe: kn('impact-sounds', 'impactWood_light', 5),
+    death: kn('impact-sounds', 'impactPunch_heavy', 5),
     hurt: kn('impact-sounds', 'impactPunch_medium', 5), fall: kn('impact-sounds', 'impactSoft_heavy', 5),
     swap: kr('drawKnife', [1, 2, 3]), swapClick: ['kenney/rpg-audio/metalClick.ogg', 'kenney/rpg-audio/metalLatch.ogg'],
     pickup: kr('cloth', [1, 2, 3, 4]).concat(['kenney/rpg-audio/handleSmallLeather.ogg', 'kenney/rpg-audio/handleSmallLeather2.ogg']),
@@ -88,9 +99,10 @@ LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney
 const GAIN = {
     rifle: 9, rifleFar: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3,
     bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
-    editSel: 3, editOk: 1.6, editBack: 0.6, editFar: 2.2, foeShield: 0.6, foeKnock: 0.45, healDone: 3.5,
+    editSel: 3, editOk: 1.6, editBack: 0.6, foeShield: 0.6, foeKnock: 0.45, healDone: 3.5,
     stormHit: 0.65, drop: 3, matSwitch: 1.4,
     pick_wood: 1.5, pick_metal: 1.5, pick_air: 1.6, build_stone: 1.4, build_metal: 1.8,
+    step_grass: 1.9, step_concrete: 2, step_wood: 1.1, step_snow: 1.05, step_carpet: 1.7,   // (parejos entre sí: que el suelo no esconda a nadie)
 };
 // …y de cada fichero, cuando las variantes de un mismo sonido no vienen parejas
 const FILE_GAIN = {
@@ -117,7 +129,7 @@ function loadSamples() {
     }
 }
 // Reproduce una muestra; devuelve false si aún no está cargada (y entonces se sintetiza)
-function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lowpass = 0 } = {}) {
+function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lowpass = 0, bus = master } = {}) {
     const list = bufs[name];
     if (!list || !list.length) return false;
     const src = ctx.createBufferSource();
@@ -129,7 +141,8 @@ function sample(name, vol = 1, pan = 0, { rate = 1, jitter = 0.06, delay = 0, lo
         f.type = 'lowpass'; f.frequency.value = lowpass;
         src.connect(f); node = f;
     }
-    node.connect(out(vol * (GAIN[name] || 1) * (src.buffer.gain || 1), pan));
+    node.connect(out(vol * (GAIN[name] || 1) * (src.buffer.gain || 1), pan, bus));
+    if (window.__snd) window.__snd.push({ name, vol, pan, lowpass, t: Date.now() });   // (depuración: window.__snd = [] apunta lo que suena)
     src.start(ctx.currentTime + delay);
     return true;
 }
@@ -162,14 +175,14 @@ export function setLoop(name, vol, rate = 1) {
 }
 export function stopLoops() { for (const name in loops) setLoop(name, 0); }
 
-function out(vol, pan) {
+function out(vol, pan, bus = master) {
     const g = ctx.createGain();
     g.gain.value = vol;
     if (ctx.createStereoPanner) {
         const p = ctx.createStereoPanner();
         p.pan.value = Math.max(-1, Math.min(1, pan || 0));
-        g.connect(p); p.connect(master);
-    } else g.connect(master);
+        g.connect(p); p.connect(bus);
+    } else g.connect(bus);
     return g;
 }
 
@@ -261,12 +274,28 @@ export function chest() {
     [523, 659, 784, 1046].forEach((f, i) => tone(d, t + i * 0.07, 0.25, f, f, 'sine', 0.4));
 }
 
-export function hurt(pan = 0) {
+// Te dan: más fuerte cuanto más daño. La muestra es casi todo graves; el chasquido hace que se oiga en cualquier altavoz
+export function hurt(pan = 0, dmg = 30) {
     if (!ready()) return;
-    if (sample('hurt', 0.6, pan)) return;
+    const k = Math.min(1, dmg / 70), t0 = ctx.currentTime, c = out(0.55 + 0.45 * k, pan);
+    duck();
+    noise(c, t0, 0.09, 1700, 0.8, 0.75);
+    tone(c, t0, 0.1, 620, 240, 'triangle', 0.45);
+    if (sample('hurt', 0.65 + 0.35 * k, pan)) return;
     const t = ctx.currentTime, d = out(0.6, pan);
     tone(d, t, 0.18, 120, 60, 'sine', 0.9);
     noise(d, t, 0.1, 400, 1, 0.5);
+}
+
+// Te eliminan: golpe seco y caída de tono, antes de la música de derrota
+export function eliminated(pan = 0) {
+    if (!ready()) return;
+    const t = ctx.currentTime, d = out(0.95, pan * 0.5);
+    duck(0.15, 1.2);
+    sample('death', 1, pan * 0.5, { rate: 0.85 });
+    noise(d, t, 0.16, 1400, 0.7, 0.9);
+    tone(d, t, 0.75, 520, 70, 'triangle', 0.55);
+    tone(d, t + 0.05, 0.6, 130, 45, 'sine', 0.8);
 }
 
 // Deslizarse: roce largo que se apaga
@@ -281,10 +310,23 @@ export function slide() {
 // Paso: según el suelo ('grass' | 'concrete' | 'wood' | 'snow' | 'carpet' | 'water'); si no, golpe sordo
 export function step(vol = 0.3, pan = 0, surface = 'grass') {
     if (!ready() || vol < 0.02) return;
-    if (surface === 'water' ? sample('splash', vol * 0.8, pan, { jitter: 0.12 }) : sample('step_' + surface, vol * 1.6, pan)) return;
+    if (surface === 'water' ? sample('splash', vol * 0.8, pan, { jitter: 0.12 }) : sample('step_' + surface, vol, pan)) return;
     const t = ctx.currentTime, d = out(vol, pan);
     noise(d, t, 0.07, 260 + Math.random() * 120, 1.2, 0.9);
     tone(d, t, 0.06, 90, 60, 'sine', 0.4);
+}
+
+// Paso de un rival. Las muestras son casi todo graves (madera: 130 Hz), que en unos altavoces normales no se oyen: se
+// les suma el roce de la suela, que es lo que dice de dónde viene. low: corte de agudos (otro piso, a la espalda)
+const SCUFF = { grass: [2300, 0.08, 0.5], concrete: [1900, 0.045, 0.7], wood: [1100, 0.05, 0.8], snow: [3000, 0.11, 0.55], carpet: [1300, 0.05, 0.4] };
+export function foeStep(vol, pan, surface = 'grass', low = 0) {
+    if (!ready() || vol < 0.02) return;
+    if (vol > 0.45) duck(0.5, 0.3);
+    if (surface === 'water') { sample('splash', vol * 1.4, pan, { jitter: 0.12, lowpass: low }); return; }
+    sample('step_' + surface, vol, pan, { jitter: 0.1, lowpass: low });
+    const [f, dur, peak] = SCUFF[surface] || SCUFF.grass, t = ctx.currentTime, d = out(vol, pan);
+    noise(d, t, dur, (low ? Math.min(f, low) : f) * (0.9 + Math.random() * 0.2), 0.7, peak);
+    if (surface === 'wood') tone(d, t, 0.06, 430, 300, 'triangle', 0.35);
 }
 
 // Tormenta: la zona empieza a cerrarse (aviso grave que sube) y cuando termina de cerrarse (golpe seco)
@@ -348,7 +390,7 @@ export function pickup() { if (ready()) sample('pickup', 0.4, 0, { jitter: 0.1 }
 // Romper un objeto o pieza (material: wood | stone | metal | glass)
 export function breakObject(mat = 'wood', vol = 0.7, pan = 0) {
     if (!ready() || vol < 0.02) return;
-    if (!sample('break_' + (mat in { wood: 1, stone: 1, metal: 1, glass: 1 } ? mat : 'wood'), vol, pan, { rate: 0.85 })) noise(out(vol, pan), ctx.currentTime, 0.3, 500, 0.8, 0.8);
+    if (!sample('break_' + (mat in { wood: 1, stone: 1, metal: 1, glass: 1 } ? mat : 'wood'), vol, pan, { rate: 0.85, bus: world })) noise(out(vol, pan), ctx.currentTime, 0.3, 500, 0.8, 0.8);
 }
 // Ala delta o paraguas. fold: cómo se pliega ('ala' | 'copa' | 'nube', Gliders3D.js); far: de un rival lejos
 export function gliderOpen(fold = 'ala', vol = 0.6, pan = 0, far = false) {
@@ -371,7 +413,7 @@ export function explosion(vol = 1, pan = 0) {
 export function horn() { if (ready()) sample('horn', 0.6, 0, { jitter: 0 }); }
 export function countdown() { if (ready()) sample('countdown', 0.5, 0, { jitter: 0 }); }
 export function victory() { if (ready()) sample('victory', 0.7, 0, { jitter: 0 }); }
-export function defeat() { if (ready()) sample('defeat', 0.6, 0, { jitter: 0 }); }
+export function defeat() { if (ready()) sample('defeat', 0.6, 0, { jitter: 0, delay: 0.55 }); }   // (tras el golpe de eliminated)
 export function bulletHit(vol = 0.3, pan = 0) { if (ready() && vol > 0.02) sample('bulletHit', vol, pan, { jitter: 0.12 }); }
 export function knocked() { if (ready()) sample('knocked', 0.7, 0, { jitter: 0.02 }); }
 // Reboot Van: 10 s de carga y el golpe de «rebooteado» al final (sfx/ia/35_reboot.mp3; mientras no
@@ -414,11 +456,11 @@ export function stormExit() { if (ready()) sample('stormOut', 0.5, 0, { jitter: 
 // ---------- Rivales cerca y acciones propias que no se oían (EventSounds.js) ----------
 const near = (name, vol, pan, low, o = {}) => { if (ready() && vol > 0.02) sample(name, vol, pan, { jitter: 0.08, lowpass: low || 0, ...o }); };
 const matOf = (m) => m in { wood: 1, stone: 1, metal: 1 } ? m : 'wood';
-export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, pan, far ? 1500 : 0); }
-export function editFar(vol, pan) { near('editFar', vol, pan); }
+export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, pan, far ? 1500 : 0, { bus: world }); }
+export function editFar(vol, pan) { near('edit_foe', vol, pan, 1200, { bus: world }); }   // (un toque sordo de madera)
 export function healFar(kind, vol, pan, low) { near(kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0); }
 export function reloadFar(type, vol, pan, low) { near('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), vol, pan, low ? 2000 : 0); }
-export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0); }
+export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0, { bus: world }); }
 export function shockFar(vol, pan) { if (!ready() || vol < 0.02) return; explosion(vol, pan); near('zone', vol * 0.7, pan, 0, { rate: 1.3 }); }
 export function whiz(vol, pan) { near('whiz', vol, pan, 0, { jitter: 0.12 }); }
 export function enemyShieldBreak() { near('foeShield', 0.6, 0, 0, { jitter: 0.03 }); }

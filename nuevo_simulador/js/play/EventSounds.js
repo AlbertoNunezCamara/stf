@@ -11,14 +11,16 @@ import { HUMAN_ID } from './Human.js';
 
 const hyp = Math.hypot;
 // Alcances en unidades de mapa (1 = 8 m)
-const R = { build: 6.5, edit: 3.5, heal: 2.4, reload: 2.4, pick: 4.5, shock: 11, whiz: 0.55 };
+// (obras, ediciones y pico, cortos: que no tapen los pasos, que se oyen a 38 m; ver steps)
+const R = { build: 4, edit: 1.4, heal: 2.4, reload: 2.4, pick: 3, shock: 11, whiz: 0.55 };
+const STEP_M = 38, CROUCH_M = 9;   // metros a los que se oyen los pasos de un rival, y agachado
 const LOW_HP = 40;
 
 export class EventSounds {
     reset(match, p) {
         this.match = match; this.p = p;
         this.maxId = 0; this.edits = new Map(); this.st = new Map(); this.bul = new Set(); this.wait = new Map();
-        this.scanAt = 0; this.first = true; this.own = {};
+        this.scanAt = 0; this.first = true; this.own = {}; this.feet = new Map();
     }
 
     // ¿Puede sonar ya? (tipo y persona)
@@ -36,6 +38,7 @@ export class EventSounds {
         const hear = p.alive && !p.inBus;
         this.pieces(match, p, now, pan, hear);
         this.people(match, p, now, pan, hear);
+        this.steps(match, p, now, yaw, pan, hear);
         this.bullets(match, p, now, pan, hear);
         this.mine(match, p, now);
         this.first = false;
@@ -81,11 +84,41 @@ export class EventSounds {
         heard.sort((a, b) => a.d - b.d);
         let n = 0;
         for (const h of heard) {
-            if (n >= 3) break;
-            if (!this.can(h.k + h.q.owner, now, h.k === 'build' ? 110 : 250)) continue;
+            // (como mucho dos a la vez y, entre todos, una cada 90 ms)
+            if (n >= 2 || !this.can(h.k + h.q.owner, now, h.k === 'build' ? 160 : 900) || !this.can(h.k, now, h.k === 'build' ? 90 : 350)) continue;
             n++;
-            if (h.k === 'build') Sound.buildFar(h.q.mat, 0.5 / (1 + h.d * 0.75), pan(h.x, h.y), h.d > 2.5);
-            else Sound.editFar(0.6 / (1 + h.d), pan(h.x, h.y));
+            if (h.k === 'build') Sound.buildFar(h.q.mat, 0.4 / (1 + h.d * 0.9) * (1 - h.d / R.build * 0.6), pan(h.x, h.y), h.d > 1.5);
+            else Sound.editFar(0.3 / (1 + h.d), pan(h.x, h.y));
+        }
+    }
+
+    // Pasos de los demás, por lo que se mueven de verdad (así van igual bots, jugadores y online). Los cinco más
+    // cercanos; por otro piso o a la espalda suenan apagados. Los del compañero, flojos
+    steps(match, p, now, yaw, pan, hear) {
+        const S = 8, pz = p.isFlying ? p.airZ || 0 : p.z || 0, due = [];
+        for (const e of match.alivePlayers || []) {
+            if (e.id === p.id) continue;
+            const f = this.feet.get(e.id), z = typeof e.z === 'number' ? e.z : pz;
+            if (!f || e.inBus || e.isFlying) { this.feet.set(e.id, { x: e.x, y: e.y, z, acc: 0, t: now, v: 0 }); continue; }
+            const step = hyp(e.x - f.x, e.y - f.y) * S;
+            if (step > 0) {
+                const dt = Math.max(16, now - f.t) / 1000;
+                f.v = step < 6 ? f.v * 0.6 + step / dt * 0.4 : 0;    // (m/s; más de 6 m de golpe es que se ha recolocado)
+                f.acc = step < 6 ? f.acc + step : 0;
+                f.x = e.x; f.y = e.y; f.z = z; f.t = now;
+            } else if (now - f.t > 250) { f.v = 0; f.acc = 0; }
+            const D = hyp(e.x - p.x, e.y - p.y) * S, dz = z - pz, m = hyp(D, dz), low = !!(e.crouched || e.crouch);
+            if (m > (low ? CROUCH_M : STEP_M) || e.airborne || e.sliding || e._slide || e._mantle || e.isKnocked) { f.acc = Math.min(f.acc, 1); continue; }
+            due.push({ e, f, D, dz, m, low });
+        }
+        if (this.first || !hear) return;
+        due.sort((a, b) => a.m - b.m);
+        for (const { e, f, D, dz, m, low } of due.slice(0, 5)) {
+            if (f.acc < Math.max(1.5, Math.min(2.6, f.v * 0.34))) continue;   // (zancada)
+            f.acc = 0;
+            const mate = p.team != null && e.team === p.team, back = D > 2 && (-Math.sin(yaw) * (e.x - p.x) - Math.cos(yaw) * (e.y - p.y)) * S < -D * 0.4;
+            const vol = 0.95 * Math.pow(1 - m / ((low ? CROUCH_M : STEP_M) + 2), 1.25) * (low ? 0.45 : 1) * (mate ? 0.3 : 1);
+            Sound.foeStep(vol, pan(e.x, e.y), this.surface ? this.surface(e) : 'grass', Math.abs(dz) > 2.8 ? 1300 : back ? 2600 : 0);
         }
     }
 
@@ -110,7 +143,7 @@ export class EventSounds {
             if (swing) {
                 n++;
                 const f = e.brain && e.brain.farm;
-                Sound.pickFar((e._lastFarm && e._lastFarm.mat) || (f && f.mat) || 'wood', 0.5 / (1 + d * 0.9), pan(e.x, e.y), d > 1.5);
+                Sound.pickFar((e._lastFarm && e._lastFarm.mat) || (f && f.mat) || 'wood', 0.4 / (1 + d * 0.9) * (1 - d / R.pick * 0.6), pan(e.x, e.y), d > 1.2);
             }
             if (d > R.heal) continue;
             const v = 0.6 / (1 + d * 1.1), low = d > 0.8;

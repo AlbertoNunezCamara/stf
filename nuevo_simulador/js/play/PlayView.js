@@ -409,7 +409,8 @@ export class PlayView extends Viewer3D {
         };
         document.addEventListener('pointerlockerror', () => { this.noLock = true; });
         el.addEventListener('click', this.lockPointer);
-        el.addEventListener('pointerdown', () => Sound.unlock());
+        // (cualquier clic, no solo sobre el juego: si no, quien entra sin pinchar en el mapa no oye nada)
+        window.addEventListener('pointerdown', () => { if (this.running) Sound.unlock(); }, true);
         const locked = () => document.pointerLockElement === el;
         document.addEventListener('mousemove', (e) => {
             if (!locked() && !(this.noLock && e.buttons)) return;
@@ -466,6 +467,7 @@ export class PlayView extends Viewer3D {
 
     // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
     playMatch() {
+        Sound.unlock();               // (se llega con el clic de JUGAR: el audio, listo desde ya)
         this.setMateCam(false);
         this.waitCam = false; this.hud.classList.remove('wait-cam'); this._cutSeen = 0;
         this.spectating = false;
@@ -1428,7 +1430,12 @@ export class PlayView extends Viewer3D {
         this.drawMap(match, p);
         if (this.mapOpen) this.drawBigMap();
         this.updatePin(p);
-        if (!p || (this.spectating && !this.mateCam)) { Sound.setLoop('heart', 0); return; }
+        this.ownHits(match, own, now);
+        if (!p || (this.spectating && !this.mateCam)) {
+            Sound.setLoop('heart', 0);
+            if (this.waitCam && this.evSnd) this.evSnd.reload(match);   // (Reload en solos: vida perdida y cuenta atrás)
+            return;
+        }
         this.updateEvents(match, p, now);
 
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
@@ -1625,8 +1632,27 @@ export class PlayView extends Viewer3D {
             : `<div><b>☠ Se ${n === 1 ? 'elimina 1 jugador' : `eliminan ${n} jugadores`}</b><small>en esta partida · los últimos en caer</small></div>`);
     }
 
+    // Lo que te pasa a ti: el golpe de cada tiro, también el que te mata, y la eliminación. Aparte de updateEvents porque
+    // al caer la vista pasa a otra cámara (compañero, espera de Reload) en ese mismo frame
+    ownHits(match, own, now) {
+        const o = this._own;
+        if (!own) { this._own = null; return; }
+        const s = this._own = { match, alive: !!own.alive, ko: !!own.isKnocked, total: own.hp + own.shield + (own.extraShield || 0) };
+        if (!o || o.match !== match || !o.alive) return;
+        const a = own.lastAttacker && typeof own.lastAttacker === 'object' ? own.lastAttacker : null, yaw = this.look.yaw;
+        const L = a ? Math.hypot(a.x - own.x, a.y - own.y) || 1 : 1, pan = a ? (Math.cos(yaw) * (a.x - own.x) - Math.sin(yaw) * (a.y - own.y)) / L : 0;
+        const storm = now - (own.lastStormDamageTime || 0) < 200, down = !s.alive || s.ko && !o.ko;
+        // (al caer, la vida se rellena: el daño es lo que quedaba)
+        const dmg = down ? (o.ko ? 0 : o.total) : o.total - s.total;
+        if (dmg > 0.5 && !storm && !(o.ko && s.ko)) Sound.hurt(pan, dmg);
+        if (!s.alive) {
+            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, Math.max(0.55, Math.min(0.9, 1.4 / (1 + L / 2.5))), pan);   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
+            Sound.eliminated(pan);
+        }
+    }
+
     updateEvents(match, p, now) {
-        const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield, noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
+        const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield + (p.extraShield || 0), noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
             ev.shot = p.lastShotTime;
             Sound.shot(p.lastWeaponUsed, 1, 0);
@@ -1730,7 +1756,8 @@ export class PlayView extends Viewer3D {
             if (!p.alive) { if (!p.respawn) { ev.end = true; Sound.defeat(); } }   // (Reload: puede volver)
             else if (match.aliveTeamsUnits() === 1 && !match.teamsInMatch || match.alivePlayers.length === 1 && !match.reload || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
         }
-        (this.evSnd || (this.evSnd = new EventSounds())).update(match, p, now, this.look.yaw);
+        if (!this.evSnd) { this.evSnd = new EventSounds(); this.evSnd.surface = (e) => this.surfaceAt(e); }
+        this.evSnd.update(match, p, now, this.look.yaw);
         this.updateAmbience(match, p, now);
 
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
@@ -1744,12 +1771,12 @@ export class PlayView extends Viewer3D {
             const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
             if (d > 45 || heard++ > 6) continue;
             const shooter = match.participants.find(o => o.id === n.id);
-            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.min(0.9, 1.4 / (1 + d / 2.5)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.max(this.shotAtMe(n, shooter, p, now) ? 0.5 : 0, Math.min(0.9, 1.4 / (1 + d / 2.5))), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
         }
         ev.noiseT = newest;
 
         // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
-        const total = p.hp + p.shield;
+        const total = p.hp + p.shield + (p.extraShield || 0);
         if (total < ev.total - 0.5 && p.alive && now - (p.lastStormDamageTime || 0) > 200) {
             ev.hurtAt = now;
             const a = p.lastAttacker && typeof p.lastAttacker === 'object' ? p.lastAttacker : null;
@@ -1760,7 +1787,7 @@ export class PlayView extends Viewer3D {
                 this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id);
                 this.dmgMarks.push({ id: a.id, ref: a, at: now });
             }
-            Sound.hurt(pan);
+            if (this.mateCam) Sound.hurt(pan, ev.total - total);   // (lo tuyo: ownHits)
         }
         ev.total = total;
         // Las flechas apuntan al rival y se recolocan al girar la cámara
@@ -1820,26 +1847,18 @@ export class PlayView extends Viewer3D {
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
     }
 
-    // Pasos de los rivales cercanos (y los tuyos, flojitos): a izquierda o derecha según dónde estén
+    // ¿Ese disparo va a por ti? (se oye bien aunque venga de lejos)
+    shotAtMe(n, shooter, p, now) {
+        return n.target === p.id || !!shooter && p.lastAttacker === shooter && now - (p.lastDamageTime || 0) < 1500;
+    }
+
+    // Tus pasos, flojitos (los de los demás: EventSounds.steps)
     updateSteps(match, p, now) {
-        const st = this._steps || (this._steps = new Map());
-        const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
-        let n = 0;
-        for (const e of match.alivePlayers) {
-            if (e.inBus || e.isFlying || e.airborne) continue;
-            const sp = Math.hypot(e.vx || 0, e.vy || 0);
-            if (sp < 0.012) { st.delete(e.id); continue; }
-            const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
-            const mine = e === p;
-            if (!mine && (d > 3.2 || n >= 4)) continue;   // a menos de ~25 m
-            const next = st.get(e.id) || 0;
-            if (now < next) { n++; continue; }
-            st.set(e.id, now + (sp > 0.042 ? 290 : 360));
-            n++;
-            const surf = this.surfaceAt(e);
-            if (mine) Sound.step(0.12, 0, surf);
-            else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0, surf);
-        }
+        const sp = Math.hypot(p.vx || 0, p.vy || 0);
+        if (!p.alive || p.inBus || p.isFlying || p.airborne || sp < 0.012) { this._stepAt = 0; return; }
+        if (now < (this._stepAt || 0)) return;
+        this._stepAt = now + (sp > 0.042 ? 290 : 360);
+        Sound.step(p.crouched ? 0.06 : 0.14, 0, this.surfaceAt(p));
     }
 
     // Suelo que pisa alguien (para el sonido de los pasos)
@@ -1879,7 +1898,7 @@ export class PlayView extends Viewer3D {
             if (alive && !air) for (const c of match.chests || []) {
                 if (c.opened || c.isOpen) continue;
                 const d = Math.hypot(c.x - p.x, c.y - p.y);
-                if (d < 2.5) chest = Math.max(chest, 1 - d / 2.5);
+                if (d < 1.8) chest = Math.max(chest, (1 - d / 1.8) ** 1.5);   // (~14 m: antes zumbaba el pueblo entero)
             }
             Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
             Sound.setLoop('bus', alive && p.inBus ? 0.3 : 0);
@@ -1899,10 +1918,10 @@ export class PlayView extends Viewer3D {
         for (const b of brk) {
             if (b.at <= last) continue;
             const d = Math.hypot(b.x - p.x, b.y - p.y);
-            if (d > 12 || heard++ > 2) continue;
+            if (d > (b.kind === 'build' ? 4 : 6) || heard++ > 1) continue;   // (32 m las construcciones, 48 m lo demás)
             const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
             const mat = /car|van|bus/i.test(b.kind || '') ? 'metal' : b.mat;
-            Sound.breakObject(mat, Math.min(0.8, 1.2 / (1 + d)), d > 0.01 ? (rx * (b.x - p.x) + ry * (b.y - p.y)) / d : 0);
+            Sound.breakObject(mat, Math.min(0.7, 0.9 / (1 + d)) * (1 - d / 8), d > 0.01 ? (rx * (b.x - p.x) + ry * (b.y - p.y)) / d : 0);
         }
         if (brk.length) this._breakAt = Math.max(last, brk[brk.length - 1].at);
         else this._breakAt = last;
