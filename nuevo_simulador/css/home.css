@@ -154,3 +154,10 @@ body.stf42 .modal-content input[type="range"], body.stf42 .modal-content input[t
 body.stf42 .preset-mode-btn.active:not(.cfg-tile) { background: #facc15 !important; color: #1b1436 !important; border-color: #facc15 !important; }
 body[data-theme="light"].stf42 .modal-content, body[data-theme="light"].stf42 .menu-modal-card, body[data-theme="light"].stf42 .alert-modal-card { background: linear-gradient(180deg, #ede9fe 0%, #fff 140px) !important; color: #1b1436; }
 body[data-theme="light"].stf42 .modal-content h2, body[data-theme="light"].stf42 .modal-content > div:first-child h3, body[data-theme="light"].stf42 .menu-modal-header h3 { color: #1b1436 !important; }
+
+/* Resumen completo (sin cortar textos) y bloque «Tu jugador» del torneo */
+.cfg-stats strong { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; line-height: 1.25; }
+.cfg-stats span { overflow-wrap: anywhere; }
+.join-block label.play-join { margin-top: 0; padding: 0; border: 0; background: none; flex-wrap: wrap; }
+#tab-content-select > .join-block, #custom-duo-modal .join-block { margin: 0 0 .5rem; }
+body:has(#setup-ui[style*="flex"]) { overflow-y: auto !important; }
