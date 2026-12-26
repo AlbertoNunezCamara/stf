@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/play.css">
+    <link rel="stylesheet" href="css/home.css">
     <!-- Three.js para el visor 3D de partidas (se carga solo al abrir "Ver en 3D") -->
     <!-- Torneo / Carrera online: el invitado arranca con los datos del anfitrión (antes que la app) -->
     <script src="js/play/net/boot.js"></script>
@@ -1555,7 +1556,9 @@
     <script type="module" src="js/main.js?v=3"></script>
     <script type="module">
         import { initMenu } from './js/menu.js';
+        import { initHome } from './js/home.js';
         initMenu();
+        initHome();
     </script>
 </body>
 

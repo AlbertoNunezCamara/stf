@@ -1,0 +1,57 @@
+/* ===================== PANTALLA DE INICIO (STF 4.2, js/home.js) ===================== */
+#home-ui { display: none; position: relative; z-index: 2; min-height: 100vh; padding: 1.5rem 3rem 2rem; box-sizing: border-box; flex-direction: column; color: #fff; }
+body.home-on #home-ui { display: flex; }
+body.home-on #menu-ui .menu-header, body.home-on #menu-ui .menu-body { display: none !important; }
+body.stf42 #menu-ui .menu-nav { display: none !important; }
+body.stf42 #menu-ui .menu-header { display: none !important; }
+#home-panel-back { display: none; }
+body.home-panel #home-panel-back { display: inline-flex; margin: 0 0 1rem; }
+
+.home-top { display: flex; align-items: center; gap: 1rem; }
+.home-brand { display: flex; align-items: baseline; gap: .4rem; font-family: 'Outfit', sans-serif; }
+.home-logo { font-size: 2.2rem; font-weight: 800; letter-spacing: .04em; font-style: italic; }
+.home-ver { font-size: 1rem; font-weight: 800; color: #facc15; }
+.home-me { margin-left: auto; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); padding: .5rem 1rem; border-radius: 999px; font-weight: 700; }
+.home-small, .home-back { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #fff; padding: .55rem 1rem; border-radius: 10px; font-weight: 700; cursor: pointer; align-items: center; gap: .5rem; font-family: inherit; }
+.home-small:hover, .home-back:hover { background: rgba(255,255,255,.16); }
+.home-head { display: flex; align-items: center; gap: 1rem; min-height: 3rem; margin: 1.5rem 0 .5rem; }
+.home-head h2 { margin: 0; font-family: 'Outfit', sans-serif; font-size: 2rem; font-weight: 800; text-transform: uppercase; font-style: italic; letter-spacing: .03em; }
+.home-back[hidden] { display: none; }
+.home-body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1.25rem; }
+
+.home-cards { display: grid; gap: 1.5rem; width: 100%; max-width: 1200px; margin: 0 auto; }
+.home-cards.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-cards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 900px; }
+.home-card { --c: #7c3aed; position: relative; overflow: hidden; height: min(52vh, 420px); border: 3px solid transparent; border-radius: 18px; background: var(--c); color: #fff;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; text-align: left; padding: 1.75rem; cursor: pointer; font-family: inherit;
+    transform: skewX(-3deg); transition: transform .15s, border-color .15s, filter .15s; }
+.home-card > * { transform: skewX(3deg); }
+.home-card::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(0,0,0,.35)); pointer-events: none; }
+.home-card:hover, .home-card:focus-visible { transform: skewX(-3deg) translateY(-6px); border-color: #facc15; filter: brightness(1.08); outline: none; }
+.home-card i { position: relative; font-size: 3.2rem; margin-bottom: auto; opacity: .95; }
+.home-card b { position: relative; font-family: 'Outfit', sans-serif; font-size: clamp(1.8rem, 3.2vw, 3rem); font-weight: 800; font-style: italic; letter-spacing: .03em; line-height: 1; }
+.home-card small { position: relative; font-size: 1rem; margin-top: .5rem; opacity: .9; }
+.home-cards.two .home-card { height: min(40vh, 320px); }
+
+.home-slot { width: 100%; max-width: 900px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: center; }
+.home-slot:empty { display: none; }
+.home-slot input, .home-slot select { background: rgba(0,0,0,.35); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: .6rem .9rem; font-size: 1rem; }
+.home-slot .net-ded-row { flex-basis: 100%; font-size: .85rem; opacity: .85; }
+.home-slot .net-resume { flex-basis: 100%; }
+.home-net-status { flex-basis: 100%; text-align: center; min-height: 1.2em; }
+.home-join { display: flex; gap: 1rem; justify-content: center; }
+.home-join input { width: 16rem; font-size: 2rem; text-align: center; letter-spacing: .25em; text-transform: uppercase; font-family: 'JetBrains Mono', monospace; background: rgba(0,0,0,.35); color: #fff; border: 2px solid rgba(255,255,255,.25); border-radius: 14px; padding: .6rem 1rem; }
+.home-go { background: #facc15; color: #1b1436; border: 0; border-radius: 14px; padding: 0 2rem; font-size: 1.4rem; font-weight: 800; font-style: italic; text-transform: uppercase; cursor: pointer; font-family: 'Outfit', sans-serif; }
+.home-status { text-align: center; min-height: 1.4em; color: #fca5a5; font-weight: 700; }
+
+body[data-theme="light"] #home-ui { color: #1b1436; }
+body[data-theme="light"] .home-small, body[data-theme="light"] .home-back, body[data-theme="light"] .home-me { color: #1b1436; background: rgba(0,0,0,.06); border-color: rgba(0,0,0,.12); }
+
+@media (max-width: 800px) {
+    #home-ui { padding: 1rem; }
+    .home-cards.three, .home-cards.two { grid-template-columns: 1fr; }
+    .home-card, .home-cards.two .home-card { height: 9rem; transform: none; }
+    .home-card > * { transform: none; }
+    .home-card i { position: absolute; right: 1.25rem; top: 1.25rem; font-size: 2.2rem; }
+    .home-join { flex-direction: column; align-items: center; }
+}
