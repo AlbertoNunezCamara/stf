@@ -12,6 +12,9 @@ const TICK_MS = 50;            // paso de la simulación
 const BUDGET_MS = 40;          // a cámara rápida, lo que puede ocupar cada tanda de pasos (el resto, para pintar)
 const HUMAN_REJOIN_MS = 10000; // espera del jugador humano entre caer y volver a la cola
 
+// ¿Sigue en su partida? (modo Reload: quien espera para reaparecer no está vivo ni eliminado)
+const inPlay = (p) => p.alive || !!p.respawn;
+
 export class Simulation {
     // isDuos + teams: modo Duos "básico" (ver actualizacion.txt). En Duos la cola avanza por
     // EQUIPOS (Team, de Team.js) en vez de por jugadores sueltos, para que un dúo nunca se
@@ -97,16 +100,16 @@ export class Simulation {
     // Lo que va a la cola por el humano: él mismo (individual) o su dúo
     humanEntry() { return this.humanTeam || this.human; }
 
-    // La partida en curso en la que sigue vivo el humano (o null). En dúos, con anyAlive, también
+    // La partida en curso en la que sigue vivo el humano, o esperando a reaparecer (Reload), o null. En dúos, con anyAlive, también
     // la partida en la que ya ha caído pero su compañero sigue vivo (el dúo aún no ha vuelto a la cola)
     humanMatch(anyAlive = false) {
         const t = this.humanTeam;
         const ids = anyAlive && t ? [t.player1.id, t.player2.id] : [HUMAN_ID];
-        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => ids.includes(p.id))) || null;
+        return this.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers && m.participants.some(p => ids.includes(p.id) && inPlay(p))) || null;
     }
 
     // ¿Alguna partida en marcha con una persona viva? (online, también la del invitado)
-    anyHuman() { return this.activeMatches.some(m => m.phaseIndex !== -1 && m.alivePlayers && m.alivePlayers.some(p => p.isHuman)); }
+    anyHuman() { return this.activeMatches.some(m => m.phaseIndex !== -1 && m.alivePlayers && m.participants.some(p => p.isHuman && inPlay(p))); }
 
     // Tras caer en una partida, el humano espera unos segundos antes de volver a la cola
     humanCooldown() {

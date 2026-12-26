@@ -7,6 +7,7 @@ import { Simulation } from './Simulation.js';
 import { Team } from './Team.js';
 import { duosDb, jugadoresDb } from './localdb.js';
 import { initWorld, World } from './World.js';
+import { reloadRules } from './reloadRules.js';
 import { PlayerCard } from './PlayerCard.js';
 import * as TournamentPlay from './play/tournament.js';
 import { initOnlineTourney } from './play/net/tourney.js';
@@ -742,6 +743,23 @@ function updateSetupSummary() {
 
     const rebootOn = document.getElementById('config-reboot-mode')?.checked;
     setVal('summary-reboot', rebootOn ? 'Activado' : 'Desactivado');
+    setVal('summary-reload', customReload ? 'Reload' : 'Normal');
+}
+
+// Personalizar Torneo: modo de la partida. Reload: al morir se reaparece (docs/RELOAD.md); no es el Modo Reboot
+let customReload = false;
+function setCustomReload(on) {
+    customReload = on;
+    document.getElementById('setup-reload-off')?.classList.toggle('active', !on);
+    document.getElementById('setup-reload-on')?.classList.toggle('active', on);
+    const hint = document.getElementById('setup-reload-hint');
+    if (hint) {
+        const r = reloadRules(World.worldConfig?.reload), n = r.solo.lives;
+        hint.style.display = on ? '' : 'none';
+        hint.textContent = customTournamentIsDuos ? `Al caer se vuelve del cielo a los ${r.duo.wait} s, mientras el compañero siga en pie. En las últimas zonas ya no.`
+            : `Al caer se vuelve del cielo a los ${r.solo.wait} s: ${n} ${n === 1 ? 'vez' : 'veces'} por partida. En las últimas zonas ya no.`;
+    }
+    updateSetupSummary();
 }
 
 // --- MODAL DE CONFIGURACIÓN DE CORTE (pro UX, compartido entre setup y ajustes en vivo) ---
@@ -1199,6 +1217,8 @@ function init() {
     const setupModeDuos = document.getElementById('setup-mode-duos');
     if (setupModeSolo) setupModeSolo.addEventListener('click', () => setCustomTournamentMode(false));
     if (setupModeDuos) setupModeDuos.addEventListener('click', () => setCustomTournamentMode(true));
+    document.getElementById('setup-reload-off')?.addEventListener('click', () => setCustomReload(false));
+    document.getElementById('setup-reload-on')?.addEventListener('click', () => setCustomReload(true));
 
     const btnOpenDuosSetup = document.getElementById('btn-open-duos-setup');
     if (btnOpenDuosSetup) {
@@ -1501,6 +1521,7 @@ function startTournament() {
             maxGames: max,
             maxTime: maxTime,
             rebootMode: false,
+            reload: customReload,
             isDuos: true,
             duoPairs: duoPairs,
             cutoff: { ...cutoffConfig },
@@ -1542,6 +1563,7 @@ function startTournament() {
         maxGames: max,
         maxTime: maxTime,
         rebootMode: rebootMode,
+        reload: customReload,
         cutoff: { ...cutoffConfig },
         scoring: { ...scoringSystem }
     });
@@ -1660,6 +1682,7 @@ function createTournamentSim(players, config, Sim = Simulation) {
     if (config.winners) s.winners = { seats: config.winners.seats, done: [] };   // (copas especiales: cupRules.js)
     if (config.bounty) s.bounty = true;
     if (config.reverse) setReverse(s, true);
+    s.reload = !!config.reload;                // modo Reload: se reaparece al morir (Reload.js)
     s.totalGames = config.totalGames || 0;     // partidas de todo el evento (Grand Finals en dos días)
     if (config.carry) applyDayCarry(s, config.carry);
     return s;
@@ -1792,7 +1815,7 @@ function matchCheckpointReplacer(key, value) {
     }
     // Decimales de más (posiciones, ángulos, tiempos con fracción): 3 decimales sobran y el JSON pesa
     // mucho menos. Nunca en ids ni semillas (los cofres usan Math.random() como id).
-    if (typeof value === 'number' && !Number.isInteger(value) && Number.isFinite(value) && !/(^id$|Id$|seed)/i.test(key)) return Math.round(value * 1000) / 1000;
+    if (typeof value === 'number' && !Number.isInteger(value) && Number.isFinite(value) && !/(^id$|Id$|seed|^killer$)/i.test(key)) return Math.round(value * 1000) / 1000;
     return value;
 }
 
@@ -1910,6 +1933,7 @@ function buildTournamentCheckpointJson(matchesJson = null) {
             scoring: sim.scoring,
             playersPerMatch: sim.playersPerMatch,
             rebootMode: sim.rebootMode,
+            reload: !!sim.reload,
             matchesStartedCount: sim.matchesStartedCount,
             matchIdCounter: sim.matchIdCounter,
             globalFeed: sim.globalFeed,
@@ -2066,6 +2090,7 @@ function checkpointToSim(saved) {
     sim.winners = state.winners || null;
     sim.bounty = !!state.bounty;
     if (state.reverse) setReverse(sim);
+    sim.reload = !!state.reload;
     sim.matchesStartedCount = state.matchesStartedCount || 0;
     sim.matchIdCounter = state.matchIdCounter || 0;
     sim.globalFeed = state.globalFeed || [];
@@ -2149,7 +2174,7 @@ window.__netTournamentState = function () {
     if (!sim || sim.isDuos || sim._netView) return null;
     const light = '[' + sim.activeMatches.map(m => JSON.stringify({
         id: m.id, phaseIndex: m.phaseIndex, phaseState: m.phaseState, _light: true,
-        participants: m.participants.map(p => ({ id: p.id, nombre: p.nombre, alive: p.alive, kills: p.kills })),
+        participants: m.participants.map(p => ({ id: p.id, nombre: p.nombre, alive: p.alive, kills: p.kills, respawn: p.respawn ? { left: p.respawn.left } : undefined })),
         alivePlayers: (m.alivePlayers || []).map(p => p.id), deadPlayers: []
     })).join(',') + ']';
     return buildTournamentCheckpointJson(light);
@@ -2311,13 +2336,17 @@ window.restoreTournamentFromStorage = function () {
 
 
 
+// Modo Reload: los que esperan para reaparecer (ni vivos ni eliminados: siguen en la partida)
+const waitingIn = (m) => (m.participants || []).filter(p => p.respawn);
+const respawnLeft = (p) => Math.max(0, Math.ceil(p.respawn.left / 1000));
+
 // Helper function to check if a player is currently in an active match (and alive)
 function isPlayerInActiveMatch(playerId) {
     if (!sim) return false;
     return sim.activeMatches.some(m => 
         m.phaseIndex !== -1 && 
         m.alivePlayers && 
-        m.alivePlayers.some(p => p.globalPlayer && p.globalPlayer.id === playerId)
+        (m.alivePlayers.some(p => p.globalPlayer && p.globalPlayer.id === playerId) || waitingIn(m).some(p => p.id === playerId))
     );
 }
 
@@ -2327,7 +2356,7 @@ function getPlayerActiveMatchId(playerId) {
     const match = sim.activeMatches.find(m => 
         m.phaseIndex !== -1 && 
         m.alivePlayers && 
-        m.alivePlayers.some(p => p.globalPlayer && p.globalPlayer.id === playerId)
+        (m.alivePlayers.some(p => p.globalPlayer && p.globalPlayer.id === playerId) || waitingIn(m).some(p => p.id === playerId))
     );
     return match ? match.id : null;
 }
@@ -2368,7 +2397,7 @@ function updateUI() {
     // Only count players in matches that are NOT valid "END" (though logic keeps them, "Jugando" usually means active)
     const playingCount = sim.activeMatches.reduce((acc, m) => {
         if (m.phaseIndex === -1) return acc;
-        return acc + m.alivePlayers.length;
+        return acc + m.alivePlayers.length + waitingIn(m).length;
     }, 0);
     spanQueue.textContent = `Cola: ${sim.queue.length} | Jugando: ${playingCount}`;
 
@@ -2403,12 +2432,13 @@ function updateUI() {
             statusText = "Partida Finalizada";
         } else {
             const stateText = m.phaseState === 'WAITING' ? 'AVISO' : 'CIERRE';
-            statusText = `Vivos: ${m.alivePlayers.length} | ${stateText}`;
+            const back = waitingIn(m).length;
+            statusText = `Vivos: ${m.alivePlayers.length}${sim.reload ? ` | Esperando: ${back}` : ''} | ${stateText}`;
         }
 
         card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center;">
-                <h4 style="margin:0;">Partida #${m.id}</h4>
+                <h4 style="margin:0;">Partida #${m.id}${sim.reload ? ' <span style="font-size:0.65rem; color:#22d3ee; font-weight:800; letter-spacing:0.5px;">RELOAD</span>' : ''}</h4>
                 <span style="font-size:0.8rem; background:${color}; padding:2px 6px; border-radius:4px; color:black; font-weight:bold;">${m.phaseIndex === -1 ? 'FIN' : 'F' + m.phaseIndex}</span>
             </div>
             <div style="margin-top:0.5rem; font-size:0.9rem; color:var(--text-secondary);">
@@ -2788,7 +2818,7 @@ function statLists() {
         { title: 'Baja Más Lejana', icon: 'fa-location-crosshairs', color: '#22d3ee', better: 1, key: p => p.longestKill || 0, fmt: v => `${Math.round(v)} m` },
         { title: minus ? 'Puntos Restados sin Bajas' : 'Puntos sin Contar Bajas', icon: 'fa-medal', color: '#34d399', team: true, better: 1, key: e => placementPointsOf(e) * (minus ? -1 : 1), fmt: v => `${minus && v > 0 ? '−' : ''}${Math.round(v)} pts` },
         { title: 'Materiales Gastados', icon: 'fa-cubes', color: '#d6a067', key: p => p.matsSpent || 0, fmt: n },
-        isDuos && { title: 'Reanimados en Furgoneta', icon: 'fa-shuttle-van', color: '#38bdf8', key: p => p.timesRebooted || 0, fmt: v => `${v} ${v === 1 ? 'vez' : 'veces'}` },
+        isDuos && !sim.reload && { title: 'Reanimados en Furgoneta', icon: 'fa-shuttle-van', color: '#38bdf8', key: p => p.timesRebooted || 0, fmt: v => `${v} ${v === 1 ? 'vez' : 'veces'}` },
         { title: 'Daño Infligido', icon: 'fa-hand-fist', color: '#ef4444', better: 1, key: p => p.totalDamageDealt || 0, fmt: n },
         { title: 'Daño Recibido', icon: 'fa-shield-alt', color: '#f59e0b', better: -1, key: p => p.totalDamageTaken || 0, fmt: n },
         { title: 'Distancia Recorrida', icon: 'fa-route', color: '#3b82f6', key: p => p.totalDistanceTraveled || 0, fmt: v => `${(v * MAP_UNIT_TO_KM).toFixed(2)} km` },
@@ -4343,8 +4373,23 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
             // Real Shield (blue)
             ctx.fillStyle = '#2979ff';
             ctx.fillRect(px - barW / 2, py + offY + barH, barW * (p.shield / 100), barH);
+            // Escudo extra (Reload): otra barra debajo
+            if (p.extraShield > 0) {
+                ctx.fillStyle = '#c084fc';
+                ctx.fillRect(px - barW / 2, py + offY + barH * 2 + padding, barW * Math.min(1, p.extraShield / 100), barH);
+            }
 
-
+        } else if (p.respawn) {
+            // Reload: donde cayó, con lo que le falta para volver
+            ctx.strokeStyle = 'rgba(34,211,238,0.8)';
+            ctx.lineWidth = 1.5 / mapZoom;
+            ctx.beginPath();
+            ctx.arc(px, py, 7 / mapZoom, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(1, p.respawn.left / p.respawn.total)));
+            ctx.stroke();
+            ctx.font = `bold ${9 / mapZoom}px Inter, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#a5f3fc';
+            ctx.fillText(respawnLeft(p), px, py + 3 / mapZoom);
         } else {
             ctx.strokeStyle = 'rgba(255,255,255,0.2)';
             ctx.lineWidth = 1;
@@ -4409,7 +4454,7 @@ function renderModalHTML(match) {
                 <!-- Partida Info -->
                 <div style="display: flex; flex-direction: column;">
                     <span style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1.5px; font-weight: 700; line-height: 1;">Partida #${match.id}</span>
-                    <h2 style="margin: 0; font-size: 1.5rem; letter-spacing: -0.5px; color: var(--text-primary);">Fase ${match.phaseIndex}</h2>
+                    <h2 style="margin: 0; font-size: 1.5rem; letter-spacing: -0.5px; color: var(--text-primary);">Fase ${match.phaseIndex}${match.reload ? ` <span title="${match.reload.off ? 'Ya no se reaparece' : 'Quien cae vuelve a la partida'}" style="font-size:0.7rem; vertical-align:middle; color:${match.reload.off ? '#94a3b8' : '#22d3ee'}; font-weight:800;">RELOAD${match.reload.off ? ' · sin regreso' : ''}</span>` : ''}</h2>
                 </div>
 
                 <div style="width: 1px; height: 30px; background: rgba(255,255,255,0.1);"></div>
@@ -4421,6 +4466,13 @@ function renderModalHTML(match) {
                         <span style="font-weight: 800; font-size: 1.1rem; color: var(--text-primary);">${match.alivePlayers.length}</span>
                         <span style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Vivos</span>
                     </div>
+
+                    ${match.reload ? `
+                    <div style="display: flex; align-items: center; gap: 0.5rem; background: rgba(34,211,238,0.1); padding: 0.4rem 0.8rem; border-radius: 8px; border: 1px solid rgba(34,211,238,0.3);">
+                        <span style="font-size: 1rem;">🪂</span>
+                        <span style="font-weight: 800; font-size: 1.1rem; color: var(--text-primary);">${waitingIn(match).length}</span>
+                        <span style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Esperando</span>
+                    </div>` : ''}
 
                     ${match.teamsInMatch ? `
                     <div style="display: flex; align-items: center; gap: 0.5rem; background: rgba(236,72,153,0.1); padding: 0.4rem 0.8rem; border-radius: 8px; border: 1px solid rgba(236,72,153,0.3);">
@@ -4474,6 +4526,7 @@ function renderModalHTML(match) {
             </tr>`;
     }
 
+    const inPlay = (p) => p.alive || !!p.respawn;   // (Reload: quien espera para volver no está eliminado)
     let allInMatch = [...match.participants];
     if (match.teamsInMatch) {
         // Duos: agrupa a los dos miembros de cada equipo en filas consecutivas, ordenados
@@ -4482,13 +4535,13 @@ function renderModalHTML(match) {
         match.teamsInMatch.forEach(t => {
             const mp1 = match.participants.find(p => p.id === t.player1.id);
             const mp2 = match.participants.find(p => p.id === t.player2.id);
-            const teamAlive = (mp1 && mp1.alive) || (mp2 && mp2.alive);
+            const teamAlive = !!((mp1 && inPlay(mp1)) || (mp2 && inPlay(mp2)));
             const teamKills = (mp1 ? mp1.kills : 0) + (mp2 ? mp2.kills : 0);
             teamKillsMap.set(t.id, { alive: teamAlive, kills: teamKills });
         });
         allInMatch.sort((a, b) => {
-            const ta = teamKillsMap.get(a.team) || { alive: a.alive, kills: a.kills };
-            const tb = teamKillsMap.get(b.team) || { alive: b.alive, kills: b.kills };
+            const ta = teamKillsMap.get(a.team) || { alive: inPlay(a), kills: a.kills };
+            const tb = teamKillsMap.get(b.team) || { alive: inPlay(b), kills: b.kills };
             if (ta.alive !== tb.alive) return ta.alive ? -1 : 1;
             if (ta.kills !== tb.kills) return tb.kills - ta.kills;
             if (a.team !== b.team) return (a.team || 0) - (b.team || 0);
@@ -4496,7 +4549,7 @@ function renderModalHTML(match) {
         });
     } else {
         // Sort: Alive first, then kills
-        allInMatch.sort((a, b) => (a.alive === b.alive) ? b.kills - a.kills : (a.alive ? -1 : 1));
+        allInMatch.sort((a, b) => (inPlay(a) === inPlay(b)) ? b.kills - a.kills : (inPlay(a) ? -1 : 1));
     }
 
     modalLeaderboard.innerHTML = '';
@@ -4521,8 +4574,8 @@ function renderModalHTML(match) {
         const isTopRank = duoTeamRankMap ? (duoTeamRankMap.get(p.team) === 1) : (globalRank === 1);
 
         const tr = document.createElement('tr');
-        tr.style.opacity = p.alive ? 1 : 0.4;
-        tr.style.filter = p.alive ? "" : "grayscale(100%)";
+        tr.style.opacity = p.alive ? 1 : p.respawn ? 0.75 : 0.4;
+        tr.style.filter = inPlay(p) ? "" : "grayscale(100%)";
         if (isTopRank) {
             tr.style.background = 'rgba(251, 191, 36, 0.04)';
         }
@@ -4538,14 +4591,22 @@ function renderModalHTML(match) {
                 <div style="position: absolute; left: 0; top: 0; width: ${Math.max(0, p.knockedHp)}%; height: 100%; background: #ef4444; transition: width 0.3s;"></div>
             </div>`
             : `<div style="width: 50px; height: 5px; background: #333; border-radius: 2px; overflow: hidden; margin-bottom: 3px; position: relative;">
-                <div style="position: absolute; left: 0; top: 0; width: ${p.visualHp}%; height: 100%; background: #b91c1c;"></div>
+                <div style="position: absolute; left: 0; top: 0; width: ${p.respawn ? 0 : p.visualHp}%; height: 100%; background: #b91c1c;"></div>
                 <div style="position: absolute; left: 0; top: 0; width: ${p.hp}%; height: 100%; background: #00e676; transition: width 0.3s;"></div>
             </div>`;
         const shBar = p.isKnocked ? '' : `
             <div style="width: 50px; height: 5px; background: #333; border-radius: 2px; overflow: hidden; position: relative;">
-                <div style="position: absolute; left: 0; top: 0; width: ${p.visualShield}%; height: 100%; background: #b91c1c;"></div>
+                <div style="position: absolute; left: 0; top: 0; width: ${p.respawn ? 0 : p.visualShield}%; height: 100%; background: #b91c1c;"></div>
                 <div style="position: absolute; left: 0; top: 0; width: ${p.shield}%; height: 100%; background: #2196f3; transition: width 0.3s;"></div>
             </div>`;
+
+        // Reload: vidas que le quedan (solos) y escudo extra
+        const reloadHtml = !match.reload || !inPlay(p) ? '' : `${p.extraShield > 0 ? `
+            <div title="Escudo extra" style="width: 50px; height: 5px; background: #333; border-radius: 2px; overflow: hidden; margin-top: 3px;">
+                <div style="width: ${Math.min(100, p.extraShield)}%; height: 100%; background: #c084fc; transition: width 0.3s;"></div>
+            </div>
+            <div style="font-size:0.6rem; font-weight:bold; color:#c084fc; margin-top:2px;">+${Math.ceil(p.extraShield)} extra</div>` : ''}${!match.teamsInMatch && !match.reload.off ? `
+            <div title="Veces que aún puede reaparecer" style="font-size:0.6rem; font-weight:bold; color:#67e8f9; margin-top:2px;">🪂 ${p.lives} ${p.lives === 1 ? 'vida' : 'vidas'}</div>` : ''}`;
 
         const totalMats = p.totalMaterials;
         const lowMats = totalMats < 60;
@@ -4587,7 +4648,9 @@ function renderModalHTML(match) {
         });
 
         let actionTag = "";
-        if (p.isKnocked) {
+        if (p.respawn) {
+            actionTag = `<div style="color:#22d3ee; font-size:0.65rem; font-weight:bold; margin-top: 2px;">🪂 Reaparece en ${respawnLeft(p)} s</div>`;
+        } else if (p.isKnocked) {
             actionTag = `<div style="color:#ef4444; font-size:0.6rem; font-weight:bold; margin-top: 2px; text-transform: uppercase;">⚠️ Derribado</div>`;
         } else if (p.isReviving) {
             actionTag = `<div style="color:#34d399; font-size:0.6rem; font-weight:bold; margin-top: 2px; text-transform: uppercase;">Reanimando...</div>`;
@@ -4608,7 +4671,7 @@ function renderModalHTML(match) {
                     </div>
                 </div>
             </td>
-            <td>${hpBar}${shBar}${matsHtml}</td>
+            <td>${hpBar}${shBar}${reloadHtml}${p.respawn ? '' : matsHtml}</td>
             <td>
                 <div style="display:flex; flex-direction:column; align-items: flex-start;">
                     <div style="display:flex; gap:6px;">
@@ -4850,6 +4913,7 @@ function setCustomTournamentMode(isDuos) {
 
     updateCustomModeCount();
     updateTeamsPerMatchHint();
+    setCustomReload(customReload);
     renderScoringInputs();
     updateScoringSummary();
     updateSetupSummary();
