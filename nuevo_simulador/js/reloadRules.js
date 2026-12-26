@@ -1,6 +1,7 @@
 // Reglas del modo Reload: los valores de serie y los del editor de mundo (World.worldConfig.reload).
 // Solo datos y funciones puras; lo que pasa en la partida está en Reload.js. Guía: docs/RELOAD.md.
 import { phaseKind } from './stormConfig.js';
+import { WEAPONS, ITEMS } from './constants_utils.js';
 
 const gun = (rarity, ammo) => ({ rarity, ammo });   // ammo: balas en total, contando las del cargador
 
@@ -28,20 +29,34 @@ export const DEFAULT_RELOAD = {
 };
 
 const num = (v, def, lo, hi) => typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def;
-const LIMITS = {
+export const RELOAD_LIMITS = {
+    cutPhase: [1, 20], glider: [5, 200],
     solo: { lives: [0, 5], wait: [0, 60], shield: [0, 100], minDist: [0, 800], edge: [1, 50] },
     duo: { wait: [0, 120], mateDist: [0, 200], knock: [0, 60], kill: [0, 60], wipe: [0, 60], chest: [0, 60] },
+    loot: { from: [0, 20], mat: [0, 500], ammo: [1, 999], items: 3 },
 };
+const LIMITS = RELOAD_LIMITS;
 const group = (k, ed) => Object.fromEntries(Object.entries(DEFAULT_RELOAD[k]).map(([f, def]) => [f, num(ed?.[f], def, ...LIMITS[k][f])]));
+
+// Un tramo de botín: nada que no exista (rarezas, objetos) ni cantidades fuera de sitio
+const int = (v, def, lim) => Math.round(num(v, def, ...lim));
+const gunOf = (type, g) => g && WEAPONS[type].stats[g.rarity] ? gun(g.rarity, int(g.ammo, type === 'RIFLE' ? 80 : 20, LIMITS.loot.ammo)) : null;
+const tier = (l) => ({
+    from: int(l.from, 0, LIMITS.loot.from),
+    wood: int(l.wood, 0, LIMITS.loot.mat), stone: int(l.stone, 0, LIMITS.loot.mat), metal: int(l.metal, 0, LIMITS.loot.mat),
+    rifle: gunOf('RIFLE', l.rifle), shotgun: gunOf('SHOTGUN', l.shotgun),
+    items: (Array.isArray(l.items) ? l.items : []).filter(it => it && ITEMS[it.key] && it.count > 0).slice(0, LIMITS.loot.items)
+        .map(it => ({ key: it.key, count: int(it.count, 1, [1, ITEMS[it.key].maxStack || 99]) })),
+});
 
 // Reglas completas: lo que haya puesto el editor (puede faltar cualquier campo) sobre los valores de serie
 export function reloadRules(ed) {
     const r = {
-        cutPhase: ed?.cutPhase == null ? null : num(ed.cutPhase, null, 1, 20),
-        glider: num(ed?.glider, DEFAULT_RELOAD.glider, 5, 200),
+        cutPhase: ed?.cutPhase == null ? null : num(ed.cutPhase, null, ...LIMITS.cutPhase),
+        glider: num(ed?.glider, DEFAULT_RELOAD.glider, ...LIMITS.glider),
         solo: group('solo', ed?.solo),
         duo: group('duo', ed?.duo),
-        loot: structuredClone(Array.isArray(ed?.loot) && ed.loot.length ? ed.loot : DEFAULT_RELOAD.loot),
+        loot: (Array.isArray(ed?.loot) && ed.loot.some(l => l) ? ed.loot.filter(l => l) : DEFAULT_RELOAD.loot).map(tier),
     };
     r.solo.lives = Math.round(r.solo.lives);
     r.loot.sort((a, b) => a.from - b.from);

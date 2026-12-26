@@ -755,7 +755,7 @@ export class Viewer3D {
         if (!this.floorLoot) this.floorLoot = new FloorLootView(this.scene);
         this.floorLoot.clear();
         if (!this.rebootVans) this.rebootVans = new RebootVansView(this.scene);
-        this.rebootVans.build(match);
+        this.rebootVans.build(match?.reload ? null : match);   // (en Reload no hay)
         if (!match) return;
         const chests = match.chests || [];
         if (chests.length) this.chestMesh = new ChestsView(this.scene, chests);   // cofres con textura (Loot3D.js)
@@ -867,7 +867,10 @@ export class Viewer3D {
         for (const a of this.actors.values()) {
             const p = a.p;
             const visible = p.alive && !p.inBus;
-            if (a.wasAlive && !p.alive) this.spawnDeathEffect(a.pos);
+            // Vuelve a la partida (Reload: cae del cielo en otro sitio): aparece allí, sin deslizarse desde donde murió
+            const again = (a.backAt || 0) !== (p.respawnedAt || 0);
+            if (a.placed && a.wasAlive && (!p.alive || again)) this.spawnDeathEffect(a.pos);
+            if (again || (!a.wasAlive && p.alive)) { a.backAt = p.respawnedAt; a.placed = false; a.air = null; }
             // Onda de choque: explosión morada al lanzarse
             if (p.sw && a.swT0 !== p.sw.t0) {
                 a.swT0 = p.sw.t0;
@@ -902,6 +905,7 @@ export class Viewer3D {
                 a.pos.copy(target);
                 a.placed = true;
                 a.to = target.clone(); a.left = 0;
+                if (a.skLast) { a.skLast.copy(target); a.skSpeed = 0; }
             }
             const prev = a.pos.clone();
             if (ticks > 0 || a.to.distanceToSquared(target) > 1e-8) {
