@@ -321,7 +321,9 @@
 .ph-wait small { font-size: 0.85rem; color: #fde68a; font-weight: 700; }
 .ph-wait .wt-cuts { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 8px; min-height: 1px; }
 .ph-wait .wt-cuts em { font-style: normal; font-weight: 900; color: #4ade80; padding: 2px 10px; border-radius: 5px; background: rgba(8,12,24,0.75); opacity: calc(1 - var(--age) * var(--age)); transform: translateY(calc(var(--age) * -10px)); }
-.ph-rnote { position: absolute; left: 50%; top: 76px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
+.ph-rnote { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
+.ph-stormwarn:not(:empty) ~ .ph-rnote { top: 76px; }   /* (debajo del aviso del surge o de «Espectando a…») */
+.ph-watch:not(:empty) ~ .ph-rnote { top: 142px; }
 .ph-rnote:empty { display: none; }
 .ph-rnote .rn { padding: 4px 14px; border-radius: 6px; background: rgba(8,12,24,0.75); border: 1px solid rgba(148,163,184,0.5); font-weight: 800; font-size: 0.9rem; color: #e2e8f0; }
 .ph-rnote .rn.soon { border-color: #f59e0b; color: #fde68a; animation: ph-rn-pulse 0.9s ease-in-out infinite alternate; }
