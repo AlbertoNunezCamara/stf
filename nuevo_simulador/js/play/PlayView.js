@@ -1142,7 +1142,7 @@ export class PlayView extends Viewer3D {
                 : killer ? `Te eliminó <b>${esc(killer.nombre)}</b>` : '';
             const WHY = { knock: 'Derribo', kill: 'Baja', wipe: 'Dúo entero', chest: 'Cofre' };
             const cuts = (w.cuts || []).filter(c => now - c.at < 3200).slice(-4).map(c => `<em style="--age:${((now - c.at) / 3200).toFixed(2)}">−${c.s} s · ${WHY[c.why] || c.why}</em>`).join('');
-            const lv = !own.teammate && own.lives != null ? `<small>${own.lives > 0 ? `Te quedan ${own.lives} ${own.lives === 1 ? 'vida' : 'vidas'}` : 'Última vida'}</small>` : '';
+            const lv = !own.teammate && own.lives != null ? `<small>${own.lives > 0 ? own.lives === 1 ? 'Te queda 1 vida' : `Te quedan ${own.lives} vidas` : 'Última vida'}</small>` : '';
             wait = `<span class="wt-lab">REAPARECES EN</span><b class="wt-num">${sec}</b>${who ? `<span class="wt-who">${who}</span>` : ''}${lv}<div class="wt-cuts">${cuts}</div>`;
         }
         this.setHtml('wait', wait);
@@ -1735,8 +1735,8 @@ export class PlayView extends Viewer3D {
         ev.shock = !!p.isShockwaving;
         // Final de la partida
         if (!ev.end && !this.spectating) {
-            if (!p.alive) { ev.end = true; Sound.defeat(); }
-            else if (match.alivePlayers.length === 1 || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
+            if (!p.alive) { if (!p.respawn) { ev.end = true; Sound.defeat(); } }   // (Reload: puede volver)
+            else if (match.aliveTeamsUnits() === 1 && !match.teamsInMatch || match.alivePlayers.length === 1 && !match.reload || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
         }
         (this.evSnd || (this.evSnd = new EventSounds())).update(match, p, now, this.look.yaw);
         this.updateAmbience(match, p, now);

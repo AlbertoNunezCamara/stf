@@ -51,7 +51,7 @@ export function measure(sim) {
 }
 
 function setup({ duos = false, players = 100, games = 0, noReload = false }) {
-    const preset = duos ? 'DUOS_RELOAD_CUP_OPEN' : 'RELOAD_CUP_OPEN';
+    const preset = duos ? 'DUOS_RELOAD_CUP' : 'RELOAD_CUP';
     const cfg = getPresetConfig(preset, duos ? 24 : 20);
     cfg.reload = !noReload; if (games) cfg.maxGames = games;
     const all = jugadoresDb.getJugadores().filter(p => p && p.stats).slice(0, players);
