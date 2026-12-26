@@ -2402,7 +2402,7 @@ function updateUI() {
         if (m.phaseIndex === -1) return acc;
         return acc + m.alivePlayers.length + waitingIn(m).length;
     }, 0);
-    spanQueue.textContent = `Cola: ${sim.queue.length} | Jugando: ${playingCount}`;
+    spanQueue.textContent = `Cola: ${sim.queue.length}${sim.holdFrom != null ? ' (emparejando por puntos)' : ''} | Jugando: ${playingCount}`;
 
     // Update header stats
     const activeMatchesEl = document.getElementById('header-active-matches');

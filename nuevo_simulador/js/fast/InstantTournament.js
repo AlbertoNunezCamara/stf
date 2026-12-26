@@ -87,6 +87,7 @@ export class InstantSimulation extends FastSimulation {
             if (!this._busy && !this.isWaitingForMatch) {
                 let t = Infinity;
                 for (const m of this._playing) if (m._log[0].at < t) t = m._log[0].at;
+                if (this.holdFrom != null) t = Math.min(t, this.vt + 500);   // (la cola aguanta para repartir por puntos: pointsQueue.js)
                 next = Math.max(next, t === Infinity ? this.vt + 1000 : t);
             }
             this.vt = next;
