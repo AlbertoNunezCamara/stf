@@ -14,6 +14,7 @@ import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
 import * as Orders from './Orders.js';
+import * as Reload from '../Reload.js';
 import { badgeHtml, paintBadge } from './pointsBadge.js';
 import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
@@ -456,7 +457,7 @@ export class PlayView extends Viewer3D {
     }
 
     setCameraMode(mode) {
-        if (!this.spectating || this.mateCam) return; // jugando (o mirando a tu dúo), la cámara está fija
+        if (!this.spectating || this.mateCam || this.waitCam) return; // jugando (o mirando a tu dúo), la cámara está fija
         this.cameraMode = mode;
         this.controls.enabled = mode !== 'free';
     }
@@ -475,6 +476,7 @@ export class PlayView extends Viewer3D {
     // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
     playMatch() {
         this.setMateCam(false);
+        this.waitCam = false; this.hud.classList.remove('wait-cam'); this._cutSeen = 0;
         this.spectating = false;
         this.stopRebootSounds();
         this._ev = null;
@@ -546,6 +548,52 @@ export class PlayView extends Viewer3D {
         this._cam = this._mateYaw = null;
         if (on) { this.hudPlay.style.display = ''; this.cameraMode = 'free'; this.controls.enabled = false; }
         else this.hudPlay.style.display = this.spectating ? 'none' : '';
+    }
+
+    // Modo Reload, en solos: has muerto y vuelves. La cámara sigue a quien te mató (si vive) o se queda sobre
+    // el sitio de la muerte; el ratón sigue capturado para que, al volver, estés listo para caer.
+    // (En dúos la espera usa la cámara del compañero: updateMateCam.)
+    updateWaitCam(p) {
+        const want = !!(p && p.respawn && !p.alive && !(p.teammate && p.teammate.alive));
+        if (want && !this.waitCam && !this.spectating) {
+            this.toggleInventory(false);
+            this.setBuild(null);
+            this.firing = this.aiming = false;
+            this.toggleBigMap(false);
+            this.spectating = true;
+            this.waitCam = true;
+            this._ev = null;
+            this.hud.classList.add('wait-cam');
+            this.hudPlay.style.display = '';
+            this.cameraMode = 'follow';
+            this.controls.enabled = true;
+        } else if (!want && this.waitCam) {
+            this.waitCam = false;
+            this.hud.classList.remove('wait-cam');
+            this._ev = null;
+            if (p && p.alive) {            // de vuelta: otra vez a los mandos, cayendo
+                this.spectating = false;
+                this.hudPlay.style.display = '';
+                this.cameraMode = 'free';
+                this.controls.enabled = false;
+            } else this.spectate();        // eliminado de verdad: espectador normal
+        }
+        if (this.waitCam) {
+            const id = p.respawn.killer, k = id != null && this.match && this.match.participants.find(o => String(o.id) === String(id));
+            this.followId = k && k.alive && !k.inBus ? k.id : null;
+        }
+    }
+
+    // Esperando sin nadie a quien seguir: la cámara se queda sobre el sitio de la muerte
+    updateCamera(match, dt, now) {
+        const w = this.waitCam && this.followId == null && this.human() && this.human().respawn;
+        if (w) {
+            const x = toWorldX(w.x), z = toWorldZ(w.y), y = groundAt(w.x, w.y) + 2;
+            this.camera.position.lerp(new THREE.Vector3(x + 9, y + 11, z + 9), 1 - Math.exp(-dt * 2));
+            this.controls.target.lerp(new THREE.Vector3(x, y, z), 1 - Math.exp(-dt * 8));
+            return;
+        }
+        super.updateCamera(match, dt, now);
     }
 
     spectate() {
@@ -714,11 +762,12 @@ export class PlayView extends Viewer3D {
         const p = this.human();
         if (p && !this.spectating) this.driveHuman(match, p, dt, now);
         this.updateMateCam(p);
+        this.updateWaitCam(p);
         super.updateActors(match, dt, now);
         // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
         // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
         const mate = p && p.teammate;
-        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam) || (!!mate && act.p === mate && !this.mateCam);
+        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam && !this.waitCam) || (!!mate && act.p === mate && !this.mateCam);
         if (!p) return;
         const a = this.actors.get(p.id);
         if (!a || !a.group.visible) return;
@@ -842,7 +891,12 @@ export class PlayView extends Viewer3D {
                 <div class="ph-watch" data-el="watch"></div>
                 <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
+                <div class="ph-wait" data-el="wait"></div>
+                <div class="ph-rnote" data-el="rnote"></div>
+                <div class="ph-fin" data-el="fin"></div>
+                <div class="ph-lives" data-el="lives"></div>
                 <div class="ph-bars">
+                    <div class="ph-bar xs" data-el="xs" style="display:none"><div data-el="xsb"></div><span data-el="xstxt"></span></div>
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
                     <div class="ph-bar hp"><div data-el="hp"></div><span data-el="hptxt"></span></div>
                 </div>
@@ -869,7 +923,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1028,13 +1082,92 @@ export class PlayView extends Viewer3D {
     updateMate(p) {
         const mate = p && p.teammate;
         if (!mate || this.mapOpen) { this.setHtml('mate', ''); return; }  // con el mapa abierto estorba
-        const state = !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
+        const state = mate.respawn ? 'wait' : !mate.alive ? 'dead' : mate.isKnocked ? 'knocked' : '';
         const bar = (cls, v, icon) => `<div class="ph-bar ${cls}"><div style="width:${Math.min(100, v)}%"></div><span>${icon} ${Math.ceil(v)}</span></div>`;
-        const bars = state === 'dead' ? this.cardHtml(mate) || '<div class="mt-state">Eliminado</div>'
+        const wt = mate.respawn ? `<div class="mt-state">⏳ Reaparece en ${Math.max(0, Math.ceil(mate.respawn.left / 1000))} s</div>`
+            + bar('card', Math.max(0, Math.min(100, (1 - mate.respawn.left / mate.respawn.total) * 100)), '↻') : '';
+        const bars = state === 'wait' ? wt : state === 'dead' ? this.cardHtml(mate) || '<div class="mt-state">Eliminado</div>'
             : state === 'knocked' ? '<div class="mt-state">Derribado</div>' + bar('ko', Math.max(0, mate.knockedHp || 0), '✚')
                 : bar('sh', Math.max(0, mate.shield || 0), '🛡') + bar('hp', Math.max(0, mate.hp || 0), '❤');
         this.setHtml('mate', `<div class="mt-card ${state}"><div class="mt-head"><b>${esc(mate.nombre)}</b>`
             + `<span title="Bajas de tu compañero">${HUD_SVG.target}${mate.kills || 0}</span></div>${bars}</div>`);
+    }
+
+    // Segundos hasta el corte de Reload (null: ya pasó o aún no hay fase)
+    cutLeft(match) {
+        const R = match.reload, st = match.STORM_CONFIG, i = match.phaseIndex;
+        if (!R || R.off || i < 0 || i >= R.cutPhase || !st[i]) return null;
+        const el = Date.now() - match.lastPhaseChange;
+        let t = match.phaseState === 'WAITING' ? st[i].wait - el + st[i].close : st[i].close - el;
+        for (let k = i + 1; k < R.cutPhase; k++) t += st[k].wait + st[k].close;
+        return Math.max(0, t / 1000);
+    }
+
+    // Modo Reload (match.reload): vidas en solos, escudo extra tras el corte, espera para reaparecer,
+    // aviso del corte y rematarse estando derribado. Sin match.reload todo queda vacío (HUD normal).
+    updateReload(match, own, p, now) {
+        const R = match.reload;
+        if (!R || !own) {
+            for (const n of ['wait', 'rnote', 'fin', 'lives']) this.setHtml(n, '');
+            if (this._xsOn) { this.el.xs.style.display = 'none'; this._xsOn = false; }
+            return;
+        }
+        // Vidas (solos): escudos azules a la derecha de la vida; el gastado, rojo y tachado
+        const cut = own.reloadCut, cutting = !!(cut && now - cut.at < 2600);
+        let lives = '';
+        if (!match.teamsInMatch && (!R.off || cutting)) {
+            const n = R.rules.solo.lives, left = cutting ? cut.lives : Math.max(0, own.lives);
+            for (let i = 0; i < n; i++) {
+                const ok = i >= n - left;
+                lives += `<i class="lv ${ok ? (cutting ? 'merge' : 'on') : 'spent'}" style="--i:${i - (n - left)}" title="${ok ? 'Vida' : 'Vida gastada'}">`
+                    + `<svg viewBox="0 0 24 28"><path d="M12 1.5 22 5.5v7.8c0 6.6-4.2 11-10 13.2C6.2 24.300 2 19.900 2 13.300V5.500z"/>${ok ? '' : '<path class="x" d="M6 7 18 21M18 7 6 21"/>'}</svg></i>`;
+            }
+        }
+        this.setHtml('lives', lives);
+        // Tercera barra (escudo extra): encima del escudo; vacía no sale
+        const xs = Math.max(0, p.extraShield || 0), xsOn = xs > 0;
+        if (xsOn !== !!this._xsOn) { this.el.xs.style.display = xsOn ? '' : 'none'; this._xsOn = xsOn; }
+        if (xsOn) {
+            this.el.xsb.style.width = `${Math.min(100, xs)}%`;
+            this.el.xstxt.textContent = `✦ ${Math.ceil(xs)}`;
+            this.el.xs.classList.toggle('grow', cutting && p === own);
+        }
+        // Espera: cuenta atrás grande en el centro (y, en dúos, los segundos que te quita tu compañero)
+        const w = own.respawn;
+        let wait = '';
+        if (w) {
+            const sec = Math.max(0, Math.ceil(w.left / 1000));
+            const killer = w.killer != null && match.participants.find(o => String(o.id) === String(w.killer));
+            const who = own.teammate ? (own.teammate.alive ? `Tu compañero puede acelerarlo` : '')
+                : killer ? `Te eliminó <b>${esc(killer.nombre)}</b>` : '';
+            const WHY = { knock: 'Derribo', kill: 'Baja', wipe: 'Dúo entero', chest: 'Cofre' };
+            const cuts = (w.cuts || []).filter(c => now - c.at < 3200).slice(-4).map(c => `<em style="--age:${((now - c.at) / 3200).toFixed(2)}">−${c.s} s · ${WHY[c.why] || c.why}</em>`).join('');
+            const lv = !own.teammate && own.lives != null ? `<small>${own.lives > 0 ? `Te quedan ${own.lives} ${own.lives === 1 ? 'vida' : 'vidas'}` : 'Última vida'}</small>` : '';
+            wait = `<span class="wt-lab">REAPARECES EN</span><b class="wt-num">${sec}</b>${who ? `<span class="wt-who">${who}</span>` : ''}${lv}<div class="wt-cuts">${cuts}</div>`;
+        }
+        this.setHtml('wait', wait);
+        // Aviso del corte
+        let note = '';
+        if (R.off) {
+            if (!this._cutSeen) this._cutSeen = now;
+            if (now - this._cutSeen < 9000) {
+                note = cutting && cut.shield > 0 ? `<div class="rn cut">✂ CORTE · tus ${cut.lives} ${cut.lives === 1 ? 'vida pasa' : 'vidas pasan'} a +${Math.round(cut.shield)} de escudo extra</div>`
+                    : `<div class="rn cut">✂ CORTE · ya no se reaparece${own.team ? ': si caes, eliminado' : ''}</div>`;
+            }
+        } else {
+            this._cutSeen = 0;
+            const t = this.cutLeft(match);
+            if (t != null) note = `<div class="rn ${t <= 30 ? 'soon' : ''}">✂ Corte en ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}${t <= 30 ? ' · última oportunidad de reaparecer' : ''}</div>`;
+        }
+        this.setHtml('rnote', note);
+        // Derribado: rematarse para que empiece ya la cuenta atrás (mantener la tecla; la barra la pone la jugabilidad)
+        let fin = '';
+        if (own.alive && own.isKnocked && Reload.canFinishSelf(match, own)) {
+            const key = Controls.keyOf('finish');
+            fin = `<div class="fin-t">${key && key !== '—' ? `Mantén <b>${esc(key)}</b> para rematarte` : 'Rematarte (mantén la tecla)'}</div>`
+                + `<div class="fin-bar"><div style="width:${Math.round(Math.max(0, Math.min(1, own._finishHold || 0)) * 100)}%"></div></div>`;
+        }
+        this.setHtml('fin', fin);
     }
 
     // Tarjeta de reboot de un eliminado: cuenta atrás y barra azul que bajan (donde iría su vida), o
@@ -1278,6 +1411,7 @@ export class PlayView extends Viewer3D {
         this.updatePoints(match, own, now);
         this.updateWatching(match, own);
         this.updateReboot(match, own, p);
+        this.updateReload(match, own, p, now);
         // Debajo del minimapa: tiempo de zona, vivos y bajas
         const cfg = match.STORM_CONFIG[match.phaseIndex];
         let zone = '–:––', closing = false;
