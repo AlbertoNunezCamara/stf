@@ -51,6 +51,7 @@ export function init() {
     buildDom();
     globalThis.onHumanMatch = (match, mp) => {
         current = match; me = mp; endShown = false;
+        match.startLoading();       // pantalla de carga: el autocar espera
         hookFeed();
         openOverlay();
         view.playMatch();

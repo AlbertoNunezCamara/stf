@@ -1,6 +1,7 @@
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { Player } from './Player.js';
 import { World } from './World.js';
+import { canDrop, mustDrop } from './bus.js';
 import * as Builds from './Builds.js';
 import * as Human from './play/Human.js';
 import * as Brain from './ai/Brain.js';
@@ -82,12 +83,8 @@ export class MatchPlayer {
         this.x = 50;
         this.y = 50;
 
-        // Resource Management
-        this.materials = {
-            wood: 150,
-            stone: 50,
-            metal: 0
-        };
+        // Materiales: se empieza sin nada (jugador y bots, en todos los modos)
+        this.materials = { wood: 0, stone: 0, metal: 0 };
         this.maxMaterials = 500; // Limit per type (Arena style)
 
         const coords = SPOT_COORDS[this.spot] || { x: 50, y: 50 };
@@ -385,7 +382,7 @@ export class MatchPlayer {
             this.x = bus.x;
             this.y = bus.y;
             if (!this._land && match) Landing.plan(match, this);   // cuándo salta y cómo cae, según su nivel
-            if (bus.progress >= this.jumpProgress) {
+            if ((bus.progress >= this.jumpProgress && canDrop(bus)) || mustDrop(bus)) {   // (nunca sobre el mar)
                 this.inBus = false;
                 this.isFlying = true;
                 this.airZ = Human.BUS_ALT; this._airV = null;   // cae de verdad (Human.dropStep)
@@ -1710,7 +1707,7 @@ export class MatchPlayer {
         if (!this.alive) return;
         if (World.ready) {
             // Con el mundo 3D se recolecta de verdad: hay que estar picando algo (ver _farmTactic).
-            // Madera ~12/s, ladrillo ~8/s, metal ~6/s; muy poquito pasivo (munición, suelo...).
+            // Madera ~12/s, ladrillo ~8/s, metal ~6/s; sin picar no se gana nada, como el jugador.
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
                 // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
@@ -1718,8 +1715,6 @@ export class MatchPlayer {
                 const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.4;
                 const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.8, stone: 1.2, metal: 0.9 }[mat] * weak);   // (×2 y luego ×1,5 respecto al original)
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
-            } else {
-                this.materials.wood = Math.min(this.maxMaterials, this.materials.wood + 0.01);
             }
             return;
         }
