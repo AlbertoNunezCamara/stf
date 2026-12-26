@@ -242,7 +242,7 @@ function onGuestLink(link) {
         onLeave: () => {
             S.pending.delete(h);
             if (!S.sessions.includes(h)) { showBadge(); return; }      // (sustituida por otra, o rechazada)
-            if (h.gp && h.gp.alive) toAI(h.gp);   // su jugador sigue, con la IA
+            if (h.gp && (h.gp.alive || h.gp.respawn)) toAI(h.gp);   // su jugador sigue, con la IA (Reload: también si espera para volver)
             S.sessions = S.sessions.filter(x => x !== h);
             if (S.room && S.room.reopen) S.room.reopen();
             showBadge();
@@ -276,7 +276,7 @@ const hostName = () => { const s = window.sim; const me = s && s.allPlayers && s
 function activeMatchFor(pid) {
     const s = window.sim;
     if (!s || !s.activeMatches) return null;
-    return s.activeMatches.find(m => m.phaseIndex !== -1 && m.alivePlayers.some(p => p.id === pid)) || null;
+    return s.activeMatches.find(m => m.phaseIndex !== -1 && m.participants.some(p => p.id === pid && (p.alive || p.respawn))) || null;   // (Reload: esperando para volver sigue en ella)
 }
 
 // Lista de jugadores de un torneo que va a empezar: con los invitados (individual). En Carrera, el
@@ -515,7 +515,7 @@ async function hostTour() {
             h.st.tourAt = Date.now();
             h.st.tourLast = live ? 'live' : 'done';
             if (!packed) h.send({ t: 'tour', none: true });   // (dúos: solo la pantalla del anfitrión)
-            else h.send({ t: 'tour', ...packed, at: Date.now(), paused: !!(s && s.isPaused), done: !live });
+            else h.send({ t: 'tour', ...packed, at: Date.now(), paused: !!(s && s.isPaused), done: !live, reload: !!(s && s.reload) });
         }
     } catch (e) { console.warn('[red] torneo para el invitado', e); }
     finally { S.tourBusy = false; }
@@ -920,7 +920,8 @@ async function onGuestExtra(m) {
         try {
             const json = await unpack(m);
             if (seq !== S.tourSeq || !tv()) return;   // ya ha llegado otro más nuevo
-            tv().apply(json, { paused: !!m.paused, done: !!m.done });
+            guestSim().reload = !!m.reload;   // (torneo Reload: el HUD y la pantalla lo saben)
+            tv().apply(json, { paused: !!m.paused, done: !!m.done, reload: !!m.reload });
             const fin = $('btn-finish-tournament');
             if (fin && S.ctrl) fin.disabled = !m.done;   // (anfitrión dedicado: cerrar el torneo acabado)
             if (S.tourWant && !tv().shown() && !playOpen) tv().show();
@@ -1058,7 +1059,9 @@ function openTour() {
 }
 
 // Su jugador o, en dúos, su compañero siguen en pie
-const teamStanding = () => !!(gMe && (gMe.alive || (gMe.teammate && gMe.teammate.alive)));
+// (Reload: quien espera para volver no está eliminado)
+const inGame = (p) => !!(p && (p.alive || p.respawn));
+const teamStanding = () => !!(gMe && (inGame(gMe) || inGame(gMe.teammate)));
 
 // Le dice al anfitrión si está mirando el torneo (y qué partida tiene abierta): solo entonces se lo manda
 function sendTv() {

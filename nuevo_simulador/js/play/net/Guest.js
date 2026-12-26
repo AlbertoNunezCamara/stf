@@ -88,7 +88,9 @@ export class GuestSession {
         if (!this.samples.length) this.off = Date.now() - msg.now;
         const players = msg.roster.map(j => new Player(j));
         if (window.sim) window.sim.allPlayers = players;
-        const match = createMatch({ id: 1, players, allPlayers: players, scoring: msg.scoring, rebootMode: false, teams: null });
+        const match = createMatch({ id: 1, players, allPlayers: players, scoring: msg.scoring, rebootMode: false, teams: null, reload: !!msg.reload });
+        // Reload: las reglas del anfitrión, no las del mundo de este ordenador (vidas, esperas y demás llegan por jugador)
+        if (msg.reload) match.reload = { rules: msg.reload.rules, cutPhase: msg.reload.cutPhase, off: !!msg.reload.off };
         this.byId = new Map(match.participants.map(p => [String(p.id), p]));
         this.matchId = msg.matchId ?? null;
         const me = this.byId.get(String(msg.guestId));
@@ -122,7 +124,8 @@ export class GuestSession {
     apply(s) {
         const match = this.match, me = this.me, ctx = this.ctx();
         // En el dirigible (y al saltar) manda el anfitrión; luego su movimiento es suyo
-        const adopt = this.adopt || me.inBus || !me.alive;   // (al reaparecer en una van, también)
+        const adopt = this.adopt || me.inBus || !me.alive;   // (al reaparecer en una van o en Reload, también)
+        const wasDead = !me.alive;
         this.adopt = false;
         if (s.P) {
             for (const k in s.P.ch) {
@@ -131,7 +134,11 @@ export class GuestSession {
                 applyFields(p, s.P.ch[k], ctx, p === me ? (f => adopt ? (f === 'input' || f === 'netSend' || f === '_frameAt') : OWN.has(f)) : null);
             }
         }
-        if (s.m) applyFields(match, s.m, ctx);
+        if (wasDead && me.alive && match.reload) this.respawned();
+        if (s.m) {
+            applyFields(match, s.m, ctx);
+            if (match.reload && s.m.reloadOff !== undefined) match.reload.off = !!s.m.reloadOff;
+        }
         if (s.alive) match.alivePlayers = s.alive.map(id => this.byId.get(String(id))).filter(Boolean);
         if (s.B) { applyColl(this.builds, s.B, ctx); match.builds = [...this.builds.values()]; }   // array nuevo: Builds reindexa
         if (s.L) { applyColl(this.loot, s.L, ctx); match.floorLoot = [...this.loot.values()]; }
@@ -145,6 +152,19 @@ export class GuestSession {
         if (s.O) this.applyObjects(s.O);
         // Se le acabó lo que tenía en la mano (lo decide el anfitrión): a la piqueta
         if (me.held !== 'PICKAXE' && me.inventory && !me.inventory[me.held] && !me.isHealing) me.held = 'PICKAXE';
+    }
+
+    // Reload: vuelve a caer del cielo (sitio, altura, vida y botín ya los ha puesto la instantánea). Lo que
+    // Reload.comeBack le hace a un humano en local: la caída es suya desde ya, sin restos de antes de morir
+    respawned() {
+        const me = this.me, now = Date.now();
+        me.held = 'PICKAXE'; me._switchAt = now;
+        me._drop = null; me._manualFly = true; me._landingSnapped = true; me._fallFrom = null;
+        me._mantle = me._slide = null; me._swZ = undefined;
+        me.vz = 0; me._vel = [0, 0]; me.airborne = me.crouched = me.sliding = me.sprinting = false;
+        me.glider = false; me.isFlying = true;
+        if (me.input) { me.input.jump = false; me.input.dx = me.input.dy = 0; }
+        me._respawnSnap = now;   // (la vista: salto de cámara, sin suavizar desde donde murió)
     }
 
     // Granada de impulso de su jugador: el lanzamiento lo decide el anfitrión (llegan sw e isShockwaving),
