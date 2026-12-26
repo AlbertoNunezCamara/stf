@@ -1230,9 +1230,21 @@ function nearMiss(q, A, B, m) {
     return t;
 }
 
-// kind: con una pieza elegida para construir (p. ej. el suelo), solo cuentan las tuyas de ese
-// tipo (las demás ni se eligen ni tapan): la de ese tipo a la que apuntas o la más cercana a la mira.
-export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
+// La pieza que se editaría. Con una pieza elegida para construir (kind) tienen preferencia las tuyas
+// de ese tipo si la mira les da o les pasa a menos de 1 m; si no, vale cualquiera tuya a la que
+// apuntes; y si tampoco, la de ese tipo más cercana a la mira (hasta 3 m).
+export function aimEditPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
+    if (!kind) return aimOwnPiece(match, p, A, B, reach, now);
+    const same = aimOwnPiece(match, p, A, B, reach, now, kind, 1);
+    if (same) return same;
+    const any = aimOwnPiece(match, p, A, B, reach, now);
+    if (any && isMine(any, p) && editGrid(any)) return any;
+    return aimOwnPiece(match, p, A, B, reach, now, kind, 3) || any;
+}
+
+// kind: solo cuentan las tuyas de ese tipo (las demás ni se eligen ni tapan). miss = cuánto puede
+// pasar la mira de la pieza sin darle (m).
+export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null, miss = 1.5) {
     if (!match || !match.builds || !match.builds.length) return null;
     const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
     const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
@@ -1287,7 +1299,7 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null
     // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
     // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
     // La que pisas solo gana si no hay otra cerca de la mira
-    let best = first && first.t < 10 ? first.q : null, bd = kind ? 3 : 1.5;
+    let best = first && first.t < 10 ? first.q : null, bd = miss;
     for (const q of match.builds) {
         if (!ok(q)) continue;
         const extra = under(q) ? 0.8 : 0;
