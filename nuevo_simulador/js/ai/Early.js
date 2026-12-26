@@ -209,7 +209,7 @@ function aside(match, p, b, k, now) {
 
 // Rival que le preocupa en un sitio: lo ha visto u oído hace poco y no va equipado para pegarse con él
 function threat(match, p, b, x, y, now) {
-    const hpT = (p.hp || 0) + (p.shield || 0), ready = D.hasGun(p) && hpT >= 125;
+    const hpT = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0), ready = D.hasGun(p) && hpT >= 125;
     if (ready && st(p, 'aggression') > 0.55) return null;    // (va armado y le gusta pelear: que venga)
     for (const m of b.mem.values()) {
         const e = m.ref;

@@ -61,7 +61,7 @@ function value(match, p, m, e, d, s, now, risk, band) {
     let hitQ = 1 - 0.38 * Math.pow(clamp(d / rifle), 1.5);
     const spd = Math.hypot(e.vx || 0, e.vy || 0);
     if (e.airborne) hitQ *= 0.8; else if (spd < 0.01) hitQ *= 1.15;
-    const hp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0);
+    const hp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0) + (e.extraShield || 0);
     const unaware = !aware(e, p, now);
     let vuln = 0;
     // (fáciles de dar: quietos curándose, picando o abriendo, distraídos con otro, sin verle. Que vaya
@@ -163,7 +163,7 @@ export function pressWall(match, p, piece, e, dist, now) {
     const agr = st(p, 'aggression'), pickS = st(p, 'fightPick');
     const secs = wallSecs(p, piece, dist);
     const m = p.brain && p.brain.mem.get(e.id);
-    const hp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0);
+    const hp = m && m.hpEst != null ? m.hpEst : (e.hp || 0) + (e.shield || 0) + (e.extraShield || 0);
     let w = (p.shootMode === 'press' ? 0.15 : 0) + sr * 0.45 + need * 0.25 + agr * 0.25;
     if (e.isHealing) w += 0.3;                                  // (no dejarle curarse)
     if (hp < 100) w += 0.2;

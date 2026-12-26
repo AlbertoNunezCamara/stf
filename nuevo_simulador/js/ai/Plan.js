@@ -25,7 +25,7 @@ const st = Builds.stat;
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const H = Builds.LEVEL_H;
-const life = (p) => (p.hp || 0) + (p.shield || 0);
+const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const proK = (p, k) => Math.pow(clamp(st(p, k)), 3);
 
 const TEXT = {

@@ -239,7 +239,7 @@ export function focus(match, p, opts, now) {
         if (!o.target || !(o.type === 'FIGHT' || o.type === 'THIRD' || o.type === 'CHASE' || o.type === 'TAG')) continue;
         if (o.target === e) o.score += 0.05 + k * 0.2;
         // (salvo que el otro esté encima de uno de los dos o a punto de caer)
-        else if (hyp(p.x, p.y, o.target.x, o.target.y) > 1.5 && o.target.hp + (o.target.shield || 0) > 60) o.score -= k * 0.25;
+        else if (hyp(p.x, p.y, o.target.x, o.target.y) > 1.5 && o.target.hp + (o.target.shield || 0) + (o.target.extraShield || 0) > 60) o.score -= k * 0.25;
     }
 }
 // Cada tick: ¿acaban de romperle el escudo a alguien?
@@ -264,7 +264,7 @@ const broke = (match, p, now) => {
 };
 export function pushGoal(match, p, b, c, add, now) {
     const B = broke(match, p, now), m = p.teammate;
-    if (!B || c.inStorm || c.hpT < 80 || m.hp + (m.shield || 0) < 60 || c.rotUrgency > 0.8 || hyp(p.x, p.y, B.e.x, B.e.y) > 10) return;
+    if (!B || c.inStorm || c.hpT < 80 || m.hp + (m.shield || 0) + (m.extraShield || 0) < 60 || c.rotUrgency > 0.8 || hyp(p.x, p.y, B.e.x, B.e.y) > 10) return;
     // (hay más gente mirando: entrar es regalarse a un tercero)
     let others = 0;
     for (const q of b.mem.values()) if (q.ref !== B.e && q.ref !== B.e.teammate && up(q.ref) && D.memVisible(q, now) && hyp(q.x, q.y, B.e.x, B.e.y) < 6) others++;
@@ -273,7 +273,7 @@ export function pushGoal(match, p, b, c, add, now) {
 // Distancia a la que se pone en la pelea: encima; el que está más cerca espera al otro (≤1,5 s)
 export function pushDist(match, p, e, d, pref, now) {
     const B = broke(match, p, now);
-    if (!B || B.e !== e || p.hp + (p.shield || 0) < 80 || !p.inventory.shotgun) return pref;
+    if (!B || B.e !== e || p.hp + (p.shield || 0) + (p.extraShield || 0) < 80 || !p.inventory.shotgun) return pref;
     const md = hyp(p.teammate.x, p.teammate.y, e.x, e.y);
     if (d < md - 2 && d < 5 && now - B.t < 1500) return Math.max(pref, Math.min(d, 3));
     return Math.min(pref, 0.8);

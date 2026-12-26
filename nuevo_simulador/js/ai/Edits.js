@@ -66,14 +66,14 @@ export function recentDamage(p, now, ms = 1500) {
 // compostura a veces se asoman igual)
 export function tooHurtToPeek(p, e, now) {
     // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
-    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
+    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
     const burst = recentDamage(p, now, 1200);
     if (burst < 40 || (p._hideFrom || 0) > now - 1200) return false;   // (esta ráfaga ya la valoró)
     const agr = Builds.stat(p, 'aggression'), fp = Builds.stat(p, 'fightPick'), comp = Builds.stat(p, 'composure');
     const limit = 50 + agr * 25 - fp * 15;                             // ~45-75 de daño en poco más de un segundo
     if (burst < limit) return false;
     p._hideFrom = now;
-    if (e && e.hp + (e.shield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
+    if (e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
     if (rnd() < (1 - comp) * 0.2) return false;                        // poca cabeza: se asoma igual
     p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
     return true;
@@ -268,7 +268,7 @@ export function peek(match, p, q, e, now) {
     }
     // Riesgo: poca vida y el rival encañonándole → no se asoma (los agresivos sí)
     // Inteligencia anti pre-fire: si el rival espera con escopeta apuntando fijo, un bot inteligente espera o reposiciona
-    const hpT = p.hp + (p.shield || 0);
+    const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0);
     const aimed = e.shootTarget === p && now - (e.lastShotTime || 0) < 1200;
     const dist = Math.hypot(e.x - p.x, e.y - p.y);
     const prefireDanger = aimed && dist < 3.5 && e.inventory && e.inventory.shotgun;
@@ -398,7 +398,7 @@ export function tick(match, p, now) {
             if (Peek.out(p, now)) { e.lastUse = now; if (!reloading && recentDamage(p, now, 1000) < 50) { e.closeAt = 0; continue; } }
             else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 120 + (1 - s) * 260;
             // Los buenos cierran al recargar o si les están dando con poca vida
-            const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) < 120) || LowHp.care(p) > 0.45;
+            const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) + (p.extraShield || 0) < 120) || LowHp.care(p) > 0.45;
             // (si ha decidido asomarse, aguanta hasta su tiro mientras no le den: cerrarla por ir mal de vida antes
             // de tener el arma en la mano era abrir y cerrar sin parar, sin disparar nunca)
             const waiting = now - e.openT < 1000 && (p.lastShotTime || 0) < e.openT && (p.lastDamageTime || 0) < e.openT;

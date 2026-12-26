@@ -127,7 +127,7 @@ export function tick(match, p, b, now, move) {
                     if (now - p._edgeSince < 1500) return null;
                 }
                 if (pz - surfaceAhead(match, ax, ay, pz) > 3.5 && dmg > 0) {
-                    const life = (p.hp || 0) + (p.shield || 0);
+                    const life = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
                     if (!p._edgeSince) p._edgeSince = now;
                     const stuck = now - p._edgeSince > (mats < 10 ? 5000 : 8000);   // atascado arriba (no hay forma de bajar)
                     // (en la tormenta no se puede esperar: se tira si la caída no le mata, o si lleva

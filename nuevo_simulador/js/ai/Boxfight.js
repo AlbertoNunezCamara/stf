@@ -22,7 +22,7 @@ import * as Read from './Read.js';
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const life = (p) => (p.hp || 0) + (p.shield || 0);
+const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const proOf = (p, k) => Math.pow(Builds.rawStat(p, k), 3);   // (gradual, como Brain.pro)
 const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
 const centre = (gx, gy) => ({ x: (gx + 0.5) * Builds.TILE, y: (gy + 0.5) * Builds.TILE });
