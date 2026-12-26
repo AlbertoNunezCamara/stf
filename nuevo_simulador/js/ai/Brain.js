@@ -1037,7 +1037,9 @@ export function think(match, p, now) {
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
     // si está cerca y no hay nadie a la vista. Lo recoge al pasar (Loot.botTick)
-    if (!inStorm && visibleN === 0 && match.floorLoot && match.floorLoot.length && now >= (b.pickBlock || 0)) {
+    // Sin arma, un arma a mano se coge aunque le estén mirando
+    const bare = !p.inventory.rifle && !p.inventory.shotgun;
+    if (!inStorm && (visibleN === 0 || bare) && match.floorLoot && match.floorLoot.length && now >= (b.pickBlock || 0)) {
         let bestIt = null, bv = 0;
         const res2 = p.ammoReserve || {};
         const pz = typeof p.z === 'number' ? p.z : null;
@@ -1050,7 +1052,9 @@ export function think(match, p, now) {
             let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
                 : (hpS < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
+            if (visibleN && (l.type === 'AMMO' || l.type === 'ITEM' || d > 2.5)) continue;
             val -= d * 0.05;
+            if (d < 1) val += bare && l.type !== 'ITEM' && l.type !== 'AMMO' ? 0.8 : now - it.at < 6000 && l.type !== 'AMMO' ? 0.35 : 0;   // (lo que tiene a los pies, antes de irse a otro cofre)
             if (val > bv) { bv = val; bestIt = it; }
         }
         if (bestIt) {
@@ -1808,10 +1812,12 @@ function actInner(match, p, now) {
         }
         case 'LOOT': {
             selfDefense();
+            { const it = atFeet(match, p, now); if (it) return it; }
             if (!g.chest || g.chest.opened) { g.done = true; return null; }
             return { x: g.chest.x, y: g.chest.y, z: g.chest.z };   // z: en qué planta (cofres dentro de las casas)
         }
         case 'FARM': {
+            { const it = !threat && atFeet(match, p, now); if (it) { p.isFarming = false; selfDefense(); return it; } }
             // Un rival a la vista y cerca: deja de picar y lo vuelve a pensar
             if (threat && td < farmAbortD(p)) { g.done = true; p.isFarming = false; b.farmBlock = now + 2500; selfDefense(); return null; }
             return farmMove(match, p, b, g, now, inZone);
@@ -2082,6 +2088,12 @@ function exposed(match, p, e, now) {
 //    agresividad, distancia, surge) le dispara aunque no le haya hecho nada, y si puede le mata;
 //  · si está metido en su caja: tocado de vida, le spamean la pared para que no se cure; y en un
 //    open, al que se encierra a campear se le pushea (suele ser de los flojos)
+// Recién abierto un cofre: antes de irse a otra cosa, lo que ha salido (hay que cogerlo a mano: Loot.botTick)
+function atFeet(match, p, now) {
+    if (now - (p._openedAt || -1e9) > (p.inventory.rifle || p.inventory.shotgun ? 4000 : 8000)) return null;
+    const it = Loot.near(match, p, 1);
+    return it ? { x: it.x, y: it.y, z: it.z } : null;
+}
 const OPP_GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'LOOT', 'PICKUP', 'SURGE_POS', 'FARM', 'REGROUP']);
 function opportunity(match, p, b, now) {
     if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) { if (!p.shootTarget) b.opp = null; return; }

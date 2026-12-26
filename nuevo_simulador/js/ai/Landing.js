@@ -1,12 +1,15 @@
 // =============================================================================
 // Landing.js — cómo cae cada bot desde el dirigible
 // -----------------------------------------------------------------------------
-// Caer bien es saltar en el punto justo, ir plano solo lo imprescindible, picar y abrir el ala delta
-// lo más tarde posible (se abre sola a Human.gliderAt(p) m del suelo). El que no se lo ha preparado
-// salta antes o después de tiempo, va plano de más y llega alto encima de su sitio, abre el ala pronto
+// Caer bien es saltar en el punto justo y, cerca, caer en vertical y abrir el ala delta lo más tarde posible
+// (se abre sola a Human.gliderAt(p) m del suelo); lejos, abrirla pronto y guardarla en cuanto se llega
+// cayendo (Human.botFly). El que no se lo ha preparado
+// salta antes o después de tiempo, planea de más y llega alto encima de su sitio, abre el ala pronto
 // (y a veces no se acuerda de guardarla) y cae al lado.
 // El bueno sabe además a dónde va: la azotea o la puerta que antes le dejan en su primer cofre, en línea
 // recta, y ensaya la caída (con la física de verdad) para clavar el salto.
+// Y mientras baja mira quién más va hacia allí: si le van a quitar el cofre o hay demasiada gente, se va a otro
+// cofre o deja el spot (lookDown).
 // Depende sobre todo de preparation y algo de movement. La física es la del jugador (Human.dropStep),
 // con sus mismas velocidades: aquí solo se decide.
 // =============================================================================
@@ -28,12 +31,18 @@ export function skill(p) {
     return clamp(Builds.stat(p, 'preparation') * 0.75 + Builds.stat(p, 'movement') * 0.25);
 }
 
-// Segundos de caída hasta un sitio a D m en horizontal, haciéndolo bien (plano lo justo y picar)
-function fallTime(D, at, alt = BUS_ALT) {
-    const h = Math.max(0, alt - at), dive = h / FALL.DIVE_V;
-    const near = dive * FALL.DIVE_H + at / FALL.GLIDE_V * FALL.GLIDE_H * 0.7;
-    const flat = Math.max(0, D - near) / (FALL.SKY_H - FALL.SKY_V / FALL.DIVE_V * FALL.DIVE_H);
-    return flat + Math.max(0, h - flat * FALL.SKY_V) / FALL.DIVE_V + at / FALL.GLIDE_V;
+// Segundos de caída hasta un sitio a D m en horizontal, haciéndolo bien (los mismos pasos que Human.botFly: planear
+// el último tramo, inclinarse menos en caída libre y, para lo que falte, el ala desde arriba)
+export function fallTime(D, at, alt = BUS_ALT) {
+    const F = FALL, free = Math.max(0, alt - at), gl = Math.min(alt, at), mix = (x, a, b, u, v) => u + (v - u) * clamp((x - a) / (b - a || 1));
+    const last0 = gl / F.DOWN_V * F.DOWN_H, last1 = gl / F.GLIDE_V * F.GLIDE_H * 0.6, d0 = free / F.DIVE_V * F.DIVE_H, d1 = free / F.FWD_V * F.FWD_H;
+    let t = mix(D, d0 + last0, d0 + last1, gl / F.DOWN_V, gl / F.GLIDE_V) + mix(D, d0 + last1, d1 + last1, free / F.DIVE_V, free / F.FWD_V);   // (lo que tarda en coger velocidad se va con lo que tarda en frenar)
+    const need = D - d1 - last1;
+    if (need > 0) {
+        const per = F.GLIDE_H / F.GLIDE_V - F.FWD_H / F.FWD_V, y = Math.min(free, need / per);         // m de altura que gasta con el ala
+        t += y / F.GLIDE_V - y / F.FWD_V + (need - y * per) / S;                       // (y si ni así llega, andando)
+    }
+    return t;
 }
 
 // ---------- a dónde cae ----------
@@ -41,7 +50,7 @@ function fallTime(D, at, alt = BUS_ALT) {
 // la azotea (rompe la losa y cae dentro). Cuenta todo: caída, andar por dentro y picar. De mejor a peor.
 const WALK = 1;                    // u/s
 // s que se ahorra por posarse h m más arriba (lo que se planea cerca del suelo es lo lento)
-const saved = (p, h) => Math.min(h, gliderAt(p)) / FALL.GLIDE_V + Math.max(0, h - gliderAt(p)) / FALL.DIVE_V;
+const saved = (p, h) => Math.min(h, gliderAt(p)) / FALL.DOWN_V + Math.max(0, h - gliderAt(p)) / FALL.DIVE_V;
 const DIG = (p, q) => q.hp / ((q.mat === 'wood' ? 86 : q.mat === 'metal' ? 75 : 80) * (1 + Builds.stat(p, 'resources') * 0.4)) + 0.7;   // s: romperla y caer (Breaks.farmTick)
 // Altura del suelo de la última planta
 const topOf = (B) => {
@@ -98,7 +107,7 @@ function targets(match, p, s, o) {
 function rehearse(match, p, L, q, solid, from = null) {
     const bus = match.bus, auto = World.autoDoors;
     const d = {
-        isHuman: true, alive: true, id: p.id, team: p.team, gliderAt: p.gliderAt, isFlying: true, airZ: from ? from.z : BUS_ALT, _airV: from && from.v ? { ...from.v } : null, wantGlider: false,
+        isHuman: true, alive: true, id: p.id, team: p.team, gliderAt: p.gliderAt, isFlying: true, airZ: from ? from.z : BUS_ALT, _airV: from && from.v ? { ...from.v } : null, wantGlider: !!(from && from.open),
         x: from ? from.x : bus.startX + (bus.endX - bus.startX) * q, y: from ? from.y : bus.startY + (bus.endY - bus.startY) * q,
         finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY, _land: { ...L, solid }
     };
@@ -128,7 +137,7 @@ function bestJump(match, p, L, s) {
     let bc = Infinity, q0 = best;
     const tryQ = (q) => { if (!over(q) || q <= bus.progress) return; const c = cost(q); if (c < bc - 0.01) { bc = c; best = q; } };
     for (let i = -5; i <= 5; i++) tryQ(q0 + i * 2 * step);
-    for (const g of [1, 0.75, 0.6]) { const was = L.glide; L.glide = g; const c = cost(best); if (c < bc - 0.01) bc = c; else L.glide = was; }
+    for (const g of [0.95, 0.8, 0.45]) { const was = L.glide; L.glide = g; const c = cost(best); if (c < bc - 0.01) bc = c; else L.glide = was; }
     q0 = best; for (const i of [-1, 1]) tryQ(q0 + i * step);
     return best;
 }
@@ -152,12 +161,12 @@ export function plan(match, p) {
     const a = Math.random() * Math.PI * 2, miss = Math.abs(gauss()) * bad;
     const L = {
         x: 0, y: 0,
-        dive: 1, glide: 0.85, kp: 0.7 + s * 0.5,                         // (perfecto: solo plano lo que le falta, planea hasta el sitio)
+        dive: 1, glide: 0.6, kp: 0.7 + s * 0.5,                         // (perfecto: el ala, solo lo que le falta; planea hasta el sitio)
         openAt: 0, closeIn: Math.random() < 0.2 + s * 0.7 ? 1200 + bad * 2500 : Infinity, openT: 0,   // se da cuenta y la guarda (o no)
         ox: 0, oy: 0, fixAt: fixAt(p, s), off: 0, a,
     };
     const errors = {
-        dive: clamp(1 - bad * (0.3 + Math.random() * 0.7), 0.2, 1),      // <1: sigue plano cuando ya tocaba picar
+        dive: clamp(1 - bad * (0.3 + Math.random() * 0.7), 0.2, 1),      // <1: no se fía y sigue con el ala cuando ya llegaba cayendo
         openAt: early ? gliderAt(p) + 15 + Math.random() * 110 * bad : 0,
         ox: Math.cos(a) * miss * 5, oy: Math.sin(a) * miss * 5,          // apunta mal desde arriba y lo corrige a fixAt
         off: miss * 1.4,                                                 // lo que se queda sin corregir (unidades)
@@ -167,15 +176,15 @@ export function plan(match, p) {
     const list = World.ready && World.buildings && p.spot && Math.random() <= Builds.stat(p, 'preparation') ? targets(match, p, s) : [];
     let ok = null;
     for (const T of list.slice(0, 4)) {
-        p.finalTargetX = L.tx = T.x; p.finalTargetY = L.ty = T.y; L.z = T.z; L.glide = 0.85;
+        p.finalTargetX = L.tx = T.x; p.finalTargetY = L.ty = T.y; L.z = T.z; L.glide = 0.6;
         const q = bestJump(match, p, L, s), jump = dropFrom(bus, q + late);
         const r = rehearse(match, p, { ...L, ...errors }, jump, true);   // (con sus fallos y sin atravesar nada: ¿llega?)
-        const good = T.roof ? !!roofTile(T.B, r.x, r.y) && Math.abs(r.z - T.z) < 0.6 : r.z < World.heightAt(r.x, r.y) + 0.5;
+        const good = T.roof ? !!roofTile(T.B, r.x, r.y) && Math.abs(r.z - T.z) < 0.6 : r.z < World.heightAt(r.x, r.y) + 0.5 && r.off < 0.7 + errors.off;
         if (good || T === list[0]) ok = { T, jump, glide: L.glide, solid: good };
         if (good) break;
     }
     if (ok && !ok.solid && ok.T.roof) ok = null;                     // (no le sale entrar por arriba)
-    if (!ok && list.length) { const T = list.find(o => !o.roof); if (T) ok = { T, jump: null, glide: 0.85, solid: false }; }
+    if (!ok && list.length) { const T = list.find(o => !o.roof); if (T) ok = { T, jump: null, glide: 0.6, solid: false }; }
     if (ok) {
         const T = ok.T;
         p.finalTargetX = p.targetX = L.tx = T.x; p.finalTargetY = p.targetY = L.ty = T.y;
@@ -227,7 +236,7 @@ function spotted(match, p, s) {
 
 function choose(match, p, s, died, alt) {
     const at = gliderAt(p), from = { x: p.x, y: p.y }, foes = spotted(match, p, s), mate = p.team ? p.teammate : null;
-    const reach = Math.min(12, alt / FALL.SKY_V * FALL.SKY_H * 0.6 / S), ph = match.phaseIndex;
+    const reach = Math.min(12, Math.max(4, (alt - at) / FALL.FWD_V * FALL.FWD_H / S)), ph = match.phaseIndex;
     const air = (x, y) => fallTime(hyp(x, y, from.x, from.y) * S, at, alt);
     const need = ph <= 1 ? 1 : ph <= 3 ? 0.6 : 0.12;               // (al final, el botín ya viene puesto)
     const sg = Surge.situation(match, p), hunt = sg.band === 'below' || (sg.on && sg.band === 'near');   // (le hace falta dar balas)
@@ -273,13 +282,16 @@ export function comeBack(match, p, died) {
 }
 function aim(match, p, died, again) {
     const s = improv(p), bad = Math.min(1, 0.06 + 1.3 * Math.pow(1 - s, 1.6)), a = Math.random() * Math.PI * 2, miss = Math.abs(gauss()) * bad;
-    const alt = p.airZ, from = { x: p.x, y: p.y, z: alt, v: p._airV };
+    const alt = p.airZ, from = { x: p.x, y: p.y, z: alt, v: p._airV, open: p.wantGlider };
     const errors = {
         dive: clamp(1 - bad * (0.2 + Math.random() * 0.6), 0.2, 1), openAt: !again && Math.random() < bad * 0.6 ? gliderAt(p) + 10 + Math.random() * 70 * bad : 0,
         ox: again ? 0 : Math.cos(a) * miss * 4, oy: again ? 0 : Math.sin(a) * miss * 4, off: miss * 1.2,
     };
-    const L = { x: 0, y: 0, dive: 1, glide: 0.85, kp: 0.7 + s * 0.5, openAt: 0, closeIn: 1200 + bad * 2500, openT: 0, ox: 0, oy: 0, fixAt: fixAt(p, s), off: 0, a, back: true, seen: again, died };
-    const list = choose(match, p, s, died, alt);
+    const L = { x: 0, y: 0, dive: 1, glide: 0.6, kp: 0.7 + s * 0.5, openAt: 0, closeIn: 1200 + bad * 2500, openT: 0, ox: 0, oy: 0, fixAt: fixAt(p, s), off: 0, a, back: true, seen: again, died };
+    go(match, p, s, choose(match, p, s, died, alt), L, errors, from);
+}
+// Se va al mejor sitio de la lista al que le salga llegar
+function go(match, p, s, list, L, errors, from) {
     let T = null, solid = false;
     for (const o of list.slice(0, 4)) {
         p.finalTargetX = L.tx = o.x; p.finalTargetY = L.ty = o.y; L.z = o.z;
@@ -295,7 +307,82 @@ function aim(match, p, died, again) {
     p._landChest = T.c || null; p._landingSnapped = true;
     p._land = Object.assign(L, errors);
 }
-// A media caída vuelve a mirar: si se le ha metido alguien donde iba, a otro lado
+// ---------- cambiar de sitio en el aire ----------
+// Quién va a estar por ahí abajo, visto desde arriba: los que ya están en el suelo y los que caen, con lo que se ve de
+// ellos (dónde están y hacia dónde van, no a dónde piensan ir). eta(x, y): s que tardarían en estar en ese sitio
+function rivals(match, p, s) {
+    const out = [], g = (x, y) => World.heightAt(x, y);
+    for (const q of match.alivePlayers) {
+        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isKnocked) continue;
+        const d0 = hyp(q.x, q.y, p.x, p.y);
+        if (d0 > 45 || Math.random() > (0.65 + s * 0.4) * (q.isFlying ? 1 : World.isIndoor(q.x, q.y) ? 0.25 : 1 - d0 / 90)) continue;
+        const v = q._airV, h = q.isFlying ? q.airZ - g(q.x, q.y) : 0;
+        const ahead = v && v.z < -1 ? Math.min(7, h / -v.z) / S : 0;             // (7 s de su rumbo, como mucho)
+        out.push({ q, x: q.x + (v ? v.x * ahead : 0), y: q.y + (v ? v.y * ahead : 0), eta: (x, y) => q.isFlying ? fallTime(hyp(q.x, q.y, x, y) * S, gliderAt(q), h) : hyp(q.x, q.y, x, y) / WALK });
+    }
+    return out;
+}
+// Lo que se juega yendo a ese sitio (s de más), y quién se le adelanta
+function crowd(p, R, x, y, mine) {
+    const agr = Builds.stat(p, 'aggression') * 0.6 + Builds.stat(p, 'fightPick') * 0.4;
+    let v = 0, first = null;
+    for (const r of R) {
+        const d = hyp(r.x, r.y, x, y);
+        if (d > 5) continue;
+        const t = r.eta(x, y), better = clamp(((r.q.ovr || 50) - (p.ovr || 50)) / 50, -0.6, 1);
+        if (d < 1.6 && t < mine - 0.4) { if (!first || t < first.t) first = { q: r.q, t }; v += 6; }   // (abre él el cofre y coge el arma)
+        v += (1 - d / 6) * (2.2 + better * 2.5) * (1.35 - agr) * (t < mine + 1 ? 1.5 : 0.7);
+    }
+    return { v, first };
+}
+// Cada segundo más o menos, según lo atento que sea: ¿sigue valiendo la pena su sitio? Si no, a otro cofre de su spot o,
+// si allí hay demasiada gente, a donde no vaya nadie y le dé tiempo a llegar
+function lookDown(match, p, now) {
+    const L = p._land, s = improv(p), alt = p.airZ - World.heightAt(p.x, p.y), mate = p.team ? p.teammate : null;
+    L.lookAt = now + 700 + (1 - s) * 900 + Math.random() * 400;
+    if ((L.moves || 0) >= 2 || (L.back && match.phaseIndex >= 3) || (mate && mate.isHuman) || Math.random() > 0.15 + s * 0.85) return;   // (con el jugador de compañero va a donde va él)
+    const at = gliderAt(p), R = rivals(match, p, s);
+    const air = (x, y) => fallTime(hyp(p.x, p.y, x, y) * S, at, alt);
+    const far = (Math.min(alt, at) / FALL.GLIDE_V * FALL.GLIDE_H * 0.5 + Math.max(0, alt - at) / FALL.FWD_V * FALL.FWD_H) / S + 6;
+    const mx = !mate || !mate.alive || (mate.inBus && !mate._land) ? null : mate.isFlying || mate.inBus ? mate.finalTargetX : mate.x, my = mate && (mate.isFlying || mate.inBus ? mate.finalTargetY : mate.y);
+    const loyal = L.back ? 0 : 3 + Builds.stat(p, 'preparation') * 5;                       // (el spot que se sabe)
+    const value = (x, y, c) => {
+        const t = air(x, y), w = crowd(p, R, x, y, t);
+        w.v += t + (c && c.opened ? 9 : 0) - (c && !L.back && Early.mine(p, c) ? loyal : 0);
+        if (mx !== null) w.v += Math.max(0, hyp(mx, my, x, y) - 2) * (L.back ? 2.6 : 1.6);   // (en dúo, los dos cerca)
+        if (match.phaseIndex >= 0) {                                                       // (y dentro de la zona que habrá al llegar)
+            const z = Reload.zoneIn(match, t + 25), out = hyp(x, y, z.x, z.y) - (z.r - 1);
+            if (out > 0) { w.v += 4 + out * 3; w.out = true; }
+        }
+        return w;
+    };
+    const chest = p._landChest, was = value(L.tx, L.ty, chest);
+    if (!chest) was.v += Early.mine(p, { x: L.tx, y: L.ty }) && !L.back ? 1.5 - loyal : 1.5;  // (sin cofre pensado)
+    const lost = was.first || (chest && chest.opened);
+    if (!lost && was.v - air(L.tx, L.ty) + (L.back ? 0 : loyal) < 5) return;                  // (nadie que le moleste)
+    const taken = new Set();
+    if (mate && mate._landChest) taken.add(mate._landChest);
+    const opts = [];
+    for (const c of match.chests) {
+        if (c.opened || c === chest || taken.has(c) || hyp(c.x, c.y, p.x, p.y) > far) continue;
+        const w = value(c.x, c.y, c);
+        if (w.out) continue;
+        opts.push({ c, v: w.v + (w.first ? 5 : 0) + (Math.random() - 0.5) * (1 - s) * 6 });
+    }
+    opts.sort((a, b) => a.v - b.v);
+    if (!opts.length || opts[0].v > was.v - 2) return;
+    const best = opts.slice(0, 3), list = targets(match, p, s, { chests: best.map(o => o.c), air });
+    for (const o of list) o.v += best.find(b => b.c === o.c).v - air(o.c.x, o.c.y);
+    list.sort((a, b) => a.v - b.v);
+    if (!list.length) return;
+    const N = { ...L, z: undefined, dive: 1, glide: 0.6, openAt: 0, early: false, ox: 0, oy: 0, off: L.off * 0.6, moves: (L.moves || 0) + 1 }, spot = !L.back && !Early.mine(p, best[0].c);
+    go(match, p, s, list, N, {}, { x: p.x, y: p.y, z: p.airZ, v: p._airV, open: p.wantGlider });
+    const who = was.first ? was.first.q.nombre : null;
+    p._land.why = spot ? 'Deja su spot: hay demasiada gente' : who ? `Cambia de cofre: ${who} llega antes` : chest && chest.opened ? 'Cambia de cofre: ya se lo han abierto' : 'Cambia de cofre: hay gente en el suyo';
+    if (spot) p._land.left = true;
+    if (p.brain) { p.brain.lr = null; if (p.brain.history) { p.brain.history.unshift({ t: now, text: p._land.why }); if (p.brain.history.length > 6) p.brain.history.length = 6; } }
+}
+// (Reload) A media caída vuelve a mirar: si se le ha metido alguien donde iba, a otro lado
 function rethink(match, p) {
     const L = p._land, s = improv(p);
     L.seen = true;
@@ -348,11 +435,13 @@ export function steer(p, now, match = null) {
     if (L.back && !L.seen && match && p.airZ - (World.ready ? World.heightAt(p.x, p.y) : 0) < 230) { rethink(match, p); L = p._land; }
     if (L.tx !== undefined && Math.hypot(p.finalTargetX - L.tx, p.finalTargetY - L.ty) > 0.01) { L.tx = undefined; L.z = undefined; L.solid = L.roof = false; }   // (le cambian el sitio: va con su compañero)
     const g = World.ready ? World.heightAt(p.x, p.y) : 0, h = p.airZ - g;
+    if (match && World.ready && L.tx !== undefined && match._chestsPlaced && h > 70 && h < 380 && now >= (L.lookAt || 0)) { lookDown(match, p, now); L = p._land; }
+    if (L.why) p.lastDecision = L.why;
     let x = p.finalTargetX + Math.cos(L.a) * L.off, y = p.finalTargetY + Math.sin(L.a) * L.off;
     if (h > L.fixAt) { x += L.ox; y += L.oy; }
     L.x = clamp(x, 1, 99); L.y = clamp(y, 1, 99);
     if (L.openAt && h < L.openAt) {
         if (!L.openT) L.openT = now;
-        p.wantGlider = now - L.openT < L.closeIn;
+        L.early = now - L.openT < L.closeIn;             // (Human.botFly)
     }
 }
