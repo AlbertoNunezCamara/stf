@@ -258,8 +258,7 @@ export class MatchPlayer {
         if (this.crouch && (!this.inStorm || Date.now() < (this._duckUntil || 0))) return CROUCH * globalSpeedMult;
         if (this.sprint) return SPRINT * globalSpeedMult;
 
-        // Swimming: slow
-        if (World.ready ? World.isWater(this.x, this.y) : getMapType(this.x, this.y) === 'WATER') return 0.6 * globalSpeedMult;
+        // (el agua no frena a nadie: ni a los bots ni al jugador)
 
         // Storm panic: move faster to escape
         if (this.inStorm) return (this.shootTarget ? RUN : SPRINT) * globalSpeedMult;
@@ -357,7 +356,7 @@ export class MatchPlayer {
         const startY = this.y;
 
         this._updatePositionInner(dtSec, phase, storm, otherPlayers, bus, chests, tournamentInfo);
-        if (!wasInBus && !this.isHuman) { this._steady(startX, startY, Date.now()); this._solid(startX, startY); }
+        if (!wasInBus && !this.isHuman) { this._coast(startX, startY, tournamentInfo.match); this._steady(startX, startY, Date.now()); this._solid(startX, startY); }
 
         if (!wasInBus && this.alive) {
             const dist = Math.hypot(this.x - startX, this.y - startY);
@@ -576,7 +575,9 @@ export class MatchPlayer {
                 const mixX = nTX + pX * dev * side;
                 const mixY = nTY + pY * dev * side;
                 const mixLen = Math.sqrt(mixX * mixX + mixY * mixY) || 0.0001;
-                const desiredAngle = Math.atan2(mixY / mixLen, mixX / mixLen);
+                // (nadie corre en línea recta perfecta: en campo abierto va haciendo curvas suaves)
+                const sway = tight || spin || this._zoneRush || d < 2 ? 0 : (Math.sin(nowMs / 1900 + this._fearSeed * 9) * 0.11 + Math.sin(nowMs / 830 + this._fearSeed * 23) * 0.05) * Math.min(1, (d - 2) / 3);
+                const desiredAngle = Math.atan2(mixY / mixLen, mixX / mixLen) + sway;
 
                 if (this.rotation === null || Number.isNaN(this.rotation)) this.rotation = desiredAngle;
                 // Normalize delta to [-pi, pi] then lerp by 0.1
@@ -597,14 +598,10 @@ export class MatchPlayer {
                 const tarH = getHeight(this.x + Math.cos(angle) * 0.5, this.y + Math.sin(angle) * 0.5);
                 moveSpeed /= (1 + (Math.max(0, tarH - curH) * 0.15));
 
-                // Terrain Type Modifiers
-                const char = getMapChar(this.x, this.y);
-                if (char === '1' && !World.ready) moveSpeed *= 1.2; // Water boost (river flow)
-
                 if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin ? 0.2 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = spin ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -664,36 +661,18 @@ export class MatchPlayer {
                 if (Math.abs(this.vx) < 0.0005 && Math.abs(this.vy) < 0.0005) return;
             }
 
-            // 3. Inertia/turning (high sens reacts faster, low sens "drifts" more)
+            // 3. Inercia: el cuerpo pesa. Arrancar, frenar y girar llevan su tiempo (lo que puede cambiar la velocidad
+            // en cada tick tiene un tope), así que las esquinas salen redondas y para darse la vuelta primero frena.
+            // En un tiroteo se cambia de lado con más nervio; los que se mueven bien, antes que los demás
             const sens01 = ((Builds.stat(this, 'reflexes') + Builds.stat(this, 'movement')) * 0.5);
-            const turnRate = (0.08 + sens01 * 0.22) * (this._slide ? 0.25 : 1); // 0.08..0.30 per tick (deslizándose apenas gira)
-            const accel = 0.35 + sens01 * 0.45;    // 0.35..0.80 per tick
-
-            // Move velocity toward desired velocity, but don't snap instantly.
-            this.vx += (desiredVX - this.vx) * accel;
-            this.vy += (desiredVY - this.vy) * accel;
-
-            // Clamp turning so direction changes aren't instantaneous.
-            const curMag = Math.sqrt(this.vx * this.vx + this.vy * this.vy) || 0.0001;
-            const desMag = Math.sqrt(desiredVX * desiredVX + desiredVY * desiredVY) || 0.0001;
-            const curNX = this.vx / curMag, curNY = this.vy / curMag;
-            const desNX = desiredVX / desMag, desNY = desiredVY / desMag;
-            const dot = Math.max(-1, Math.min(1, curNX * desNX + curNY * desNY));
-            const maxTurn = turnRate;
-            // If we need to turn a lot, bleed speed slightly (more realistic footwork).
-            if (dot < 0.75) {
-                this.vx *= 0.92;
-                this.vy *= 0.92;
+            let ax = desiredVX - this.vx, ay = desiredVY - this.vy;
+            if (tight || spin || this._nest || this._bf) { this.vx += ax * 0.5; this.vy += ay * 0.5; }   // (dentro de casa, en las rampas o recolocándose en su casilla: pasos cortos)
+            else {
+                const braking = this.vx * ax + this.vy * ay < 0;
+                const top = (braking ? 0.0085 + sens01 * 0.0065 : 0.0062 + sens01 * 0.0048) * (this.shootTarget ? 1.45 : 1) * (this._slide ? 0.3 : 1);
+                const k = Math.min(1, top / (Math.hypot(ax, ay) || 1));
+                this.vx += ax * k; this.vy += ay * k;
             }
-            // Soft limit: blend direction gradually.
-            const blend = tight ? 1 : spin ? Math.max(maxTurn, 0.6) : maxTurn;
-            const blendedNX = curNX + (desNX - curNX) * blend;
-            const blendedNY = curNY + (desNY - curNY) * blend;
-            const blendedMag = Math.sqrt(blendedNX * blendedNX + blendedNY * blendedNY) || 1;
-            const outNX = blendedNX / blendedMag, outNY = blendedNY / blendedMag;
-            const outSpeed = Math.min(curMag, Math.max(curMag, desMag));
-            this.vx = outNX * outSpeed;
-            this.vy = outNY * outSpeed;
 
             // 4. Collision and Storm Boundary Handling (Sliding)
             let nextX = this.x + this.vx;
@@ -802,6 +781,19 @@ export class MatchPlayer {
     // ---------- Sin temblar (bots) ----------
     // Nadie cambia de sentido 10 veces por segundo: tras darse la vuelta mantiene el sentido un momento
     // (si no, contra una pared o entre dos caminos vibraba en el sitio). Si va y viene sin avanzar, más rato
+    // Se para a hacer algo (abrir un cofre, curarse, encajarse, picar): no frena en seco, da el último paso
+    _coast(x0, y0, match) {
+        const dx = this.x - x0, dy = this.y - y0, L = this._step || (this._step = { x: 0, y: 0 });
+        if (Math.hypot(dx, dy) < 0.002 && Math.hypot(L.x, L.y) > 0.01 && (this.isOpeningChest || this.isHealing || this.isBoxed || this.isFarming) && World.ready && !this._mantle && !this.isFlying && !this.isShockwaving && !this.airborne && this.alive && !this.isKnocked) {
+            const nx = x0 + L.x * 0.55, ny = y0 + L.y * 0.55;
+            const free = World.isWalkable(nx, ny) || World.isIndoor(nx, ny) || (typeof this.z === 'number' && this.z > World.heightAt(nx, ny) + 1);
+            if (free && (!this.isBoxed || (Builds.tileOf(nx) === Builds.tileOf(x0) && Builds.tileOf(ny) === Builds.tileOf(y0)))
+                && !(match && Builds.moveBlocked(match, this, x0, y0, nx, ny)) && !Builds.mapMoveBlocked(this, x0, y0, nx, ny)) { this.x = nx; this.y = ny; }
+        }
+        L.x = this.x - x0; L.y = this.y - y0;
+        if (Math.hypot(L.x, L.y) > 0.09) L.x = L.y = 0;
+    }
+
     _steady(x0, y0, now) {
         const dx = this.x - x0, dy = this.y - y0, d = Math.hypot(dx, dy);
         if (d < 0.003 || this.isFlying || this.isShockwaving || this._mantle || this._ninety) return;
@@ -962,7 +954,7 @@ export class MatchPlayer {
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
         const s = match.storm;
         // (rotando en una zona que se mueve, con más margen: si espera a tenerla al lado va siempre a rastras)
-        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - (this._zoneRush ? 2 : 0.7);
+        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - (this._zoneRush ? 2 : 0.7 + smart * 1.3);
         const rush = (this.inStorm || edgeNear) && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
@@ -1002,7 +994,7 @@ export class MatchPlayer {
         }
         const w = this.inventory && (this.inventory.shotgun || this.inventory.rifle);
         const dps = w ? Math.min(160, WEAPONS[w.type].stats[w.rarity].dps) : 45; // con el pico si no tiene arma
-        Builds.damage(match, wall, dps * 0.05 * (rush ? 1.6 + Builds.stat(this, 'aim') * 1.2 : 1));
+        Builds.damage(match, wall, dps * 0.05 * (rush ? 1.6 + Builds.stat(this, 'aim') * 1.2 : 1), rush ? null : this);
         this.buildAction = rush ? 'Rompe para entrar en la zona' : 'Rompiendo pared';
         this.buildActionAt = nowMs;
         return true;

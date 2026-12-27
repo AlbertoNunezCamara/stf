@@ -802,7 +802,7 @@ export const World = {
                 if (di && dj && (this.blocked[kj * N + ni] || this.blocked[nj * N + ki])) continue;
                 const dh = this.ground[nk] - this.ground[k];
                 if (dh > STEP_UP_MAX) continue;
-                let cost = base * (this.water[nk] ? 2.2 : 1) + Math.abs(dh) * 0.35;
+                let cost = base * (this.water[nk] ? 1.15 : 1) + Math.abs(dh) * 0.35;
                 if (this.canopy[nk] > 0.4) cost += 0.15; // el bosque cerrado se evita un poco
                 const ng = g[k] + cost;
                 if (stamp[nk] === run && ng >= g[nk]) continue;

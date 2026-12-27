@@ -101,7 +101,7 @@ export function tick(match, p, b, now, move) {
             const drop = pz - surfaceAhead(match, ax, ay, pz);
             // (una caída que no hace daño, sin nadie encima: se tira y se ahorra los materiales)
             // (el que tiene el high en el final no lo regala: si tiene que moverse, suelo delante y sigue arriba)
-            const keep = p._keepHigh && mats >= 120 && !p.inStorm;
+            const keep = p._keepHigh && mats >= 40 && !p.inStorm;
             const freeDrop = drop <= 9 && !(near && nd < 5) && !keep;
             if (drop <= 3.5 || freeDrop) p._edgeSince = 0;
             else {
@@ -109,7 +109,7 @@ export function tick(match, p, b, now, move) {
                 // (la casilla a la que va a pisar: la de delante en el sentido de la marcha, también en diagonal)
                 const nx = Builds.tileOf(ax), ny = Builds.tileOf(ay), Lf = Builds.feetLvl(pz, B);
                 const tx = nx !== gx || ny !== gy ? nx : gx + sx, ty = nx !== gx || ny !== gy ? ny : gy + sy;
-                if (mats >= 10 && Lf >= 1 && now >= (p._descAt || 0)) {
+                if (mats >= 10 && (Lf >= 1 || keep) && now >= (p._descAt || 0)) {
                     p._descAt = now + 150 + (1 - bs) * 350;
                     const mat = Builds.pickMat(p, 'fight', Phase.stage(match));
                     const straight = tx === gx + sx && ty === gy + sy;

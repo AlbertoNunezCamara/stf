@@ -19,6 +19,9 @@ import * as Gaze from './ai/Gaze.js';
 import * as LongGun from './ai/LongGun.js';
 import { BODY, MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, pelletsOn, cooling, shotDone } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
+import * as Prefire from './ai/Prefire.js';
+import * as Control from './ai/Control.js';
+import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { CHEST_R } from './reach.js';
@@ -809,6 +812,7 @@ export class Match {
         // suya) o se rompe a tiros (si es del rival y va a por él).
         if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
         const shooters = this.alivePlayers.slice();
+        Control.tick(this, now);   // el pulso por las piezas rotas (ai/Control.js)
         Expose.tick(shooters, now);
         for (const p of shooters) Gaze.tick(p, now);   // hacia dónde mira cada bot (ai/Gaze.js)
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
@@ -833,7 +837,7 @@ export class Match {
                 // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
                 p._aimAt = e;
                 const br = p.brain;
-                p._reactAt = now + Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500)));
+                p._reactAt = now + Prefire.reaction(p, e, Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500))), now);
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
                 if (now < (p._reactAt || 0)) continue;
@@ -1012,6 +1016,8 @@ export class Match {
         const hb = b.isKnocked ? BODY.chestDown : b.crouch ? BODY.chestLow : BODY.chest; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + hb, now, null, false, true);
+        // Le tapa el pecho una construcción de otro, pero le asoma la cabeza por encima: a eso se le puede tirar
+        if (hit && !b.isKnocked && !Builds.isMine(hit.piece, a) && !Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + (b.crouch ? BODY.headLow : BODY.head), now, null, false, true)) return { visible: true, piece: null, head: true };
         return { visible: true, piece: hit ? hit.piece : null };
     }
 
@@ -1033,11 +1039,7 @@ export class Match {
         if (!Gaze.at(attacker, c.x, c.y, now)) return;
         const dmg = LongGun.wreck(attacker, weaponEntry, now);
         if (!dmg) return;   // (recargando)
-        const destroyed = Builds.damage(this, piece, dmg);
-        if (destroyed) {
-            const defender = this._byId ? this._byId.get(piece.owner) : null;
-            Builds.contestWall(this, attacker, defender, piece, now);
-        }
+        const destroyed = Builds.damage(this, piece, dmg, attacker);
         this.bullets.push({
             x: attacker.x, y: attacker.y, targetX: c.x, targetY: c.y, za: attacker.z ?? undefined, zb: c.z - 1.3,
             progress: 0, speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
@@ -1085,7 +1087,7 @@ export class Match {
         const tilt = (a.brain && a.brain.tilt) || 0;
         const comp = Builds.stat(a, 'composure');
         const lowHp = a.hp + a.shield < 80 ? 1 : 0;
-        const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
+        const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') * (a.isHuman ? 1 : 1 - Nerves.of(a) * 0.15) - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
         const reflex = Builds.stat(a, 'reflexes');
         const ammo = a._ammo || (a._ammo = {});
         for (const w0 of [inv.rifle, inv.shotgun]) {
@@ -1137,7 +1139,8 @@ export class Match {
             a._spray = 0;
         }
         const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
-        if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
+        const nv = a.isHuman ? 0 : Nerves.of(a);                      // (nervioso: dispara antes de tener la mira puesta)
+        if (Math.random() > nv * 0.3 && (now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         if (w.type === 'PISTOL' && dist > 0.6 && LongGun.holdShot(a, Aim.onTarget(a, b, dist, w.type), now - Math.max(a.lastShotTime || 0, a._line && a._line.id === b.id ? a._line.from : 0))) return;   // (espera a tener la mira encima)
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
@@ -1175,7 +1178,7 @@ export class Match {
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             hsChance *= view.head ? Math.min(1.6, 1 / Math.sqrt(view.f)) : 0;   // (si solo asoma de medio arriba, más a la cabeza; si no se le ve, ninguna)
             hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
-            head = Math.random() < hsChance * Brain.hsEdge(a, b, now);
+            head = view.head && view.f < 0.16 ? true : Math.random() < hsChance * Brain.hsEdge(a, b, now);   // (solo se le ve la cabeza: o le da ahí o no le da)
             // Lo que hace el tiro, con las reglas del jugador
             const m = dist * 8, hs = stats.hs || 1.5;
             let dmg;

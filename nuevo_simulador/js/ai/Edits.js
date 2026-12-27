@@ -25,6 +25,8 @@ import * as Loot from '../Loot.js';
 import { extraDraw } from './LongGun.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
+import * as Nest from './Nest.js';
+import * as Nerves from './Nerves.js';
 import * as Hands from './Hands.js';
 import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
@@ -56,9 +58,9 @@ export function editTime(p, cells = 1) {
     const s = editSkill(p);
     const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
     // Cuanto mejor construye, más rápido edita; ni el mejor baja de ~0,15 s (marcar y confirmar)
-    return 150 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (14 + (1 - s) * 70) + rnd() * 60 + late;
+    return 150 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (14 + (1 - s) * 70) + rnd() * 60 + late + Nerves.of(p) * rnd() * 220;   // (con nervios se atasca)
 }
-const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
+const mistakeP = (p) => (1 - editSkill(p)) * 0.25 + Nerves.of(p) * 0.35;   // (y con nervios, muchas más)
 // Daño recibido en los últimos ms (MatchPlayer._dmgLog)
 export function recentDamage(p, now, ms = 1500) {
     let n = 0;
@@ -78,7 +80,7 @@ export function tooHurtToPeek(p, e, now) {
     if (burst < limit) return false;
     p._hideFrom = now;
     if (e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
-    if (rnd() < (1 - comp) * 0.2) return false;                        // poca cabeza: se asoma igual
+    if (rnd() < (1 - comp) * 0.2 + Nerves.of(p) * 0.4) return false;                        // poca cabeza: se asoma igual
     p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
     return true;
 }
@@ -163,7 +165,9 @@ function plan(match, p, q, cell, purpose, test) {
         if (good && bad) break;
     }
     if (!good) return null;
-    return bad && rnd() < mistakeP(p) ? { ...bad, wrong: true } : good;
+    if (!bad || rnd() >= mistakeP(p)) return good;
+    { const D = globalThis.__bfDbg, k = Nerves.of(p) > 0.25 ? 'EDIT falla con nervios' : 'EDIT falla'; if (D) D[k] = (D[k] || 0) + 1; }
+    return { ...bad, wrong: true };
 }
 
 function entryOf(p, q) { return (p._edits || []).find(e => e.q === q); }
@@ -220,6 +224,8 @@ const fresh = (p, e, now) => e.mode === 'peek' && (!e.open || (now - e.openT < F
 function align(match, p, e, foe, now) {
     if (now < (e.alignAt || 0) || (e.hx !== undefined && !Hands.ready(p, now, foe))) return;   // (aún sacando el arma, tapado)
     e.alignAt = now + 100; e.ax = undefined;
+    const N = Nest.of(p, foe);
+    if (N && N.ox != null) { e.ax = N.ox; e.ay = N.oy; return; }
     const T = Builds.TILE, x0 = Builds.tileOf(p.x) * T, y0 = Builds.tileOf(p.y) * T, dx = foe.x - p.x, dy = foe.y - p.y, L = Math.hypot(dx, dy) || 1;
     for (const r of [0.05, 0.1, 0.16, 0.24]) for (const k of [1, -1]) {
         const x = p.x - dy / L * r * k, y = p.y + dx / L * r * k;
@@ -259,6 +265,9 @@ export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
     if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
+    // Su rampa o su cono de asomarse: no se editan, se coloca él (ai/Nest.js)
+    const nest = Nest.of(p, e);
+    if (nest && nest.piece === q.id) return true;
     if (en && en.mode === 'look') return true;   // (mirando a través: no dispara)
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (now < (p._edWait || 0)) return true;
@@ -286,6 +295,12 @@ export function peek(match, p, q, e, now) {
     if (LowHp.risky(p, e)) { p._edWait = now + 600 + rnd() * 500; p.buildAction = 'Poca vida: no se asoma'; p.buildActionAt = now; return true; }
     // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
     if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
+    // Se prepara el sitio antes de abrir: el bueno, un cono abajo; el flojo, una rampa para mirar por encima
+    if (!nest && !en && q.kind === 'wall' && dist > Nest.FAR) {
+        const lv = Nest.level(p);
+        if (lv !== 1 && Nest.build(match, p, e, now, lv ? 'cone' : 'ramp') !== false) return true;
+    }
+    if (nest && !Nest.ready(match, p, e, now)) return true;
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + BODY.chest);
@@ -303,7 +318,8 @@ export function peek(match, p, q, e, now) {
     if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
     const E = schedule(match, p, q, 'peek', c, now, !!en);
     E.foe = e.id;
-    if (q.kind === 'wall' && s > 0.5 && rnd() < s) aside(match, p, E, e, now); else E.hx = E.hy = undefined;
+    if (nest && nest.hx != null) { E.hx = nest.hx; E.hy = nest.hy; }   // (la abre escondido tras el cono y sale con el arma en la mano)
+    else if (q.kind === 'wall' && s > 0.5 && rnd() < s) aside(match, p, E, e, now); else E.hx = E.hy = undefined;
     if (p._pk) p._pk.sel = c.sel || 0;
     return true;
 }

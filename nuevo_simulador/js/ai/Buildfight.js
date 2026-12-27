@@ -16,6 +16,7 @@ import { World } from '../World.js';
 import * as Danger from './Danger.js';
 import * as Phase from './Phase.js';
 import * as High from './High.js';
+import * as Control from './Control.js';
 import { BODY } from '../ballistics.js';
 
 const { TILE, LEVEL_H: H, DIRS, tileOf, feetLvl, bodyLvl, has, place, pickMat, stat } = Builds;
@@ -54,7 +55,7 @@ export function tick(match, p, now) {
     }
     const pz = zOf(p);
     const S = { pz, B: Builds.gridBase(match, p.x, p.y, pz), gx: tileOf(p.x), gy: tileOf(p.y) };
-    return react(match, p, now, S) || ninety(match, p, now, S) || tunnel(match, p, now, S);
+    return react(match, p, now, S) || ninety(match, p, now, S) || Control.press(match, p, now, S) || tunnel(match, p, now, S);
 }
 
 // ---------- reacción con la pieza que toca ----------

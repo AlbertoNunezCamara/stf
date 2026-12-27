@@ -28,6 +28,12 @@ import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
+import * as Prefire from './Prefire.js';
+import * as Nerves from './Nerves.js';
+import * as Look from './Look.js';
+import * as Ambush from './Ambush.js';
+import * as Gaps from './Gaps.js';
+import * as ThirdParty from './ThirdParty.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
 import * as Read from './Read.js';
@@ -80,9 +86,9 @@ const GOAL_LABEL = {
     VIGIA: 'Al Vigía de tormentas', LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea', AMBUSH: 'Emboscada: espera tapado', STALK: 'Espera para tercear'
 };
-const INTENT = { VIGIA: 'Rotating', HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
+const INTENT = { VIGIA: 'Rotating', HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', AMBUSH: 'Combat', STALK: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -194,20 +200,9 @@ export function perceive(match, p, now) {
     const range = 11 + per * 12 + perP * 5;             // 90-185 m (los pros, hasta 225 m)
     const half = (68 + per * 32 + perP * 20) * Math.PI / 180 * (busy ? 0.65 + perP * 0.2 : 1);
     let facing = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
-    if (!(p.aimUntil && now < p.aimUntil) && Math.hypot(p.vx || 0, p.vy || 0) < 0.01) {
-        // Parado (aguantando, en su caja, picando...): va mirando alrededor, y sobre todo hacia
-        // donde sabe que hay rivales
-        b.scan = ((b.scan ?? facing) + 1.1 + rnd() * 0.8) % (Math.PI * 2);
-        facing = b.scan;
-        let nk = null, nkd = Infinity;
-        for (const m of b.mem.values()) { const d = hyp(p.x, p.y, m.x, m.y); if (d < nkd) { nkd = d; nk = m; } }
-        if (nk && nkd < 12 && rnd() < 0.5) facing = Math.atan2(nk.y - p.y, nk.x - p.x);
-    }
-    // Andando: de vez en cuando echa un vistazo a los lados y atrás (los de buena percepción, más)
-    else if (!(p.aimUntil && now < p.aimUntil) && rnd() < 0.18 + per * 0.3) facing += (rnd() - 0.5) * Math.PI * 1.6;
-    // Acaba de oír algo cerca (pasos, picar, disparos...): gira la cabeza hacia ahí (los que tienen
-    // buena percepción casi siempre), así luego le ve
-    if (!(p.aimUntil && now < p.aimUntil)) {
+    // (gira la cabeza de verdad: vistazos, ruidos y barridos en ai/Look.js. Picando o abriendo un cofre no
+    // aparta el cuerpo, pero levanta la vista de vez en cuando, hacia donde oye algo o al azar)
+    if ((p.isFarming || p.isOpeningChest) && !(p.aimUntil && now < p.aimUntil) && rnd() < 0.5 + per * 0.4) {
         let cue = null, cd = 14;
         for (const m of b.mem.values()) {
             if (m.by === 'vista' || m.by === 'intuición' || now - m.t > 1500) continue;
@@ -215,6 +210,7 @@ export function perceive(match, p, now) {
             if (d < cd) { cd = d; cue = m; }
         }
         if (cue && rnd() < 0.45 + per * 0.5) facing = Math.atan2(cue.y - p.y, cue.x - p.x);
+        else facing += (rnd() - 0.5) * Math.PI * 1.6;
     }
     for (const e of match.alivePlayers) {
         if (!isFoe(p, e)) continue;
@@ -527,6 +523,9 @@ function wantRotation(match, p, b) {
         const hg = World.findHighGround(tx, ty, Math.min(3, zr * 0.5), 2, (x, y) => hyp(x, y, zx, zy) < zr * 0.9);
         if (hg) { tx = hg.x; ty = hg.y; }
     }
+    // El lado con menos construcciones por el camino; si está todo lleno, sale antes (ai/Gaps.js)
+    const gp = Gaps.side(match, p, b, moving ? 'm' + phase : key, zx, zy, zr, tx, ty, Date.now());
+    tx = gp.x; ty = gp.y;
     if (World.ready) { const w = World.nearestWalkable(tx, ty, 3); if (w) { tx = w.x; ty = w.y; } }
     // Margen con el que sale: los buenos rotan pronto; los malos calculan mal (a veces tarde)
     const misread = (b.seedC - 0.5) * 9000 * (1 - surv) + gauss() * 2500 * (1 - rotS);
@@ -538,6 +537,7 @@ function wantRotation(match, p, b) {
     // Zonas finales: el borde está lleno de construcciones (hay que romper o rodear para entrar):
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
+    margin += Gaps.early(p, gp.load);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
     margin += Foresee.early(match, p, b);
@@ -645,6 +645,7 @@ function fightValue(match, p, b, m, c, now) {
     // quiten vida y entran a por el que queda tocado
     const lateGame = match.alivePlayers.length <= 14 || Phase.stage(match) >= 4;
     if (busyWith && lateGame && pick > 0.5 && d > 5) third += hisHp > 120 ? -(0.12 + (pick - 0.5) * 0.5) : 0.1 + pick * 0.15;
+    third += ThirdParty.worth(p, b, e, d);
     // Más gente cerca de él: riesgo de que me terceen a mí
     let crowd = 0;
     for (const o of b.mem.values()) if (o !== m && hyp(o.x, o.y, m.x, m.y) < 7) crowd++;
@@ -1075,6 +1076,7 @@ export function think(match, p, now) {
     }
 
     // Peleas con lo que conoce
+    ThirdParty.watch(match, p, b, now);   // (peleas ajenas: cuándo entrar, ai/ThirdParty.js)
     let bestFight = null;
     for (const m of b.mem.values()) {
         if (m.ref.isKnocked && p.team == null) continue;
@@ -1179,6 +1181,8 @@ export function think(match, p, now) {
     // Surge: torre en su spot, visita a un spot con gente, peleas que oye, entrada de la zona y
     // curas que dejó (ai/Surge.js)
     Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
+    Ambush.goals(match, p, b, c, add, now);       // (esperar tapado a los que tienen que entrar: ai/Ambush.js)
+    ThirdParty.goals(match, p, b, c, add, now);   // (esperar a que se gasten: ai/ThirdParty.js)
     Vigia.goals(match, p, b, c, add, now);   // (leer un Vigía de tormentas: ai/Vigia.js)
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
@@ -1193,6 +1197,7 @@ export function think(match, p, now) {
     Duo.filter(match, p, b, opts, c, now);
     Early.filter(match, p, b, opts, c, now);   // (primero el loot: el surge y la torre, contados)
     if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
+    Ambush.filter(b, opts, (m) => memVisible(m, now));
     Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1324,6 +1329,7 @@ export function act(match, p, now) {
     // Lecciones (ai/Lessons.js): qué está haciendo (por si muere) y qué aprenden los que han caído
     Lessons.snapshot(match, p, b, now);
     Lessons.sweep(match, now);
+    Nerves.update(match, p, now);   // los de poca compostura, en el final o tocados (ai/Nerves.js)
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
@@ -1331,6 +1337,8 @@ export function act(match, p, now) {
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
+    Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
     return watchdog(match, p, b, now, move);
@@ -1341,7 +1349,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'PAIR', 'WATCH', 'RAID']);
+const STILL_OK = new Set(['AMBUSH', 'STALK', 'HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'PAIR', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1635,10 +1643,9 @@ function moveStyle(match, p, b, now, move) {
     const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
     const still = !move || hyp(p.x, p.y, move.x, move.y) < 0.15;
     const busy = p.isHealing || p.isBoxed || p.isFarming || p.isReviving || p.isRebooting || p.isOpeningChest || p.isShockwaving || p._mantle;
-    const water = World.ready && World.isWater(p.x, p.y);
-    if (busy || water || !g) { p.sprint = false; if (!p.isHealing || water) p.crouch = false; }
+    if (busy || !g) { p.sprint = false; if (!p.isHealing) p.crouch = false; }
     // Decisión de postura (cada ~0,5 s; los pros la ajustan más a menudo)
-    if (now >= (b.mmAt || 0) && !water) {
+    if (now >= (b.mmAt || 0)) {
         b.mmAt = now + 520 - movP * 200 + rnd() * 160;
         const tgt = g && g.target;
         const dT = tgt ? hyp(p.x, p.y, tgt.x, tgt.y) : Infinity;
@@ -1665,14 +1672,14 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
-    if (now < (b.crouchHold || 0) && !water && !p._slide) { p.crouch = true; p.sprint = false; }
+    if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sprintando no se dispara: o corre o dispara (huir y salir del azul: correr; si no, disparar)
     if (p.sprint && p.shootTarget) {
         if (g && (g.type === 'DISENGAGE' || g.type === 'STORM' || (b.fire && !b.fire.counter && now - b.fire.last < 1800))) p.shootTarget = null;
         else p.sprint = false;
     }
     // Deslizarse (con su espera entre uno y otro)
-    if (p._slide || busy || water || still || now < (b.slideCd || 0) || !g) return;
+    if (p._slide || busy || still || now < (b.slideCd || 0) || !g) return;
     const speed = Math.hypot(p.vx || 0, p.vy || 0) * 20;
     if (speed < 0.7) return;
     let why = null;
@@ -1777,7 +1784,7 @@ function actInner(match, p, now) {
                 const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
                 if (p.useHeal(false, s, known) || p.isHealing) return null;
             }
-            return freeEntry(match, p, b, now) || safePoint(match, p);
+            return freeEntry(match, p, b, now) || Gaps.lane(match, p, b, safePoint(match, p), now);
         }
         case 'ROTATE': {
             selfDefense();
@@ -1789,7 +1796,7 @@ function actInner(match, p, now) {
             // Le aparece alguien cerca: replantea el camino ya, no cuando toque
             if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
             if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm || p._zoneRush) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
-            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y };
+            return coverHop(match, p, b, r, now, inZone) || Gaps.lane(match, p, b, Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y }, now);
         }
         case 'PICKUP': {
             selfDefense();
@@ -1801,6 +1808,8 @@ function actInner(match, p, now) {
             return { x: it.x, y: it.y };
         }
         case 'VIGIA': return Vigia.move(match, p, b, g, now, selfDefense);
+        case 'AMBUSH': return Ambush.move(match, p, b, g, now, visibleFoe, (e) => unawareOf(e, p, now), selfDefense);
+        case 'STALK': return ThirdParty.move(match, p, b, g, now, selfDefense);
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
@@ -2109,6 +2118,8 @@ function opportunity(match, p, b, now) {
     if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) { if (!p.shootTarget) b.opp = null; return; }
     humanOpportunity(match, p, b, now);
     if (!p.shootTarget) surgeOpportunity(match, p, b, now);
+    // En el final y desde arriba: a los de abajo que van al descubierto (ai/High.js)
+    if (!p.shootTarget) { const e = b.high && High.shootDown(match, p, b, now, (m) => memVisible(m, now)); if (e) { p.shootTarget = e; p.shootMode = 'tag'; } }
 }
 // Ocasión de tiro por el surge (entre bots y también contra el humano): rotando, aguantando, looteando,
 // picando o en su posición, si le hace falta el daño y tiene a tiro un blanco que rente (ai/Targets.js:
@@ -2599,6 +2610,9 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const mv = st(p, 'movement'), pos = st(p, 'positioning');
     const hasSG = !!p.inventory.shotgun, hasAR = !!p.inventory.rifle;
     if (m) { p.shootTarget = e; p.shootMode = 'commit'; }
+    // Pelea ajena: entra por la espalda del que está encarado con el otro (ai/ThirdParty.js)
+    const by = m && !e.isKnocked && ThirdParty.entry(match, p, b, g, e, now, unawareOf(e, p, now));
+    if (by) { p.shootTarget = null; b.firstShot = { e, t: now }; return by; }
     // PRIMER DISPARO: le ha pillado desprevenido. El que sabe jugar no dispara en cuanto le ve (eso
     // le avisa): con escopeta se acerca agachado para el escopetazo; con fusil espera a que se pare
     // para el primer tiro (los pros, a la cabeza). Los malos muchas veces disparan antes de tiempo.

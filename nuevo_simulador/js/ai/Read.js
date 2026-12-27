@@ -20,7 +20,7 @@ function dbg(k) { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; }
 
 function rec(b, id) {
     const R = b.read || (b.read = {});
-    return R[id] || (R[id] = { L: 0, R: 0, n: 0, box: 0, push: 0, heal: 0, build: 0, dmg: 0, obs: 0, side: 0, said: 0, d0: -1, t0: 0, my: -1, z0: 0 });
+    return R[id] || (R[id] = { L: 0, R: 0, n: 0, box: 0, push: 0, heal: 0, build: 0, dmg: 0, obs: 0, side: 0, mv: 0, gap: 0, ox: null, oy: 0, ot: 0, said: 0, d0: -1, t0: 0, my: -1, z0: 0 });
 }
 const eye = (p) => 0.35 + st(p, 'gameSense') * 0.4 + st(p, 'perception') * 0.25;
 
@@ -40,6 +40,10 @@ export function observe(p, b, e, m, now) {
             if (s < 0) r.L++; else r.R++;
             r.n++;
             r.side = s;
+            // (cuánto se aparta y cada cuánto sale: para esperarle, ai/Prefire.js)
+            r.mv = r.mv ? r.mv * 0.6 + mv * 0.4 : mv;
+            r.ox = e.x; r.oy = e.y; r.ot = now;
+            r.gap = r.gap ? r.gap * 0.6 + gap * 0.4 : gap;
         }
         if (zOf(e) > (r.z0 || 0) + 2.5 && rnd() < q) r.build += 0.5;   // (vuelve a salir más alto: construye)
     }
