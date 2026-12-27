@@ -17,6 +17,7 @@
 
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as LongGun from './LongGun.js';
 import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
 import { REVIVE_R } from '../reach.js';
@@ -149,7 +150,7 @@ function remember(b, e, x, y, now, by, err, seen, p = null) {
 function isReloading(e, now) {
     const a = e._ammo;
     if (!a) return false;
-    const w = e.lastWeaponUsed || (e.inventory && e.inventory.shotgun ? 'SHOTGUN' : 'RIFLE');
+    const w = e.lastWeaponUsed || (e.inventory && e.inventory.shotgun ? 'SHOTGUN' : LongGun.typeOf(e));
     return (a[w + '_r'] || 0) > now || a[w] === 0;
 }
 // Dónde estará ahora quien se ha perdido de vista: los que leen bien las peleas extrapolan su
@@ -774,10 +775,11 @@ function mechOf(p) {
 function myAmmo(p, now) {
     const a = p._ammo || {}, res = p.ammoReserve || {};
     let ok = false, ready = false;
-    for (const [s, t] of [['rifle', 'RIFLE'], ['shotgun', 'SHOTGUN']]) {
+    for (const s of ['rifle', 'shotgun']) {
         if (!p.inventory[s]) continue;
+        const t = p.inventory[s].type;
         const mag = a[t] == null ? 1 : a[t];
-        if (mag > 0 || (res[t] || 0) > 0) ok = true;
+        if (mag > 0 || (res[LongGun.ammoOf(t)] || 0) > 0) ok = true;
         if (mag > 0 && !((a[t + '_r'] || 0) > now)) ready = true;
     }
     return { ok, ready };
@@ -838,7 +840,7 @@ export function think(match, p, now) {
             rotUrgency = clamp(1 - rawSlack / 18000);
         }
     }
-    const c = { hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
+    const c = { phase, hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
     // Dónde está respecto al corte y cuánto arriesga por ello (ai/Surge.js; también lo leen LowHp y Targets)
     const sgSit = Surge.situation(match, p, now);
     c.sgBand = sgSit.band; c.sgRisk = sgSit.risk;
@@ -1050,7 +1052,7 @@ export function think(match, p, now) {
             if (it.loot.type === 'MAT' || !Loot.botWants(p, it.loot)) continue;
             if (phase >= 1 && hyp(it.x, it.y, s.x, s.y) > s.radius - 0.5) continue;
             const l = it.loot;
-            let val = l.type === 'RIFLE' || l.type === 'SHOTGUN' ? (p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 0.5 : 0.8)
+            let val = LongGun.isGun(l.type) ? (p.inventory[LongGun.slotOf(l.type)] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
                 : (hpS < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
             if (visibleN && (l.type === 'AMMO' || l.type === 'ITEM' || d > 2.5)) continue;
@@ -1060,7 +1062,7 @@ export function think(match, p, now) {
         }
         if (bestIt) {
             const l = bestIt.loot;
-            const what = l.type === 'AMMO' ? 'munición' : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : l.type === 'RIFLE' ? 'un fusil mejor' : 'una escopeta mejor';
+            const what = l.type === 'AMMO' ? 'munición' : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : l.type === 'RIFLE' ? 'un fusil mejor' : l.type === 'PISTOL' ? 'una pistola, que le va mejor,' : 'una escopeta mejor';
             add('PICKUP', bv + 0.1 - rotUrgency * 0.8 - (nearest && nd < 8 ? 0.3 : 0), { x: bestIt.x, y: bestIt.y, item: bestIt, why: `Recoge ${what} del suelo` });
         }
     }

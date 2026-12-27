@@ -12,14 +12,14 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
-import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
+import { MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
 export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
-export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
+export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)

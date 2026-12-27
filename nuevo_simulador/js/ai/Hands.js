@@ -8,8 +8,9 @@
 // (última vez y desde cuándo le tiene a la vista, y cuándo puede ya dispararle)
 
 import * as Builds from '../Builds.js';
+import { typeOf } from './LongGun.js';
 
-const EQUIP = { RIFLE: 250, SHOTGUN: 350 };          // (los del jugador: play/Human.js, EQUIP_MS)
+const EQUIP = { RIFLE: 250, PISTOL: 250, SHOTGUN: 350 };          // (los del jugador: play/Human.js, EQUIP_MS)
 const slow = (p) => 1 - (Builds.stat(p, 'build') * 0.5 + Builds.stat(p, 'reflexes') * 0.5);
 
 // Acaba de editar o de colocar una pieza
@@ -39,7 +40,7 @@ export function armed(p, type, now) {
     return p.isHuman || now - (p._handsAt || 0) >= (EQUIP[type] || 250) * 0.75 + slow(p) * 300;
 }
 // ¿Ya tiene en la mano el arma que va a usar contra e?
-export const ready = (p, now, e) => armed(p, Math.hypot(e.x - p.x, e.y - p.y) < 3 && p.inventory && p.inventory.shotgun ? 'SHOTGUN' : 'RIFLE', now);
+export const ready = (p, now, e) => armed(p, Math.hypot(e.x - p.x, e.y - p.y) < 3 && p.inventory && p.inventory.shotgun ? 'SHOTGUN' : typeOf(p), now);
 // ¿No ha disparado desde la última pieza o edición? (el arma que saque ahora es la que quiera)
 export const drawn = (p) => !p.isHuman && (p._handsAt || 0) > (p.lastShotTime || 0);
 // Del disparo a la primera pieza o a empezar a editar

@@ -395,7 +395,7 @@ export function tick(match, p, now) {
             // (con el fusil, una ráfaga larga asomado es regalarse: los buenos cierran tras unas balas)
             if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
             if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
-            if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 120 + (1 - s) * 200;
+            if (!e.closeAt && p.lastWeaponUsed !== 'SHOTGUN' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 120 + (1 - s) * 200;
             // Asomado con un plan (ai/Peek.js): la deja abierta hasta acabar su ráfaga y entonces cierra
             if (Peek.out(p, now)) { e.lastUse = now; if (!reloading && recentDamage(p, now, 1000) < 50) { e.closeAt = 0; continue; } }
             else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 120 + (1 - s) * 260;

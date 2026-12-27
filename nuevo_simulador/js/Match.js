@@ -16,7 +16,8 @@ import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
 import * as Expose from './ai/Expose.js';
 import * as Gaze from './ai/Gaze.js';
-import { rifleFalloff, shotgunSpread, pelletDamage, pelletsOn } from './ballistics.js';
+import * as LongGun from './ai/LongGun.js';
+import { MAGS, rifleFalloff, pistolFalloff, pistolDamage, shotgunSpread, pelletDamage, pelletsOn } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -29,7 +30,6 @@ import { landedAt } from './spotPairs.js';
 import { shotBlocked } from './ShotLine.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
-const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
 
 // Spots en los que cayó un dúo en la partida (para el historial)
 function spotsOf(a, b) {
@@ -1083,13 +1083,15 @@ export class Match {
         const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
         const reflex = Builds.stat(a, 'reflexes');
         const ammo = a._ammo || (a._ammo = {});
-        for (const t of ['RIFLE', 'SHOTGUN']) {
+        for (const w0 of [inv.rifle, inv.shotgun]) {
+            if (!w0) continue;
+            const t = w0.type, size = MAGS[t].size, bag = LongGun.ammoOf(t);   // (la pistola tira de las balas de fusil)
             // Fin de recarga; y fuera de pelea recarga sola (como hace cualquiera entre peleas)
             // (la recarga sale de la reserva de munición: Loot.js)
-            const fill = () => { const res = Loot.ammoOf(a), k = Math.min(MAGS[t].size - (ammo[t] || 0), res[t] || 0); if (k > 0) { ammo[t] = (ammo[t] || 0) + k; res[t] -= k; } };
+            const fill = () => { const res = Loot.ammoOf(a), k = Math.min(size - (ammo[t] || 0), res[bag] || 0); if (k > 0) { ammo[t] = (ammo[t] || 0) + k; res[bag] -= k; } };
             if (ammo[t + '_r'] && now >= ammo[t + '_r']) { fill(); ammo[t + '_r'] = 0; }
-            if (ammo[t] == null) { const w0 = t === 'RIFLE' ? inv.rifle : inv.shotgun; ammo[t] = w0 && w0.mag != null ? w0.mag : MAGS[t].size; }
-            else if (!ammo[t + '_r'] && ammo[t] < MAGS[t].size && now - (a.lastShotTime || 0) > MAGS[t].reload) fill();
+            if (ammo[t] == null) ammo[t] = w0.mag != null ? w0.mag : size;
+            else if (!ammo[t + '_r'] && ammo[t] < size && now - (a.lastShotTime || 0) > LongGun.reloadMs(w0)) fill();
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
         // (con las reglas del jugador, a más de ~12 m la escopeta ya da poco: mejor el fusil)
@@ -1131,6 +1133,7 @@ export class Match {
         }
         const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
         if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
+        if (w.type === 'PISTOL' && dist > 0.6 && LongGun.holdShot(a, Aim.onTarget(a, b, dist, w.type), now - Math.max(a.lastShotTime || 0, a._line && a._line.id === b.id ? a._line.from : 0))) return;   // (espera a tener la mira encima)
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
         let hit;
@@ -1176,14 +1179,15 @@ export class Match {
                 const n = pelletsOn(m, shotgunSpread({ ads: dist > 0.6 && !air && !a._slide, moving: run > 0.2, air, crouch: a.crouch }), tr, head, view.f, low);
                 head = n.head > 0;
                 dmg = pelletDamage(stats.dmg, m) * (n.body + n.head * hs);
-            } else dmg = stats.dmg * rifleFalloff(m) * (head ? hs : 1);
+            } else dmg = (w.type === 'PISTOL' ? pistolDamage(stats.dmg, m, ammo.PISTOL === 1) : stats.dmg * rifleFalloff(m)) * (head ? hs : 1);
             if (head) a.headshots = (a.headshots || 0) + 1;
             finalDamage = Math.max(1, Math.round(dmg));
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
         }
         ammo[w.type]--;
-        if (ammo[w.type] <= 0 && (Loot.ammoOf(a)[w.type] || 0) > 0) ammo[w.type + '_r'] = now + MAGS[w.type].reload * (1.25 - reflex * 0.45);
+        if (w.type === 'PISTOL') Aim.kick(a, tr, 0.06);
+        if (ammo[w.type] <= 0 && (Loot.ammoOf(a)[LongGun.ammoOf(w.type)] || 0) > 0) ammo[w.type + '_r'] = now + LongGun.reloadMs(w) * (1.25 - reflex * 0.45);
         // El que falla se va por donde llevaba la mira (se ve pasar la bala a un lado)
         const off = finalDamage > 0 ? 0 : Aim.missShift(a, b, dist), ox = (b.y - a.y) / (dist || 1) * off, oy = -(b.x - a.x) / (dist || 1) * off;
         this.bullets.push({
@@ -1194,7 +1198,7 @@ export class Match {
         });
         a.lastShotTime = now;
         a.lastWeaponUsed = w.type;
-        this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id });
+        this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id, weapon: w.type, last: w.type === 'PISTOL' && ammo.PISTOL <= 0 });
         a.aimAngle = Math.atan2(b.y + oy - a.y, b.x + ox - a.x);
         a.aimUntil = now + 2500;
         b.aimAngle = Math.atan2(a.y - b.y, a.x - b.x);
@@ -1451,7 +1455,7 @@ export class Match {
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];
-        const baseDamage = stats.dmg * (World.ready && weaponEntry.type === 'RIFLE' ? rifleFalloff(dist * 8) : 1);
+        const baseDamage = stats.dmg * (World.ready && weaponEntry.type === 'RIFLE' ? rifleFalloff(dist * 8) : World.ready && weaponEntry.type === 'PISTOL' ? pistolFalloff(dist * 8) : 1);
 
         // Precisión muy alta (derribado = blanco fácil), con una caída suave por distancia.
         let accuracy = 0.9;

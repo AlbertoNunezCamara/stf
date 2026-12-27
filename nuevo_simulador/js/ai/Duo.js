@@ -11,6 +11,7 @@
 //  · Compañero del jugador: le sigue, dispara a quien dispara él, le avisa de rivales y obedece
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
+import * as LongGun from './LongGun.js';
 import * as Loot from '../Loot.js';
 import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { inZone } from '../spotPairs.js';
@@ -401,7 +402,7 @@ export function filter(match, p, b, opts, c, now) {
         for (const op of opts) {
             if (op.type !== 'PICKUP' || !op.item || op.item.forMate === p.id) continue;
             const l = op.item.loot, mi = mate.inventory, inv = p.inventory;
-            const needs = ((l.type === 'RIFLE' && !mi.rifle && inv.rifle) || (l.type === 'SHOTGUN' && !mi.shotgun && inv.shotgun)
+            const needs = ((LongGun.isLong(l.type) && !mi.rifle && inv.rifle) || (l.type === 'SHOTGUN' && !mi.shotgun && inv.shotgun)
                 || (l.type === 'ITEM' && ITEMS[l.name] && HEAL_TYPES.has(ITEMS[l.name].type) && !SLOTS.some(s => mi[s] && ITEMS[mi[s].key] && HEAL_TYPES.has(ITEMS[mi[s].key].type)))) && Loot.botWants(mate, l);
             if (needs && hyp(mate.x, mate.y, op.item.x, op.item.y) < 6 && rnd() < 0.3 + k * 0.7) {
                 op.score -= 0.25 + k * 0.4;
@@ -687,8 +688,8 @@ function surgeCalls(match, p, b, now) {
 // Cofre que va a abrir: lo "pide" (el compañero no va al mismo). Lo que sale de un cofre o de una
 // baja que a él no le sirve pero a su compañero sí (un arma mejor, curas, escudos): se lo deja y se
 // lo dice; el compañero va a por ello (los poco compenetrados a veces ni se enteran)
-const lootName = (l) => l.type === 'RIFLE' || l.type === 'SHOTGUN'
-    ? `${l.type === 'RIFLE' ? 'un fusil' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
+const lootName = (l) => LongGun.isGun(l.type)
+    ? `${l.type === 'RIFLE' ? 'un fusil' : l.type === 'PISTOL' ? 'una pistola' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
     : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : null;
 function lootTick(match, p, b, mate, k, now) {
     const bd = H.boardOf(match, p), g = b.goal;
@@ -793,7 +794,7 @@ function share(match, p, b, mate, k, now) {
     if (inv && mi && !mi.rifle && !mi.shotgun && inv.rifle && inv.shotgun) {
         const s = p.isBetterRarity && p.isBetterRarity(inv.rifle.rarity, inv.shotgun.rarity) ? 'shotgun' : 'rifle';
         const w = inv[s];
-        if (giveDrop(match, p, mate, { type: w.type, rarity: w.rarity, mag: (p._ammo && p._ammo[w.type]) ?? Loot.MAG_SIZE[w.type] }, k)) { inv[s] = null; said.push(`mi ${s === 'rifle' ? 'fusil' : 'escopeta'}`); }
+        if (giveDrop(match, p, mate, { type: w.type, rarity: w.rarity, mag: (p._ammo && p._ammo[w.type]) ?? Loot.MAG_SIZE[w.type] }, k)) { inv[s] = null; said.push(`mi ${s === 'shotgun' ? 'escopeta' : w.type === 'PISTOL' ? 'pistola' : 'fusil'}`); }
     }
     if (said.length) H.say(match, p, 'share', `Te dejo ${said.join(', ')} aquí`, now, 4000);
 }

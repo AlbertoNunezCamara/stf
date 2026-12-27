@@ -2,6 +2,9 @@
 // Las mismas reglas para el jugador (play/Human.js, que lanza cada bala) y para los bots (Match.worldShot, que
 // deciden si aciertan con su puntería y aquí se cuenta lo que da ese tiro).
 
+// Cargadores: balas y lo que se tarda en recargar (ms)
+export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
+
 // Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
 // no baja (llega a cualquier distancia, pero de lejos hace poco)
 export function rifleFalloff(m) {
@@ -9,6 +12,11 @@ export function rifleFalloff(m) {
     if (m <= 120) return 1 - (m - 40) / 80 * 0.4;
     return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
 }
+
+// Pistola: entera hasta 75 m y poco menos de lejos (90 % a 120 m); la última bala del cargador pega más
+export const PISTOL_LAST = 1.5;
+export const pistolFalloff = (m) => m <= 75 ? 1 : Math.max(0.9, 1 - (m - 75) / 45 * 0.1);
+export const pistolDamage = (dmg, m, last = false) => dmg * pistolFalloff(m) * (last ? PISTOL_LAST : 1);
 
 // Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
 // así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]

@@ -8,6 +8,7 @@ import * as Brain from './ai/Brain.js';
 import * as Edits from './ai/Edits.js';
 import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
+import * as LongGun from './ai/LongGun.js';
 import * as Foresee from './ai/Foresee.js';
 import * as Pair from './ai/Pair.js';
 import * as Gaze from './ai/Gaze.js';
@@ -202,7 +203,7 @@ export class MatchPlayer {
 
         // Combat System: Fire Rate & Weapon Switching
         this.lastShotTime = 0; // Timestamp of last shot fired
-        this.lastWeaponUsed = null; // Type of last weapon used ('RIFLE' or 'SHOTGUN')
+        this.lastWeaponUsed = null; // Type of last weapon used ('RIFLE', 'PISTOL' or 'SHOTGUN')
         this.weaponSwitchCooldown = 0; // Cooldown when switching weapons (ms)
         this.totalDamageTaken = 0;
         this.nextHealCheckTime = 0;
@@ -1008,8 +1009,8 @@ export class MatchPlayer {
     // --- LOOT LOGIC ---
     addLoot(loot) {
         if (!this.alive) return;
-        if (loot.type === "RIFLE") {
-            if (!this.inventory.rifle || this.isBetterRarity(loot.rarity, this.inventory.rifle.rarity)) {
+        if (LongGun.isLong(loot.type)) {
+            if (LongGun.better(this, loot, this.inventory.rifle)) {
                 this.inventory.rifle = loot;
             }
         } else if (loot.type === "SHOTGUN") {

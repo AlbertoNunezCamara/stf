@@ -14,6 +14,7 @@ import { World } from './World.js';
 import * as Builds from './Builds.js';
 import { PICK_R, AUTO_R } from './reach.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
+import * as LongGun from './ai/LongGun.js';
 
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
 export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
@@ -109,9 +110,9 @@ export function botWants(p, l) {
     const inv = p.inventory || {};
     if (l.type === 'AMMO') return (ammoOf(p)[l.ammo] || 0) < AMMO_CAP[l.ammo];
     if ((l.type === 'MAT' || l.type === 'MATS')) return Math.floor((p.materials || {})[l.mat] || 0) < (p.maxMaterials || 500);
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-        const cur = inv[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
-        return !cur || p.isBetterRarity(l.rarity, cur.rarity);
+    if (LongGun.isGun(l.type)) {
+        const cur = inv[LongGun.slotOf(l.type)];
+        return LongGun.better(p, l, cur);   // (fusil o pistola: ai/LongGun.js)
     }
     if (l.type === 'ITEM') {
         const info = ITEMS[l.name];
@@ -137,12 +138,13 @@ export function botTake(p, l) {
         const left = addMat(p, l.mat, l.count);
         return left >= 1 ? [{ ...l, count: left }] : [];
     }
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-        const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
+    if (LongGun.isGun(l.type)) {
+        const s = LongGun.slotOf(l.type);
         const old = inv[s];
         p.addLoot({ type: l.type, rarity: l.rarity });
         if (inv[s] === old) return [l];                       // no le mejora
         if (inv[s]) inv[s].mag = l.mag;
+        if (old && old.type !== l.type && p._ammo) { p._ammo[l.type] = l.mag; p._ammo[l.type + '_r'] = p._ammo[old.type + '_r'] = 0; }   // (otra clase de arma: con las balas que trae)
         return old ? [{ type: old.type, rarity: old.rarity, mag: MAG_SIZE[old.type] }] : [];
     }
     if (l.type === 'ITEM') {
@@ -189,7 +191,7 @@ const ITEM_SLOTS = ['slot3', 'slot4', 'slot5'];
 // ¿Se coge solo al pasar? Munición, materiales y consumibles que ya lleva
 const isAuto = (p, l) => l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS' || (l.type === 'ITEM' && ITEM_SLOTS.some(s => p.inventory[s] && p.inventory[s].key === l.name));
 // Lo que más falta le hace primero: el arma que no tiene, curas, y luego lo que mejora
-const worth = (p, l) => l.type === 'ITEM' ? 2 : !p.inventory.rifle && !p.inventory.shotgun ? 4 : p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 1 : 3;
+const worth = (p, l) => l.type === 'ITEM' ? 2 : !p.inventory.rifle && !p.inventory.shotgun ? 4 : p.inventory[LongGun.slotOf(l.type)] ? 1 : 3;
 // Lo mejor que le queda por coger a mano a menos de r de él (un cofre recién abierto, sobre todo)
 export function near(match, p, r) {
     let best = null, bv = -Infinity;
