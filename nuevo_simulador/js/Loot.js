@@ -47,7 +47,7 @@ export function addMat(p, mat, n) {
 
 // Unidades con que sale cada consumible (igual que MatchPlayer.manageConsumableSlot)
 export function startCount(key) {
-    if (key === 'BANDAGE') return 5;
+    if (key === 'BANDAGE') return 4;
     if (key === 'MINI_SHIELD' || key === 'CHUG_SPLASH') return 3;
     if (key === 'SHOCKWAVE') return 2;
     return 1;
@@ -116,10 +116,9 @@ export function botWants(p, l) {
     if (l.type === 'ITEM') {
         const info = ITEMS[l.name];
         if (!info) return false;
-        for (const s of ITEM_SLOTS) {
-            const it = inv[s];
-            if (!it || (it.key === l.name && it.count < info.maxStack)) return true;
-        }
+        // (con la pila llena no abre otra ranura, igual que manageConsumableSlot: si no, lo cogería y soltaría sin parar)
+        const has = ITEM_SLOTS.find(s => inv[s] && inv[s].key === l.name);
+        return has ? inv[has].count < info.maxStack : ITEM_SLOTS.some(s => !inv[s]);
     }
     return false;
 }
