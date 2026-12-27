@@ -18,7 +18,6 @@ import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
 export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
 const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
-const MAX_FLOOR = 500;                                // tope de objetos en el suelo por partida
 
 let seq = 1;
 
@@ -92,8 +91,7 @@ export function drop(match, x, y, z, loot, spread = 0.3, dir = null) {
     if (World.ready && !World.isWalkable(nx, ny) && !World.isIndoor(nx, ny)) { nx = x; ny = y; }
     const g = World.ready ? World.heightAt(nx, ny) : 0;
     const it = { id: seq++, x: nx, y: ny, z: typeof z === 'number' ? Math.max(g, z) : g, loot: { ...loot }, at: Date.now() };
-    match.floorLoot.push(it);
-    if (match.floorLoot.length > MAX_FLOOR) match.floorLoot.splice(match.floorLoot.findIndex(o => o.loot.type !== 'CARD'), 1);
+    match.floorLoot.push(it);   // (sin tope: nada desaparece; se dibuja solo lo cercano, Loot3D.js)
     return it;
 }
 

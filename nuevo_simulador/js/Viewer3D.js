@@ -855,7 +855,7 @@ export class Viewer3D {
 
     updateChests(match) {
         if (this.chestMesh) this.chestMesh.update(match.chests);
-        if (this.floorLoot) this.floorLoot.update(match, Date.now());   // armas, objetos y munición del suelo
+        if (this.floorLoot) this.floorLoot.update(match, Date.now(), this.camera.position);   // armas, objetos y munición del suelo (los cercanos)
     }
 
     updateActors(match, dt, now) {

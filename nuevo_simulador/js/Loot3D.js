@@ -189,6 +189,7 @@ function geos() {
 const isPile = (l) => l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS';
 const COLORS = new Map();
 const colorOf = (c) => COLORS.get(c) || COLORS.set(c, new THREE.Color(c)).get(c);
+const SEE = 100, SEE_STEP = 4;   // m: se dibuja lo que esté a menos de SEE de la cámara; se repasa cada SEE_STEP que se mueve
 const START = 64;   // instancias por clase al empezar (si no caben, el doble)
 
 export class FloorLootView {
@@ -198,6 +199,7 @@ export class FloorLootView {
         this.items = new Map();    // id -> { x, y, z, phase, kind, ... }
         this.cards = new Map();    // id -> grupo (tarjetas de reboot: hay muy pocas)
         this.ids = [];
+        this.eye = null;           // dónde estaba la cámara en el último repaso
     }
     mesh(kind, need = 1) {
         const old = this.meshes.get(kind);
@@ -247,18 +249,20 @@ export class FloorLootView {
         }
         return v;
     }
-    // Ha cambiado lo que hay en el suelo: quién va en cada malla, y aros y haces (que no se mueven)
-    rebuild(list) {
+    // Ha cambiado lo que hay en el suelo (o la cámara se ha movido): quién va en cada malla, y aros y haces (que no se mueven)
+    rebuild(list, eye) {
         const items = new Map(), by = new Map(), rings = [], beams = [];
         for (const it of list) {
             const v = this.items.get(it.id) || this.make(it);
             items.set(it.id, v);
+            v.near = !eye || (v.x - eye.x) ** 2 + (v.y - eye.y) ** 2 + (v.z - eye.z) ** 2 < SEE * SEE;
+            if (!v.near) continue;
             if (v.kind) { if (!by.has(v.kind)) by.set(v.kind, []); by.get(v.kind).push(v); }
             if (v.ring) rings.push(v);
             if (v.beam) beams.push(v);
             if (v.card && !this.cards.has(it.id)) this.cards.set(it.id, this.makeCard(v));
         }
-        for (const [id, g] of this.cards) if (!items.has(id)) { this.scene.remove(g); this.cards.delete(id); }
+        for (const [id, g] of this.cards) if (!items.get(id)?.near) { this.scene.remove(g); this.cards.delete(id); }
         this.items = items; this.by = by;
         for (const m of this.meshes.values()) m.count = 0;
         for (const [kind, vs, up] of [['ring', rings, 0.04], ['beam', beams, 0]]) {
@@ -270,11 +274,12 @@ export class FloorLootView {
         }
         for (const [kind, vs] of by) this.mesh(kind, vs.length).count = vs.length;
     }
-    update(match, now) {
+    // eye: posición de la cámara (sin ella se dibuja todo)
+    update(match, now, eye = null) {
         const list = match ? (match.floorLoot || []) : [], ids = this.ids;
-        let same = ids.length === list.length;
+        let same = ids.length === list.length && (!eye || (!!this.eye && this.eye.distanceToSquared(eye) < SEE_STEP * SEE_STEP));
         for (let i = 0; same && i < list.length; i++) same = ids[i] === list[i].id;
-        if (!same) { this.ids = list.map(it => it.id); this.rebuild(list); }
+        if (!same) { this.ids = list.map(it => it.id); this.eye = eye && eye.clone(); this.rebuild(list, eye); }
         if (!list.length) return;
         for (const [kind, vs] of this.by) {
             const m = this.meshes.get(kind), a = m.instanceMatrix.array;

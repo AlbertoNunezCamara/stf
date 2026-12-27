@@ -138,6 +138,7 @@ export class GuestSession {
         if (s.m) {
             applyFields(match, s.m, ctx);
             if (match.reload && s.m.reloadOff !== undefined) match.reload.off = !!s.m.reloadOff;
+            if (match.phaseIndex === -1) Builds.clearLater(match);   // (en torneo el anfitrión ya no manda más: la limpieza del minuto, aquí también)
         }
         if (s.alive) match.alivePlayers = s.alive.map(id => this.byId.get(String(id))).filter(Boolean);
         if (s.B) { applyColl(this.builds, s.B, ctx); match.builds = [...this.builds.values()]; }   // array nuevo: Builds reindexa

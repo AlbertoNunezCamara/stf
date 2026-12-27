@@ -630,12 +630,13 @@ export function playerIntersectsPiece(q, p) {
 }
 
 // Al acabar la partida (Match.endMatch): todas sus construcciones (las de los jugadores y los
-// bots; no las del mapa) se borran al minuto
+// bots; no las del mapa) y el botín del suelo se borran al minuto
 export function clearLater(match, ms = CLEAR_AFTER_MS) {
     if (!match || match === World.mapMatch || match._buildsClearAt) return;
     match._buildsClearAt = Date.now() + ms;
     setTimeout(() => {
         if (match.builds && match.builds.length) match.builds = match.builds.filter(q => q.static);
+        if (match.floorLoot) match.floorLoot = [];
     }, ms);
 }
 
