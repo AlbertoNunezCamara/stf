@@ -48,8 +48,8 @@ export const World = {
         return !this.blocked[k] && this.water[k] !== 2;
     },
 
-    // Piezas de contenedor abierto que tocan (mx, my) con un margen r (unidades de mapa)
-    _thinHits(mx, my, r = 0, list = this.thin) {
+    // Piezas de contenedor que tocan (mx, my) con un margen r (unidades de mapa, hasta 0,05)
+    _thinHits(mx, my, r = 0, list = this.thinGrid && this.thinGrid.get(Math.floor(mx) + ',' + Math.floor(my))) {
         const out = [];
         if (list) for (const t of list) {
             if (t.ob.alive === false || t.ob.hp <= 0) continue;
@@ -59,7 +59,7 @@ export const World = {
         }
         return out;
     },
-    // ¿Dentro (en planta) de un contenedor abierto que sigue en pie?
+    // ¿Dentro (en planta) de un contenedor que sigue en pie?
     thinAt(mx, my) { return this._thinHits(mx, my).length > 0; },
     // Lo más alto que se pisa ahí (suelo, techo) sin pasar de zRef + 0,6
     thinSurfaceAt(mx, my, zRef = Infinity) {
@@ -73,16 +73,21 @@ export const World = {
         for (const t of this._thinHits(mx, my)) if (t.lo >= z + 0.5 && t.lo < best) best = t.lo;
         return best;
     },
-    // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z mete el cuerpo en una pared de un contenedor abierto?
+    // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z mete el cuerpo en un contenedor? (si ya lo toca, puede salir o rozarlo, pero no adentrarse más)
     // (tall: lo que mide el cuerpo; agachado, menos: Human.stepMove)
     thinBlocked(x0, y0, x1, y1, z, tall = 2.2) {
         // (y las hojas de las puertas abiertas: World.doorThin, de Towns3D)
-        const L = this.doorThin && this.doorThin.length ? [...(this.thin || []), ...this.doorThin] : this.thin;
-        if (!L || !L.length) return false;
         const R = 0.045;   // (0,35 m: dentro caben, entre las paredes)
         const wall = (t) => t.lo < z + tall && t.hi > z + 0.5;
-        const was = new Set(this._thinHits(x0, y0, R, L).filter(wall));
-        return this._thinHits(x1, y1, R, L).some(t => wall(t) && !was.has(t));
+        const out = (t, x, y) => { const dx = x - t.x, dy = y - t.y; return Math.max(Math.abs(dx * t.c - dy * t.s) - t.hx, Math.abs(dx * t.s + dy * t.c) - t.hy); };
+        const deeper = (t) => wall(t) && out(t, x1, y1) < Math.min(R, out(t, x0, y0)) - 1e-6;
+        return this._thinHits(x1, y1, R).some(deeper) || (this.doorThin && this.doorThin.length ? this._thinHits(x1, y1, R, this.doorThin).some(deeper) : false);
+    },
+    // Trepando a lo alto (top) de un contenedor: ¿cabe el cuerpo al pasar de (x0, y0) a (x1, y1)?
+    thinFits(x0, y0, x1, y1, top, tall) {
+        const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.015));
+        for (let i = 0; i <= n; i++) if (this._thinHits(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 0.01).some(t => t.lo < top + tall && t.hi > top + 0.3)) return false;
+        return true;
     },
 
     // Muebles de los interiores: chocan con su forma (cajas giradas, por casillas de 1 unidad), no con la
@@ -120,12 +125,12 @@ export const World = {
         for (const t of this._vegNear(mx, my)) if (t.h && t.ob.alive) best = Math.max(best, rockAt(t, mx, my));
         return best;
     },
-    // ¿La casilla solo está cortada por rocas? (el jugador choca con su forma, no con la rejilla de 2 m)
-    rockOnly(mx, my) {
+    // ¿La casilla solo está cortada por rocas, contenedores o muros de patio? (el jugador choca con su forma, no con la rejilla de 2 m)
+    shapeOnly(mx, my) {
         if (!this.rockCells || mx < 0 || my < 0 || mx > 100 || my > 100) return false;
         const k = idxOf(mx, my);
-        return !!this.rockCells[k] && !this._base.blocked[k] && this.water[k] !== 2
-            && !(this.cellObjs.get(k) || []).some(c => c.blk && this.objects[c.obj].kind !== 'rock' && this.objects[c.obj].alive);
+        return !this._base.blocked[k] && this.water[k] !== 2
+            && !(this.cellObjs.get(k) || []).some(c => c.blk && this.objects[c.obj].alive && !this.objects[c.obj].thin && this.objects[c.obj].kind !== 'rock');
     },
     // Lo más alto de las rocas alrededor del cuerpo (0,28 m)
     _rockRing(mx, my) {
@@ -190,12 +195,12 @@ export const World = {
         }
         if (best > -Infinity) return best;
         let hi = this.solidHi[k];
-        if (this.rockCells[k] || (rl && rl.some(ob => ob.alive))) {
-            // Bajo el alero (porche, escalones...): lo que hay sin contar el tejado
+        if (this.rockCells[k] || this.thinCells[k] || (rl && rl.some(ob => ob.alive))) {
+            // Bajo el alero (porche, escalones...): lo que hay sin contar el tejado (ni rocas ni contenedores: con su forma)
             hi = this._base.solidHi[k];
             for (const c of this.cellObjs.get(k) || []) {
                 const ob = this.objects[c.obj];
-                if (ob.alive && !ob.roof && ob.kind !== 'rock' && c.hi != null && c.hi > hi) hi = c.hi;
+                if (ob.alive && !ob.roof && !ob.thin && ob.kind !== 'rock' && c.hi != null && c.hi > hi) hi = c.hi;
             }
         }
         if (hi > -1e8 && (!this.indoor || !this.indoor[k])) {
@@ -1154,11 +1159,12 @@ export function initWorld() {
             W.ground[k] = data.groundAt(mx, my);
             const t = data.terrainAt(mx, my);
             const sea = data.seaLevel ?? -0.4;
-            W.water[k] = t < sea - 2.4 ? 2 : t < sea - 0.1 ? 1 : 0;
-            W.sea[k] = t < sea - 0.1 && !Number.isFinite(data.waterSurfaceAt(mx, my)) ? 1 : 0;
-            // ríos y lagos del editor: hondo (más de 2,4 m) no se cruza, poco hondo frena
+            const inland = Number.isFinite(data.waterSurfaceAt(mx, my));
+            W.water[k] = t < sea - 2.4 && !inland ? 2 : t < sea - 0.1 ? 1 : 0;
+            W.sea[k] = t < sea - 0.1 && !inland ? 1 : 0;
+            // Ríos y lagos: se cruzan enteros, también por lo hondo (se va siempre a 1 m bajo el agua: groundAt)
             const bw = data.bodyWaterAt ? data.bodyWaterAt(mx, my) : NaN;
-            if (bw === bw) W.water[k] = Math.max(W.water[k], bw - t > 2.4 ? 2 : bw - t > 0.1 ? 1 : 0);
+            if (bw === bw) W.water[k] = Math.max(W.water[k], bw - t > 0.1 ? 1 : 0);
         }
 
         // Edificios y objetos de los pueblos
@@ -1256,15 +1262,22 @@ export function initWorld() {
             }
         }
 
-        // Contenedores abiertos: se entra (el humano). Sus piezas como cajas giradas, en unidades de mapa:
-        // paredes que cortan el paso, suelo y techo que se pisan (thinAt / thinSurfaceAt / thinBlocked)
-        W.thin = [];
+        // Contenedores y muros de ladrillo de los patios: con su forma, cajas giradas en unidades de mapa. Los abiertos (se entra: el humano) tienen
+        // paredes que cortan el paso, suelo y techo que se pisan (thinAt / thinSurfaceAt / thinBlocked); los cerrados, una caja.
+        // Por casillas de 1 unidad
+        W.thinGrid = new Map();
+        W.thinCells = new Uint8Array(NN);   // casillas de la rejilla de 2 m con algún contenedor
         for (const ob of propObj.values()) {
-            if (ob.name !== 'shipContainerOpen' && ob.name !== 'shipContainerThru') continue;
+            if (!/^shipContainer|^brickWall$/.test(ob.name || '')) continue;
             ob.thin = true;
             for (const it of ob.items) {
-                const a = it[8] || 0;
-                W.thin.push({ ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] });
+                const a = it[8] || 0, t = { ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] };
+                const r = Math.hypot(t.hx, t.hy) + 0.06;
+                for (let j = Math.floor(t.y - r); j <= Math.floor(t.y + r); j++) for (let i = Math.floor(t.x - r); i <= Math.floor(t.x + r); i++) {
+                    const k = i + ',' + j;
+                    if (!W.thinGrid.has(k)) W.thinGrid.set(k, []);
+                    W.thinGrid.get(k).push(t);
+                }
             }
         }
 
@@ -1294,7 +1307,7 @@ export function initWorld() {
             for (const it of ob.items) if (it[3] * it[4] * it[5] > big[3] * big[4] * big[5]) big = it;
             const a = big[8] || 0, ca = Math.cos(a), sa = Math.sin(a);
             const ox = (big[0] + HALF) / S, oy = (big[2] + HALF) / S;
-            if (ob.thin) {   // (contenedor abierto: en el suelo de dentro)
+            if (/^shipContainer(Open|Thru)$/.test(ob.name)) {   // (contenedor abierto: en el suelo de dentro)
                 if (!near(ox, oy)) W.openSlots.push({ x: ox, y: oy, z: big[1] + 0.2, rot: a, inBox: true });
                 continue;
             }
@@ -1393,6 +1406,7 @@ export function initWorld() {
             if (!list) W.cellObjs.set(c.k, list = []);
             list.push(c);
             const ob = W.objects[c.obj];
+            if (ob.thin) W.thinCells[c.k] = 1;
             if (ob.cells[ob.cells.length - 1] !== c.k) ob.cells.push(c.k);
         }
         for (const ob of W.objects) ob.cells = [...new Set(ob.cells)];
