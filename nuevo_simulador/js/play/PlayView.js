@@ -82,7 +82,7 @@ function camKick(p) {
 const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
 // Aviso de que te han dado: un arco pequeño alrededor de la mira, hacia quien ha sido. Rojo si quita vida, azul si solo escudo
-const HIT_ARC = `<svg viewBox="-44 -138 88 26" fill="none" stroke-linecap="round"><path class="o" d="M-35.8 -125A130 130 0 0 1 35.8 -125"/><path d="M-35.8 -125A130 130 0 0 1 35.8 -125"/></svg>`;
+const HIT_ARC = `<svg viewBox="-30 -136 60 16" fill="none" stroke-linecap="round"><path class="o" d="M-20.3 -128.4A130 130 0 0 1 20.3 -128.4"/><path d="M-20.3 -128.4A130 130 0 0 1 20.3 -128.4"/></svg>`;
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {
@@ -1813,7 +1813,7 @@ export class PlayView extends Viewer3D {
         this.el.dmg.innerHTML = this.dmgMarks.map(m => {
             const dx = m.ref.x - p.x, dy = m.ref.y - p.y, L = Math.hypot(dx, dy) || 1;
             const ang = Math.atan2((rx * dx + ry * dy) / L, (fx * dx + fy * dy) / L) * 180 / Math.PI;
-            const op = Math.min(1, 1.6 * (1 - (now - m.at) / 1400)).toFixed(2);
+            const op = Math.min(1, 6 * (1 - (now - m.at) / 1400)).toFixed(2);
             return `<i class="${m.life ? 'life' : 'shield'}" style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}">${HIT_ARC}</i>`;
         }).join('');
         const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta medio segundo)
