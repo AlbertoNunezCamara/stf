@@ -23,6 +23,7 @@
 // 0-100); la IA (World.js) usa los 5 primeros.
 import * as THREE from 'three';
 import { foliageVariants, wind } from './Foliage3D.js';
+import { loadRocks, rockGeometry, rockMaterial, ROCKS } from './Rocks3D.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const VEGETATION_URL = 'data/vegetacion.json';
@@ -155,15 +156,13 @@ function buildModels() {
 // Cada ejemplar elige una variante al azar (fija). Se escalan a la altura (o anchura) indicada, así la
 // colisión y los huecos no cambian.
 // Packs (en la dirección, ?naturaleza=...):
-//   (nada)  árboles hechos por código (Foliage3D.js), cactus del Ultimate Nature Pack y rocas de Sketchfab (naturaleza3, CC-BY: ver su LEEME)
+//   (nada)  árboles hechos por código (Foliage3D.js), cactus del Ultimate Nature Pack y rocas esculpidas (Rocks3D.js)
 //   pack2   Ultimate Nature Pack entero (naturaleza2, Quaternius, CC0)
 //   antes   Stylized Nature MegaKit (naturaleza, Quaternius, CC0)
 const PACK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('naturaleza') : null;
 export const NATURE_PACK = PACK === 'antes' || PACK === 'pack2' ? PACK : 'nuevo';
 const dir = (d) => new URL(`../models/${d}/`, import.meta.url).href;
 const glbs = (d, name, ...n) => n.map(i => ({ dir: d, file: `${name}_${i}.glb` }));
-// variantes de un GLB con varios modelos: nombre del nodo y anchura
-const nodes = (d, file, ...list) => list.map(([node, width]) => ({ dir: d, file, node, width }));
 const DETAIL = NATURE_PACK === 'antes' ? {
     pine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6 },
     snowPine: { specs: glbs('naturaleza', 'pino', 1, 2, 3), height: 9.6, leafTint: '#cfdde4' },
@@ -175,9 +174,7 @@ const DETAIL = NATURE_PACK === 'antes' ? {
     snowPine: { specs: glbs('naturaleza2', 'PineTree_Snow', 1, 2, 3), height: 9.6 },
     round: { specs: [...glbs('naturaleza2', 'CommonTree', 1, 2, 3, 4), ...glbs('naturaleza2', 'BirchTree', 1, 3)], height: 7.4 } } : {}),
     cactus: { specs: glbs('naturaleza2', 'Cactus', 1, 2, 4), height: 3.6 },
-    rock: NATURE_PACK === 'pack2'
-        ? { specs: [...glbs('naturaleza2', 'Rock', 3, 4, 6), ...glbs('naturaleza2', 'Rock_Moss', 3, 5), ...glbs('naturaleza2', 'Rock_Snow', 3, 5, 6).map(s => ({ ...s, snow: true }))], width: 3.2 }
-        : { specs: nodes('naturaleza3', 'rocas.glb', ['roca_01', 2.6], ['roca_02', 2.8], ['roca_03', 4.2], ['roca_04', 3.6], ['roca_05', 3.0], ['roca_07', 2.6]) },
+    ...(NATURE_PACK === 'pack2' ? { rock: { specs: [...glbs('naturaleza2', 'Rock', 3, 4, 6), ...glbs('naturaleza2', 'Rock_Moss', 3, 5), ...glbs('naturaleza2', 'Rock_Snow', 3, 5, 6).map(s => ({ ...s, snow: true }))], width: 3.2 } } : {}),
 };
 let detailPromise = null;
 
@@ -244,10 +241,22 @@ export function loadDetailModels() {
             }
             if (vars.length) out[type] = vars;
         }
-        if (NATURE_PACK === 'nuevo') Object.assign(out, foliageVariants());
+        if (NATURE_PACK === 'nuevo') {
+            Object.assign(out, foliageVariants());
+            if (await loadRocks()) out.rock = rockVariants();
+        }
         return Object.keys(out).length ? out : null;
     })().catch(e => { console.warn('[Vegetación] Sin modelos detallados:', e); return null; });
     return detailPromise;
+}
+
+// Rocas esculpidas (Rocks3D.js): con musgo, nevadas o de desierto según dónde estén
+function rockVariants() {
+    const tones = { moss: ['#ffffff', '#ece7dd', '#f4f6f8'], snow: ['#ffffff', '#e8edf6', '#f3f3f3'], desert: ['#ffc59f', '#f5b78f', '#ffd0ac'] };
+    return ['moss', 'snow', 'desert'].flatMap(kind => ROCKS.map(n => {
+        const [near, far] = rockGeometry(n), mat = rockMaterial(kind), tone = pick(tones[kind]);
+        return { parts: [[near, mat, tone]], lod: [[far, mat, 0]], box: near.boundingBox.clone(), snow: kind === 'snow', desert: kind === 'desert' };
+    }));
 }
 
 // ---------- Sistema de vegetación ----------
@@ -259,7 +268,8 @@ const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eul
 // Variante de un ejemplar (siempre la misma) y su sitio, giro y escala (en _m4)
 function variantOf(detail, type, list, i, env) {
     const variants = detail[type], own = detail[list[i][9]];   // (own: variante pedida, los cerezos)
-    const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
+    const plain = variants.filter(v => !v.snow && !v.desert), snowy = variants.filter(v => v.snow), desert = variants.filter(v => v.desert);
+    if (!own && desert.length && env.isDesert?.(list[i][0], list[i][1])) return desert[Math.floor(hash(i, 99) * desert.length)];
     const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
     return set[Math.floor(hash(i, 99) * set.length)];
 }

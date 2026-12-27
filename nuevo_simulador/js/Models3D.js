@@ -9,6 +9,7 @@
 import { vigiaModels } from './Vigia3D.js';
 import * as THREE from 'three';
 import { furnitureModels } from './Furniture3D.js';
+import { objectModels, OBJECT_SWAP } from './Objects3D.js';
 
 const DIR = new URL('../models/', import.meta.url).href;
 // nombre del arquetipo -> modelos (se elige uno por objeto, siempre el mismo) y cómo ajustarlo:
@@ -17,15 +18,6 @@ const DIR = new URL('../models/', import.meta.url).href;
 const CONT = ['rojo', 'azul', 'verde', 'gris', 'naranja'];
 const CONT_RGB = [[0.55, 0.06, 0.04], [0.05, 0.16, 0.45], [0.06, 0.3, 0.1], [0.32, 0.35, 0.38], [0.85, 0.25, 0.05]];
 const SWAP = {
-    car: { files: ['ciudad/coche_1.glb', 'ciudad/coche_2.glb', 'ciudad/todoterreno.glb', 'ciudad/deportivo_1.glb', 'ciudad/deportivo_2.glb', 'ciudad/furgoneta.glb', 'ciudad/pickup.glb', 'ciudad/policia.glb'], fit: 'long' },
-    bench: { files: ['ciudad/banco.glb'], fit: 'long' },
-    busStop: { files: ['ciudad/parada.glb'], fit: 'long' },
-    hydrant: { files: ['ciudad/hidrante.glb'], fit: 'height' },
-    bin: { files: ['ciudad/papelera.glb'], fit: 'height' },
-    dumpster: { files: ['ciudad/contenedor.glb'], fit: 'long' },
-    planter: { files: ['ciudad/jardinera.glb'], fit: 'long' },
-    trafficLight: { files: ['ciudad/semaforo.glb'], fit: 'height' },
-    stopSign: { files: ['ciudad/stop.glb'], fit: 'height' },
     silo: { files: ['granja/Silo.obj'], fit: 'height' },
     windmill: { files: ['granja/Windmill.obj'], fit: 'height' },
     waterTower: { files: ['granja/WaterTower.obj'], fit: 'height' },
@@ -47,6 +39,7 @@ const SWAP = {
     pallet: { files: ['almacen/pale.glb'], fit: 'long' },
     palletStack: { files: ['almacen/pales_3.glb', 'almacen/pales_5.glb'], fit: 'long' },
 };
+Object.assign(SWAP, OBJECT_SWAP);   // (los de Objects3D.js: coches, bancos, farolas...; own: ya a su tamaño y en su sitio)
 export const MODEL_NAMES = new Set(Object.keys(SWAP));
 const off = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('modelos') === 'antes';
 
@@ -59,7 +52,7 @@ function loadAll() {
         const [{ GLTFLoader }, { OBJLoader }, { MTLLoader }] = await Promise.all([
             import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js'), import('three/addons/loaders/MTLLoader.js')]);
         const gltf = new GLTFLoader(), out = furnitureModels();   // (los muebles se modelan aquí mismo, sin archivos)
-        for (const [k, md] of vigiaModels()) out.set(k, md);
+        for (const [k, md] of [...vigiaModels(), ...objectModels()]) out.set(k, md);
         const files = [...new Set(Object.values(SWAP).flatMap(s => s.files))].filter(f => !out.has(f));
         await Promise.all(files.map(async (f) => {
             try {
@@ -149,7 +142,7 @@ function frameOf(items) {
         y0 = Math.min(y0, it[1]); y1 = Math.max(y1, it[1] + it[4]);
     }
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-    return { x: cx * ca + cz * sa, z: -cx * sa + cz * ca, y: y0, a, w: x1 - x0, d: z1 - z0, h: y1 - y0 };
+    return { x: cx * ca + cz * sa, z: -cx * sa + cz * ca, y: y0, a, color: big[6], w: x1 - x0, d: z1 - z0, h: y1 - y0 };
 }
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -183,8 +176,17 @@ export function modelPlacements(towns, models) {
             let bd = Infinity;
             CONT_RGB.forEach((q, i) => { const d = (c.r - q[0]) ** 2 + (c.g - q[1]) ** 2 + (c.b - q[2]) ** 2; if (d < bd) { bd = d; fi = i; } });
         }
+        if (sw.colors) {   // (el del color de su caja más grande)
+            let bd = Infinity;
+            for (const c of (sw.anyBox ? g.items.map(it => it[6]) : [f.color]).map(h => new THREE.Color(h))) sw.colors.forEach((h, i) => { const q = new THREE.Color(h), d = (c.r - q.r) ** 2 + (c.g - q.g) ** 2 + (c.b - q.b) ** 2; if (d < bd) { bd = d; fi = i; } });
+        }
         const file = sw.files[fi], md = models.get(file);
         if (!md) continue;
+        if (sw.own) {   // (a escala solo si el objeto se hizo más grande o más pequeño)
+            const k = Math.max(f.w, f.d) / Math.max(md.size.x, md.size.z);
+            out.push({ file, md, m: m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a), s.setScalar(Math.abs(k - 1) < 0.12 ? 1 : k)).clone(), g });
+            continue;
+        }
         // El lado largo del modelo con el lado largo de las cajas
         const boxLong = f.w >= f.d ? 'x' : 'z', mdLong = md.size.x >= md.size.z ? 'x' : 'z';
         const turn = (boxLong === mdLong ? 0 : Math.PI / 2) + (sw.turn || 0);

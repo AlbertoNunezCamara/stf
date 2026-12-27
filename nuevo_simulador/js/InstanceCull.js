@@ -58,9 +58,12 @@ export class InstanceCull {
             m.layers.set(HIDDEN);   // (la fuente no se dibuja)
             const furn = m.parent === models && m.userData.cullDist === 110, tree = !!veg && m.parent === veg.group, low = tree && m.name.endsWith(':lod');
             const has = tree && !low && veg.hasLod(m);
-            const band = low ? [TREE_FAR, Infinity] : [0, m.userData.far || (has ? TREE_FAR : furn ? FURN_FAR : Infinity)];
+            const band = m.userData.band ? m.userData.band : low ? [TREE_FAR, Infinity] : [0, m.userData.far || (has ? TREE_FAR : furn ? FURN_FAR : Infinity)];
             // (lo transparente, por trozos como estaba: Three ordena las mallas de lejos a cerca)
-            add(view, [m.geometry.uuid, m.material.uuid, m.receiveShadow, !!m.instanceColor, band.join(), m.material.transparent ? m.uuid : ''].join('|'), m, { band, geo: m.geometry, mat: m.material });
+            if (m.geometry.userData.far) band[1] = Math.min(band[1], m.geometry.userData.far);
+            // Con versión fina (KitShapes.js): cerca, esa; lejos, la sencilla. split: [metros, metros por cada metro de radio]
+            const fine = m.geometry.userData.fine, split = fine && m.geometry.userData.split;
+            for (const side of fine ? [1, 2] : [0]) add(view, [m.geometry.uuid, m.material.uuid, m.receiveShadow, !!m.instanceColor, band.join(), side, m.material.transparent ? m.uuid : ''].join('|'), m, { band, side, split, geo: side === 1 ? fine : m.geometry, mat: m.material });
             if (!m.castShadow || low) continue;
             // Sombra: una vez por modelo (su primera pieza trae las matrices; la geometría, todas juntas)
             const md = m.userData.model;
@@ -87,7 +90,7 @@ export class InstanceCull {
         return (md.shade = mergeGeometries(list));
     }
 
-    batch({ src, band, geo, mat }, cast) {
+    batch({ src, band, geo, mat, side = 0, split = null }, cast) {
         const n = src.reduce((s, m) => s + m.count, 0), a = src[0];
         const p = new THREE.InstancedMesh(geo, mat, n);
         p.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -102,7 +105,7 @@ export class InstanceCull {
         if (!geo.boundingSphere) geo.computeBoundingSphere();
         // Un modelo con mucho detalle deja de dibujarse algo antes que una tabla: a ese tamaño ya no se distingue
         const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3, px = Math.min(7, Math.max(MIN_PX, Math.sqrt(tris) * 0.2));
-        return { src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
+        return { side, split, src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
     }
 
     // Copia lo que haya cambiado en las fuentes (roturas, puertas) y la esfera de cada pieza
@@ -173,7 +176,7 @@ export class InstanceCull {
             if (!this.ids || this.ids.length < n) this.ids = new Int32Array(n);
             const ids = this.ids;
             let c = 0;
-            if (all) for (let i = 0; i < n; i++) { if (!b.near2 && S[i * 4 + 3] > 0) ids[c++] = i; }
+            if (all) for (let i = 0; i < n; i++) { if (!b.near2 && b.side !== 1 && S[i * 4 + 3] > 0) ids[c++] = i; }
             else if (b.cast) {
                 if (half) for (let i = 0, j = 0; i < n; i++, j += 4) {
                     const r = S[j + 3];
@@ -186,6 +189,7 @@ export class InstanceCull {
                 const r = S[j + 3];
                 if (r <= 0) continue;
                 const x = S[j], y = S[j + 1], z = S[j + 2], dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
+                if (b.side && (d2 < (b.split[0] + b.split[1] * r) ** 2 * Z2) !== (b.side === 1)) continue;
                 if (d2 < K * b.pxK * r * r && d2 < far2 && d2 >= near2
                     && F[0] * x + F[1] * y + F[2] * z + F[3] > -r && F[4] * x + F[5] * y + F[6] * z + F[7] > -r
                     && F[8] * x + F[9] * y + F[10] * z + F[11] > -r && F[12] * x + F[13] * y + F[14] * z + F[15] > -r

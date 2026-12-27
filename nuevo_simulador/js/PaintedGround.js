@@ -53,12 +53,29 @@ const PAINT = {
         strokes(g, r, 160, 60, 14, ['#bb9468', '#a47e58'], 0.35);
         for (let i = 0; i < 34; i++) { const s = 8 + r() * 16; stone(g, r() * N, r() * N, s * 1.3, s, ['#cfa679', '#a88460', '#c39a70'][i % 3], r, 0.5); }
     },
+    // Piedra tallada: caras grandes y angulosas, cada una con su tono y un degradado; el canto de arriba más
+    // claro y, entre caras, una junta fina que a ratos se pierde
     rock(g, r) {
         g.fillStyle = '#a7a39c'; g.fillRect(0, 0, N, N);
-        blotches(g, r, 22, 130, ['#bab6ad', '#928e88', '#a39b94'], 0.65);
-        strokes(g, r, 130, 130, 34, ['#b2ada4', '#9e9a93', '#bab6ad'], 0.35, 0.15, 0.7);
-        strokes(g, r, 26, 120, 6, ['#8a867f'], 0.35, 0.3, 1.4);
-        strokes(g, r, 30, 90, 7, ['#c6c2b8'], 0.4, 0.15, 0.9);
+        blotches(g, r, 20, 150, ['#b2ada4', '#9b978f', '#a59d95'], 0.55);
+        const im = g.getImageData(0, 0, N, N), d = im.data;
+        const faces = (nx, ny, seed, amp, joint) => {
+            const q = rng(seed), P = Array.from({ length: nx * ny }, () => [q(), q(), q(), q() * 6.28, q()]);
+            for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+                const u = x / N * nx, v = y / N * ny, i = Math.floor(u), j = Math.floor(v);
+                let f1 = 9, f2 = 9, c = null, dx = 0, dy = 0;
+                for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+                    const p = P[((j + b + ny * 2) % ny) * nx + (i + a + nx * 2) % nx], ex = i + a + p[0] - u, ey = j + b + p[1] - v, e = ex * ex + ey * ey;
+                    if (e < f1) { f2 = f1; f1 = e; c = p; dx = ex; dy = ey; } else if (e < f2) f2 = e;
+                }
+                const gap = Math.sqrt(f2) - Math.sqrt(f1), k = Math.max(0, 1 - gap / 0.05) * c[4], lit = Math.max(0, 1 - gap / 0.16) * Math.max(0, dy) * 1.6;
+                const l = (c[2] - 0.5) * amp + (dx * Math.cos(c[3]) + dy * Math.sin(c[3])) * amp * 0.9 - k * joint + lit * amp, o = (y * N + x) * 4;
+                for (let h = 0; h < 3; h++) d[o + h] = Math.max(0, Math.min(255, d[o + h] * (1 + l)));
+            }
+        };
+        faces(3, 4, 11, 0.17, 0.10); faces(7, 9, 23, 0.07, 0.03);
+        g.putImageData(im, 0, 0);
+        strokes(g, r, 70, 60, 7, ['#c6c2b8', '#918d86'], 0.16, 0.2, 0.7);
     },
     snow(g, r) {
         g.fillStyle = '#eef6ff'; g.fillRect(0, 0, N, N);

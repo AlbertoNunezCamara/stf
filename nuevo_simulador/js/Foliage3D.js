@@ -18,11 +18,11 @@ function leafTexture(kind) {
         g.restore();
     };
     if (kind === 'pine') {   // punta hacia abajo del lienzo (v = 0)
-        for (let k = 0; k < 13; k++) for (const s of [-1, 1]) {
-            const y = 4 + k * 8, l = 58 * (1 - k / 15);
-            leaf(N / 2, y, Math.PI / 2 - s * (1.05 - k * 0.03), l, 7.5, 185 + r() * 70);
+        for (let k = 0; k < 19; k++) for (const s of [-1, 1]) {
+            const y = 2 + k * 5.6 + r() * 2, l = (60 - Math.abs(k - 4) * 1.2) * (1 - k / 23);
+            leaf(N / 2, y, Math.PI / 2 - s * (0.98 - k * 0.025 + (r() - 0.5) * 0.16), l, 6, 172 + r() * 80);
         }
-        leaf(N / 2, 60, Math.PI / 2, 66, 9, 245);
+        leaf(N / 2, 66, Math.PI / 2, 60, 7, 245);
         g.fillStyle = '#d2d2d2'; g.beginPath(); g.moveTo(N * 0.36, 0); g.lineTo(N * 0.64, 0); g.lineTo(N * 0.5, 80); g.fill();
     } else {
         for (let k = 0; k < 34; k++) {
@@ -90,6 +90,27 @@ class Builder {
         const lo = this.bark[0], hi = this.bark[1];
         this.solid(g, (p, n) => lo.clone().lerp(hi, Math.min(1, Math.max(0, p.y / 4)) * 0.6 + 0.4 * Math.max(0, n.x * 0.5 + 0.5)));
     }
+    // Tronco: tubo por varios puntos, con corteza (surcos) y, abajo, raíces que se abren
+    trunkOf(pts, radii, { roots = 5, flare = 0.7, seg = 15, rings = 11, bark = 0.09 } = {}) {
+        const line = new THREE.CatmullRomCurve3(pts), pos = [], idx = [], ph = this.r() * 6, y0 = pts[0].y, groove = [];
+        for (let j = 0; j <= rings; j++) {
+            const t = Math.pow(j / rings, 1.35), p = line.getPoint(t), f = t * (radii.length - 1), i0 = Math.min(radii.length - 2, Math.floor(f)), r0 = radii[i0] + (radii[i0 + 1] - radii[i0]) * (f - i0);
+            const low = Math.exp(-Math.max(0, p.y - y0 - 0.3) * 2.4);
+            for (let i = 0; i < seg; i++) {
+                const a = i / seg * Math.PI * 2, lobe = Math.pow(0.5 + 0.5 * Math.cos(a * roots + ph + Math.sin(a * 2 + ph) * 0.6), 1.6);
+                const cut = i % 2 ? -1 : 1, r = r0 * (1 + bark * cut * (0.7 + 0.5 * Math.sin(p.y * 3.1 + i * 2.3 + ph)) + low * flare * (0.25 + lobe));
+                pos.push(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r); groove.push(cut);
+                if (j < rings) { const u = j * seg + i, v = j * seg + (i + 1) % seg; idx.push(u, u + seg, v, v, u + seg, v + seg); }
+            }
+        }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+        const N = g.attributes.normal, s = SOLID[this.kind], c = new THREE.Color();
+        for (const i of idx) {
+            const p = V(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]), n = V(N.getX(i), N.getY(i), N.getZ(i)), h = Math.min(1, Math.max(0, p.y / 3.6));
+            c.lerpColors(this.bark[0], this.bark[1], Math.min(1, 0.25 + h * 0.35 + (groove[i] > 0 ? 0.42 : 0))).multiplyScalar(0.68 + 0.32 * Math.min(1, Math.max(0, (p.y + 0.1) / 0.9)));
+            this.vert(p, n, s[0], s[1], c);
+        }
+    }
     build() {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -144,8 +165,12 @@ function roundTree(d, seed) {
     const B = new Builder('round', seed);
     B.bark = d.bark.map(c => new THREE.Color(c));
     const top = V(0.12, 3.4, 0.05);
-    B.tube(V(0, -0.4, 0), V(0.05, 1.3, 0), 0.52, 0.32); B.tube(V(0.05, 1.3, 0), top, 0.32, 0.25);
-    for (const f of d.forks) B.tube(V(0.08, 2.4, 0.02), V(...f), 0.19, 0.1, 5);
+    B.trunkOf([V(0, -0.4, 0), V(0.07, 1.2, 0.03), V(0.02, 2.4, -0.03), V(top.x, 4.3, top.z)], [0.4, 0.31, 0.26, 0.16], { roots: 5, flare: 0.85 });
+    // Ramas: cada una sale del tronco y se dobla hacia su bola de hojas
+    d.forks.concat(d.blobs.slice(1, 4).map(([x, y, z]) => [x * 0.8, y - 0.35, z * 0.8])).forEach((f, i) => {
+        const from = V(0.05, 2.05 + (i % 3) * 0.28, 0), to = V(...f), knee = from.clone().lerp(to, 0.5); knee.y -= 0.22; knee.x *= 1.15; knee.z *= 1.15;
+        B.tube(from, knee, 0.16, 0.115, 6); B.tube(knee, to, 0.115, 0.05, 6);
+    });
     B.trunk = B.pos.length / 3;
     crown(B, d.blobs, d.ramp);
     const F = new Builder('round', seed);
@@ -154,31 +179,34 @@ function roundTree(d, seed) {
     crown(F, d.blobs.slice(0, 3).map(([x, y, z, r]) => [x * 0.9, y, z, r * 1.18]), d.ramp, { cards: false, detail: 1 });
     return { near: B.build(), far: F.build() };
 }
-// Pino: pisos de ramas que caen, con el borde dentado
-function pineTree(seed, snow, H = 9.4, tiers = 5, W = 2.5) {
+// Pino: pisos de ramas que caen, cada uno con dos vueltas de ramas (las de fuera y otras más cortas encima)
+function pineTree(seed, snow, H = 9.4, tiers = 7, W = 2.5) {
     const B = new Builder('pine', seed), F = new Builder('pine', seed);
-    B.bark = F.bark = [new THREE.Color('#6b4630'), new THREE.Color('#9a6b48')];
-    B.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3); F.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3, 4);
+    B.bark = F.bark = [new THREE.Color('#5d3c29'), new THREE.Color('#9a6b48')];
+    B.trunkOf([V(0, -0.4, 0), V(0.03, 1.2, 0), V(0, 3.2, 0.02)], [0.36, 0.3, 0.24], { roots: 5, flare: 0.8 }); F.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3, 4);
     B.trunk = B.pos.length / 3;
     const [lo, mid, hi] = PINE.map(c => new THREE.Color(c)), white = new THREE.Color('#f4faff'), ice = new THREE.Color('#b8dcf2');
     for (let k = 0; k < tiers; k++) {
-        const t = k / (tiers - 1), y0 = 1.5 + (H - 3.9) * t, r = W * (1 - t * 0.68), h = 2.9 - t * 0.5, turn = B.r() * 6;
+        const t = k / (tiers - 1), y0 = 1.45 + (H - 3.3) * Math.pow(t, 0.94), r = W * (1 - t * 0.74) * (0.94 + B.r() * 0.12), h = 2.5 - t * 0.6, turn = B.r() * 6;
         // out: 0 en el tronco, 1 en la punta de la rama
-        const shade = (bright) => (p) => {
-            const out = Math.min(1, Math.hypot(p.x, p.z) / r), c = lo.clone().lerp(mid, 0.25 + 0.75 * out).lerp(hi, Math.max(0, out - 0.45) * 0.9 + t * 0.15);
-            if (snow) c.lerp(out > 0.8 ? ice : white, Math.min(1, 0.25 + out * 0.85));
+        const shade = (bright, up = 0) => (p) => {
+            const out = Math.min(1, Math.hypot(p.x, p.z) / r), c = lo.clone().lerp(mid, 0.15 + 0.85 * out).lerp(hi, Math.min(1, Math.max(0, out - 0.4) * 1.0 + t * 0.15 + up));
+            if (snow) c.lerp(out > 0.86 ? ice : white, Math.min(1, 0.2 + out * 0.9 + up));
             return c.multiplyScalar(bright);
         };
         const nrm = (p) => V(p.x, 0.75 * r, p.z).normalize();
-        B.solid(new THREE.ConeGeometry(r * 0.8, h * 0.92, 10, 1, true).translate(0, y0 + h * 0.5, 0), shade(0.62), nrm);
-        F.solid(new THREE.ConeGeometry(r, h, 7, 1, true).translate(0, y0 + h * 0.45, 0), shade(0.95), nrm);
-        const n = Math.round(17 - t * 6);
-        for (let i = 0; i < n; i++) {
-            const a = turn + (i + (B.r() - 0.5) * 0.4) / n * Math.PI * 2, dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a));
-            const root = V(0, y0 + h * 0.86, 0).addScaledVector(dir, 0.05), tip = V(0, y0 - 0.12 + B.r() * 0.25, 0).addScaledVector(dir, r * (1 + B.r() * 0.12));
-            const up = root.clone().sub(tip).multiplyScalar(0.5);   // (v = 1 en el tronco)
-            B.card(root.clone().add(tip).multiplyScalar(0.5), side.multiplyScalar(r * 0.42), up, nrm, shade(0.92 + B.r() * 0.16));
-        }
+        B.solid(new THREE.ConeGeometry(r * 0.66, h * 0.9, 9, 1, true).translate(0, y0 + h * 0.52, 0), shade(0.5), nrm);
+        if (k % 2 === 0 || k === tiers - 1) F.solid(new THREE.ConeGeometry(r * 1.04, h * 1.25, 7, 1, true).translate(0, y0 + h * 0.52, 0), shade(0.95), nrm);
+        const ring = (n, len, drop, wide, bright, up) => {
+            for (let i = 0; i < n; i++) {
+                const a = turn + (i + (B.r() - 0.5) * 0.5) / n * Math.PI * 2, dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a)), L = r * len * (0.9 + B.r() * 0.22);
+                const root = V(0, y0 + h * 0.84, 0).addScaledVector(dir, 0.05), tip = V(0, y0 + drop + (B.r() - 0.5) * 0.24, 0).addScaledVector(dir, L);
+                side.y = (B.r() - 0.5) * 0.45;   // (algo ladeadas)
+                B.card(root.clone().add(tip).multiplyScalar(0.5), side.multiplyScalar(r * wide), root.clone().sub(tip).multiplyScalar(0.5), nrm, shade(bright + B.r() * 0.16, up));   // (v = 1 en el tronco)
+            }
+        };
+        ring(Math.round(18 - t * 8), 1.06, -0.14, 0.31, 0.86, 0);
+        ring(Math.round(12 - t * 5), 0.74, 0.34, 0.26, 0.98, 0.12);
     }
     return { near: B.build(), far: F.build() };
 }
@@ -186,6 +214,120 @@ const BUSH = [[[0, 0.55, 0, 0.75], [0.6, 0.42, 0.2, 0.52], [-0.55, 0.42, -0.2, 0
 export function bushGeometry(i = 0, ramp = GREEN) {
     const B = new Builder('round', 40 + i);
     crown(B, BUSH[i % BUSH.length], ramp, { per: 105, leaf: 0.62 });
+    return B.build();
+}
+
+// Plantas pequeñas y madera del suelo (Decor3D.js). Todo a su tamaño en metros, con el pie en y = 0
+function blade(B, a, r0, H, lean, w, lo, hi, tipW = 0.12) {   // hoja que se curva hacia fuera: tres tramos y punta
+    const d = V(Math.cos(a), 0, Math.sin(a)), s = V(-d.z, 0, d.x), at = (t) => d.clone().multiplyScalar(r0 + lean * t * t).setY(H * (t - 0.28 * lean / H * t * t)), n = 3, q = SOLID[B.kind];
+    for (let k = 0; k < n; k++) {
+        const t0 = k / n, t1 = (k + 1) / n, w0 = w * (1 - t0 * (1 - tipW)), w1 = k === n - 1 ? 0 : w * (1 - t1 * (1 - tipW)), p0 = at(t0), p1 = at(t1), c0 = lo.clone().lerp(hi, t0), c1 = lo.clone().lerp(hi, t1);
+        const nn = V(d.x * 0.35, 1, d.z * 0.35).normalize(), v = (p, k2, c) => B.vert(p.clone().addScaledVector(s, k2), nn, q[0], q[1], c);
+        v(p0, -w0, c0); v(p0, w0, c0); v(p1, w1, c1);
+        if (w1) { v(p0, -w0, c0); v(p1, w1, c1); v(p1, -w1, c1); }
+    }
+}
+const C = (h) => new THREE.Color(h);
+function tuft(B, n, H, spread, w, lo, hi) {
+    for (let i = 0; i < n; i++) blade(B, i * 2.399 + B.r() * 0.6, B.r() * spread * 0.35, H * (0.6 + B.r() * 0.45), spread * (0.35 + B.r() * 0.75), w * (0.8 + B.r() * 0.4), lo, hi.clone().multiplyScalar(0.88 + B.r() * 0.2));
+}
+function wood(B, o) {   // tocón: tronco corto con raíces y el corte con sus anillos
+    B.bark = o.bark.map(C);
+    const top = 0.62, R = 0.36;
+    B.trunkOf([V(0, -0.15, 0), V(0.02, 0.25, 0), V(0, top, 0.01)], [R * 1.05, R, R * 0.96], { roots: 5, flare: 0.75, seg: 18, rings: 7, bark: 0.05 });
+    const rings = [[1.0, '#c99a62'], [0.86, '#e6bf86'], [0.62, '#cf9f66'], [0.46, '#e9c58e'], [0.22, '#c4925a'], [0, '#b98650']], q = SOLID[B.kind], N = V(0, 1, 0);
+    for (let k = 0; k < rings.length - 1; k++) for (let i = 0; i < 18; i++) {
+        const P = (r, a) => V(Math.cos(a / 18 * Math.PI * 2) * R * 0.97 * r, top + 0.005 + (1 - r) * 0.012 + Math.sin(a * 1.4) * 0.012 * r, Math.sin(a / 18 * Math.PI * 2) * R * 0.97 * r);
+        const c = o.snow ? C('#f3f9ff') : C(rings[k + 1][1]), [r0] = rings[k], [r1] = rings[k + 1];
+        for (const [r, j] of [[r0, i], [r1, i], [r0, i + 1], [r0, i + 1], [r1, i], [r1, i + 1]]) B.vert(P(r, j), N, q[0], q[1], c);
+    }
+}
+function cover(B, blobs, lo, hi) {   // musgo o nieve encima de la madera: bultos aplastados
+    for (const [x, y, z, a, b, c] of blobs) B.solid(new THREE.SphereGeometry(1, 9, 6).scale(a, b, c).translate(x, y, z), (p) => lo.clone().lerp(hi, Math.min(1, Math.max(0, (p.y - y) / b * 0.6 + 0.4))));
+}
+function log(B, o) {   // tronco caído, a lo largo de X, con dos muñones y el corte claro en las puntas
+    B.bark = o.bark.map(C);
+    const from = B.pos.length / 3;
+    B.trunkOf([V(0, -1.4, 0), V(0.03, 0, 0.02), V(0, 1.4, 0)], [0.3, 0.29, 0.26], { roots: 3, flare: 0, seg: 16, rings: 8, bark: 0.06 });
+    const q = SOLID[B.kind];
+    for (const [y, r, up] of [[-1.4, 0.3, -1], [1.4, 0.26, 1]]) for (let i = 0; i < 16; i++) for (const [k0, k1, col] of [[1, 0.55, '#ddb37a'], [0.55, 0, '#c4925a']]) {
+        const P = (k, j) => V(Math.cos(j / 8 * Math.PI) * r * k, y, Math.sin(j / 8 * Math.PI) * r * k), n = V(0, up, 0), quad = [P(k0, i), P(k1, i), P(k0, i + 1), P(k0, i + 1), P(k1, i), P(k1, i + 1)];
+        for (const p of up > 0 ? quad : [quad[0], quad[2], quad[1], quad[3], quad[5], quad[4]]) B.vert(p, n, q[0], q[1], C(col));
+    }
+    for (let i = from * 3; i < B.pos.length; i += 3) for (const A of [B.pos, B.nor]) { const x = A[i], y = A[i + 1]; A[i] = y; A[i + 1] = -x + (A === B.pos ? 0.25 : 0); }   // (tumbado)
+    B.tube(V(0.5, 0.42, 0.05), V(0.72, 0.8, 0.16), 0.085, 0.055, 7); B.tube(V(-0.6, 0.35, -0.12), V(-0.8, 0.58, -0.42), 0.075, 0.04, 7);
+}
+const DECOR = {
+    Grass: (B) => tuft(B, 17, 0.62, 0.34, 0.024, C('#2f8a2c'), C('#a2df4c')),
+    Grass_Short: (B) => tuft(B, 15, 0.36, 0.32, 0.024, C('#379331'), C('#9bdb49')),
+    Plant_1: (B) => { for (let i = 0; i < 9; i++) blade(B, i / 9 * 6.28 + B.r() * 0.3, 0.02, 0.4 + B.r() * 0.16, 0.46, 0.075, C('#1f6f36'), C('#6fcf52'), 0.55); },   // (roseta de hojas anchas)
+    Plant_3: (B) => {   // helecho
+        for (let i = 0; i < 8; i++) {
+            const a = i / 8 * 6.28 + B.r() * 0.3, d = V(Math.cos(a), 0, Math.sin(a)), s = V(-d.z, 0, d.x), L = 0.55 + B.r() * 0.15, q = SOLID[B.kind], n = V(d.x * 0.3, 1, d.z * 0.3).normalize();
+            const at = (t) => d.clone().multiplyScalar(L * t).setY(0.05 + 0.55 * t - 0.5 * t * t);
+            for (let k = 1; k < 9; k++) for (const e of [-1, 1]) {
+                const t = k / 9, p = at(t), w = 0.17 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.86 + 0.22), c = C('#256f37').lerp(C('#83d356'), t);
+                B.vert(at(t - 0.055), n, q[0], q[1], c); B.vert(p.clone().addScaledVector(s, e * w).addScaledVector(d, 0.07).setY(p.y - 0.035), n, q[0], q[1], c); B.vert(at(t + 0.055), n, q[0], q[1], c);
+            }
+        }
+    },
+    Flowers: (B) => {
+        tuft(B, 8, 0.3, 0.26, 0.022, C('#2f8a2c'), C('#8fd64a'));
+        const cols = ['#ffffff', '#ffd23e', '#ff7fb0', '#8f8bff'], q = SOLID[B.kind];
+        for (let i = 0; i < 6; i++) {
+            const a = i * 2.4 + B.r(), r = 0.06 + B.r() * 0.2, H = 0.34 + B.r() * 0.2, c = V(Math.cos(a) * r, H, Math.sin(a) * r), col = C(cols[(i + (B.r() * 2 | 0)) % 4]), n = V(Math.cos(a) * 0.3, 1, Math.sin(a) * 0.3).normalize();
+            B.bark = [C('#2f8a2c'), C('#4aa83a')]; B.tube(V(c.x * 0.5, 0, c.z * 0.5), c, 0.008, 0.007, 3);
+            for (let k = 0; k < 6; k++) {   // pétalos
+                const b = k / 6 * 6.28, P = (l, o) => c.clone().add(V(Math.cos(b + o) * l, 0.014 * l / 0.06, Math.sin(b + o) * l));
+                for (const p of [c, P(0.055, -0.42), P(0.078, 0), c, P(0.078, 0), P(0.055, 0.42)]) B.vert(p, n, q[0], q[1], p === c ? col.clone().multiplyScalar(0.8) : col);
+            }
+            B.solid(new THREE.IcosahedronGeometry(0.02, 1).translate(c.x, c.y + 0.012, c.z), () => C('#f2a51e'));
+        }
+    },
+    CactusFlower_1: (B) => {   // nopal pequeño con flor
+        const pad = (x, y, z, r, tilt) => B.solid(new THREE.SphereGeometry(1, 12, 9).scale(r * 0.8, r, r * 0.34).rotateZ(tilt).translate(x, y, z), (p) => C('#3f7d3c').lerp(C('#8cc65a'), Math.min(1, p.y * 1.1)));
+        pad(0, 0.26, 0, 0.3, 0); pad(0.2, 0.62, 0.02, 0.2, -0.5); pad(-0.18, 0.58, -0.03, 0.17, 0.45);
+        for (const [x, y] of [[0.31, 0.8], [-0.26, 0.73], [0.05, 0.57]]) for (let k = 0; k < 6; k++) B.card(V(x + Math.cos(k * 1.05) * 0.03, y + 0.02, Math.sin(k * 1.05) * 0.03), V(0.022, 0.012, 0), V(0, 0.03, 0.02), () => V(0, 1, 0), () => C('#ff5f93'));
+    },
+    TreeStump: (B) => wood(B, { bark: ['#5a3a26', '#9c6f48'] }),
+    TreeStump_Moss: (B) => { wood(B, { bark: ['#4a3626', '#83633f'] }); cover(B, [[0.24, 0.6, 0.1, 0.17, 0.05, 0.15], [-0.32, 0.22, 0.2, 0.13, 0.16, 0.12], [0.1, 0.08, -0.46, 0.2, 0.09, 0.14]], C('#3f8a2c'), C('#92d048')); },
+    TreeStump_Snow: (B) => { wood(B, { bark: ['#4b3a31', '#83654f'], snow: true }); cover(B, [[0, 0.63, 0, 0.35, 0.1, 0.34], [0.42, 0.06, 0.2, 0.2, 0.08, 0.16]], C('#c9e2f5'), C('#ffffff')); },
+    WoodLog: (B) => log(B, { bark: ['#5a3a26', '#9c6f48'] }),
+    WoodLog_Moss: (B) => { log(B, { bark: ['#4a3626', '#83633f'] }); cover(B, [[-0.5, 0.5, 0.03, 0.42, 0.08, 0.17], [0.15, 0.49, -0.08, 0.3, 0.07, 0.15], [1.0, 0.46, 0.06, 0.24, 0.06, 0.14]], C('#3f8a2c'), C('#92d048')); },
+    WoodLog_Snow: (B) => { log(B, { bark: ['#4b3a31', '#83654f'] }); cover(B, [[-0.45, 0.5, 0, 0.8, 0.12, 0.2], [0.75, 0.48, 0, 0.55, 0.1, 0.18]], C('#c9e2f5'), C('#ffffff')); },
+};
+// Tramo de seto recortado, en la caja unidad (base en y = 0): cuerpo de esquinas blandas y hojas por las caras.
+// De lejos, el cuerpo solo
+export function hedgeGeometry() {
+    const lo = C('#2c6f2b'), mid = C('#4fa136'), hi = C('#8ccf49');
+    const shade = (k) => (p, n) => { const t = Math.min(1, Math.max(0, p.y * 0.62 + n.y * 0.38)); return (t < 0.5 ? lo.clone().lerp(mid, t * 2) : mid.clone().lerp(hi, t * 2 - 1)).multiplyScalar(k); };
+    const body = (k, e) => {   // caja con los cantos redondeados y algo de bulto
+        const g = new THREE.BoxGeometry(1, 1, 1, 4, 4, 4), P = g.attributes.position;
+        for (let i = 0; i < P.count; i++) {
+            const v = V(P.getX(i), P.getY(i), P.getZ(i)), c = v.clone().clampScalar(-0.4, 0.4), d = v.clone().sub(c), l = d.length() || 1;
+            const b = 0.985 + Math.sin(v.x * 17 + v.y * 9) * Math.sin(v.z * 13 + v.y * 11) * 0.02;
+            c.addScaledVector(d, Math.min(1, 0.1 / l)).multiplyScalar(e * b); P.setXYZ(i, c.x, c.y + 0.5, c.z);
+        }
+        g.computeVertexNormals();
+        const B = new Builder('round', 90); B.solid(g, shade(k)); return B;
+    };
+    const far = body(0.95, 1), B = body(0.72, 0.94);
+    for (let a = 0; a < 3; a++) for (const s of [-1, 1]) {
+        if (a === 1 && s < 0) continue;
+        const u = (a + 1) % 3, v = (a + 2) % 3, set = (p, q, w) => { const o = [0, 0, 0]; o[a] = p; o[u] = q; o[v] = w; return V(...o); };
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+            const p = set(s * 0.475, (i + 0.5 + (B.r() - 0.5) * 0.6) / 4 - 0.5, (j + 0.5 + (B.r() - 0.5) * 0.6) / 4 - 0.5), n = set(s, 0, 0).add(V(p.x, p.y, p.z).multiplyScalar(0.5)).normalize();
+            const r = B.r() * 6.28, h = 0.2, x = set((B.r() - 0.5) * 0.09, Math.cos(r) * h, Math.sin(r) * h), y = set((B.r() - 0.5) * 0.09, -Math.sin(r) * h, Math.cos(r) * h);
+            p.y += 0.5; B.card(p, x, y, () => n, shade(0.94 + B.r() * 0.16));
+        }
+    }
+    const g = far.build(); g.userData.fine = B.build(); g.userData.split = [30, 14];
+    return g;
+}
+export const DECOR_NAMES = Object.keys(DECOR);
+export function decorGeometry(name) {
+    const B = new Builder('round', 70 + DECOR_NAMES.indexOf(name));
+    DECOR[name](B);
     return B.build();
 }
 
@@ -197,7 +339,7 @@ export function foliageVariants() {
     return {
         round: ROUND.map((d, i) => mk(roundTree(d, 11 + i), 'round', g)),
         cerezo: ROUND.slice(0, 2).map((d, i) => mk(roundTree({ ...d, bark: ['#4a2f2a', '#7a5148'], ramp: ['#d8628f', '#f59cc0', '#ffd9e6'] }, 51 + i), 'round', ['#ffffff', '#fff0f5'])),
-        pine: [mk(pineTree(21, false), 'pine', p), mk(pineTree(22, false, 10.4, 6, 2.3), 'pine', p), mk(pineTree(23, false, 8.4, 4, 2.6), 'pine', p)],
-        snowPine: [mk(pineTree(31, true), 'pine', s), mk(pineTree(32, true, 10.2, 6, 2.3), 'pine', s)],
+        pine: [mk(pineTree(21, false), 'pine', p), mk(pineTree(22, false, 10.4, 8, 2.3), 'pine', p), mk(pineTree(23, false, 8.4, 6, 2.6), 'pine', p)],
+        snowPine: [mk(pineTree(31, true), 'pine', s), mk(pineTree(32, true, 10.2, 8, 2.3), 'pine', s)],
     };
 }

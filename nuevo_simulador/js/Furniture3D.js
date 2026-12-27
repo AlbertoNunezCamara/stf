@@ -10,8 +10,15 @@ const W1 = '#b5763f', W2 = '#8a5530', W3 = '#d9a566', CREAM = '#f3e8d2', WHITE =
 const BOOK = ['#d8493f', '#3f7fd0', '#f0b93a', '#45a35a', '#8b5cc7', '#ef8a3c', '#f3e8d2', '#2fa7a0'];
 const FAB = [['#e2574c', '#f58a6f'], ['#2f8fb8', '#63bfdc'], ['#f0a93a', '#f8cf72'], ['#5a9e52', '#8cc774'], ['#7d5fc0', '#ab8fe0']];
 
-class Pen {
-    constructor(w, h, d, n) { Object.assign(this, { w, h, d, n, l: [] }); let s = n * 977 + Math.round(w * 131 + h * 17); this.r = () => { s = (s * 16807 + 11) % 2147483647; return s / 2147483647; }; }
+// Una forma en sus dos calidades: make(low) -> geometría, o lista de ellas. La sencilla lleva la fina en userData (InstanceCull.js)
+export function bothQualities(make, split = [20, 9]) {
+    const lo = make(true), hi = make(false);
+    [lo].flat().forEach((g, i) => { if (g) { g.userData.fine = [hi].flat()[i]; g.userData.split = split; } });
+    return lo;
+}
+// low: con menos lados y sin las piezas más pequeñas (para verlo de lejos)
+export class Pen {
+    constructor(w, h, d, n, low = false) { Object.assign(this, { w, h, d, n, low, l: [] }); let s = n * 977 + Math.round(w * 131 + h * 17); this.r = () => { s = (s * 16807 + 11) % 2147483647; return s / 2147483647; }; }
     put(g, c, x, y, z, rot, glow = 1) {
         if (rot) g.rotateX(rot[0]).rotateY(rot[1]).rotateZ(rot[2]);
         g.translate(x, y, z); g.deleteAttribute('uv'); if (g.index) g = g.toNonIndexed();
@@ -20,10 +27,10 @@ class Pen {
         g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.l.push(g);
     }
     // caja redondeada: centro x, base y, centro z
-    b(w, h, d, x, y, z, c, r = 0.05, rot, glow) { const q = Math.min(r, w / 2.05, h / 2.05, d / 2.05); this.put(q < 0.012 ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, 1, q), c, x, y + h / 2, z, rot, glow); }
-    c(r0, r1, h, x, y, z, c, rot, n = 12, glow) { this.put(new THREE.CylinderGeometry(r0, r1, h, n), c, x, y + h / 2, z, rot, glow); }   // (r0 arriba)
-    s(r, x, y, z, c, sc = [1, 1, 1], glow, n = 10) { this.put(new THREE.SphereGeometry(r, n, Math.ceil(n * 0.7)).scale(...sc), c, x, y, z, null, glow); }
-    t(R, r, x, y, z, c, rot, glow) { this.put(new THREE.TorusGeometry(R, r, 6, 16), c, x, y, z, rot, glow); }
+    b(w, h, d, x, y, z, c, r = 0.05, rot, glow) { if (this.low && Math.max(w, h, d) < 0.12) return; const q = Math.min(r, w / 2.05, h / 2.05, d / 2.05); this.put(q < 0.012 || (this.low && q < 0.1) ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, this.low || q < 0.045 ? 1 : 2, q), c, x, y + h / 2, z, rot, glow); }
+    c(r0, r1, h, x, y, z, c, rot, n = 12, glow) { if (this.low && Math.max(r0 * 2, r1 * 2, h) < 0.12) return; this.put(new THREE.CylinderGeometry(r0, r1, h, this.low ? Math.min(n, 9) : n < 9 ? n : Math.round(n * 1.35)), c, x, y + h / 2, z, rot, glow); }   // (r0 arriba)
+    s(r, x, y, z, c, sc = [1, 1, 1], glow, n = 10) { if (this.low) { if (r < 0.07) return; n = Math.min(n, 8); } else if (r > 0.1) n = Math.round(n * 1.6); this.put(new THREE.SphereGeometry(r, n, Math.ceil(n * 0.7)).scale(...sc), c, x, y, z, null, glow); }
+    t(R, r, x, y, z, c, rot, glow) { this.put(this.low ? new THREE.TorusGeometry(R, r, 4, 9) : new THREE.TorusGeometry(R, r, 7, R > 0.3 ? 26 : 18), c, x, y, z, rot, glow); }
     legs(w, d, h, c, t = 0.1, y = 0) { for (const x of [-1, 1]) for (const z of [-1, 1]) this.b(t, h, t, x * (w / 2 - t * 0.8), y, z * (d / 2 - t * 0.8), c, 0.03); }
     knob(x, y, z, c = GOLD) { this.s(0.045, x, y, z, c, [1, 1, 1], 1, 6); }
     // fila de libros sobre una balda (x0..x1, base y, fondo z)
@@ -123,9 +130,8 @@ furnMaterial.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.r
 export function furnitureModels() {
     const out = new Map();
     for (const [name, [w, h, d]] of Object.entries(FURN_DIMS)) for (let n = 0; n < (FURN_COLORS[name] || 1); n++) {
-        const p = new Pen(w, h, d, n);
-        M[name](p);
-        out.set(name + ':' + n, { parts: [{ geo: p.done(), mat: furnMaterial }], size: new THREE.Vector3(w, h, d) });
+        const geo = bothQualities((low) => { const p = new Pen(w, h, d, n, low); M[name](p); return p.done(); }, [10, 5]);
+        out.set(name + ':' + n, { parts: [{ geo, mat: furnMaterial }], size: new THREE.Vector3(w, h, d) });
     }
     return out;
 }

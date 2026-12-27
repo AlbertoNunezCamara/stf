@@ -2,6 +2,7 @@
 // cada opción abre su panel abajo, con sus herramientas. Los cambios se guardan como borrador en el
 // navegador y se publican en data/mundo.json (ver WorldEdits.js).
 import * as THREE from 'three';
+import { refreshLedges } from './Cliffs3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShape, refreshTerrainPaint, refreshTerrainAll,
@@ -210,6 +211,7 @@ function settle([i0, j0, i1, j1]) {
         if (it[0] * K >= i0 - 1 && it[0] * K <= i1 + 1 && it[1] * K >= j0 - 1 && it[1] * K <= j1 + 1) it[2] = groundAt(it[0], it[1]);
     }
     rebuildVegetation();
+    refreshLedges(scene, world);   // (los salientes de piedra, según la nueva cuesta)
 }
 
 // ---------- Nivel del mar ----------
