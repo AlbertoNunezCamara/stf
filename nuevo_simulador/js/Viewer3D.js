@@ -13,7 +13,9 @@ import { Atmosphere } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf } from './Skins3D.js';
+import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, STRIDE } from './Skins3D.js';
+import { groundUnder } from './play/Human.js';
+import { restore, stepMotion, poseMotion, plantFeet } from './Motion3D.js';   // caderas, inclinación, mirada y apoyo de los pies
 import { activeList, pickActive, castOf, gearOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
 let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
@@ -974,6 +976,7 @@ export class Viewer3D {
                         const dist = Math.hypot(aimTarget.x - p.x, aimTarget.y - p.y) * S;
                         pitch = Math.atan2(groundAt(aimTarget.x, aimTarget.y) - ground, Math.max(1, dist));
                     }
+                    a.lookP = pitch;
                     if (!own) poseUpper(a, {
                         item, swing, dt, pitch,
                         aim: aimTarget || p.ads || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,
@@ -1043,6 +1046,7 @@ export class Viewer3D {
     updateSkins(dt, now) {
         if (!skinsLoaded()) return;
         let created = 0;
+        const match = this.match;
         const cam = this.camera.position, v = this._skV || (this._skV = new THREE.Vector3()), m = this._skM || (this._skM = new THREE.Matrix4());
         for (const a of this.actors.values()) {
             const p = a.p;
@@ -1075,16 +1079,20 @@ export class Viewer3D {
             v.copy(a.group.position).sub(a.skLast); v.y = 0;
             a.skLast.copy(a.group.position);
             const sp = Math.min(20, v.length() / Math.max(sdt, 1e-3));
-            a.skSpeed += (sp - a.skSpeed) * Math.min(1, sdt * 8);
+            a.skSpeed += (sp - a.skSpeed) * Math.min(1, sdt * 14);
             const st = this.skinState(a, p, a.skSpeed, now);
+            restore(a);
+            v.multiplyScalar(1 / Math.max(sdt, 1e-3)).clampLength(0, 20);
+            stepMotion(a, p, st, v, Math.max(sdt, 1e-3), now);
             a.skLoco = st.loco;
             a.skFrame = (a.skFrame || 0) + 1;   // (fotograma de animación nuevo: el tronco aún sin inclinar)
             animateSkinned(a.sk, st, sdt);
             // El cuerpo solo inclina al personaje derribado o en caída libre: lo demás ya lo hace la animación
             if (st.air) poseAir(a, p, this.gliderFor(a, p), sdt, now, a.group.position.y - groundAt(p.x, p.y), d > 110);
             else if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
-            else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); }
+            else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); if (p.carrying == null) poseMotion(a, p, st, sdt, now); }
             a.group.updateMatrixWorld(true);   // (todo el muñeco: el brazo y el objeto acaban de moverse; si no, el arma va un fotograma por detrás de la mano)
+            if (d < 40 && !st.air && !st.tilt && p.carrying == null) plantFeet(a, st, sdt, now, (x, z) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, a.group.position.y));
             if (!st.air) groundGlider(a, sdt);
             a.label.sprite.position.y = 3.3 + 1.9 * (a.air ? a.air.open : 0);   // (el nombre, por encima del ala)
             // Manos al arma (o al objeto) que coloca el muñeco de cajas
@@ -1278,13 +1286,12 @@ export class Viewer3D {
         const upper = isGun(kind) ? 'gun' : kind === 'BUILD' ? 'build' : null;
         const air = !!(p.airborne || p.isShockwaving);
         if (air) { a.skAirAt = now; return { loco: 'air', upper }; }
-        if (a.skAirAt && now - a.skAirAt < 260 && speed < 2) return { loco: 'land', upper };
         if (a.skFlewAt && now - a.skFlewAt < 280) return { loco: 'crouchWalk', upper, speed: 1.4 };   // aterriza en marcha: encoge las piernas
-        if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(1.6, Math.max(0.6, speed / 2.2)) } : { loco: 'crouchIdle', upper };
+        if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(2.6, Math.max(0.6, speed / STRIDE.crouchWalk)) } : { loco: 'crouchIdle', upper };
         if (speed < 0.4) return { loco: 'idle', upper };
-        if (speed < 3) return { loco: 'walk', upper, speed: Math.max(0.6, speed / 1.6) };
-        if (p.sprint || p.sprinting || speed > 7.5) return { loco: 'sprint', upper, speed: Math.min(1.5, Math.max(0.7, speed / 7)) };
-        return { loco: 'jog', upper, speed: Math.min(1.5, Math.max(0.7, speed / 4.5)) };
+        if (speed < (a.skLoco === 'walk' ? 2.9 : 2.3)) return { loco: 'walk', upper, speed: Math.min(2, Math.max(0.6, speed / STRIDE.walk)) };
+        if (p.sprint || p.sprinting || speed > (a.skLoco === 'sprint' ? 7.6 : 8.2)) return { loco: 'sprint', upper, speed: Math.min(1.35, Math.max(0.75, speed / STRIDE.sprint)) };
+        return { loco: 'jog', upper, speed: Math.min(1.4, Math.max(0.65, speed / STRIDE.jog)) };
     }
 
     // ¿Lo dibuja otro con luz propia / lo anima la vista? (PlayView: tu jugador)

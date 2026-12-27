@@ -41,6 +41,9 @@ export const CLIPS = {
     gun: 'Pistol_Idle_Loop', build: 'Spell_Simple_Idle_Loop', heal: 'Consume', dance: 'Dance_Loop',
 };
 const LOOP_ONCE = new Set(['jump', 'land', 'climb', 'heal']);
+const FROM = { jump: 0.2 };   // (s) el salto, desde que despega: el impulso ya ha pasado cuando se ve
+// Lo que avanza cada carrera (m/s, a tamaño del juego) a velocidad 1: a esa cadencia los pies no patinan
+export const STRIDE = { walk: 1.04, jog: 6.3, sprint: 9.5, crouchWalk: 0.75 };
 
 // ---------- Reconocer huesos de cualquier esqueleto ----------
 function tokens(name) {
@@ -513,6 +516,7 @@ function setSlot(sk, slot, key, opt = {}) {
     const part = split(clip)[slot];
     const act = sk.mixer.clipAction(part);
     act.reset();
+    if (opt.from) act.time = opt.from;
     act.setLoop(LOOP_ONCE.has(key) ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     act.clampWhenFinished = true;
     act.timeScale = opt.t != null ? 0 : (opt.speed ?? 1);
@@ -525,8 +529,8 @@ function setSlot(sk, slot, key, opt = {}) {
 
 // st: { loco: clave de CLIPS para las piernas, upper: clave para el tronco o null (= la misma), speed }
 export function animateSkinned(sk, st, dt) {
-    setSlot(sk, 'lower', st.loco, { speed: st.speed, t: st.locoT });
-    setSlot(sk, 'upper', st.upper || st.loco, { speed: st.upper ? 1 : st.speed, t: st.upper ? st.upperT : st.locoT });
+    setSlot(sk, 'lower', st.loco, { speed: st.speed, t: st.locoT, from: FROM[st.loco] });
+    setSlot(sk, 'upper', st.upper || st.loco, { speed: st.upper ? 1 : st.speed, t: st.upper ? st.upperT : st.locoT, from: FROM[st.upper || st.loco] });
     sk.mixer.update(dt);
     const lo = sk.slots.lower, up = sk.slots.upper;   // tronco y piernas del mismo clip, al mismo paso
     if (!st.upper && lo && up && lo.key === up.key && up.act.time !== lo.act.time) { up.act.time = lo.act.time; sk.mixer.update(0); }
@@ -542,7 +546,10 @@ export function rotateWorld(bone, q) {
     bone.updateMatrixWorld(true);
 }
 export function reachTo(sk, side, target, poleHint) {
-    const up = sk.bones['upperarm_' + side], lo = sk.bones['lowerarm_' + side], hand = sk.bones['hand_' + side];
+    limbTo(sk.bones['upperarm_' + side], sk.bones['lowerarm_' + side], sk.bones['hand_' + side], target, poleHint);
+}
+// (también las piernas: muslo, pantorrilla y pie)
+export function limbTo(up, lo, hand, target, poleHint) {
     if (!up || !lo || !hand) return;
     up.updateMatrixWorld(true);
     const S = up.getWorldPosition(_a), E0 = lo.getWorldPosition(_b), H = hand.getWorldPosition(_c);

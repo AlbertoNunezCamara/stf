@@ -778,6 +778,7 @@ export class PlayView extends Viewer3D {
         if (!p.isKnocked) {
             a.heading = Math.atan2(-Math.sin(this.look.yaw), -Math.cos(this.look.yaw));
             a.group.rotation.y = a.heading;
+            a.lookP = this.look.pitch;
             let sw = 0;
             if (p.airborne && !p.isFlying) {
                 // En el aire (salto o caída): piernas recogidas
