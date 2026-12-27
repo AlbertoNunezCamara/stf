@@ -4,7 +4,7 @@
 // apareciendo a trozos repartidos (ver withFill).
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
-    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, START_HP } from './Builds.js';
+    wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, startOf } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 import { BlocksView } from './BuildFx3D.js';
 
@@ -306,15 +306,15 @@ function withFill(material, mat, wall, mode) {
 // material (lo mismo al reconstruirse tras editarla); la semilla, el orden de los trozos
 // Daño: lo que le falta de vida respecto a la que debería tener (construyéndose, la que lleva
 // ganada); con poco daño no pierde nada y casi rota, la mayor parte de los trozos
-// (el primer 30 %, la vida con la que nace, llega de golpe; el resto, al ritmo de su material)
+// (la vida con la que nace llega de golpe; el resto, al ritmo de su material)
 const RUSH_MS = 300;
-export const builtAt = (b, age, def = BUILD_MATS[b.mat]) => START_HP * clamp01(age / RUSH_MS) + (1 - START_HP) * clamp01(age / (def ? def.time : 1));
+export const builtAt = (b, age, def = BUILD_MATS[b.mat]) => startOf(def) * clamp01(age / RUSH_MS) + (1 - startOf(def)) * clamp01(age / (def ? def.time : 1));
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 function fillOf(b, now) {
     const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
     const def = BUILD_MATS[b.mat];
     const k = b.done ? 1 : Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
-    const should = (b.max || 1) * (b.done ? 1 : START_HP + (1 - START_HP) * k);
+    const should = (b.max || 1) * (b.done ? 1 : startOf(def) + (1 - startOf(def)) * k);
     const dmg = Math.max(0, Math.min(1, 1 - (b.hp != null ? b.hp : should) / should));
     const lost = dmg < 0.08 ? 0 : Math.min(0.85, (dmg - 0.08) * 1.05);
     return [b.done ? FILL_DONE : builtAt(b, now - (b.t0 || 0), def), seed, lost];

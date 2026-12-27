@@ -11,12 +11,13 @@ import * as Doors from './ai/Doors.js';
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
 export const BUILD_COST = 10;   // materiales por pieza
+// start: vida con la que nace; de ahí sube hasta hp en time ms
 export const BUILD_MATS = {
-    wood: { hp: 150, time: 2500, label: 'madera' },
-    stone: { hp: 300, time: 4000, label: 'ladrillo' },
-    metal: { hp: 500, time: 6000, label: 'metal' },
+    wood: { hp: 150, start: 90, time: 4000, label: 'madera' },
+    stone: { hp: 300, start: 99, time: 11500, label: 'ladrillo' },
+    metal: { hp: 500, start: 110, time: 15000, label: 'metal' },
 };
-export const START_HP = 0.3;           // al colocarla tiene el 30% y va subiendo hasta terminarse
+export const startOf = (def) => def ? def.start / def.hp : 0.3;   // parte de su vida que tiene al colocarla
 // Red de seguridad por partida (no se llega jugando): en partida no se retira ninguna pieza; se
 // borran todas 1 minuto después de acabar (clearLater)
 const MAX_PIECES = 20000;
@@ -125,7 +126,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.mat = mat;
     const def = BUILD_MATS[mat];
     q.max = def.hp;
-    q.hp = def.hp * START_HP;
+    q.hp = def.start;
     q.t0 = q.born = now;      // born: al colocarla (t0 vuelve a empezar al editarla, ver rebuild)
     q.done = false;
     q.phased = false;
@@ -652,7 +653,7 @@ export function update(match, dtSec, now) {
         if (!q.done) {
             const def = BUILD_MATS[q.mat];
             if (def) {
-                q.hp = Math.min(q.max, q.hp + q.max * (1 - START_HP) * dtSec * 1000 / def.time);
+                q.hp = Math.min(q.max, q.hp + (q.max - def.start) * dtSec * 1000 / def.time);
                 if (now - q.t0 >= def.time) q.done = true;
             }
         }
@@ -941,7 +942,7 @@ export function resetEdit(q) {
 // que tenga, si es menos) y sube otra vez en el tiempo de su material; también se ve construirse.
 export function rebuild(q, now = Date.now()) {
     if (q.static || !BUILD_MATS[q.mat]) return;
-    q.hp = Math.min(q.hp, q.max * START_HP);
+    q.hp = Math.min(q.hp, BUILD_MATS[q.mat].start);
     q.t0 = now;
     q.done = false;
 }
