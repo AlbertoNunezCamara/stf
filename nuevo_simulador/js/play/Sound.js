@@ -221,7 +221,7 @@ export function shotVolume(type, d) {
     const R = SHOT_R[type] || SHOT_R.RIFLE;
     return d >= R ? 0 : (1 - (d / R) ** 2) / (1 + d / 5);
 }
-// type: 'RIFLE' | 'SHOTGUN' | 'PISTOL'; pan -1..1; last: la última bala del cargador de la pistola (pega y suena más)
+// type: 'RIFLE' | 'SHOTGUN' | 'PISTOL'; pan -1..1; last: la última bala del cargador de la pistola (suena distinta)
 const SHOTS = { RIFLE: ['rifle', 1], SHOTGUN: ['shotgun', 1], PISTOL: ['pistol', 1] };
 export function shot(type, d = 0, pan = 0, last = false) {
     if (!SHOTS[type]) type = 'RIFLE';

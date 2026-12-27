@@ -96,7 +96,7 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
     ok(near(shot(60), dmg) && near(shot(175), dmg * 0.95), `${r}: entera a 60 m y al 95 % a 175 m`);
-    ok(near(shot(20), dmg * 1.5) && m.noises.at(-1).last === true && m.noises.at(-1).weapon === 'PISTOL', `${r}: la última bala, ×1,5`);
+    ok(near(shot(20), dmg) && m.noises.at(-1).last === true && m.noises.at(-1).weapon === 'PISTOL', `${r}: la última bala pega lo mismo`);
     ok(shot(20) === undefined && Human.isReloading(p, 'PISTOL'), `${r}: vacía, se recarga sola`);
     const t0 = p._reloadUntil.PISTOL - secs * 1000;
     now = t0 + secs * 1000 - 20; tick(m, p); const early = p.inventory.rifle.mag;

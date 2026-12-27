@@ -12,7 +12,7 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
-import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M, LAST_ROUND } from '../ballistics.js';   // (las mismas que los bots)
+import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, RARITIES, SPOT_COORDS } from '../constants_utils.js';
 
@@ -1068,9 +1068,8 @@ function shoot(match, p, w, ray, now) {
     const spread = spreadOf(p, w, now);
     if (t === 'RIFLE') { p._bloom = Math.min(1, bloomOf(p, now) + BLOOM_SHOT); p._bloomAt = now; }
     const pellets = t === 'SHOTGUN' ? PELLETS.length : 1;
-    const last = t === 'PISTOL' && mag === 1;      // la última bala de la pistola pega más
-    const power = last ? LAST_ROUND : 1;
-    const wreck = t === 'SHOTGUN' ? stats.dmg / pellets : (stats.build ?? stats.dmg * 0.9) * power;   // a construcciones y objetos
+    const last = t === 'PISTOL' && mag === 1;      // (la última bala de la pistola suena distinta; pega lo mismo)
+    const wreck = t === 'SHOTGUN' ? stats.dmg / pellets : stats.build ?? stats.dmg * 0.9;   // a construcciones y objetos
     const impacts = [];
 
     let total = 0, head = false, victim = null, hitPos = null, built = null;
@@ -1083,7 +1082,7 @@ function shoot(match, p, w, ray, now) {
         if (h.kind === 'player') {
             let dmg;
             if (t === 'SHOTGUN') dmg = pelletDamage(stats.dmg, h.t);
-            else dmg = stats.dmg * power * (t === 'PISTOL' ? pistolFalloff(h.t) : rifleFalloff(h.t));
+            else dmg = stats.dmg * (t === 'PISTOL' ? pistolFalloff(h.t) : rifleFalloff(h.t));
             if (h.head) { dmg *= stats.hs || 1.5; head = true; }
             if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo
             victim = h.target;
