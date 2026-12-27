@@ -21,6 +21,7 @@ import * as Phase from './Phase.js';
 import * as High from './High.js';
 import * as Control from './Control.js';
 import * as Boxfight from './Boxfight.js';
+import * as Mags from './Mags.js';
 import * as Targets from './Targets.js';
 import * as LowHp from './LowHp.js';
 import * as Situation from './Situation.js';
@@ -46,8 +47,7 @@ const healing = (p, m, e, d, now) => !!e.isHealing && (d < 2.4 * ears(p) || (m.s
 function reloading(p, m, e, d, now) {
     if (m.reloading && m.seenT && now - m.seenT < 900) return true;   // (lo ha visto: Brain.perceive)
     if (d > 2 * ears(p) && !(m.seenT && now - m.seenT < 700)) return false;
-    const a = e._ammo, w = e.lastWeaponUsed;
-    return !!(a && w && ((a[w + '_r'] || 0) > now || a[w] === 0));
+    return Mags.reloading(e, now);
 }
 // Se le han acabado los materiales: le han roto la pared y no la repone
 const dry = (match, e, now) => (e.totalMaterials || 0) < 30 && now - ((e._sp && e._sp.t) || 0) < 6000 && Builds.enclosure(match, e).walls < 4;

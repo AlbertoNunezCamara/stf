@@ -503,20 +503,26 @@ export class MatchPlayer {
         if (this.shootTarget && !this.isHealing && !this.isBoxed && !this.inStorm) {
             const mvSkill = Math.max(0, Math.min(1, (((this.stats && this.stats.movement) || 50) * 0.7 + ((this.stats && this.stats.reflexes) || 50) * 0.3) / 100));
             const distFoe = Math.hypot(this.shootTarget.x - this.x, this.shootTarget.y - this.y);
-            // Salto con escopeta de cerca (jump-shot pro)
-            if (distFoe < 3.8 && this.inventory.shotgun && mvSkill > 0.45 && now > (this._nextJump || 0)) {
+            // Salto con escopeta de cerca (jump-shot pro): solo a distancia de escopetazo y con balas dentro
+            if (distFoe < 1.4 && this.inventory.shotgun && mvSkill > 0.45 && now > (this._nextJump || 0) && !((this._ammo || {}).SHOTGUN === 0) && !((this._ammo || {}).SHOTGUN_r > now)) {
                 this._jumpUntil = now + JUMP_MS;
                 this._nextJump = now + 1200 + (1 - mvSkill) * 1500 + Math.random() * 800;
             }
             // Agacharse brevemente en duelos de fusil a media distancia (crouch bobbing / esquivar tiros a la cabeza)
             else if (distFoe > 4.0 && mvSkill > 0.48 && now > (this._nextCrouch || 0)) {
-                this.isCrouching = true;
-                this._crouchUntil = now + 320;
+                // (agachado de verdad: se ve, va más despacio y ofrece menos cuerpo)
+                if (this.brain && !this.sprint) this.brain.crouchHold = now + 320;
                 this._nextCrouch = now + 900 + (1 - mvSkill) * 1600 + Math.random() * 600;
             }
         }
-        if (this.isCrouching && now >= (this._crouchUntil || 0)) {
-            this.isCrouching = false;
+        // Corriendo a campo abierto: saltos, sobre todo si le pueden estar apuntando (los que se mueven bien, más)
+        if (this.sprint && !this.shootTarget && now > (this._hopAt || 0) && World.ready) {
+            const mv = Builds.stat(this, 'movement'), b = this.brain;
+            let hot = now - (this.lastThreatTime || 0) < 4000;
+            if (!hot && b) for (const m of b.mem.values()) if (m.seenT && now - m.seenT < 2500 && Math.hypot(m.x - this.x, m.y - this.y) < 14) { hot = true; break; }
+            const onGround = !this.airborne && !this._fall && !this._slide && Math.abs((this.z ?? 0) - World.heightAt(this.x, this.y)) < 0.4 && !World.isIndoor(this.x, this.y) && Math.hypot(this.vx, this.vy) > 0.04;
+            if (onGround && this._hopAt) this._jumpUntil = now + JUMP_MS;
+            this._hopAt = now + (hot ? 1000 + (1 - mv) * 3500 + Math.random() * 1600 : 4500 + (1 - mv) * 9000 + Math.random() * 7000);
         }
         // PHYSICAL MOVEMENT EXECUTION
         {
@@ -627,9 +633,12 @@ export class MatchPlayer {
                 const dx = this.x - p.x;
                 const dy = this.y - p.y;
                 const distSq = dx * dx + dy * dy;
-                if (distSq < repelRadius * repelRadius && distSq > 0.01) {
+                if (distSq > repelRadius * repelRadius) return;
+                // (de un rival que no ha visto ni oído no se aparta: no sabe que está ahí)
+                const km = foe && this.brain && this.brain.mem.get(p.id), rr = !foe || (km && km.by !== 'intuición' && now - km.t < 4000) ? repelRadius : 0.2;
+                if (distSq < rr * rr && distSq > 0.01) {
                     const dist = Math.sqrt(distSq);
-                    const force = (repelRadius - dist) / repelRadius;
+                    const force = (rr - dist) / rr;
                     repelX += (dx / dist) * force * 0.05;
                     repelY += (dy / dist) * force * 0.05;
                 }

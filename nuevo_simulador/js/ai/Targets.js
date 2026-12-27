@@ -169,7 +169,7 @@ export function pressWall(match, p, piece, e, dist, now) {
     if (hp < 100) w += 0.2;
     w -= Math.max(0, secs - 1) * (0.1 + pickS * 0.08);           // (los que eligen bien miran lo que cuesta)
     if (Builds.enclosure(match, e).walls >= 3) w -= 0.12;
-    if ((e.totalMaterials || 0) > 300) w -= 0.08;
+    if (m && (m.matEst || 0) > 300) w -= 0.08;
     if (dist > 10) w -= 0.1;
     w += (rnd() - 0.5) * (1 - pickS) * 0.4;                      // (los que eligen mal, a ojo)
     const yes = w > 0.3;

@@ -18,6 +18,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Phase from './Phase.js';
+import * as Mags from './Mags.js';
 import * as Read from './Read.js';
 import { BODY } from '../ballistics.js';
 
@@ -66,7 +67,7 @@ const wallAt = (match, gx, gy, lvl, dir, base) => {
 function choosePlay(match, p, e, B, L, shared, now, adj) {
     if (shared && !Builds.isMine(shared, p)) return 'TOMAR';
     const r = Read.get(p.brain, e.id), agr = Builds.stat(p, 'aggression'), pick = Builds.stat(p, 'fightPick');
-    const his = life(e) < 90, am = p._ammo || {};
+    const his = Read.lifeOf(p, e) < 90, am = p._ammo || {};
     const dry = (am.SHOTGUN_r || 0) > now || (!p.inventory.shotgun && (am.RIFLE_r || 0) > now);
     const S = {
         PARED: 0.5 + agr * 0.25 + (his ? 0.3 : 0) + (e.isHealing ? 0.4 : 0),
@@ -74,11 +75,11 @@ function choosePlay(match, p, e, B, L, shared, now, adj) {
         TRAMPA: L > 0.35 && (p.totalMaterials || 0) >= 90 ? 0.2 + L * 0.35 + (his ? 0.15 : 0) + (Read.builder(r) ? 0.25 : 0) - (B.trapped ? 1 : 0) : -9,
     };
     // Meterse en su cubo: la pared ya no es del otro y tiene una ventana
-    const ea = e._ammo || {}, ew = e.lastWeaponUsed, erel = !!(ew && ((ea[ew + '_r'] || 0) > now || ea[ew] === 0));
-    const open = (e.isHealing ? 0.45 : 0) + (erel ? 0.35 : 0) + ((e.totalMaterials || 0) < 30 ? 0.25 : 0) + (his ? 0.25 : 0);
+    const erel = Mags.reloading(e, now);
+    const open = (e.isHealing ? 0.45 : 0) + (erel ? 0.35 : 0) + (Read.matsOf(match, p, e) < 40 ? 0.25 : 0) + (his ? 0.25 : 0);
     const sg = p.brain && p.brain.goal && p.brain.goal.siege ? 0.35 : 0;
-    if (sg) { S.TOMAR += sg; S.ESPERA -= sg; }
-    S.ENTRAR = adj && (open || sg) && p.inventory.shotgun && !dry && L > 0.2 && life(p) >= 90 ? 0.25 + sg + agr * 0.3 + L * 0.2 + open - (life(p) < life(e) ? 0.25 : 0) : -9;
+    if (sg) S.ESPERA -= sg;
+    S.ENTRAR = adj && (open || sg) && p.inventory.shotgun && !dry && L > 0.2 && life(p) >= 90 ? 0.25 + sg + agr * 0.3 + L * 0.2 + open - (life(p) < Read.lifeOf(p, e) ? 0.25 : 0) : -9;
     // Lo que acaba de salirle mal no lo repite; lo que le ha funcionado, puede que sí
     if (B.play && S[B.play] != null) S[B.play] += B.won > 20 ? 0.15 : -0.3;
     let best = 'PARED', bv = -Infinity;

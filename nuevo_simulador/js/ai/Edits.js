@@ -72,14 +72,14 @@ export function recentDamage(p, now, ms = 1500) {
 // compostura a veces se asoman igual)
 export function tooHurtToPeek(p, e, now) {
     // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
-    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
+    if (now < (p._hideUntil || 0)) return !(e && LowHp.guess(p, e) < 50 && Builds.stat(p, 'aggression') > 0.6);
     const burst = recentDamage(p, now, 1200);
     if (burst < 40 || (p._hideFrom || 0) > now - 1200) return false;   // (esta ráfaga ya la valoró)
     const agr = Builds.stat(p, 'aggression'), fp = Builds.stat(p, 'fightPick'), comp = Builds.stat(p, 'composure');
     const limit = 50 + agr * 25 - fp * 15;                             // ~45-75 de daño en poco más de un segundo
     if (burst < limit) return false;
     p._hideFrom = now;
-    if (e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
+    if (e && LowHp.guess(p, e) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
     if (rnd() < (1 - comp) * 0.2 + Nerves.of(p) * 0.4) return false;                        // poca cabeza: se asoma igual
     p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
     return true;

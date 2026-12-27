@@ -74,6 +74,7 @@ export function goals(match, p, b, c, L, add, order = null) {
     const mg = doing(p, L), late = tight(match), s = match.storm;
     // (en la tormenta, con él solo si va saliendo y le lleva delantera)
     if (c.inStorm && !(mg && ROT.has(mg.type) && hyp(p.x, p.y, L.x, L.y) < (L.isHuman ? 6 : 3) && hyp(L.x, L.y, s.x, s.y) < hyp(p.x, p.y, s.x, s.y) + 0.3)) return false;
+    if (c.inStorm && !L.isHuman && Phase.stage(match) >= 4 && L.inStorm) return false;   // (los dos dentro y quitando mucho: cada uno sale por lo más corto)
     if (!mg || (!late && !(Phase.stage(match) >= 1 && (L.isHuman || ROT.has(mg.type))))) return false;
     const k = ks(p), dm = hyp(p.x, p.y, L.x, L.y);
     // (el IGL está a lo suyo —picar, un cofre, dar balas—: cerca, pero él también aprovecha)

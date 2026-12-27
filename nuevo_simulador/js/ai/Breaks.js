@@ -84,7 +84,7 @@ const obPos = (p, e, o) => o.obj ? { x: o.obj.x, y: o.obj.y, z: o.obj.g + 1.3 }
 
 const stat = (p, k) => Builds.stat(p, k);
 function weaponFor(p, dist) {
-    return LongGun.wrecker(p, dist < rangeOf('SHOTGUN'));
+    return LongGun.wrecker(p, dist < LongGun.WRECK_NEAR);
 }
 
 // El cerebro (fightMove): ¿dispara a lo que tapa a e? Decide cada ~1,5 s. true = le apunta.
