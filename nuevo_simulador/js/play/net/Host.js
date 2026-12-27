@@ -132,8 +132,8 @@ export class HostSession {
         put('P', this.pDiff.diff(m.participants, p => p.id, playerFields));
         const md = this.mDiff.diff([{
             phaseIndex: m.phaseIndex, phaseState: m.phaseState, lastPhaseChange: m.lastPhaseChange,
-            storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0,
-            ...(m.reload ? { reloadOff: !!m.reload.off } : {}),   // Reload: ya no se reaparece vigias: m.vigias, bullets: m.bullets, noises: m.noises,
+            storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0, vigias: m.vigias, bullets: m.bullets, noises: m.noises,
+            ...(m.reload ? { reloadOff: !!m.reload.off } : {}),   // Reload: ya no se reaparece
             ...(window.sim && window.sim.winners ? { winsLeft: window.sim.winners.seats - window.sim.winners.done.length } : {}),   // Winners Cup
         }], () => 'm');
         if (md && md.ch.m) put('m', md.ch.m);
