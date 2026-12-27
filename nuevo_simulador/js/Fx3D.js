@@ -58,7 +58,8 @@ export class FxView {
         const col = COL[mat] || COL.stone;
         for (let k = 0; k < n; k++) { const a = Math.random() * 6.3, s = R(1.5, 4.5); this.chips.add({ p: new THREE.Vector3(x + R(-0.4, 0.4), y + R(-0.4, 0.4), z + R(-0.4, 0.4)), v: new THREE.Vector3(Math.cos(a) * s, R(2, 5.5), Math.sin(a) * s), g: 14, drag: 0.4, y0: floor, t: 0, life: R(0.5, 1), size: R(0.1, 0.28), spin: R(-12, 12), c: pick(col) }); }
     }
-    update(actors, dt, cam) {
+    // blocks: los trozos de las construcciones (BuildFx3D.js), también para las piezas de los edificios del mapa
+    update(actors, dt, cam, blocks) {
         const now = performance.now(), near = (x, z, d = NEAR) => Math.hypot(x - cam.x, z - cam.z) < d;
         // Polvo: al correr por el suelo y al aterrizar
         for (const a of actors) {
@@ -76,7 +77,9 @@ export class FxView {
         for (const b of World.breaks || []) {
             if (b.at <= this.lastBreak) continue;
             const x = toWorldX(b.x), z = toWorldZ(b.y);
-            if (near(x, z, 90)) { this.burst(x, b.z, z, b.mat, 20, b.z - 2.5); if (b.kind === 'tree') this.burst(x, b.z + 2.5, z, 'leaf', 16, b.z - 2.5); this.dust(x, b.z - 0.6, z, 6, 1.2, 2.5); }
+            if (b.kind === 'build') {
+                if (near(x, z, 90)) { if (b.pieces && blocks) blocks.shatter(b.pieces, Date.now()); this.burst(x, b.z + 1.8, z, b.mat, 8, b.z - 2.5); this.dust(x, b.z + 0.3, z, 7, 1.3, 2.8); }
+            } else if (near(x, z, 90)) { this.burst(x, b.z, z, b.mat, 20, b.z - 2.5); if (b.kind === 'tree') this.burst(x, b.z + 2.5, z, 'leaf', 16, b.z - 2.5); this.dust(x, b.z - 0.6, z, 6, 1.2, 2.5); }
         }
         this.lastBreak = now;
         if (now - this.scanAt > 60) {

@@ -796,7 +796,8 @@ export class Viewer3D {
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
         (this.vigias || (this.vigias = new VigiasView(this.scene))).update(match, dt, now, World);
-        (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position);
+        (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position, this.buildsView && this.buildsView.blocks);
+        if (this.buildsView) this.buildsView.blocks.update(dt, this.camera.position);
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);

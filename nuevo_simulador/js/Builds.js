@@ -360,7 +360,7 @@ export function damage(match, q, amount) {
     const gone = [q, ...settle(match)];
     if (q.static && lastMatch && lastMatch !== match) settle(lastMatch);
     // (para el sonido de romper: ver PlayView.updateAmbience)
-    if (World.breaks) { const c = pieceCenter(q); World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, at: performance.now() }); }
+    if (World.breaks) { const c = pieceCenter(q); World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, pieces: q.static ? gone : null, at: performance.now() }); }
     if (q.static) for (const g of gone) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);
