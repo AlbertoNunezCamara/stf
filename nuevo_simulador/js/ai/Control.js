@@ -95,8 +95,10 @@ export function tick(match, now) {
 // ---------- dejarle sin salida ----------
 // Buildfight.tick, en plena pelea y pegado al rival: pone la siguiente pieza que más le estorba. true si la pone
 export function press(match, p, now, S) {
-    const b = p.brain, g = b.goal, e = g && FIGHTS[g.type] ? g.target : null;
-    if (!e || !e.alive || e.isKnocked || p._ninety || p.isBoxed || p._mantle || p.airborne || World.isIndoor(e.x, e.y)) return false;
+    // (o está arriba y uno le sube: le corta la subida; p._deny: ai/High.js)
+    const b = p.brain, g = b.goal, D = p._deny, up = D && now >= D.at && now < D.until && match._byId ? match._byId.get(D.id) : null;
+    const e = up || (g && FIGHTS[g.type] ? g.target : null);
+    if (!e || !e.alive || e.isKnocked || p._ninety || (p.isBoxed && !up) || p._mantle || p.airborne || World.isIndoor(e.x, e.y)) return false;
     if (p._bf && p._bf.play !== 'TRAMPA') return false;            // (en el boxfight manda su plan: ai/Boxfight.js)
     const d = Math.hypot(e.x - p.x, e.y - p.y), ez = zOf(e), dz = ez - S.pz;
     if (d > 1.9 || d < 0.15 || Math.abs(dz) > 4.5 || LowHp.risky(p, e)) return false;
@@ -117,7 +119,7 @@ export function press(match, p, now, S) {
     const opts = [];
     // La rampa por la que sube (o el techo por el que se iría)
     if (!roofed) opts.push({ s: ramp ? 1.3 : 0.45, kind: L > 0.45 || ramp ? 'cone' : 'floor', lvl: lvl + 1, dir: 0, say: ramp ? 'le corta la subida' : 'le tapa el techo' });
-    for (let k = 0; k < 4; k++) {
+    if (!up) for (let k = 0; k < 4; k++) {
         const [dx, dy] = Builds.DIRS[k];
         if (Builds.has(match, 'wall', gx, gy, lvl, k, S.B)) continue;
         const front = (dx * mine.x + dy * mine.y) / md;            // (1: el lado que da a él)
@@ -131,7 +133,8 @@ export function press(match, p, now, S) {
         C.n++;
         p.buildAction = 'Control de piezas: ' + o.say; p.buildActionAt = now;
         dbg('CONTROL ' + o.say);
-        if (opts.length === 1) dbg('CONTROL sin salida');
+        if (opts.length === 1 && !up) dbg('CONTROL sin salida');
+        if (up) dbg('CONTROL desde arriba');
         if (!C.said && C.n >= 2) {
             C.said = true;
             b.history.unshift({ t: now, text: `Le va cerrando salidas a ${e.nombre}` });

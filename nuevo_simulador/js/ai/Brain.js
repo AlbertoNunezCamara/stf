@@ -2118,6 +2118,8 @@ function opportunity(match, p, b, now) {
     if (p.shootTarget || p.isHealing || p.inStorm || p.inBus || p.isFlying || !hasGun(p) || !b.goal || !OPP_GOALS.has(b.goal.type)) { if (!p.shootTarget) b.opp = null; return; }
     humanOpportunity(match, p, b, now);
     if (!p.shootTarget) surgeOpportunity(match, p, b, now);
+    // En el final y desde arriba: a los de abajo que van al descubierto (ai/High.js)
+    if (!p.shootTarget) { const e = b.high && High.shootDown(match, p, b, now, (m) => memVisible(m, now)); if (e) { p.shootTarget = e; p.shootMode = 'tag'; } }
 }
 // Ocasión de tiro por el surge (entre bots y también contra el humano): rotando, aguantando, looteando,
 // picando o en su posición, si le hace falta el daño y tiene a tiro un blanco que rente (ai/Targets.js:
