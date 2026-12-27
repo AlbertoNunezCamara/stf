@@ -21,7 +21,7 @@ const healKind = (i) => { const t = i && i.type; return t === 'HEAL_HP' ? 'hp' :
 export const HIT_WHIZ = 0.55;   // volumen del chasquido de la bala que te da
 
 export class EventSounds {
-    // seen(kind, quién, x, y, vol): lo mismo que suena, para quien lo ve en pantalla (PlayView, SoundRadar.js)
+    // seen(kind, quién, x, y, vol): lo que suena (menos obras y pico), para quien lo ve en pantalla (PlayView, SoundRadar.js)
     reset(match, p) {
         this.match = match; this.p = p;
         this.maxId = 0; this.edits = new Map(); this.st = new Map(); this.bul = new Set(); this.wait = new Map();
@@ -95,7 +95,6 @@ export class EventSounds {
             const v = h.k === 'build' ? 0.4 / (1 + h.d * 0.9) * (1 - h.d / R.build * 0.6) : 0.3 / (1 + h.d);
             if (h.k === 'build') Sound.buildFar(h.q.mat, v, pan(h.x, h.y), h.d > 1.5);
             else Sound.editFar(v, pan(h.x, h.y));
-            if (this.seen) this.seen('build', match.participants.find(e => e.id === h.q.owner), h.x, h.y, v);
         }
     }
 
@@ -152,7 +151,6 @@ export class EventSounds {
                 n++;
                 const f = e.brain && e.brain.farm;
                 Sound.pickFar((e._lastFarm && e._lastFarm.mat) || (f && f.mat) || 'wood', 0.4 / (1 + d * 0.9) * (1 - d / R.pick * 0.6), pan(e.x, e.y), d > 1.2);
-                if (this.seen) this.seen('pick', e, e.x, e.y, 0.4 / (1 + d * 0.9) * (1 - d / R.pick * 0.6));
             }
             if (d > R.heal) continue;
             const v = 0.6 / (1 + d * 1.1), low = d > 0.8;

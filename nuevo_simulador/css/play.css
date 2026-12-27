@@ -363,8 +363,7 @@
 
 /* Sonidos de los demás dibujados alrededor de la mira (opción de accesibilidad, SoundRadar.js) */
 .ph-sounds { --r: min(25vh, 25vw); position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
-.sr-mark { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; }
-.sr-arc { position: absolute; left: 50%; top: -9px; width: 0; height: 0; margin-left: -10px; border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 9px solid currentColor; filter: drop-shadow(0 0 2px #000); }
-.sr-body { position: absolute; inset: 4px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(8, 13, 27, 0.72); border: 2px solid currentColor; }
-.sr-ic, .sr-ic svg { display: block; width: 25px; height: 25px; }
-.sr-body b { position: absolute; right: -11px; top: -7px; font-size: 15px; line-height: 1; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.sr-mark { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; }
+.sr-mark svg, .ph-dmg i.by svg { display: block; width: 100%; height: 100%; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 1.2px; }
+.ph-dmg i.by { left: -18px; top: -150px; width: 36px; height: 54px; border: 0; background: rgba(239, 68, 68, 0.9); clip-path: polygon(50% 0, 100% 100%, 50% 90%, 0 100%); transform-origin: 18px 150px; filter: none; }
+.ph-dmg i.by span { position: absolute; left: 10px; bottom: 7px; width: 16px; height: 16px; color: #fff; }

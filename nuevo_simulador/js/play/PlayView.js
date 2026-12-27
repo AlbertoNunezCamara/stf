@@ -1,6 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
-import { SoundRadar } from './SoundRadar.js';
+import { SoundRadar, HIT_ICON } from './SoundRadar.js';
 import { EventSounds, HIT_WHIZ } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
@@ -80,6 +80,9 @@ function camKick(p) {
 }
 // ¿Ha sido la última bala del cargador de la pistola?
 const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
+
+// Con qué te acaba de dar a: 'pick' (picazo) o 'shot' (bala)
+const hitBy = (a) => a.isHuman && a.held === 'PICKAXE' ? 'pick' : 'shot';
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {
@@ -1652,7 +1655,7 @@ export class PlayView extends Viewer3D {
             if (a && !storm && L > 0.8 && a.lastWeaponUsed) Sound.whiz(HIT_WHIZ, pan);   // (la bala que te mata, venga de donde venga: a más de 240 m el arma no se oye)
             Sound.eliminated(pan);
             // La flecha hacia quien te ha dado se queda mientras te vas
-            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 500 });
+            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 500, by: hitBy(a) });
         }
     }
 
@@ -1794,7 +1797,8 @@ export class PlayView extends Viewer3D {
                 const dx = a.x - p.x, dy = a.y - p.y, L = Math.hypot(dx, dy) || 1;
                 pan = (rx * dx + ry * dy) / L;
                 this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id);
-                this.dmgMarks.push({ id: a.id, ref: a, at: now });
+                this.dmgMarks.push({ id: a.id, ref: a, at: now, by: hitBy(a) });
+                if (this.radar) this.radar.drop('shot', a.id);   // (ya sale en la flecha)
             }
             if (this.mateCam) Sound.hurt(pan, ev.total - total);   // (lo tuyo: ownHits)
         }
@@ -1805,6 +1809,8 @@ export class PlayView extends Viewer3D {
             const dx = m.ref.x - p.x, dy = m.ref.y - p.y, L = Math.hypot(dx, dy) || 1;
             const ang = Math.atan2((rx * dx + ry * dy) / L, (fx * dx + fy * dy) / L) * 180 / Math.PI;
             const op = Math.min(1, 1 - (now - m.at) / 1400).toFixed(2);
+            // (con los sonidos en pantalla, dentro de la flecha va lo que te ha dado: bala o picazo)
+            if (Controls.seeSounds()) return `<i class="by" style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"><span style="transform:rotate(${-ang.toFixed(0)}deg)">${HIT_ICON[m.by]}</span></i>`;
             return `<i style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"></i>`;
         }).join('');
         const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta medio segundo)
@@ -1936,11 +1942,11 @@ export class PlayView extends Viewer3D {
     foldOf(e) { const a = this.actors.get(e.id); return a && a.sk ? gliderFold(this.gliderFor(a, e)) : 'ala'; }
 
     // Sonido de otro, dibujado en pantalla para quien lo tenga activado en los controles (SoundRadar.js)
-    seeSound(kind, e, x, y, vol, id = e ? e.id : 0) {
+    seeSound(kind, e, x, y, vol) {
         const p = this._ear;
         if (!p || !this.radar || !Controls.seeSounds()) return;
-        const high = (q) => q.isFlying && typeof q.airZ === 'number' ? q.airZ : typeof q.z === 'number' ? q.z : 0;
-        this.radar.heard(kind, x, y, vol, { id, dz: e ? high(e) - high(p) : 0, mate: !!e && p.team != null && e.team === p.team });
+        if (kind === 'shot' && e && (this.dmgMarks || []).some(m => m.id === e.id)) return;   // (te está dando: sale en la flecha de daño)
+        this.radar.heard(kind, x, y, vol, { id: e ? e.id : 0, mate: !!e && p.team != null && e.team === p.team });
     }
 
     // Puertas que alguien abre o cierra cerca, y rivales que abren el ala o aterrizan
@@ -1956,7 +1962,6 @@ export class PlayView extends Viewer3D {
             if (D > 3.5) continue;       // (hasta ~28 m)
             n++;
             Sound.door(d.open, 0.75 / (1 + D * 1.3), pan(d, D));
-            if (D > 0.45) this.seeSound('door', null, d.x, d.y, 0.75 / (1 + D * 1.3), d.key || `${d.x},${d.y}`);   // (la que abres tú, no)
         }
         const st = this._airSnd || (this._airSnd = new Map()), high = (e) => e.isFlying && typeof e.airZ === 'number' ? e.airZ : (typeof e.z === 'number' ? e.z : 0);
         for (const e of match.participants) {

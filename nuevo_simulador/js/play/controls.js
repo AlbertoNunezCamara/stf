@@ -180,7 +180,7 @@ function css() {
 }
 
 function render() {
-    let html = `<div class="ctl-group">Accesibilidad</div><div class="ctl-row"><span>Ver los sonidos en pantalla (para personas sordas)<small class="ctl-note">Pasos, disparos y demás ruidos de otros jugadores, dibujados alrededor de la mira en la dirección de la que vienen.</small></span><button class="ctl-key" data-act="seesound">${seeSound ? 'Sí' : 'No'}</button></div>`, group = '';
+    let html = `<div class="ctl-group">Accesibilidad</div><div class="ctl-row"><span>Ver los sonidos en pantalla (para personas sordas)<small class="ctl-note">Pasos, disparos, curas, recargas... de otros jugadores, como símbolos alrededor de la mira hacia donde suenan.</small></span><button class="ctl-key" data-act="seesound">${seeSound ? 'Sí' : 'No'}</button></div>`, group = '';
     for (const a of ACTIONS) {
         if (a.group !== group) { group = a.group; html += `<div class="ctl-group">${group}</div>`; }
         const wait = capturing === a.id;
