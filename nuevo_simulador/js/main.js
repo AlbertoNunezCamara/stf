@@ -1515,7 +1515,7 @@ function startTournament() {
         if (mine && !addHumanDuo(playerDataList, duoPairs)) return;
 
         if (duoPairs.length < teamsPerMatch) {
-            alert(`Mínimo ${teamsPerMatch} dúos${mine ? ' (contando el tuyo)' : ''}.`);
+            alert(`Mínimo ${teamsPerMatch} dúos${mine > 1 ? ' (contando los de la sala)' : mine ? ' (contando el tuyo)' : ''}.`);
             return;
         }
 
@@ -1572,36 +1572,43 @@ function startTournament() {
     });
 }
 
-// Dúos (personalizados y formatos de "Nuevo Torneo", no Carrera): "Participar yo" y/o el invitado
-// de un torneo online juegan como un dúo más. Juntos si están los dos; si solo hay uno, su compañero
-// es un bot libre del roster.
-function duoHumans() {
-    const me = TournamentPlay.joinData();
-    const guest = typeof window.__netDuoGuest === 'function' ? window.__netDuoGuest() : null;
-    return [me, guest].filter(Boolean);
+// Dúos (personalizados y formatos de "Nuevo Torneo", no Carrera): "Participar yo" y los invitados de un
+// torneo online juegan en sus dúos. Quién va con quién lo dice la sala (play/net/tourney.js __netDuoTeams);
+// a quien le falte compañero le toca un bot libre del roster.
+// Devuelve [{ players: [datos, datos?], spot, spot2, lead }]
+function realDuos() {
+    const HOST = 999999, me = TournamentPlay.joinData();
+    const room = window.__netDuoTeams?.(me);
+    const guest = room ? null : window.__netDuoGuest?.() || null;
+    const list = room ? room.filter(t => t.players?.length) : (me || guest) ? [{ players: [me, guest].filter(Boolean) }] : [];
+    return list.map(t => {
+        if (t.spot) return t;
+        // Spots marcados en el mapa: con dos jugadores reales en el dúo vale lo último que haya marcado cualquiera
+        const net = (!room && window.__netDuoPick?.()) || {}, mine = t.players.some(p => p.id === HOST) ? loadPick() : null;
+        const pick = (net.last && (net.last.by !== HOST || mine) && net.last) || (mine && { ...mine, by: HOST }) || net.guest;
+        return { ...t, spot: pick?.spot || null, spot2: pick?.spot2 || null, lead: pick?.by };
+    });
 }
-// 1 si al lanzar un torneo de dúos se añadirá el dúo del jugador (para contarlo en el mínimo)
-function humanDuoCount() { return duoHumans().length ? 1 : 0; }
+// Dúos con jugadores reales que se añadirán al lanzar un torneo de dúos (para contarlos en el mínimo)
+function humanDuoCount() { return realDuos().length; }
 window.humanDuoCount = humanDuoCount;
 
-// Añade el dúo del jugador a playerDataList/duoPairs (no hace nada si ya está). false si no se pudo.
+// Añade esos dúos a playerDataList/duoPairs (los que ya estén, no). false si no se pudo.
 function addHumanDuo(playerDataList, duoPairs) {
-    const humans = duoHumans();
-    if (!humans.length) return true;
-    const humanIds = new Set(humans.map(h => h.id));
-    if (duoPairs.some(d => humanIds.has(d.player1Id) || humanIds.has(d.player2Id))) return true;
-    if (humans.length === 1) {
-        const used = new Set(duoPairs.flatMap(d => [d.player1Id, d.player2Id]));
-        const free = jugadoresDb.getJugadores().filter(p => !used.has(p.id));
-        if (!free.length) { alert('No queda ningún jugador libre en el roster para ser tu compañero de dúo.'); return false; }
-        const mate = free[Math.floor(Math.random() * free.length)];
-        humans.push({ id: mate.id, nombre: mate.nombre, microGame: mate.microGame, macroGame: mate.macroGame, gameSens: mate.gameSens, stats: mate.stats ? { ...mate.stats } : null, spot: mate.spot });
+    const duos = realDuos(), real = new Set(duos.flatMap(t => t.players.map(p => p.id)));
+    for (const t of duos) {
+        const players = t.players.slice(0, 2);
+        if (duoPairs.some(d => players.some(p => p.id === d.player1Id || p.id === d.player2Id))) continue;
+        if (players.length === 1) {
+            const used = new Set(duoPairs.flatMap(d => [d.player1Id, d.player2Id]));
+            const free = jugadoresDb.getJugadores().filter(p => !used.has(p.id) && !real.has(p.id));
+            if (!free.length) { alert('No queda ningún jugador libre en el roster para ser compañero de dúo.'); return false; }
+            const mate = free[Math.floor(Math.random() * free.length)];
+            players.push({ id: mate.id, nombre: mate.nombre, microGame: mate.microGame, macroGame: mate.macroGame, gameSens: mate.gameSens, stats: mate.stats ? { ...mate.stats } : null, spot: mate.spot });
+        }
+        players.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
+        duoPairs.push({ player1Id: players[0].id, player2Id: players[1].id, spot: t.spot || players[0].spot || players[1].spot || null, spot2: t.spot2 || null, lead: t.lead });
     }
-    humans.forEach(h => { if (!playerDataList.some(p => p.id === h.id)) playerDataList.push(h); });
-    // Spots marcados en el mapa: con dos jugadores reales en el dúo vale lo último que haya marcado cualquiera
-    const HOST = 999999, net = window.__netDuoPick?.() || {}, mine = humanIds.has(HOST) ? loadPick() : null;
-    const pick = (net.last && (net.last.by !== HOST || mine) && net.last) || (mine && { ...mine, by: HOST }) || net.guest;
-    duoPairs.push({ player1Id: humans[0].id, player2Id: humans[1].id, spot: pick?.spot || humans[0].spot || humans[1].spot || null, spot2: pick?.spot2 || null, lead: pick?.by });
     return true;
 }
 
@@ -3445,8 +3452,9 @@ function applyLiveConfig() {
     const spotChange = document.getElementById('live-change-all-spots').value;
     if (spotChange) {
         const spotList = Object.keys(CITY_AREAS);
+        const real = (p) => !!p && (p.isHuman || p.id >= 999996);   // (el anfitrión y los invitados online: play/net/Host.js)
         sim.allPlayers.forEach(p => {
-            if (p.isHuman) return;   // el jugador humano conserva el spot (o la caída a mano) que eligió
+            if (real(p)) return;   // el jugador humano conserva el spot (o la caída a mano) que eligió
             if (spotChange === "RANDOM") {
                 p.spot = spotList[Math.floor(Math.random() * spotList.length)];
             } else {
@@ -3455,7 +3463,7 @@ function applyLiveConfig() {
         });
         // En dúos se cae en el spot del equipo
         if (sim.isDuos) sim.teams.forEach(t => {
-            if (t !== sim.humanTeam) applyPick(sim, null, { spot: spotChange === 'RANDOM' ? spotList[Math.floor(Math.random() * spotList.length)] : spotChange }, t);
+            if (!real(t.player1) && !real(t.player2)) applyPick(sim, null, { spot: spotChange === 'RANDOM' ? spotList[Math.floor(Math.random() * spotList.length)] : spotChange }, t);
         });
         console.log(`Spots updated for all players: ${spotChange}`);
     } else {
@@ -4292,7 +4300,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
                 // Hacia dónde mira (apunta al disparar, si no hacia donde camina)
                 const now2d = Date.now();
                 const sp = Math.hypot(p.vx || 0, p.vy || 0);
-                const ang = p.aimUntil && now2d < p.aimUntil ? p.aimAngle : (sp > 0.004 ? Math.atan2(p.vy, p.vx) : p._face2d);
+                const ang = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now2d < p.aimUntil ? p.aimAngle : (sp > 0.004 ? Math.atan2(p.vy, p.vx) : p._face2d);
                 if (typeof ang === 'number' && !Number.isNaN(ang)) {
                     p._face2d = ang;
                     const r0 = iconRadius + 1 / mapZoom, r1 = iconRadius + 5 / mapZoom;

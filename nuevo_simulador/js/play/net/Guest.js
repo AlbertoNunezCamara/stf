@@ -40,7 +40,7 @@ export class GuestSession {
     }
 
     send(o) { if (!this.closed) this.link.send(o); }
-    hello(name, spot) { this.send({ t: 'hello', name, spot }); }
+    hello(name, spot, token = null) { this.send({ t: 'hello', name, spot, token }); }
     stopLoops() { clearInterval(this.pingT); clearInterval(this.stT); }
     close() { this.stopLoops(); this.link.close(); }
 
@@ -54,7 +54,7 @@ export class GuestSession {
             return;
         }
         if (m.t === 'feed') return this.onFeed(m.text);
-        if (m.t === 'full') return this.onStatus('La sala ya tiene dos jugadores');
+        if (m.t === 'full') return this.onStatus('La sala está llena');
         if (this.onExtra) this.onExtra(m);
     }
 
@@ -138,6 +138,7 @@ export class GuestSession {
         if (s.m) {
             applyFields(match, s.m, ctx);
             if (match.reload && s.m.reloadOff !== undefined) match.reload.off = !!s.m.reloadOff;
+            if (match.phaseIndex === -1) Builds.clearLater(match);   // (en torneo el anfitrión ya no manda más: la limpieza del minuto, aquí también)
         }
         if (s.alive) match.alivePlayers = s.alive.map(id => this.byId.get(String(id))).filter(Boolean);
         if (s.B) { applyColl(this.builds, s.B, ctx); match.builds = [...this.builds.values()]; }   // array nuevo: Builds reindexa
@@ -250,7 +251,7 @@ export class GuestSession {
             t: 'st', inBus: !!p.inBus, dead: !p.alive, x: p.x, y: p.y, z: p.z, airZ: p.airZ, isFlying: !!p.isFlying, glider: !!p.glider,
             airborne: !!p.airborne, vz: p.vz || 0, crouched: !!p.crouched, sliding: !!p.sliding, sprinting: !!p.sprinting,
             _vel: p._vel || [0, 0], lookYaw: p.lookYaw || 0, ads: !!p.ads, held: p.held, buildMat: p.buildMat,
-            rampRot: p.rampRot || 0, buildMode: !!p.buildMode, _aimRay: p._aimRay || null,
+            rampRot: p.rampRot || 0, buildMode: p.buildMode || false, _aimRay: p._aimRay || null,
             finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY,
             dx: inp.dx || 0, dy: inp.dy || 0, sprint: !!inp.sprint,
         });

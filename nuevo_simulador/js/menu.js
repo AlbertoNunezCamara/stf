@@ -120,6 +120,7 @@ let duoPicking = null;
 // Selección de jugadores confirmada, esperando que se elija el spot en el mapa
 
 export function initMenu(onStartTournamentSetup) {
+    wireJoinBlock();
     const menuUI = document.getElementById('menu-ui');
     const setupUI = document.getElementById('setup-ui');
     const menuItems = document.querySelectorAll('.menu-nav-item:not(.menu-nav-link)');
@@ -699,6 +700,7 @@ function openPresetPlayerSelection() {
     document.getElementById('preset-players-subtitle').textContent =
         `${selectedPreset.name} — Mínimo ${selectedPreset.playersPerMatch} jugadores`;
     showCareerMeBlock(false);
+    mountJoinBlock(document.getElementById('preset-players-grid'));
     document.getElementById('preset-player-search').value = '';
 
     renderPresetPlayersGrid();
@@ -768,6 +770,7 @@ function openDuoTournamentSelection() {
         `${selectedPreset.name} — Mínimo ${minTeams} equipos`;
 
     renderDuoTournamentGrid();
+    mountJoinBlock(document.querySelector('#duo-tournament-select-modal .menu-modal-header')?.nextElementSibling);
     document.getElementById('duo-tournament-select-modal').classList.add('active');
 }
 
@@ -938,7 +941,61 @@ function readCareerLobby(kind = 'solo') {
 }
 const escMenu = (str) => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// «Participar yo» del torneo: ya no está en el menú, sale en la ventana de elegir jugadores
+// (como «Tu jugador» en Nueva carrera). Se mueve el mismo elemento, así sus ids siguen valiendo.
+function mountJoinBlock(beforeEl) {
+    const label = document.querySelector('label.play-join');
+    if (!label || !beforeEl) return;
+    let block = document.getElementById('join-block');
+    if (!block) {
+        block = document.createElement('div');
+        block.id = 'join-block';
+        block.className = 'career-me-block join-block';
+        block.innerHTML = '<div class="career-me-title"><i class="fas fa-gamepad"></i> Tu jugador</div>';
+        block.appendChild(label);
+        // Compacto: una fila con casilla, nombre, spot (lista + mapa), spots del dúo y skin
+        const sel = label.querySelector('#play-join-spot');
+        if (sel && !label.querySelector('#play-join-solospot')) {
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.id = 'play-join-solospot'; btn.className = 'spot-pick-btn';
+            btn.title = 'Elegir tu spot en el mapa (solos)';
+            btn.innerHTML = '<i class="fas fa-map-location-dot"></i> Mapa';
+            btn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                const cur = [...sel.options].some(o => o.value === sel.value && o.textContent.startsWith('📍')) ? sel.value : null;
+                let note = 'Al jugar tú puedes caer en los pueblos con nombre.';
+                for (;;) {
+                    const p = await pickSpots({ title: 'Tu spot (solos)', spot: cur, allow2: false, note });
+                    if (!p) return;
+                    if ([...sel.options].some(o => o.value === p.spot)) { sel.value = p.spot; break; }
+                    note = `«${p.spot}» es un sitio pequeño: elige un pueblo con nombre.`;
+                }
+                sel.dispatchEvent(new Event('change'));
+                return;
+                sel.value = p.spot; sel.dispatchEvent(new Event('change'));
+            });
+            sel.after(btn);
+        }
+        const nm = label.querySelector('#play-join-name');
+        if (nm) nm.title = 'Tu nombre';
+    }
+    beforeEl.parentNode.insertBefore(block, beforeEl);
+    block.style.display = '';
+}
+function hideJoinBlock() { const b = document.getElementById('join-block'); if (b) b.style.display = 'none'; }
+export function wireJoinBlock() {
+    mountJoinBlock(document.getElementById('preset-players-grid')); hideJoinBlock();   // (fuera del menú desde el principio)
+    document.getElementById('btn-open-players')?.addEventListener('click', () => {
+        const t = document.getElementById('tab-content-select'); if (t) mountJoinBlock(t.firstElementChild);
+    });
+    document.getElementById('btn-open-duos-setup')?.addEventListener('click', () => {
+        const head = document.querySelector('#custom-duo-modal .modal-content > div:first-child');
+        if (head && head.nextElementSibling) mountJoinBlock(head.nextElementSibling);
+    });
+}
+
 function showCareerMeBlock(show) {
+    if (show) hideJoinBlock();
     const confirmBtn = document.getElementById('preset-players-confirm');
     if (confirmBtn) confirmBtn.textContent = show ? 'COMENZAR CARRERA' : 'COMENZAR TORNEO';
     let block = document.getElementById('career-me-block');

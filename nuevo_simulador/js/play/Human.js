@@ -5,12 +5,14 @@
 // Coordenadas: las de la simulación (mapa 0-100). Para apuntar se trabaja en metros:
 // X = x·8, Z = y·8 e Y = altura (igual que el mundo 3D, sin el desplazamiento de HALF).
 import { vigiaNear, startVigia, USE_R } from '../vigias.js';
+import { PICK_R, AUTO_R, CHEST_R, DOOR_R, REVIVE_R, VAN_R, PICKAXE_R } from '../reach.js';   // (las mismas que los bots)
 import { World } from '../World.js';
 import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
+import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
@@ -20,7 +22,7 @@ export const HUMAN_ID = 999999;          // id del jugador humano en partidas y 
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
-const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: 2.8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
+const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
 export const gliderAt = (p) => p.gliderAt || GLIDER_AT;    // (en Reload, más abajo: Reload.js)
@@ -34,7 +36,7 @@ const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima p
 const SLIDE_START = 1.55, SLIDE_MAX = 2.1;                // u/s al empezar (12,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
-const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
+export const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
@@ -114,7 +116,7 @@ export function spreadOf(p, w, now = Date.now()) {
     const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
     const air = p.airborne ? 1 : 0;
     const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
-    if (w.type === 'SHOTGUN') return ck * ((p.ads ? 1.45 : 1.9) + (moving ? 0.4 : 0) + air * 0.65);
+    if (w.type === 'SHOTGUN') return shotgunSpread({ ads: p.ads, moving, air, crouch: p.crouched });
     const b = bloomOf(p, now);
     return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
@@ -806,6 +808,8 @@ function findVault(p, match, dirs, z, minRise) {
     }
     return null;
 }
+// Lo mismo para un bot que va hacia (dx, dy), unitario (MatchPlayer._tryClimb)
+export const climbSpot = (p, match, dx, dy, z) => findMantle({ x: p.x, y: p.y, carrying: null, lastShotTime: p.lastShotTime, isHealing: p.isHealing, isOpeningChest: p.isOpeningChest, id: p.id, team: p.team }, match, { dx, dy }, z, MANTLE_GROUND_MIN);
 function tryMantle(p, match, inp, z, now, minRise) {
     const m = findMantle(p, match, inp, z, minRise);
     if (!m) return false;
@@ -946,20 +950,6 @@ export function aimCheck(match, p, ray, now = Date.now()) {
     return { blocked: false };
 }
 
-// Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
-// no baja (llega a cualquier distancia, pero de lejos hace poco)
-function rifleFalloff(m) {
-    if (m <= 40) return 1;
-    if (m <= 120) return 1 - (m - 40) / 80 * 0.4;
-    return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
-}
-
-// Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
-// así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]
-const PELLETS = [[0, 0],
-    ...[90, 210, 330].map(a => [a * Math.PI / 180, 0.5]),
-    ...[0, 60, 120, 180, 240, 300].map(a => [a * Math.PI / 180, 0.84])];
-
 function spreadDir(d, deg) {
     return deg <= 0 ? d : offsetDir(d, Math.random() * Math.PI * 2, Math.sqrt(Math.random()) * deg);
 }
@@ -1017,6 +1007,12 @@ export function castRay(match, p, o, d, tMin, tMax, now) {
     return best;
 }
 
+// Lo mismo sin contar jugadores (para dibujar dónde acaban las balas de los demás): { t, kind, mat }
+export function castWorld(match, o, d, tMin, tMax) {
+    const h = castRay(Object.create(match, { alivePlayers: { value: [] } }), {}, o, d, tMin, tMax, Date.now());
+    return { t: h.t, kind: h.kind, mat: (h.piece || h.mapPiece || h.obj || {}).mat };
+}
+
 function shoot(match, p, w, ray, now) {
     const t = w.type;
     if (isReloading(p, t)) return;
@@ -1043,10 +1039,10 @@ function shoot(match, p, w, ray, now) {
         const h = castRay(match, p, eye, d, 0.3, RANGE_M[t], now);
         const end = [eye[0] + d[0] * h.t, eye[1] + d[1] * h.t, eye[2] + d[2] * h.t];
         if (!hitPos || h.kind === 'player') hitPos = end;
-        impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || {}).mat });
+        impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || h.obj || {}).mat });
         if (h.kind === 'player') {
             let dmg;
-            if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);
+            if (t === 'SHOTGUN') dmg = pelletDamage(stats.dmg, h.t);
             else dmg = stats.dmg * rifleFalloff(h.t);
             if (h.head) { dmg *= stats.hs || 1.5; head = true; }
             if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo
@@ -1235,13 +1231,11 @@ function useItem(match, p, slot, ray, now) {
 }
 
 // ---------- Reanimar al compañero (E una vez, ver play/Orders.js) ----------
-const REVIVE_R = 1.2;   // en unidades de mapa, como los bots
 export function reviveTarget(p) {
     const m = p && p.teammate;
     return p && p.alive && !p.isKnocked && !p.inBus && !p.isFlying && m && m.alive && m.isKnocked && m.carriedBy == null && p.carrying == null && hyp(m.x, m.y, p.x, p.y) < REVIVE_R ? m : null;
 }
 // Reboot Van: el compañero ha muerto del todo y tú estás junto a una
-const VAN_R = 1.5;
 export function rebootTarget(match, p) {
     const m = p && p.teammate;
     if (!match || !p || !p.alive || p.isKnocked || p.inBus || p.isFlying || !m || m.alive || !m.cardTaken) return null;
@@ -1310,9 +1304,6 @@ export function interact(match, p, door = null, open = false) {
     else pickup(match, p, t.ref);
 }
 
-const PICK_R = 0.25;    // unidades de mapa (2 m) para coger loot del suelo
-const CHEST_R = 0.3;    // y 2,4 m para abrir un cofre
-const DOOR_R = 0.28;    // 2,2 m para abrir o cerrar una puerta
 const LOOK_COS = Math.cos(40 * Math.PI / 180);   // hay que mirarlo: como mucho 40° a un lado
 const footZ = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
@@ -1425,7 +1416,6 @@ export function pickup(match, p, it) {
 
 // Bajo los pies: la munición y los consumibles que ya llevas (hasta llenar la pila) se cogen
 // solos. Lo que acabas de tirar tú no, hasta que te alejes.
-const AUTO_R = 0.3;
 function autoPickup(match, p) {
     const fl = match.floorLoot;
     if (!fl || !fl.length) return;
@@ -1654,8 +1644,8 @@ function editRayHit(match, ray, now, only = null, p = null) {
     const A = [ox / S, oz / S, oy], B = [(ox + dx * L) / S, (oz + dz * L) / S, oy + dy * L];
     // Para empezar a editar: tu pieza a la que apuntas o, si la mira no da justo, la más cercana
     if (!only && p) {
-        // Con una pieza elegida para construir, solo las de ese tipo (p.buildMode, ver PlayView.setBuild)
-        const q = Builds.aimOwnPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null);
+        // Con una pieza elegida para construir y una de ese tipo cerca, solo ese tipo (p.buildMode, ver PlayView.setBuild)
+        const q = Builds.aimEditPiece(match, p, A, B, EDIT_REACH, now, p.buildMode || null, ray);
         return q ? { piece: q, cell: Builds.editCellOnRay(q, A[0], A[1], A[2], B[0], B[1], B[2]) } : null;
     }
     // Editando una pieza: la casilla bajo la mira (o la del borde más cercana, Builds.editCellOnRay)
@@ -1676,7 +1666,7 @@ export function editTarget(match, p, ray, now = Date.now()) {
     if (c && now - c.at < 100 && c.mode === (p.buildMode || null)) return c.q;
     const h = editRayHit(match, ray, now, null, p);
     let q = h ? h.piece : null;
-    if (q && (!Builds.isMine(q, p) || !Builds.editGrid(q))) q = null;
+    if (q && (!Builds.canEdit(q, p) || !Builds.editGrid(q))) q = null;
     if (q) { const pc = Builds.pieceCenter(q); if (hyp(pc.x, pc.y, p.x, p.y) > EDIT_REACH) q = null; }
     p._editTarget = { q, at: now, mode: p.buildMode || null };
     return q;
@@ -1690,7 +1680,7 @@ export function editFront(match, p, ray, now = Date.now()) {
     const h = editRayHit(match, ray, now, null, p);
     if (!h) return false;
     const q = h.piece;
-    if (!Builds.isMine(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
+    if (!Builds.canEdit(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
     if (!Builds.editGrid(q)) { note(p, 'Esta pieza no se puede editar'); return false; }
     const c = Builds.pieceCenter(q);
     if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }

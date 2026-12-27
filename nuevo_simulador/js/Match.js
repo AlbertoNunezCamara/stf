@@ -14,14 +14,19 @@ import * as High from './ai/High.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
+import * as Expose from './ai/Expose.js';
+import * as Gaze from './ai/Gaze.js';
+import { rifleFalloff, shotgunSpread, pelletDamage, pelletsOn } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
+import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
+import { placeMapBuilds } from './mapBuilds.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -746,14 +751,13 @@ export class Match {
                     }
                 } else {
                     // Look for nearby chest
-                    // USER REQUEST: Must be "on top" of chest (< 1.0 distance)
-                    // (el jugador humano los abre con la tecla E, un poco más lejos)
+                    // Los bots, a la misma distancia que el jugador (él, con la tecla E): reach.js
                     const nearest = p.isHuman ? Human.nearestChest(this, p)
                         : this.chests.find(c => Math.abs(c.x - p.x) < 1 && !c.opened && (typeof c.z === 'number'
                             // Colocado en el mundo 3D: al lado y en la misma planta (no a través del techo)
-                            ? Math.hypot(c.x - p.x, c.y - p.y) < 0.4 && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
+                            ? Math.hypot(c.x - p.x, c.y - p.y) < CHEST_R && Math.abs(c.z - (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y))) < 2.5
                                 && !World.mapHit?.(p.x, p.y, (typeof p.z === 'number' ? p.z : c.z) + 1, c.x, c.y, c.z + 0.6)   // (ni a través de la pared)
-                            : Math.sqrt((c.x - p.x) ** 2 + (c.y - p.y) ** 2) < 1.0));
+                            : Math.hypot(c.x - p.x, c.y - p.y) < CHEST_R));
                     if (p.isHuman && !(p._interact && nearest)) { p._interact = false; /* espera a que pulse E junto al cofre */ }
                     else if (nearest) {
                         p._interact = false;
@@ -799,6 +803,8 @@ export class Match {
         // suya) o se rompe a tiros (si es del rival y va a por él).
         if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
         const shooters = this.alivePlayers.slice();
+        Expose.tick(shooters, now);
+        for (const p of shooters) Gaze.tick(p, now);   // hacia dónde mira cada bot (ai/Gaze.js)
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
@@ -821,7 +827,7 @@ export class Match {
                 // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
                 p._aimAt = e;
                 const br = p.brain;
-                p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
+                p._reactAt = now + Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500)));
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
                 if (now < (p._reactAt || 0)) continue;
@@ -841,7 +847,7 @@ export class Match {
                 continue;
             }
             const piece = sight.piece;
-            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0));   // la mira le va siguiendo
+            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0) || Gaze.off(p, e.x, e.y) > 0.35);   // la mira le va siguiendo
             if (piece) {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
@@ -853,6 +859,7 @@ export class Match {
                 continue;
             }
             if (!Hands.sees(p, e, now)) continue;   // (se le acaba de abrir la línea: tarda en reaccionar)
+            if (!Gaze.onFoe(p, e)) continue;        // (aún no se ha girado hacia él, o va corriendo hacia otro lado)
             if (!p.isHuman && now >= (p._reactAt || 0) && !Peek.gate(this, p, e, dist, now)) continue;   // vuelve a cubierto entre ráfaga y ráfaga (ai/Peek.js)
             const em = e.brain && e.brain.mem.get(p.id);
             const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
@@ -988,6 +995,7 @@ export class Match {
                 if (typeof s.rot === 'number') c.rot = s.rot;
             });
         }
+        placeMapBuilds(this);   // (la silla gigante, de piezas de madera)
     }
 
     // ¿Se ven a y b? Relieve real con la altura de cada uno (pueden estar sobre construcciones),
@@ -1018,6 +1026,7 @@ export class Match {
         }
         if (now - attacker.lastShotTime < 1000 / weaponConfig.fireRate) return;
         if (dist > rangeOf(weaponEntry.type)) return;
+        if (!Gaze.at(attacker, c.x, c.y, now)) return;
         const dmg = weaponConfig.stats[weaponEntry.rarity].dmg;
         const destroyed = Builds.damage(this, piece, dmg);
         if (destroyed) {
@@ -1082,7 +1091,8 @@ export class Match {
             else if (!ammo[t + '_r'] && ammo[t] < MAGS[t].size && now - (a.lastShotTime || 0) > MAGS[t].reload) fill();
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
-        const preferShotgun = dist < rangeOf('SHOTGUN') * 1.1;
+        // (con las reglas del jugador, a más de ~12 m la escopeta ya da poco: mejor el fusil)
+        const preferShotgun = dist < (usable(inv.rifle) ? (a.lastWeaponUsed === 'SHOTGUN' ? 1.8 : 1.5) : rangeOf('SHOTGUN') * 1.1);
         const first = preferShotgun ? inv.shotgun : inv.rifle, second = preferShotgun ? inv.rifle : inv.shotgun;
         let w = usable(first) ? first : usable(second) ? second : null;
 
@@ -1118,14 +1128,15 @@ export class Match {
             if (now - (a.lastShotTime || 0) < 320) return; // pausa táctica de ráfaga
             a._spray = 0;
         }
+        const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
+        if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
-        let hit, dmgMult = 1;
+        let hit;
         if (w.type === 'SHOTGUN') {
-            // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
+            // Cuesta poco darle de cerca; cuántos perdigones entran, abajo (ballistics.js)
             // (contra el jugador humano apuntan bastante mejor: Brain.opportunity y compañía)
             hit = b.isHuman ? 0.2 + micro * 0.75 : 0.1 + micro * 0.8;
-            dmgMult = Math.max(0.3, 1.1 - r * 0.75);
         } else {
             hit = b.isHuman ? (0.1 + micro * 0.8) * (1 - 0.45 * Math.pow(r, 1.3)) : (0.04 + micro * 0.68) * (1 - 0.38 * Math.pow(r, 1.5));   // (bots: a mucha distancia caen menos los aciertos; IA del surge)
             // Dispersión al vaciar el cargador seguido (el bueno dispara a ráfagas cortas)
@@ -1137,13 +1148,15 @@ export class Match {
         const dh = (a.z ?? 0) - (b.z ?? 0);
         if (dh > 1.5) hit *= 1 + Math.min(0.3, dh * 0.03);           // desde arriba
         else if (dh < -1.5) hit *= Math.max(0.75, 1 + dh * 0.025);   // desde abajo solo asoma la cabeza
-        if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
         if (b.isHealing) hit *= 1.1;
         // (saltar, deslizarse y agacharse ya los cuenta Brain.motionAim; esto es el agachado breve de los bots en combate)
         if (b.isCrouching && !b.crouch && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
-        hit = Aim.hitChance(hit, a, b, dist, w.type, Brain.trackSkill(a));   // dónde lleva la mira ahora mismo (ai/Aim.js)
+        hit = Aim.hitChance(hit, a, b, dist, w.type, tr);            // dónde lleva la mira ahora mismo (ai/Aim.js)
+        // Cuánto cuerpo enseña y si está parado: es lo que más pesa (ai/Expose.js)
+        const view = Expose.seen(this, a, b, now), run = Math.hypot(a.vx || 0, a.vy || 0) * 20;
+        hit = Expose.chance(hit, view.f, quiet, r, tr, a.airborne || a.isShockwaving ? 0.2 : 1 - Math.min(1, run / 1.3) * 0.25);
 
         let finalDamage = 0, head = false;
         if (Math.random() < hit) {
@@ -1151,10 +1164,20 @@ export class Match {
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
-            let dmg = stats.dmg * dmgMult;
+            hsChance *= view.head ? Math.min(1.6, 1 / Math.sqrt(view.f)) : 0;   // (si solo asoma de medio arriba, más a la cabeza; si no se le ve, ninguna)
             hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
-            if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
-            finalDamage = Math.round(dmg);
+            head = Math.random() < hsChance * Brain.hsEdge(a, b, now);
+            // Lo que hace el tiro, con las reglas del jugador
+            const m = dist * 8, hs = stats.hs || 1.5;
+            let dmg;
+            if (w.type === 'SHOTGUN') {
+                const air = !!(a.airborne || a.isShockwaving), low = !!(b.crouch || b.crouched || b._slide || b.sliding);
+                const n = pelletsOn(m, shotgunSpread({ ads: dist > 0.6 && !air && !a._slide, moving: run > 0.2, air, crouch: a.crouch }), tr, head, view.f, low);
+                head = n.head > 0;
+                dmg = pelletDamage(stats.dmg, m) * (n.body + n.head * hs);
+            } else dmg = stats.dmg * rifleFalloff(m) * (head ? hs : 1);
+            if (head) a.headshots = (a.headshots || 0) + 1;
+            finalDamage = Math.max(1, Math.round(dmg));
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
         }
@@ -1184,7 +1207,7 @@ export class Match {
     isAware(a, b, dist, now) {
         if (dist < 2.5) return true;                              // lo tiene encima: lo oye
         if (now - (b.lastShotTime || 0) < 1500) return true;      // está disparando: se delata
-        const facing = (a.aimUntil && now < a.aimUntil) ? a.aimAngle : a.rotation;
+        const facing = typeof a.yaw === 'number' ? a.yaw : (a.aimUntil && now < a.aimUntil) ? a.aimAngle : a.rotation;
         if (typeof facing !== 'number' || Number.isNaN(facing)) return true;
         let diff = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) - facing) % (Math.PI * 2);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
@@ -1262,7 +1285,7 @@ export class Match {
         if (this.reload) Reload.beforeEnd(this);
         const winner = this.alivePlayers[0] || (this.deadPlayers.length > 0 ? this.deadPlayers[this.deadPlayers.length - 1] : null);
         this.phaseIndex = -1;
-        Builds.clearLater(this);   // las construcciones de la partida se borran al minuto
+        Builds.clearLater(this);   // las construcciones y el botín del suelo se borran al minuto
 
         if (winner) {
             const p = winner;
@@ -1423,10 +1446,11 @@ export class Match {
         const fireRateCooldown = 1000 / weaponConfig.fireRate;
         if (now - attacker.lastShotTime < fireRateCooldown) return;
         if (dist > weaponConfig.range) return;
+        if (!Gaze.onFoe(attacker, victim)) return;
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];
-        const baseDamage = stats.dmg;
+        const baseDamage = stats.dmg * (World.ready && weaponEntry.type === 'RIFLE' ? rifleFalloff(dist * 8) : 1);
 
         // Precisión muy alta (derribado = blanco fácil), con una caída suave por distancia.
         let accuracy = 0.9;
@@ -1965,23 +1989,8 @@ export class Match {
             winner.inventory.minis = Math.min(6, winner.inventory.minis + loser.inventory.minis);
         }
 
-        const weaponTypes = ["rifle", "shotgun"];
-        const taken = [];
-        if (!winner.isHuman && takes) weaponTypes.forEach(wt => {   // el jugador humano recoge él lo que quiera del suelo
-            const winnerWeapon = winner.inventory[wt];
-            const loserWeapon = loser.inventory[wt];
-            if (loserWeapon) {
-                if (!winnerWeapon || winner.isBetterRarity(loserWeapon.rarity, winnerWeapon.rarity)) {
-                    winner.inventory[wt] = JSON.parse(JSON.stringify(loserWeapon)); // STEAL better loot
-                    taken.push(wt);
-                }
-            }
-        });
-        if (!winner.isHuman && takes) {
-            const res = Loot.ammoOf(loser);
-            for (const t of ['RIFLE', 'SHOTGUN']) res[t] = Loot.addAmmo(winner, t, res[t] || 0);
-        }
-        Loot.dropAll(this, loser, taken);   // lo que no se queda nadie, al suelo
+        // Armas, consumibles y munición: todo al suelo. Los bots tienen que ir a por ello, como el jugador
+        Loot.dropAll(this, loser);
 
         // SIPHON: +50 HP/Shield on elimination
         const siphonAmount = takes ? 50 : 0;

@@ -5,6 +5,7 @@
 // Los datos viven en match.builds (array serializable); el índice espacial no se guarda.
 import { World } from './World.js';
 import * as Hands from './ai/Hands.js';
+import { hands as lookAtPiece } from './ai/Gaze.js';
 import * as Doors from './ai/Doors.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
@@ -128,8 +129,10 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     q.t0 = q.born = now;      // born: al colocarla (t0 vuelve a empezar al editarla, ver rebuild)
     q.done = false;
     q.phased = false;
+    if (p.isHuman) q.tight = true;   // (se sostiene solo por contacto de verdad, ver holds)
     p.materials[mat] -= BUILD_COST;
     Hands.used(p, now);
+    if (!p.isHuman) { const c = pieceCenter(q); lookAtPiece(p, c.x, c.y, now); }   // (la mira al ponerla)
     if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
@@ -359,8 +362,7 @@ export function damage(match, q, amount) {
     unregister(I, q);
     const gone = [q, ...settle(match)];
     if (q.static && lastMatch && lastMatch !== match) settle(lastMatch);
-    // (para el sonido de romper: ver PlayView.updateAmbience)
-    if (World.breaks) { const c = pieceCenter(q); World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, at: performance.now() }); }
+    noteBreak(q, gone);
     if (q.static) for (const g of gone) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);
@@ -368,6 +370,13 @@ export function damage(match, q, amount) {
         if (g._props) for (const ob of g._props) World.damageObject(ob, Infinity);   // (lo que tenía encima)
     }
     return true;
+}
+
+// (para el sonido de romper: ver PlayView.updateAmbience)
+function noteBreak(q, gone) {
+    if (!World.breaks) return;
+    const c = pieceCenter(q);
+    World.breaks.push({ x: c.x, y: c.y, z: bottomOf(q), mat: q.mat, kind: 'build', n: gone.length, pieces: q.static ? gone : null, at: performance.now() });
 }
 
 // Los edificios del mapa vuelven a estar enteros (al empezar otra partida)
@@ -415,6 +424,7 @@ function footprint(q) {
 }
 // ¿Toca el terreno? (su base a ras de suelo o por debajo en algún punto de su planta)
 function touchesGround(q) {
+    if (reshaped(q)) return shapeOnGround(q);
     let r = q.id != null ? onGround.get(q) : undefined;   // (colocada no se mueve: se mira una vez)
     if (r !== undefined && r.b === bottomOf(q)) return r.v;
     const b = bottomOf(q);
@@ -433,8 +443,73 @@ function eachNeighbour(I, q, fn) {
     }
     return false;
 }
-const yes = () => true;
-const touchesPieces = (I, q) => eachNeighbour(I, q, yes);
+const touchesPieces = (I, q) => eachNeighbour(I, q, (n) => holds(q, n));
+
+// Piezas editadas: se sostienen solo por lo que les queda. Una pared a la que se le quita la parte de
+// arriba ya no aguanta el suelo de encima; una rampa girada deja de tocar lo que tocaba. También las del
+// jugador (q.tight: al ponerlas ya se le exige contacto, ver connected): así, al romper o editar la que
+// une dos trozos, no queda ninguno flotando por estar cerca. Entre las de los bots basta ser vecinas.
+const reshaped = (q) => !q.static && !!(q.edit || q.rp || q.turned);
+const holds = (a, c) => !(reshaped(a) || reshaped(c) || ((a.tight || c.tight) && !a.static && !c.static)) || touching(a, c);
+const ALONG = [0.08, 0.25, 0.5, 0.75, 0.92], TOUCH = 0.35;   // muestras a lo largo de un canto; holgura (m)
+// Trozos macizos [z0, z1] de una pared (m) en el punto u de su largo (0..1)
+function wallSpans(q, u) {
+    const b = bottomOf(q);
+    if (!q.edit) return [[b, b + LEVEL_H]];
+    const N = 12, out = [];
+    for (let i = 0; i < N; i++) {
+        if (!solidAt(q, u, (i + 0.5) / N)) continue;
+        const z0 = b + i * LEVEL_H / N, z1 = z0 + LEVEL_H / N, last = out[out.length - 1];
+        if (last && Math.abs(last[1] - z0) < 1e-6) last[1] = z1; else out.push([z0, z1]);
+    }
+    return out;
+}
+// Altura (m) de un suelo, rampa o cono en el borde d de su casilla, a k (0..1) de su largo; null si ahí no hay
+function edgeZ(q, d, k) {
+    const e = 0.03, u = d === 1 ? 1 - e : d === 3 ? e : k, v = d === 2 ? 1 - e : d === 0 ? e : k;
+    if (q.kind === 'floor') return solidAt(q, u, v) ? bottomOf(q) : null;
+    const h = surfaceHeight(q, u, v);
+    return h === null ? null : bottomOf(q) + h;
+}
+const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= TOUCH;
+// ¿Se tocan de verdad dos piezas, con la forma que tienen ahora?
+function touching(a, c) {
+    if (a.kind !== 'wall' && c.kind === 'wall') return touching(c, a);
+    if (c.kind === 'wall') {
+        const meetZ = (A, C) => A.some(s => C.some(t => s[0] <= t[1] + 0.05 && t[0] <= s[1] + 0.05));
+        if (a.ax === c.ax && a.ex === c.ex && a.ey === c.ey) return [0.02, ...ALONG, 0.98].some(u => meetZ(wallSpans(a, u), wallSpans(c, u)));   // una encima de otra
+        const ends = (q) => [[q.ex, q.ey, 0.03], q.ax === 'h' ? [q.ex + 1, q.ey, 0.97] : [q.ex, q.ey + 1, 0.97]];
+        const shared = (A, C) => A.some(s => C.some(t => Math.min(s[1], t[1]) - Math.max(s[0], t[0]) > 0.3));   // un canto en común
+        return ends(a).some(e => ends(c).some(m => m[0] === e[0] && m[1] === e[1] && shared(wallSpans(a, e[2]), wallSpans(c, m[2]))));
+    }
+    if (a.kind === 'wall') {
+        for (let d = 0; d < 4; d++) {
+            const [ax, ex, ey] = wallEdge(c.gx, c.gy, d);
+            if (ax !== a.ax || ex !== a.ex || ey !== a.ey) continue;
+            return ALONG.some(k => { const z = edgeZ(c, d, k); return z !== null && wallSpans(a, k).some(s => z >= s[0] - TOUCH && z <= s[1] + TOUCH); });
+        }
+        return false;
+    }
+    for (let d = 0; d < 4; d++) {
+        const same = a.gx === c.gx && a.gy === c.gy;
+        if (!same && (a.gx + DIRS[d][0] !== c.gx || a.gy + DIRS[d][1] !== c.gy)) continue;
+        const o = same ? d : (d + 2) % 4;
+        if (ALONG.some(k => near(edgeZ(a, d, k), edgeZ(c, o, k)))) return true;
+    }
+    return false;
+}
+// ¿Lo que queda de una pieza editada llega al terreno?
+function shapeOnGround(q) {
+    const b = bottomOf(q);
+    if (q.kind === 'wall') return ALONG.some(k => {
+        const h = q.ax === 'h', g = World.heightAt((q.ex + (h ? k : 0)) * TILE, (q.ey + (h ? 0 : k)) * TILE);
+        return wallSpans(q, k).some(s => s[0] <= g + 0.4);
+    });
+    return ALONG.some(u => ALONG.some(v => {
+        const h = q.kind === 'floor' ? (solidAt(q, u, v) ? 0 : null) : surfaceHeight(q, u, v);
+        return h !== null && b + h <= World.heightAt((q.gx + u) * TILE, (q.gy + v) * TILE) + 0.4;
+    }));
+}
 // ¿Se puede sostener la pieza q (aún sin colocar) en la partida?
 export function supported(match, q) {
     if (q.static || touchesGround(q)) return true;
@@ -492,8 +567,9 @@ function settle(match) {
     const grounded = (q) => q.static ? q.lvl <= 0 : touchesGround(q) || (!!M && touchesPieces(M, q));
     const ok = new Set(list.filter(grounded));
     const stack = [...ok];
-    const reach = (n) => { if (!ok.has(n)) { ok.add(n); stack.push(n); } return false; };
-    while (stack.length && ok.size < list.length) eachNeighbour(I, stack.pop(), reach);
+    let from = null;
+    const reach = (n) => { if (!ok.has(n) && holds(from, n)) { ok.add(n); stack.push(n); } return false; };
+    while (stack.length && ok.size < list.length) eachNeighbour(I, from = stack.pop(), reach);
     const fallen = [];
     if (ok.size === list.length) return fallen;
     for (let i = list.length - 1; i >= 0; i--) {
@@ -554,12 +630,13 @@ export function playerIntersectsPiece(q, p) {
 }
 
 // Al acabar la partida (Match.endMatch): todas sus construcciones (las de los jugadores y los
-// bots; no las del mapa) se borran al minuto
+// bots; no las del mapa) y el botín del suelo se borran al minuto
 export function clearLater(match, ms = CLEAR_AFTER_MS) {
     if (!match || match === World.mapMatch || match._buildsClearAt) return;
     match._buildsClearAt = Date.now() + ms;
     setTimeout(() => {
         if (match.builds && match.builds.length) match.builds = match.builds.filter(q => q.static);
+        if (match.floorLoot) match.floorLoot = [];
     }, ms);
 }
 
@@ -872,9 +949,14 @@ export function rebuild(q, now = Date.now()) {
 // si la forma cambia, la pieza se reconstruye
 const shapeOf = (q) => JSON.stringify([q.edit || 0, q.rp || null, q.dir]);
 export function commitEdit(match, q, sel, strokes, now = Date.now()) {
-    const before = shapeOf(q);
+    const before = shapeOf(q), dir = q.dir;
     const why = applyEdit(match, q, sel, strokes);
-    if (!why && shapeOf(q) !== before) rebuild(q, now);
+    if (why || shapeOf(q) === before) return why;
+    if (q.dir !== dir) q.turned = true;
+    rebuild(q, now);
+    // Lo que con la forma nueva se queda sin apoyo (ella misma o lo que sostenía) se cae, como al romperse
+    const gone = settle(match);
+    if (gone.length) noteBreak(gone.includes(q) ? q : gone[0], gone);
     return why;
 }
 
@@ -1235,9 +1317,49 @@ function nearMiss(q, A, B, m) {
     return t;
 }
 
-// kind: con una pieza elegida para construir (p. ej. el suelo), solo cuentan las tuyas de ese
-// tipo (las demás ni se eligen ni tapan): la de ese tipo a la que apuntas o la más cercana a la mira.
-export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
+// La pieza que se editaría. Con una pieza elegida para construir (kind), si tienes cerca una tuya de
+// ese tipo, solo ese tipo: a la que das con la mira; si no das en ninguna, la del hueco donde se
+// construiría (la que acabas de poner); y si no, la cercana que quede más hacia donde miras.
+// Sin ninguna de ese tipo cerca, cualquiera tuya a la que apuntes.
+const EDIT_NEAR = 6;   // m del jugador a la pieza: «cerca»
+export function aimEditPiece(match, p, A, B, reach, now = Date.now(), kind = null, ray = null) {
+    if (!kind) return aimOwnPiece(match, p, A, B, reach, now);
+    const hit = aimOwnPiece(match, p, A, B, reach, now, kind, 0.3);
+    if (hit) return hit;
+    const mine = (match.builds || []).filter(q => q.kind === kind && isMine(q, p) && editGrid(q));
+    if (mine.length) {
+        if (ray) for (const c of aimTargets(match, p, kind, ray, p.rampRot || 0)) {
+            const q = mine.find(o => o.lvl === c.lvl && o.base === c.base && (kind === 'wall' ? sameWall(o, c) : o.gx === c.gx && o.gy === c.gy));
+            if (q) return q;
+        }
+        const pz = (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y)) + 1.2;
+        const d = [(B[0] - A[0]) * 8, (B[1] - A[1]) * 8, B[2] - A[2]], L = Math.hypot(...d) || 1;
+        let best = null, bc = Infinity;
+        for (const q of mine) {
+            // Coseno entre la mirada y la pieza: la de los pies, solo si no hay otra delante
+            const under = q.kind !== 'wall' && q.gx === tileOf(p.x) && q.gy === tileOf(p.y);
+            for (const c of piecePoints(q)) {
+                const w = [(c.x - p.x) * 8, (c.y - p.y) * 8, c.z - pz], m = Math.hypot(...w) || 1e-6;
+                if (m > EDIT_NEAR) continue;
+                const cos = (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / (m * L);
+                if (cos < 0 && !under) continue;             // a su espalda
+                const cost = under ? 2 - cos : 1 - cos;
+                if (cost < bc) { bc = cost; best = q; }
+            }
+        }
+        if (best) return best;
+    }
+    const any = aimOwnPiece(match, p, A, B, reach, now);
+    if (any && canEdit(any, p) && editGrid(any)) return any;
+    return aimOwnPiece(match, p, A, B, reach, now, kind, 3) || any;
+}
+// La pared q está en el borde c.dir de la casilla (c.gx, c.gy)
+const sameWall = (q, c) => (q.gx === c.gx && q.gy === c.gy && q.dir === c.dir)
+    || (q.gx === c.gx + DIRS[c.dir][0] && q.gy === c.gy + DIRS[c.dir][1] && q.dir === (c.dir + 2) % 4);
+
+// kind: solo cuentan las tuyas de ese tipo (las demás ni se eligen ni tapan). miss = cuánto puede
+// pasar la mira de la pieza sin darle (m).
+export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null, miss = 1.5) {
     if (!match || !match.builds || !match.builds.length) return null;
     const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
     const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
@@ -1249,7 +1371,7 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null
     const S0 = [A[0] + (B[0] - A[0]) * ts, A[1] + (B[1] - A[1]) * ts, A[2] + (B[2] - A[2]) * ts];
     const segLen = len * (1 - ts);
     const near = (q) => { const c = pieceCenter(q); return Math.hypot(c.x - p.x, c.y - p.y) <= reach; };
-    const ok = (q) => isMine(q, p) && editGrid(q) && near(q) && (!kind || q.kind === kind);
+    const ok = (q) => canEdit(q, p) && editGrid(q) && near(q) && (!kind || q.kind === kind);
     const hits = [];
     for (const q of match.builds) {
         if (isOpen(q, now) || (kind && !ok(q))) continue;
@@ -1287,12 +1409,12 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null
             }
             return first.q;
         }
-        if (!isMine(first.q, p)) return first.q;     // otra pieza delante: es esa (y no se puede)
+        if (!canEdit(first.q, p)) return first.q;     // otra pieza delante: es esa (y no se puede)
     }
     // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
     // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
     // La que pisas solo gana si no hay otra cerca de la mira
-    let best = first && first.t < 10 ? first.q : null, bd = kind ? 3 : 1.5;
+    let best = first && first.t < 10 ? first.q : null, bd = miss;
     for (const q of match.builds) {
         if (!ok(q)) continue;
         const extra = under(q) ? 0.8 : 0;
@@ -1334,6 +1456,7 @@ export const seeThrough = (q, p) => !!p && q.editBy === p.id && (q.kind === 'ram
 export const sightSkip = (p, also = null) => (q) => seeThrough(q, p) || (also ? also(q) : false);
 
 export const isMine = (q, p) => !q.static && (q.owner === p.id || (p.team != null && q.team === p.team));
+export const canEdit = (q, p) => isMine(q, p) || !!q.free;   // (free: las del mapa que edita cualquiera, mapBuilds.js)
 
 // ---------- Edificios del mapa (paredes, suelos y escaleras de los interiores) ----------
 // World.mapMatch = { builds: [...] } con piezas en el mismo formato (static: true, base = suelo del
@@ -1375,7 +1498,7 @@ export const BODY_H = 2.07;   // (jugadores al 72 %)
 export const DUCK_H = 1.3;
 // Agachado y deslizándose: caben por el hueco de una casilla de pared (1,33 m) aunque pisen un suelo (0,2 m)
 export const CROUCH_H = 1.1, SLIDE_H = 0.95;
-export const bodyHeight = (p) => !p.isHuman ? BODY_H : p.sliding ? SLIDE_H : p.crouched ? CROUCH_H : BODY_H;
+export const bodyHeight = (p) => p.sliding || p._slide ? SLIDE_H : p.crouched || (!p.isHuman && p.crouch) ? CROUCH_H : BODY_H;   // (bots: crouch y _slide)
 const PROBES = [0.15, 0.5, 1.0, 1.7, 2.2], PROBES_CROUCH = [0.15, 0.5, 0.8, CROUCH_H], PROBES_SLIDE = [0.15, 0.5, SLIDE_H];
 const ARM_IN = 0.55;   // los hombros se encogen contra el canto de las piezas editadas y las rampas (× BODY_R)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D

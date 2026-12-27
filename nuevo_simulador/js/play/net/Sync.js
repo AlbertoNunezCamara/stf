@@ -59,6 +59,12 @@ export class KeyedDiff {
     // quant = { campo: fn } para redondear antes de comparar (p. ej. materiales a enteros)
     constructor(skip = [], quant = {}) { this.skip = new Set(skip); this.quant = quant; this.sent = new Map(); }
     reset() { this.sent.clear(); }
+    clone() {
+        const c = new KeyedDiff([], this.quant);
+        c.skip = this.skip;
+        for (const [k, m] of this.sent) c.sent.set(k, new Map(m));
+        return c;
+    }
     diff(items, keyOf, fieldsOf = null) {
         let ch = null;
         const seen = new Set();

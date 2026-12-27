@@ -7,10 +7,12 @@
 //    una roca enorme; los malos a veces sí. Romper una pared de casa saca al que se esconde dentro.
 
 import * as Hands from './Hands.js';
+import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { WEAPONS } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
+import { PICKAXE_R } from '../reach.js';
 
 const S = 8;                     // metros por unidad de mapa
 const PICK_DMG = 50;             // daño de un golpe de pico (como el humano)
@@ -26,25 +28,37 @@ export function farmTarget(p, r) {
     if (ob) return { obj: ob, mat: ob.mat || r.mat };
     const z = zOf(p);
     const h = Builds.mapHit(r.x, r.y, z + 1.2, r.rx + (r.rx - r.x) * 0.5, r.ry + (r.ry - r.y) * 0.5, z + 1.2);
-    if (h && h.piece && h.piece.static && h.piece.hp > 0) return { piece: h.piece, mat: h.piece.mat || r.mat };
+    if (h && h.piece && h.piece.static && h.piece.hp > 0) return { piece: h.piece, mat: h.piece.mat || r.mat, hx: r.x + (r.rx - r.x) * 1.5 * h.t, hy: r.y + (r.ry - r.y) * 1.5 * h.t };
     return null;
+}
+// ¿Le llega el pico a la pared? (al jugador, 2,8 m; los objetos sueltos ya los tiene pegados)
+export function inReach(p, f) {
+    const q = f.piece;
+    if (!q || !q.ax) return true;
+    const T = Builds.TILE, h = q.ax === 'h', a = h ? q.ex * T : q.ey * T, along = h ? p.x : p.y;
+    const off = Math.max(a - along, 0, along - a - T), side = h ? q.ey * T - p.y : q.ex * T - p.x;
+    return Math.hypot(off, side) <= PICKAXE_R;
 }
 
 const targetAlive = (f) => f.obj ? f.obj.alive : f.piece ? f.piece.hp > 0 : true;
 
-// Cada tick que está picando: el material entra poco a poco (como antes) y el daño va a golpes.
-// Devuelve el material ganado (0 si lo que picaba ya no está).
-export function farmTick(p, f, rate) {
-    if (!f || (!f.obj && !f.piece)) return rate;          // recurso sin objeto (terreno): como siempre
-    if (!targetAlive(f)) { f.until = 0; return 0; }
-    const gain = PICK_GAIN[f.mat] || 5;
-    f.dmg = (f.dmg || 0) + rate * PICK_DMG / gain;
-    if (f.dmg >= PICK_DMG) {
-        f.dmg -= PICK_DMG;
-        const broke = f.obj ? World.damageObject(f.obj, PICK_DMG) : Builds.damageMap(f.piece, PICK_DMG);
+// Cada tick que está picando: un golpe cada SWING_MS, con lo mismo que saca el jugador (play/Human.js, swing).
+// Al primer golpe a algo le sale el punto débil; acertarlo en los siguientes da el doble de daño y de material:
+// los que gestionan bien los recursos casi siempre, los demás a ratos. Devuelve el material ganado
+const SWING_MS = 420;
+export function farmTick(p, f, mat, dt = 50) {
+    const on = f && (f.obj || f.piece);
+    if (on && !targetAlive(f)) { f.until = 0; return 0; }
+    p._swingT = (p._swingT || 0) + dt;
+    if (p._swingT < SWING_MS) return 0;
+    p._swingT -= SWING_MS;
+    const crit = on && f.hits > 0 && rnd() < 0.2 + stat(p, 'resources') * 0.5 + stat(p, 'aim') * 0.2, k = crit ? 2 : 1;
+    if (on) {
+        f.hits = (f.hits || 0) + 1;
+        const broke = f.obj ? World.damageObject(f.obj, PICK_DMG * k) : Builds.damageMap(f.piece, PICK_DMG * k);
         if (broke) { f.until = 0; p.buildAction = f.obj ? `Rompe ${f.obj.name || 'un objeto'}` : 'Rompe una pared'; p.buildActionAt = Date.now(); }
     }
-    return rate;
+    return (PICK_GAIN[mat] || 12) * k;
 }
 
 // ---------- lo que tapa al rival ----------
@@ -111,6 +125,7 @@ export function fireAtCover(match, p, e, now) {
     if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + 500; p.lastWeaponUsed = w.type; return true; }
     if (!Hands.armed(p, w.type, now)) return true;
     if (now - (p.lastShotTime || 0) < 1000 / cfg.fireRate) return true;
+    if (!Gaze.at(p, pos.x, pos.y, now)) return true;
     const dmg = cfg.stats[w.rarity].dmg;
     const broke = c.ob.obj ? World.damageObject(c.ob.obj, dmg) : Builds.damageMap(c.ob.piece, dmg);
     match.bullets.push({

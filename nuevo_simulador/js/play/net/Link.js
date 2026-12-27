@@ -20,6 +20,17 @@ export function newCode(n = 5) {
     for (let i = 0; i < n; i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
     return s;
 }
+// Identifica a cada persona de la sala: si vuelve a entrar (recarga, corte), el anfitrión le
+// devuelve su plaza. En la prueba local cada pestaña es una persona (sessionStorage)
+export function deviceToken(key) {
+    try {
+        const store = localMode() ? sessionStorage : localStorage;
+        let t = store.getItem(key);
+        if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); store.setItem(key, t); }
+        return t;
+    } catch (e) { return deviceToken.tmp || (deviceToken.tmp = Math.random().toString(36).slice(2)); }
+}
+
 export const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 
 let peerJs = null;
@@ -99,24 +110,28 @@ function localLink(code, me, other) {
     };
 }
 
-// Anfitrión: abre la sala y avisa con onGuest(link) cuando entra alguien (solo uno a la vez).
-// code: reabrir la sala con el mismo código (la página se ha recargado: el invitado reintenta con
-// ese). takeover: una conexión nueva no se rechaza aunque ya haya otra (quien llama decide si es el
-// mismo invitado que vuelve, p. ej. tras recargar su página, y cierra la vieja).
-export async function openRoom({ onGuest, onStatus = () => { }, code: wanted = null, takeover = false }) {
+// Anfitrión: abre la sala y avisa con onGuest(link) cada vez que entra alguien (hasta max a la vez;
+// a los demás, «sala llena»).
+// code: reabrir la sala con el mismo código (la página se ha recargado: los invitados reintentan con
+// ese). takeover: no se rechaza ninguna conexión nueva (quien llama decide si es alguien que vuelve,
+// p. ej. tras recargar su página, y cierra la vieja, o si la sala está llena).
+export async function openRoom({ onGuest, onStatus = () => { }, code: wanted = null, takeover = false, max = 1 }) {
     if (localMode()) {
         const code = wanted || newCode();
         const ch = new BroadcastChannel('stf-net-' + code);
-        let taken = false;
+        let open = 0;
         ch.onmessage = (e) => {
-            if (!e.data || e.data.to !== 'host' || !e.data.knock || (taken && !takeover)) return;
-            taken = true;
+            if (!e.data || e.data.to !== 'host' || !e.data.knock) return;
             // (cada conexión con su nombre: si el invitado vuelve a entrar, cerrar la vieja no corta la nueva)
             const cid = e.data.cid || 'guest';
+            if (open >= max && !takeover) { ch.postMessage({ to: cid, full: true }); return; }
+            open++;
             ch.postMessage({ to: cid, welcome: true });
-            onGuest(localLink(code, 'h-' + cid, cid));
+            const link = localLink(code, 'h-' + cid, cid);
+            link.onClose(() => { open--; });
+            onGuest(link);
         };
-        return { code, close() { ch.close(); }, reopen() { taken = false; } };
+        return { code, close() { ch.close(); }, reopen() { } };
     }
     const Peer = await loadPeerJs();
     // El código de antes puede tardar unos segundos en quedar libre en el servidor de salas
@@ -132,15 +147,15 @@ export async function openRoom({ onGuest, onStatus = () => { }, code: wanted = n
             });
         });
         if (!ok) { peer.destroy(); continue; }
-        let current = null;
+        const conns = new Set();
         peer.on('connection', (conn) => {
-            if (current && !takeover) { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); return; }
-            current = conn;
+            if (conns.size >= max && !takeover) { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); return; }
+            conns.add(conn);
             conn.on('open', () => onGuest(wrapPeerConn(conn, null)));
-            conn.on('close', () => { if (current === conn) current = null; });
+            conn.on('close', () => conns.delete(conn));
         });
         peer.on('disconnected', () => { onStatus('Sin conexión con el servidor de salas (la partida sigue)'); try { peer.reconnect(); } catch (e) { /* nada */ } });
-        return { code, close() { peer.destroy(); }, reopen() { current = null; } };
+        return { code, close() { peer.destroy(); }, reopen() { } };
     }
     throw new Error('No se pudo crear la sala, inténtalo otra vez');
 }
@@ -155,7 +170,9 @@ export async function joinRoom(code) {
             const timer = setTimeout(() => { ch.close(); reject(new Error('No hay ninguna sala con ese código')); }, 3000);
             const cid = 'g-' + Math.random().toString(36).slice(2, 9);
             ch.onmessage = (e) => {
-                if (!e.data || e.data.to !== cid || !e.data.welcome) return;
+                if (!e.data || e.data.to !== cid) return;
+                if (e.data.full) { clearTimeout(timer); ch.close(); reject(new Error('La sala está llena')); return; }
+                if (!e.data.welcome) return;
                 clearTimeout(timer); ch.close();
                 resolve(localLink(code, cid, 'h-' + cid));
             };

@@ -42,7 +42,7 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 41_nube_abrir | la nube de Nimbo |
 | 44_ala_rival / 45_aterrizar_rival | un rival abre el ala lejos / aterriza cerca |
 | 46_editar_marcar / 47_editar_confirmar / 48_editar_restablecer | editar tus piezas |
-| 49_editar_rival | un rival edita cerca |
+| 49_editar_rival | (sin usar: sonaba a tuercas; un rival que edita suena ahora con `impactWood_light` de Kenney) |
 | 50_bala_roza (y _b) | bala de un rival que te pasa rozando |
 | 51_escudo_rival_roto / 52_rival_derribado | rompes el escudo de un rival / lo derribas en dúos |
 | 53_cura_lista | termina tu cura |

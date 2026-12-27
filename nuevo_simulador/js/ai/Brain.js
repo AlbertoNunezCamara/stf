@@ -19,6 +19,7 @@ import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Breaks from './Breaks.js';
 import * as Loot from '../Loot.js';
+import { REVIVE_R } from '../reach.js';
 import * as Edits from './Edits.js';
 import * as Boxfight from './Boxfight.js';
 import * as Counter from './Counter.js';
@@ -189,7 +190,7 @@ export function perceive(match, p, now) {
     const busy = p.isHealing || p.isOpeningChest || p.isFarming;
     const range = 11 + per * 12 + perP * 5;             // 90-185 m (los pros, hasta 225 m)
     const half = (68 + per * 32 + perP * 20) * Math.PI / 180 * (busy ? 0.65 + perP * 0.2 : 1);
-    let facing = p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
+    let facing = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
     if (!(p.aimUntil && now < p.aimUntil) && Math.hypot(p.vx || 0, p.vy || 0) < 0.01) {
         // Parado (aguantando, en su caja, picando...): va mirando alrededor, y sobre todo hacia
         // donde sabe que hay rivales
@@ -1828,7 +1829,7 @@ function actInner(match, p, now) {
             if (!mate || !mate.isKnocked) { g.done = true; p.isReviving = false; return null; }
             const d = hyp(p.x, p.y, mate.x, mate.y);
             if (mate.carriedBy != null) { p.isReviving = false; selfDefense(); return d > 1 ? { x: mate.x, y: mate.y } : null; }   // (se lo llevan a cuestas)
-            if (d > (Pair.covers(p) ? 0.45 : 1.2)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
+            if (d > (Pair.covers(p) ? 0.45 : REVIVE_R)) { p.isReviving = false; selfDefense(); return { x: mate.x, y: mate.y }; }
             // Con un rival cerca, primero se tapa (los buenos); luego reanima
             if (threat && td < 7 && p.totalMaterials >= 40 && Builds.enclosure(match, p).walls < 3 && rnd() < 0.4 + st(p, 'composure') * 0.6) {
                 p.isBoxed = true; p.boxTimer = 3000;
@@ -2299,13 +2300,14 @@ function farmMove(match, p, b, g, now, inZone) {
         const mat = (tgt && tgt.mat) || r.mat;
         // Tanda: hasta acercarse a lo que quiere llevar (los que gestionan bien, más larga)
         const short = Math.max(0, ((b.ctx && b.ctx.matTarget) || 400) - p.totalMaterials);
-        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
+        f = b.farm = { x: r.x, y: r.y, mat, obj: tgt && tgt.obj, piece: tgt && tgt.piece, hx: tgt && tgt.hx, hy: tgt && tgt.hy, until: now + 5000 + res * 7000, goal: (m[mat] || 0) + clamp(short, 80, 400) * (0.6 + res * 0.5) };
     }
-    p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35;
+    p.isFarming = hyp(f.x, f.y, p.x, p.y) < 0.35 && Breaks.inReach(p, f);
     p._farm = f;
     // Va hacia lo que quiere picar y no se acerca (algo en medio): busca otra cosa
     if (!p.isFarming) {
-        const d = hyp(f.x, f.y, p.x, p.y);
+        let d = hyp(f.x, f.y, p.x, p.y);
+        if (d < 0.08 && f.hx != null) { f.x = f.hx; f.y = f.hy; f.hx = f.bestD = null; d = hyp(f.x, f.y, p.x, p.y); }   // (en su sitio y el pico no llega: se arrima a la pared)
         if (f.bestD == null || d < f.bestD - 0.05) { f.bestD = d; f.bestT = now; }
         else if (now - f.bestT > 2500) { b.farm = null; g.done = true; b.farmBlock = now + 2000; return null; }
     }
@@ -2423,6 +2425,34 @@ function healTick(match, p, b, now) {
     const note = (text) => { if (!b.healSaid || now - b.healSaid > 4000) { b.healSaid = now; b.history.unshift({ t: now, text }); if (b.history.length > 6) b.history.length = 6; } };
     if (p.isHealing) Heal.watch(match, p, b, now, foes, note); else b.healWalls = null;
     Heal.splash(match, p, b, now, foes.some(f => hyp(p.x, p.y, f.x, f.y) < 10));
+}
+
+// Curarse andando (despacio, como el jugador): fuera de la tormenta, a cubierto si le ven y no puede taparse,
+// o hacia su sitio de la zona si está al descubierto y no hay nadie cerca. null: se queda quieto (en su caja)
+export function healWalk(match, p, now) {
+    const b = brainOf(p), s = match.storm;
+    if (p.isHuman || p._mantle || p.isKnocked || p.isShockwaving) return null;
+    if (now >= (b.healGoAt || 0)) {
+        b.healGoAt = now + 250;
+        let to = null, foe = null, fd = 12;
+        for (const m of b.mem.values()) if (m.by !== 'intuición' && !m.ref.isKnocked && m.ref.alive && now - m.t < 4000) { const d = hyp(p.x, p.y, m.x, m.y); if (d < fd) { fd = d; foe = m; } }
+        if (!b.healWit2 || b.healWit2.at !== p._healStart) b.healWit2 = { at: p._healStart, yes: rnd() < 0.3 + st(p, 'positioning') * 0.7 };
+        if (p.inStorm) to = freeEntry(match, p, b, now) || safePoint(match, p);
+        else if (b.healWit2.yes && Builds.enclosure(match, p).walls < 2) {
+            if (foe) {
+                if ((p.totalMaterials || 0) < 20 && !Heal.outOfSight(match, p, foe, now)) {
+                    if (!b.cover || now > b.cover.until) {
+                        const c = World.findCover(p.x, p.y, foe.x, foe.y, 3, coverFilter(p, b, now, (x, y) => hyp(x, y, s.x, s.y) <= s.radius - 0.8));
+                        b.cover = c ? { x: c.x, y: c.y, until: now + 2500 } : null;
+                    }
+                    if (b.cover && hyp(b.cover.x, b.cover.y, p.x, p.y) > 0.2) to = b.cover;
+                } else if ((p.totalMaterials || 0) >= 20 && b.healGo) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 2500); }
+            } else if (b.rot && hyp(p.x, p.y, b.rot.x, b.rot.y) > 1.2 && !inNextZone(match, p.x, p.y, 0.5)) to = b.rot;
+        }
+        b.healGo = to && { x: to.x, y: to.y };
+    }
+    if (b.healGo) { p.isBoxed = false; p.boxTimer = 0; }
+    return b.healGo;
 }
 
 function healMove(match, p, b, threat, td, now, inZone) {

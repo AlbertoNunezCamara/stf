@@ -8,6 +8,7 @@
 // que está), p._thru = { q, at, inn, close } (la que acaba de cruzar).
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import { DOOR_R } from '../reach.js';
 
 const st = (p, k) => Builds.stat(p, k);       // (Builds también importa este módulo: nada suyo al cargar)
 const OPEN_MS = 220;                      // hasta que la hoja deja sitio (gira en 350 ms)
@@ -51,7 +52,7 @@ export function ahead(p, dx, dy, now) {
     const k = st(p, 'movement'), L = Math.hypot(dx, dy);
     if (k < 0.55 || L < 0.01 || !World.doors) return;
     const o = near(p.x + dx / L * 0.25, p.y + dy / L * 0.25, zOf(p), 0.3);
-    if (!o || !o.q.shut) return;
+    if (!o || !o.q.shut || hyp(o.x, o.y, p.x, p.y) > DOOR_R) return;   // (a mano, como el jugador)
     const R = 0.12 + k * 0.22, w = Builds.segmentHit(World.mapMatch, p.x, p.y, zOf(p) + 1, p.x + dx / L * R, p.y + dy / L * R, zOf(p) + 1, now, q => q !== o.q);
     if (!w || !World.doors.openOf(o.q, p)) return;
     p._door = { until: 0 };
@@ -74,6 +75,7 @@ export function tick(match, p, b, now) {
     const d = hyp(p.x, p.y, T.o.x, T.o.y), g = b.goal && b.goal.type;
     if (T.o.q.shut || now - T.at > 2500 || d > 0.75) { p._thru = null; return; }
     if (d < 0.2) return;                                     // (con sitio para que gire la hoja)
+    if (d > DOOR_R) { p._thru = null; return; }              // (ya no llega)
     if (T.close === null) T.close = wants(match, p, b, T.inn, g, now);
     if (!T.close) { p._thru = null; return; }
     for (const q of match.alivePlayers) if (q !== p && hyp(q.x, q.y, T.o.x, T.o.y) < 0.2) return;   // (hay alguien en medio)
