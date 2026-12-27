@@ -7,10 +7,12 @@
 //    una roca enorme; los malos a veces sí. Romper una pared de casa saca al que se esconde dentro.
 
 import * as Hands from './Hands.js';
+import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { WEAPONS } from '../constants_utils.js';
 import { rangeOf } from './Range.js';
+import { PICKAXE_R } from '../reach.js';
 
 const S = 8;                     // metros por unidad de mapa
 const PICK_DMG = 50;             // daño de un golpe de pico (como el humano)
@@ -26,8 +28,16 @@ export function farmTarget(p, r) {
     if (ob) return { obj: ob, mat: ob.mat || r.mat };
     const z = zOf(p);
     const h = Builds.mapHit(r.x, r.y, z + 1.2, r.rx + (r.rx - r.x) * 0.5, r.ry + (r.ry - r.y) * 0.5, z + 1.2);
-    if (h && h.piece && h.piece.static && h.piece.hp > 0) return { piece: h.piece, mat: h.piece.mat || r.mat };
+    if (h && h.piece && h.piece.static && h.piece.hp > 0) return { piece: h.piece, mat: h.piece.mat || r.mat, hx: r.x + (r.rx - r.x) * 1.5 * h.t, hy: r.y + (r.ry - r.y) * 1.5 * h.t };
     return null;
+}
+// ¿Le llega el pico a la pared? (al jugador, 2,8 m; los objetos sueltos ya los tiene pegados)
+export function inReach(p, f) {
+    const q = f.piece;
+    if (!q || !q.ax) return true;
+    const T = Builds.TILE, h = q.ax === 'h', a = h ? q.ex * T : q.ey * T, along = h ? p.x : p.y;
+    const off = Math.max(a - along, 0, along - a - T), side = h ? q.ey * T - p.y : q.ex * T - p.x;
+    return Math.hypot(off, side) <= PICKAXE_R;
 }
 
 const targetAlive = (f) => f.obj ? f.obj.alive : f.piece ? f.piece.hp > 0 : true;
@@ -111,6 +121,7 @@ export function fireAtCover(match, p, e, now) {
     if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + 500; p.lastWeaponUsed = w.type; return true; }
     if (!Hands.armed(p, w.type, now)) return true;
     if (now - (p.lastShotTime || 0) < 1000 / cfg.fireRate) return true;
+    if (!Gaze.at(p, pos.x, pos.y, now)) return true;
     const dmg = cfg.stats[w.rarity].dmg;
     const broke = c.ob.obj ? World.damageObject(c.ob.obj, dmg) : Builds.damageMap(c.ob.piece, dmg);
     match.bullets.push({

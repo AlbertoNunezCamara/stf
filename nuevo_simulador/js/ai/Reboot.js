@@ -4,13 +4,14 @@
 // qué rivales sabe que hay por allí (solo los que ha visto u oído). Si sale a cuenta, va decidido (no
 // cambia de idea a cada segundo); si no, sigue con su partida, y con la tarjeta ya cogida lo vuelve a
 // mirar cuando se despeja. Quien lee mejor la partida mide mejor el riesgo.
+import { VAN_R } from '../reach.js';
 import * as Builds from '../Builds.js';
 import { st, stormEdgeTime } from './Brain.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const SPEED = 1.05;      // unidades/s yendo a pie con prisa (algo menos que corriendo: hay rodeos)
-const NEAR_VAN = 1.5;    // desde aquí se puede reanimar
+const NEAR_VAN = VAN_R;  // desde aquí se puede reanimar
 const seen = (m, now) => m.seenT && now - m.seenT < 700;
 
 export const cardOf = (match, mate) => (match.floorLoot || []).find(it => it.loot.type === 'CARD' && it.loot.owner === mate.id) || null;

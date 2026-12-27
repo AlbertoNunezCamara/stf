@@ -5,6 +5,7 @@
 // Los datos viven en match.builds (array serializable); el índice espacial no se guarda.
 import { World } from './World.js';
 import * as Hands from './ai/Hands.js';
+import { hands as lookAtPiece } from './ai/Gaze.js';
 import * as Doors from './ai/Doors.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
@@ -131,6 +132,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (p.isHuman) q.tight = true;   // (se sostiene solo por contacto de verdad, ver holds)
     p.materials[mat] -= BUILD_COST;
     Hands.used(p, now);
+    if (!p.isHuman) { const c = pieceCenter(q); lookAtPiece(p, c.x, c.y, now); }   // (la mira al ponerla)
     if (p.globalPlayer) p.globalPlayer.matsSpent = (p.globalPlayer.matsSpent || 0) + BUILD_COST;   // (estadísticas del torneo)
     p.buildsPlaced = (p.buildsPlaced || 0) + 1;
     if (match.noises && (!p._lastBuildNoise || now - p._lastBuildNoise > 400)) {
@@ -1347,7 +1349,7 @@ export function aimEditPiece(match, p, A, B, reach, now = Date.now(), kind = nul
         if (best) return best;
     }
     const any = aimOwnPiece(match, p, A, B, reach, now);
-    if (any && isMine(any, p) && editGrid(any)) return any;
+    if (any && canEdit(any, p) && editGrid(any)) return any;
     return aimOwnPiece(match, p, A, B, reach, now, kind, 3) || any;
 }
 // La pared q está en el borde c.dir de la casilla (c.gx, c.gy)

@@ -10,6 +10,7 @@ import * as Breaks from './ai/Breaks.js';
 import * as Heal from './ai/Heal.js';
 import * as Foresee from './ai/Foresee.js';
 import * as Pair from './ai/Pair.js';
+import * as Gaze from './ai/Gaze.js';
 import * as Landing from './ai/Landing.js';
 import * as Respawn from './ai/Respawn.js';
 import * as Escape from './ai/Escape.js';
@@ -582,6 +583,7 @@ export class MatchPlayer {
                 if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
+                moveSpeed *= Gaze.pace(this, angle);   // (encarado y yendo hacia atrás, más despacio: ai/Gaze.js)
 
                 // Terrain Height Penalty
                 const curH = getHeight(this.x, this.y);

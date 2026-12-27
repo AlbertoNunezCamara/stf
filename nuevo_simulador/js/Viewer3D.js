@@ -926,12 +926,14 @@ export class Viewer3D {
             let desired = a.heading;
             const aimTarget = this.findAimTarget(match, p, now);
             const fighting = typeof p.aimAngle === 'number' && now < (p.aimUntil || 0);
-            if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
+            const eyes = !p.isHuman && typeof p.yaw === 'number';   // (los bots: hacia donde miran de verdad, ai/Gaze.js)
+            if (eyes) desired = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
+            else if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
             else if (fighting) desired = Math.atan2(Math.cos(p.aimAngle), Math.sin(p.aimAngle));
             else if (move > 0.002) desired = Math.atan2(a.pos.x - prev.x, a.pos.z - prev.z);
             let diff = desired - a.heading;
             diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-            a.heading += diff * Math.min(1, dt * (aimTarget || now - (p.lastShotTime || 0) < 600 ? 24 : 10));   // al disparar se gira en seguida
+            a.heading += diff * Math.min(1, dt * (eyes || aimTarget || now - (p.lastShotTime || 0) < 600 ? 24 : 10));   // al disparar se gira en seguida
 
             a.group.position.copy(a.pos);
             a.group.rotation.y = a.heading;

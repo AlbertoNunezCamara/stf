@@ -4292,7 +4292,7 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
                 // Hacia dónde mira (apunta al disparar, si no hacia donde camina)
                 const now2d = Date.now();
                 const sp = Math.hypot(p.vx || 0, p.vy || 0);
-                const ang = p.aimUntil && now2d < p.aimUntil ? p.aimAngle : (sp > 0.004 ? Math.atan2(p.vy, p.vx) : p._face2d);
+                const ang = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now2d < p.aimUntil ? p.aimAngle : (sp > 0.004 ? Math.atan2(p.vy, p.vx) : p._face2d);
                 if (typeof ang === 'number' && !Number.isNaN(ang)) {
                     p._face2d = ang;
                     const r0 = iconRadius + 1 / mapZoom, r1 = iconRadius + 5 / mapZoom;
