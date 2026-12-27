@@ -8,7 +8,7 @@
 // De media aciertan lo mismo que con la fórmula anterior (NORM, medido en partidas): cambia cuándo fallan.
 //
 // p._aim = { id, t, x, y, bx, by, v, err, n, fresh } (solo números: va en el guardado de la partida)
-//   err: ángulo (rad) entre la mira y el blanco; v: giro que cree que lleva el blanco; n: pulso
+//   err: ángulo (rad) entre la mira y el blanco; v: giro que cree que lleva el blanco; n: pulso; q: s que lleva apuntándole parado (Expose.js)
 
 import * as Read from './Read.js';
 
@@ -26,12 +26,13 @@ export function track(a, b, tr, now, reacting = false) {
     const dt = (now - s.t) / 1000;
     if (dt <= 0) return s;
     // (si ha leído por dónde se asoma y sale por ahí, ya le esperaba: la mira sale más cerca; ai/Read.js)
-    if (dt > LOST_MS / 1000) { s.err = flick() * 0.7 * Read.preaim(a, b, s.bx, s.by); s.v = 0; }
+    if (dt > LOST_MS / 1000) { s.q = 0; s.err = flick() * 0.7 * Read.preaim(a, b, s.bx, s.by); s.v = 0; }
     else {
         // Giro del blanco visto desde el tirador; lo que se mueve uno mismo lo compensa casi todo
         const px = -Math.sin(th), py = Math.cos(th);
         const lat = ((b.x - s.bx) - (a.x - s.x) * 0.4) * px + ((b.y - s.by) - (a.y - s.y) * 0.4) * py;
         const w = Math.max(-6, Math.min(6, lat / Math.max(0.3, d) / dt));
+        s.q = !reacting && !b.airborne && Math.hypot(b.x - s.bx, b.y - s.by) / dt < 0.12 ? (s.q || 0) + dt : 0;
         if (reacting) s.err += w * dt;                 // (aún no ha reaccionado: no le sigue)
         else {
             s.v += (w - s.v) * (1 - Math.exp(-dt / lerp(0.42, 0.18, tr)));

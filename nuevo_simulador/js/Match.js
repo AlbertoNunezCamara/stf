@@ -14,6 +14,7 @@ import * as High from './ai/High.js';
 import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
+import * as Expose from './ai/Expose.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -800,6 +801,7 @@ export class Match {
         // suya) o se rompe a tiros (si es del rival y va a por él).
         if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
         const shooters = this.alivePlayers.slice();
+        Expose.tick(shooters, now);
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
@@ -1121,6 +1123,8 @@ export class Match {
             if (now - (a.lastShotTime || 0) < 320) return; // pausa táctica de ráfaga
             a._spray = 0;
         }
+        const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
+        if (now - (a.lastShotTime || 0) > 350 && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
         let hit, dmgMult = 1;
@@ -1140,13 +1144,15 @@ export class Match {
         const dh = (a.z ?? 0) - (b.z ?? 0);
         if (dh > 1.5) hit *= 1 + Math.min(0.3, dh * 0.03);           // desde arriba
         else if (dh < -1.5) hit *= Math.max(0.75, 1 + dh * 0.025);   // desde abajo solo asoma la cabeza
-        if (World.bodyCovered(b, a)) hit *= 0.55;                    // tras un coche, muro, roca...
         if (b.isHealing) hit *= 1.1;
         // (saltar, deslizarse y agacharse ya los cuenta Brain.motionAim; esto es el agachado breve de los bots en combate)
         if (b.isCrouching && !b.crouch && now < (b._crouchUntil || 0)) hit *= 0.90; // agachado reduce silueta
         hit *= Brain.shotEdge(a, b);                                 // ventaja mecánica de los pros (ai/Brain.js)
         hit = Math.max(0.03, Math.min(0.95, hit));
-        hit = Aim.hitChance(hit, a, b, dist, w.type, Brain.trackSkill(a));   // dónde lleva la mira ahora mismo (ai/Aim.js)
+        hit = Aim.hitChance(hit, a, b, dist, w.type, tr);            // dónde lleva la mira ahora mismo (ai/Aim.js)
+        // Cuánto cuerpo enseña y si está parado: es lo que más pesa (ai/Expose.js)
+        const view = Expose.seen(this, a, b, now), run = Math.hypot(a.vx || 0, a.vy || 0) * 20;
+        hit = Expose.chance(hit, view.f, quiet, r, tr, a.airborne || a.isShockwaving ? 0.2 : 1 - Math.min(1, run / 1.3) * 0.25);
 
         let finalDamage = 0, head = false;
         if (Math.random() < hit) {
@@ -1155,6 +1161,7 @@ export class Match {
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             let dmg = stats.dmg * dmgMult;
+            hsChance *= view.head ? Math.min(1.6, 1 / Math.sqrt(view.f)) : 0;   // (si solo asoma de medio arriba, más a la cabeza; si no se le ve, ninguna)
             hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
             if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
             finalDamage = Math.round(dmg);
