@@ -74,7 +74,7 @@ export const isDowned = (a) => !!a.p.isKnocked || !!a.dn;
 export function poseDowned(actors, dt, now) {
     for (const a of actors.values()) {
         const p = a.p, sk = a.sk;
-        if (!sk) continue;
+        if (!sk || a.dying) continue;      // (eliminado: la postura la lleva DeathDrone3D)
         if (!a.group.visible || (!p.isKnocked && !a.dn)) { if (!a.group.visible) a.dn = null; continue; }
         const s = a.dn || (a.dn = { k: 0, w: 0, ph: 0, go: 0, last: a.group.position.clone() });
         const by = p.isKnocked && p.carriedBy != null ? actors.get(p.carriedBy) : null, car = by && by.sk && by.group.visible ? by : null;

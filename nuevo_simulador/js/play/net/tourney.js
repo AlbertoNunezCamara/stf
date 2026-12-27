@@ -1165,13 +1165,14 @@ function guestWatch() {
     const duo = !!gMe.team, mate = duo ? gMe.teammate : null;
     const won = teamStanding() && gMatch.phaseIndex === -1;
     if (teamStanding() && !won) return;
+    if (playOpen && view.dying(gMe)) return;   // (primero, el farol se lo lleva: DeathDrone3D)
     endShown = true;
     const hist = duo && gMe.teamRef && (gMe.teamRef.matchHistory || []).find(x => x.matchId === gMe.teamRef.matchId);
     const left = duo ? new Set(gMatch.alivePlayers.map(q => q.team)).size : gMatch.alivePlayers.length;
-    const place = hist ? hist.rank : won ? 1 : left + 1;
+    const place = hist ? hist.rank : won ? 1 : gMe.deathBy && gMe.deathBy.out ? gMe.deathBy.rank : left + 1;
     const kills = (gMe.kills || 0) + ((mate && mate.kills) || 0);
     const damage = (gMe.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
-    const killer = gMe.lastAttacker && gMe.lastAttacker.nombre;
+    const killer = gMe.deathBy ? gMe.deathBy.name : gMe.lastAttacker && gMe.lastAttacker.nombre;
     setBar(won ? `🏆 ¡Has ganado tu partida! Esperando la siguiente…` : `💀 Has caído (#${place}${killer ? `, ${killer}` : ''}). Tu siguiente partida se abrirá sola`);
     if (!playOpen) return;
     document.exitPointerLock?.();

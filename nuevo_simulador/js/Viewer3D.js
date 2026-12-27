@@ -42,6 +42,7 @@ let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
 import { BuildsView } from './Builds3D.js';
 import { stormClosed } from './stormConfig.js';
+import { DeathDrones } from './DeathDrone3D.js';   // eliminación: el farol que se lleva al personaje
 import { ActorCull } from './ActorCull.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
@@ -683,6 +684,7 @@ export class Viewer3D {
     setMatch(match) {
         if (this.match === match) return;
         this.match = match;
+        if (this.deaths) this.deaths.clear(); else { this.deaths = new DeathDrones(this.scene); this.deaths.onCue = (k, p) => this.deathCue(k, p); }
         for (const a of this.actors.values()) this.disposeActor(a);
         this.actors.clear();
         this.effects.forEach(e => this.scene.remove(e.mesh));
@@ -809,6 +811,7 @@ export class Viewer3D {
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);
+        this.deaths.update(this.camera);
         this.updateFreeMove(dt);
         this.atmosphere.update(dt, this.controls.target);
 
@@ -883,7 +886,8 @@ export class Viewer3D {
             const visible = p.alive && !p.inBus;
             // Vuelve a la partida (Reload: cae del cielo en otro sitio): aparece allí, sin deslizarse desde donde murió
             const again = (a.backAt || 0) !== (p.respawnedAt || 0);
-            if (a.placed && a.wasAlive && (!p.alive || again)) this.spawnDeathEffect(a.pos);
+            if (a.placed && a.wasAlive && (!p.alive || again) && !(!p.alive && this.startDeath(a, match))) this.spawnDeathEffect(a.pos);
+            if (a.dying && (p.alive || again)) a.dying.stop();   // (ha vuelto antes de que acabe)
             if (again || (!a.wasAlive && p.alive)) { a.backAt = p.respawnedAt; a.placed = false; a.air = null; }
             // Onda de choque: explosión morada al lanzarse
             if (p.sw && a.swT0 !== p.sw.t0) {
@@ -898,6 +902,10 @@ export class Viewer3D {
                 if (now - s.t < 1500) this.spawnSplash(new THREE.Vector3(toWorldX(s.x), typeof s.z === 'number' ? s.z : groundAt(s.x, s.y), toWorldZ(s.y)), s.r);
             }
 
+            if (a.dying) {   // eliminado: se queda como estaba y lo mueve DeathDrone3D
+                a.group.visible = true; a.box.visible = a.healRing.visible = a.label.sprite.visible = false;
+                continue;
+            }
             resetArms(a, p.isKnocked);
             a.group.visible = visible;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
@@ -1078,6 +1086,7 @@ export class Viewer3D {
                 a.proxyMats.forEach(mt => { mt.visible = false; });
                 a.skLast = a.group.position.clone(); a.skAcc = 0; a.skSpeed = 0;
             }
+            if (a.dying) { a.skLast.copy(a.group.position); continue; }
             if (!a.pickDone) this.applyPick(a, p);
             if (!a.group.visible) { a.skLast.copy(a.group.position); continue; }
             // Lejos se anima menos a menudo
@@ -1381,6 +1390,17 @@ export class Viewer3D {
         this.scene.add(mesh, beam);
         this.effects.push({ mesh, beam, t: 0, radius });
     }
+
+    // El farol volador se lleva al eliminado (false: está muy lejos o ya hay varios a la vez)
+    startDeath(a, match) {
+        const p = a.p, by = p.deathBy && match.participants.find(q => q.id === p.deathBy.id), at = a.group.position;
+        if (p.deathBy && Date.now() - p.deathBy.at > 3000) return false;   // (cayó con la vista cerrada)
+        const mx = (at.x + HALF) / S, my = (at.z + HALF) / S, ground = groundUnder(match, mx, my, at.y);
+        const up = castWorld(match, [mx * S, at.y + 1.2, my * S], [0, 1, 0], 0.1, 8);
+        return this.deaths.start(a, { own: this.ownActor() === a, ground, ceil: up.kind ? up.t + 1.2 : Infinity, seed: (Number(p.id) || 1) % 997, from: by && by !== p ? { x: toWorldX(by.x), z: toWorldZ(by.y) } : null }, this.camera);
+    }
+
+    deathCue() { }          // sonidos del farol (PlayView)
 
     spawnDeathEffect(pos) {
         const mesh = new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 32), new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));

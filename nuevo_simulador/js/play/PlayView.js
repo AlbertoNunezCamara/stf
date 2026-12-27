@@ -11,6 +11,7 @@ import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { stormClosed } from '../stormConfig.js';
+import { DEATH_MS } from '../DeathDrone3D.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
@@ -442,7 +443,7 @@ export class PlayView extends Viewer3D {
     // Dúos: has caído pero tu compañero sigue en pie -> la cámara se queda con él hasta que caiga
     // también (o te reviva en una furgoneta, y vuelves a jugar). Siguen su tarjeta y los puntos.
     updateMateCam(p) {
-        const mate = p && p.teammate, want = !!(mate && !p.alive && mate.alive);
+        const mate = p && p.teammate, want = !!(mate && !p.alive && mate.alive && !this.dying(p));
         if (want && !this.mateCam && !this.spectating) {
             this.toggleInventory(false);
             this.setBuild(null);
@@ -485,11 +486,59 @@ export class PlayView extends Viewer3D {
         else this.hudPlay.style.display = this.spectating ? 'none' : '';
     }
 
+    // ¿Acaba de caer y aún se le está llevando el farol (DeathDrone3D)? Mientras, la cámara no se mueve de su sitio
+    // y ni el cartel del final ni la otra cámara salen: main.js, tournament.js y net/tourney.js lo preguntan
+    dying(p = this.human()) {
+        if (!p || p.alive) { this._death = null; return false; }
+        const now = Date.now(), by = p.deathBy, m = this.getMatch();
+        if (!this._death || this._death.p !== p || this._death.match !== m) {
+            // (si cayó con la vista cerrada, no hay nada que ver)
+            this._death = { p, match: m, at: by && now - by.at > DEATH_MS ? 0 : now };
+            if (this._death.at) {
+                this.firing = this.aiming = false;
+                this.toggleInventory(false); this.toggleBigMap(false);
+            }
+        }
+        const ms = now - this._death.at, t = this.deaths ? this.deaths.timeOf(p) : -1;
+        return ms < DEATH_MS || (t >= 0 && t * 1000 < DEATH_MS && ms < DEATH_MS * 2);   // (a tirones, se espera a que acabe)
+    }
+
+    deathCue(kind, pos) {
+        const own = this.human(), me = own && !own.alive && this._death && Math.hypot(toWorldX(own.x) - pos.x, toWorldZ(own.y) - pos.z) < 3, c = this.camera.position;
+        const d = c.distanceTo(pos), yaw = this.look.yaw, pan = me || d < 1 ? 0 : (Math.cos(yaw) * (pos.x - c.x) - Math.sin(yaw) * (pos.z - c.z)) / d;
+        const vol = me ? 0.9 : 0.6 * Math.max(0, 1 - d / 45) ** 1.5;
+        if (vol > 0.02) (kind === 'drone' ? Sound.lanternIn : Sound.lanternBeam)(vol, pan);
+    }
+
+    // Quién te ha eliminado, con qué y cómo ha quedado (Match.noteDeath)
+    updateDeath(own, now) {
+        const on = !!own && !own.alive && !this.spectating && this.dying(own), t = on ? now - this._death.at : 0;
+        this.hud.classList.toggle('dead-cam', on);
+        if (!on || t < 250) { this.setHtml('death', ''); return; }
+        const b = own.deathBy, mate = own.teammate;
+        if (!b) { this.setHtml('death', ''); return; }
+        const kind = b.weapon && ITEM_NAMES[b.weapon], r = b.rarity && RARITY[b.rarity];
+        const lines = [];
+        if (b.name && kind) lines.push(`<span class="dh-gun">${itemIconHtml(b.weapon, 'dh-img')}<b${r ? ` style="color:${r.color}"` : ''}>${esc(kind)}${r ? ` · ${esc(r.name)}` : ''}</b></span>`);
+        const facts = [];
+        if (b.name && b.dmg) facts.push(`<b>${b.dmg}</b> de daño en el último tiro${b.head ? ', <b>a la cabeza</b>' : ''}`);
+        if (b.name && b.dist != null) facts.push(`desde <b>${b.dist} m</b>`);
+        if (b.name && b.cause === 'storm') facts.push('te ha rematado la tormenta');
+        if (b.name && b.cause === 'surge') facts.push('te ha rematado el storm surge');
+        if (facts.length) lines.push(`<span>${facts.join(' · ')}</span>`);
+        if (b.name && b.hp != null) lines.push(b.hp > 0 ? `<span class="dh-left">Le quedaban ${HUD_SVG.heart || '❤️'} ${b.hp} · 🛡️ ${b.shield}</span>` : '<span class="dh-left">Ha caído también</span>');
+        const why = { storm: 'La tormenta', surge: 'El storm surge', bleed: 'Te has desangrado', mate: 'Has caído con tu compañero' }[b.cause] || 'Has sido eliminado';
+        const alone = !b.name && (b.cause === 'bleed' || b.cause === 'mate');
+        const place = b.out ? `<div class="dh-place"><small>Has quedado</small><b>#${b.rank}</b></div>`
+            : own.respawn ? '<div class="dh-place dh-still"><b>Vuelves a la partida</b></div>' : mate && mate.alive ? `<div class="dh-place dh-still"><b>${esc(mate.nombre)} sigue en pie</b></div>` : '';
+        this.setHtml('death', `${place}<div class="dh-card"><small>${alone ? 'Eliminado' : 'Te ha eliminado'}</small><strong>${esc(b.name || why)}</strong>${lines.length ? `<div class="dh-row">${lines.join('')}</div>` : ''}</div>`);
+    }
+
     // Modo Reload, en solos: has muerto y vuelves. La cámara sigue a quien te mató (si vive) o se queda sobre
     // el sitio de la muerte; el ratón sigue capturado para que, al volver, estés listo para caer.
     // (En dúos la espera usa la cámara del compañero: updateMateCam.)
     updateWaitCam(p) {
-        const want = !!(p && p.respawn && !p.alive && !(p.teammate && p.teammate.alive));
+        const want = !!(p && p.respawn && !p.alive && !(p.teammate && p.teammate.alive) && !this.dying(p));
         if (want && !this.waitCam && !this.spectating) {
             this.toggleInventory(false);
             this.setBuild(null);
@@ -560,6 +609,8 @@ export class PlayView extends Viewer3D {
         if (!p) return;
         let { yaw, pitch } = this.look;
         if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
+        const dead = !watch && !p.alive;      // eliminado: la cámara se aparta y se centra para que se vea llegar el farol
+        if (dead) pitch = this.look.pitch += (Math.max(-0.42, Math.min(0.02, pitch)) - pitch) * (1 - Math.exp(-dt * 5));
         this.updateFx(Date.now());
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
@@ -589,9 +640,9 @@ export class PlayView extends Viewer3D {
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(aimRate(12));
+            cs.side += ((dead ? 0 : p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(aimRate(12));
             // Agachado o deslizándose la cámara baja con el personaje
-            const low = p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
+            const low = dead ? 0.1 : p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
             cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(aimRate(12));
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
@@ -600,7 +651,7 @@ export class PlayView extends Viewer3D {
             cs.fy += (ty - cs.fy) * ease(p.isFlying ? 30 : 14);
             cs.fy = Math.max(ty - 1.2, Math.min(ty + 1.2, cs.fy));
             focus = new THREE.Vector3(a.pos.x, cs.fy, a.pos.z).addScaledVector(right, cs.side);
-            dist = p.isFlying ? CAM_DIST_AIR : (aimCam ? CAM_DIST_AIM : CAM_DIST);
+            dist = dead ? 7.6 : p.isFlying ? CAM_DIST_AIR : (aimCam ? CAM_DIST_AIM : CAM_DIST);
             // Mirando hacia arriba la cámara se acerca un poco (no se mete en el suelo)
             if (!p.isFlying && pitch > 0.2) dist *= 1 - Math.min(0.35, (pitch - 0.2) * 0.45);
             if (cs.bus) { cs.dist = null; cs.bus = false; }
@@ -609,7 +660,7 @@ export class PlayView extends Viewer3D {
         // Distancia deseada suavizada (apuntar / dejar de apuntar / saltar del dirigible)
         if (!p.inBus) {
             if (cs.base == null) cs.base = dist;
-            cs.base += (dist - cs.base) * ease(aimRate(14));
+            cs.base += (dist - cs.base) * ease(dead ? 4 : aimRate(14));
             dist = cs.base;
         } else cs.base = null;
         // Acercar la cámara si el terreno se mete entre ella y el jugador
@@ -638,7 +689,7 @@ export class PlayView extends Viewer3D {
             d = cs.dist;
         }
         // Cámara pegada al personaje: se oculta para que no tape la pantalla
-        if (a && d < 1.6) a.group.visible = false;
+        if (a && d < (dead ? 0.7 : 1.6)) a.group.visible = false;
         const cam = focus.clone().addScaledVector(D, -d);
         const minY = groundAt((cam.x + HALF) / S, (cam.z + HALF) / S) + 0.4;
         if (cam.y < minY) cam.y = minY;
@@ -646,13 +697,13 @@ export class PlayView extends Viewer3D {
         this.camera.rotation.set(Math.min(1.4, pitch + this.kick), yaw + this.kickYaw, 0, 'YXZ');
         // Campo de visión: cerrado al apuntar, algo más abierto en caída libre (sensación de velocidad)
         // (y un poco más al esprintar o deslizarse)
-        const fov = p.inBus ? FOV.bus : p.isFlying ? (p.glider ? FOV.glide : FOV.dive) : aimCam ? FOV.aim : p.sliding ? FOV.slide : p.sprinting ? FOV.sprint : FOV.base;
+        const fov = dead ? FOV.base : p.inBus ? FOV.bus : p.isFlying ? (p.glider ? FOV.glide : FOV.dive) : aimCam ? FOV.aim : p.sliding ? FOV.slide : p.sprinting ? FOV.sprint : FOV.base;
         if (Math.abs(this.camera.fov - fov) > 0.2) {
             this.camera.fov += (fov - this.camera.fov) * (adsT ? ease(aimRate(14)) : Math.min(1, dt * 14));
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
-        if (watch) return;        // a tu compañero solo se le mira
+        if (watch || dead) return;        // a tu compañero solo se le mira (y ya eliminado no se construye)
         p._aimRay = this.ray();   // la mira: construir donde apunta (Builds.aimTargets)
         this.updateGhost();
         // Tecla de editar en el centro de tu pieza a la que apuntas (la que se editaría)
@@ -704,10 +755,10 @@ export class PlayView extends Viewer3D {
         // Jugando no se ven el nombre ni la vida de nadie (ni la tuya ni la de los rivales),
         // salvo tu compañero de dúo, que lleva la misma etiqueta que al espectar; espectando, todos
         const mate = p && p.teammate;
-        for (const act of this.actors.values()) act.label.sprite.visible = (this.spectating && !this.mateCam && !this.waitCam) || (!!mate && act.p === mate && !this.mateCam);
+        for (const act of this.actors.values()) act.label.sprite.visible = !act.dying && (this.spectating && !this.mateCam && !this.waitCam) || (!!mate && act.p === mate && !this.mateCam);
         if (!p) return;
         const a = this.actors.get(p.id);
-        if (!a || !a.group.visible) return;
+        if (!a || !a.group.visible || a.dying) return;
         if (!this.spectating && a.placed) {
             // Tu personaje va exactamente donde está (sin el suavizado de los demás): control directo
             const y = p.isFlying && typeof p.airZ === 'number' ? p.airZ : (typeof p.z === 'number' ? p.z : groundAt(p.x, p.y));
@@ -826,6 +877,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-mate" data-el="mate"></div>
                 <div class="ph-elim" data-el="elim"></div>
                 <div class="ph-elimbig" data-el="elimbig"></div>
+                <div class="ph-death" data-el="death"></div>
                 <div class="ph-watch" data-el="watch"></div>
                 <div class="ph-reboot" data-el="reboot"></div>
                 <div class="ph-feed" data-el="feed"></div>
@@ -861,7 +913,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1368,6 +1420,7 @@ export class PlayView extends Viewer3D {
         this.updateStorm(match, p, now);
         this.updateElim(match, now, own);
         this.updateMate(p);
+        this.updateDeath(own, now);
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
@@ -1594,6 +1647,8 @@ export class PlayView extends Viewer3D {
             if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
             if (a && !storm && L > 0.8 && a.lastWeaponUsed) Sound.whiz(HIT_WHIZ, pan);   // (la bala que te mata, venga de donde venga: a más de 240 m el arma no se oye)
             Sound.eliminated(pan);
+            // La flecha hacia quien te ha dado se queda el segundo que tardas en irte
+            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 1000 });
         }
     }
 
@@ -1744,10 +1799,11 @@ export class PlayView extends Viewer3D {
         this.el.dmg.innerHTML = this.dmgMarks.map(m => {
             const dx = m.ref.x - p.x, dy = m.ref.y - p.y, L = Math.hypot(dx, dy) || 1;
             const ang = Math.atan2((rx * dx + ry * dy) / L, (fx * dx + fy * dy) / L) * 180 / Math.PI;
-            const op = (1 - (now - m.at) / 1400).toFixed(2);
+            const op = Math.min(1, 1 - (now - m.at) / 1400).toFixed(2);
             return `<i style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"></i>`;
         }).join('');
-        const hurtK = Math.max(0, 1 - (now - ev.hurtAt) / 600);
+        const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta ese segundo)
+        const hurtK = gone >= 0 ? Math.max(0, Math.min(1.15, 1.15 - (gone - 900) / 600)) : Math.max(0, 1 - (now - ev.hurtAt) / 600);
         this.el.vig.style.boxShadow = p.inStorm && p.alive
             ? `inset 0 0 160px rgba(139,92,246,${(0.55 + 0.2 * Math.sin(now / 300)).toFixed(2)})`
             : (hurtK > 0 ? `inset 0 0 140px rgba(239,68,68,${(0.7 * hurtK).toFixed(2)})` : 'none');
