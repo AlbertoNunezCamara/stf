@@ -10,7 +10,7 @@ import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
-import { Atmosphere } from './Atmosphere3D.js';
+import { Atmosphere, timeOf } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
@@ -664,6 +664,12 @@ export class Viewer3D {
     }
 
     // ---------- Sincronización con la partida ----------
+    // Cada partida, a su hora del día (en el invitado online, en cuanto llega el recorrido del autobús)
+    setHour(match) {
+        const t = this.hourOf !== match && timeOf(match);
+        if (t) { this.hourOf = match; this.atmosphere.setTime(t); }
+    }
+
     setMatch(match) {
         if (this.match === match) return;
         this.match = match;
@@ -675,6 +681,7 @@ export class Viewer3D {
         this.playerListKey = '';
         this.buildChests(match);
         if (!match) return;
+        this.setHour(match);
         match.participants.forEach((p, idx) => {
             const color = (window.getDuoTeamColor && window.getDuoTeamColor(p)) || SOLO_COLORS[idx % SOLO_COLORS.length];
             const ch = makeCharacter(color, SKIN_COLORS[idx % SKIN_COLORS.length]);
@@ -773,6 +780,7 @@ export class Viewer3D {
         }
         const now = Date.now();
 
+        this.setHour(match);
         this.updateStormWall(match);
         this.updateBus(match);
         this.updateChests(match);
