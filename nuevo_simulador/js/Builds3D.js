@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, START_HP } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
-import { BlocksView, crackTexture } from './BuildFx3D.js';
+import { BlocksView } from './BuildFx3D.js';
 
 const MAX = 500;
 const KINDS = ['wall', 'wallOpen', 'floor', 'ramp', 'cone']; // wallOpen = pared editada (puerta)
@@ -241,7 +241,7 @@ function patternGeometry(key) {
 // por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z). Terminada,
 // la pieza queda entera (sin huecos).
 // Los trozos llegan volando a su sitio (BuildFx3D.js, que usa la misma cuenta: si cambia aquí, cambia allí) y brillan al encajar.
-// Al dañarse se agrieta (las grietas crecen desde unos puntos) y, ya muy dañada, va perdiendo trozos al azar.
+// Al dañarse va perdiendo trozos al azar (más cuanto más dañada) y los recupera al repararse.
 // Plano y pieza usan la misma geometría y matriz: lo que dibuja uno lo descarta el otro, sin
 // solaparse (con el plano un poco más grande, parpadeaban en los bordes de los trozos).
 // Cada instancia lleva aFill = (avance 0–1, semilla de la pieza, daño 0–1); terminada, avance 2.
@@ -292,22 +292,10 @@ function withFill(material, mat, wall, mode) {
             '    fillR = mix(fillR, fillHeight(fillC), 0.3);',   // algo más pronto abajo
             '#endif',
             '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
-            '    float fillLost = fillHash(fillC + vFill.y + 41.7) < (vFill.z - 0.4) * 1.1 ? 1.0 : 0.0;',   // trozo perdido por daño
+            '    float fillLost = fillHash(fillC + vFill.y + 41.7) < vFill.z ? 1.0 : 0.0;',   // trozo perdido por daño
             '    ' + cut, ''].join('\n'));
         if (mode !== 'mat') return;
-        sh.uniforms.uCrack = { value: crackTexture() };
-        sh.fragmentShader = 'uniform sampler2D uCrack;\n' + sh.fragmentShader
-            .replace('#include <map_fragment>', `#include <map_fragment>
-    if (vFill.z > 0.04) {
-        // Grietas: borde de las celdas (R gruesas, G finas), dentro de unas manchas (B) que crecen con el daño
-        vec2 cUv = fillSt * vec2(0.62, ${mat === 'wood' ? '1.7' : '0.62'}) + vec2(fract(vFill.y * 0.37), fract(vFill.y * 0.73));
-        vec3 cr = texture2D(uCrack, cUv).rgb;
-        float area = smoothstep(0.0, 0.16, vFill.z * 1.25 + 0.08 - cr.b);
-        float wide = 0.05 + 0.08 * vFill.z;
-        float crack = max(1.0 - smoothstep(wide * 0.45, wide, cr.r), (1.0 - smoothstep(0.03, 0.09, cr.g)) * step(0.35, vFill.z) * 0.6) * area;
-        float edge = (1.0 - smoothstep(wide, wide * 2.2, cr.r)) * area;
-        diffuseColor.rgb *= (1.0 + 0.22 * edge) * (1.0 - 0.82 * crack);
-    }`)
+        sh.fragmentShader = sh.fragmentShader
             .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
     if (vFill.x < 1.5) totalEmissiveRadiance += vec3(0.25, 0.62, 1.0) * (1.0 - smoothstep(0.0, 0.09, vFill.x - fillR)) * 0.9;`);
     };
@@ -328,7 +316,8 @@ function fillOf(b, now) {
     const k = b.done ? 1 : Math.max(0, Math.min(1, (now - (b.t0 || 0)) / (def ? def.time : 1)));
     const should = (b.max || 1) * (b.done ? 1 : START_HP + (1 - START_HP) * k);
     const dmg = Math.max(0, Math.min(1, 1 - (b.hp != null ? b.hp : should) / should));
-    return [b.done ? FILL_DONE : builtAt(b, now - (b.t0 || 0), def), seed, dmg];
+    const lost = dmg < 0.08 ? 0 : Math.min(0.85, (dmg - 0.08) * 1.05);
+    return [b.done ? FILL_DONE : builtAt(b, now - (b.t0 || 0), def), seed, lost];
 }
 
 // Tecla dibujada como una tecla de teclado (para el aviso de editar)
@@ -544,7 +533,7 @@ export class BuildsView {
             mesh.geometry.attributes.aFill.setXYZ(n, fk, fs, fd);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
-            c.setScalar(0.7 + 0.3 * life);
+            c.setScalar(0.55 + 0.45 * life);
             if ((b.hitAt && now - b.hitAt < 120) || (b.editAt && now - b.editAt < 90)) c.setRGB(1.4, 1.3, 1.2);
             if (b.phased) {
                 // Amarillo translúcido / dorado cuando un jugador la está atravesando (phasing de Fortnite)

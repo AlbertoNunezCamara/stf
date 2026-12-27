@@ -1,6 +1,6 @@
 // Trozos sueltos de las construcciones: los que llegan volando mientras se monta una pieza y los que saltan al
 // romperse (también al caer lo que se queda sin apoyo y al romper paredes de los edificios). Una InstancedMesh por
-// material, de tamaño fijo. Y la textura de las grietas. Lo usa Builds3D.js.
+// material, de tamaño fijo. Lo usa Builds3D.js.
 import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, CONE_H, bottomOf } from './Builds.js';
 import { toWorldX, toWorldZ, groundAt } from './Terrain3D.js';
@@ -60,10 +60,10 @@ export class BlocksView {
     begin() { for (const k in this.n) this.n[k] = 0; }
 
     // Trozos en camino de una pieza a medio montar. at: su sitio en el mundo; x1: lo construido; x2: lo que lo estará cuando lleguen
-    arrive(b, at, ry, x1, x2, seed, dmg) {
+    arrive(b, at, ry, x1, x2, seed, lost) {
         const L = CELLS[b.mat];
         if (!L || x2 <= x1 || Math.hypot(at.x - this.cam.x, at.z - this.cam.z) > NEAR_IN) return;
-        const t = this.t, lost = (dmg - 0.4) * 1.1;
+        const t = this.t;
         _q2.setFromAxisAngle(UP, ry);
         for (const c of L) {
             let r = fillHash(c[0] + seed, c[1] + seed);
@@ -129,27 +129,4 @@ export class BlocksView {
             if (m.count) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
         }
     }
-}
-
-// Grietas: distancia al borde entre celdas de Voronoi (R grandes, G pequeñas) y manchas suaves (B). Se repite sin costura
-let crack = null;
-export function crackTexture() {
-    if (crack) return crack;
-    const N = 192, data = new Uint8Array(N * N * 4);
-    let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
-    const pts = (n) => Array.from({ length: n }, () => [rnd(), rnd()]);
-    const A = pts(15), B = pts(70), C = pts(7), wrap = (d) => d - Math.round(d);
-    const two = (P, x, y) => { let a = 9, b = 9; for (const [px, py] of P) { const d = Math.hypot(wrap(px - x), wrap(py - y)); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return [a, b]; };
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        const u = i / N, v = j / N, tau = Math.PI * 2;
-        // (los bordes, torcidos: una grieta no es recta)
-        const x = u + 0.018 * Math.sin(tau * (5 * v + 2 * u)) + 0.009 * Math.sin(tau * (13 * v - 7 * u)), y = v + 0.018 * Math.sin(tau * (4 * u - 3 * v)) + 0.009 * Math.sin(tau * (11 * u + 9 * v));
-        const [a1, a2] = two(A, x, y), [b1, b2] = two(B, x, y), [c1] = two(C, u, v), o = (j * N + i) * 4;
-        data[o] = Math.min(255, (a2 - a1) * 5 * 255); data[o + 1] = Math.min(255, (b2 - b1) * 9 * 255); data[o + 2] = Math.min(255, c1 * 3.6 * 255); data[o + 3] = 255;
-    }
-    crack = new THREE.DataTexture(data, N, N);
-    crack.wrapS = crack.wrapT = THREE.RepeatWrapping;
-    crack.magFilter = THREE.LinearFilter; crack.minFilter = THREE.LinearMipmapLinearFilter; crack.generateMipmaps = true; crack.anisotropy = 4;
-    crack.needsUpdate = true;
-    return crack;
 }
