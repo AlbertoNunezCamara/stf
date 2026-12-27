@@ -998,7 +998,10 @@ export class Viewer3D {
                         const dist = Math.hypot(aimTarget.x - p.x, aimTarget.y - p.y) * S;
                         pitch = Math.atan2(groundAt(aimTarget.x, aimTarget.y) - ground, Math.max(1, dist));
                     }
-                    a.lookP = pitch;
+                    // (mirando a un tejado: levanta la cabeza; ai/Look.js)
+                    const lk = eyes && p._lookAt;
+                    if (lk && lk.z != null && now < lk.until) a.lookP = Math.atan2(lk.z - (p.z ?? 0) - 1.6, Math.max(1, Math.hypot(lk.x - p.x, lk.y - p.y) * S));
+                    else a.lookP = pitch;
                     if (!own) poseUpper(a, {
                         item, swing, dt, pitch,
                         aim: aimTarget || p.ads || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,

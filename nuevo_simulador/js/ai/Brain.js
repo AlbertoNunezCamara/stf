@@ -30,6 +30,7 @@ import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
 import * as Prefire from './Prefire.js';
 import * as Nerves from './Nerves.js';
+import * as Look from './Look.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
 import * as Read from './Read.js';
@@ -196,20 +197,9 @@ export function perceive(match, p, now) {
     const range = 11 + per * 12 + perP * 5;             // 90-185 m (los pros, hasta 225 m)
     const half = (68 + per * 32 + perP * 20) * Math.PI / 180 * (busy ? 0.65 + perP * 0.2 : 1);
     let facing = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
-    if (!(p.aimUntil && now < p.aimUntil) && Math.hypot(p.vx || 0, p.vy || 0) < 0.01) {
-        // Parado (aguantando, en su caja, picando...): va mirando alrededor, y sobre todo hacia
-        // donde sabe que hay rivales
-        b.scan = ((b.scan ?? facing) + 1.1 + rnd() * 0.8) % (Math.PI * 2);
-        facing = b.scan;
-        let nk = null, nkd = Infinity;
-        for (const m of b.mem.values()) { const d = hyp(p.x, p.y, m.x, m.y); if (d < nkd) { nkd = d; nk = m; } }
-        if (nk && nkd < 12 && rnd() < 0.5) facing = Math.atan2(nk.y - p.y, nk.x - p.x);
-    }
-    // Andando: de vez en cuando echa un vistazo a los lados y atrás (los de buena percepción, más)
-    else if (!(p.aimUntil && now < p.aimUntil) && rnd() < 0.18 + per * 0.3) facing += (rnd() - 0.5) * Math.PI * 1.6;
-    // Acaba de oír algo cerca (pasos, picar, disparos...): gira la cabeza hacia ahí (los que tienen
-    // buena percepción casi siempre), así luego le ve
-    if (!(p.aimUntil && now < p.aimUntil)) {
+    // (gira la cabeza de verdad: vistazos, ruidos y barridos en ai/Look.js. Picando o abriendo un cofre no
+    // aparta el cuerpo, pero levanta la vista de vez en cuando, hacia donde oye algo o al azar)
+    if ((p.isFarming || p.isOpeningChest) && !(p.aimUntil && now < p.aimUntil) && rnd() < 0.5 + per * 0.4) {
         let cue = null, cd = 14;
         for (const m of b.mem.values()) {
             if (m.by === 'vista' || m.by === 'intuición' || now - m.t > 1500) continue;
@@ -217,6 +207,7 @@ export function perceive(match, p, now) {
             if (d < cd) { cd = d; cue = m; }
         }
         if (cue && rnd() < 0.45 + per * 0.5) facing = Math.atan2(cue.y - p.y, cue.x - p.x);
+        else facing += (rnd() - 0.5) * Math.PI * 1.6;
     }
     for (const e of match.alivePlayers) {
         if (!isFoe(p, e)) continue;
@@ -1335,6 +1326,7 @@ export function act(match, p, now) {
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
     Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
+    Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
     return watchdog(match, p, b, now, move);
