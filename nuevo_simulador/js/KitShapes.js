@@ -156,6 +156,17 @@ function shingles() {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
     return g;
 }
+// Coche prensado: capas de chapa aplastadas, cada una con su tamaño y su giro, dentro del cubo de la pieza
+function crushed() {
+    const l = [], h = (k) => Math.abs(Math.sin(k * 12.9898) * 43758.5453) % 1;
+    for (let i = 0; i < 9; i++) {
+        const w = 0.86 + h(i + 1) * 0.12, d = 0.86 + h(i + 20) * 0.12, t = 1 / 9;
+        l.push(new RoundedBoxGeometry(w, t * 1.25, d, 1, 0.025).rotateY((h(i + 40) - 0.5) * 0.09).rotateZ((h(i + 60) - 0.5) * 0.05).translate((h(i + 80) - 0.5) * (1 - w), (i + 0.5) * t, (h(i + 100) - 0.5) * (1 - d)));
+        const s = i % 4, r = 0.05 + h(i + 120) * 0.05, q = (h(i + 140) - 0.5) * 0.7;   // (bollos y hierros que asoman)
+        l.push(new RoundedBoxGeometry(r * 3.2, r, r, 1, r * 0.25).rotateY(s % 2 ? PI / 2 : 0).translate(s % 2 ? (s - 2) * 0.455 : q, (i + 0.5) * t, s % 2 ? q : (s - 1) * 0.455));
+    }
+    return mergeGeometries(l);
+}
 // Mata de flores de una jardinera (el color, el de la pieza)
 function blooms() {
     const l = [];
@@ -181,7 +192,7 @@ export function newShapes() {
         ventana: windowFrame(0.085, true), marco: windowFrame(0.07, false),
         tejas: tag(shingles(), { far: 48 }), cornisa: tag(cornice(), { far: 260 }), canalon: tag(gutter(), { far: 120 }),
         lamas: tag(plain(), { fine: shutter(), split: [24, 6] }),
-        seto: hedgeGeometry(), flores: tag(plain(), { fine: blooms(), split: [26, 14], far: 150 }),
+        seto: hedgeGeometry(), prensado: tag(plain(), { fine: crushed(), split: [30, 18] }), flores: tag(plain(), { fine: blooms(), split: [26, 14], far: 150 }),
         caja: tag(plain(), { fine: roundBox(), split: [40, 26] }),
     };
 }

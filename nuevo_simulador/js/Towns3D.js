@@ -896,6 +896,10 @@ function fence(b, x0, z0, x1, z1, color, o = {}) {
         const t = i / n;
         if (o.gap && Math.abs(t - o.gap) < (o.gapW || 3) / len / 2) continue;
         b('box', x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t, o.post || 0.16, hgt, o.post || 0.16, color, { mat: o.mat });
+        // Remate del poste: punta en las de madera y las de hierro, albardilla en los pilares de piedra
+        const pw = o.post || 0.16, cx = x0 + (x1 - x0) * t, cz = z0 + (z1 - z0) * t;
+        if (pw > 0.3) b('cornisa', cx, hgt, cz, pw + 0.16, 0.14, pw + 0.16, shade(color, 1.1), { ry: ang, nr: true });
+        else b('pyr', cx, hgt, cz, pw * 1.3, pw * 0.9, pw * 1.3, shade(color, 0.9), { ry: ang, nr: true, mat: o.mat });
     }
     const segs = o.gap ? [[0, o.gap - (o.gapW || 3) / len / 2], [o.gap + (o.gapW || 3) / len / 2, 1]] : [[0, 1]];
     for (const [a, c] of segs) {
@@ -903,6 +907,7 @@ function fence(b, x0, z0, x1, z1, color, o = {}) {
         const mx = x0 + (x1 - x0) * (a + c) / 2, mz = z0 + (z1 - z0) * (a + c) / 2, l = len * (c - a);
         for (const y of o.rails || [hgt * 0.45, hgt * 0.85]) b('box', mx, y, mz, 0.08, 0.12, l, color, { ry: ang, mat: o.mat });
         if (o.solid) b('box', mx, 0, mz, 0.12, hgt, l, color, { ry: ang, mat: o.mat });
+        if (o.solid && (o.post || 0) > 0.3) b('cornisa', mx, hgt - 0.02, mz, l, 0.12, 0.3, shade(color, 1.08), { ry: ang + PI / 2, nr: true });
     }
 }
 
@@ -2781,7 +2786,7 @@ const A = {
         const n = 2 + Math.floor(rng() * 3);
         for (let k = 0; k < n; k++) {
             const l = k < 2 ? 0 : 1, x = (k % 2) * 1.9 - 0.95;
-            b('box', x, l * 1.75, (rng() - 0.5) * 0.3, 1.8, 1.7, 1.8, pick(rng, ['#a8a29e', '#d6d3d1', '#94a3b8', '#9a8478']), { ry: (rng() - 0.5) * 0.3 });
+            b('prensado', x, l * 1.75, (rng() - 0.5) * 0.3, 1.8, 1.7, 1.8, pick(rng, ['#a4543f', '#54789a', '#b8934a', '#76825f']), { ry: (rng() - 0.5) * 0.3 });
         }
         return 2;
     },
@@ -2891,8 +2896,13 @@ const A = {
     siteTrailer(b, rng) {
         for (const z of [-2.2, 2.2]) b('box', 0, 0, z, 2.2, 0.4, 0.5, '#57534e');
         b('caja', 0, 0.4, 0, 2.6, 2.6, 6.4, '#f1f5f9', { mat: 'metal' });
-        b('box', 1.32, 1.4, -1.4, 0.05, 0.8, 1.8, '#0ea5e9', { mat: 'glass' });
-        b('box', 1.32, 0.4, 1.6, 0.05, 2.1, 0.9, '#64748b');
+        for (const s of [-1, 1]) for (const z of s > 0 ? [-1.5] : [-1.7, 1.5]) {
+            b('box', s * 1.31, 1.4, z, 0.05, 0.85, 1.6, '#7fb2cf', { mat: 'glass' });
+            b('marco', s * 1.31, 1.3, z, 1.86, 1.06, 0.14, '#dfe3e6', { ry: s * PI / 2 });
+        }
+        b('box', 1.31, 0.45, 1.6, 0.07, 2.1, 0.95, '#64748b'); b('box', 1.36, 1.7, 1.6, 0.05, 0.6, 0.55, '#7fb2cf', { mat: 'glass' }); b('box', 1.38, 1.4, 1.25, 0.08, 0.06, 0.18, '#c3cad3', { mat: 'metal' });
+        b('box', 1.65, 0, 1.6, 0.6, 0.2, 1.1, '#8a8f97', { mat: 'metal' }); b('box', 1.5, 0.2, 1.6, 0.3, 0.2, 1.1, '#8a8f97', { mat: 'metal' });
+        b('box', 0, 3.0, -1.8, 1.1, 0.5, 0.9, '#cfd4d8', { mat: 'metal' });
         b('box', 0, 2.9, 0, 2.7, 0.12, 6.5, '#94a3b8', { mat: 'metal' });
         return 3.4;
     },
