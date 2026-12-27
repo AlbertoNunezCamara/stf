@@ -9,6 +9,7 @@
 //    (el que tiene la pared, edita).
 //  · PARED: edita la suya, dispara y cierra.
 //  · ESPERA: no abre; aguanta el ángulo para castigar al que empuja o edita.
+//  · ENTRAR: con ventana (se cura, recarga, sin materiales o tocado), abre su pared y se le mete dentro.
 //  · TRAMPA: le cierra las salidas (paredes en sus otros lados y cono encima) y luego edita.
 // Si el otro se mueve, sale editando y se vuelve a pegar; si se queda tocado, lo deja y se tapa.
 // Los malos casi nunca lo intentan; los pros lo hacen rápido, casi siempre y variando.
@@ -62,7 +63,7 @@ const wallAt = (match, gx, gy, lvl, dir, base) => {
 };
 
 // La siguiente jugada
-function choosePlay(match, p, e, B, L, shared, now) {
+function choosePlay(match, p, e, B, L, shared, now, adj) {
     if (shared && !Builds.isMine(shared, p)) return 'TOMAR';
     const r = Read.get(p.brain, e.id), agr = Builds.stat(p, 'aggression'), pick = Builds.stat(p, 'fightPick');
     const his = life(e) < 90, am = p._ammo || {};
@@ -72,6 +73,12 @@ function choosePlay(match, p, e, B, L, shared, now) {
         ESPERA: 0.2 + pick * 0.2 + (Read.pusher(r) ? 0.35 : 0) + (dry ? 0.6 : 0) + (life(p) < 100 ? 0.2 : 0) - (e.isHealing ? 0.5 : 0) - (his ? 0.2 : 0),
         TRAMPA: L > 0.35 && (p.totalMaterials || 0) >= 90 ? 0.2 + L * 0.35 + (his ? 0.15 : 0) + (Read.builder(r) ? 0.25 : 0) - (B.trapped ? 1 : 0) : -9,
     };
+    // Meterse en su cubo: la pared ya no es del otro y tiene una ventana
+    const ea = e._ammo || {}, ew = e.lastWeaponUsed, erel = !!(ew && ((ea[ew + '_r'] || 0) > now || ea[ew] === 0));
+    const open = (e.isHealing ? 0.45 : 0) + (erel ? 0.35 : 0) + ((e.totalMaterials || 0) < 30 ? 0.25 : 0) + (his ? 0.25 : 0);
+    const sg = p.brain && p.brain.goal && p.brain.goal.siege ? 0.35 : 0;
+    if (sg) { S.TOMAR += sg; S.ESPERA -= sg; }
+    S.ENTRAR = adj && (open || sg) && p.inventory.shotgun && !dry && L > 0.2 && life(p) >= 90 ? 0.25 + sg + agr * 0.3 + L * 0.2 + open - (life(p) < life(e) ? 0.25 : 0) : -9;
     // Lo que acaba de salirle mal no lo repite; lo que le ha funcionado, puede que sí
     if (B.play && S[B.play] != null) S[B.play] += B.won > 20 ? 0.15 : -0.3;
     let best = 'PARED', bv = -Infinity;
@@ -79,7 +86,7 @@ function choosePlay(match, p, e, B, L, shared, now) {
     return best;
 }
 
-const SAY = { TOMAR: 'Boxfight: le toma la pared', PARED: 'Boxfight: edita, dispara y cierra', ESPERA: 'Boxfight: aguanta el ángulo', TRAMPA: 'Boxfight: le encierra' };
+const SAY = { TOMAR: 'Boxfight: le toma la pared', PARED: 'Boxfight: edita, dispara y cierra', ESPERA: 'Boxfight: aguanta el ángulo', TRAMPA: 'Boxfight: le encierra', ENTRAR: 'Boxfight: se le mete dentro' };
 
 // Devuelve el punto al que moverse (o null si no está en boxfight)
 export function tick(match, p, b, now) {
@@ -100,7 +107,7 @@ export function tick(match, p, b, now) {
         // ¿Entra en boxfight? Se decide cada poco (no cada tick) y según su nivel
         if (now < (p._bfCheck || 0)) return null;
         p._bfCheck = now + 450;
-        if (L <= 0 || rnd() > L * 0.85 + Builds.stat(p, 'aggression') * 0.1) return null;
+        if (!g.siege && (L <= 0 || rnd() > L * 0.85 + Builds.stat(p, 'aggression') * 0.1)) return null;   // (g.siege: va a entrarle, ya lo ha decidido; ai/Siege.js)
         if (LowHp.risky(p, e)) return null;          // con poca vida no se mete en un boxfight
         p._bf = { target: e, until: now + 12000, at: 0, t0: now, play: null, playT: 0, ehp: life(e), won: 0 };
         b.lastBf = now;
@@ -115,6 +122,11 @@ export function tick(match, p, b, now) {
     const egx = Builds.tileOf(e.x), egy = Builds.tileOf(e.y);
     const tdx = pgx - egx, tdy = pgy - egy;
     const adj = Math.abs(tdx) + Math.abs(tdy) === 1;
+    // Entrándole: por su propia pared (la abre: Edits.door) hasta tenerle encima
+    if (B.play === 'ENTRAR' && now < B.playT && !LowHp.risky(p, e)) {
+        const w = adj ? wallAt(match, pgx, pgy, lvl, dirOf(-tdx, -tdy), B0) : null;
+        if ((adj && !(w && !Builds.isMine(w, p))) || (!tdx && !tdy)) { B.lostAt = 0; return centre(egx, egy); }
+    }
     // 1) Pegarse a su casilla. Mientras se mueve no se le persigue en círculos: si ya le tiene muy
     // cerca y no hay manera, se hace la caja donde está y pelea desde ahí
     if (adj) B.lostAt = 0; else if (!B.lostAt) B.lostAt = now;
@@ -132,8 +144,9 @@ export function tick(match, p, b, now) {
     // 2) La jugada: se revisa cada par de segundos, o ya si le han puesto una pared delante
     if (!B.play || now > B.playT || (B.play !== 'TOMAR' && shared && !Builds.isMine(shared, p)) || (B.play === 'TOMAR' && shared && Builds.isMine(shared, p))) {
         B.won = B.ehp - life(e); B.ehp = life(e);
-        B.play = choosePlay(match, p, e, B, L, shared, now);
-        B.playT = now + 1600 + rnd() * 1400;
+        B.play = choosePlay(match, p, e, B, L, shared, now, adj);
+        if (B.play === 'ENTRAR') { const D = globalThis.__bfDbg; if (D) D['BOXFIGHT entra al cubo'] = (D['BOXFIGHT entra al cubo'] || 0) + 1; }
+        B.playT = now + (B.play === 'ENTRAR' ? 2600 : 1600 + rnd() * 1400);
         label(SAY[B.play]);
     }
     // ESPERA: con su pared cerrada no abre; si el otro abre o entra, le dispara

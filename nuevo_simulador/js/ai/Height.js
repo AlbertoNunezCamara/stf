@@ -11,6 +11,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
+import * as Siege from './Siege.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -42,7 +43,7 @@ export function tick(match, p, b, now, move) {
     if (!World.ready || p.isHuman || p.inBus || p.isFlying || p.isShockwaving || p._mantle || p.isKnocked || World.isIndoor(p.x, p.y)) return move;   // (dentro de una casa manda el edificio)
     cap(match, p);
     const pz = zOf(p), ground = World.heightAt(p.x, p.y), up = pz - ground;
-    if (up < 3) return move;
+    if (up < 3 || Siege.dropping(p, now)) return move;   // (le ha roto el techo a uno y se deja caer dentro: ai/Siege.js)
     const bs = Builds.stat(p, 'build');
     const B = Builds.gridBase(match, p.x, p.y, pz);
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);

@@ -296,7 +296,9 @@ export function peek(match, p, q, e, now) {
     // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
     if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
     // Se prepara el sitio antes de abrir: el bueno, un cono abajo; el flojo, una rampa para mirar por encima
-    if (!nest && !en && q.kind === 'wall' && dist > Nest.FAR) {
+    // (spameando a uno metido en su cubo no hace falta: el otro tampoco le ve; ai/Siege.js)
+    const K = p.brain && p.brain.siege, spam = !!(K && K.id === e.id && now < K.until);
+    if (!nest && !en && !spam && q.kind === 'wall' && dist > Nest.FAR) {
         const lv = Nest.level(p);
         if (lv !== 1 && Nest.build(match, p, e, now, lv ? 'cone' : 'ramp') !== false) return true;
     }

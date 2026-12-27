@@ -51,10 +51,26 @@ function wants(p, def, now) {
     return !!p._bf || rnd() < 0.3 + st(p, 'build') * 0.6 + st(p, 'aggression') * 0.1;
 }
 
+// Piezas rotas hace nada, para quien las ve (ai/Siege.js); y al dueño le queda cuántas le han tirado (p._sp)
+const gaps = new WeakMap();
+let gapId = 0;
+export const gapsOf = (match) => gaps.get(match);
+function note(match, q, by, owner, now) {
+    let L = gaps.get(match);
+    if (!L) gaps.set(match, L = []);
+    const c = Builds.pieceCenter(q);
+    L.push({ id: ++gapId, t: now, x: c.x, y: c.y, z: c.z, by: by.id });
+    if (L.length > 24) L.shift();
+    if (!owner) return;
+    const S = owner._sp;
+    owner._sp = S && now - S.t < 3500 ? { t: now, t0: S.t0, n: S.n + 1, by: by.id } : { t: now, t0: now, n: 1, by: by.id };
+}
+
 // Builds.damage: `by` acaba de romper q, que era de otro
 export function broken(match, q, by, now) {
     if (!match || !match._byId || q.static || Builds.isMine(q, by)) return;
     const owner = match._byId.get(q.owner);
+    note(match, q, by, owner, now);
     const def = able(owner, q) ? owner : owner && owner.teammate && able(owner.teammate, q) ? owner.teammate : null;
     const att = able(by, q) && wants(by, def, now) ? by : null;
     if (!def && !att) return;
@@ -97,8 +113,10 @@ export function tick(match, now) {
 export function press(match, p, now, S) {
     // (o está arriba y uno le sube: le corta la subida; p._deny: ai/High.js)
     const b = p.brain, g = b.goal, D = p._deny, up = D && now >= D.at && now < D.until && match._byId ? match._byId.get(D.id) : null;
-    const e = up || (g && FIGHTS[g.type] ? g.target : null);
-    if (!e || !e.alive || e.isKnocked || p._ninety || (p.isBoxed && !up) || p._mantle || p.airborne || World.isIndoor(e.x, e.y)) return false;
+    // (o pasa rotando construido a su lado: le pone la suya delante; ai/Siege.js)
+    const K = b.siege, cut = !up && K && K.mode === 'cut' && now < K.until && match._byId ? match._byId.get(K.id) : null;
+    const e = up || (g && FIGHTS[g.type] ? g.target : cut);
+    if (!e || !e.alive || e.isKnocked || p._ninety || (p.isBoxed && !up && !cut) || p._mantle || p.airborne || World.isIndoor(e.x, e.y)) return false;
     if (p._bf && p._bf.play !== 'TRAMPA') return false;            // (en el boxfight manda su plan: ai/Boxfight.js)
     const d = Math.hypot(e.x - p.x, e.y - p.y), ez = zOf(e), dz = ez - S.pz;
     if (d > 1.9 || d < 0.15 || Math.abs(dz) > 4.5 || LowHp.risky(p, e)) return false;
@@ -135,6 +153,7 @@ export function press(match, p, now, S) {
         dbg('CONTROL ' + o.say);
         if (opts.length === 1 && !up) dbg('CONTROL sin salida');
         if (up) dbg('CONTROL desde arriba');
+        if (e === cut) dbg('CONTROL corta el tunel');
         if (!C.said && C.n >= 2) {
             C.said = true;
             b.history.unshift({ t: now, text: `Le va cerrando salidas a ${e.nombre}` });
