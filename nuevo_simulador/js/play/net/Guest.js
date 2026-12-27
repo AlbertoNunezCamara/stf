@@ -250,7 +250,7 @@ export class GuestSession {
             t: 'st', inBus: !!p.inBus, dead: !p.alive, x: p.x, y: p.y, z: p.z, airZ: p.airZ, isFlying: !!p.isFlying, glider: !!p.glider,
             airborne: !!p.airborne, vz: p.vz || 0, crouched: !!p.crouched, sliding: !!p.sliding, sprinting: !!p.sprinting,
             _vel: p._vel || [0, 0], lookYaw: p.lookYaw || 0, ads: !!p.ads, held: p.held, buildMat: p.buildMat,
-            rampRot: p.rampRot || 0, buildMode: !!p.buildMode, _aimRay: p._aimRay || null,
+            rampRot: p.rampRot || 0, buildMode: p.buildMode || false, _aimRay: p._aimRay || null,
             finalTargetX: p.finalTargetX, finalTargetY: p.finalTargetY,
             dx: inp.dx || 0, dy: inp.dy || 0, sprint: !!inp.sprint,
         });

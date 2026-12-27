@@ -1314,9 +1314,49 @@ function nearMiss(q, A, B, m) {
     return t;
 }
 
-// kind: con una pieza elegida para construir (p. ej. el suelo), solo cuentan las tuyas de ese
-// tipo (las demás ni se eligen ni tapan): la de ese tipo a la que apuntas o la más cercana a la mira.
-export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null) {
+// La pieza que se editaría. Con una pieza elegida para construir (kind), si tienes cerca una tuya de
+// ese tipo, solo ese tipo: a la que das con la mira; si no das en ninguna, la del hueco donde se
+// construiría (la que acabas de poner); y si no, la cercana que quede más hacia donde miras.
+// Sin ninguna de ese tipo cerca, cualquiera tuya a la que apuntes.
+const EDIT_NEAR = 6;   // m del jugador a la pieza: «cerca»
+export function aimEditPiece(match, p, A, B, reach, now = Date.now(), kind = null, ray = null) {
+    if (!kind) return aimOwnPiece(match, p, A, B, reach, now);
+    const hit = aimOwnPiece(match, p, A, B, reach, now, kind, 0.3);
+    if (hit) return hit;
+    const mine = (match.builds || []).filter(q => q.kind === kind && isMine(q, p) && editGrid(q));
+    if (mine.length) {
+        if (ray) for (const c of aimTargets(match, p, kind, ray, p.rampRot || 0)) {
+            const q = mine.find(o => o.lvl === c.lvl && o.base === c.base && (kind === 'wall' ? sameWall(o, c) : o.gx === c.gx && o.gy === c.gy));
+            if (q) return q;
+        }
+        const pz = (typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y)) + 1.2;
+        const d = [(B[0] - A[0]) * 8, (B[1] - A[1]) * 8, B[2] - A[2]], L = Math.hypot(...d) || 1;
+        let best = null, bc = Infinity;
+        for (const q of mine) {
+            // Coseno entre la mirada y la pieza: la de los pies, solo si no hay otra delante
+            const under = q.kind !== 'wall' && q.gx === tileOf(p.x) && q.gy === tileOf(p.y);
+            for (const c of piecePoints(q)) {
+                const w = [(c.x - p.x) * 8, (c.y - p.y) * 8, c.z - pz], m = Math.hypot(...w) || 1e-6;
+                if (m > EDIT_NEAR) continue;
+                const cos = (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / (m * L);
+                if (cos < 0 && !under) continue;             // a su espalda
+                const cost = under ? 2 - cos : 1 - cos;
+                if (cost < bc) { bc = cost; best = q; }
+            }
+        }
+        if (best) return best;
+    }
+    const any = aimOwnPiece(match, p, A, B, reach, now);
+    if (any && isMine(any, p) && editGrid(any)) return any;
+    return aimOwnPiece(match, p, A, B, reach, now, kind, 3) || any;
+}
+// La pared q está en el borde c.dir de la casilla (c.gx, c.gy)
+const sameWall = (q, c) => (q.gx === c.gx && q.gy === c.gy && q.dir === c.dir)
+    || (q.gx === c.gx + DIRS[c.dir][0] && q.gy === c.gy + DIRS[c.dir][1] && q.dir === (c.dir + 2) % 4);
+
+// kind: solo cuentan las tuyas de ese tipo (las demás ni se eligen ni tapan). miss = cuánto puede
+// pasar la mira de la pieza sin darle (m).
+export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null, miss = 1.5) {
     if (!match || !match.builds || !match.builds.length) return null;
     const dx = (B[0] - A[0]) * 8, dy = (B[1] - A[1]) * 8, dz = B[2] - A[2];
     const L2 = dx * dx + dy * dy + dz * dz || 1, len = Math.sqrt(L2);
@@ -1371,7 +1411,7 @@ export function aimOwnPiece(match, p, A, B, reach, now = Date.now(), kind = null
     // Sin dar en ninguna tuya: la que pasa más cerca de la mira, midiendo a varios puntos de la
     // pieza (no solo a su centro: mirando justo por encima de una pared, su borde de arriba)
     // La que pisas solo gana si no hay otra cerca de la mira
-    let best = first && first.t < 10 ? first.q : null, bd = kind ? 3 : 1.5;
+    let best = first && first.t < 10 ? first.q : null, bd = miss;
     for (const q of match.builds) {
         if (!ok(q)) continue;
         const extra = under(q) ? 0.8 : 0;
