@@ -17,6 +17,7 @@ import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
 import * as Doors from './ai/Doors.js';
 import * as Carry from './Carry.js';
+import * as Loot from './Loot.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
@@ -226,7 +227,7 @@ export class MatchPlayer {
     }
 
     hasItem(itemKey) {
-        return ['slot3', 'slot4', 'slot5'].some(s => this.inventory[s] && this.inventory[s].key === itemKey && this.inventory[s].count > 0);
+        return Loot.SLOTS.some(s => this.inventory[s] && this.inventory[s].key === itemKey && this.inventory[s].count > 0);
     }
 
     // (velocidades del jugador, play/Human.js, en u/s: correr 0,85 · esprintar 1,2 · agachado 0,5 · curándose 0,35)
@@ -1119,8 +1120,10 @@ export class MatchPlayer {
 
         let total = 0;
 
-        const rifleLevel = this.inventory?.rifle ? rarityToLevel(this.inventory.rifle.rarity) : 0;
-        const shotgunLevel = this.inventory?.shotgun ? rarityToLevel(this.inventory.shotgun.rarity) : 0;
+        // (el jugador puede llevar cualquier cosa en cualquier hueco: cuenta su mejor arma larga y su mejor escopeta)
+        const items = Loot.SLOTS.map(s => this.inventory?.[s]).filter(Boolean);
+        const level = (sg) => items.reduce((m, e) => e.type && (e.type === 'SHOTGUN') === sg ? Math.max(m, rarityToLevel(e.rarity)) : m, 0);
+        const rifleLevel = level(false), shotgunLevel = level(true);
         total += (rifleLevel / 5) * 100;
         total += (shotgunLevel / 5) * 100;
 
@@ -1138,9 +1141,7 @@ export class MatchPlayer {
             }
         };
 
-        total += scoreConsumable(this.inventory?.slot3);
-        total += scoreConsumable(this.inventory?.slot4);
-        total += scoreConsumable(this.inventory?.slot5);
+        total += items.map(scoreConsumable).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
 
         // Max theoretical: 2 gold weapons (200) + best 3 utility/heal slots (100 + 100 + 90) = 490
         const maxTheoretical = 490;
@@ -1151,10 +1152,10 @@ export class MatchPlayer {
         let possibleHP = this.hp;
         let possibleShield = this.shield;
 
-        const slots = ['slot3', 'slot4', 'slot5'];
+        const slots = Loot.SLOTS;
         for (let s of slots) {
             const item = this.inventory[s];
-            if (!item || item.count <= 0) continue;
+            if (!item || !(item.count > 0)) continue;   // (en el jugador puede haber un arma)
             const info = ITEMS[item.key];
 
             if (info.type === "HEAL_HP" || info.type === "HEAL_BOTH") {
@@ -1611,7 +1612,7 @@ export class MatchPlayer {
     // hacia donde mira; los que tiene detrás, hacia el lado contrario.
     launchShockwave(land, why = '', match = null) {
         if (!land || this.isShockwaving || this.isHealing || this.isKnocked || !this.alive) return false;
-        const slot = ['slot3', 'slot4', 'slot5'].find(k => this.inventory[k] && this.inventory[k].key === 'SHOCKWAVE' && this.inventory[k].count > 0);
+        const slot = [this.held, ...Loot.SLOTS].find(k => this.inventory[k] && this.inventory[k].key === 'SHOCKWAVE' && this.inventory[k].count > 0);
         if (!slot) return false;
         const item = this.inventory[slot];
         item.count--;
@@ -1746,10 +1747,9 @@ export class MatchPlayer {
     }
 
     getLootName() {
-        let rifle = this.inventory.rifle ? this.inventory.rifle.rarity[0] : "-";
-        let shotgun = this.inventory.shotgun ? this.inventory.shotgun.rarity[0] : "-";
-        let hCount = 0;
-        ['slot3', 'slot4', 'slot5'].forEach(s => { if (this.inventory[s]) hCount++; });
+        const long = Loot.gunOf(this, 'RIFLE') || Loot.gunOf(this, 'PISTOL'), sg = Loot.gunOf(this, 'SHOTGUN');
+        const rifle = long ? long.rarity[0] : "-", shotgun = sg ? sg.rarity[0] : "-";
+        const hCount = Loot.SLOTS.filter(s => this.inventory[s] && this.inventory[s].key).length;
         return `R:${rifle} S:${shotgun} I:${hCount}`;
     }
 

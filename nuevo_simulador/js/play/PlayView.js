@@ -34,7 +34,7 @@ const FOV = { base: 50.5, aim: 36, sprint: 53, slide: 55, glide: 58, dive: 70, b
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
-const AMMO_NAMES = { RIFLE: 'Munición de fusil', SHOTGUN: 'Munición de escopeta' };
+const AMMO_NAMES = { RIFLE: 'Munición de fusil y pistola', SHOTGUN: 'Munición de escopeta' };
 const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
 const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
@@ -463,8 +463,6 @@ export class PlayView extends Viewer3D {
             v.held = slot || 'PICKAXE';
         }
         if (!v.materials) v.materials = {};
-        v._ammo = { ...mate._ammo };       // (los bots no tienen cargador hasta que disparan)
-        for (const w of [mate.inventory?.rifle, mate.inventory?.shotgun]) if (w && v._ammo[w.type] == null) v._ammo[w.type] = w.mag ?? Human.MAGS[w.type].size;
         if (!v.inventory) v.inventory = {};
         return v;
     }
@@ -1181,18 +1179,18 @@ export class PlayView extends Viewer3D {
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
+        // Con los cinco huecos llenos se cambia por lo que tengas en la mano
+        const swap = (what) => {
+            if (Human.hasRoom(p, l)) return `Pulsa ${k} para coger ${what}`;
+            const h = p.inventory[p.held];
+            if (!Human.canSwap(p)) return `${what}: inventario lleno, ten en la mano lo que quieras cambiar`;
+            return `Pulsa ${k} para coger ${what} (sueltas ${esc(ITEM_NAMES[h.type || h.key] || h.key)}${h.rarity ? ' ' + esc((RARITY[h.rarity] || RARITY.COMUN).name.toLowerCase()) : ''})`;
+        };
         if (l.type === 'ITEM') {
-            const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
-            const held = p.inventory[p.held];
-            const swap = full && held && held.key ? ` (cambiar por ${esc(ITEM_NAMES[held.key] || held.key)})` : (full ? ' · inventario lleno' : '');
-            return `Pulsa ${k} para coger ${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}${swap}`;
+            return swap(`${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}`);
         }
         const r = RARITY[l.rarity] || RARITY.COMUN;
-        const cur = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
-        const name = `<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`;
-        const slot = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
-        if (cur && !Human.canSwapWeapon(p, slot)) return `${name}: ten ${l.type === 'RIFLE' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${l.type === 'RIFLE' ? 'lo' : 'la'}`;
-        return `Pulsa ${k} para coger ${name}` + (cur ? ` (sueltas la ${esc((RARITY[cur.rarity] || RARITY.COMUN).name.toLowerCase())})` : '');
+        return swap(`<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`);
     }
 
     // ---------- Inventario: arrastrar para reordenar la barra, clic derecho o botón para tirar ----------
@@ -1293,7 +1291,7 @@ export class PlayView extends Viewer3D {
                 col = r ? r.color : '#94a3b8';
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
                     + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
-                    + `<span class="qty">${r ? `${p._ammo[k]}<small>/${res[k] || 0}</small>` : '×' + it.count}</span>`;
+                    + `<span class="qty">${r ? `${Loot.magOf(p, it)}<small>/${res[Loot.ammoType(k)] || 0}</small>` : '×' + it.count}</span>`;
                 full = true;
             }
             return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="${full}" data-pos="${i}" style="--rar:${col}">
@@ -1305,7 +1303,7 @@ export class PlayView extends Viewer3D {
                 <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
                 <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div></div>`;
         const ammo = ['RIFLE', 'SHOTGUN'].map(t =>
-            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil de asalto' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
+            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil y pistola' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
         const mats = ['wood', 'stone', 'metal'].map(m =>
             card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
@@ -1409,7 +1407,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo ? p._ammo[k] ?? '–' : '–'} · ${Loot.ammoOf(p)[k] || 0}`;
+                        sub = p.held === s && Human.isReloading(p, k) ? '⟳ recargando' : `${Loot.magOf(p, it)} · ${Loot.ammoOf(p)[Loot.ammoType(k)] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -1491,14 +1489,14 @@ export class PlayView extends Viewer3D {
         // Recarga (anillo) y munición junto a la mira
         let ammo = '', ring = '';
         if (w) {
-            const t = w.type, mag = Human.MAGS[t];
+            const t = w.type, left = Loot.magOf(p, w);
             if (Human.isReloading(p, t)) {
-                const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / mag.reload));
+                const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / Human.reloadMs(w)));
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
-            } else if (p._ammo && p._ammo[t] != null) {
-                const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
-                const res = Loot.ammoOf(p)[t] || 0;
-                ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
+            } else {
+                const low = left <= Math.ceil(Human.MAGS[t].size * 0.2);
+                const res = Loot.ammoOf(p)[Loot.ammoType(t)] || 0;
+                ammo = `<span class="${low ? 'low' : ''}">${left}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
             }
         }
         this.el.reload.style.display = ring ? 'block' : 'none';
@@ -1744,8 +1742,8 @@ export class PlayView extends Viewer3D {
     updatePickups(p, now) {
         const inv = p.inventory || {};
         const sig = {};
-        for (const s of ['rifle', 'shotgun']) sig[s] = inv[s] ? inv[s].type + '|' + inv[s].rarity : '';
-        for (const s of ['slot3', 'slot4', 'slot5']) if (inv[s]) sig['i:' + inv[s].key] = (sig['i:' + inv[s].key] || 0) + inv[s].count;
+        // (armas, w:tipo|rareza; consumibles, i:nombre: en cualquier hueco y aunque se repitan)
+        for (const s of Loot.SLOTS) if (inv[s]) { const e = inv[s], k = e.type ? `w:${e.type}|${e.rarity}` : 'i:' + e.key; sig[k] = (sig[k] || 0) + (e.type ? 1 : e.count); }
         for (const m of ['wood', 'stone', 'metal']) sig['m:' + m] = Math.floor((p.materials || {})[m] || 0);
         const res = Loot.ammoOf(p);
         for (const t of ['RIFLE', 'SHOTGUN']) sig['a:' + t] = res[t] || 0;
@@ -1754,11 +1752,12 @@ export class PlayView extends Viewer3D {
         this.picks = (this.picks || []).filter(x => now - x.at < 2600);
         if (old && p.alive) {
             const add = (text, col, icon = '') => { this.picks.push({ text, col, icon, at: now }); if (this.picks.length > 4) this.picks.shift(); };
-            for (const s of ['rifle', 'shotgun']) if (sig[s] && sig[s] !== old[s]) {
+            for (const key of Object.keys(sig)) if (key.startsWith('w:') && sig[key] > (old[key] || 0)) {
                 Sound.pickup();
-                const it = inv[s], r = RARITY[it.rarity] || RARITY.COMUN;
-                const pos = (p.slotOrder || []).indexOf(s);
-                add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(it.type, 'pk-img'));
+                const [type, rarity] = key.slice(2).split('|'), r = RARITY[rarity] || RARITY.COMUN;
+                // (la tecla del hueco donde ha caído; si hay dos iguales, la última de la barra)
+                const pos = POS_ACTS.map((a, i) => inv[Human.slotAt(p, i)]).findLastIndex(e => e && e.type === type && e.rarity === rarity);
+                add(`${ITEM_NAMES[type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(type, 'pk-img'));
             }
             for (const key of Object.keys(sig)) if (key.startsWith('i:') && sig[key] > (old[key] || 0)) {
                 const k = key.slice(2);

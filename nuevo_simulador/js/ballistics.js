@@ -10,6 +10,14 @@ export function rifleFalloff(m) {
     return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
 }
 
+// Pistola: entera hasta 75 m y de ahí baja poco a poco, hasta el 90 % a 275 m (su alcance)
+export const PISTOL_M = 275;
+export const pistolFalloff = (m) => 1 - 0.1 * Math.max(0, Math.min(1, (m - 75) / (PISTOL_M - 75)));
+// La última bala de su cargador pega más
+export const LAST_ROUND = 1.5;
+// Grados del cono de la pistola: casi recta, sobre todo apuntando y quieto
+export const pistolSpread = ({ ads, moving, air, crouch }) => (crouch && !air ? 0.75 : 1) * ((ads ? 0.1 : 0.2) + (moving ? 0.2 : 0) + (air ? 1 : 0));
+
 // Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
 // así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]
 export const PELLETS = [[0, 0],

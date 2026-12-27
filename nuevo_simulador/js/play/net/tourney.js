@@ -21,7 +21,7 @@ import { HostSession, GUEST_ID, GUEST_IDS, isGuestId } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
-import { HUMAN_ID, canBeRebooted } from '../Human.js';
+import { HUMAN_ID, canBeRebooted, toBot } from '../Human.js';
 import { fillSpotSelect, chosenSpot, spotNames } from '../spot.js';
 import { cleanPick, applyPick, spotsText } from '../../spotPairs.js';
 import { loadPick } from '../../spotMap.js';
@@ -285,7 +285,7 @@ function onGuestLink(link) {
         onLeave: () => {
             S.pending.delete(h);
             if (!S.sessions.includes(h)) { showBadge(); return; }      // (sustituida por otra, o rechazada)
-            if (h.gp && (h.gp.alive || h.gp.respawn)) toAI(h.gp);   // su jugador sigue, con la IA (Reload: también si espera para volver)
+            if (h.gp && (h.gp.alive || h.gp.respawn)) toAI(h.gp, h.match);   // su jugador sigue, con la IA (Reload: también si espera para volver)
             S.sessions = S.sessions.filter(x => x !== h);
             if (S.room && S.room.reopen) S.room.reopen();
             showBadge();
@@ -309,8 +309,8 @@ function onGuestLink(link) {
 }
 
 // Su jugador lo lleva la IA (sin spot, el humano no salta del autobús hasta que pulsa: la IA sí)
-function toAI(p) {
-    p.isHuman = false;
+function toAI(p, match = null) {
+    toBot(match, p);
     if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
 }
 

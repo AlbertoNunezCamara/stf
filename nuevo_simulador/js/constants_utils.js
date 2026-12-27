@@ -211,6 +211,22 @@ export const WEAPONS = {
             EPICO: { dmg: 105, dps: 135, hs: 1.75 },
             LEGENDARIO: { dmg: 125, dps: 160, hs: 2.0 }
         }
+    },
+    // Gasta munición de fusil (Loot.ammoType). build: daño por bala a construcciones · reload: recarga (s) ·
+    // chest: probabilidad de que el arma de un cofre sea esta (el resto se reparte entre las que no lo llevan)
+    PISTOL: {
+        name: "Pistola Carpetazo",
+        type: "PISTOL",
+        range: 7,
+        fireRate: 2.25,
+        chest: 0.075,
+        stats: {
+            COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42 },
+            ESPECIAL: { dmg: 50, dps: 112, hs: 1.85, build: 42, reload: 2.31 },
+            SUPERESPECIAL: { dmg: 53, dps: 119, hs: 1.85, build: 44, reload: 2.2 },
+            EPICO: { dmg: 56, dps: 126, hs: 1.85, build: 46, reload: 2.09 },
+            LEGENDARIO: { dmg: 58, dps: 130, hs: 1.85, build: 48, reload: 1.98 }
+        }
     }
 };
 

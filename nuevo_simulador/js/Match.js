@@ -723,7 +723,7 @@ export class Match {
                     mate.vz = 0;
                     if (mate.isHuman) mate.held = 'PICKAXE';
                     // USER REQUEST: vuelve con un fusil común y nada más.
-                    mate.inventory = { rifle: { type: 'RIFLE', rarity: 'COMUN' }, shotgun: null, slot3: null, slot4: null, slot5: null };
+                    mate.inventory = { rifle: { type: 'RIFLE', rarity: 'COMUN', mag: Loot.MAG_SIZE.RIFLE }, shotgun: null, slot3: null, slot4: null, slot5: null };
                     mate.ammoReserve = { RIFLE: 60, SHOTGUN: 0 }; mate._lootDropped = false;
                     mate._teamDeathSnapshot = null;
                     mate._deathSnapshot = null; // por si muere otra vez, que se recalcule desde cero
