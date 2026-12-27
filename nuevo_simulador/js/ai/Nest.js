@@ -20,9 +20,10 @@ const rnd = Math.random;
 const T = 0.5, H = 4;                                // (Builds.TILE y LEVEL_H; a mano: Builds importa este archivo)
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
-const FAR = 2.75;                                    // (más cerca es pelea de caja: ai/Boxfight.js)
-// (con lo que se queda en el sitio disparando; ni huyendo, ni looteando, ni levantando a nadie)
-const GOALS = new Set(['FIGHT', 'THIRD', 'TAG', 'HOLD', 'IDLE', 'HIGH', 'SURGE_POS', 'ROTATE', 'WATCH', 'COVER', 'PAIRBOX']);
+export const FAR = 1.3;                              // (más cerca es pelea de caja: ai/Boxfight.js)
+// (con lo que se para a disparar; ni huyendo, ni persiguiendo, ni levantando a nadie)
+const GOALS = new Set(['FIGHT', 'THIRD', 'TAG', 'HOLD', 'IDLE', 'HIGH', 'SURGE_POS', 'ROTATE', 'WATCH', 'COVER', 'PAIRBOX',
+    'PAIR', 'FARM', 'LOOT', 'PICKUP', 'AMBUSH', 'STALK', 'FOLLOW']);
 const dbg = (k) => { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; };
 
 // Nivel con las construcciones: 0 flojo (rampa), 1 medio (ventana), 2 bueno (hueco y cono)
@@ -44,7 +45,7 @@ export function of(p, e = null) {
 function busy(p, now) {
     const b = p.brain, g = b && b.goal;
     if (!g || !GOALS.has(g.type) || p._ninety || p._bf || p._push || p._buildGoal || p._surgePerch || p.inStorm || p.isHealing) return true;
-    if (g.type === 'ROTATE' && b.ctx && b.ctx.rotUrgency > 0.35) return true;
+    if (b.ctx && b.ctx.rotUrgency > (g.type === 'ROTATE' ? 0.6 : 0.5)) return true;   // (con prisa no le daría tiempo a usarlo)
     return !!(b.rushUntil && now < b.rushUntil);
 }
 
@@ -57,7 +58,7 @@ const over = (p, e, now) => {
     if (!N || !g || !m) return 'nada';
     if (now > N.until) return 'sin tiro';
     if (now - m.t > 4000) return 'perdido';
-    if (p.inStorm || (b.ctx && b.ctx.rotUrgency > 0.45)) return 'zona';
+    if (p.inStorm || (b.ctx && b.ctx.rotUrgency > 0.7)) return 'zona';
     if (LEAVE.has(g.type)) return g.type;
     if (p._ninety || p._bf || p._push || p._buildGoal) return 'construye';
     return b.rushUntil && now < b.rushUntil ? 'rush' : null;
@@ -67,12 +68,12 @@ const over = (p, e, now) => {
 // true = puesta (o ya la tiene) · null = en un momento (tiene las manos ocupadas o está en el aire) · false = aquí no
 export function build(match, p, e, now, kind) {
     if (of(p, e)) return true;
-    if (now < (p._nestCd || 0) || busy(p, now) || !World.ready || World.isIndoor(p.x, p.y) || hyp(p.x, p.y, e.x, e.y) < FAR || !spare(match, p, 60)) return false;
+    if (now < (p._nestCd || 0) || busy(p, now) || !World.ready || World.isIndoor(p.x, p.y) || hyp(p.x, p.y, e.x, e.y) < FAR || !(kind === 'cone' ? (p.totalMaterials || 0) >= 30 : spare(match, p, 60))) return false;
     const no = (ms, why) => { p._nestCd = now + ms; p._nestW = 0; dbg('NIDO no: ' + why); return false; };
     const z = zOf(p), B = Builds.gridBase(match, p.x, p.y, z), gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y);
     if (p.airborne || !Hands.free(p, now) || now - (p._handsAt || 0) < 160 + (1 - Builds.stat(p, 'build')) * 200) {
         if (!p._nestW || now - p._nestW > 1500) p._nestW = now;
-        return now - p._nestW < 900 ? null : no(1000, 'manos');
+        return now - p._nestW < (kind === 'cone' ? 1400 : 900) ? null : no(1000, 'manos');
     }
     const L = Math.floor((z - B + 0.9) / H), z0 = B + L * H;
     const roof = Builds.has(match, 'floor', gx, gy, L + 1, 0, B) || Builds.has(match, 'cone', gx, gy, L + 1, 0, B);

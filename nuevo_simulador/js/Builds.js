@@ -1845,7 +1845,7 @@ export function think(match, p, now) {
             }
             if (nWalls < 4) return;
             // (los flojos, con uno a media distancia: una rampa dentro para asomarse por encima, en vez de techo; ai/Nest.js)
-            const far = danger && danger.ref && dD > 2.75 && !p.isHealing && Nest.level(p) === 0 ? Nest.build(match, p, danger.ref, now, 'ramp') : false;
+            const far = danger && danger.ref && dD > Nest.FAR && !p.isHealing && Nest.level(p) === 0 ? Nest.build(match, p, danger.ref, now, 'ramp') : false;
             if (far !== false) return;
             const roofKind = agr > 0.62 && skill > 0.6 ? 'cone' : 'floor';
             if (!has(match, 'floor', gx, gy, lvl + 1, 0, B) && !has(match, 'cone', gx, gy, lvl + 1, 0, B) && !has(match, 'ramp', gx, gy, lvl + 1, 0, B)) {
