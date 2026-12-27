@@ -2,7 +2,7 @@
 // Un bot lleva una sola arma de media y larga distancia, en inventory.rifle: fusil de asalto (RIFLE) o
 // pistola (PISTOL; gasta balas de fusil). Cuál prefiere sale de cuatro cosas:
 //  1. Lo que hace cada una: daño por segundo contando el cargador y la recarga, con los datos de WEAPONS. El
-//     fusil mejora mucho con la rareza; la pistola casi no, así que gana a los fusiles malos y pierde con los buenos.
+//     fusil mejora mucho con la rareza; la pistola casi no, y solo tira cada 2,25 s: pega fuerte de una en una, pero pierde en un tiroteo.
 //     También lo que tarda en sacarse (la pistola, medio segundo), que se paga después de cada pieza o edición.
 //  2. Sus manos: la pistola son pocas balas y fallar sale caro. Con puntería y compostura la aprovecha; si no, fusil.
 //  3. Lo demás que lleva: con escopeta, la pistola remata bien de un tiro; sin ella, de cerca hace falta
@@ -42,7 +42,7 @@ const TRADE = 5;      // s que dura un intercambio de tiros
 // Daño que puede hacer en un intercambio (vaciado el cargador, recarga), sacando el arma `draws` veces: tras cada pieza o edición
 function output(w, draws) {
     const cfg = WEAPONS[w.type], mag = MAGS[w.type].size, empty = mag / cfg.fireRate, cycle = empty + reloadMs(w) / 1000;
-    const time = TRADE - draws * equipMs(w.type) / 1000, shots = Math.floor(time / cycle) * mag + Math.min(mag, (time % cycle) * cfg.fireRate);
+    const time = TRADE - draws * equipMs(w.type) / 1000, shots = Math.floor(time / cycle) * mag + Math.min(mag, 1 + (time % cycle) * cfg.fireRate);   // (el primero sale sin esperar)
     return cfg.stats[w.rarity].dmg * shots / TRADE;
 }
 const taste = (p) => { const x = Math.sin((Number(p.id) || 1) * 78.233) * 43758.5453; return (x - Math.floor(x) - 0.5) * 0.3; };

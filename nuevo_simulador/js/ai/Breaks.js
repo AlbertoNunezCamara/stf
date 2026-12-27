@@ -12,7 +12,7 @@ import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as LongGun from './LongGun.js';
 import { WEAPONS } from '../constants_utils.js';
-import { shotGap, shotDone } from '../ballistics.js';
+import { cooling, shotDone } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import { PICKAXE_R } from '../reach.js';
 
@@ -125,7 +125,7 @@ export function fireAtCover(match, p, e, now) {
     if (dist > rangeOf(w.type) || p.weaponSwitchCooldown > now) return true;
     if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + LongGun.switchMs(w.type, 500); p.lastWeaponUsed = w.type; return true; }
     if (!Hands.armed(p, w.type, now)) return true;
-    if (now - (p.lastShotTime || 0) < shotGap(p, w.type, cfg.fireRate)) return true;
+    if (cooling(p, w.type, cfg.fireRate, now)) return true;
     if (!Gaze.at(p, pos.x, pos.y, now)) return true;
     const dmg = LongGun.wreck(p, w, now);
     if (!dmg) return true;                                        // (recargando)
@@ -134,7 +134,7 @@ export function fireAtCover(match, p, e, now) {
         x: p.x, y: p.y, targetX: pos.x, targetY: pos.y, za: p.z ?? undefined, zb: pos.z - 1.3,
         progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25, type: w.type, hit: false, build: true
     });
-    shotDone(p, w.type, cfg.fireRate, p.lastShotTime, now);
+    shotDone(p, w.type, now);
     p.lastShotTime = now; p.lastWeaponUsed = w.type;
     p.aimAngle = Math.atan2(pos.y - p.y, pos.x - p.x); p.aimUntil = now + 2500;
     p.buildAction = broke ? 'Rompe la cobertura del rival' : 'Dispara a la cobertura del rival'; p.buildActionAt = now;

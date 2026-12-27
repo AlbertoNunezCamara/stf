@@ -17,7 +17,7 @@ import * as Aim from './ai/Aim.js';
 import * as Expose from './ai/Expose.js';
 import * as Gaze from './ai/Gaze.js';
 import * as LongGun from './ai/LongGun.js';
-import { MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, pelletsOn, shotGap, shotDone } from './ballistics.js';
+import { MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, pelletsOn, cooling, shotDone } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -1025,7 +1025,7 @@ export class Match {
             attacker.lastWeaponUsed = weaponEntry.type;
             return;
         }
-        if (now - attacker.lastShotTime < shotGap(attacker, weaponEntry.type, weaponConfig.fireRate)) return;
+        if (cooling(attacker, weaponEntry.type, weaponConfig.fireRate, now)) return;
         if (dist > rangeOf(weaponEntry.type)) return;
         if (!Gaze.at(attacker, c.x, c.y, now)) return;
         const dmg = LongGun.wreck(attacker, weaponEntry, now);
@@ -1040,7 +1040,7 @@ export class Match {
             progress: 0, speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,
             type: weaponEntry.type, hit: false, build: true
         });
-        shotDone(attacker, weaponEntry.type, weaponConfig.fireRate, attacker.lastShotTime, now);
+        shotDone(attacker, weaponEntry.type, now);
         attacker.lastShotTime = now;
         attacker.lastWeaponUsed = weaponEntry.type;
         attacker.aimAngle = Math.atan2(c.y - attacker.y, c.x - attacker.x);
@@ -1122,7 +1122,7 @@ export class Match {
             return;
         }
         if (!Hands.armed(a, w.type, now)) return;   // (acaba de editar o construir: saca el arma, ai/Hands.js)
-        if (now - (a.lastShotTime || 0) < shotGap(a, w.type, cfg.fireRate)) return;
+        if (cooling(a, w.type, cfg.fireRate, now)) return;
         const R = rangeOf(w.type);   // mismo alcance que el jugador en el mundo 3D (ai/Range.js)
         if (dist > R) return;
 
@@ -1198,7 +1198,7 @@ export class Match {
             progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25,
             type: w.type, hit: finalDamage > 0
         });
-        shotDone(a, w.type, cfg.fireRate, a.lastShotTime, now);
+        shotDone(a, w.type, now);
         a.lastShotTime = now;
         a.lastWeaponUsed = w.type;
         this.noises.push({ x: a.x, y: a.y, t: now, id: a.id, team: a.team, kind: 'shot', target: b.id, ...LongGun.shotNoise(a, w) });
@@ -1451,8 +1451,7 @@ export class Match {
             attacker.lastWeaponUsed = weaponEntry.type;
             return;
         }
-        const fireRateCooldown = shotGap(attacker, weaponEntry.type, weaponConfig.fireRate);
-        if (now - attacker.lastShotTime < fireRateCooldown) return;
+        if (cooling(attacker, weaponEntry.type, weaponConfig.fireRate, now)) return;
         if (dist > weaponConfig.range) return;
         if (!Gaze.onFoe(attacker, victim)) return;
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot', ...LongGun.shotNoise(attacker, weaponEntry) });
@@ -1476,7 +1475,7 @@ export class Match {
             hit
         });
 
-        shotDone(attacker, weaponEntry.type, weaponConfig.fireRate, attacker.lastShotTime, now);
+        shotDone(attacker, weaponEntry.type, now);
         attacker.lastShotTime = now;
         attacker.lastWeaponUsed = weaponEntry.type;
 
@@ -1535,10 +1534,7 @@ export class Match {
             }
 
             // Check fire rate cooldown
-            const fireRateCooldown = shotGap(attacker, weaponEntry.type, weaponConfig.fireRate); // ms between shots
-            const timeSinceLastShot = now - attacker.lastShotTime;
-
-            if (timeSinceLastShot < fireRateCooldown) {
+            if (cooling(attacker, weaponEntry.type, weaponConfig.fireRate, now)) {
                 return; // Can't shoot yet, fire rate cooldown
             }
 
@@ -1615,7 +1611,7 @@ export class Match {
             });
 
             // Update combat timestamps
-            shotDone(attacker, weaponEntry.type, weaponConfig.fireRate, attacker.lastShotTime, now);
+            shotDone(attacker, weaponEntry.type, now);
             attacker.lastShotTime = now;
             attacker.lastWeaponUsed = weaponEntry.type;
             this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot', ...LongGun.shotNoise(attacker, weaponEntry) });
