@@ -211,6 +211,13 @@ export function initMenu(onStartTournamentSetup) {
         menuJugadores.forEach(j => presetSelectedPlayers.add(j.id));
         renderPresetPlayersGrid();
     });
+    // Los N mejores por OVR (N = jugadores por partida; en dúos, equipos por partida)
+    document.getElementById('preset-select-best').addEventListener('click', () => {
+        const n = selectedPreset?.playersPerMatch || 16;
+        presetSelectedPlayers.clear();
+        [...menuJugadores].sort((a, b) => getOvrInfo(b).ovr - getOvrInfo(a).ovr).slice(0, n).forEach(j => presetSelectedPlayers.add(j.id));
+        renderPresetPlayersGrid();
+    });
     document.getElementById('preset-deselect-all').addEventListener('click', () => {
         presetSelectedPlayers.clear();
         renderPresetPlayersGrid();
@@ -226,6 +233,12 @@ export function initMenu(onStartTournamentSetup) {
         });
         document.getElementById('duo-tournament-select-all').addEventListener('click', () => {
             duosDb.getDuos().forEach(d => duoTournamentSelected.add(d.id));
+            renderDuoTournamentGrid();
+        });
+        document.getElementById('duo-tournament-select-best').addEventListener('click', () => {
+            const n = Math.max(1, Math.floor((selectedPreset?.playersPerMatch || 16) / 2));
+            duoTournamentSelected.clear();
+            bestDuos(duosDb.getDuos(), jugadoresDb.getJugadores(), getOvrInfo, n).forEach(d => duoTournamentSelected.add(d.id));
             renderDuoTournamentGrid();
         });
         document.getElementById('duo-tournament-deselect-all').addEventListener('click', () => {
@@ -701,6 +714,7 @@ function openPresetPlayerSelection() {
         `${selectedPreset.name} — Mínimo ${selectedPreset.playersPerMatch} jugadores`;
     showCareerMeBlock(false);
     mountJoinBlock(document.getElementById('preset-players-grid'));
+    labelBest(selectedPreset.playersPerMatch);
     document.getElementById('preset-player-search').value = '';
 
     renderPresetPlayersGrid();
@@ -771,6 +785,7 @@ function openDuoTournamentSelection() {
 
     renderDuoTournamentGrid();
     mountJoinBlock(document.querySelector('#duo-tournament-select-modal .menu-modal-header')?.nextElementSibling);
+    labelBest(selectedPreset?.playersPerMatch);
     document.getElementById('duo-tournament-select-modal').classList.add('active');
 }
 
@@ -943,6 +958,23 @@ const escMenu = (str) => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&am
 
 // «Participar yo» del torneo: ya no está en el menú, sale en la ventana de elegir jugadores
 // (como «Tu jugador» en Nueva carrera). Se mueve el mismo elemento, así sus ids siguen valiendo.
+// Los n dúos con más OVR medio (los dos jugadores tienen que existir)
+export function bestDuos(duos, roster, ovrOf, n) {
+    const byId = new Map(roster.map(p => [p.id, p]));
+    return duos.map(d => ({ d, a: byId.get(d.player1Id), b: byId.get(d.player2Id) }))
+        .filter(x => x.a && x.b)
+        .map(x => ({ d: x.d, o: (ovrOf(x.a).ovr + ovrOf(x.b).ovr) / 2 }))
+        .sort((x, y) => y.o - x.o).slice(0, n).map(x => x.d);
+}
+// Pone «Mejores N» en los botones según el tamaño de partida
+export function labelBest(ppm) {
+    const n = Math.max(1, ppm || 16), t = Math.max(1, Math.floor(n / 2));
+    [['preset-select-best', n], ['btn-best-players', n], ['duo-tournament-select-best', t], ['custom-duo-select-best', t]]
+        .forEach(([id, k]) => { const b = document.getElementById(id); if (b) b.textContent = `Mejores ${k}`; });
+}
+
+window.__stfBest = { bestDuos, labelBest };   // (main.js, Personalizar torneo)
+
 function mountJoinBlock(beforeEl) {
     const label = document.querySelector('label.play-join');
     if (!label || !beforeEl) return;
