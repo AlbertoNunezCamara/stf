@@ -244,7 +244,7 @@ class Rig {
         const slump = this.down ? 0 : ss(0.12, 0.95, t);
         a.group.position.set(this.base.x + this.push.x * 0.16 * ss(0, 0.3, t), this.base.y + lift + Math.sin(t * 5) * 0.012 * ss(1, 1.4, t), this.base.z + this.push.z * 0.16 * ss(0, 0.3, t));
         a.pos.copy(a.group.position);
-        if (!sk) return;
+        if (!sk || !this.root) return;      // (sin root: la skin le ha llegado ya eliminado)
         sk.root.position.copy(this.root.p); sk.root.quaternion.copy(this.root.q);
         for (const [b, q] of this.bones) b.quaternion.copy(q);
         const drop = 0.17 * slump * (1 - 0.6 * ss(T.beam, T.gone, t));
