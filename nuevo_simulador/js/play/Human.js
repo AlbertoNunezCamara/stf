@@ -12,7 +12,7 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
-import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
+import { BODY, rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
@@ -39,7 +39,7 @@ const SLIDE_TURN = 1.4;                                   // rad/s que se puede 
 export const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
-export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
+export const eyeHeight = (p) => p.sliding ? 0.65 : p.crouched ? 0.81 : 1.17;   // (personajes de 1,85 m)
 const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -511,7 +511,7 @@ function knockedFall(p, match, dt) {
 const JUMP_BUFFER = 150, COYOTE = 110;   // ms: salto pulsado justo antes de aterrizar / justo después de caer de un borde
 
 // Altura de los pies: suelo, rampas y suelos construidos, salto y gravedad
-const HEAD_H = Builds.BODY_H, bodyH = Builds.bodyHeight;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,94 m)
+const HEAD_H = Builds.BODY_H, bodyH = Builds.bodyHeight;   // de los pies a lo alto de la cabeza (techos; el muñeco mide 1,85 m)
 function jumpNow(p, inp) {
     // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
     if (p.sliding) endSlide(p, false);
@@ -980,11 +980,11 @@ export function castRay(match, p, o, d, tMin, tMax, now) {
         const c = vp ? [vp.x * S, fz, vp.y * S] : [e.x * S, fz, e.y * S];
         const knocked = e.isKnocked;
         // Cabeza
-        const hc = [c[0], fz + (knocked ? 0.42 : e.crouch ? 1.15 : 1.73), c[2]]; // (bots agachados: más bajos)
+        const hc = [c[0], fz + (knocked ? BODY.headDown : e.crouch ? BODY.headLow : BODY.head), c[2]]; // (bots agachados: más bajos)
         const th = (hc[0] - o[0]) * d[0] + (hc[1] - o[1]) * d[1] + (hc[2] - o[2]) * d[2];
         if (th > tMin && th < best.t) {
             const q = [o[0] + d[0] * th - hc[0], o[1] + d[1] * th - hc[1], o[2] + d[2] * th - hc[2]];
-            if (Math.hypot(...q) < 0.33) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
+            if (Math.hypot(...q) < BODY.headR) { best = { t: th, kind: 'player', target: e, head: !knocked }; continue; }
         }
         // Cuerpo: punto del rayo más cercano al eje vertical
         const hh = d[0] * d[0] + d[2] * d[2];
@@ -992,8 +992,8 @@ export function castRay(match, p, o, d, tMin, tMax, now) {
         const tb = ((c[0] - o[0]) * d[0] + (c[2] - o[2]) * d[2]) / hh;
         if (tb <= tMin || tb >= best.t) continue;
         const px = o[0] + d[0] * tb, py = o[1] + d[1] * tb, pz = o[2] + d[2] * tb;
-        const top = fz + (knocked ? 0.72 : e.crouch ? 1.01 : 1.47);   // (tumbado: bajo pero largo)
-        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? 0.8 : 0.45) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
+        const top = fz + (knocked ? BODY.topDown : e.crouch ? BODY.topLow : BODY.top);   // (tumbado: bajo pero largo)
+        if (Math.hypot(px - c[0], pz - c[2]) < (knocked ? BODY.rDown : BODY.r) && py > fz + 0.05 && py < top) best = { t: tb, kind: 'player', target: e, head: false };
     }
     // Construcciones (en coordenadas de mapa)
     const a = [o[0] + d[0] * tMin, o[1] + d[1] * tMin, o[2] + d[2] * tMin];
@@ -1619,7 +1619,7 @@ export function build(match, p, kind, yaw, pitch, now = Date.now()) {
 
 // Un suelo recién puesto que corta al jugador por debajo de los ojos (medio cuerpo metido) lo
 // sube encima, aunque esté saltando.
-const EYE_H = 1.23;
+const EYE_H = 1.17;
 function liftOnto(p, q) {
     if (Builds.tileOf(p.x) !== q.gx || Builds.tileOf(p.y) !== q.gy) return;
     const z = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);

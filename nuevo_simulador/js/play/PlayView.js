@@ -570,7 +570,7 @@ export class PlayView extends Viewer3D {
         let focus, dist;
         const a = this.actors.get(p.id);
         // Estado suavizado de la cámara: distancia, hombro, altura del foco
-        const cs = this._cam || (this._cam = { dist: null, side: 0.75, up: 1.9, fy: null, bus: false });
+        const cs = this._cam || (this._cam = { dist: null, side: 0.75, up: 1.81, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
         if (p.inBus && this.bus.visible) {
@@ -581,8 +581,8 @@ export class PlayView extends Viewer3D {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
             cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(12);
             // Agachado o deslizándose la cámara baja con el personaje
-            const low = p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
-            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(12);
+            const low = p.isKnocked && p.carriedBy == null ? 0.9 : p.sliding ? 0.71 : p.crouched && !p.airborne ? 0.48 : 0;
+            cs.up += ((aimCam ? 1.62 : 1.81) - low - cs.up) * ease(12);
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
@@ -1791,7 +1791,7 @@ export class PlayView extends Viewer3D {
         const sp = Math.hypot(p.vx || 0, p.vy || 0);
         if (!p.alive || p.inBus || p.isFlying || p.airborne || sp < 0.012) { this._stepAt = 0; return; }
         if (now < (this._stepAt || 0)) return;
-        this._stepAt = now + (sp > 0.042 ? 290 : 360);
+        this._stepAt = now + (sp > 0.042 ? 240 : 320);
         Sound.step(p.crouched ? 0.06 : 0.14, 0, this.surfaceAt(p));
     }
 

@@ -1493,14 +1493,14 @@ World.mapHit = mapHit;   // para la línea de visión (World.hasLineOfSight)
 export const BODY_R = 0.105;
 // Altura del cuerpo (de los pies a lo alto de la cabeza, con el pelo): techos al saltar y piezas
 // que se le meten por arriba
-export const BODY_H = 2.07;   // (jugadores al 72 %)
+export const BODY_H = 1.97;   // (1,85 m hasta la coronilla)
 // Alto agachado del todo: por debajo de una rampa o tejado construido se pasa agachando la cabeza
 // (Human.autoDuck), también bajo un rellano a media altura con un suelo puesto
-export const DUCK_H = 1.3;
+export const DUCK_H = 1.24;
 // Agachado y deslizándose: caben por el hueco de una casilla de pared (1,33 m) aunque pisen un suelo (0,2 m)
-export const CROUCH_H = 1.1, SLIDE_H = 0.95;
+export const CROUCH_H = 1.05, SLIDE_H = 0.9;
 export const bodyHeight = (p) => p.sliding || p._slide ? SLIDE_H : p.crouched || (!p.isHuman && p.crouch) ? CROUCH_H : BODY_H;   // (bots: crouch y _slide)
-const PROBES = [0.15, 0.5, 1.0, 1.7, 2.2], PROBES_CROUCH = [0.15, 0.5, 0.8, CROUCH_H], PROBES_SLIDE = [0.15, 0.5, SLIDE_H];
+const PROBES = [0.15, 0.5, 1.0, 1.65, 2.1], PROBES_CROUCH = [0.15, 0.5, 0.8, CROUCH_H], PROBES_SLIDE = [0.15, 0.5, SLIDE_H];
 const ARM_IN = 0.55;   // los hombros se encogen contra el canto de las piezas editadas y las rampas (× BODY_R)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D
 export const PIECE_TH = 0.2;
@@ -1523,7 +1523,7 @@ function pieceSpan(q, u, v) {
 // tolera lo que se pisa o se sube andando (0,75 m; en el anillo exterior, lo que sube una rampa).
 const BODY_PTS = (() => {
     const pts = [[0, 0, 0.75, BODY_H]];
-    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.48]]) {
+    for (const [r, low, top] of [[0.05, 0.75, BODY_H], [BODY_R, BODY_R * 8 * 1.05 + 0.3, 1.41]]) {
         for (let i = 0; i < 8; i++) {
             const a = i * Math.PI / 4;
             pts.push([Math.cos(a) * r, Math.sin(a) * r, low, top]);

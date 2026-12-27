@@ -121,10 +121,10 @@ export function poseWeapon(a, st, now) {
     _p.set(-0.36, 1.6, 0.46);
     let rx = -0.45, ry = 0.14, rz = 0;                      // rx: + cañón arriba · ry: + hacia dentro
     if (run > 0.001) {                                      // cruzada delante del pecho, al paso
-        const bob = Math.abs(Math.sin(a.walk || 0));
-        _a.set(-0.28, 1.62 + bob * 0.07, 0.4);
+        const s = a.mo ? a.mo.sw || 0 : Math.sin(a.walk || 0), bob = 1 - s * s;   // (al paso de las piernas)
+        _a.set(-0.28 + s * 0.1, 1.38 + bob * 0.09, 0.42 - s * 0.05);
         _p.lerp(_a, run);
-        rx = lerp(rx, 0.4 + bob * 0.08, run); ry = lerp(ry, 1.0, run); rz = lerp(0, -0.25, run);
+        rx = lerp(rx, 0.4 + bob * 0.08, run); ry = lerp(ry, 1.0 + s * 0.16, run); rz = lerp(0, -0.25 + s * 0.12, run);
     }
     if (up > 0.001) {
         _a.copy(HIP).lerp(ADS, ads);
