@@ -7,7 +7,8 @@
 //           → Offline → Torneo | Carrera | Jugar
 //           → Editar  → editor.html
 // En el panel de Torneo o Carrera: Nuevo, Continuar, Personalizar e Importar / Exportar.
-import { readJson, writeJson } from './storage.js';
+import { readJson, writeJson, peekTournament } from './storage.js';
+import { gpuNotice } from './gpuNotice.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -186,7 +187,12 @@ function setupTournamentFiles() {
         if (res === false) { alert('No se ha podido guardar el torneo (no hay sitio).'); return; }
         if (typeof window.restoreTournamentFromStorage === 'function') window.restoreTournamentFromStorage();
     });
-    const refresh = () => exp.classList.toggle('disabled', !savedTournament());
+    const refresh = () => {
+        if (exp.offsetParent === null && exp._seen) return;   // (con el menú escondido no hace falta)
+        exp._seen = true;
+        const t = peekTournament(TOURNAMENT_KEY);
+        exp.classList.toggle('disabled', !t || !!t.careerEventId);
+    };
     refresh();
     setInterval(refresh, 3000);
 }
@@ -207,4 +213,5 @@ export function initHome() {
         const st = $('net-t-status');
         if (st && st.closest('#home-ui')) st.classList.add('home-net-status');
     }, 400);
+    setTimeout(gpuNotice, 800);   // (¿va el navegador con la gráfica integrada?)
 }

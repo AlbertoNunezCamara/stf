@@ -12,6 +12,7 @@ import * as Controls from './controls.js';
 import { initOnline } from './net/online.js';
 import { Team } from '../Team.js';
 import { reloadRules } from '../reloadRules.js';
+import { gpuNotice } from '../gpuNotice.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;                 // (por defecto: el jugador elige cuántos hay en la partida)
@@ -53,6 +54,7 @@ async function boot() {
     view = new PlayView($('game'), () => match, () => human);
     view.start();
     if (!World.ready) initWorld();
+    setTimeout(gpuNotice, 800);   // (¿va el navegador con la gráfica integrada?)
     while (!World.ready || !view.ready) await new Promise(r => setTimeout(r, 150));
     showMode();   // (ya con las reglas del editor de mundo)
     setStatus('');
