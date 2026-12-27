@@ -14,7 +14,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D
 import { Atmosphere, timeOf } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
-import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
+import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, STRIDE } from './Skins3D.js';
 import { groundUnder, castWorld } from './play/Human.js';
 import { restore, stepMotion, poseMotion, plantFeet } from './Motion3D.js';   // caderas, inclinación, mirada y apoyo de los pies
@@ -79,6 +79,12 @@ function makeHeldItems() {
         box(0.18, 0.05, 0.4, 0, 0.11, 0.2, itemMat('#9ca3af')));
     shotgun.userData.strip = shotgun.children[4];
     items.SHOTGUN = shotgun;
+    // Pistola: corredera larga y empuñadura
+    const pistol = new THREE.Group();
+    pistol.add(box(0.13, 0.15, 0.68, 0, 0.1, 0.28, metal), box(0.11, 0.26, 0.15, 0, -0.08, -0.02, dark),
+        box(0.14, 0.03, 0.35, 0, 0.04, 0.4, itemMat('#9ca3af')));
+    pistol.userData.strip = pistol.children[2];
+    items.PISTOL = pistol;
     // Pico: mango largo y cabeza en T
     const pick = new THREE.Group();
     pick.add(box(0.07, 0.07, 1.2, 0, 0, 0.35, wood), box(0.12, 0.85, 0.12, 0, 0, 0.95, itemMat('#8b5cf6', { metalness: 0.5, roughness: 0.4 })),
@@ -119,15 +125,18 @@ function makeHeldItems() {
     return items;
 }
 
+// El arma de ese tipo que lleva, esté en el hueco que esté (la pistola puede ir donde el fusil o en cualquier otro)
+const gunOf = (inv, kind) => Object.values(inv || {}).find(e => e && e.type === kind) || null;
 // ¿Qué tiene en la mano ahora mismo? (lo deduce del estado de la simulación)
 function heldItemOf(p, now) {
     if (p.isKnocked || p.carrying != null || p.isFlying || p.inBus) return null;
     if (p.isHealing && p.activeHealItem) return p.activeHealItem.info?.key || 'MEDKIT';
     const inv = p.inventory || {};
     const recent = (t, ms) => t && now - t < ms;
-    if (recent(p.lastShotTime, 2500) && p.lastWeaponUsed && inv[p.lastWeaponUsed === 'SHOTGUN' ? 'shotgun' : 'rifle']) return p.lastWeaponUsed;
+    const shotgun = gunOf(inv, 'SHOTGUN'), long = gunOf(inv, 'RIFLE') ? 'RIFLE' : gunOf(inv, 'PISTOL') ? 'PISTOL' : null;
+    if (recent(p.lastShotTime, 2500) && isGun(p.lastWeaponUsed) && gunOf(inv, p.lastWeaponUsed)) return p.lastWeaponUsed;
     if (recent(p.buildActionAt, 900)) {
-        if (p.buildAction === 'Rompiendo pared') return inv.shotgun || inv.rifle ? (inv.shotgun ? 'SHOTGUN' : 'RIFLE') : 'PICKAXE';
+        if (p.buildAction === 'Rompiendo pared') return shotgun ? 'SHOTGUN' : long || 'PICKAXE';
         if (p.buildAction === 'Editando') return 'BUILD';
         return 'BUILD';
     }
@@ -135,13 +144,11 @@ function heldItemOf(p, now) {
     // Sin disparar: el arma que usaría según lo cerca que tenga al rival
     const t = p._threat && p._threat.alive ? p._threat : null;
     const close = t && Math.hypot(t.x - p.x, t.y - p.y) < 2.2;
-    if (close && inv.shotgun) return 'SHOTGUN';
-    if (inv.rifle) return 'RIFLE';
-    if (inv.shotgun) return 'SHOTGUN';
-    return 'PICKAXE';
+    if (close && shotgun) return 'SHOTGUN';
+    return long || (shotgun ? 'SHOTGUN' : 'PICKAXE');
 }
 const rarityOf = (p, kind) => {
-    const e = p.inventory && p.inventory[kind === 'SHOTGUN' ? 'shotgun' : 'rifle'];
+    const e = isGun(kind) ? gunOf(p.inventory, kind) : null;
     return e ? e.rarity : null;
 };
 
@@ -168,10 +175,10 @@ export function poseUpper(a, st, now) {
     const item = st.item;
     if (isGun(item)) {
         // El arma y los brazos los coloca poseWeapon (Weapons3D.js); aquí solo el gesto del cuerpo
-        const since = now - (st.shotAt || 0), dur = item === 'SHOTGUN' ? 300 : 120;
+        const since = now - (st.shotAt || 0), kick = GUNS[item].kick, dur = kick.ms;
         if (since >= 0 && since < 150) a.aimS = 1;     // al disparar se encara de golpe
         twist = -0.1 * a.aimS - 0.06 * a.adsS;
-        if (since >= 0 && since < dur) lean = -(item === 'SHOTGUN' ? 0.13 : 0.04) * (1 - since / dur) ** 2;
+        if (since >= 0 && since < dur) lean = -kick.lean * (1 - since / dur) ** 2;
     } else if (item === 'PICKAXE' && st.swingT != null) {
         // Golpe de pico: coger impulso (arriba y atrás) -> golpe rápido -> acompañar -> recuperar
         const t = st.swingT;
@@ -431,7 +438,7 @@ export class Viewer3D {
 
         // Terreno, biomas, vegetación y edificios generados (ver Terrain3D.js)
         this.worldPromise = Promise.all([buildWorld3D(scene), gunsReady]).then(([info]) => {
-            for (const a of this.actors.values()) for (const k of ['RIFLE', 'SHOTGUN']) dressGun(a.held[k], k);
+            for (const a of this.actors.values()) for (const k of Object.keys(GUNS)) dressGun(a.held[k], k);
             this.atmosphere.createWater(info);
             createDecor(scene, info);   // matas, flores, troncos... (solo decoración)
             this.buildsView = new BuildsView(scene);
@@ -1310,7 +1317,7 @@ export class Viewer3D {
             a.shotSeen = t;
             if (!t || now - t > 250 || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p)) continue;
             drawnMuzzle(a, a.heldKind, v);
-            this.shots.muzzle(v, a.held[a.heldKind].getWorldDirection(d), a.heldKind === 'SHOTGUN', a.group);
+            this.shots.muzzle(v, a.held[a.heldKind].getWorldDirection(d), !!GUNS[a.heldKind].kick.flash, a.group);
         }
     }
 

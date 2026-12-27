@@ -8,7 +8,7 @@ import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
 
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
-    RIFLE: 'rifle', SHOTGUN: 'shotgun', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
+    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistol', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
 };
 // Munición y materiales: [dibujo, ancho / alto de la imagen]
@@ -308,7 +308,7 @@ export function lootWarmGroup() {
     const loots = [{ type: 'AMMO', ammo: 'RIFLE' }, { type: 'AMMO', ammo: 'SHOTGUN' }, { type: 'CARD' },
         ...['wood', 'stone', 'metal'].map(mat => ({ type: 'MAT', mat }))];
     for (const name of Object.keys(ITEM_IMG)) loots.push({ type: 'ITEM', name });
-    for (const type of ['RIFLE', 'SHOTGUN']) for (const rarity of Object.keys(RARITY_COL)) loots.push({ type, rarity });
+    for (const type of ['RIFLE', 'SHOTGUN', 'PISTOL']) for (const rarity of Object.keys(RARITY_COL)) loots.push({ type, rarity });
     view.update({ floorLoot: loots.map((loot, k) => ({ id: -1 - k, x: 50, y: 50, z: 0, loot })) }, 0);
     return g;
 }

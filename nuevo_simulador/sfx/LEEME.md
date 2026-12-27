@@ -17,7 +17,7 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | Archivo | Uso |
 |---|---|
 | 01_rifle | disparo de rifle cerca |
-| 02_rifle_lejos | disparo de rifle lejano |
+| 02_rifle_lejos | (sin usar: cada arma suena igual de cerca que de lejos, solo cambia el volumen) |
 | 03_escopeta | disparo de escopeta |
 | 04_recarga_rifle / 05_recarga_escopeta | recargas |
 | 06_sin_balas | disparar sin munición |
@@ -49,5 +49,7 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 54_latido_loop | te quedan 40 o menos entre vida y escudo |
 | 55_tormenta_golpe | cada golpe de la tormenta |
 | 56_soltar_objeto / 57_coger_municion / 58_cambiar_material | soltar, munición y material |
+| 59_pistola (y _b) / 60_pistola_ultima | Pistola Carpetazo: disparo / la última bala del cargador |
+| 61_recarga_pistola | recarga de la Pistola Carpetazo (2,2 s) |
 
 Los `_loop` están generados para repetirse sin corte.

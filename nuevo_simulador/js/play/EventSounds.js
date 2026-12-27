@@ -130,7 +130,7 @@ export class EventSounds {
         for (const e of match.alivePlayers || []) {
             if (e === p) continue;
             const a = e._ammo || {}, r = e._reloadUntil || {};
-            const s = { heal: !!e.isHealing, rifle: (a.RIFLE_r || r.RIFLE || 0) > now, shotgun: (a.SHOTGUN_r || r.SHOTGUN || 0) > now, sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
+            const s = { heal: !!e.isHealing, rl: ['RIFLE', 'SHOTGUN', 'PISTOL'].find(t => (a[t + '_r'] || r[t] || 0) > now) || null, sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
             const o = this.st.get(e.id);
             this.st.set(e.id, s);
             if (!o) continue;
@@ -154,7 +154,7 @@ export class EventSounds {
                 const i = e.activeHealItem && e.activeHealItem.info;
                 Sound.healFar(healKind(i), v, pan(e.x, e.y), low, ((i && i.timeToUse) || 2000) / 1000);
             }
-            if ((s.rifle && !o.rifle) || (s.shotgun && !o.shotgun)) { n++; Sound.reloadFar(s.shotgun && !o.shotgun ? 'SHOTGUN' : 'RIFLE', v, pan(e.x, e.y), low); }
+            if (s.rl && s.rl !== o.rl) { n++; Sound.reloadFar(s.rl, v, pan(e.x, e.y), low); }
         }
     }
 

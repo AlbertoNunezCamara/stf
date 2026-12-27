@@ -54,7 +54,8 @@ const SFX = new URL('../../sfx/', import.meta.url).href;
 const kn = (pack, name, n, pad = 3, sep = '_') => Array.from({ length: n }, (_, i) => `kenney/${pack}/${name}${sep}${String(i).padStart(pad, '0')}.ogg`);
 const kr = (name, ids) => ids.map(i => `kenney/rpg-audio/${name}${i}.ogg`);
 const LIB = {
-    rifle: ['ia/01_rifle.mp3'], rifleFar: ['ia/02_rifle_lejos.mp3'], shotgun: ['ia/03_escopeta.mp3'],
+    rifle: ['ia/01_rifle.mp3'], shotgun: ['ia/03_escopeta.mp3'],
+    pistol: ['ia/59_pistola.mp3', 'ia/59_pistola_b.mp3'], pistolLast: ['ia/60_pistola_ultima.mp3'], reloadPISTOL: ['ia/61_recarga_pistola.mp3'],
     reloadRIFLE: ['ia/04_recarga_rifle.mp3'], reloadSHOTGUN: ['ia/05_recarga_escopeta.mp3'], dry: ['ia/06_sin_balas.mp3'],
     bandage: ['ia/07_venda.mp3'], potion: ['ia/08_pocion_escudo.mp3'], shieldBreak: ['ia/09_escudo_roto.mp3'],
     hit: ['ia/10_impacto.mp3'], head: ['ia/11_impacto_cabeza.mp3'], kill: ['ia/12_baja.mp3'],
@@ -97,7 +98,7 @@ LIB.click = ['kenney/ui-audio/click1.ogg', 'kenney/ui-audio/click2.ogg', 'kenney
 // carabina, unos 22 dB por debajo de la escopeta; la venda o desenfundar, casi inaudibles). Medido
 // con el RMS de los 100 ms más fuertes, para que suenen parejos con escopeta, cabeza o baja.
 const GAIN = {
-    rifle: 9, rifleFar: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3,
+    rifle: 9, hit: 4, dry: 3.5, reloadRIFLE: 3, reloadSHOTGUN: 1.3, reloadPISTOL: 0.65,
     bandage: 15, swap: 8, swapClick: 2.5, land: 1.5, splash: 2,
     editSel: 3, editOk: 1.6, editBack: 0.6, foeShield: 0.6, foeKnock: 0.45, healDone: 3.5,
     stormHit: 0.65, drop: 3, matSwitch: 1.4,
@@ -106,6 +107,7 @@ const GAIN = {
 };
 // …y de cada fichero, cuando las variantes de un mismo sonido no vienen parejas
 const FILE_GAIN = {
+    'ia/59_pistola.mp3': 1.3, 'ia/59_pistola_b.mp3': 1.5, 'ia/60_pistola_ultima.mp3': 16.5,
     'ia/50_bala_roza.mp3': 0.45, 'ia/50_bala_roza_b.mp3': 1.7, 'ia/57_coger_municion.mp3': 4.5,
     'ia/36_puerta_abrir.mp3': 2.5, 'ia/36_puerta_abrir_b.mp3': 1.1, 'ia/37_puerta_cerrar.mp3': 0.6, 'ia/37_puerta_cerrar_b.mp3': 0.7,
     'ia/39_ala_abrir.mp3': 0.45, 'ia/39_ala_abrir_b.mp3': 0.3, 'ia/42_ala_guardar.mp3': 0.35, 'ia/40_paraguas_abrir.mp3': 0.8,
@@ -211,19 +213,30 @@ function tone(dest, t0, dur, f0, f1, type = 'sine', peak = 0.6) {
     o.start(t0); o.stop(t0 + dur + 0.02);
 }
 
-// type: 'RIFLE' | 'SHOTGUN'; vol 0..1; pan -1..1. Lejos suena más apagado.
-export function shot(type, vol = 1, pan = 0) {
-    if (!ready() || vol < 0.02) return;
-    const t = ctx.currentTime, d = out(vol, pan);
-    const far = vol < 0.4;
-    if (type === 'SHOTGUN' ? sample('shotgun', Math.min(1, vol * 1.1), pan, { lowpass: far ? 1400 : 0 })
-        : sample(far && vol < 0.25 ? 'rifleFar' : 'rifle', far && vol < 0.25 ? Math.min(1, vol * 2.2) : vol, pan, { lowpass: far ? 2200 : 0 })) return;
-    if (type === 'SHOTGUN') {
-        noise(d, t, 0.28, far ? 500 : 900, 0.7, 1.0);
-        tone(d, t, 0.22, 140, 45, 'sine', 0.9);
+// ---------- Disparos ----------
+// Cada arma suena igual la dispare quien la dispare: lo único que cambia es el volumen, según a qué distancia
+// está (d, en unidades de mapa: 1 = 8 m; 0 = la tuya). Más allá de SHOT_R no se oye.
+export const SHOT_R = { RIFLE: 30, PISTOL: 26, SHOTGUN: 22 };   // 240, 208 y 176 m
+export function shotVolume(type, d) {
+    const R = SHOT_R[type] || SHOT_R.RIFLE;
+    return d >= R ? 0 : (1 - (d / R) ** 2) / (1 + d / 5);
+}
+// type: 'RIFLE' | 'SHOTGUN' | 'PISTOL'; pan -1..1; last: la última bala del cargador de la pistola (pega y suena más)
+const SHOTS = { RIFLE: ['rifle', 1], SHOTGUN: ['shotgun', 1], PISTOL: ['pistol', 1] };
+export function shot(type, d = 0, pan = 0, last = false) {
+    if (!SHOTS[type]) type = 'RIFLE';
+    const vol = shotVolume(type, d);
+    if (vol <= 0.004 || !ready()) return;
+    const [name, k] = SHOTS[type];
+    if (type === 'PISTOL' && last && sample('pistolLast', vol * k, pan, { jitter: 0.03 })) return;
+    if (sample(name, vol * k, pan)) return;
+    const t = ctx.currentTime, o = out(vol, pan);
+    if (type === 'RIFLE') {
+        noise(o, t, 0.09, 1800, 0.9, 0.9);
+        tone(o, t, 0.08, 220, 70, 'triangle', 0.5);
     } else {
-        noise(d, t, 0.09, far ? 900 : 1800, 0.9, 0.9);
-        tone(d, t, 0.08, 220, 70, 'triangle', 0.5);
+        noise(o, t, 0.28, 900, 0.7, 1.0);
+        tone(o, t, 0.22, 140, 45, 'sine', 0.9);
     }
 }
 
@@ -378,7 +391,7 @@ export function click() {
 }
 
 // ---------- Eventos que antes no sonaban ----------
-export function reload(type) { if (ready()) sample('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), 0.55, 0, { jitter: 0.02 }); }
+export function reload(type) { if (ready()) sample('reload' + (SHOTS[type] ? type : 'RIFLE'), 0.55, 0, { jitter: 0.02 }); }
 export function dryFire() {
     if (!ready()) return;
     if (!sample('dry', 0.5)) tone(out(0.3, 0), ctx.currentTime, 0.03, 1400, 1400, 'square', 0.2);
@@ -514,7 +527,7 @@ export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, 
 export function editFar(vol, pan) { near('edit_foe', vol, pan, 1200, { bus: world }); }   // (un toque sordo de madera)
 // (sec: lo que tarda esa cura; no suena más que eso)
 export function healFar(kind, vol, pan, low, sec) { near(kind === 'both' ? 'splash' : kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0, kind === 'both' ? {} : { dur: sec }); }
-export function reloadFar(type, vol, pan, low) { near('reload' + (type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'), vol, pan, low ? 2000 : 0); }
+export function reloadFar(type, vol, pan, low) { near('reload' + (SHOTS[type] ? type : 'RIFLE'), vol, pan, low ? 2000 : 0); }
 export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0, { bus: world }); }
 export function shockFar(vol, pan) { if (!ready() || vol < 0.02) return; explosion(vol, pan); near('zone', vol * 0.7, pan, 0, { rate: 1.3 }); }
 export function whiz(vol, pan) { near('whiz', vol, pan, 0, { jitter: 0.12 }); }
