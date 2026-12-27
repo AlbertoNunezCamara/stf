@@ -1,6 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
-import { EventSounds } from './EventSounds.js';
+import { EventSounds, HIT_WHIZ } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
@@ -1592,6 +1592,7 @@ export class PlayView extends Viewer3D {
         if (dmg > 0.5 && !storm && !(o.ko && s.ko)) Sound.hurt(pan, dmg);
         if (!s.alive) {
             if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
+            if (a && !storm && L > 0.8 && a.lastWeaponUsed) Sound.whiz(HIT_WHIZ, pan);   // (la bala que te mata, venga de donde venga: a más de 240 m el arma no se oye)
             Sound.eliminated(pan);
         }
     }
@@ -1705,21 +1706,23 @@ export class PlayView extends Viewer3D {
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
         const yaw = this.look.yaw;
         const fx = -Math.sin(yaw), fy = -Math.cos(yaw), rx = Math.cos(yaw), ry = -Math.sin(yaw);
-        let newest = ev.noiseT;
+        // (cada disparo suena una vez: se reconoce por el propio ruido o, en el invitado online, por su número; por la
+        // hora se saltaba o repetía alguno, porque su reloj se reajusta al del anfitrión cada segundo)
+        const heard = ev.heard, seen = ev.heard = new Set();
         const shots = [];
         for (const n of match.noises || []) {
-            if (n.t <= ev.noiseT) continue;
-            if (n.t > newest) newest = n.t;
+            const key = n.n || n;
+            seen.add(key);
+            if (heard ? heard.has(key) : n.t <= ev.noiseT) continue;
             if (n.kind !== 'shot' || n.id === p.id) continue;
             const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
             shots.push({ n, d, pan: d > 0.01 ? (rx * dx + ry * dy) / d : 0 });
         }
-        // (si coinciden muchos, los más cercanos; el alcance de cada arma, en Sound.SHOT_R)
-        for (const { n, d, pan } of shots.sort((a, b) => a.d - b.d).slice(0, 7)) {
+        // (si coinciden muchos, primero los que van a por ti y luego los más cercanos; el alcance de cada arma, en Sound.SHOT_R)
+        for (const { n, d, pan } of shots.sort((a, b) => (b.n.target === p.id) - (a.n.target === p.id) || a.d - b.d).slice(0, 7)) {
             const shooter = match.participants.find(o => o.id === n.id);
             Sound.shot(n.weapon || (shooter && shooter.lastWeaponUsed), d, pan, n.last || !!shooter && lastRound(shooter));
         }
-        ev.noiseT = newest;
 
         // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
         const total = p.hp + p.shield + (p.extraShield || 0);

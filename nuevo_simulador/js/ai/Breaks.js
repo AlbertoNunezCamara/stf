@@ -10,7 +10,9 @@ import * as Hands from './Hands.js';
 import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as LongGun from './LongGun.js';
 import { WEAPONS } from '../constants_utils.js';
+import { shotGap, shotDone } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import { PICKAXE_R } from '../reach.js';
 
@@ -49,7 +51,7 @@ const SWING_MS = 420;
 export function farmTick(p, f, mat, dt = 50) {
     const on = f && (f.obj || f.piece);
     if (on && !targetAlive(f)) { f.until = 0; return 0; }
-    p._swingT = (p._swingT || 0) + dt;
+    p._swingT = (p._swingT || 0) + dt; p._toolAt = Date.now();
     if (p._swingT < SWING_MS) return 0;
     p._swingT -= SWING_MS;
     const crit = on && f.hits > 0 && rnd() < 0.2 + stat(p, 'resources') * 0.5 + stat(p, 'aim') * 0.2, k = crit ? 2 : 1;
@@ -82,8 +84,7 @@ const obPos = (p, e, o) => o.obj ? { x: o.obj.x, y: o.obj.y, z: o.obj.g + 1.3 }
 
 const stat = (p, k) => Builds.stat(p, k);
 function weaponFor(p, dist) {
-    const inv = p.inventory || {};
-    return dist < rangeOf('SHOTGUN') ? (inv.shotgun || inv.rifle) : (inv.rifle || inv.shotgun);
+    return LongGun.wrecker(p, dist < rangeOf('SHOTGUN'));
 }
 
 // El cerebro (fightMove): ¿dispara a lo que tapa a e? Decide cada ~1,5 s. true = le apunta.
@@ -100,7 +101,7 @@ export function wantCoverShot(match, p, e, mem, now) {
     // Lo que le tapa a él (cerca del rival), no la cobertura propia
     let yes = ob.t > 0.45;
     if (yes) {
-        const cfg = WEAPONS[w.type], dps = cfg.stats[w.rarity].dmg * cfg.fireRate;
+        const cfg = WEAPONS[w.type], dps = (cfg.stats[w.rarity].build ?? cfg.stats[w.rarity].dmg) * cfg.fireRate;
         const pick = stat(p, 'fightPick'), agr = stat(p, 'aggression');
         const budget = dps * (2 + agr * 3);                       // lo que está dispuesto a gastar
         if (obHp(ob) > budget) yes = rnd() < (1 - pick) * 0.3;     // los malos a veces se ponen a ello igual
@@ -122,20 +123,22 @@ export function fireAtCover(match, p, e, now) {
     if (!w) return false;
     const cfg = WEAPONS[w.type];
     if (dist > rangeOf(w.type) || p.weaponSwitchCooldown > now) return true;
-    if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + 500; p.lastWeaponUsed = w.type; return true; }
+    if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + LongGun.switchMs(w.type, 500); p.lastWeaponUsed = w.type; return true; }
     if (!Hands.armed(p, w.type, now)) return true;
-    if (now - (p.lastShotTime || 0) < 1000 / cfg.fireRate) return true;
+    if (now - (p.lastShotTime || 0) < shotGap(p, w.type, cfg.fireRate)) return true;
     if (!Gaze.at(p, pos.x, pos.y, now)) return true;
-    const dmg = cfg.stats[w.rarity].dmg;
+    const dmg = LongGun.wreck(p, w, now);
+    if (!dmg) return true;                                        // (recargando)
     const broke = c.ob.obj ? World.damageObject(c.ob.obj, dmg) : Builds.damageMap(c.ob.piece, dmg);
     match.bullets.push({
         x: p.x, y: p.y, targetX: pos.x, targetY: pos.y, za: p.z ?? undefined, zb: pos.z - 1.3,
         progress: 0, speed: w.type === 'SHOTGUN' ? 0.15 : 0.25, type: w.type, hit: false, build: true
     });
+    shotDone(p, w.type, cfg.fireRate, p.lastShotTime, now);
     p.lastShotTime = now; p.lastWeaponUsed = w.type;
     p.aimAngle = Math.atan2(pos.y - p.y, pos.x - p.x); p.aimUntil = now + 2500;
     p.buildAction = broke ? 'Rompe la cobertura del rival' : 'Dispara a la cobertura del rival'; p.buildActionAt = now;
-    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot' });
+    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', ...LongGun.shotNoise(p, w) });
     if (broke) p._coverShot = null;
     return true;
 }

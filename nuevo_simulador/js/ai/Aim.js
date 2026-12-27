@@ -46,6 +46,12 @@ export function track(a, b, tr, now, reacting = false) {
     return s;
 }
 
+// Retroceso (pistola): el tiro levanta y desvía la mira, y hay que volver a llevarla; los buenos la controlan más
+export function kick(a, tr, k) {
+    const s = a._aim;
+    if (s) s.err = Math.max(-0.7, Math.min(0.7, s.err + (rnd() < 0.5 ? -1 : 1) * k * (0.6 + rnd() * 0.8) * (1.3 - 0.8 * tr)));
+}
+
 // A cuántos metros del centro del cuerpo va la mira (con signo: a la izquierda o a la derecha)
 export function missOf(a, b, dist) {
     const s = a._aim;
@@ -64,7 +70,9 @@ const NORM = {
     RIFLE: (tr, d) => (3.6 - 2.3 * tr) * (0.61 + 0.052 * d),
     SHOTGUN: (tr) => 1.42 - 0.7 * tr,
 };
+NORM.PISTOL = NORM.RIFLE;
 const HUMAN = { RIFLE: (d) => 0.74 - 0.027 * d, SHOTGUN: () => 0.88 };
+HUMAN.PISTOL = HUMAN.RIFLE;
 export function hitChance(base, a, b, dist, type, tr) {
     const o = base / (1 - base) * onTarget(a, b, dist, type) * NORM[type](tr, dist) * (b.isHuman ? HUMAN[type](dist) : 1);
     return o / (1 + o);

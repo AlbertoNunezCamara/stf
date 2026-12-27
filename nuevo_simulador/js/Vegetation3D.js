@@ -404,6 +404,12 @@ export class VegetationSystem {
         for (const m of this.group.children) m.dispose();
     }
 
+    // ¿Tiene esa malla un modelo simple para de lejos? (InstanceCull.js)
+    hasLod(mesh) {
+        if (!this._withLod) { this._withLod = new Set(); for (const c of this.chunks.values()) for (const g of c.groups) if (g.lod.length) g.meshes.forEach(m => this._withLod.add(m)); }
+        return this._withLod.has(mesh);
+    }
+
     chunk(key) {
         if (!this.chunks.has(key)) this.chunks.set(key, { key, box: new THREE.Box3(), cullBox: new THREE.Box3(), groups: [] });
         return this.chunks.get(key);

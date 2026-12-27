@@ -42,6 +42,7 @@ let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
 import { BuildsView } from './Builds3D.js';
 import { stormClosed } from './stormConfig.js';
+import { ActorCull } from './ActorCull.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
 const GLIDE_MAX_ALT = 110;
@@ -812,7 +813,10 @@ export class Viewer3D {
         this.atmosphere.update(dt, this.controls.target);
 
         if (this.cameraMode !== 'free') this.controls.update();
+        const cull = this.actorCull || (this.actorCull = new ActorCull(this.scene));
+        cull.before(this.actors.values(), this.camera, this.atmosphere.sun);   // (personajes que no se ven o están lejos)
         this.atmosphere.render();
+        cull.after();
     }
 
     // (No se llama updateStorm: PlayView ya usa ese nombre para los avisos del HUD y, al heredar,

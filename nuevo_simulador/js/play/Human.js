@@ -12,17 +12,19 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
-import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M } from '../ballistics.js';   // (las mismas que los bots)
+import * as LongGun from '../ai/LongGun.js';
+import { MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M, shotGap, shotDone } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, RARITIES, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
 export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
-export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 }, PISTOL: { size: 5, reload: 2200 } };
+export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
 // Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
 export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
-const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9, PISTOL: 2.25 };         // disparos por segundo
+const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo (la pistola: WEAPONS.PISTOL.fireRate)
+const rateOf = (t) => FIRE_RATE[t] || WEAPONS[t].fireRate;
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
 export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PISTOL: PISTOL_M, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
@@ -161,8 +163,9 @@ export function toBot(match, p) {
     const inv = { rifle: null, shotgun: null, slot3: null, slot4: null, slot5: null }, rest = [];
     const rank = (e) => Object.keys(RARITIES).indexOf(e.rarity);
     p.isHuman = true;                              // (sus balas, las de cada arma)
-    for (const e of old.sort((a, b) => rank(b) - rank(a))) {
-        const s = e.type === 'RIFLE' ? 'rifle' : e.type === 'SHOTGUN' ? 'shotgun' : e.key ? ['slot3', 'slot4', 'slot5'].find(k => !inv[k]) : null;
+    // (entre fusil y pistola, la que prefiera él como bot)
+    for (const e of old.sort((a, b) => LongGun.isLong(b.type) - LongGun.isLong(a.type) || (LongGun.isLong(a.type) ? LongGun.value(p, b) - LongGun.value(p, a) : rank(b) - rank(a)))) {
+        const s = e.type === 'RIFLE' || e.type === 'PISTOL' ? 'rifle' : e.type === 'SHOTGUN' ? 'shotgun' : e.key ? ['slot3', 'slot4', 'slot5'].find(k => !inv[k]) : null;
         if (!s || inv[s]) { rest.push(Loot.asLoot(p, e)); continue; }
         inv[s] = e;
         if (e.type) p._ammo[e.type] = Loot.magOf(p, e);
@@ -1054,7 +1057,7 @@ function shoot(match, p, w, ray, now) {
     if (isReloading(p, t)) return;
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
     const shotAt = p._shotAt || (p._shotAt = {});
-    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < equipMs(t)) return;
+    if (now - (shotAt[t] || 0) < shotGap(p, t, rateOf(t)) || now - (p._equipAt || 0) < equipMs(t)) return;
     const mag = Loot.magOf(p, w);
     if (mag <= 0) {
         if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
@@ -1099,6 +1102,7 @@ function shoot(match, p, w, ray, now) {
     // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
     p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
     p._shotSeq = (p._shotSeq || 0) + 1;
+    shotDone(p, t, rateOf(t), shotAt[t], now);
     p.lastShotTime = shotAt[t] = now;
     p.lastWeaponUsed = t;
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null, weapon: t, last });

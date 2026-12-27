@@ -6,8 +6,7 @@ import * as THREE from 'three';
 import { bushGeometry, foliageMaterial } from './Foliage3D.js';
 
 const DIR = new URL('../models/naturaleza2/', import.meta.url).href;
-const CHUNK = 64;          // metros
-const VIEW = 110;          // a partir de aquí (cámara al centro del chunk) no se dibuja
+const VIEW = 150;          // a partir de aquí no se dibuja
 const STEP = 0.3;          // separación de la rejilla de candidatos, en unidades de mapa (2,4 m)
 
 // altura (o largo) en metros de cada modelo
@@ -50,7 +49,7 @@ export async function createDecor(scene, { towns, vegetation, groundAt, terrainA
     const names = Object.fromEntries(Object.entries(BIOME).map(([n, v]) => [v, n]));
     let seed = 5150;
     const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-    const chunks = new Map();   // "cx,cz" -> { nombre -> [matrices] }
+    const sets = {};   // nombre -> [matrices]
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (let gy = 0.5; gy < 99.5; gy += STEP) for (let gx = 0.5; gx < 99.5; gx += STEP) {
         const mx = gx + (rand() - 0.5) * STEP, my = gy + (rand() - 0.5) * STEP, r = rand(), r2 = rand(), r3 = rand(), r4 = rand();
@@ -61,32 +60,24 @@ export async function createDecor(scene, { towns, vegetation, groundAt, terrainA
         if (Math.abs(groundAt(mx + 0.2, my) - groundAt(mx - 0.2, my)) + Math.abs(groundAt(mx, my + 0.2) - groundAt(mx, my - 0.2)) > 3) continue;
         const name = mix.of[Math.floor(r2 * mix.of.length)];
         if (!models[name]) continue;
-        const x = mx * S - HALF, z = my * S - HALF, cx = Math.floor((x + HALF) / CHUNK), cz = Math.floor((z + HALF) / CHUNK), key = cx + ',' + cz;
-        if (!chunks.has(key)) chunks.set(key, { x: -HALF + (cx + 0.5) * CHUNK, z: -HALF + (cz + 0.5) * CHUNK, sets: {} });
-        const c = chunks.get(key), sc = 0.75 + r3 * 0.6;
-        m.compose(p.set(x - c.x, groundAt(mx, my) - 0.05, z - c.z), q.setFromAxisAngle(up, r4 * Math.PI * 2), s.set(sc, sc, sc));
-        (c.sets[name] || (c.sets[name] = [])).push(m.clone());
+        const sc = 0.75 + r3 * 0.6;
+        m.compose(p.set(mx * S - HALF, groundAt(mx, my) - 0.05, my * S - HALF), q.setFromAxisAngle(up, r4 * Math.PI * 2), s.set(sc, sc, sc));
+        (sets[name] || (sets[name] = [])).push(m.clone());
     }
 
+    // Una malla por modelo con todas las del mapa; de ellas, InstanceCull.js dibuja solo las que se ven a menos de VIEW
     const group = new THREE.Group();
     group.name = 'decor';
+    const pieces = scene.userData.pieces || (scene.userData.pieces = new Set());
     let total = 0;
-    for (const c of chunks.values()) {
-        const near = new THREE.Group();
-        for (const [name, list] of Object.entries(c.sets)) {
-            const mesh = new THREE.InstancedMesh(models[name].geo, models[name].mat, list.length);
-            list.forEach((mat, i) => mesh.setMatrixAt(i, mat));
-            mesh.receiveShadow = true;
-            mesh.computeBoundingSphere();
-            near.add(mesh);
-            total += list.length;
-        }
-        // THREE.LOD: cerca, las matas; lejos, nada
-        const lod = new THREE.LOD();
-        lod.position.set(c.x, 0, c.z);
-        lod.addLevel(near, 0);
-        lod.addLevel(new THREE.Object3D(), VIEW);
-        group.add(lod);
+    for (const [name, list] of Object.entries(sets)) {
+        const mesh = new THREE.InstancedMesh(models[name].geo, models[name].mat, list.length);
+        list.forEach((mat, i) => mesh.setMatrixAt(i, mat));
+        mesh.receiveShadow = true;
+        mesh.userData.far = VIEW;
+        mesh.addEventListener('dispose', () => pieces.delete(mesh));
+        group.add(mesh); pieces.add(mesh);
+        total += list.length;
     }
     scene.add(group);
     console.info(`[Decoración] ${total} matas, flores y troncos`);

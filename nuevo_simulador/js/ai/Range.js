@@ -4,5 +4,5 @@
 import { World } from '../World.js';
 import { WEAPONS } from '../constants_utils.js';
 
-export const WORLD_RANGE = { RIFLE: 120 / 8, SHOTGUN: 22 / 8 };
+export const WORLD_RANGE = { RIFLE: 120 / 8, PISTOL: 120 / 8, SHOTGUN: 22 / 8 };
 export const rangeOf = (type) => (World.ready ? WORLD_RANGE[type] : WEAPONS[type].range);

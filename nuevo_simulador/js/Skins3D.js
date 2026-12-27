@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { getSkin, activeList, CAST_LIST, castOf, gearOf } from './SkinStore.js';
 import { dress } from './Outfit3D.js';
+import { loadBodies } from './Bodies3D.js';
 
 const DIR = new URL('../models/personajes/', import.meta.url).href;
 export const SKIN_H = 2.7;          // altura del personaje (en unidades del muñeco, antes de CHAR_SCALE)
@@ -126,6 +127,7 @@ const lib = { grip: {}, clips: {}, src: null, srcMap: null, skins: new Map(), re
 const baseReady = (async () => {
     try {
         SkeletonUtils = await import('three/addons/utils/SkeletonUtils.js');
+        const bodies = loadBodies(CAST_LIST.map(c => c.id));      // (los cuerpos y los trajes del reparto)
         const loader = await gltfLoader();
         const [a, b, f] = await Promise.all(['UAL1.glb', 'UAL2.glb', 'Maniqui_F.glb'].map(n => loader.loadAsync(DIR + n)));
         const all = [...a.animations, ...b.animations];
@@ -141,6 +143,7 @@ const baseReady = (async () => {
         }
         // (la izquierda, tan cerrada como la derecha: en ese fotograma va medio abierta. Los ejes de los huesos son simétricos)
         for (const k of Object.keys(lib.grip)) if (k.endsWith('_l') && lib.grip[k.slice(0, -1) + 'r']) lib.grip[k] = lib.grip[k.slice(0, -1) + 'r'].clone();
+        await bodies;
         lib.src = prepare(a.scene);                 // maniquí (y esqueleto de referencia)
         lib.skins.set('m', { ...lib.src, clips: lib.clips, tintable: true });
         lib.skins.set('f', { ...prepare(f.scene), clips: lib.clips, tintable: true });
