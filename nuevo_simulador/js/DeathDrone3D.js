@@ -1,4 +1,4 @@
-// Eliminación (2 s en total): el personaje aguanta en pie, acusando el golpe, mientras baja un farol volador (un dron
+// Eliminación (1,6 s en total): el personaje aguanta en pie, acusando el golpe, mientras baja un farol volador (un dron
 // de tres hélices, diseño propio). Le abre un haz de luz, lo convierte en holograma (rejilla de los pies a la
 // cabeza, relleno y blanco) y se lo lleva a trozos, de la cabeza a los pies, hacia la lente. Vale para el jugador y
 // para los bots, en todas las vistas 3D (Viewer3D lo arranca y lo mueve; PlayView lo espera antes de cambiar de cámara).
@@ -11,10 +11,12 @@ const V = THREE.Vector3, Q = THREE.Quaternion, PI = Math.PI;
 const MAX = 6, FAR = 220;              // a la vez, y hasta qué distancia de la cámara (m)
 const N = 64;                          // cubitos de luz de cada uno
 const TALL = 2.0;                      // m que mide lo que hay que convertir
-export const DEATH_MS = 2000;          // lo que dura, de la muerte a que se va el farol: después, su cartel o la otra cámara
-// Momentos de la animación, en su propio reloj: va RATE veces más rápido que el de verdad, para que acabe en DEATH_MS
+export const DEATH_MS = 2000;          // lo que espera quien muere: después, su cartel o la otra cámara (el farol se ha ido un poco antes)
+// Momentos de la animación, en su propio reloj (PACE lo pasa al de verdad)
 const T = { drone: 0.2, here: 0.92, flash: 1, beam: 1.06, grid: 1.16, fill: 1.5, white: 1.85, gone: 2.16, cut: 2.2, cutEnd: 3.02, close: 3.22, leave: 3.4, end: 4.3 };
-const RATE = T.end * 1000 / DEATH_MS;
+// [s de verdad, reloj de la animación]: el farol llega en un visto y no visto, el holograma se deja ver y la absorción es un tirón
+const PACE = [[0, 0.18], [0.24, T.here], [0.3, T.beam], [0.74, T.cut], [1, T.cutEnd], [1.1, T.close], [1.6, T.end]];
+const pace = (r) => { const i = PACE.findIndex(p => r < p[0]); if (i < 0) return T.end; const [a, b] = [PACE[i - 1], PACE[i]]; return a[1] + (b[1] - a[1]) * (r - a[0]) / (b[0] - a[0]); };
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ss = (a, b, t) => { const k = clamp((t - a) / (b - a)); return k * k * (3 - 2 * k); };
@@ -195,7 +197,7 @@ class Rig {
     // ground: suelo bajo sus pies; ceil: metros libres por encima de ese suelo (Infinity al aire libre)
     start(a, { ground, ceil, seed, from }) {
         this.a = a; a.dying = this; this.who = a.p; this.last = performance.now();
-        this.t = 0; this.cues = 0;
+        this.t = this.r = 0; this.cues = 0;
         this.base = a.group.position.clone(); this.y0 = this.base.y; this.ground = ground;
         this.fall = this.base.y - ground > 0.15 && this.base.y - ground < 14; this.vy = 0;
         this.top = clamp(ceil - 0.45, 2.45, 3.55); this.inside = ceil < 4.6;   // bajo techo aparece allí mismo
@@ -241,7 +243,7 @@ class Rig {
     // Postura: el golpe le echa hacia atrás, se le aflojan los brazos y las rodillas, y el haz lo levanta
     pose() {
         const a = this.a, sk = a.sk, t = this.t, B = sk && sk.bones;
-        const lift = 0.42 * ss(T.beam + 0.2, T.cutEnd, t), r = t / RATE, hit = Math.exp(-r * 5) * Math.sin(Math.min(PI, r * 13 + 0.5));   // (el golpe, a su velocidad)
+        const lift = 0.42 * ss(T.beam + 0.2, T.cutEnd, t), r = this.r, hit = Math.exp(-r * 5) * Math.sin(Math.min(PI, r * 13 + 0.5));   // (el golpe, a su velocidad)
         const slump = this.down ? 0 : ss(0.12, 0.95, t);
         a.group.position.set(this.base.x + this.push.x * 0.16 * ss(0, 0.3, t), this.base.y + lift + Math.sin(t * 5) * 0.012 * ss(1, 1.4, t), this.base.z + this.push.z * 0.16 * ss(0, 0.3, t));
         a.pos.copy(a.group.position);
@@ -281,7 +283,7 @@ class Rig {
     }
 
     update(dt, camera, cue) {
-        const t = (this.t += dt * RATE), a = this.a, P = this.base;
+        const t = (this.t = pace(this.r += dt)), a = this.a, P = this.base;
         if (this.fall) {                              // le pillaron en el aire: cae
             this.vy += 22 * dt; P.y = Math.max(this.ground, P.y - this.vy * dt);
             if (P.y <= this.ground) this.fall = false;
@@ -394,7 +396,7 @@ export class DeathDrones {
         return true;
     }
     // Segundos que lleva la despedida de p (-1: no hay)
-    timeOf(p) { const r = this.rigs.find(q => q.g.visible && q.who === p); return r ? r.t / RATE : -1; }
+    timeOf(p) { const r = this.rigs.find(q => q.g.visible && q.who === p); return r ? r.r : -1; }
     update(camera) {
         const now = performance.now();
         for (const r of this.rigs) {

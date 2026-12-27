@@ -318,12 +318,12 @@ export function lanternIn(vol = 0.8, pan = 0) {
     const t = ctx.currentTime, d = out(vol, pan);
     for (const [f, k] of [[310, 1], [317, 0.8], [622, 0.35]]) {
         const o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 1.7, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.33);
-        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07 * k, t + 0.25); g.gain.exponentialRampToValueAtTime(0.045 * k, t + 0.55); g.gain.setValueAtTime(0.045 * k, t + 1.45); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
-        o.frequency.setValueAtTime(f, t + 1.45); o.frequency.exponentialRampToValueAtTime(f * 2, t + 1.9);
-        o.connect(g); g.connect(d); o.start(t); o.stop(t + 1.95);
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 1.7, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.2);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07 * k, t + 0.16); g.gain.exponentialRampToValueAtTime(0.045 * k, t + 0.35); g.gain.setValueAtTime(0.045 * k, t + 1.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.55);
+        o.frequency.setValueAtTime(f, t + 1.1); o.frequency.exponentialRampToValueAtTime(f * 2, t + 1.55);
+        o.connect(g); g.connect(d); o.start(t); o.stop(t + 1.6);
     }
-    noise(d, t, 0.4, 900, 0.8, 0.12);
+    noise(d, t, 0.25, 900, 0.8, 0.12);
 }
 export function lanternBeam(vol = 0.8, pan = 0) {
     if (!ready() || vol < 0.02) return;
@@ -332,11 +332,11 @@ export function lanternBeam(vol = 0.8, pan = 0) {
     noise(d, t, 0.25, 3200, 0.9, 0.3);
     // La rejilla sube, y luego los trozos se van hacia la lente
     const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'triangle'; o.frequency.setValueAtTime(180, t + 0.05); o.frequency.exponentialRampToValueAtTime(760, t + 0.55); o.frequency.exponentialRampToValueAtTime(1700, t + 1.02);
-    g.gain.setValueAtTime(0.0001, t + 0.05); g.gain.exponentialRampToValueAtTime(0.2, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
-    o.connect(g); g.connect(d); o.start(t + 0.05); o.stop(t + 1.15);
-    for (let i = 0; i < 11; i++) tone(d, t + 0.56 + i * 0.04 + Math.random() * 0.015, 0.09, 900 + i * 130 + Math.random() * 200, 1200 + i * 170, 'sine', 0.13);
-    tone(d, t + 1.04, 0.25, 900, 160, 'sine', 0.3);
+    o.type = 'triangle'; o.frequency.setValueAtTime(180, t + 0.05); o.frequency.exponentialRampToValueAtTime(760, t + 0.48); o.frequency.exponentialRampToValueAtTime(1900, t + 0.75);
+    g.gain.setValueAtTime(0.0001, t + 0.05); g.gain.exponentialRampToValueAtTime(0.22, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.82);
+    o.connect(g); g.connect(d); o.start(t + 0.05); o.stop(t + 0.86);
+    for (let i = 0; i < 11; i++) tone(d, t + 0.47 + i * 0.026 + Math.random() * 0.015, 0.09, 900 + i * 130 + Math.random() * 200, 1200 + i * 170, 'sine', 0.13);
+    tone(d, t + 0.78, 0.2, 900, 160, 'sine', 0.3);
 }
 
 // Deslizarse: roce largo que se apaga
