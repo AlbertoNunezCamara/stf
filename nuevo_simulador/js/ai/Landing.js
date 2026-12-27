@@ -51,7 +51,7 @@ export function fallTime(D, at, alt = BUS_ALT) {
 const WALK = 1;                    // u/s
 // s que se ahorra por posarse h m más arriba (lo que se planea cerca del suelo es lo lento)
 const saved = (p, h) => Math.min(h, gliderAt(p)) / FALL.DOWN_V + Math.max(0, h - gliderAt(p)) / FALL.DIVE_V;
-const DIG = (p, q) => q.hp / ((q.mat === 'wood' ? 86 : q.mat === 'metal' ? 75 : 80) * (1 + Builds.stat(p, 'resources') * 0.4)) + 0.7;   // s: romperla y caer (Breaks.farmTick)
+const DIG = (p, q) => q.hp / (119 * (1.2 + Builds.stat(p, 'resources') * 0.5 + Builds.stat(p, 'aim') * 0.2)) + 0.7;   // s: romperla y caer (Breaks.farmTick)
 // Altura del suelo de la última planta
 const topOf = (B) => {
     if (B._top === undefined) Object.defineProperty(B, '_top', { value: Math.max(...B.nav.nodes.map(n => n.z)), enumerable: false });

@@ -256,6 +256,37 @@ const _zero = new THREE.Matrix4().makeScale(0, 0, 0);   // (instancia oculta: á
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(),
     _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
 
+// Variante de un ejemplar (siempre la misma) y su sitio, giro y escala (en _m4)
+function variantOf(variants, list, i, env, detail) {
+    const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
+    const own = detail[list[i][9]];   // (variante pedida: cerezos)
+    const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
+    return set[Math.floor(hash(i, 99) * set.length)];
+}
+function placeItem(env, type, [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0]) {
+    _p.set(env.toWorldX(mx), footY(env, type, mx, my, y, sx, sy, sz), env.toWorldZ(my));
+    _q.setFromEuler(_e.set(rx, ry, rz));
+    return _m4.compose(_p, _q, _s.set(sx, sy, sz));
+}
+// Cada ejemplar con lo suyo que para las balas (roca o cactus enteros; de los árboles, el tronco y las ramas):
+// [{ geos, m, it }], con el mismo modelo y el mismo sitio con que se dibuja (ShotLine.js)
+export function vegetationShapes(items, env, detail) {
+    const simple = sharedModels || (sharedModels = buildModels()), out = [], solids = new Map();
+    const solid = (parts, key) => {
+        if (!solids.has(key)) solids.set(key, parts.map(([geo, mat]) => {
+            if (geo.userData.trunk) { const g = geo.clone(); g.setDrawRange(0, geo.userData.trunk); return g; }
+            return mat.alphaTest > 0 ? null : geo;
+        }).filter(Boolean));
+        return solids.get(key);
+    };
+    for (const type of VEGETATION_TYPES) (items[type] || []).forEach((it, i, list) => {
+        const v = detail && detail[type] ? variantOf(detail[type], list, i, env, detail) : null;
+        const parts = v ? v.parts : type === 'cactus' || type === 'rock' ? simple[type].parts : simple[type].parts.slice(0, 1);
+        out.push({ geos: solid(parts, v || type), m: placeItem(env, type, it).toArray(), it });
+    });
+    return out;
+}
+
 export class VegetationSystem {
     // items: { tipo: [[mx, my, y, sx, sy, sz, rx, ry, rz], ...] }; env: { toWorldX, toWorldZ, half };
     // detail: modelos detallados para de cerca (loadDetailModels) o null
@@ -288,12 +319,9 @@ export class VegetationSystem {
                 // nieve, una nevada si el tipo las tiene)
                 let sets = [{ v: null, idx: idxAll }];
                 if (variants) {
-                    const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
                     const byVariant = new Map();
                     for (const i of idxAll) {
-                        const own = detail[list[i][9]];   // (variante pedida: cerezos)
-                        const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
-                        const v = set[Math.floor(hash(i, 99) * set.length)];
+                        const v = variantOf(variants, list, i, env, detail);
                         if (!byVariant.has(v)) byVariant.set(v, []);
                         byVariant.get(v).push(i);
                     }
@@ -318,10 +346,7 @@ export class VegetationSystem {
                         return { m, src };
                     });
                     idx.forEach((i, k) => {
-                        const [mx, my, y, sx, sy, sz, rx = 0, ry = 0, rz = 0] = list[i];
-                        _p.set(env.toWorldX(mx), footY(env, type, mx, my, y, sx, sy, sz), env.toWorldZ(my));
-                        _q.setFromEuler(_e.set(rx, ry, rz));
-                        _m4.compose(_p, _q, _s.set(sx, sy, sz));
+                        placeItem(env, type, list[i]);   // (en _m4)
                         chunk.box.union(_box.copy(box).applyMatrix4(_m4));
                         // Para romperlo (World.js): el LOD comparte instanceMatrix con estas mallas
                         // (en todas las vistas que hay a la vez; si ya está roto, se crea oculto)

@@ -229,17 +229,20 @@ export class MatchPlayer {
         return ['slot3', 'slot4', 'slot5'].some(s => this.inventory[s] && this.inventory[s].key === itemKey && this.inventory[s].count > 0);
     }
 
+    // (velocidades del jugador, play/Human.js, en u/s: correr 0,85 · esprintar 1,2 · agachado 0,5 · curándose 0,35)
     getSpeed(storm = null, otherPlayers = [], tournamentInfo = {}) {
         if (!this.alive) return 0.0;
-        const globalSpeedMult = 0.04;
+        const globalSpeedMult = 0.04, RUN = 0.85 / 0.8, SPRINT = 1.2 / 0.8, CROUCH = 0.5 / 0.8, HEAL_WALK = 0.35 / 0.8;   // (por 0,04 cada 50 ms: 0,8 u/s)
 
         // 90s (ai/Buildfight.js): sube rampa a rampa sin pararse (aunque la IA quiera taparse)
-        if (this._ninety && !this.isHealing) { this._slide = null; return 1.6 * globalSpeedMult; }
+        if (this._ninety && !this.isHealing) { this._slide = null; return SPRINT * globalSpeedMult; }
 
         // Healing/Boxed: static
         // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
         // caben las paredes; ai/Brain.js marca _centerBox)
         if (this.isBoxed && !this.isHealing && (this._centerBox || 0) > Date.now()) { this._slide = null; return 0.5 * globalSpeedMult; }
+        // (curándose sin encajar se puede andar despacio, como el jugador: Brain.healWalk dice a dónde)
+        if (this.isHealing && !this.isBoxed) { this._slide = null; return HEAL_WALK * globalSpeedMult; }
         if (this.isHealing || this.isBoxed) { this._slide = null; return 0.0; }
 
         // Movimientos de los bots (ai/Brain.js decide cuándo): deslizarse (acelerón que se va
@@ -249,14 +252,14 @@ export class MatchPlayer {
             if (f >= 1) this._slide = null;
             else return (1.95 - f * 0.8) * globalSpeedMult;
         }
-        if (this.crouch && !this.inStorm) return 0.5 * globalSpeedMult;
-        if (this.sprint) return 1.6 * globalSpeedMult;
+        if (this.crouch && (!this.inStorm || Date.now() < (this._duckUntil || 0))) return CROUCH * globalSpeedMult;
+        if (this.sprint) return SPRINT * globalSpeedMult;
 
         // Swimming: slow
         if (World.ready ? World.isWater(this.x, this.y) : getMapType(this.x, this.y) === 'WATER') return 0.6 * globalSpeedMult;
 
         // Storm panic: move faster to escape
-        if (this.inStorm) return 1.2 * globalSpeedMult;
+        if (this.inStorm) return (this.shootTarget ? RUN : SPRINT) * globalSpeedMult;
 
         // Sprinting: only when safe, and when far from next safe zone
         const hasEnemiesNear = this.brain && this.brain.ctx ? this.brain.ctx.nearestD < 10 : false;
@@ -268,10 +271,10 @@ export class MatchPlayer {
             farFromZone = nextEdge > 10;
         }
 
-        if (!hasEnemiesNear && farFromZone) return 1.6 * globalSpeedMult;
+        if (!hasEnemiesNear && farFromZone && !this.shootTarget) return SPRINT * globalSpeedMult;
 
         // Base
-        return 1.0 * globalSpeedMult;
+        return RUN * globalSpeedMult;
     }
 
     takeDamage(amount = 0, isStormDamage = false) {
@@ -481,6 +484,7 @@ export class MatchPlayer {
             Brain.perceive(match, this, now);
             Brain.think(match, this, now);
             goal = Brain.act(match, this, now);
+            if (this.isHealing) goal = Brain.healWalk(match, this, now) || goal;
             Edits.tick(match, this, now);
             const g = this.brain.goal;
             if (g && typeof g.x === 'number') { this.targetX = g.x; this.targetY = g.y; }
@@ -594,8 +598,7 @@ export class MatchPlayer {
                 const char = getMapChar(this.x, this.y);
                 if (char === '1' && !World.ready) moveSpeed *= 1.2; // Water boost (river flow)
 
-                if (this.isRotatingForLoot) moveSpeed *= 1.3;
-                if (this.waitTime > 0 && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
+                if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
                 const slowRadius = spin ? 0.2 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
@@ -785,6 +788,7 @@ export class MatchPlayer {
     _solid(x0, y0) {
         if (!World.ready || !World.mapMatch || (this.x === x0 && this.y === y0) || this.isFlying || this.isShockwaving) return;
         const z = typeof this.z === 'number' ? this.z : World.heightAt(x0, y0);
+        if (this._mantle && this._mantle.wall) return;   // (trepando una pared: el paso ya está mirado, Human.climbSpot)
         for (const h of this._mantle ? [2.4] : [0.5, 1]) {
             if (!Builds.segmentHit(World.mapMatch, x0, y0, z + h, this.x, this.y, z + h, 0, (q) => q.kind !== 'wall')) continue;
             this.x = x0; this.y = y0; this.vx = 0; this.vy = 0; this._mantle = null;
@@ -818,6 +822,7 @@ export class MatchPlayer {
         const P = this._outProg;
         if (!P || Math.hypot(this.x - P.x, this.y - P.y) > 0.4 || now - P.last > 1500) { this._outProg = { x: this.x, y: this.y, t: now, last: now }; return; }
         P.last = now;
+        if (this._tryDuck(() => Builds.mapMoveBlocked(this, this.x, this.y, nx, ny), now)) return;
         const smart = (Builds.stat(this, 'positioning') + Builds.stat(this, 'survival')) / 2;
         const forced = this._forceOut && now < this._forceOut.until;
         const wait = this.inStorm || forced || Escape.active(this) ? 250 : 800 + (1 - smart) * 1000;
@@ -832,7 +837,7 @@ export class MatchPlayer {
     }
 
     // ---------- Trepar (bots) ----------
-    // Obstáculos que se pueden trepar: celdas que bloquean el paso por un objeto de hasta 2,6 m
+    // Obstáculos que se pueden trepar: celdas que bloquean el paso por un objeto de hasta 4,3 m (como el jugador)
     // sobre el suelo (no edificios, no agua). Rejilla de World: 400×400 celdas de 0,25 unidades.
     isMoveGoalFar(goal) { return !!goal && Math.hypot(goal.x - this.x, goal.y - this.y) > 0.9 && !this.isFarming && !this.isHealing && !this.isBoxed; }
     _tryMantle(tx, ty, now) {
@@ -842,7 +847,7 @@ export class MatchPlayer {
         if (L < 0.3) return false;
         const ux = dx / L, uy = dy / L;
         const cell = (x, y) => { const i = Math.floor(x / 0.25), j = Math.floor(y / 0.25); return i < 0 || j < 0 || i >= 400 || j >= 400 ? -1 : j * 400 + i; };
-        const climbable = (k) => k >= 0 && World.blocked[k] && World.water[k] !== 2 && !(World.indoor && World.indoor[k]) && World.solidHi[k] - World.ground[k] > 0 && World.solidHi[k] - World.ground[k] <= 2.6;
+        const climbable = (k) => k >= 0 && World.blocked[k] && World.water[k] !== 2 && !(World.indoor && World.indoor[k]) && World.solidHi[k] - World.ground[k] > 0 && World.solidHi[k] - World.ground[k] <= Human.MANTLE_REACH;
         let first = -1, top = -Infinity, land = null;
         for (let s = 0.15; s <= 1.7; s += 0.08) {
             const x = this.x + ux * s, y = this.y + uy * s, k = cell(x, y);
@@ -860,16 +865,43 @@ export class MatchPlayer {
         if (!land || !World.isWalkable(land.x, land.y)) return false;
         const z0 = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
         const z1 = World.heightAt(land.x, land.y);
-        if (z1 - z0 > 2.8 || top - z0 > 3.2) return false;
+        if (z1 - z0 > Human.MANTLE_REACH || top - z0 > Human.MANTLE_REACH) return false;
         // No todos se lo plantean: los que se mueven bien trepan casi siempre; los demás a veces rodean
         const mov = Builds.stat(this, 'movement');
         this._mantleCd = now + 900;
         if (Math.random() > 0.35 + mov * 0.65) { this._mantleCd = now + 2500; return false; }
         const h = Math.max(0.5, top - z0);
-        this._mantle = { t0: now, dur: 380 + (1 - mov) * 380 + h * 90, x0: this.x, y0: this.y, x1: land.x, y1: land.y, z0, z1, peak: top + 0.15 };
+        this._mantle = { t0: now, dur: 280 + 130 * h + (1 - mov) * 300, x0: this.x, y0: this.y, x1: land.x, y1: land.y, z0, z1, peak: top + 0.15 };
         this._swZ = z0;   // (si no, la altura de su último vuelo)
         this._slide = null; this.crouch = false;
         this.buildAction = 'Trepando'; this.buildActionAt = now;
+        return true;
+    }
+    // Trepar una pared entera (construida, de un edificio, un altillo...) con las reglas del jugador: mismos 4,3 m,
+    // mismo sitio para la cabeza y mismo tiempo (Human.climbSpot). Sube encima o, si detrás no hay nada, cae al otro lado
+    _tryClimb(match, dx, dy, now) {
+        if (this.isHuman || this._mantle || this._fall || this.airborne || this.carrying != null || now < (this._climbCd || 0)) return false;
+        const mov = Builds.stat(this, 'movement');
+        this._climbCd = now + 500;
+        if (Math.random() > 0.35 + mov * 0.65) { this._climbCd = now + 2000; return false; }   // (no se le ocurre)
+        const L = Math.hypot(dx, dy), z0 = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
+        const c = L > 1e-6 && Human.climbSpot(this, match, dx / L, dy / L, z0);
+        if (!c) return false;
+        this._mantle = { wall: true, t0: now, dur: 280 + 130 * (c.top - z0) + (1 - mov) * 300, x0: c.sx, y0: c.sy, x1: c.x, y1: c.y, z0, z1: c.top };
+        this._swZ = z0; this._slide = null; this.crouch = false; this._blockWall = null; this._blockSince = 0;
+        this._climbCd = now + 2500;
+        this.buildAction = 'Trepa la pared'; this.buildActionAt = now;
+        return true;
+    }
+    // ¿Cabría agachado por ahí? (hueco bajo de una pared editada, algo a media altura): se agacha y pasa
+    _tryDuck(blocked, now) {
+        if (this.isHuman || this.crouch || this._slide || now < (this._duckCd || 0)) return false;
+        this._duckCd = now + 300;
+        this.crouch = true;
+        if (blocked()) { this.crouch = false; return false; }
+        this._duckUntil = now + 700;
+        if (this.brain) this.brain.crouchHold = this._duckUntil;
+        this.buildAction = 'Pasa agachado'; this.buildActionAt = now;
         return true;
     }
     _tickMantle(now) {
@@ -880,6 +912,16 @@ export class MatchPlayer {
         if (!m.last) m.dur = Math.max(m.dur, Math.hypot(m.x1 - m.x0, m.y1 - m.y0) * 8 / 6 * 1000);
         m.last = now;
         const f = Math.min(1, (now - m.t0) / m.dur);
+        if (m.wall) {
+            // Como el jugador (Human.mantleStep): sube y luego pasa; si no hay nada debajo, cae con gravedad (Match)
+            const e = (k) => k * k * (3 - 2 * k), up = e(Math.min(1, f / 0.65)), fw = e(Math.max(0, (f - 0.35) / 0.65));
+            const ax = this.x, ay = this.y;
+            this.x = m.px = m.x0 + (m.x1 - m.x0) * fw; this.y = m.py = m.y0 + (m.y1 - m.y0) * fw;
+            this.vx = this.x - ax; this.vy = this.y - ay;
+            this._swZ = this.z = m.z0 + (m.z1 - m.z0) * up;
+            if (f >= 1) { this._mantle = null; this._swZ = null; this.vx *= 0.5; this.vy *= 0.5; }
+            return;
+        }
         // Primero sube (manos arriba, impulso) y luego pasa por encima y baja al otro lado
         const fx = f < 0.55 ? f * 0.35 / 0.55 : 0.35 + (f - 0.55) / 0.45 * 0.65;
         const px = this.x, py = this.y;
@@ -899,6 +941,7 @@ export class MatchPlayer {
         if (!World.ready || !match || !match.builds || !match.builds.length) return false;
         const wall = Builds.moveBlocked(match, this, this.x, this.y, nx, ny);
         if (!wall) { this._blockWall = null; return false; }
+        if (this._tryDuck(() => Builds.moveBlocked(match, this, this.x, this.y, nx, ny), nowMs)) return true;
         // Cuánto lleva esta pared cortándole el paso (para no quedarse atascado para siempre)
         if (!this._blockSince || nowMs - (this._blockLast || 0) > 1000) this._blockSince = nowMs;   // (cualquier pared: en una caja son varias)
         this._blockWall = wall;
@@ -930,6 +973,9 @@ export class MatchPlayer {
             }
             if (Edits.door(match, this, wall, nx, ny, nowMs)) return true;
         }
+        // La de otro, si se puede trepar, por encima: más rápido que romperla o rodearla (con un rival al lado no,
+        // que trepando no se dispara; con la tormenta encima, sí)
+        else if (blocked > 150 && (rush || !this._threat || Math.hypot(this._threat.x - this.x, this._threat.y - this.y) > 2) && this._tryClimb(match, nx - this.x, ny - this.y, nowMs)) return true;
         // (en la tormenta no hay tiempo de romper una pared de metal: la rodea aunque tenga rival;
         // las paredes de las casas, mejor rodearlas; y si lleva rato picando una, también)
         if (!trapped && (!this._threat || this.inStorm || this._zoneRush || wall.static || blocked > 2500)) {
@@ -1711,13 +1757,11 @@ export class MatchPlayer {
         if (!this.alive) return;
         if (World.ready) {
             // Con el mundo 3D se recolecta de verdad: hay que estar picando algo (ver _farmTactic).
-            // Madera ~12/s, ladrillo ~8/s, metal ~6/s; sin picar no se gana nada, como el jugador.
+            // Sin picar no se gana nada, como el jugador.
             const mat = this.isFarming ? ((this._farm && this._farm.mat) || World.resourceAt(this.x, this.y)) : null;
             if (mat) {
-                // Lo que pica (árbol, roca, pared...) pierde vida a golpes hasta romperse (ai/Breaks.js)
-                // Punto débil: el que lo acierta (buena gestión de recursos) saca más de cada golpe
-                const weak = this.isHuman ? 1 : 1 + Builds.stat(this, 'resources') * 0.4;
-                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, { wood: 1.8, stone: 1.2, metal: 0.9 }[mat] * weak);   // (×2 y luego ×1,5 respecto al original)
+                // Lo que pica pierde vida a golpes hasta romperse; mismas cuentas que el jugador, con su punto débil (ai/Breaks.js)
+                const rate = Breaks.farmTick(this, this.isFarming ? this._farm : null, mat);
                 this.materials[mat] = Math.min(this.maxMaterials, this.materials[mat] + rate);
             }
             return;

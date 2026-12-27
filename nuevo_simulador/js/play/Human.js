@@ -12,6 +12,7 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
+import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
 
@@ -35,7 +36,7 @@ const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima p
 const SLIDE_START = 1.55, SLIDE_MAX = 2.1;                // u/s al empezar (12,4 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
-const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
+export const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
@@ -115,7 +116,7 @@ export function spreadOf(p, w, now = Date.now()) {
     const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.01;
     const air = p.airborne ? 1 : 0;
     const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
-    if (w.type === 'SHOTGUN') return ck * ((p.ads ? 1.45 : 1.9) + (moving ? 0.4 : 0) + air * 0.65);
+    if (w.type === 'SHOTGUN') return shotgunSpread({ ads: p.ads, moving, air, crouch: p.crouched });
     const b = bloomOf(p, now);
     return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
@@ -807,6 +808,8 @@ function findVault(p, match, dirs, z, minRise) {
     }
     return null;
 }
+// Lo mismo para un bot que va hacia (dx, dy), unitario (MatchPlayer._tryClimb)
+export const climbSpot = (p, match, dx, dy, z) => findMantle({ x: p.x, y: p.y, carrying: null, lastShotTime: p.lastShotTime, isHealing: p.isHealing, isOpeningChest: p.isOpeningChest, id: p.id, team: p.team }, match, { dx, dy }, z, MANTLE_GROUND_MIN);
 function tryMantle(p, match, inp, z, now, minRise) {
     const m = findMantle(p, match, inp, z, minRise);
     if (!m) return false;
@@ -947,20 +950,6 @@ export function aimCheck(match, p, ray, now = Date.now()) {
     return { blocked: false };
 }
 
-// Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
-// no baja (llega a cualquier distancia, pero de lejos hace poco)
-function rifleFalloff(m) {
-    if (m <= 40) return 1;
-    if (m <= 120) return 1 - (m - 40) / 80 * 0.4;
-    return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
-}
-
-// Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
-// así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]
-const PELLETS = [[0, 0],
-    ...[90, 210, 330].map(a => [a * Math.PI / 180, 0.5]),
-    ...[0, 60, 120, 180, 240, 300].map(a => [a * Math.PI / 180, 0.84])];
-
 function spreadDir(d, deg) {
     return deg <= 0 ? d : offsetDir(d, Math.random() * Math.PI * 2, Math.sqrt(Math.random()) * deg);
 }
@@ -981,7 +970,7 @@ function offsetDir(d, a, deg) {
 
 // Lo primero que toca un rayo: un rival (cuerpo o cabeza), una construcción o el terreno.
 // Devuelve { t, kind: 'player'|'build'|'ground'|null, target, head, piece }
-function castRay(match, p, o, d, tMin, tMax, now) {
+export function castRay(match, p, o, d, tMin, tMax, now) {
     let best = { t: tMax, kind: null };
     // Jugadores: cápsula vertical (cuerpo) + esfera (cabeza)
     for (const e of match.alivePlayers) {
@@ -1011,18 +1000,10 @@ function castRay(match, p, o, d, tMin, tMax, now) {
     const b = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
     const bh = Builds.segmentHit(match, a[0] / S, a[2] / S, a[1], b[0] / S, b[2] / S, b[1], now);
     if (bh) best = { t: tMin + (best.t - tMin) * bh.t, kind: 'build', piece: bh.piece };
+    // El mapa (terreno, edificios y objetos), con la forma que se ve: ShotLine.js, igual que los bots
     const b2 = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
-    const mh = Builds.mapHit(a[0] / S, a[2] / S, a[1], b2[0] / S, b2[2] / S, b2[1]);
-    if (mh) best = { t: tMin + (best.t - tMin) * mh.t, kind: 'ground', mapPiece: mh.piece };
-    // Terreno y objetos del mapa (casas, muros, coches, rocas) con su altura real: antes cada
-    // casilla no transitable era una caja invisible de 4 m (tiros por encima de un coche o a la
-    // planta de arriba de una casa chocaban contra nada o atravesaban paredes)
-    const tg = solidAlong(o, d, Math.max(tMin, 0.3), best.t);
-    if (tg != null) best = { t: tg, kind: 'ground' };
-    // Objetos rompibles del mapa (árboles, rocas, coches...: World.objectAlong)
-    const tObj = tg != null ? tg + 0.5 : best.t;
-    const oh = World.objectAlong && World.objectAlong(o, d, Math.max(tMin, 0.3), tObj);
-    if (oh) best = { t: tg != null ? Math.min(tg, oh.t) : oh.t, kind: 'ground', obj: oh.obj };
+    const h = World.shotHit(a[0] / S, a[2] / S, a[1], b2[0] / S, b2[2] / S, b2[1], match);
+    if (h) best = { t: tMin + (best.t - tMin) * h.t, kind: 'ground', mapPiece: h.piece || undefined, obj: h.ob || undefined };
     return best;
 }
 
@@ -1030,22 +1011,6 @@ function castRay(match, p, o, d, tMin, tMax, now) {
 export function castWorld(match, o, d, tMin, tMax) {
     const h = castRay(Object.create(match, { alivePlayers: { value: [] } }), {}, o, d, tMin, tMax, Date.now());
     return { t: h.t, kind: h.kind, mat: (h.piece || h.mapPiece || h.obj || {}).mat };
-}
-
-// Primer punto del rayo (entre t0 y t1, metros) dentro del suelo o de algo sólido del mapa
-function solidAlong(o, d, t0, t1) {
-    const lo = World.solidLo, hi = World.solidHi;
-    const N = 400, CELL = 0.25;               // rejilla de World (celdas de 2 m)
-    for (let t = t0; t < t1; t += 0.5) {
-        const mx = (o[0] + d[0] * t) / S, my = (o[2] + d[2] * t) / S, y = o[1] + d[1] * t;
-        if (y < World.heightAt(mx, my)) return t;
-        if (lo && mx >= 0 && my >= 0 && mx < 100 && my < 100) {
-            const k = Math.floor(my / CELL) * N + Math.floor(mx / CELL);
-            // Dentro de un edificio hueco solo es sólido lo de encima del techo (el tejado)
-            if (y > lo[k] && y < hi[k] && !(World.indoor && World.indoor[k] && y < World.indoorTop[k])) return t;
-        }
-    }
-    return null;
 }
 
 function shoot(match, p, w, ray, now) {
@@ -1077,7 +1042,7 @@ function shoot(match, p, w, ray, now) {
         impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || h.obj || {}).mat });
         if (h.kind === 'player') {
             let dmg;
-            if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);
+            if (t === 'SHOTGUN') dmg = pelletDamage(stats.dmg, h.t);
             else dmg = stats.dmg * rifleFalloff(h.t);
             if (h.head) { dmg *= stats.hs || 1.5; head = true; }
             if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo

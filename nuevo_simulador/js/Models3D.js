@@ -1,6 +1,6 @@
 // Modelos 3D de los packs (models/ciudad: City Pack; models/granja: Farm Buildings, de Quaternius, CC0)
 // en lugar de las cajas de algunos objetos de los pueblos: coches, bancos, semáforos, silos…
-// Solo cambia lo que se ve: las cajas siguen ahí (ocultas) para la física, los disparos y el editor.
+// Las cajas siguen ahí (ocultas) para andar y para el editor; las balas chocan con el modelo (ShotLine.js).
 // Cada objeto se reconoce por su grupo rompible (it.prop: coches, bancos… aunque estén dentro de otro
 // elemento) o por su elemento del editor (it.el: semáforos, silos…). El modelo se ajusta al tamaño y
 // al giro de la caja más grande del objeto. Si un objeto rompible se rompe, su modelo también desaparece
@@ -165,19 +165,15 @@ export async function attachTownModels(group, towns) {
 export function attachModelsNow(group, towns) {
     if (!off() && loaded?.size) placeModels(group, towns, loaded);
 }
-function placeModels(group, towns, models) {
-    const groups = swapGroups(towns);
-    const hide = new Set(), batches = new Map();   // archivo -> [[matriz, grupo]]
+// Qué modelo se dibuja por cada objeto y dónde: [{ file, md (modelo), m (matriz), g (grupo) }]
+export function modelPlacements(towns, models) {
+    const out = [];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    for (const g of groups) {
+    for (const g of swapGroups(towns)) {
         if (g.one) {   // (pieza de mueble: tal cual, sin ajustar)
-            const it = g.one, md = it.mdl;
-            if (!models.get(md)) continue;
-            const file = md + '|' + Math.floor(it[0] / FURN_CHUNK) + ',' + Math.floor(it[2] / FURN_CHUNK);
-            m4.compose(p.set(it[0], it[1], it[2]), q.setFromAxisAngle(up, it[8] || 0), s.setScalar(it.mdlK || 1));
-            if (!batches.has(file)) batches.set(file, []);
-            batches.get(file).push([m4.clone(), g]);
-            hide.add(it);
+            const it = g.one, md = models.get(it.mdl);
+            if (!md) continue;
+            out.push({ file: it.mdl, md, m: m4.compose(p.set(it[0], it[1], it[2]), q.setFromAxisAngle(up, it[8] || 0), s.setScalar(it.mdlK || 1)).clone(), g });
             continue;
         }
         const sw = SWAP[g.name], f = frameOf(g.items);
@@ -194,9 +190,16 @@ function placeModels(group, towns, models) {
         const turn = (boxLong === mdLong ? 0 : Math.PI / 2) + (sw.turn || 0);
         const k = (sw.k || 1) * (sw.fit === 'height' ? f.h / Math.max(0.01, md.size.y) : Math.max(f.w, f.d) / Math.max(0.01, md.size.x, md.size.z));
         if (!(k > 0) || !isFinite(k)) continue;
-        m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a + turn), s.set(k, k, k));
+        out.push({ file, md, m: m4.compose(p.set(f.x, f.y, f.z), q.setFromAxisAngle(up, f.a + turn), s.set(k, k, k)).clone(), g });
+    }
+    return out;
+}
+function placeModels(group, towns, models) {
+    const hide = new Set(), batches = new Map();   // archivo -> [[matriz, grupo]]
+    for (const { file: f, m, g } of modelPlacements(towns, models)) {
+        const file = g.one ? f + '|' + Math.floor(g.one[0] / FURN_CHUNK) + ',' + Math.floor(g.one[2] / FURN_CHUNK) : f;
         if (!batches.has(file)) batches.set(file, []);
-        batches.get(file).push([m4.clone(), g]);
+        batches.get(file).push([m, g]);
         for (const it of g.items) hide.add(it);
     }
     // Cajas ocultas (siguen en la rejilla de física)

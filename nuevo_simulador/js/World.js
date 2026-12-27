@@ -7,7 +7,7 @@
 //
 // Coordenadas: las de la simulación (mapa 0-100). Alturas: metros del mundo 3D.
 
-import { buildShots } from './ShotLine.js';
+import { buildShots, buildMesh, shotHit, shotBlocked } from './ShotLine.js';
 
 const N = 400;              // celdas por lado
 const CELL = 100 / N;       // 0.25 unidades de mapa = 2 m
@@ -148,26 +148,21 @@ export const World = {
 
     beginTick() { this.budget = PATH_BUDGET; },
 
-    // ¿Puede A ver a B? (ojos a eyeA/eyeB metros sobre el suelo). Terreno, edificios y rocas
-    // tapan del todo; las copas de los árboles van "acumulando" opacidad.
+    // ¿Puede A ver a B? (ojos a eyeA/eyeB metros sobre el suelo). Lo que para una bala tapa del todo
+    // (con su forma: ShotLine.js); las copas de los árboles van "acumulando" opacidad.
     hasLineOfSight(ax, ay, bx, by, eyeA = 1.6, eyeB = 1.3) {
         const za = this._groundAt(ax, ay) + eyeA, zb = this._groundAt(bx, by) + eyeB;
         const dist = Math.hypot(bx - ax, by - ay);
         const steps = Math.ceil(dist / (CELL * 0.5));
         if (steps < 2) return true;
         const k0 = idxOf(ax, ay), k1 = idxOf(bx, by);
-        const ind = this.indoor;
-        let foliage = 0, inside = !!ind && (ind[k0] > 0 || ind[k1] > 0);
+        let foliage = 0;
         for (let s = 1; s < steps; s++) {
             const t = s / steps;
             const k = idxOf(ax + (bx - ax) * t, ay + (by - ay) * t);
             if (k === k0 || k === k1) continue;
             const z = za + (zb - za) * t;
-            if (this.ground[k] > z) return false;
-            if (ind && ind[k]) {
-                inside = true;
-                if (z > this.indoorTop[k] && this.solidHi[k] > z) return false;
-            } else if (this.solidHi[k] > z && this.solidLo[k] < z) return false;
+            if (this.ground[k] > z + 1.5) return false;   // (una loma de sobra: no hace falta mirar más fino)
             if (this.canopy[k] > 0 && this.canopyHi[k] > z && this.canopyLo[k] < z) {
                 // dos muestras por celda: ~4 celdas de bosque cerrado (8 m) tapan del todo,
                 // un bosque normal deja ver entre los troncos a 15-25 m
@@ -175,20 +170,13 @@ export const World = {
                 if (foliage >= 1) return false;
             }
         }
-        if (inside && this.mapHit && this.mapHit(ax, ay, za, bx, by, zb)) return false;
-        return true;
+        return !shotBlocked(this, ax, ay, za, bx, by, zb);
     },
 
     // ¿Tiene el defensor el cuerpo tapado (le asoma solo la cabeza) por algo entre él y el atacante?
     bodyCovered(def, att) {
-        const d = Math.hypot(att.x - def.x, att.y - def.y) || 1;
-        const ux = (att.x - def.x) / d, uy = (att.y - def.y) / d;
-        const body = this._groundAt(def.x, def.y) + 1.0;
-        for (const r of [0.3, 0.55]) {
-            const k = idxOf(def.x + ux * r, def.y + uy * r);
-            if (this.solidHi[k] > body && this.solidLo[k] < body) return true;
-        }
-        return false;
+        const z = (p) => typeof p.z === 'number' ? p.z : this._groundAt(p.x, p.y);
+        return shotBlocked(this, att.x, att.y, z(att) + 1.6, def.x, def.y, z(def) + 0.8);
     },
 
     // ¿Se puede ir andando en línea recta de A a B? (sin muros, mar ni acantilados hacia arriba)
@@ -293,24 +281,9 @@ export const World = {
 
     // ¿Para algo sólido el segmento entre dos puntos (alturas absolutas)? Como hasLineOfSight sin
     // vegetación: es lo que para una bala.
-    rayBlocked(ax, ay, za, bx, by, zb) {
-        const dist = Math.hypot(bx - ax, by - ay);
-        const steps = Math.ceil(dist / (CELL * 0.35));
-        const k0 = idxOf(ax, ay), k1 = idxOf(bx, by), ind = this.indoor;
-        let inside = !!ind && (ind[k0] > 0 || ind[k1] > 0);
-        for (let s = 1; s < steps; s++) {
-            const t = s / steps;
-            const k = idxOf(ax + (bx - ax) * t, ay + (by - ay) * t);
-            if (k === k0 || k === k1) continue;
-            const z = za + (zb - za) * t;
-            if (this.ground[k] > z) return true;
-            if (ind && ind[k]) {
-                inside = true;
-                if (z > this.indoorTop[k] && this.solidHi[k] > z) return true;
-            } else if (this.solidHi[k] > z && this.solidLo[k] < z) return true;
-        }
-        return !!(inside && this.mapHit && this.mapHit(ax, ay, za, bx, by, zb));
-    },
+    rayBlocked(ax, ay, za, bx, by, zb) { return shotBlocked(this, ax, ay, za, bx, by, zb); },
+    // Lo primero del mapa que toca una bala: { t (0..1), ob, piece } o null
+    shotHit(ax, ay, za, bx, by, zb, match = this._curMatch) { return shotHit(this, ax, ay, za, bx, by, zb, false, false, match); },
 
     // Punto alto transitable cerca (para la ventaja de altura). Devuelve null si no gana ≥ minGain m.
     findHighGround(px, py, radius = 3, minGain = 3, inZone = null) {
@@ -378,21 +351,10 @@ export const World = {
     // g (suelo), top, r (m, tronco de los árboles), items (piezas visuales), cells }.
     // Primer objeto que toca un rayo en metros del mundo (o, d como en Human.castRay), entre t0 y t1
     objectAlong(o, d, t0, t1) {
-        if (!this.cellObjs) return null;
-        for (let t = t0; t < t1; t += 0.25) {
-            const mx = (o[0] + d[0] * t) / S, my = (o[2] + d[2] * t) / S, y = o[1] + d[1] * t;
-            if (mx < 0 || my < 0 || mx >= 100 || my >= 100) continue;
-            const k = idxOf(mx, my), list = this.cellObjs.get(k);
-            if (!list) continue;
-            for (const c of list) {
-                const ob = this.objects[c.obj];
-                if (!ob.alive) continue;
-                if (ob.kind === 'tree') {
-                    if (y > ob.g - 0.5 && y < ob.top && Math.hypot((mx - ob.x) * S, (my - ob.y) * S) < ob.r) return { t, obj: ob };
-                } else if (c.hi != null && y > c.lo && y < c.hi) return { t, obj: ob };
-            }
-        }
-        return null;
+        if (!this.shots || t1 <= t0) return null;
+        const at = (t) => [(o[0] + d[0] * t) / S, (o[2] + d[2] * t) / S, o[1] + d[1] * t];
+        const h = shotHit(this, ...at(t0), ...at(t1), false, true);
+        return h ? { t: t0 + (t1 - t0) * h.t, obj: h.ob } : null;
     },
 
     // Objeto vivo más cercano a (mx, my) dentro de r unidades de mapa (para el pico)
@@ -990,13 +952,59 @@ function shakeObject(ob) {
     setTimeout(() => { if (ob._anim === id && ob.alive) scaleInstances(ob, 1); }, 90);
 }
 
+// Modelos de los pueblos (Models3D) y de la vegetación (Vegetation3D) que se dibujan
+async function loadSolids() {
+    const [M, V, T] = await Promise.all([import('./Models3D.js'), import('./Vegetation3D.js'), import('./Towns3D.js')]);
+    const van = import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('models/furgoneta/reinicio.glb')).catch(() => null);
+    const [models, detail, g] = await Promise.all([M.preloadModels().catch(() => null), V.loadDetailModels(), van]);
+    // Furgoneta de reinicio: una sola malla, con sus piezas en su sitio
+    const vanGeos = [];
+    if (g) {
+        g.scene.updateMatrixWorld(true);
+        g.scene.traverse(o => { if (o.isMesh) vanGeos.push(o.geometry.clone().applyMatrix4(o.matrixWorld)); });
+    }
+    World.vanMesh = vanGeos.length ? buildMesh(trianglesOf(vanGeos)) : null;
+    return { M, V, T, models, detail };
+}
+// Triángulos de unas geometrías de Three.js: { pos, both }
+function trianglesOf(geos) {
+    const pos = [];
+    for (const g of geos) {
+        const P = g.attributes.position, I = g.index, from = g.drawRange.start, to = Math.min(I ? I.count : P.count, from + g.drawRange.count);
+        for (let i = from; i < to; i++) { const v = I ? I.getX(i) : i; pos.push(P.getX(v), P.getY(v), P.getZ(v)); }
+    }
+    return pos;
+}
+function shotShapes(data, solids) {
+    if (!solids) return buildShots(data.towns.parts, {}, []);
+    const { M, V, T, models, detail } = solids, made = new Map();
+    const mesh = (key, geos, both) => {
+        if (made.has(key)) return made.get(key);
+        const pos = trianglesOf(geos), sig = pos.length + '|' + both + '|' + pos.reduce((s, v, i) => s + v * (i % 97 + 1), 0);   // (los que solo cambian de color comparten malla)
+        if (!made.has(sig)) made.set(sig, pos.length ? buildMesh(pos, both) : null);
+        made.set(key, made.get(sig));
+        return made.get(sig);
+    };
+    const geos = {};
+    for (const [k, g] of Object.entries(T.makeGeometries())) if (k !== 'frond') geos[k] = mesh(g, [g]);   // (hojas de palmera, no)
+    const list = [];
+    if (models) for (const { md, m, g } of M.modelPlacements(data.towns, models)) {
+        const it = g.items[0];
+        if (g.one && Math.min(it[3], it[4], it[5]) < 0.12) continue;   // (alfombras y cuadros)
+        list.push({ mesh: mesh(md, md.parts.map(p => p.geo), md.parts.some(p => [p.mat].flat().some(q => q.side === 2))), m: m.elements, ob: it._ob || it[12] || null, items: g.items });
+    }
+    for (const { geos: gs, m, it } of V.vegetationShapes(data.vegetation, data.vegEnv, detail)) list.push({ mesh: mesh(gs, gs), m, ob: it._ob || null });
+    return buildShots(data.towns.parts, geos, list);
+}
+
 let initPromise = null;
 export function initWorld() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
         const t0 = performance.now();
         const { generateWorldData, POI_VISUAL_SCALE } = await import('./Terrain3D.js');
-        const data = await generateWorldData();
+        // (los modelos que se dibujan, para que las balas choquen con ellos; si no cargan, con sus cajas)
+        const [data, solids] = await Promise.all([generateWorldData(), loadSolids().catch(e => (console.warn('[World] Balas sin modelos:', e), null))]);
         const W = World;
         W.poiScale = POI_VISUAL_SCALE || 1;   // los pueblos se dibujan más grandes que su zona lógica
         W._groundAt = data.groundAt;
@@ -1214,7 +1222,7 @@ export function initWorld() {
             }
         }
 
-        W.shots = buildShots(W, data.towns.parts);   // formas de verdad, para la línea de tiro
+        W.shots = shotShapes(data, solids);   // formas de verdad, para la línea de tiro
 
         // Valores fijos (sin objetos) para recalcular las celdas al romper o restaurar, y después los objetos
         W._base = {

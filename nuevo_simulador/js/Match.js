@@ -16,6 +16,7 @@ import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
 import * as Expose from './ai/Expose.js';
 import * as Gaze from './ai/Gaze.js';
+import { rifleFalloff, shotgunSpread, pelletDamage, pelletsOn } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -25,7 +26,6 @@ import * as Reload from './Reload.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
-import { shotBlocked } from './ShotLine.js';
 import { placeMapBuilds } from './mapBuilds.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
@@ -1005,8 +1005,6 @@ export class Match {
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
         const hb = b.isKnocked ? 0.5 : b.crouch ? 0.9 : 1.3; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
-        // La rejilla de World es gruesa: lo que para la bala de verdad (ShotLine.js)
-        if (World.ready && shotBlocked(World, a.x, a.y, za + 1.6, b.x, b.y, zb + hb)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now, null, false, true);
         return { visible: true, piece: hit ? hit.piece : null };
     }
@@ -1093,7 +1091,8 @@ export class Match {
             else if (!ammo[t + '_r'] && ammo[t] < MAGS[t].size && now - (a.lastShotTime || 0) > MAGS[t].reload) fill();
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
-        const preferShotgun = dist < rangeOf('SHOTGUN') * 1.1;
+        // (con las reglas del jugador, a más de ~12 m la escopeta ya da poco: mejor el fusil)
+        const preferShotgun = dist < (usable(inv.rifle) ? (a.lastWeaponUsed === 'SHOTGUN' ? 1.8 : 1.5) : rangeOf('SHOTGUN') * 1.1);
         const first = preferShotgun ? inv.shotgun : inv.rifle, second = preferShotgun ? inv.rifle : inv.shotgun;
         let w = usable(first) ? first : usable(second) ? second : null;
 
@@ -1133,12 +1132,11 @@ export class Match {
         if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
-        let hit, dmgMult = 1;
+        let hit;
         if (w.type === 'SHOTGUN') {
-            // Perdigones: cuesta poco darle de cerca, pero el daño cae con la distancia
+            // Cuesta poco darle de cerca; cuántos perdigones entran, abajo (ballistics.js)
             // (contra el jugador humano apuntan bastante mejor: Brain.opportunity y compañía)
             hit = b.isHuman ? 0.2 + micro * 0.75 : 0.1 + micro * 0.8;
-            dmgMult = Math.max(0.3, 1.1 - r * 0.75);
         } else {
             hit = b.isHuman ? (0.1 + micro * 0.8) * (1 - 0.45 * Math.pow(r, 1.3)) : (0.04 + micro * 0.68) * (1 - 0.38 * Math.pow(r, 1.5));   // (bots: a mucha distancia caen menos los aciertos; IA del surge)
             // Dispersión al vaciar el cargador seguido (el bueno dispara a ráfagas cortas)
@@ -1166,11 +1164,20 @@ export class Match {
                 ? (dist < 1 ? 0.08 + micro * 0.27 : 0.04 + micro * 0.1)
                 : (0.05 + micro * 0.22) * (1 - r * 0.5);
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
-            let dmg = stats.dmg * dmgMult;
             hsChance *= view.head ? Math.min(1.6, 1 / Math.sqrt(view.f)) : 0;   // (si solo asoma de medio arriba, más a la cabeza; si no se le ve, ninguna)
             hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
-            if (Math.random() < hsChance * Brain.hsEdge(a, b, now)) { dmg *= (stats.hs || 1.5); a.headshots = (a.headshots || 0) + 1; head = true; }
-            finalDamage = Math.round(dmg);
+            head = Math.random() < hsChance * Brain.hsEdge(a, b, now);
+            // Lo que hace el tiro, con las reglas del jugador
+            const m = dist * 8, hs = stats.hs || 1.5;
+            let dmg;
+            if (w.type === 'SHOTGUN') {
+                const air = !!(a.airborne || a.isShockwaving), low = !!(b.crouch || b.crouched || b._slide || b.sliding);
+                const n = pelletsOn(m, shotgunSpread({ ads: dist > 0.6 && !air && !a._slide, moving: run > 0.2, air, crouch: a.crouch }), tr, head, view.f, low);
+                head = n.head > 0;
+                dmg = pelletDamage(stats.dmg, m) * (n.body + n.head * hs);
+            } else dmg = stats.dmg * rifleFalloff(m) * (head ? hs : 1);
+            if (head) a.headshots = (a.headshots || 0) + 1;
+            finalDamage = Math.max(1, Math.round(dmg));
             a.damageDealt += finalDamage;
             a.matchDamageDealt = (a.matchDamageDealt || 0) + finalDamage;
         }
@@ -1443,7 +1450,7 @@ export class Match {
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];
-        const baseDamage = stats.dmg;
+        const baseDamage = stats.dmg * (World.ready && weaponEntry.type === 'RIFLE' ? rifleFalloff(dist * 8) : 1);
 
         // Precisión muy alta (derribado = blanco fácil), con una caída suave por distancia.
         let accuracy = 0.9;
