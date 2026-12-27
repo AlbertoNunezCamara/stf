@@ -31,6 +31,8 @@ import * as Peek from './Peek.js';
 import * as Prefire from './Prefire.js';
 import * as Nerves from './Nerves.js';
 import * as Look from './Look.js';
+import * as Ambush from './Ambush.js';
+import * as ThirdParty from './ThirdParty.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
 import * as Read from './Read.js';
@@ -83,9 +85,9 @@ const GOAL_LABEL = {
     VIGIA: 'Al Vigía de tormentas', LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
     FIGHT: 'Peleando', THIRD: 'Terceando', CHASE: 'Persiguiendo', DISENGAGE: 'Retirándose', TAG: 'Dando balas (surge)', SURGE_POS: 'Posición para el surge',
     HOLD: 'Aguantando posición', REVIVE: 'Reanimando', REBOOT: 'Reboot', REGROUP: 'Reagrupando', IDLE: 'Esperando',
-    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea'
+    PICKUP: 'Recogiendo botín', FOLLOW: 'Con su compañero', COVER: 'Cubriendo al compañero', PAIRBOX: 'Caja doble con su compañero', PAIR: 'Pegado a su compañero', RAID: 'Dando balas a un spot (surge)', HIGH: 'A por el high', WATCH: 'Vigila mientras su compañero lootea', AMBUSH: 'Emboscada: espera tapado', STALK: 'Espera para tercear'
 };
-const INTENT = { VIGIA: 'Rotating', HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
+const INTENT = { VIGIA: 'Rotating', HIGH: 'Combat', FIGHT: 'Combat', THIRD: 'Combat', CHASE: 'Combat', TAG: 'Combat', RAID: 'Combat', AMBUSH: 'Combat', STALK: 'Combat', STORM: 'Run to Zone', DISENGAGE: 'Flee', LOOT: 'Looting', PICKUP: 'Looting', ROTATE: 'Rotating', FOLLOW: 'Rotating', PAIR: 'Rotating' };
 
 export function brainOf(p) {
     if (p.brain) return p.brain;
@@ -638,6 +640,7 @@ function fightValue(match, p, b, m, c, now) {
     // quiten vida y entran a por el que queda tocado
     const lateGame = match.alivePlayers.length <= 14 || Phase.stage(match) >= 4;
     if (busyWith && lateGame && pick > 0.5 && d > 5) third += hisHp > 120 ? -(0.12 + (pick - 0.5) * 0.5) : 0.1 + pick * 0.15;
+    third += ThirdParty.worth(p, b, e, d);
     // Más gente cerca de él: riesgo de que me terceen a mí
     let crowd = 0;
     for (const o of b.mem.values()) if (o !== m && hyp(o.x, o.y, m.x, m.y) < 7) crowd++;
@@ -1068,6 +1071,7 @@ export function think(match, p, now) {
     }
 
     // Peleas con lo que conoce
+    ThirdParty.watch(match, p, b, now);   // (peleas ajenas: cuándo entrar, ai/ThirdParty.js)
     let bestFight = null;
     for (const m of b.mem.values()) {
         if (m.ref.isKnocked && p.team == null) continue;
@@ -1172,6 +1176,8 @@ export function think(match, p, now) {
     // Surge: torre en su spot, visita a un spot con gente, peleas que oye, entrada de la zona y
     // curas que dejó (ai/Surge.js)
     Surge.goals(match, p, b, c, add, now, (x, y) => (phase < 0 || hyp(x, y, s.x, s.y) < s.radius - 1) && (phase < 2 || inNextZone(match, x, y, 1.0)));
+    Ambush.goals(match, p, b, c, add, now);       // (esperar tapado a los que tienen que entrar: ai/Ambush.js)
+    ThirdParty.goals(match, p, b, c, add, now);   // (esperar a que se gasten: ai/ThirdParty.js)
     Vigia.goals(match, p, b, c, add, now);   // (leer un Vigía de tormentas: ai/Vigia.js)
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
@@ -1186,6 +1192,7 @@ export function think(match, p, now) {
     Duo.filter(match, p, b, opts, c, now);
     Early.filter(match, p, b, opts, c, now);   // (primero el loot: el surge y la torre, contados)
     if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
+    Ambush.filter(b, opts, (m) => memVisible(m, now));
     Choice.after(p, opts, c, now, visibleN);
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1337,7 +1344,7 @@ export function act(match, p, now) {
 // (curándose, picando, encajado, disparando, aguantando...), se da cuenta: deja ese plan (el
 // cofre lo descarta un rato), suelta lo que estaba construyendo o editando, se aparta a un
 // sitio libre y vuelve a pensar. Pasa a todos: nadie se queda "tonto" para siempre.
-const STILL_OK = new Set(['HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'PAIR', 'WATCH', 'RAID']);
+const STILL_OK = new Set(['AMBUSH', 'STALK', 'HIGH', 'HOLD', 'HEAL', 'SURGE_POS', 'REVIVE', 'IDLE', 'FIGHT', 'THIRD', 'FOLLOW', 'COVER', 'PAIRBOX', 'PAIR', 'WATCH', 'RAID']);
 function watchdog(match, p, b, now, move) {
     const g = b.goal;
     const W = b.wd || (b.wd = { key: null, best: Infinity, t: now });
@@ -1796,6 +1803,8 @@ function actInner(match, p, now) {
             return { x: it.x, y: it.y };
         }
         case 'VIGIA': return Vigia.move(match, p, b, g, now, selfDefense);
+        case 'AMBUSH': return Ambush.move(match, p, b, g, now, visibleFoe, (e) => unawareOf(e, p, now), selfDefense);
+        case 'STALK': return ThirdParty.move(match, p, b, g, now, selfDefense);
         case 'REGROUP': selfDefense(); return p.teammate ? { x: p.teammate.x, y: p.teammate.y } : null;
         case 'FOLLOW': { selfDefense(); return Duo.followMove(match, p, b, g, now, threat, td); }
         case 'COVER': return Duo.coverMove(match, p, b, g, now, visibleFoe);
@@ -2594,6 +2603,9 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const mv = st(p, 'movement'), pos = st(p, 'positioning');
     const hasSG = !!p.inventory.shotgun, hasAR = !!p.inventory.rifle;
     if (m) { p.shootTarget = e; p.shootMode = 'commit'; }
+    // Pelea ajena: entra por la espalda del que está encarado con el otro (ai/ThirdParty.js)
+    const by = m && !e.isKnocked && ThirdParty.entry(match, p, b, g, e, now, unawareOf(e, p, now));
+    if (by) { p.shootTarget = null; b.firstShot = { e, t: now }; return by; }
     // PRIMER DISPARO: le ha pillado desprevenido. El que sabe jugar no dispara en cuanto le ve (eso
     // le avisa): con escopeta se acerca agachado para el escopetazo; con fusil espera a que se pare
     // para el primer tiro (los pros, a la cabeza). Los malos muchas veces disparan antes de tiempo.

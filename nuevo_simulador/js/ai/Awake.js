@@ -13,7 +13,7 @@ import * as Builds from '../Builds.js';
 import * as LowHp from './LowHp.js';
 
 const st = Builds.stat, hyp = Math.hypot;
-const WAITS = new Set(['HOLD', 'HIGH', 'PAIR', 'PAIRBOX', 'COVER', 'WATCH', 'FOLLOW', 'REVIVE', 'REBOOT', 'SURGE_POS', 'RAID', 'STORM', 'IDLE']);
+const WAITS = new Set(['AMBUSH', 'STALK', 'HOLD', 'HIGH', 'PAIR', 'PAIRBOX', 'COVER', 'WATCH', 'FOLLOW', 'REVIVE', 'REBOOT', 'SURGE_POS', 'RAID', 'STORM', 'IDLE']);
 
 // Brain.think: planes que acaba de descartar por no llevarle a nada
 export function skipped(b, type, now) { const S = b.skip; return !!(S && S.type === type && now < S.until); }
