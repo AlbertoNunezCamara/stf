@@ -1012,6 +1012,8 @@ export class Match {
         const hb = b.isKnocked ? BODY.chestDown : b.crouch ? BODY.chestLow : BODY.chest; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + hb, now, null, false, true);
+        // Le tapa el pecho una construcción de otro, pero le asoma la cabeza por encima: a eso se le puede tirar
+        if (hit && !b.isKnocked && !Builds.isMine(hit.piece, a) && !Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + (b.crouch ? BODY.headLow : BODY.head), now, null, false, true)) return { visible: true, piece: null, head: true };
         return { visible: true, piece: hit ? hit.piece : null };
     }
 
@@ -1175,7 +1177,7 @@ export class Match {
             if (b.isCrouching && now < (b._crouchUntil || 0)) hsChance *= 0.45; // agachado protege contra headshots
             hsChance *= view.head ? Math.min(1.6, 1 / Math.sqrt(view.f)) : 0;   // (si solo asoma de medio arriba, más a la cabeza; si no se le ve, ninguna)
             hsChance *= 0.65 + 0.42 * Aim.onTarget(a, b, dist, w.type);   // (con la mira asentada, más a la cabeza)
-            head = Math.random() < hsChance * Brain.hsEdge(a, b, now);
+            head = view.head && view.f < 0.16 ? true : Math.random() < hsChance * Brain.hsEdge(a, b, now);   // (solo se le ve la cabeza: o le da ahí o no le da)
             // Lo que hace el tiro, con las reglas del jugador
             const m = dist * 8, hs = stats.hs || 1.5;
             let dmg;

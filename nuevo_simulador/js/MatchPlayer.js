@@ -604,7 +604,7 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin ? 0.2 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = spin ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);

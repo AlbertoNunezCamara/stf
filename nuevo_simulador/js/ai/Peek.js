@@ -19,6 +19,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
+import * as Nest from './Nest.js';
 
 const rnd = Math.random;
 const st = Builds.stat;
@@ -42,13 +43,16 @@ export function hiding(p, now, id = null) {
     return !!(K && K.phase === 'in' && now < K.until && (id == null || K.id === id));
 }
 
-function start(p, e, now, K0) {
+// Sin nada con que taparse y con materiales: el que sabe suelta una o dos balas y se cubre; el flojo se queda ahí
+const bare = (match, p) => (p.totalMaterials || 0) >= 60 && !Nest.of(p) && !(p._edits || []).length && !Builds.enclosure(match, p).walls;
+function start(match, p, e, now, K0) {
     const agr = st(p, 'aggression'), fp = st(p, 'fightPick');
     const same = K0 && K0.id === e.id;
     // (los que no saben, más rato fuera del que deberían)
     const max = 3 + Math.round(agr * 1.6 + (1 - fp) * 2.5 * rnd() + rnd());
+    const few = Math.round((1 - st(p, 'positioning')) * 3 * rnd());
     p._pk = {
-        id: e.id, phase: 'out', t0: now, openT: now, until: now + 700 + max * 360, n: 0, max, ls: p.lastShotTime || 0,
+        id: e.id, phase: 'out', t0: now, openT: now, until: now + 700 + max * 360, n: 0, max: bare(match, p) ? Math.min(max, 1 + few) : max, ls: p.lastShotTime || 0,
         hp: total(p), limit: 30 + agr * 30 + (1 - fp) * 25,
         side: same && rnd() < 0.25 + fp * 0.65 ? -K0.side : (same ? K0.side : (rnd() < 0.5 ? 1 : -1)),
         sel: same ? K0.sel : 0, cover: same ? K0.cover : null, coverAt: same ? K0.coverAt : 0
@@ -60,6 +64,25 @@ function hide(p, now, K, hurt) {
     // (el que sabe cambia el ritmo; el que no, siempre igual)
     K.until = now + 500 + (1 - agr) * 450 + (0.5 + (rnd() - 0.5) * (0.4 + fp * 1.6)) * 600 + (hurt ? 300 + fp * 500 : 0);
     K.inT = now;
+}
+
+// Antes de la primera bala: si se va a quedar a disparar y está a pecho descubierto, primero se monta el sitio
+// (rampa, pared o pared y cono según lo que sepa: ai/Nest.js) y dispara desde él. Al que no le ha visto y tiene
+// para él solo le dispara ya; el que no se sabe colocar, a menudo también
+const SETTLE = new Set(['TAG', 'SURGE_POS', 'HOLD', 'WATCH', 'IDLE', 'FIGHT', 'THIRD', 'HIGH']);
+function prepare(match, p, e, now, K0) {
+    const b = p.brain, g = b && b.goal;
+    if (!g || now < (p._prepCd || 0) || !bare(match, p) || p._surgePerch || p.inStorm || !World.ready || World.isIndoor(p.x, p.y)) return false;
+    const aimed = e.isHuman || e.shootTarget === p;
+    if (b.rushUntil && now < b.rushUntil || LowHp.finishable(e) || total(e) < 45) return false;
+    if (!aimed && (!SETTLE.has(g.type) || FIGHTS.has(g.type))) return false;
+    if (g.type === 'ROTATE' && b.ctx && b.ctx.rotUrgency > 0.3) return false;
+    p._prepCd = now + 6000;
+    if (rnd() > 0.45 + st(p, 'positioning') * 0.3 + st(p, 'build') * 0.3) return false;
+    start(match, p, e, now, K0);
+    const K = p._pk;
+    K.phase = 'in'; K.inT = now; K.until = now + 450; K.n = 0; K.prep = true;
+    return true;
 }
 
 // ¿Tiene motivo para taparse de e? (si no, sigue disparando)
@@ -75,11 +98,11 @@ function mustHide(p, e, now, hurt) {
 export function gate(match, p, e, dist, now) {
     if (dist < NEAR || !rifle(p) || e.isKnocked) { p._pk = null; return true; }
     let K = live(p, now);
-    if (!K || K.id !== e.id) { start(p, e, now, p._pk); return true; }
+    if (!K || K.id !== e.id) { if (prepare(match, p, e, now, p._pk)) return false; start(match, p, e, now, p._pk); return true; }
     if (K.phase === 'in') {
         // No ha podido taparse (nada a mano): sigue la pelea en vez de quedarse mirando
         if (now < K.until && now - K.inT < 450) { K.openT = now; if (now - K.inT > 80) wall(match, p, e, now, K); return false; }
-        start(p, e, now, K);
+        start(match, p, e, now, K);
         return true;
     }
     K.openT = now;
@@ -88,7 +111,7 @@ export function gate(match, p, e, dist, now) {
     const load = (p._ammo && p._ammo.RIFLE_r) || 0, dry = load > now + 400;   // (recargando: a cubierto)
     if (K.n < K.max && now < K.until && !hurt && !dry) return true;
     if (mustHide(p, e, now, hurt)) { hide(p, now, K, hurt); if (dry) K.until = Math.max(K.until, load); return false; }
-    start(p, e, now, K);
+    start(match, p, e, now, K);
     return true;
 }
 // Match: la línea la corta su propia pieza. true = aún no toca abrirla
@@ -100,8 +123,13 @@ function wall(match, p, e, now, K) {
     if (K.walled || (p._edits || []).some(x => x.mode === 'peek') || (K.cover && hyp(p.x, p.y, K.cover.x, K.cover.y) < 0.4)) return;
     const bs = st(p, 'build'), mats = p.totalMaterials || 0;
     if (now - K.inT < 80 + (1 - bs) * 300) return;
+    // (el flojo, con una rampa y por encima; los demás, pared y a abrirla: ai/Nest.js)
+    if (Nest.level(p) === 0) {
+        const r = Nest.build(match, p, e, now, 'ramp');
+        if (r !== false) { K.walled = !!r; return; }
+    }
     K.walled = true;
-    if (mats < Math.max(60, (p._matReserve || 0) * 0.7) || rnd() > 0.2 + bs * 0.75) return;
+    if (mats < Math.max(60, (p._matReserve || 0) * 0.7) || (!K.prep && rnd() > 0.5 + bs * 0.5)) return;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const B = Builds.gridBase(match, p.x, p.y, pz), L = Math.max(0, Math.round((pz - B) / Builds.LEVEL_H));
     const dx = e.x - p.x, dy = e.y - p.y, dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
@@ -114,6 +142,19 @@ function wall(match, p, e, now, K) {
 // Brain.act (al final): mientras está fuera no se le olvida el blanco, y el movimiento va con el asomo
 export function act(match, p, b, now, move) {
     const K = live(p, now), g = b.goal;
+    // Con su sitio montado (rampa, o cono tras el hueco): sale al punto justo y vuelve a esconderse (ai/Nest.js)
+    if (p._nest && !p.isHealing && !p.isKnocked) {
+        const f = match._byId && match._byId.get(p._nest.id);
+        if (!f || !f.alive || f.isKnocked || !Nest.of(p, f)) Nest.clear(p);
+        else if (!p.shootTarget || p.shootTarget === f) {
+            const w = Nest.move(match, p, f, now, !!K && K.id === f.id && K.phase === 'in' && now < K.until);
+            if (w) {
+                if (!p.shootTarget) { p.shootTarget = f; p.shootMode = (K && K.mode) || 'defend'; }
+                p.sprint = false;
+                return hyp(p.x, p.y, w.x, w.y) > 0.03 ? w : null;
+            }
+        }
+    }
     if (!K || !g || p.isHealing || p.isKnocked || p.inStorm) return move;
     const e = match._byId && match._byId.get(K.id);
     if (!e || !e.alive || e.isKnocked) { p._pk = null; return move; }

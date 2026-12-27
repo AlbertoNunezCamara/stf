@@ -25,6 +25,7 @@ import * as Loot from '../Loot.js';
 import { extraDraw } from './LongGun.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
+import * as Nest from './Nest.js';
 import * as Hands from './Hands.js';
 import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
@@ -220,6 +221,8 @@ const fresh = (p, e, now) => e.mode === 'peek' && (!e.open || (now - e.openT < F
 function align(match, p, e, foe, now) {
     if (now < (e.alignAt || 0) || (e.hx !== undefined && !Hands.ready(p, now, foe))) return;   // (aún sacando el arma, tapado)
     e.alignAt = now + 100; e.ax = undefined;
+    const N = Nest.of(p, foe);
+    if (N && N.ox != null) { e.ax = N.ox; e.ay = N.oy; return; }
     const T = Builds.TILE, x0 = Builds.tileOf(p.x) * T, y0 = Builds.tileOf(p.y) * T, dx = foe.x - p.x, dy = foe.y - p.y, L = Math.hypot(dx, dy) || 1;
     for (const r of [0.05, 0.1, 0.16, 0.24]) for (const k of [1, -1]) {
         const x = p.x - dy / L * r * k, y = p.y + dx / L * r * k;
@@ -259,6 +262,9 @@ export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
     if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
+    // Su rampa o su cono de asomarse: no se editan, se coloca él (ai/Nest.js)
+    const nest = Nest.of(p, e);
+    if (nest && nest.piece === q.id) return true;
     if (en && en.mode === 'look') return true;   // (mirando a través: no dispara)
     if (en && !en.open) { if (now >= en.readyAt) apply(match, p, en, now); return true; }
     if (now < (p._edWait || 0)) return true;
@@ -286,6 +292,12 @@ export function peek(match, p, q, e, now) {
     if (LowHp.risky(p, e)) { p._edWait = now + 600 + rnd() * 500; p.buildAction = 'Poca vida: no se asoma'; p.buildActionAt = now; return true; }
     // Le acaban de dar mucho (p. ej. 100 en un segundo): no se asoma, se queda tapado un rato
     if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
+    // Se prepara el sitio antes de abrir: el bueno, un cono abajo; el flojo, una rampa para mirar por encima
+    if (!nest && !en && q.kind === 'wall' && dist > 2.75) {
+        const lv = Nest.level(p);
+        if (lv !== 1 && Nest.build(match, p, e, now, lv ? 'cone' : 'ramp') !== false) return true;
+    }
+    if (nest && !Nest.ready(match, p, e, now)) return true;
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
     const cell = Builds.editCellOnRay(q, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + BODY.chest);
@@ -303,7 +315,8 @@ export function peek(match, p, q, e, now) {
     if (!c) { p._edWait = now + 900; return true; } // no hay forma de asomarse por aquí (cono...)
     const E = schedule(match, p, q, 'peek', c, now, !!en);
     E.foe = e.id;
-    if (q.kind === 'wall' && s > 0.5 && rnd() < s) aside(match, p, E, e, now); else E.hx = E.hy = undefined;
+    if (nest && nest.hx != null) { E.hx = nest.hx; E.hy = nest.hy; }   // (la abre escondido tras el cono y sale con el arma en la mano)
+    else if (q.kind === 'wall' && s > 0.5 && rnd() < s) aside(match, p, E, e, now); else E.hx = E.hy = undefined;
     if (p._pk) p._pk.sel = c.sel || 0;
     return true;
 }
