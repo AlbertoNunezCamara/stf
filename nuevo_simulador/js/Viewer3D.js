@@ -1105,7 +1105,7 @@ export class Viewer3D {
             else if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
             else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); if (p.carrying == null) poseMotion(a, p, st, sdt, now); }
             a.group.updateMatrixWorld(true);   // (todo el muñeco: el brazo y el objeto acaban de moverse; si no, el arma va un fotograma por detrás de la mano)
-            if (!st.air && !st.tilt && p.carrying == null) stridePose(a, st, sdt, d > 60);   // (la zancada, a la medida de lo que corre)
+            if (!st.air && !st.tilt) stridePose(a, st, sdt, d > 60);   // (la zancada, a la medida de lo que corre)
             if (d < 40 && !st.air && !st.tilt && p.carrying == null) plantFeet(a, st, sdt, now, (x, z) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, a.group.position.y));
             if (!st.air) groundGlider(a, sdt);
             a.label.sprite.position.y = 3.3 + 1.9 * (a.air ? a.air.open : 0);   // (el nombre, por encima del ala)
