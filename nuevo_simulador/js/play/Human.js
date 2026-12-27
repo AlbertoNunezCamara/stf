@@ -1706,7 +1706,7 @@ export function editTarget(match, p, ray, now = Date.now()) {
     if (c && now - c.at < 100 && c.mode === (p.buildMode || null)) return c.q;
     const h = editRayHit(match, ray, now, null, p);
     let q = h ? h.piece : null;
-    if (q && (!Builds.isMine(q, p) || !Builds.editGrid(q))) q = null;
+    if (q && (!Builds.canEdit(q, p) || !Builds.editGrid(q))) q = null;
     if (q) { const pc = Builds.pieceCenter(q); if (hyp(pc.x, pc.y, p.x, p.y) > EDIT_REACH) q = null; }
     p._editTarget = { q, at: now, mode: p.buildMode || null };
     return q;
@@ -1720,7 +1720,7 @@ export function editFront(match, p, ray, now = Date.now()) {
     const h = editRayHit(match, ray, now, null, p);
     if (!h) return false;
     const q = h.piece;
-    if (!Builds.isMine(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
+    if (!Builds.canEdit(q, p)) { note(p, 'Solo puedes editar tus construcciones'); return false; }
     if (!Builds.editGrid(q)) { note(p, 'Esta pieza no se puede editar'); return false; }
     const c = Builds.pieceCenter(q);
     if (hyp(c.x, c.y, p.x, p.y) > EDIT_REACH) { note(p, 'Demasiado lejos para editar'); return false; }
