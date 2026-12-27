@@ -2427,6 +2427,34 @@ function healTick(match, p, b, now) {
     Heal.splash(match, p, b, now, foes.some(f => hyp(p.x, p.y, f.x, f.y) < 10));
 }
 
+// Curarse andando (despacio, como el jugador): fuera de la tormenta, a cubierto si le ven y no puede taparse,
+// o hacia su sitio de la zona si está al descubierto y no hay nadie cerca. null: se queda quieto (en su caja)
+export function healWalk(match, p, now) {
+    const b = brainOf(p), s = match.storm;
+    if (p.isHuman || p._mantle || p.isKnocked || p.isShockwaving) return null;
+    if (now >= (b.healGoAt || 0)) {
+        b.healGoAt = now + 250;
+        let to = null, foe = null, fd = 12;
+        for (const m of b.mem.values()) if (m.by !== 'intuición' && !m.ref.isKnocked && m.ref.alive && now - m.t < 4000) { const d = hyp(p.x, p.y, m.x, m.y); if (d < fd) { fd = d; foe = m; } }
+        if (!b.healWit2 || b.healWit2.at !== p._healStart) b.healWit2 = { at: p._healStart, yes: rnd() < 0.3 + st(p, 'positioning') * 0.7 };
+        if (p.inStorm) to = freeEntry(match, p, b, now) || safePoint(match, p);
+        else if (b.healWit2.yes && Builds.enclosure(match, p).walls < 2) {
+            if (foe) {
+                if ((p.totalMaterials || 0) < 20 && !Heal.outOfSight(match, p, foe, now)) {
+                    if (!b.cover || now > b.cover.until) {
+                        const c = World.findCover(p.x, p.y, foe.x, foe.y, 3, coverFilter(p, b, now, (x, y) => hyp(x, y, s.x, s.y) <= s.radius - 0.8));
+                        b.cover = c ? { x: c.x, y: c.y, until: now + 2500 } : null;
+                    }
+                    if (b.cover && hyp(b.cover.x, b.cover.y, p.x, p.y) > 0.2) to = b.cover;
+                } else if ((p.totalMaterials || 0) >= 20 && b.healGo) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 2500); }
+            } else if (b.rot && hyp(p.x, p.y, b.rot.x, b.rot.y) > 1.2 && !inNextZone(match, p.x, p.y, 0.5)) to = b.rot;
+        }
+        b.healGo = to && { x: to.x, y: to.y };
+    }
+    if (b.healGo) { p.isBoxed = false; p.boxTimer = 0; }
+    return b.healGo;
+}
+
 function healMove(match, p, b, threat, td, now, inZone) {
     const g = b.goal;
     if (p.isHealing) return null;
