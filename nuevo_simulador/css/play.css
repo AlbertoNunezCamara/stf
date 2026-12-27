@@ -342,3 +342,21 @@
 .mt-card.wait { opacity: 0.9; }
 /* Esperando (solos): sin armas ni barras, solo mapa, puntos y la cuenta atrás */
 .wait-cam .ph-hotbar, .wait-cam .ph-bars, .wait-cam .ph-mats, .wait-cam .ph-nums, .wait-cam .ph-cross, .wait-cam .ph-hx, .wait-cam .ph-ammo, .wait-cam .ph-block, .wait-cam .ph-lives, .wait-cam .ph-lock, .wait-cam .ph-prompt { display: none !important; }
+
+/* Eliminado: quién, con qué y en qué puesto, mientras el farol se lleva al personaje (DeathDrone3D.js) */
+.dead-cam .ph-hotbar, .dead-cam .ph-bars, .dead-cam .ph-mats, .dead-cam .ph-cross, .dead-cam .ph-hx, .dead-cam .ph-ammo, .dead-cam .ph-reload, .dead-cam .ph-block, .dead-cam .ph-lives, .dead-cam .ph-lock, .dead-cam .ph-prompt, .dead-cam .ph-note, .dead-cam .ph-heal, .dead-cam .ph-wait, .dead-cam .ph-hit, .dead-cam .ph-farm, .dead-cam .ph-stormwarn, .dead-cam .ph-surge, .dead-cam .ph-rnote { display: none !important; }
+.ph-death { position: absolute; inset: 0; pointer-events: none; }
+.dh-place { position: absolute; left: 50%; top: 7%; transform: translateX(-50%) skewX(-6deg); display: flex; align-items: baseline; gap: 12px; white-space: nowrap; font-family: 'Lilita One', Outfit, sans-serif; text-shadow: 0 3px 0 rgba(8,12,24,0.75), 0 0 14px rgba(0,0,0,0.5); animation: dh-drop 0.28s ease-out 0.75s both; }
+.dh-place small { font-size: clamp(1.1rem, 2.2vw, 1.7rem); color: #fff; }
+.dh-place b { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: 1; font-weight: 400; color: #facc15; }
+.dh-still b { font-size: clamp(1.1rem, 2.1vw, 1.7rem); color: #7dd3fc; }
+.dh-card { position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 300px; width: max-content; max-width: 94vw; padding: 9px 24px 10px; border-radius: 10px; background: linear-gradient(180deg, rgba(12,18,34,0.86), rgba(12,18,34,0.72)); border-bottom: 3px solid #f2a33a; text-align: center; font-size: 0.95rem; color: #dbe4f0; animation: dh-rise 0.24s ease-out; }
+.dh-card small { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #fca5a5; }
+.dh-card strong { font-family: 'Lilita One', Outfit, sans-serif; font-weight: 400; font-size: clamp(1.5rem, 2.8vw, 2.1rem); line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
+.dh-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 20px; }
+.dh-card b { color: #fff; }
+.dh-gun { display: inline-flex; align-items: center; gap: 8px; }
+.dh-img { width: 46px; height: 30px; object-fit: contain; }
+.dh-left { font-weight: 700; color: #bbf7d0; }
+@keyframes dh-drop { from { opacity: 0; transform: translate(-50%, -18px) skewX(-6deg); } }
+@keyframes dh-rise { from { opacity: 0; transform: translate(-50%, 18px); } }

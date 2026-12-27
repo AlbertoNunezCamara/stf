@@ -131,10 +131,12 @@ function tick() {
     // (Reload: quien espera para volver, p.respawn, sigue en la partida)
     const duo = human.team != null, mate = duo ? human.teammate : null, inGame = (p) => !!p && (p.alive || !!p.respawn);
     if (!inGame(human) && !inGame(mate)) {
+        if (view.dying()) return;      // (primero, el farol se lo lleva: DeathDrone3D)
         ended = true;
         // (en la copia del invitado no hay lista de equipos: se cuentan aquí)
-        const place = (duo ? new Set(match.alivePlayers.map(p => p.team)).size : match.aliveTeamsUnits()) + 1;
-        const killer = human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
+        const last = [human, mate].find(q => q && q.deathBy && q.deathBy.out);   // (el puesto, el de cuando cayó)
+        const place = last ? last.deathBy.rank : (duo ? new Set(match.alivePlayers.map(p => p.team)).size : match.aliveTeamsUnits()) + 1;
+        const killer = human.deathBy ? human.deathBy.name : human.lastAttacker ? (human.lastAttacker.nombre || human.lastAttacker) : null;
         showEnd(`#${place}`, duo ? 'Tu dúo ha sido eliminado' : killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado', match.phaseIndex !== -1);
     } else if (match.phaseIndex === -1 || (human.team == null && match.aliveTeamsUnits() === 1) || (human.team != null && match.alivePlayers.every(p => p.team === human.team))) {
         ended = true;

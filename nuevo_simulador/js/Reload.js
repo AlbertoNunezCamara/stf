@@ -212,7 +212,7 @@ export function comeBack(match, p) {
     p.hp = p.visualHp = ALIVE_HP;
     p.shield = p.visualShield = 0;
     p.knockedHp = 100;
-    p.knockedBy = p._shot = p.lastAttacker = p.lastThreat = p._teamDeathSnapshot = null;
+    p.knockedBy = p._shot = p.lastAttacker = p.lastThreat = p._teamDeathSnapshot = p.deathBy = null;
     p.carrying = p.carriedBy = null;
     p.hasHealedSinceDamage = false;
     p.damageEvents = []; p._dmgLog = undefined;

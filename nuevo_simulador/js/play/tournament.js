@@ -240,17 +240,17 @@ function watch() {
         const duo = !!me.team, mate = duo ? me.teammate : null;
         const standing = me.alive || !!(mate && mate.alive) || waiting();
         const won = standing && current.phaseIndex === -1;
-        if (!standing || won) {
+        if ((!standing || won) && !view.dying(me)) {   // (primero, el farol se lo lleva: DeathDrone3D)
             endShown = true;
             document.exitPointerLock?.();
             view.firing = false;
             const team = duo ? me.teamRef || s.humanTeam : null;
             const hist = ((team || s.human).matchHistory || []).find(x => x.matchId === current.id);
             const left = current.aliveTeamsUnits();
-            const place = hist ? hist.rank : (won ? 1 : left + 1);
+            const place = hist ? hist.rank : (won ? 1 : me.deathBy && me.deathBy.out ? me.deathBy.rank : left + 1);
             const kills = me.kills + ((mate && mate.kills) || 0);
             const damage = (me.matchDamageDealt || 0) + ((mate && mate.matchDamageDealt) || 0);
-            const killer = me.lastAttacker && me.lastAttacker.nombre;
+            const killer = me.deathBy ? me.deathBy.name : me.lastAttacker && me.lastAttacker.nombre;
             $('tp-end-place').textContent = `#${place}`;
             $('tp-end-title').textContent = duo ? (place === 1 ? '¡Habéis ganado!' : 'Tu dúo ha sido eliminado')
                 : won || place === 1 ? '¡Último en pie!' : (killer ? `Te ha eliminado ${killer}` : 'Has sido eliminado');

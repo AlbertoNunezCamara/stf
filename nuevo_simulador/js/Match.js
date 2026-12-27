@@ -730,7 +730,7 @@ export class Match {
                     mate.ammoReserve = { RIFLE: 60, SHOTGUN: 0 }; mate._lootDropped = false;
                     mate._teamDeathSnapshot = null;
                     mate._deathSnapshot = null; // por si muere otra vez, que se recalcule desde cero
-                    mate.lastAttacker = null;
+                    mate.lastAttacker = mate.deathBy = null;
                     mate.cardTaken = false;
                     mate.cardTimer = 0;
                     if (mate.globalPlayer) mate.globalPlayer.timesRebooted = (mate.globalPlayer.timesRebooted || 0) + 1;
@@ -1646,7 +1646,7 @@ export class Match {
         }
         if (finalDamage > 0) {
             defender.lastAttacker = attacker;
-            defender._shot = { by: attacker.id, dist: dist * 8, head };   // (m; para las estadísticas de la baja)
+            defender._shot = { by: attacker.id, dist: dist * 8, head, dmg: finalDamage, w: attacker.isHuman && attacker.held === 'PICKAXE' ? 'PICKAXE' : attacker.lastWeaponUsed, at: now };   // (m; para las estadísticas de la baja y su aviso)
             defender.lastDamageTime = now;
             defender.lastAttackerTime = now;
             defender.hasHealedSinceDamage = false;
@@ -1861,6 +1861,7 @@ export class Match {
             sim.logGlobal(credit ? `${credit.nombre} eliminó a ${mp.nombre} (Partida #${this.id})` : `${mp.nombre} cae eliminado con su compañero (Partida #${this.id})`);
             if (sim.deathHeatmap) sim.deathHeatmap.push({ x: mp.x, y: mp.y, phase: this.phaseIndex });
         }
+        this.noteDeath(mp, credit, this.computeRank(mp), true, credit ? 'shot' : 'mate');
         this.grantKillMats(winner, mp);
         Loot.dropAll(this, mp);   // derribado: su botín cae ahora, al quedar eliminado
         mp.isKnocked = false;
@@ -1938,6 +1939,21 @@ export class Match {
         }
     }
 
+    // Qué le ha pasado al eliminado, para contárselo (PlayView): quién, con qué, desde dónde y lo que le quedaba.
+    // Datos sueltos, sin referencias: también viaja al invitado online. out: eliminado del todo, en el puesto rank
+    noteDeath(p, by, rank, out, how) {
+        const now = Date.now(), S = p._shot, surge = this.stormSurge && p.surgeStatus === 'BELOW' && !p.isKnocked && now - (this.stormSurge.lastDmgTime || 0) < 400;
+        const shot = by && S && S.by === by.id ? S : null, type = shot ? shot.w : by && by.lastWeaponUsed, inv = (by && by.inventory) || {};
+        const gun = type && Object.values(inv).find(w => w && w.type === type);
+        const cause = surge && !(shot && now - shot.at < 100) ? 'surge' : how;
+        p.deathBy = {
+            at: now, rank, out, cause, id: by ? by.id : null, name: by ? by.nombre : null,
+            weapon: type || null, rarity: gun ? gun.rarity : null,
+            dist: shot ? Math.round(shot.dist) : null, head: !!(shot && shot.head), dmg: shot ? Math.round(shot.dmg || 0) : null,
+            hp: by ? Math.max(0, Math.ceil(by.hp)) : null, shield: by ? Math.max(0, Math.ceil((by.shield || 0) + (by.extraShield || 0))) : null,
+        };
+    }
+
     processKill(winner, loser, context) {
         // Make idempotent: allow calling even if loser.alive is already false.
         if (this.deadPlayers.includes(loser) || loser.respawn) return;
@@ -1979,6 +1995,8 @@ export class Match {
             sim.logGlobal(`${winner.nombre} ${verb} ${loser.nombre} (Partida #${this.id})`);
             if (sim.deathHeatmap) sim.deathHeatmap.push({ x: loser.x, y: loser.y, phase: this.phaseIndex });
         }
+
+        this.noteDeath(loser, creditPlayer, rank, !teammateStillAlive && !back, context === 'Storm (Assist)' ? 'storm' : 'shot');
 
         // CLEANUP (solo después del log)
         loser.alive = false;
@@ -2076,6 +2094,7 @@ export class Match {
             if (sim.deathHeatmap) sim.deathHeatmap.push({ x: victim.x, y: victim.y, phase: this.phaseIndex });
         }
 
+        this.noteDeath(victim, null, rank, !teammateStillAlive && !back, victim.isKnocked ? 'bleed' : 'storm');
         if (back) { Reload.startWait(this, victim, null); return; }
 
         // CLEANUP (solo después del log)
