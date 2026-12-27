@@ -986,7 +986,7 @@ function shotShapes(data, solids) {
         return made.get(sig);
     };
     const geos = {};
-    for (const [k, g] of Object.entries(T.makeGeometries())) if (k !== 'frond') geos[k] = mesh(g, [g]);   // (hojas de palmera, no)
+    for (const [k, g] of Object.entries(T.makeGeometries())) if (k !== 'frond' && !g.userData.far) geos[k] = mesh(g, [k !== 'box' && k !== 'lamas' && k !== 'seto' && g.userData.fine || g]);   // (hojas de palmera, tejas y molduras, no)
     const list = [];
     if (models) for (const { md, m, g } of M.modelPlacements(data.towns, models)) {
         const it = g.items[0];

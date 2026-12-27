@@ -1,20 +1,13 @@
-// Naturaleza pequeña repartida por el mapa: matas, hierba, flores, tocones y troncos caídos (Ultimate
-// Nature Pack de Quaternius, CC0, en models/naturaleza2). Es solo decoración: sin colisión, no la ve la
+// Naturaleza pequeña repartida por el mapa: matas, hierba, flores, helechos, tocones y troncos caídos,
+// hechos por código (Foliage3D.decorGeometry). Es solo decoración: sin colisión, no la ve la
 // IA y no se edita. Siempre sale igual (semilla fija) y solo se dibuja cerca de la cámara.
 // Con ?naturaleza=antes no sale (para comparar con el aspecto anterior).
 import * as THREE from 'three';
-import { bushGeometry, foliageMaterial } from './Foliage3D.js';
+import { bushGeometry, foliageMaterial, decorGeometry, DECOR_NAMES } from './Foliage3D.js';
 
-const DIR = new URL('../models/naturaleza2/', import.meta.url).href;
 const VIEW = 150;          // a partir de aquí no se dibuja
 const STEP = 0.3;          // separación de la rejilla de candidatos, en unidades de mapa (2,4 m)
 
-// altura (o largo) en metros de cada modelo
-const SIZE = {
-    Grass: 0.55, Grass_Short: 0.35, Flowers: 0.55, Plant_1: 0.45, Plant_3: 0.5, Bush_1: 1.1, Bush_2: 1.0,
-    BushBerries_1: 1.1, Bush_Snow_1: 1.0, CactusFlower_1: 0.8, TreeStump: 0.8, TreeStump_Moss: 0.8,
-    TreeStump_Snow: 0.8, WoodLog: 2.8, WoodLog_Moss: 2.8, WoodLog_Snow: 2.8,
-};
 // Por bioma: probabilidad de que haya algo en cada casilla y qué (repetido = más frecuente)
 const MIX = {
     GRASS: { p: 0.17, of: ['Grass', 'Grass', 'Grass_Short', 'Grass_Short', 'Grass_Short', 'Flowers', 'Plant_1', 'Plant_3', 'Bush_1', 'Bush_2'] },
@@ -26,21 +19,8 @@ const MIX = {
 
 export async function createDecor(scene, { towns, vegetation, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME, S, HALF }) {
     if (new URLSearchParams(location.search).get('naturaleza') === 'antes') return null;
-    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-    const loader = new GLTFLoader(), models = {};
-    await Promise.all(Object.keys(SIZE).map(async (name) => {
-        try {
-            const gltf = await loader.loadAsync(`${DIR}${name}.glb`);
-            let mesh = null;
-            gltf.scene.traverse(o => { if (o.isMesh) mesh = o; });
-            const geo = mesh.geometry;
-            geo.computeBoundingBox();
-            const b = geo.boundingBox, size = b.getSize(new THREE.Vector3());
-            const k = SIZE[name] / (name.startsWith('WoodLog') ? Math.max(size.x, size.z) : size.y);
-            geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(k, k, k);
-            models[name] = { geo, mat: mesh.material };
-        } catch (e) { console.warn('[Decoración] No se pudo cargar', name, e); }
-    }));
+    const models = {};
+    for (const name of DECOR_NAMES) models[name] = { geo: decorGeometry(name), mat: foliageMaterial('round') };
 
     // Matas redondas del mismo estilo que los árboles (Foliage3D.js)
     const bush = (name, i, ramp) => { models[name] = { geo: bushGeometry(i, ramp), mat: foliageMaterial('round') }; };

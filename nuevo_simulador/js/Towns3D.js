@@ -7,6 +7,8 @@
 import { VIGIAS, CONSOLE_D } from './vigias.js';
 import * as THREE from 'three';
 import { rockGeometry, rockMaterial } from './Rocks3D.js';
+import { fineShapes, newShapes, BEVEL, bevelMaterial, TRIM } from './KitShapes.js';
+import { foliageMaterial } from './Foliage3D.js';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS, FURN_COLORS, FURN_ROOMS, FURN_STYLE, FURN_CENTER } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
@@ -30,7 +32,9 @@ export function makeGeometries() {
     const dome = new THREE.SphereGeometry(0.5, 16, 8, 0, PI * 2, 0, PI / 2);
     const ico = new THREE.IcosahedronGeometry(0.5, 0);
     const rock = new THREE.DodecahedronGeometry(0.5, 0);
-    return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: rockGeometry('penasco')?.[0] || cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
+    // (de cerca, la versión fina: KitShapes.js)
+    for (const [k, [g, d, r]] of Object.entries(fineShapes())) Object.assign({ box, cyl, cylc, cone, sphere, dome }[k].userData, { fine: g, split: [d, r] });
+    return { ...newShapes(), box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: rockGeometry('penasco')?.[0] || cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
 }
 // Peñasco de repuesto, por si no se carga el esculpido (Rocks3D.js). De base plana (caja unidad, apoyado en y = 0): tres anillos que se cierran hacia arriba, con las
 // esquinas mordidas. El perfil (CRAG_RINGS, en World.js) es el mismo con el que se choca y se pisa
@@ -165,7 +169,8 @@ function surfaceDetail(mat, kind) {
         sh.uniforms.tStfRelief = { value: relief };
         sh.uniforms.uStfPeriod = { value: new THREE.Vector2(...period) };
         sh.vertexShader = sh.vertexShader
-            .replace('#include <common>', '#include <common>\nattribute float aStfBox; varying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;')
+            .replace('#include <common>', '#include <common>\nattribute float aStfBox; attribute vec4 aStfCut; varying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + BEVEL)
             .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
                 {
                     mat4 stfM = modelMatrix;
@@ -317,11 +322,12 @@ function makeMaterials() {
         ashlar: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'ashlar'),
         brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
         roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
-        flat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }),
-        leaf: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }),
+        flat: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }), 'flat'),
+        leaf: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }), 'leaf'),
+        follaje: foliageMaterial('round'),
         glass: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
-        metal: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.7 }),
-        lamp: new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff1c1', emissiveIntensity: 1.2 }),
+        metal: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.7 }), 'metal'),
+        lamp: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff1c1', emissiveIntensity: 1.2 }), 'lamp'),
         neon: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
         water: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.88 }),
         // Cristal de las ventanas de los interiores: se ve (y se dispara) a través
@@ -411,7 +417,7 @@ class Kit {
                 });
                 mesh.computeBoundingSphere();
                 if (ck.endsWith('s')) mesh.userData.cullDist = mat === 'glass' || mat === 'neon' || mat === 'lamp' ? CULL_DETAIL : CULL_SMALL;
-                mesh.castShadow = mat !== 'water' && mat !== 'neon' && mat !== 'lamp' && mat !== 'glass' && mat !== 'pane';
+                mesh.castShadow = mat !== 'water' && mat !== 'neon' && mat !== 'lamp' && mat !== 'glass' && mat !== 'pane' && !TRIM.has(type);
                 mesh.receiveShadow = mat !== 'neon';
                 scene.add(mesh);
             }
@@ -670,6 +676,10 @@ const PAL = {
 };
 // Colores del suelo pintado
 const DECAL = { decal: true };   // marcas como pintura en 3D (nítidas), no en la textura del terreno
+const hedgeBox = (b, x, y, z, w, h, d) => {   // seto recortado, en tramos de unos 2 m
+    const n = Math.max(1, Math.round(w / 2)), m = Math.max(1, Math.round(d / 2));
+    for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) b('seto', x + ((i + 0.5) / n - 0.5) * w, y, z + ((j + 0.5) / m - 0.5) * d, w / n * 1.03, h, d / m * 1.03, '#ffffff', { mat: 'follaje' });
+};
 const GC = {
     asphalt: '#575b61', asphaltDark: '#4a4e54', sidewalk: '#cbc6ba', curb: '#e4e0d6', dash: '#f1eee4', yellow: '#e8c547',
     paving: '#b5afa3', pavingDark: '#9d978c', pavingWarm: '#c4b49a', tiles: '#d6cfc0',
@@ -713,10 +723,26 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
         const t = (k - 0.35) / n * L;
         put('box', sd * (t * Math.cos(a) + 0.03 * Math.sin(a)), y + H - t * Math.sin(a) + 0.03 * Math.cos(a), 0, 0.14, 0.05, len + 0.02, dark, -sd * a, true);
     }
+    if (o.tiles !== false && M !== 'metal') for (const sd of [0, PI]) tileRows(b, x, y + H, z, ry + sd, a, L, () => len, color);
+    if (o.tiles !== false) for (const sd of [-1, 1]) b('canalon', alongX ? x : x + sd * (span / 2 + 0.1), y - 0.12, alongX ? z + sd * (span / 2 + 0.1) : z, len + 0.1, 0.2, 0.2, trim, { mat: 'metal', ry: alongX ? 0 : PI / 2, nr: true });
     // Remate de la cumbrera, tablas de alero y de los piñones
     put('box', 0, y + H - 0.12, 0, 0.42, 0.24, len + 0.14, trim, 0, true);
     for (const sd of [-1, 1]) put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.06, trim, 0, true);
     for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
+}
+
+// Tejas de un faldón (solo se ven de cerca; las hiladas de debajo, siempre). (cx, y, cz): la cumbrera; ry: hacia dónde
+// baja el faldón (+x local); a: pendiente; L: largo; lenAt(t): ancho de la hilada a t metros de la cumbrera
+function tileRows(b, cx, y, cz, ry, a, L, lenAt, color) {
+    const n = Math.max(2, Math.round(L / 0.7)), p = L / n, dx = Math.cos(ry), dz = -Math.sin(ry), ca = Math.cos(a), sa = Math.sin(a);
+    for (let k = 0; k < n; k++) {
+        const t = (k + 0.55) * p, w = lenAt(t), m = Math.max(1, Math.round(w / 2.3)), u = t * ca + 0.02 * sa;
+        if (w < 0.4) continue;
+        for (let i = 0; i < m; i++) {
+            const v = ((i + 0.5) / m - 0.5) * w, h = Math.abs(Math.sin(k * 12.9 + i * 78.2 + L) * 43758.5) % 1;
+            b('tejas', cx + dx * u + dz * -v, y - t * sa + 0.02 * ca, cz + dz * u + dx * v, p * 1.12, 0.1, w / m, shade(color, 0.93 + h * 0.17), { mat: 'leaf', ry, rz: -a, nr: true });
+        }
+    }
 }
 
 // Tejado a cuatro aguas sobre W × D: cumbrera a lo largo del lado largo y faldones triangulares en los
@@ -745,6 +771,10 @@ function hipRoof(b, x, y, z, W, H, D, color, o = {}) {
         }
         put('box', 0, y + H - 0.12, 0, 0.36, 0.22, core + 0.1, trim, 0, true);
     }
+    if (o.tiles !== false && M !== 'metal') {
+        for (const sd of [0, PI]) tileRows(b, x, y + H, z, ry + sd, a, L, (t) => core + 2 * t * Math.cos(a), color);
+        for (const e of [-1, 1]) tileRows(b, alongX ? x + e * core / 2 : x, y + H, alongX ? z : z + e * core / 2, ry - e * PI / 2, a, L, (t) => 2 * t * Math.cos(a), color);
+    }
     for (const sd of [-1, 1]) {
         put('box', sd * (span / 2 - 0.03), y - 0.2, 0, 0.12, 0.26, len + 0.12, trim, 0, true);
         put('box', 0, y - 0.2, sd * (len / 2 - 0.03), span + 0.12, 0.26, 0.12, trim, 0, true);
@@ -755,6 +785,7 @@ function hipRoof(b, x, y, z, W, H, D, color, o = {}) {
 // cristal más oscuro, cortinas, persiana medio bajada o luz encendida. Opciones extra:
 // o.ac (prob. de aparato de aire acondicionado bajo la ventana), o.flowers (jardinera), o.shutters
 // (contraventanas de ese color a los lados).
+const SHAPED = new Set(['ventana', 'marco', 'lamas']);   // (piezas con delante y detrás: se giran con la fachada)
 function windowGrid(b, w, d, floors, fh, y0 = 0, o = {}) {
     const frame = o.frame || '#e7e2d6';
     const ww = o.ww || 1.3, wh = o.wh || 1.5, glass = o.glass || PAL.glass;
@@ -771,17 +802,18 @@ function windowGrid(b, w, d, floors, fh, y0 = 0, o = {}) {
                 for (const side of [-1, 1]) {
                     // Pieza en la fachada: u = posición a lo largo, off = cuánto sobresale
                     const at = (type, u, yy, off, su, sy, sd, color, opts) => face === 0
-                        ? b(type, u, yy, side * (d / 2 + off), su, sy, sd, color, opts)
+                        ? b(type, u, yy, side * (d / 2 + off), su, sy, sd, color, SHAPED.has(type) ? { ...opts, ry: side > 0 ? 0 : PI } : opts)
+                        : SHAPED.has(type) ? b(type, side * (w / 2 + off), yy, u, su, sy, sd, color, { ...opts, ry: side * PI / 2 })
                         : b(type, side * (w / 2 + off), yy, u, sd, sy, su, color, opts);
                     if (o.frame !== null) {
-                        at('box', t, y - 0.12, 0.04, ww + 0.3, wh + 0.3, 0.08, frame);
+                        at('ventana', t, y - 0.12, 0.06, ww + 0.3, wh + 0.3, 0.2, frame);
                         at('box', t, y - 0.3, 0.12, ww + 0.5, 0.14, 0.26, frame);
                     }
                     const k = r();
                     if (k < 0.08 && !o.glass) at('box', t, y, 0.08, ww, wh, 0.06, '#f6e3a9');
                     else at('box', t, y, 0.08, ww, wh, 0.06, k < 0.3 && !o.glass ? PAL.glassDark : glass, { mat: 'glass' });
                     if (k > 0.72) at('box', t, y + wh * (k > 0.9 ? 0.45 : 0.1), 0.1, ww, wh * (k > 0.9 ? 0.55 : 0.9), 0.04, k > 0.9 ? '#e7e2d6' : pick(r, CURTAINS));
-                    if (o.shutters) for (const sd of [-1, 1]) at('box', t + sd * (ww / 2 + 0.38), y - 0.05, 0.1, 0.55, wh + 0.1, 0.08, o.shutters);
+                    if (o.shutters) for (const sd of [-1, 1]) at('lamas', t + sd * (ww / 2 + 0.42), y - 0.05, 0.08, 0.5, wh + 0.1, 0.1, o.shutters);
                     if (o.flowers && (f > 0 || y0 > 0) && r() < o.flowers) {
                         at('box', t, y - 0.62, 0.3, ww, 0.32, 0.4, '#7a4b2a');
                         at('ico', t, y - 0.35, 0.3, ww * 0.9, 0.4, 0.4, pick(r, ['#ef4444', '#f472b6', '#facc15', '#a855f7', '#22c55e']));
@@ -799,6 +831,12 @@ function parapet(b, w, d, y, color, hgt = 0.9) {
     b('box', 0, y, -d / 2 + 0.15, w, hgt, 0.3, color);
     b('box', w / 2 - 0.15, y, 0, 0.3, hgt, d, color);
     b('box', -w / 2 + 0.15, y, 0, 0.3, hgt, d, color);
+    // Albardilla: la piedra de arriba, algo más ancha
+    const cap = shade(color, 1.08), o = { nr: true };
+    for (const s of [-1, 1]) {
+        b('cornisa', 0, y + hgt - 0.03, s * (d / 2 - 0.15), w + 0.12, 0.15, 0.44, cap, o);
+        b('cornisa', s * (w / 2 - 0.15), y + hgt - 0.03, 0, d + 0.12, 0.149, 0.44, cap, { ...o, ry: PI / 2 });
+    }
 }
 
 // Máquinas, depósitos y antenas en una azotea plana
@@ -888,6 +926,14 @@ const MAP_TILE = 0.5; // = Builds.TILE (casilla de construcción en unidades de 
 // ni las puertas (b.doors: las que ha abierto shell en este edificio)
 function ring(b, w, d, y, hgt, color, out = 0.12) {
     const o = { nr: true }, doors = b.doors || [];
+    if (y > 0.5 && hgt <= 0.7) {   // (cornisa o imposta: con su moldura)
+        const e = out * 2.4;
+        for (const s of [-1, 1]) {
+            b('cornisa', 0, y, s * (d / 2 + 0.15), w + 0.3 + e, hgt, e, color, o);
+            b('cornisa', s * (w / 2 + 0.15), y, 0, d + 0.3 + e, hgt - 0.004, e, color, { ...o, ry: PI / 2 });
+        }
+        return;
+    }
     for (const [face, sz] of [[0, 1], [1, -1]]) {
         const z = sz * (d / 2 + 0.15 + out / 2);
         let cur = -w / 2 - 0.15 - out;
@@ -1143,6 +1189,11 @@ function shell(b, rng, w, d, floors, o = {}) {
         if (face < 2) b('box', m, y0, n, len, y1 - y0, thick, color, opts);
         else b('box', n, y0, m, thick, y1 - y0, len, color, opts);
     };
+    // Pieza con delante y detrás (marco, contraventana), mirando hacia fuera
+    const shaped = (type, face, a, len, y0, y1, off, thick, color, opts) => {
+        const n = sgn[face] * (half[face] + off), ry = [0, PI, PI / 2, -PI / 2][face];
+        b(type, face < 2 ? a : n, y0, face < 2 ? n : a, len, y1 - y0, thick, color, { ...opts, ry });
+    };
     for (let face = 0; face < 4; face++) {
         const n = faceN[face], along = face < 2 ? w : d;
         for (let f = 0; f < floors; f++) {
@@ -1176,19 +1227,28 @@ function shell(b, rng, w, d, floors, o = {}) {
                     faceBox(face, h1, A1, y0, yt, off, 0.15, color, T);
                 }
             }
+            // Tablas de las esquinas (cada una, con su tramo de pared)
+            if (o.corner !== false && !o.open) for (const { k, a, T } of tiles) for (const e of [k === 0 ? -1 : 0, k === n - 1 ? 1 : 0]) {
+                if (!e) continue;
+                const out = a + e * (CELL / 2 + 0.19), inn = out - e * 0.34;
+                faceBox(face, Math.min(out, inn), Math.max(out, inn), f === 0 ? 0 : yb, yt, 0.165, face < 2 ? 0.05 : 0.049, o.corner || shade(wall, 0.84), T);
+            }
             // Marcos, alféizares, cristales y puertas abiertas
             for (const { a, hl, T } of tiles) {
                 if (!hl || hl.open) continue;
                 const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
                 const z0 = Math.max(0.2, hl.z0), z1 = hl.z1;
-                faceBox(face, h0 - 0.12, h1 + 0.12, yb + z1, yb + z1 + 0.14, 0.17, 0.08, frame, T);
-                faceBox(face, h0 - 0.12, h0, yb + z0, yb + z1, 0.17, 0.08, frame, T);
-                faceBox(face, h1, h1 + 0.12, yb + z0, yb + z1, 0.17, 0.08, frame, T);
+                if (hl === WIN_HOLE) shaped('marco', face, a, h1 - h0 + 0.26, yb + z0 - 0.1, yb + z1 + 0.12, 0.17, 0.2, frame, T);
+                else {
+                    faceBox(face, h0 - 0.17, h1 + 0.17, yb + z1, yb + z1 + 0.2, 0.2, 0.17, frame, T);
+                    faceBox(face, h0 - 0.13, h0, yb + z0, yb + z1, 0.18, 0.14, frame, T);
+                    faceBox(face, h1, h1 + 0.13, yb + z0, yb + z1, 0.18, 0.14, frame, T);
+                }
                 if (hl === WIN_HOLE) {
                     faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame, T);
                     if (o.shutters) {   // postigos de lamas a los lados
-                        faceBox(face, h0 - 0.68, h0 - 0.1, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.06, o.shutters, T);
-                        faceBox(face, h1 + 0.1, h1 + 0.68, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.06, o.shutters, T);
+                        shaped('lamas', face, h0 - 0.41, 0.54, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.09, o.shutters, T);
+                        shaped('lamas', face, h1 + 0.41, 0.54, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.09, o.shutters, T);
                     }
                     const fh2 = Math.abs(Math.sin(a * 12.9898 + f * 78.233 + face * 37.719) * 43758.5453) % 1;   // (sin gastar rng)
                     if (o.flowers && fh2 < o.flowers) {   // jardinera con flores bajo el alféizar
@@ -2621,7 +2681,7 @@ const A = {
         if (lr() < 0.5) {
             b.g('rect', -2, bz, 10, 5.4, GC.poolDeck);
             b('box', -2, 0.02, bz, 8, 0.24, 3.6, '#38bdf8', { mat: 'water' });
-        } else for (let k = 0; k < 3; k++) asProp('hedge', () => b('box', -5 + k * 3.4, 0, bz, 2.6, 1.0, 2.6, GC.hedge))();
+        } else for (let k = 0; k < 3; k++) asProp('hedge', () => hedgeBox(b, -5 + k * 3.4, 0, bz, 2.6, 1.0, 2.6))();
         A.tree(sub(b, W / 2 - 3, bz), lr, { size: 1.2 });
         A.tree(sub(b, -W / 2 + 3, D / 2 - 4), lr, {});
         if (lr() < 0.6) A.car(sub(b, 2.5, D / 2 - 4), lr, { color: pick(lr, ['#1f2937', '#f8fafc', '#7f1d1d']) });
@@ -2768,8 +2828,7 @@ const A = {
     // Tramo de seto (2 m) del laberinto
     hedgeRun(b, rng, o = {}) {
         const L = o.len || 2;
-        b('box', 0, 0, 0, L, 2.2, 1.3, GC.hedge);
-        b('box', 0, 2.2, 0, L - 0.2, 0.25, 1.1, '#3a7d33');
+        hedgeBox(b, 0, 0, 0, L, 2.4, 1.3);
         return L / 2;
     },
     // Casa larga del norte: zócalo de piedra, paredes de tablones oscuros, gran tejado de paja con nieve,
@@ -2782,7 +2841,7 @@ const A = {
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, wood);
         ring(r, w, d, 0, 0.9, '#6b6862', 0.25);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0, z, 0.6, WALL_H, 0.6, '#2b1c12');
-        gableRoof(r, 0, WALL_H, 0, w + 1.6, 5.4, d + 1.2, thatch, { ridge: 'z', snow: o.snow === false ? null : '#f1f5f9' });
+        gableRoof(r, 0, WALL_H, 0, w + 1.6, 5.4, d + 1.2, thatch, { ridge: 'z', snow: o.snow === false ? null : '#f1f5f9', tiles: false });
         for (const sz of [-1, 1]) {
             r('box', -1.3, WALL_H + 4.9, sz * (d / 2 + 0.6), 0.35, 2.6, 0.35, '#2b1c12', { rz: 0.5 });
             r('box', 1.3, WALL_H + 4.9, sz * (d / 2 + 0.6), 0.35, 2.6, 0.35, '#2b1c12', { rz: -0.5 });
@@ -3378,7 +3437,7 @@ const A = {
         b('cyl', 0, 0, 0, 0.6, 5.5, 0.6, c, { rz: 0.06 });
         for (let k = 0; k < 4; k++) {
             const a = k * PI / 2 + rng(), l = 2 + rng() * 1.5;
-            b('box', Math.sin(a) * l * 0.4, 3.2 + k * 0.6, Math.cos(a) * l * 0.4, 0.22, l, 0.22, c, { ry: a, rx: 0.9 });
+            b('cone', Math.sin(a) * 0.12, 3.0 + k * 0.6, Math.cos(a) * 0.12, 0.34, l * 1.15, 0.34, c, { ry: a, rx: 0.9 });
         }
         return 1.5;
     },
@@ -4036,7 +4095,7 @@ const A = {
             b.g('circle', px, pz, pd * 0.6, pd * 0.6, fc);
             asProp('hedge', () => {   // seto recortado del parterre
                 for (const [x, z, ww, dd] of [[0, pd / 2, pw, 0.9], [0, -pd / 2, pw, 0.9], [pw / 2, 0, 0.9, pd], [-pw / 2, 0, 0.9, pd]])
-                    if (Math.abs(z) > 0 ? true : true) b('box', px + x, 0, pz + z, ww, 0.9, dd, GC.hedge);
+                    if (Math.abs(z) > 0 ? true : true) hedgeBox(b, px + x, 0, pz + z, ww, 0.9, dd);
             })();
             for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; b('ico', px + Math.sin(a) * pd * 0.18, 0, pz + Math.cos(a) * pd * 0.18, 0.7, 0.55, 0.7, fc, { mat: 'flat' }); }
             asProp('hedge', () => {   // ciprés recortado en la esquina
@@ -4855,7 +4914,7 @@ const RECIPES = {
         // Avenida: palmeras, setos, farolas, coches aparcados y un cartel a la entrada
         for (let x = -T.hx + 3; x < T.hx; x += 8.5) if (Math.abs(x) > 7) for (const g of [-1, 1]) T.put(x, g * 7.3, A.palm, {}, 0, true);
         for (let z = -T.hz + 4; z < T.hz; z += 8.5) if (Math.abs(z) > 8) for (const g of [-1, 1]) T.put(g * 6.6, z, A.palm, {}, 0, true);
-        for (const x of [-26, -13, 13, 26]) T.put(x, 8.9, (b) => { asProp('hedge', () => b('box', 0, 0, 0, 4.2, 1.0, 1.0, GC.hedge))(); return 2; }, {}, 0, true);
+        for (const x of [-26, -13, 13, 26]) T.put(x, 8.9, (b) => { asProp('hedge', () => hedgeBox(b, 0, 0, 0, 4.2, 1.0, 1.0))(); return 2; }, {}, 0, true);
         for (const x of [-22, -6, 10, 26]) for (const g of [-1, 1]) T.put(x, g * 5.6, A.lamp, {}, g > 0 ? PI : 0, true);
         T.put(-20, 3.2, A.car, {}, PI / 2, true);
         T.put(9, -3.2, A.car, {}, -PI / 2, true);
@@ -5449,8 +5508,8 @@ const RECIPES = {
         paint(0, gz + 4, 3.4, D - 10, GC.paving, 0, 8);
         for (const sx of [-1, 1]) paint(sx * (W / 2 + 5), -4, 7, 40, GC.asphalt, 0);
         put(0, gz, (b) => { fenceRect(b, W, D, '#9c9182', { h: 1.4, step: 2.4, post: 0.5, solid: true, rails: [], gapW: 3.6 }); return 0; }, {}, 0);
-        for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) put(sx * (W / 2 - 1.4), gz - D / 2 + 3 + k * 4, (b) => { asProp('hedge', () => b('box', 0, 0, 0, 1.4, 1.6, 3.6, GC.hedge))(); return 0; }, {}, 0);
-        for (const sx of [-1, 1]) put(sx * 8.5, gz + D / 2 - 1.4, (b) => { asProp('hedge', () => b('box', 0, 0, 0, 12, 1.3, 1.4, GC.hedge))(); return 0; }, {}, 0);
+        for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) put(sx * (W / 2 - 1.4), gz - D / 2 + 3 + k * 4, (b) => { asProp('hedge', () => hedgeBox(b, 0, 0, 0, 1.4, 1.6, 3.6))(); return 0; }, {}, 0);
+        for (const sx of [-1, 1]) put(sx * 8.5, gz + D / 2 - 1.4, (b) => { asProp('hedge', () => hedgeBox(b, 0, 0, 0, 12, 1.3, 1.4))(); return 0; }, {}, 0);
         put(0, gz + D / 2, (b) => {
             asProp('gatePost', () => {
                 for (const x of [-2.4, 2.4]) b('box', x, 0, 0, 1.4, 3.6, 1.4, '#9c9182');
