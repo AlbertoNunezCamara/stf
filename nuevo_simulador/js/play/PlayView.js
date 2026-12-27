@@ -82,7 +82,7 @@ function camKick(p) {
 const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
 // Aviso de que te han dado: un arco pequeño alrededor de la mira, hacia quien ha sido. Rojo si quita vida, azul si solo escudo
-const HIT_ARC = `<svg viewBox="-30 -136 60 16" fill="none" stroke-linecap="round"><path class="o" d="M-24.8 -127.6A130 130 0 0 1 24.8 -127.6"/><path d="M-24.8 -127.6A130 130 0 0 1 24.8 -127.6"/></svg>`;
+const HIT_ARC = `<svg viewBox="-30 -136 60 16" fill="none" stroke-linecap="round"><path class="o" d="M-20.3 -128.4A130 130 0 0 1 20.3 -128.4"/><path d="M-20.3 -128.4A130 130 0 0 1 20.3 -128.4"/></svg>`;
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {

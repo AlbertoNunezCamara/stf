@@ -52,7 +52,7 @@ export class SoundRadar {
         show.forEach((o, i) => {
             const e = this.pool[i] || this.make(), deg = (o.ang * 180 / Math.PI).toFixed(1), size = (0.85 + 0.4 * o.loud).toFixed(2);
             if (e.kind !== o.s.kind) { e.kind = o.s.kind; e.root.innerHTML = o.K.icon; }
-            e.root.style.cssText = `opacity:${o.op.toFixed(2)};color:${o.s.mate ? MATE : o.K.color};transform:rotate(${deg}deg) translateY(calc(var(--r) * -1 - ${o.row * 28}px)) rotate(${-deg}deg) scale(${size})`;
+            e.root.style.cssText = `opacity:${o.op.toFixed(2)};color:${o.s.mate ? MATE : o.K.color};transform:rotate(${deg}deg) translateY(calc(var(--r) * -1 - ${o.row * 36}px)) rotate(${-deg}deg) scale(${size})`;
         });
         for (let i = show.length; i < this.pool.length; i++) this.pool[i].root.style.display = 'none';
     }
