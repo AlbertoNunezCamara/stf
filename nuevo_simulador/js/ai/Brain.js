@@ -32,6 +32,10 @@ import * as Prefire from './Prefire.js';
 import * as Nerves from './Nerves.js';
 import * as Look from './Look.js';
 import * as Ambush from './Ambush.js';
+import * as Siege from './Siege.js';
+import * as Cubes from './Cubes.js';
+import * as Endgame from './Endgame.js';
+import * as Lead from './Lead.js';
 import * as Gaps from './Gaps.js';
 import * as ThirdParty from './ThirdParty.js';
 import * as High from './High.js';
@@ -513,18 +517,21 @@ function wantRotation(match, p, b) {
         }
     }
     let tx = zx + Math.cos(ang) * zr * depth, ty = zy + Math.sin(ang) * zr * depth;
+    // Zona que se mueve: el borde de delante, en un hueco suyo (ai/Lead.js)
+    const le = moving && !F ? Lead.spot(match, p, b, 'm' + phase, Date.now(), (x, y) => stormEdgeTime(match, x, y, Date.now())) : null;
+    if (le) { tx = le.x; ty = le.y; }
     // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
     // (y en las primeras, la montaña que ya tenía marcada para ese lado: ai/Marks.js)
-    const mk = !moving && phase <= 3 ? Marks.pick(match, p, b, zx, zy, zr, Date.now()) : null;
-    const fs = F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : mk || Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    const mk = le ? null : !moving && phase <= 3 ? Marks.pick(match, p, b, zx, zy, zr, Date.now()) : null;
+    const fs = le ? null : F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : mk || Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
     if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
-    if (!fs && pos > 0.55 && phase >= 2 && World.ready) {
+    if (!fs && !le && pos > 0.55 && phase >= 2 && World.ready) {
         const hg = World.findHighGround(tx, ty, Math.min(3, zr * 0.5), 2, (x, y) => hyp(x, y, zx, zy) < zr * 0.9);
         if (hg) { tx = hg.x; ty = hg.y; }
     }
     // El lado con menos construcciones por el camino; si está todo lleno, sale antes (ai/Gaps.js)
-    const gp = Gaps.side(match, p, b, moving ? 'm' + phase : key, zx, zy, zr, tx, ty, Date.now());
+    const gp = le || Gaps.side(match, p, b, moving ? 'm' + phase : key, zx, zy, zr, tx, ty, Date.now());
     tx = gp.x; ty = gp.y;
     if (World.ready) { const w = World.nearestWalkable(tx, ty, 3); if (w) { tx = w.x; ty = w.y; } }
     // Margen con el que sale: los buenos rotan pronto; los malos calculan mal (a veces tarde)
@@ -537,13 +544,14 @@ function wantRotation(match, p, b) {
     // Zonas finales: el borde está lleno de construcciones (hay que romper o rodear para entrar):
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
+    if (le) margin = 1500 + Lead.wit(p) * 2500;                       // (va a saltos: ya cuenta lo que dura cada sitio)
     margin += Gaps.early(p, gp.load);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
     margin += Foresee.early(match, p, b);
     margin += Situation.read(match, p, Date.now()).safe * (phase >= 3 ? 5000 : 3000);   // (asegurar puesto: llega antes y coge sitio)
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
-    b.rot = { key, x: tx, y: ty, x0: tx, y0: ty, margin, by: p.id, seen: !!F };
+    b.rot = { key, x: tx, y: ty, x0: tx, y0: ty, margin, by: p.id, seen: !!F, lead: !!le };
     if (board && (!board.rot || board.rot.key !== key || (F && !board.rot.seen)) && (F || !p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
         say(match, p, 'rot', `Rotamos al ${compass(tx - p.x, ty - p.y)}`, Date.now(), 15000);
@@ -905,9 +913,9 @@ export function think(match, p, now) {
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > 6000 + (phase >= 5 ? 4000 : 0);
+        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? 3500 : 6000 + (phase >= 5 ? 4000 : 0));
         if (there && rot.ahead) add('HOLD', 0.75, { x: rot.x, y: rot.y, why: 'Ha cogido sitio antes que nadie: espera a que llegue la zona' });
-        if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
+        if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', (rot.lead ? 0.5 : 0.32) + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
 
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
@@ -969,7 +977,7 @@ export function think(match, p, now) {
         // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
         // necesitaba). En un torneo importante, más
         // (y en la zona 3, los que gestionan bien ya guardan algo: el high del final se paga con esto)
-        p._matReserve = phase === 4 ? Math.round(170 + caution(match, p) * 200 + res * 60) : phase === 5 ? Math.round(220 + caution(match, p) * 200 + res * 60) : phase >= 6 ? Math.round(120 + caution(match, p) * 200) : phase === 3 ? Math.round(res * (100 + caution(match, p) * 100)) : 0;
+        p._matReserve = Endgame.reserve(phase, caution(match, p), res);   // (ai/Endgame.js)
         const want = mats < target || (phase >= 2 && hard < 150 && mats < target * 1.3);
         const farmFoe = nearest && memVisible(nearest, now) && nd < farmAbortD(p);
         if (want && !inStorm && now >= (b.farmBlock || 0) && !farmFoe) {
@@ -1125,6 +1133,7 @@ export function think(match, p, now) {
         }
     }
 
+    Siege.goals(match, p, b, c, add, now, siegeEyes(match, now));   // meterse en el cubo de uno (ai/Siege.js)
     // En pleno boxfight no se va a otra cosa (ni a por un cofre ni a rotar con tiempo de sobra)
     const bfT = !inStorm && slack > 3000 ? Boxfight.busy(p, now) : null;
     if (bfT) add('FIGHT', 1.45, { target: bfT, x: bfT.x, y: bfT.y, why: `Está en un boxfight con ${bfT.nombre}` });
@@ -1154,7 +1163,7 @@ export function think(match, p, now) {
 
     // Condición de Victoria: Búsqueda activa de High Ground en late game (fase 4+, zonas móviles o <= 8 vivos)
     // (el que va bien va a por el high, lo pelea y lo recupera: ai/High.js)
-    const high = High.goals(match, p, b, c, add, now, (x, y) => inNextZone(match, x, y, 0.95), (x, y) => stormEdgeTime(match, x, y, now));
+    const high = High.goals(match, p, b, c, add, now, (x, y) => inNextZone(match, x, y, 0.95), (x, y) => stormEdgeTime(match, x, y, now), Siege.mood(match, p, b, now, (x, y) => inNextZone(match, x, y, 0.95)));
     const isLateGame = !high && phase >= 4 || !high && (match.alivePlayers && match.alivePlayers.length <= 8);
     if (isLateGame && !inStorm && mats >= 70 && rotUrgency < 0.6 && hasGun(p)) {
         const zoneOk = (x, y) => inNextZone(match, x, y, 0.9);
@@ -1199,6 +1208,7 @@ export function think(match, p, now) {
     if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
     Ambush.filter(b, opts, (m) => memVisible(m, now));
     Choice.after(p, opts, c, now, visibleN);
+    Endgame.filter(match, p, b, opts, c, now, Siege.mood(match, p, b, now, siegeEyes(match, now).inNext));   // guardar para el final y jugar por el puesto
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
     // Errores humanos: ruido en la valoración (más con poco game sense o con tilt) y apego a lo que ya hacía
@@ -1250,7 +1260,7 @@ function maybeShockwave(match, p, b, now) {
         const wasteful = rnd() < (1 - rotS) * 0.01;
         const movingZone = Phase.isMoving(match) && dRot > 4.5 && rotS > 0.48;
         const late = c.slack < (count >= 2 ? 2500 : -1500) || (res < 0.4 && c.slack < 5000);
-        if ((dRot > 7 && (late || wasteful)) || movingZone) {
+        if ((dRot > 7 && (late || wasteful) && !(c.slack > -3000 && Endgame.keepShock(match, p, count))) || movingZone) {
             to = c.rot; why = movingZone ? 'rotar con onda en zona que se mueve' : 'llegar a tiempo a la zona';
             check = (l) => !enemyNear(l.x, l.y, 4) && (inSafe(l.x, l.y) || match.phaseState === 'WAITING');
         }
@@ -1505,11 +1515,13 @@ function fireDiscipline(match, p, b, now) {
     p.shootTarget = null; p.shootMode = null;
 }
 
+const siegeEyes = (match, now) => ({ edge: (x, y) => stormEdgeTime(match, x, y, now), inNext: (x, y) => inNextZone(match, x, y, 0.95) });
 function actCore(match, p, now) {
     // (colocarse para salir con la onda del compañero, o detrás del compañero derribado: ai/Shock.js)
     const move = Shock.joinMove(match, p, brainOf(p), now) || actInner(match, p, now);
     const b = brainOf(p);
     opportunity(match, p, b, now);
+    Siege.tick(match, p, b, now, siegeEyes(match, now));   // al que va tapado: spam, cortarle el túnel, huecos (ai/Siege.js)
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
     healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
@@ -1792,6 +1804,7 @@ function actInner(match, p, now) {
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
             if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             if (Pair.wait(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
+            { const cw = Cubes.rotate(match, p, b, r, now, (x, y) => stormEdgeTime(match, x, y, now)); if (cw) return cw; }   // de cubo en cubo (ai/Cubes.js)
             rotCover(match, p, b, now);
             // Le aparece alguien cerca: replantea el camino ya, no cuando toque
             if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
@@ -1904,6 +1917,11 @@ function actInner(match, p, now) {
         case 'FIGHT': case 'THIRD': {
             const fl = Duo.flank(match, p, b, g, now, visibleFoe);   // dúo: uno rodea (ai/Duo.js)
             if (fl) return fl;
+            Siege.raiding(b, g, now);
+            const vt = Siege.vertical(match, p, b, g, now);   // está en su cubo encima o debajo (ai/Siege.js)
+            if (vt) return vt;
+            const ap = Siege.approach(match, p, b, g, now);
+            if (ap) return ap;
             return fightMove(match, p, b, g, now, inZone, visibleFoe, toZone);
         }
     }
@@ -2073,6 +2091,7 @@ function holdMove(match, p, b, threat, td, now, selfDefense) {
     p._holdBox = box;
     if (box) { p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1500); }
     else if (!p.isHealing) { p.isBoxed = false; p.boxTimer = 0; }
+    if (box) { const cw = Cubes.dodge(match, p, b, now, (x, y) => inNextZone(match, x, y, 0.95) && stormEdgeTime(match, x, y, now) > 6000); if (cw) return cw; }   // le spamean: a la casilla de al lado (ai/Cubes.js)
     // Para encerrarse se pone en el centro de su casilla (en la raya entre dos no le caben las paredes)
     let move = null;
     if (box && Builds.enclosure(match, p).walls < 4) {
@@ -2180,38 +2199,10 @@ function humanOpportunity(match, p, b, now) {
     if (!e.alive || e.isKnocked || !isFoe(p, e)) return;
     const d = hyp(p.x, p.y, e.x, e.y);
     if (d > rangeOf('RIFLE')) return;
-    if (e.isBoxed || Builds.enclosure(match, e).walls >= 2) {
-        if (!spamBox(match, p, b, m, d, now)) return;
-        if (p.isFarming) { p.isFarming = false; b.farm = null; }
-        p.shootTarget = e; p.shootMode = 'commit';   // (commit: también dispara a las paredes)
-        return;
-    }
+    if (e.isBoxed || Builds.enclosure(match, e).walls >= 2) return;   // (metido en su caja: como a cualquiera, ai/Siege.js)
     if (!exposed(match, p, e, now) || !openOnPasser(match, p, b, e, d, now)) return;
     if (p.isFarming) { p.isFarming = false; b.farm = null; }
     p.shootTarget = e; p.shootMode = d < 3 ? 'defend' : 'tag';
-}
-
-// ¿Le spamea la caja? Tocado (sabe que va low: se lo ha visto u oye curarse) → no le deja curarse;
-// en un open, además, se le pushea aunque esté entero. Según agresividad, su propia vida y distancia
-function spamBox(match, p, b, m, d, now) {
-    const e = m.ref;
-    const k = b.spam;
-    if (k && now < k.until) return k.yes;
-    const hisHp = m.hpEst != null ? m.hpEst : e.hp + (e.shield || 0) + (e.extraShield || 0);
-    const myHp = p.hp + (p.shield || 0) + (p.extraShield || 0);
-    const agr = clamp(st(p, 'aggression') + b.tilt * 0.3);
-    const open = !b.mind || b.mind.type !== 'closed';
-    let w = -0.35 + agr * 0.5 + st(p, 'gameSense') * 0.15;
-    if (hisHp < 100) w += 0.55; else if (hisHp < 150) w += 0.3;
-    if (e.isHealing || m.by === 'ruido de curarse') w += 0.3;
-    if (open) w += 0.35;
-    if (myHp < 80) w -= 0.45; else if (myHp < 130) w -= 0.15;
-    w -= clamp((d - 4) / 10) * 0.35;
-    if (p.surgeStatus === 'BELOW') w += 0.2;
-    const yes = rnd() < clamp(0.5 + w);
-    b.spam = { until: now + 3000 + rnd() * 2000, yes };
-    if (yes) say(match, p, 'spam', open && hisHp >= 150 ? `${e.nombre} se ha encerrado a campear: le pushea` : `${e.nombre} va tocado en su caja: le spamea la pared para que no se cure`, now);
-    return yes;
 }
 
 // Le está provocando: le apunta, va a por él, le acaba de dar, o está derribado (rematar)
@@ -2736,7 +2727,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     let gx = ax - uy * amp * effectiveSide, gy = ay + ux * amp * effectiveSide;
     if (!inZone(gx, gy) && Phase.stage(match) >= 1) { gx = ax; gy = ay; if (!inZone(gx, gy)) { const z = toZone(gx, gy); gx = z.x; gy = z.y; } }
     // Perdido de vista demasiado tiempo: deja la pelea
-    if (!m && now - (mm.seenT || 0) > 3500) g.done = true;
+    if (!m && now - (mm.seenT || 0) > 3500 && !(g.siege && now - mm.t < 3000)) g.done = true;
     return { x: gx, y: gy };
 }
 

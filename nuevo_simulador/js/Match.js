@@ -21,6 +21,7 @@ import { BODY, MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, p
 import * as Peek from './ai/Peek.js';
 import * as Prefire from './ai/Prefire.js';
 import * as Control from './ai/Control.js';
+import * as Siege from './ai/Siege.js';
 import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -819,6 +820,7 @@ export class Match {
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
             if (p._deny && !p.isHuman && High.denyShot(this, p, now)) continue;   // le rompe la rampa al que le sube (ai/High.js)
+            if (p._cut && Siege.cutShot(this, p, now)) continue;   // le rompe la pieza de delante al que rota construido (ai/Siege.js)
             // (a un derribado que llevan a cuestas no se le da: se dispara a quien le lleva)
             if (p.shootTarget && p.shootTarget.carriedBy != null) { const q = Carry.carrierOf(this, p.shootTarget); p.shootTarget = q && q !== p && (p.team == null || q.team !== p.team) ? q : null; }
             const e = p.shootTarget;

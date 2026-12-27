@@ -72,8 +72,19 @@ export function better(p, w, cur) {
 
 // Daño de un tiro a una construcción o a un objeto del mapa (0: no puede, recargando). La pistola gasta sus balas también
 // aquí: sin contarlas rompía paredes sin recargar nunca
+const spamming = (p, now) => { const K = !p.isHuman && p.brain && p.brain.siege; return !!(K && K.id != null && now < K.until); };
 export function wreck(p, w, now) {
     const s = WEAPONS[w.type].stats[w.rarity], dmg = s.build ?? s.dmg;
+    // (spamear con el fusil gasta su cargador y su reserva, y hay que recargar: ai/Siege.js)
+    if (w.type === 'RIFLE' && spamming(p, now)) {
+        const A = p._ammo || (p._ammo = {}), R = p.ammoReserve || {}, size = MAGS.RIFLE.size;
+        if (A.RIFLE == null) A.RIFLE = w.mag ?? size;
+        if (A.RIFLE_r && now >= A.RIFLE_r) { const k = Math.min(size - A.RIFLE, R.RIFLE || 0); A.RIFLE += k; R.RIFLE -= k; A.RIFLE_r = 0; }
+        if (A.RIFLE_r) return 0;
+        if (A.RIFLE <= 0) { if (R.RIFLE > 0) A.RIFLE_r = now + reloadFor(p, w); return 0; }
+        if (--A.RIFLE <= 0 && R.RIFLE > 0) A.RIFLE_r = now + reloadFor(p, w);
+        return dmg;
+    }
     if (w.type !== 'PISTOL') return dmg;
     const A = p._ammo || (p._ammo = {}), R = p.ammoReserve || {};
     if (A.PISTOL == null) A.PISTOL = w.mag ?? MAGS.PISTOL.size;

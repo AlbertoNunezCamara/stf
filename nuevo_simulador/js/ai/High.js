@@ -18,6 +18,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
 import * as Plan from './Plan.js';
+import * as Layers from './Layers.js';
 import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -87,7 +88,7 @@ function approach(p, T, now) {
 
 // Brain.think: añade los objetivos del high. true = se encarga él (no hace falta el plan de altura de siempre)
 //  safe(x, y): ese sitio vale para la zona que viene; edge(x, y): ms hasta que le pille la tormenta
-export function goals(match, p, b, c, add, now, safe, edge) {
+export function goals(match, p, b, c, add, now, safe, edge, mood) {
     p._keepHigh = false;
     const h = b.high || (b.high = { on: false, role: null, top: 0, foe: null, x: 0, y: 0, heldAt: 0, tries: 0, block: 0, said: '', saidAt: 0 });
     watch(match, p, b, now);   // (que no le suban: en cualquier fase)
@@ -98,6 +99,10 @@ export function goals(match, p, b, c, add, now, safe, edge) {
     const T = boss(p, b, now), above = T && T.z > pz + 2;
     const retake = above && now - h.heldAt < 15000;
     const will = nerve(p) + (retake ? 0.2 : 0) + (b.seedB - 0.5) * 0.25;
+    // En qué capa quiere estar (ai/Layers.js); si no es la de arriba, aquí no se pelea por ella
+    const lay = Layers.pick(match, p, b, c, now, mood, retake);
+    if (Layers.goals(p, b, c, lay, h, add, now, safe, edge)) return true;
+    if (lay.k === 'low' && !(up > 3 && !above)) { h.on = false; return false; }
     // (en la zona 4 la zona aún no se mueve: cualquier subida, sin tocar la reserva para el final)
     // (y en la zona 5, sin dejar la última sin materiales)
     const stg = Phase.stage(match), R = p._matReserve || 0;
@@ -194,7 +199,7 @@ export function climbed(p, now, ok) {
     if (++h.tries >= 4) { h.tries = 0; h.on = false; h.block = now + 15000; if (p.brain.goal && p.brain.goal.type === 'HIGH') p.brain.goal.done = true; }
 }
 export function announce(p, now, C) {
-    said(p.brain, now, C.role === 'retake' ? 'Retake: 90s para recuperar el high' : C.role === 'fight' ? 'Sube a pelear el high' : C.role === 'hold' ? 'Le suben: un piso más para no perder el high' : C.role === 'plan' ? 'Sube primero: 90s para pelear desde arriba' : 'Sube a por el high');
+    said(p.brain, now, C.role === 'retake' ? 'Retake: 90s para recuperar el high' : C.role === 'fight' ? 'Sube a pelear el high' : C.role === 'hold' ? 'Le suben: un piso más para no perder el high' : C.role === 'mid' ? 'Sube a la capa media' : C.role === 'plan' ? 'Sube primero: 90s para pelear desde arriba' : 'Sube a por el high');
 }
 
 // Brain.act: a su sitio; una vez allí suben los 90s (Buildfight)
