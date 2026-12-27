@@ -980,7 +980,7 @@ function offsetDir(d, a, deg) {
 
 // Lo primero que toca un rayo: un rival (cuerpo o cabeza), una construcción o el terreno.
 // Devuelve { t, kind: 'player'|'build'|'ground'|null, target, head, piece }
-function castRay(match, p, o, d, tMin, tMax, now) {
+export function castRay(match, p, o, d, tMin, tMax, now) {
     let best = { t: tMax, kind: null };
     // Jugadores: cápsula vertical (cuerpo) + esfera (cabeza)
     for (const e of match.alivePlayers) {
@@ -1010,35 +1010,11 @@ function castRay(match, p, o, d, tMin, tMax, now) {
     const b = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
     const bh = Builds.segmentHit(match, a[0] / S, a[2] / S, a[1], b[0] / S, b[2] / S, b[1], now);
     if (bh) best = { t: tMin + (best.t - tMin) * bh.t, kind: 'build', piece: bh.piece };
+    // El mapa (terreno, edificios y objetos), con la forma que se ve: ShotLine.js, igual que los bots
     const b2 = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
-    const mh = Builds.mapHit(a[0] / S, a[2] / S, a[1], b2[0] / S, b2[2] / S, b2[1]);
-    if (mh) best = { t: tMin + (best.t - tMin) * mh.t, kind: 'ground', mapPiece: mh.piece };
-    // Terreno y objetos del mapa (casas, muros, coches, rocas) con su altura real: antes cada
-    // casilla no transitable era una caja invisible de 4 m (tiros por encima de un coche o a la
-    // planta de arriba de una casa chocaban contra nada o atravesaban paredes)
-    const tg = solidAlong(o, d, Math.max(tMin, 0.3), best.t);
-    if (tg != null) best = { t: tg, kind: 'ground' };
-    // Objetos rompibles del mapa (árboles, rocas, coches...: World.objectAlong)
-    const tObj = tg != null ? tg + 0.5 : best.t;
-    const oh = World.objectAlong && World.objectAlong(o, d, Math.max(tMin, 0.3), tObj);
-    if (oh) best = { t: tg != null ? Math.min(tg, oh.t) : oh.t, kind: 'ground', obj: oh.obj };
+    const h = World.shotHit(a[0] / S, a[2] / S, a[1], b2[0] / S, b2[2] / S, b2[1], match);
+    if (h) best = { t: tMin + (best.t - tMin) * h.t, kind: 'ground', mapPiece: h.piece || undefined, obj: h.ob || undefined };
     return best;
-}
-
-// Primer punto del rayo (entre t0 y t1, metros) dentro del suelo o de algo sólido del mapa
-function solidAlong(o, d, t0, t1) {
-    const lo = World.solidLo, hi = World.solidHi;
-    const N = 400, CELL = 0.25;               // rejilla de World (celdas de 2 m)
-    for (let t = t0; t < t1; t += 0.5) {
-        const mx = (o[0] + d[0] * t) / S, my = (o[2] + d[2] * t) / S, y = o[1] + d[1] * t;
-        if (y < World.heightAt(mx, my)) return t;
-        if (lo && mx >= 0 && my >= 0 && mx < 100 && my < 100) {
-            const k = Math.floor(my / CELL) * N + Math.floor(mx / CELL);
-            // Dentro de un edificio hueco solo es sólido lo de encima del techo (el tejado)
-            if (y > lo[k] && y < hi[k] && !(World.indoor && World.indoor[k] && y < World.indoorTop[k])) return t;
-        }
-    }
-    return null;
 }
 
 function shoot(match, p, w, ray, now) {

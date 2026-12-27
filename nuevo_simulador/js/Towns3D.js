@@ -15,7 +15,7 @@ import { POI_VISUAL_SCALE, groundAt as terrainGroundAt, toWorldX as tWX, toWorld
 const PI = Math.PI;
 
 // ---------- Kit de piezas ----------
-function makeGeometries() {
+export function makeGeometries() {
     const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
     box.setAttribute('aStfBox', new THREE.Float32BufferAttribute(new Float32Array(box.attributes.position.count).fill(1), 1));   // (bisel en el shader)
     const pyr = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4); pyr.rotateY(PI / 4); pyr.translate(0, 0.5, 0);

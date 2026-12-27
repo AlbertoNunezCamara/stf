@@ -22,7 +22,6 @@ import * as Reload from './Reload.js';
 import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
-import { shotBlocked } from './ShotLine.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -998,8 +997,6 @@ export class Match {
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
         const hb = b.isKnocked ? 0.5 : b.crouch ? 0.9 : 1.3; // agachado (bots) o derribado: apunta más bajo
         if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + 1.6, zb - gb + hb)) return { visible: false, piece: null };
-        // La rejilla de World es gruesa: lo que para la bala de verdad (ShotLine.js)
-        if (World.ready && shotBlocked(World, a.x, a.y, za + 1.6, b.x, b.y, zb + hb)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + 1.6, b.x, b.y, zb + hb, now, null, false, true);
         return { visible: true, piece: hit ? hit.piece : null };
     }

@@ -1,8 +1,9 @@
 // Reboot Vans del visor 3D (dúos): el modelo (models/furgoneta) y el rayo azul que sale hacia el
 // cielo al acabar de revivir a alguien, para ver desde lejos dónde ha sido.
 import * as THREE from 'three';
-import { groundAt, toWorldX, toWorldZ, S } from './Terrain3D.js';
+import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
 import { World } from './World.js';
+import { vanPose } from './ShotLine.js';
 
 let model = null, loading = null;
 const load = () => loading || (loading = import('three/addons/loaders/GLTFLoader.js')
@@ -12,20 +13,6 @@ const load = () => loading || (loading = import('three/addons/loaders/GLTFLoader
         return (model = g.scene);
     })
     .catch(err => { loading = null; console.warn('No se ha podido cargar la Reboot Van', err); }));
-
-// Hacia dónde mira: el giro en el que su planta (2,2 x 5,6 m) pisa menos cosas
-function yawFor(v) {
-    let best = 0, bestBad = Infinity;
-    for (let k = 0; k < 8; k++) {
-        const a = k * Math.PI / 8, s = Math.sin(a), c = Math.cos(a);
-        let bad = 0;
-        for (let l = -3; l <= 3; l += 1) for (const w of [-1.2, 0, 1.2]) {
-            if (!World.isWalkable(v.x + (w * c + l * s) / S, v.y + (-w * s + l * c) / S)) bad++;
-        }
-        if (bad < bestBad) { bestBad = bad; best = a; }
-    }
-    return best;
-}
 
 // Ritmo del rayo: los golpes del final de sfx/ia/35_reboot.mp3 tal como suena en Sound.reboot (el
 // primero cae al acabar el reboot). Medidos en el fichero: [segundos desde el final, fuerza]. El sonido
@@ -77,10 +64,9 @@ export class RebootVansView {
         const place = () => {
             if (this.pending !== pending || !model) return;   // (mientras cargaba ha cambiado de partida)
             for (const v of list) {
-                const o = model.clone(), a = yawFor(v), s = Math.sin(a), c = Math.cos(a), h = (l, w) => groundAt(v.x + (w * c + l * s) / S, v.y + (-w * s + l * c) / S);
-                const f = h(1.75, 0), b = h(-1.75, 0), r = h(0, 1), l = h(0, -1);
-                o.position.set(toWorldX(v.x), (f + b) / 2, toWorldZ(v.y));
-                o.rotation.set(-Math.atan2(f - b, 3.5), a, Math.atan2(r - l, 2), 'YXZ');   // (apoyada en la cuesta)
+                const o = model.clone(), q = vanPose(World, v);   // (la misma postura con la que para balas)
+                o.position.set(toWorldX(v.x), q.y, toWorldZ(v.y));
+                o.rotation.set(q.rx, q.ry, q.rz, 'YXZ');
                 this.scene.add(o);
                 this.vans.push(o);
             }
