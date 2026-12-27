@@ -4,7 +4,7 @@
 //  1. Lo que hace cada una: daño por segundo contando el cargador y la recarga, con los datos de WEAPONS. El
 //     fusil mejora mucho con la rareza; la pistola casi no, así que gana a los fusiles malos y pierde con los buenos.
 //     Al fusil se le descuentan las balas que se van en ráfaga (SPRAY): a igual rareza salen parecidas.
-//     También lo que tarda en sacarse (la pistola, casi 1 s), que se paga después de cada pieza o edición.
+//     También lo que tarda en sacarse (la pistola, medio segundo), que se paga después de cada pieza o edición.
 //  2. Sus manos: la pistola son pocas balas y fallar sale caro. Con puntería y compostura la aprovecha más; si no, tira algo al fusil.
 //  3. Lo demás que lleva: con escopeta, la pistola remata bien de un tiro; sin ella, de cerca hace falta
 //     cargador. Con pocas balas en la reserva, la pistola les saca más.
