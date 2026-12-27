@@ -250,12 +250,12 @@ export function loadDetailModels() {
     return detailPromise;
 }
 
-// Rocas esculpidas (Rocks3D.js): con musgo, nevadas o de desierto según dónde estén
+// Rocas esculpidas (Rocks3D.js): de piedra (y unas pocas con musgo), nevadas o de desierto según dónde estén
 function rockVariants() {
-    const tones = { moss: ['#ffffff', '#ece7dd', '#f4f6f8'], snow: ['#ffffff', '#e8edf6', '#f3f3f3'], desert: ['#ffc59f', '#f5b78f', '#ffd0ac'] };
-    return ['moss', 'snow', 'desert'].flatMap(kind => ROCKS.map(n => {
+    const tones = { stone: ['#ffffff', '#ece7dd', '#f4f6f8'], moss: ['#ffffff', '#ece7dd', '#f4f6f8'], snow: ['#ffffff', '#e8edf6', '#f3f3f3'], desert: ['#ffc59f', '#f5b78f', '#ffd0ac'] };
+    return ['stone', 'moss', 'snow', 'desert'].flatMap(kind => ROCKS.map(n => {
         const [near, far] = rockGeometry(n), mat = rockMaterial(kind), tone = pick(tones[kind]);
-        return { parts: [[near, mat, tone]], lod: [[far, mat, 0]], box: near.boundingBox.clone(), snow: kind === 'snow', desert: kind === 'desert' };
+        return { parts: [[near, mat, tone]], lod: [[far, mat, 0]], box: near.boundingBox.clone(), snow: kind === 'snow', desert: kind === 'desert', moss: kind === 'moss' };
     }));
 }
 
@@ -268,7 +268,7 @@ const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eul
 // Variante de un ejemplar (siempre la misma) y su sitio, giro y escala (en _m4)
 function variantOf(detail, type, list, i, env) {
     const variants = detail[type], own = detail[list[i][9]];   // (own: variante pedida, los cerezos)
-    const plain = variants.filter(v => !v.snow && !v.desert), snowy = variants.filter(v => v.snow), desert = variants.filter(v => v.desert);
+    const mossy = hash(i, 61) < 0.14, plain = variants.filter(v => !v.snow && !v.desert && (v.moss == null || v.moss === mossy)), snowy = variants.filter(v => v.snow), desert = variants.filter(v => v.desert);
     if (!own && desert.length && env.isDesert?.(list[i][0], list[i][1])) return desert[Math.floor(hash(i, 99) * desert.length)];
     const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
     return set[Math.floor(hash(i, 99) * set.length)];

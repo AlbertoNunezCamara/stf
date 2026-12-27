@@ -118,7 +118,7 @@ export class EventSounds {
         if (this.first || !hear) return;
         due.sort((a, b) => a.m - b.m);
         for (const { e, f, D, dz, m, low } of due.slice(0, 5)) {
-            if (f.acc < Math.max(1.5, Math.min(2.6, f.v * 0.34))) continue;   // (zancada)
+            if (f.acc < Math.max(1.5, Math.min(2.3, f.v * 0.33))) continue;   // (zancada)
             f.acc = 0;
             const mate = p.team != null && e.team === p.team, back = D > 2 && (-Math.sin(yaw) * (e.x - p.x) - Math.cos(yaw) * (e.y - p.y)) * S < -D * 0.4;
             const vol = 0.95 * Math.pow(1 - m / ((low ? CROUCH_M : STEP_M) + 2), 1.25) * (low ? 0.45 : 1) * (mate ? 0.3 : 1);

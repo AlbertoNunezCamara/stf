@@ -43,8 +43,9 @@ export const CLIPS = {
 };
 const LOOP_ONCE = new Set(['jump', 'land', 'climb', 'heal']);
 const FROM = { jump: 0.2 };   // (s) el salto, desde que despega: el impulso ya ha pasado cuando se ve
-// Lo que avanza cada carrera (m/s, a tamaño del juego) a velocidad 1: a esa cadencia los pies no patinan
-export const STRIDE = { walk: 1.04, jog: 6.3, sprint: 9.5, crouchWalk: 0.75 };
+// Lo que avanza cada carrera (m/s, a tamaño del juego, 1,85 m) y los pasos por segundo que da, a velocidad 1
+export const STRIDE = { walk: 0.94, jog: 5.95, sprint: 9.14, crouchWalk: 0.71 };
+export const STEPS = { walk: 1.5, jog: 2.14, sprint: 3, crouchWalk: 1 };
 
 // ---------- Reconocer huesos de cualquier esqueleto ----------
 function tokens(name) {

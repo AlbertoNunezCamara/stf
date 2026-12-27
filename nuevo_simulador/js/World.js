@@ -150,7 +150,7 @@ export const World = {
 
     // ¿Puede A ver a B? (ojos a eyeA/eyeB metros sobre el suelo). Lo que para una bala tapa del todo
     // (con su forma: ShotLine.js); las copas de los árboles van "acumulando" opacidad.
-    hasLineOfSight(ax, ay, bx, by, eyeA = 1.6, eyeB = 1.3) {
+    hasLineOfSight(ax, ay, bx, by, eyeA = 1.52, eyeB = 1.24) {
         const za = this._groundAt(ax, ay) + eyeA, zb = this._groundAt(bx, by) + eyeB;
         const dist = Math.hypot(bx - ax, by - ay);
         const steps = Math.ceil(dist / (CELL * 0.5));

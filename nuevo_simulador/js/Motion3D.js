@@ -7,7 +7,7 @@
 //  - Los pies se apoyan en cuestas, rampas y escaleras (de cerca).
 // Se usa desde Viewer3D.updateSkins: restore -> (estado) -> stepMotion -> animación -> poseMotion -> plantFeet.
 import * as THREE from 'three';
-import { limbTo } from './Skins3D.js';
+import { limbTo, STRIDE, STEPS } from './Skins3D.js';
 import { GUNS } from './Weapons3D.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
@@ -18,6 +18,17 @@ const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 const UP = new V(0, 1, 0);
+
+// Cadencia de una persona a esa velocidad (m/s): a más pasos que los del clip, zancadas más cortas (warp) para no
+// patinar. Los clips dan pocos pasos y muy largos, que a la velocidad del juego parecían a cámara lenta.
+const CADENCE = {
+    walk: (v) => clamp(1.2 + v * 0.55, 1.2, 2.5), jog: (v) => clamp(2.35 + v * 0.115, 2.5, 3.3),
+    sprint: (v) => clamp(2.3 + v * 0.2, 3.4, 4.5), crouchWalk: (v) => clamp(1.1 + v * 0.55, 1.2, 3.3),
+};
+export function gait(loco, v) {
+    const speed = CADENCE[loco](v) / STEPS[loco];
+    return { loco, speed, warp: clamp(v / (STRIDE[loco] * speed), 0.35, 1.5) };
+}
 
 // La animación no reescribe un hueso que no cambia: lo que se le suma aquí hay que quitarlo antes de la siguiente
 export function restore(a) {
@@ -108,11 +119,16 @@ export function poseMotion(a, p, st, dt, now) {
     const shot = now - (p.lastShotTime || 0), kick = shot >= 0 && shot < 260 && a.wpnKind ? bump(shot, 30, 230) * ((GUNS[a.wpnKind] || GUNS.RIFLE).kick.torso) : 0;
     const aim = 0.25 + 0.3 * (a.aimS || 0);
     // (x: + hacia delante, z: + hacia su derecha)
-    const tx = -m.look * aim + 0.22 * land - kick - 0.4 * hit * Math.cos(m.hitDir), tz = 0.4 * hit * Math.sin(m.hitDir);
-    const head = -m.look * (0.85 - aim);
-    if (Math.abs(m.hip) < 1e-3 && Math.abs(tx) + Math.abs(tz) + Math.abs(head) < 1e-3) return;
+    let tx = -m.look * aim + 0.22 * land - kick - 0.4 * hit * Math.cos(m.hitDir), tz = 0.4 * hit * Math.sin(m.hitDir);
+    // Corriendo: echado adelante y los hombros contra las piernas; esprintando, mucho más
+    const run = ground && st.loco === 'sprint' ? 1 : ground && st.loco === 'jog' ? 0.35 : 0, calm = 1 - 0.75 * (a.aimS || 0);
+    m.run = (m.run || 0) + (run - (m.run || 0)) * damp(9, dt);
+    const lean = m.run * 0.2 * calm * (m.back ? -0.3 : Math.max(0, Math.cos(m.hip))), tw = (m.sw || 0) * (0.05 + 0.2 * m.run) * calm * Math.min(1, m.run * 4);
+    const head = -m.look * (0.85 - aim) - lean * 0.8 - (st.loco === 'sprint' ? 0.3 * m.run * calm : 0);   // (la vista, al frente)
+    if (Math.abs(lean) + Math.abs(tw) < 1e-3 && Math.abs(m.hip) < 1e-3 && Math.abs(tx) + Math.abs(tz) + Math.abs(head) < 1e-3) return;
 
     // Cadena de la pelvis a la cabeza, en los ejes de la raíz y sin tocar matrices: cada hueso, su giro de más
+    tx += lean;
     _b.identity();
     const up = [];
     for (let o = B.pelvis.parent; o && o !== root; o = o.parent) up.push(o);
@@ -128,7 +144,7 @@ export function poseMotion(a, p, st, dt, now) {
         if (name.startsWith('spine')) f = Math.min(1, f + 1 / 3);
         else if (name !== 'pelvis') f = 1;
         const h = name === 'neck_01' ? head * 0.4 : name === 'Head' ? head : 0;
-        _t.setFromEuler(_e.set(tx * f + h, 0, tz * f)).multiply(_y.setFromAxisAngle(UP, m.hip * (1 - f)));
+        _t.setFromEuler(_e.set(tx * f + h, tw * f * (name === 'neck_01' || name === 'Head' ? 0.2 : 1), tz * f)).multiply(_y.setFromAxisAngle(UP, m.hip * (1 - f)));
         keep(m, b);
         _o.multiply(b.quaternion);     // como estaba
         _t.multiply(_o);               // como tiene que quedar
@@ -140,6 +156,33 @@ export function poseMotion(a, p, st, dt, now) {
 
 const _v = new V(), _nm = new V(), _w = new V();
 // Pies en el suelo (con las matrices al día): flexión al caer y apoyo en cuestas y rampas. height(x, z): altura del suelo ahí, en el mundo
+// Zancada a la medida de la velocidad (st.warp): los pies, más cerca o más lejos de la cadera sin cambiar su altura;
+// menos bote y, esprintando, rodillas más arriba. far: de lejos solo se apunta el paso
+const BOUNCE = { jog: [1.21, 0.45], sprint: [1.27, 0.75], walk: [1.3, 1], crouchWalk: [0, 1] };   // [altura media de la cadera, bote que queda]
+const FLAT = 0.17;                      // altura del tobillo con el pie apoyado (unidades del muñeco)
+export function stridePose(a, st, dt, far) {
+    const m = a.mo, sk = a.sk, B = sk.bones, sc = a.group.scale.y;
+    if (!m) return;
+    const on = !m.air && LOCO.has(st.loco) && st.warp;
+    m.warp = (m.warp ?? 1) + ((on ? st.warp : 1) - (m.warp ?? 1)) * damp(14, dt);
+    if (!on || far) { m.sw = (m.sw || 0) * Math.exp(-dt * 10); return; }
+    const fx = Math.sin(m.legYaw), fz = Math.cos(m.legYaw), hip = B.pelvis.getWorldPosition(new V()), y0 = a.group.position.y;
+    const feet = ['l', 'r'].map(s => { const f = B['foot_' + s], w = f.getWorldPosition(new V()); return { s, f, w, z: (w.x - hip.x) * fx + (w.z - hip.z) * fz, q: f.getWorldQuaternion(new Q()) }; });
+    m.sw = clamp((feet[0].z - feet[1].z) / (1.15 * sc), -1, 1);
+    const up = st.loco === 'sprint' ? 0.22 : 0, [mid, keepB] = BOUNCE[st.loco];
+    for (const n of LEGS) keep(m, B[n]);
+    if (mid) { sk.root.position.y -= ((hip.y - y0) / sc - mid) * (1 - keepB); sk.root.updateMatrixWorld(true); }
+    for (const { s, f, w, z, q } of feet) {
+        const d = z * (m.warp - 1), h = (w.y - y0) / sc - FLAT;
+        w.x += fx * d; w.z += fz * d;
+        if (up && z > 0 && h > 0) w.y += h * up * sc * Math.min(1, z / (0.3 * sc)) * 1.6;
+        const knee = B['calf_' + s].getWorldPosition(new V()).sub(B['thigh_' + s].getWorldPosition(_v)); knee.x += fx * 0.25; knee.z += fz * 0.25;
+        limbTo(B['thigh_' + s], B['calf_' + s], f, w, knee);
+        f.quaternion.copy(f.parent.getWorldQuaternion(_i).invert()).multiply(q);
+        f.updateMatrixWorld(true);
+    }
+}
+
 export function plantFeet(a, st, dt, now, height) {
     const m = a.mo, sk = a.sk, B = sk.bones, g = a.group, sc = g.scale.y;
     if (!m) return;

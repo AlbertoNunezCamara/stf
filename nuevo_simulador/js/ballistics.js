@@ -39,18 +39,22 @@ export const shotgunSpread = ({ ads, moving, air, crouch }) => (crouch && !air ?
 // Daño de cada perdigón a m metros
 export const pelletDamage = (dmg, m) => dmg / PELLETS.length * 1.15 * Math.max(0.2, 1.1 - m / SHOTGUN_M * 0.9);
 
+// El cuerpo al que se dispara (m, con los pies en 0; personajes de 1,85 m hasta la coronilla): centro y radio de la
+// cabeza, alto y radio del tronco; agachado (Low) y derribado (Down)
+export const BODY = { head: 1.65, headLow: 1.09, headDown: 0.4, headR: 0.315, top: 1.4, topLow: 0.96, topDown: 0.69, r: 0.43, rDown: 0.76 };
+
 // Tiro de escopeta de un bot que lleva la mira al cuerpo (o a la cabeza): cuántos perdigones entran, con las
 // medidas del cuerpo que usa el jugador al disparar (Human.castRay). skill 0..1: lo centrada que va la mira ·
 // seen 0..1: cuánto cuerpo se ve · low: agachado. Devuelve { body, head } (siempre alguno: el fallo ya se ha contado antes)
 export function pelletsOn(m, spread, skill, aimHead, seen = 1, low = false) {
     const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 2;
-    const sd = (0.3 - 0.2 * skill) * (0.5 + m / SHOTGUN_M), headY = low ? 1.15 : 1.73, top = low ? 1.01 : 1.47;
-    const cx = gauss() * sd, cy = (aimHead ? headY : low ? 0.65 : 1.05) + gauss() * sd, R = Math.tan(spread * Math.PI / 180) * m;
+    const sd = (0.3 - 0.2 * skill) * (0.5 + m / SHOTGUN_M), headY = low ? BODY.headLow : BODY.head, top = low ? BODY.topLow : BODY.top;
+    const cx = gauss() * sd, cy = (aimHead ? headY : low ? 0.62 : 1) + gauss() * sd, R = Math.tan(spread * Math.PI / 180) * m;
     let body = 0, head = 0;
     for (const [a, k] of PELLETS) {
         const x = cx + Math.cos(a) * k * R, y = cy + Math.sin(a) * k * R;
-        if (Math.hypot(x, y - headY) < 0.33) head++;
-        else if (Math.abs(x) < 0.45 && y > 0.05 && y < top && Math.random() < seen) body++;
+        if (Math.hypot(x, y - headY) < BODY.headR) head++;
+        else if (Math.abs(x) < BODY.r && y > 0.05 && y < top && Math.random() < seen) body++;
     }
     if (!body && !head) body = 1;
     if (!aimHead) { body += head; head = 0; }      // (a la cabeza solo cuenta si apuntaba ahí: lo decide su puntería)

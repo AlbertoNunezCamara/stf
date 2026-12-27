@@ -49,7 +49,7 @@ Cada sonido tiene varias variantes (`_000`…`_004`): elegir una al azar y varia
 | 54_latido_loop | te quedan 40 o menos entre vida y escudo |
 | 55_tormenta_golpe | cada golpe de la tormenta |
 | 56_soltar_objeto / 57_coger_municion / 58_cambiar_material | soltar, munición y material |
-| 62_pistola (y _b) / 63_pistola_grave | Pistola Carpetazo: disparo / golpe grave que se suma en la última bala del cargador |
+| 64_pistola / 63_pistola_grave | Pistola Carpetazo: disparo / golpe grave que se suma en la última bala del cargador |
 | 61_recarga_pistola | recarga de la Pistola Carpetazo (2,2 s) |
 
 Los `_loop` están generados para repetirse sin corte.

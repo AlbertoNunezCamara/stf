@@ -15,9 +15,9 @@ import { Atmosphere, timeOf } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
-import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, STRIDE } from './Skins3D.js';
+import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, SKIN_H } from './Skins3D.js';
 import { groundUnder, castWorld } from './play/Human.js';
-import { restore, stepMotion, poseMotion, plantFeet } from './Motion3D.js';   // caderas, inclinación, mirada y apoyo de los pies
+import { gait, stridePose, restore, stepMotion, poseMotion, plantFeet } from './Motion3D.js';   // caderas, inclinación, mirada y apoyo de los pies
 import { activeList, pickActive, castOf, gearOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
 let skinsVersion = 0;   // sube al cambiar de skin o de pico: los humanos se vuelven a vestir
@@ -206,7 +206,7 @@ export function poseUpper(a, st, now) {
 // ---------- Personaje low-poly ----------
 // Tamaño de los jugadores (el muñeco se modela a 1 y se escala entero). Si cambia, cambian
 // también las alturas de impacto, ojos y cuerpo (Human.js, Builds.BODY_H, Brain.exposure)
-export const CHAR_SCALE = 0.72;   // (1,94 m: media pared)
+export const CHAR_SCALE = 1.85 / SKIN_H;   // (1,85 m de los pies a la coronilla; sombreros y peinados aparte)
 function makeCharacter(color, skin) {
     const g = new THREE.Group();
     g.scale.setScalar(CHAR_SCALE);
@@ -1115,6 +1115,7 @@ export class Viewer3D {
             else if (st.tilt) a.sk.root.position.set(0, 0, 0), a.sk.root.quaternion.identity();
             else { a.body.updateMatrix(); m.copy(a.body.matrix).invert(); m.decompose(a.sk.root.position, a.sk.root.quaternion, v.set(1, 1, 1)); if (p.carrying == null) poseMotion(a, p, st, sdt, now); }
             a.group.updateMatrixWorld(true);   // (todo el muñeco: el brazo y el objeto acaban de moverse; si no, el arma va un fotograma por detrás de la mano)
+            if (!st.air && !st.tilt) stridePose(a, st, sdt, d > 60);   // (la zancada, a la medida de lo que corre)
             if (d < 40 && !st.air && !st.tilt && p.carrying == null) plantFeet(a, st, sdt, now, (x, z) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, a.group.position.y));
             if (!st.air) groundGlider(a, sdt);
             a.label.sprite.position.y = 3.3 + 1.9 * (a.air ? a.air.open : 0);   // (el nombre, por encima del ala)
@@ -1213,8 +1214,9 @@ export class Viewer3D {
         let t = a.pkStart != null ? (now - a.pkStart) / PICK_ANIM_MS : null;
         if (t != null && t >= 1) { t = null; a.pkStart = null; }
         const P = (gx, gy, gz, hx, hy, hz, lean = 0, twist = 0) => ({ g: new V(gx, gy, gz), h: new V(hx, hy, hz).normalize(), lean, twist });
-        const carry = a.skLoco === 'sprint' ? P(-0.34, -0.66, 0.05, 0.12, 0.9, -0.42)      // corriendo: mango hacia atrás
-            : P(-0.36, -0.68, 0.2, -0.1, 0.42, 0.9);                                       // en la mano, cabeza al frente
+        const arm = (a.mo && a.mo.sw || 0) * (a.skLoco === 'sprint' ? 0.34 : a.skLoco === 'jog' ? 0.22 : 0.08), lift = Math.abs(arm) * 0.45;   // (el brazo, contra las piernas)
+        const carry = a.skLoco === 'sprint' ? P(-0.34, -0.66 + lift * 0.8, 0.05 + arm, 0.12, 0.9, -0.42 + arm * 0.8)      // corriendo: mango hacia atrás
+            : P(-0.36, -0.68 + lift, 0.2 + arm, -0.1, 0.42 + arm * 0.6, 0.9);                                       // en la mano, cabeza al frente
         const UP = P(-0.34, 0.04, 0.32, -0.4, 0.88, -0.26, -0.12, 0.26);        // arriba, por encima del hombro derecho
         const HIT = P(-0.08, -0.22, 0.38, 0.14, 0.1, 1, 0.16, -0.1);           // clavado al frente
         const END = P(-0.02, -0.4, 0.32, 0.24, -0.42, 0.86, 0.24, -0.18);       // acompaña hacia abajo y a la izquierda
@@ -1301,7 +1303,7 @@ export class Viewer3D {
     skinState(a, p, speed, now) {
         if (p.isKnocked) return { loco: 'idle', tilt: true, noHands: true };   // (la postura la pone Downed3D)
         if (p.carrying != null) return lifting(this.actors, p) ? { loco: 'crouchIdle', noHands: true }
-            : speed < 0.4 ? { loco: 'idle', noHands: true } : { loco: speed < 3 ? 'walk' : 'jog', noHands: true, speed: Math.min(1.4, Math.max(0.6, speed / (speed < 3 ? 1.6 : 4.5))) };
+            : speed < 0.4 ? { loco: 'idle', noHands: true } : { ...gait(speed < 2 ? 'walk' : 'jog', speed), noHands: true };
         if (p.isFlying) { a.skAirAt = a.skFlewAt = now; return { loco: 'idle', noHands: true, air: true }; }
         if (p._mantle) return { loco: 'climb', noHands: true };
         if (p._slide || p.sliding) return { loco: 'slide' };
@@ -1310,11 +1312,11 @@ export class Viewer3D {
         const air = !!(p.airborne || p.isShockwaving);
         if (air) { a.skAirAt = now; return { loco: 'air', upper }; }
         if (a.skFlewAt && now - a.skFlewAt < 280) return { loco: 'crouchWalk', upper, speed: 1.4 };   // aterriza en marcha: encoge las piernas
-        if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(2.6, Math.max(0.6, speed / STRIDE.crouchWalk)) } : { loco: 'crouchIdle', upper };
+        if (p.crouch || p.crouched) return speed > 0.4 ? { ...gait('crouchWalk', speed), upper } : { loco: 'crouchIdle', upper };
         if (speed < 0.4) return { loco: 'idle', upper };
-        if (speed < (a.skLoco === 'walk' ? 2.9 : 2.3)) return { loco: 'walk', upper, speed: Math.min(2, Math.max(0.6, speed / STRIDE.walk)) };
-        if (p.sprint || p.sprinting || speed > (a.skLoco === 'sprint' ? 7.6 : 8.2)) return { loco: 'sprint', upper, speed: Math.min(1.35, Math.max(0.75, speed / STRIDE.sprint)) };
-        return { loco: 'jog', upper, speed: Math.min(1.4, Math.max(0.65, speed / STRIDE.jog)) };
+        if (speed < (a.skLoco === 'walk' ? 2.2 : 1.8)) return { ...gait('walk', speed), upper };
+        if (p.sprint || p.sprinting || speed > (a.skLoco === 'sprint' ? 7.6 : 8.2)) return { ...gait('sprint', speed), upper };
+        return { ...gait('jog', speed), upper };
     }
 
     ownActor() { return null; }
