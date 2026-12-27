@@ -1047,6 +1047,12 @@ function init() {
 
     const btnRand = document.getElementById('btn-random-players');
     if (btnRand) btnRand.addEventListener('click', () => setRandomPlayersSelection(playersPerMatch));
+    document.getElementById('btn-best-players')?.addEventListener('click', () => {
+        allPlayersData.forEach(p => p.selected = false);
+        [...allPlayersData].sort((a, b) => getOvrInfo(b).ovr - getOvrInfo(a).ovr).slice(0, playersPerMatch).forEach(p => p.selected = true);
+        renderPlayerSelection(playerSearchInput.value);
+        updateSelectedCount();
+    });
     
     if (btnCopyFormat) btnCopyFormat.addEventListener('click', copyPlayersToBulkFormat);
 
@@ -1244,6 +1250,14 @@ function init() {
             updateCustomModeCount();
         });
     }
+    document.getElementById('custom-duo-select-best')?.addEventListener('click', () => {
+        customSelectedDuoIds.clear();
+        (window.__stfBest?.bestDuos || (() => []))(duosDb.getDuos(), jugadoresDb.getJugadores(), getOvrInfo, Math.max(1, Math.floor(playersPerMatch / 2))).forEach(d => customSelectedDuoIds.add(d.id));
+        renderCustomDuoSelection();
+        updateCustomModeCount();
+    });
+    document.getElementById('btn-open-duos-setup')?.addEventListener('click', () => window.__stfBest?.labelBest(playersPerMatch));
+    document.getElementById('btn-open-players')?.addEventListener('click', () => window.__stfBest?.labelBest(playersPerMatch));
     const customDuoDeselectAll = document.getElementById('custom-duo-deselect-all');
     if (customDuoDeselectAll) {
         customDuoDeselectAll.addEventListener('click', () => {
