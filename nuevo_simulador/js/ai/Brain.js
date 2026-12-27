@@ -42,6 +42,7 @@ import * as Reboot from './Reboot.js';
 import * as Heal from './Heal.js';
 import * as Choice from './Choice.js';
 import * as Foresee from './Foresee.js';
+import * as Ahead from './Ahead.js';
 import * as Vigia from './Vigia.js';
 import * as Shock from './Shock.js';
 import * as Surge from './Surge.js';
@@ -450,7 +451,9 @@ function inNextZone(match, x, y, k = 0.95) {
     const s = match.storm;
     return hyp(x, y, s.targetX, s.targetY) <= Math.max(0.4, s.targetRadius * k);
 }
-function planRotation(match, p, b) {
+// (el sitio que quiere, y dónde puede estar ya sin morir en la tormenta: ai/Ahead.js)
+const planRotation = (match, p, b) => Ahead.settle(match, p, b, wantRotation(match, p, b), Date.now());
+function wantRotation(match, p, b) {
     const s = match.storm, phase = Phase.stage(match);
     const moving = Phase.isMoving(match);
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
@@ -464,8 +467,8 @@ function planRotation(match, p, b) {
     if (board && board.rot && (!F || board.rot.seen) && board.rot.key === key && board.rot.by !== p.id && p.teammate && p.teammate.alive && !moving) {
         const r = board.rot;
         // (al lado del IGL, en fuego cruzado hacia donde vendrán los rivales: ai/Duo.js)
-        const sp = Duo.pairSpot(match, p, r, b);
-        b.rot = { ...r, x: clamp(sp.x, 1, 99), y: clamp(sp.y, 1, 99) };
+        const sp = Duo.pairSpot(match, p, { ...r, x: r.x0 ?? r.x, y: r.y0 ?? r.y }, b), x0 = clamp(sp.x, 1, 99), y0 = clamp(sp.y, 1, 99);
+        b.rot = { ...r, x: x0, y: y0, x0, y0 };
         return b.rot;
     }
     // Zona que se mueve: no va a donde está ahora sino a donde estará cuando llegue (y un poco
@@ -540,7 +543,7 @@ function planRotation(match, p, b) {
     margin += Foresee.early(match, p, b);
     margin += Situation.read(match, p, Date.now()).safe * (phase >= 3 ? 5000 : 3000);   // (asegurar puesto: llega antes y coge sitio)
     margin += Surge.rotBias(match, p);   // (su plan de surge: rotar pronto para dar a los que entran)   // (el dúo sale a la vez: manda el que va peor)
-    b.rot = { key, x: tx, y: ty, margin, by: p.id, seen: !!F };
+    b.rot = { key, x: tx, y: ty, x0: tx, y0: ty, margin, by: p.id, seen: !!F };
     if (board && (!board.rot || board.rot.key !== key || (F && !board.rot.seen)) && (F || !p.teammate || !p.teammate.alive || rotS >= st(p.teammate, 'positioning'))) {
         board.rot = b.rot;
         say(match, p, 'rot', `Rotamos al ${compass(tx - p.x, ty - p.y)}`, Date.now(), 15000);
@@ -816,7 +819,7 @@ export function think(match, p, now) {
     const rot = phase >= 1 ? planRotation(match, p, b) : null;
     const tCatch = stormEdgeTime(match, p.x, p.y, now);
     const eta = rot ? hyp(p.x, p.y, rot.x, rot.y) / WALK * 1000 * Foresee.detour(match, p) : 0;
-    const safeAtRot = rot ? stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
+    const safeAtRot = rot ? rot.ahead || stormEdgeTime(match, rot.x, rot.y, now) === Infinity : true;
     const slack = Math.min(tCatch, (rot && !safeAtRot) ? stormEdgeTime(match, rot.x, rot.y, now) : Infinity) - eta * (phase >= 3 ? 1.3 : 1.1);
 
     // Percepción natural del cambio de zona: los humanos no se giran al mismo milisegundo exacto
@@ -877,7 +880,7 @@ export function think(match, p, now) {
     }
 
     // Tormenta
-    if (inStorm) {
+    if (inStorm && !(rot && rot.ahead)) {   // (cogiendo sitio donde va a llegar la zona, con vida de sobra: no vuelve)
         const sp = safePoint(match, p);
         add('STORM', 1.3 + (hyp(p.x, p.y, s.x, s.y) - s.radius) * 0.04 + (p.hp < 50 ? 0.3 : 0), { x: sp.x, y: sp.y, why: `Está en la tormenta (−${s.dmgConfig || 1} por segundo)` });
     }
@@ -896,11 +899,13 @@ export function think(match, p, now) {
             sc *= 0.55;
         }
         const why = rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
+            : rot.ahead ? 'Va bien de vida: se adelanta a la zona para coger sitio'
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        const holdSafe = stormEdgeTime(match, rot.x, rot.y, now) > 6000 + (phase >= 5 ? 4000 : 0);
+        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > 6000 + (phase >= 5 ? 4000 : 0);
+        if (there && rot.ahead) add('HOLD', 0.75, { x: rot.x, y: rot.y, why: 'Ha cogido sitio antes que nadie: espera a que llegue la zona' });
         if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', 0.32 + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
 
@@ -1032,7 +1037,8 @@ export function think(match, p, now) {
         const chain = now - (p._healEnd || 0) < 1500 ? 0.45 : 0;
         // En la tormenta no se cura (salvo que no llegue: eso lo decide el caso STORM); y con la
         // tormenta a punto de pillarle, primero rotar y luego curarse dentro
-        const stormK = inStorm ? 1.6 : tCatch < 8000 ? 0.5 : 0;
+        const stormK = inStorm ? (rot && rot.ahead ? (p.hp < 75 && visibleN === 0 ? -0.7 : 0.6) : 1.6) :   // (esperando fuera a la zona, se va curando)
+             tCatch < 8000 ? 0.5 : 0;
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
         const ht = Heal.timing(match, p, b, { inStorm, hpT: hpS, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
         const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpS);
@@ -2440,7 +2446,8 @@ export function healWalk(match, p, now) {
         let to = null, foe = null, fd = 12;
         for (const m of b.mem.values()) if (m.by !== 'intuición' && !m.ref.isKnocked && m.ref.alive && now - m.t < 4000) { const d = hyp(p.x, p.y, m.x, m.y); if (d < fd) { fd = d; foe = m; } }
         if (!b.healWit2 || b.healWit2.at !== p._healStart) b.healWit2 = { at: p._healStart, yes: rnd() < 0.3 + st(p, 'positioning') * 0.7 };
-        if (p.inStorm) to = freeEntry(match, p, b, now) || safePoint(match, p);
+        if (Ahead.out(p)) to = null;
+        else if (p.inStorm) to = freeEntry(match, p, b, now) || safePoint(match, p);
         else if (b.healWit2.yes && Builds.enclosure(match, p).walls < 2) {
             if (foe) {
                 if ((p.totalMaterials || 0) < 20 && !Heal.outOfSight(match, p, foe, now)) {
