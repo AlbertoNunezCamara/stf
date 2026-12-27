@@ -3,8 +3,9 @@
 // pistola (PISTOL; gasta balas de fusil). Cuál prefiere sale de cuatro cosas:
 //  1. Lo que hace cada una: daño por segundo contando el cargador y la recarga, con los datos de WEAPONS. El
 //     fusil mejora mucho con la rareza; la pistola casi no, así que gana a los fusiles malos y pierde con los buenos.
+//     Al fusil se le descuentan las balas que se van en ráfaga (SPRAY): a igual rareza salen parecidas.
 //     También lo que tarda en sacarse (la pistola, casi 1 s), que se paga después de cada pieza o edición.
-//  2. Sus manos: la pistola son pocas balas y fallar sale caro. Con puntería y compostura la aprovecha; si no, fusil.
+//  2. Sus manos: la pistola son pocas balas y fallar sale caro. Con puntería y compostura la aprovecha más; si no, tira algo al fusil.
 //  3. Lo demás que lleva: con escopeta, la pistola remata bien de un tiro; sin ella, de cerca hace falta
 //     cargador. Con pocas balas en la reserva, la pistola les saca más.
 //  4. La partida: en las zonas finales se construye más, y sacar la pistola tantas veces cuesta: se tira al fusil. En dúos, si su
@@ -38,6 +39,7 @@ export const extraDraw = (p) => Math.max(0, equipMs(typeOf(p)) - EQUIP_MS.RIFLE)
 // Retroceso de un tiro, en lo que desvía la mira (rad; 0 si el arma no lo tiene)
 export const recoilOf = (w) => (WEAPONS[w.type].stats[w.rarity].recoil || 0) * Math.PI / 180 * 0.7;
 
+const SPRAY = 0.72;    // del daño que promete el fusil, lo que llega: en ráfaga la mira se abre y muchas balas se van (medido en partidas)
 const TRADE = 5;      // s que dura un intercambio de tiros
 // Daño que puede hacer en un intercambio (vaciado el cargador, recarga), sacando el arma `draws` veces: tras cada pieza o edición
 function output(w, draws) {
@@ -51,9 +53,9 @@ const taste = (p) => { const x = Math.sin((Number(p.id) || 1) * 78.233) * 43758.
 export function value(p, w) {
     const st = (k) => stat(p, k), late = ((p.brain && p.brain.ctx && p.brain.ctx.phase) || 0) >= 5;
     let v = Math.log(output(w, 0.5 + st('build') + (late ? 0.5 : 0)));   // (el que más construye, más veces la saca; y al final, todos)
-    if (w.type !== 'PISTOL') return v;
-    v += (st('aim') - 0.6) * 0.9 + (st('composure') - 0.5) * 0.35 + taste(p);
-    v += p.inventory && p.inventory.shotgun ? 0.08 : -0.3;
+    if (w.type !== 'PISTOL') return v + Math.log(SPRAY);
+    v += (st('aim') - 0.6) * 0.45 + (st('composure') - 0.5) * 0.2 + taste(p);
+    v += Object.values(p.inventory || {}).some(e => e && e.type === 'SHOTGUN') ? 0.08 : -0.3;
     if (((p.ammoReserve || {}).RIFLE || 0) < 40) v += 0.12;
     const m = p.teammate;
     if (m && m.alive && held(m)) v += typeOf(m) === 'PISTOL' ? -0.15 : 0.15;
