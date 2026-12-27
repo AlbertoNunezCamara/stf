@@ -346,7 +346,7 @@
 /* Eliminado: quién, con qué y en qué puesto, mientras el farol se lleva al personaje (DeathDrone3D.js) */
 .dead-cam .ph-hotbar, .dead-cam .ph-bars, .dead-cam .ph-mats, .dead-cam .ph-cross, .dead-cam .ph-hx, .dead-cam .ph-ammo, .dead-cam .ph-reload, .dead-cam .ph-block, .dead-cam .ph-lives, .dead-cam .ph-lock, .dead-cam .ph-prompt, .dead-cam .ph-note, .dead-cam .ph-heal, .dead-cam .ph-wait, .dead-cam .ph-hit, .dead-cam .ph-farm, .dead-cam .ph-stormwarn, .dead-cam .ph-surge, .dead-cam .ph-rnote { display: none !important; }
 .ph-death { position: absolute; inset: 0; pointer-events: none; }
-.dh-place { position: absolute; left: 50%; top: 7%; transform: translateX(-50%) skewX(-6deg); display: flex; align-items: baseline; gap: 12px; white-space: nowrap; font-family: 'Lilita One', Outfit, sans-serif; text-shadow: 0 3px 0 rgba(8,12,24,0.75), 0 0 14px rgba(0,0,0,0.5); animation: dh-drop 0.28s ease-out 0.75s both; }
+.dh-place { position: absolute; left: 50%; top: 7%; transform: translateX(-50%) skewX(-6deg); display: flex; align-items: baseline; gap: 12px; white-space: nowrap; font-family: 'Lilita One', Outfit, sans-serif; text-shadow: 0 3px 0 rgba(8,12,24,0.75), 0 0 14px rgba(0,0,0,0.5); animation: dh-drop 0.28s ease-out 0.3s both; }
 .dh-place small { font-size: clamp(1.1rem, 2.2vw, 1.7rem); color: #fff; }
 .dh-place b { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: 1; font-weight: 400; color: #facc15; }
 .dh-still b { font-size: clamp(1.1rem, 2.1vw, 1.7rem); color: #7dd3fc; }

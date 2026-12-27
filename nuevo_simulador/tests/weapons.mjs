@@ -17,7 +17,7 @@ const { Player } = await js('Player.js');
 const Human = await js('play/Human.js');
 const Loot = await js('Loot.js');
 const { WEAPONS } = await js('constants_utils.js');
-const { shotGap, shotDone } = await js('ballistics.js');
+const { cooling, shotDone } = await js('ballistics.js');
 const { HostSession, GUEST_ID } = await js('play/net/Host.js');
 const { GuestSession } = await js('play/net/Guest.js');
 World.ready = true;
@@ -87,12 +87,12 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     const shot = (d, high = false) => {
         e.x = p.x + d / 8; e.y = p.y; e.z = 0;
         const eye = Human.eyeHeight(p), h = high ? 1.73 : 1.0, v = [d, h - eye, 0], L = Math.hypot(...v);
-        now += 1000 / 2.25 + 1; hits = [];
+        now += 2251; hits = [];
         Human.primary(m, p, { o: [p.x * 8, eye, p.y * 8], d: v.map(k => k / L) }, now);
         return hits[0];
     };
-    now += 2000; p._equipAt = now;
-    ok(shot(20) === undefined && (now = p._equipAt + 40, shot(20) === undefined) && (now = p._equipAt + 60, shot(20) !== undefined), `${r}: 0,5 s en sacarla`);
+    now += 2000; p._equipAt = now + 2251;
+    ok(shot(20) === undefined && (now = p._equipAt + 490 - 2251, shot(20) === undefined) && (now = p._equipAt + 505 - 2251, shot(20) !== undefined), `${r}: 0,5 s en sacarla`);
     p.inventory.rifle.mag = 5; p._ammo.PISTOL = 5; now += 2000;
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
@@ -104,28 +104,32 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     now += 40; tick(m, p);
     ok(early === 0 && p.inventory.rifle.mag === 5 && p.ammoReserve.RIFLE === 3, `${r}: recarga de ${secs} s con munición de fusil`);
 }
-// Cadencia: con el gatillo apretado y la pantalla a 60, 30 o 16 imágenes por segundo, siempre 2,25 disparos por segundo
-for (const fps of [60, 30, 16]) {
+// Cadencia: con el gatillo apretado, a la velocidad que vaya la pantalla, nunca menos de 2,25 s entre tiro y tiro
+for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
     const m = match(), [p] = m.participants;
     Human.makeHuman(p); p.held = 'rifle'; p.vx = p.vy = 0; m.alivePlayers = [p]; m.applyHit = () => { };
-    p.inventory = { rifle: gun('PISTOL', 'COMUN', 5), shotgun: null, slot3: null, slot4: null, slot5: null };
-    p.ammoReserve = { RIFLE: 99, SHOTGUN: 0 }; now += 5000;
+    p.inventory = { rifle: gun('PISTOL', 'COMUN', 5), shotgun: gun('SHOTGUN', 'COMUN', 5), slot3: null, slot4: null, slot5: null };
+    p.ammoReserve = { RIFLE: 99, SHOTGUN: 99 }; now += 5000;
     const at = [];
-    for (let k = 0, t0 = now; k < fps * 20; k++) {
-        now = Math.round(t0 + k * 1000 / fps); const n = p._shotSeq || 0;
-        p.inventory.rifle.mag = 5;
+    for (let k = 0, t0 = now, n = 0; k < fps * 30; k++) {
+        now = Math.round(t0 + k * 1000 / fps); p.inventory.rifle.mag = p.inventory.shotgun.mag = 5;
+        if (swap && p.lastWeaponUsed === 'PISTOL' && p.held === 'rifle') Human.selectSlot(p, 'shotgun');
+        else if (swap && p.held === 'shotgun' && p.lastWeaponUsed === 'SHOTGUN') Human.selectSlot(p, 'rifle');
         Human.primary(m, p, { o: [p.x * 8, 1.6, p.y * 8], d: [1, 0, 0] }, now);
-        if ((p._shotSeq || 0) > n) at.push(now);
+        if ((p._shotSeq || 0) > n) { n = p._shotSeq; if (p.lastWeaponUsed === 'PISTOL') at.push(now); }
     }
-    const rate = (at.length - 1) / (at.at(-1) - at[0]) * 1000;
-    ok(near(rate, 2.25, 0.01), `a ${fps} imágenes por segundo: ${rate.toFixed(3)} disparos por segundo`);
+    const gaps = at.slice(1).map((t, k) => t - at[k]), min = Math.min(...gaps), max = Math.max(...gaps);
+    ok(gaps.length > 8 && min >= 2250 && max < 2250 + 700, `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
 }
-// Los bots miran la partida cada 50 ms
+// Los bots miran la partida cada 50 ms; la espera de la pistola no frena a la escopeta, ni al revés
 {
-    const p = {}; let last = 0, first = 0, n = 0;
-    for (let t = 1000; t < 41000; t += 50) if (t - last >= shotGap(p, 'PISTOL', WEAPONS.PISTOL.fireRate)) { shotDone(p, 'PISTOL', WEAPONS.PISTOL.fireRate, last, t); last = t; first ||= t; n++; }
-    const rate = (n - 1) / (last - first) * 1000;
-    ok(near(rate, 2.25, 0.01), `bots: ${rate.toFixed(3)} disparos por segundo`);
+    const p = {}, rate = WEAPONS.PISTOL.fireRate, at = [];
+    for (let t = 1000; t < 41000; t += 50) if (!cooling(p, 'PISTOL', rate, t)) { shotDone(p, 'PISTOL', t); p.lastShotTime = t; at.push(t); }
+    ok(at.slice(1).every((t, k) => t - at[k] >= 2250 && t - at[k] <= 2300), `bots: ${at[1] - at[0]} ms`);
+    const t = at.at(-1) + 400;
+    ok(!cooling(p, 'SHOTGUN', 0.8, t), 'bots: tras la pistola, la escopeta sale ya');
+    shotDone(p, 'SHOTGUN', t); p.lastShotTime = t;
+    ok(cooling(p, 'PISTOL', rate, at.at(-1) + 2200) && !cooling(p, 'PISTOL', rate, at.at(-1) + 2300) && cooling(p, 'SHOTGUN', 0.8, t + 500), 'bots: y la pistola sigue contando desde su tiro');
 }
 ok([0, 1].every(ads => near(Human.spreadOf({ ads: !!ads, vx: 0, vy: 0 }, gun('PISTOL')), 0.1, 1e-9)), 'dispersión de 0,1 apuntando y sin apuntar');
 ok(Object.values(WEAPONS.PISTOL.stats).every(s => s.build && s.reload), 'daño a construcciones y recarga en cada rareza');

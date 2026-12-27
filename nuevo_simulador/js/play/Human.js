@@ -13,7 +13,7 @@ import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
 import * as LongGun from '../ai/LongGun.js';
-import { BODY, MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M, shotGap, shotDone } from '../ballistics.js';   // (las mismas que los bots)
+import { BODY, MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M, cooling, shotDone } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, RARITIES, SPOT_COORDS } from '../constants_utils.js';
 
@@ -1056,8 +1056,7 @@ function shoot(match, p, w, ray, now) {
     const t = w.type;
     if (isReloading(p, t)) return;
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
-    const shotAt = p._shotAt || (p._shotAt = {});
-    if (now - (shotAt[t] || 0) < shotGap(p, t, rateOf(t)) || now - (p._equipAt || 0) < equipMs(t)) return;
+    if (cooling(p, t, rateOf(t), now) || now - (p._equipAt || 0) < equipMs(t)) return;
     const mag = Loot.magOf(p, w);
     if (mag <= 0) {
         if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
@@ -1102,8 +1101,8 @@ function shoot(match, p, w, ray, now) {
     // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
     p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
     p._shotSeq = (p._shotSeq || 0) + 1;
-    shotDone(p, t, rateOf(t), shotAt[t], now);
-    p.lastShotTime = shotAt[t] = now;
+    shotDone(p, t, now);
+    p.lastShotTime = now;
     p.lastWeaponUsed = t;
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null, weapon: t, last });
     const end = hitPos || [eye[0] + dir[0] * 60, eye[1] + dir[1] * 60, eye[2] + dir[2] * 60];

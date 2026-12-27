@@ -16,15 +16,15 @@ export function rifleFalloff(m) {
 // Pistola: entera hasta 75 m y de ahí baja poco a poco, hasta el 90 % a 275 m (su alcance)
 export const PISTOL_M = 275;
 export const pistolFalloff = (m) => 1 - 0.1 * Math.max(0, Math.min(1, (m - 75) / (PISTOL_M - 75)));
-// Cadencia de la pistola clavada (WEAPONS.PISTOL.fireRate): cada tiro sale en el primer fotograma o paso que
-// toca, siempre un pelín tarde. Lo que se retrasó un tiro (p._late, ms) se descuenta de la espera del
-// siguiente, y la media sale exacta. Las demás armas, como siempre. shotDone: justo antes de apuntar el tiro.
-export const shotGap = (p, type, rate) => 1000 / rate - (type === 'PISTOL' ? p._late || 0 : 0);
-export function shotDone(p, type, rate, last, now) {
-    if (type !== 'PISTOL') return;
-    const over = now - (last || 0) - shotGap(p, type, rate);
-    p._late = over > 0 && over < 100 ? over : 0;      // (más de eso no es un retraso: es que no disparaba)
-}
+// Cuándo disparó p por última vez, para la espera entre tiros. Cada arma lleva la suya (p._shotAt), así que ir a otra y
+// volver no acorta la de la pistola (2,25 s como mínimo). Los bots usan para fusil y escopeta la del último tiro, sea de lo que
+// sea (lastShotTime), salvo que fuera de pistola: su espera es larguísima y no tiene por qué frenar a las demás
+export const lastShot = (p, type) => {
+    const at = p._shotAt || {};
+    return (p.isHuman || type === 'PISTOL' || (at.PISTOL && at.PISTOL === p.lastShotTime) ? at[type] : p.lastShotTime) || 0;
+};
+export const cooling = (p, type, rate, now) => now - lastShot(p, type) < 1000 / rate;
+export const shotDone = (p, type, now) => { (p._shotAt || (p._shotAt = {}))[type] = now; };
 // Grados del cono de la pistola: quieto, el suyo (WEAPONS.PISTOL.spread), apuntando o sin apuntar
 export const pistolSpread = (base, { moving, air, crouch }) => (crouch && !air ? 0.75 : 1) * (base + (moving ? 0.2 : 0) + (air ? 1 : 0));
 

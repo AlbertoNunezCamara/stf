@@ -514,7 +514,7 @@ export class PlayView extends Viewer3D {
     updateDeath(own, now) {
         const on = !!own && !own.alive && !this.spectating && this.dying(own), t = on ? now - this._death.at : 0;
         this.hud.classList.toggle('dead-cam', on);
-        if (!on || t < 250) { this.setHtml('death', ''); return; }
+        if (!on || t < 80) { this.setHtml('death', ''); return; }
         const b = own.deathBy, mate = own.teammate;
         if (!b) { this.setHtml('death', ''); return; }
         const kind = b.weapon && ITEM_NAMES[b.weapon], r = b.rarity && RARITY[b.rarity];
@@ -610,7 +610,7 @@ export class PlayView extends Viewer3D {
         let { yaw, pitch } = this.look;
         if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
         const dead = !watch && !p.alive;      // eliminado: la cámara se aparta y se centra para que se vea llegar el farol
-        if (dead) pitch = this.look.pitch += (Math.max(-0.42, Math.min(0.02, pitch)) - pitch) * (1 - Math.exp(-dt * 5));
+        if (dead) pitch = this.look.pitch += (Math.max(-0.42, Math.min(0.02, pitch)) - pitch) * (1 - Math.exp(-dt * 8));
         this.updateFx(Date.now());
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
@@ -660,7 +660,7 @@ export class PlayView extends Viewer3D {
         // Distancia deseada suavizada (apuntar / dejar de apuntar / saltar del dirigible)
         if (!p.inBus) {
             if (cs.base == null) cs.base = dist;
-            cs.base += (dist - cs.base) * ease(dead ? 4 : aimRate(14));
+            cs.base += (dist - cs.base) * ease(dead ? 8 : aimRate(14));
             dist = cs.base;
         } else cs.base = null;
         // Acercar la cámara si el terreno se mete entre ella y el jugador
@@ -1647,8 +1647,8 @@ export class PlayView extends Viewer3D {
             if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
             if (a && !storm && L > 0.8 && a.lastWeaponUsed) Sound.whiz(HIT_WHIZ, pan);   // (la bala que te mata, venga de donde venga: a más de 240 m el arma no se oye)
             Sound.eliminated(pan);
-            // La flecha hacia quien te ha dado se queda el segundo que tardas en irte
-            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 1000 });
+            // La flecha hacia quien te ha dado se queda mientras te vas
+            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 500 });
         }
     }
 
@@ -1802,8 +1802,8 @@ export class PlayView extends Viewer3D {
             const op = Math.min(1, 1 - (now - m.at) / 1400).toFixed(2);
             return `<i style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"></i>`;
         }).join('');
-        const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta ese segundo)
-        const hurtK = gone >= 0 ? Math.max(0, Math.min(1.15, 1.15 - (gone - 900) / 600)) : Math.max(0, 1 - (now - ev.hurtAt) / 600);
+        const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta medio segundo)
+        const hurtK = gone >= 0 ? Math.max(0, Math.min(1.15, 1.15 - (gone - 500) / 600)) : Math.max(0, 1 - (now - ev.hurtAt) / 600);
         this.el.vig.style.boxShadow = p.inStorm && p.alive
             ? `inset 0 0 160px rgba(139,92,246,${(0.55 + 0.2 * Math.sin(now / 300)).toFixed(2)})`
             : (hurtK > 0 ? `inset 0 0 140px rgba(239,68,68,${(0.7 * hurtK).toFixed(2)})` : 'none');
