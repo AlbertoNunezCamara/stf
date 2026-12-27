@@ -4,7 +4,7 @@
 //   caen en la misma cuadrícula de unos centímetros (menos de un píxel a esa distancia) se juntan en uno.
 import * as THREE from 'three';
 
-const LOD = [{ d: 22, cell: 0.016 }, { d: 40, cell: 0.025 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
+const LOD = [{ d: 18, cell: 0.018 }, { d: 40, cell: 0.025 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
 const SHADE = LOD.push({ d: Infinity, cell: 0.05 }) - 1;   // el de las sombras de cerca (cada punto del mapa de sombras son unos 6 cm)
 const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _v = new THREE.Vector3();
 const reduced = new WeakMap();   // geometría original -> [reducidas]
@@ -81,8 +81,10 @@ export class ActorCull {
         let made = 0;
         this.swap.length = 0;
         if (this.scene.children[this.scene.children.length - 1] !== this.cue) this.scene.add(this.cue);
-        for (const a of actors) {
-            if (!a.group.visible) continue;
+        // Con mucha gente junta, el detalle entero es para los cuatro más cercanos (los que están a menos de 8 m, siempre)
+        const order = [...actors].filter(a => a.group.visible).sort((a, b) => a.group.position.distanceToSquared(camera.position) - b.group.position.distanceToSquared(camera.position));
+        let rank = 0;
+        for (const a of order) {
             const p = a.group.position, seen = _f.intersectsSphere(_s.set(_v.set(p.x, p.y + 1.5, p.z), 6));
             const shade = Math.hypot(p.x - sun.target.position.x, p.z - sun.target.position.z) < half * 1.42 + 30;   // (la sombra puede caer algo más allá)
             if (!seen && !shade) { a.group.visible = false; this.hidden.push(a); continue; }
@@ -91,6 +93,7 @@ export class ActorCull {
             // (con un poco de margen al acercarse, para que no baile en el límite)
             let lod = -1;
             for (let i = 0; i < SHADE; i++) if (d > LOD[i].d * (a.cullLod >= i ? 0.92 : 1)) lod = i;
+            if (seen && rank++ > 3 && d > 8) lod = Math.max(lod, rank > 8 ? 1 : 0);
             if (lod === a.cullLod || made > 0) { this.shadows(a, list, shade); continue; }
             for (const q of list) {
                 if (!q.body || !q.o.isSkinnedMesh && !q.geo.index) continue;

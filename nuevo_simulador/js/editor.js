@@ -10,6 +10,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D, refreshTerrainShap
 import { Atmosphere } from './Atmosphere3D.js';
 import { VegetationSystem, loadDetailModels, itemsToJSON, VEGETATION_TYPES } from './Vegetation3D.js';
 import { DRAFT_KEY, setEditsSource, readPublished, publishedStamp, encodeRelief, encodePaint } from './WorldEdits.js';
+import { HIDDEN } from './InstanceCull.js';
 import { shootMap, mapHeightAt } from './MapShot3D.js';
 import { MAP_LIFT, drawMap, encodeHeights, mapImageReady } from './mapImage.js';
 import { ICON } from './editorIcons.js';
@@ -644,6 +645,7 @@ function editEls(fn) {
 
 // Elemento bajo el ratón (lo que tapa al terreno)
 const elRay = new THREE.Raycaster();
+elRay.layers.enable(HIDDEN);   // (las mallas de los pueblos las dibuja InstanceCull.js, pero se tocan estas)
 function pickElement(cx, cy) {
     elRay.setFromCamera(new THREE.Vector2(cx / innerWidth * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
     const g = towns._groups.get(scene);

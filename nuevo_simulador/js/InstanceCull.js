@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+export const HIDDEN = 30;     // capa de las mallas fuente: ninguna cámara la mira; para tocarlas con un rayo, Raycaster.layers.enable
 const MIN_PX = 4;             // diámetro mínimo en pantalla (a 1080 de alto) para dibujar una pieza
 const FURN_FAR = 170;         // m: los muebles (dentro de las casas), hasta aquí como mucho
 const TREE_FAR = 215;         // m: desde aquí, el árbol simple
@@ -54,10 +55,10 @@ export class InstanceCull {
         const veg = this.scene.userData.vegetation;
         for (const m of [...towns.children, ...(models ? models.children : []), ...more, ...(veg ? veg.group.children : [])]) {
             if (!m.isInstancedMesh) continue;
-            m.layers.mask = 0;   // (la fuente no se dibuja)
+            m.layers.set(HIDDEN);   // (la fuente no se dibuja)
             const furn = m.parent === models && m.userData.cullDist === 110, tree = !!veg && m.parent === veg.group, low = tree && m.name.endsWith(':lod');
             const has = tree && !low && veg.hasLod(m);
-            const band = low ? [TREE_FAR, Infinity] : [0, has ? TREE_FAR : furn ? FURN_FAR : Infinity];
+            const band = low ? [TREE_FAR, Infinity] : [0, m.userData.far || (has ? TREE_FAR : furn ? FURN_FAR : Infinity)];
             // (lo transparente, por trozos como estaba: Three ordena las mallas de lejos a cerca)
             add(view, [m.geometry.uuid, m.material.uuid, m.receiveShadow, !!m.instanceColor, band.join(), m.material.transparent ? m.uuid : ''].join('|'), m, { band, geo: m.geometry, mat: m.material });
             if (!m.castShadow || low) continue;
