@@ -17,7 +17,7 @@
 // (partidas, clasificación, estadísticas: main.js __netTournamentView), y cuando le sale partida la
 // juega a pantalla completa.
 import { openRoom, joinRoom, cleanCode, localMode, deviceToken } from './Link.js';
-import { HostSession, GUEST_ID } from './Host.js';
+import { HostSession, GUEST_ID, GUEST_IDS, isGuestId } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
@@ -60,10 +60,12 @@ const S = {
     role: null,         // 'host' | 'guest'
     mode: 'torneo',
     room: null,         // anfitrión: sala abierta (Link.openRoom)
-    dedicated: false,   // anfitrión: este ordenador no juega (dos invitados)
+    dedicated: false,   // anfitrión: este ordenador no juega (hasta cuatro invitados)
     sessions: [],       // anfitrión: HostSession de cada invitado (cada una con su pid, su estado .st y sus datos .data)
     pending: new Set(), // anfitrión: conexiones que aún no han dicho hola
     slotOf: {},         // anfitrión: token del invitado -> id de su jugador
+    mate: {},           // anfitrión: dúos de la sala, pid -> pid del compañero (mateSet: alguien los ha elegido)
+    mateSet: false,
     guest: null,        // invitado: GuestSession
     myId: GUEST_ID,     // invitado: id de su jugador (con anfitrión dedicado puede ser HUMAN_ID)
     code: '',
@@ -100,14 +102,17 @@ export function initOnlineTourney() {
     window.__netTournamentPlayers = (list, config) => addGuestTo(list, config);
     // Torneo personalizado de dúos (main.js startTournament): el invitado conectado juega en el dúo del anfitrión
     window.__netDuoGuest = () => (S.role === 'host' && connected()) ? { ...live()[0].guestPlayerData(), isHuman: true } : null;
+    // Lo mismo con varios invitados: los dúos de las personas de la sala (me = el jugador del anfitrión o null)
+    window.__netDuoTeams = (me) => netDuoTeams(me);
     // Spots del dúo: los marca cualquiera de los dos y vale lo último (el invitado se lo pide al anfitrión)
     window.__netDuoPicked = (pick) => {
         if (S.role === 'guest' && S.guest) S.guest.send({ t: 'duospots', pick });
         else if (S.role === 'host') duoPicked(HUMAN_ID, pick);
     };
     window.__netDuoPick = () => {
-        const h = S.role === 'host' && connected() ? live()[0] : null, g = h && cleanPick(h.guest?.duo);
-        return { last: h && S.duoPick, guest: g && { ...g, by: h.pid } };
+        const h = S.role === 'host' && connected() ? (bySlot(mateOf(HUMAN_ID)) || live()[0]) : null, g = h && cleanPick(h.guest?.duo);
+        const last = h && S.duoPick && [HUMAN_ID, h.pid].includes(S.duoPick.by) ? S.duoPick : null;   // (lo de su dúo, no lo de otro)
+        return { last, guest: g && { ...g, by: h.pid } };
     };
     // Depuración desde la consola
     window.__netOnline = { S, get view() { return view; }, get match() { return gMatch; }, get me() { return gMe; } };
@@ -146,16 +151,61 @@ const playerName = () => ($('net-t-name').value || '').trim().slice(0, 18) || (S
 // ====================================================================================
 // Anfitrión
 // ====================================================================================
-// Cada invitado lleva un jugador (pid). Sala normal: uno, GUEST_ID. Con anfitrión dedicado (este
-// ordenador no juega, solo ejecuta el torneo): dos, el jugador del propio anfitrión (HUMAN_ID: el
-// suyo de la carrera, o el de «Participar yo») y GUEST_ID. Cada invitado vuelve siempre a su mismo
-// jugador (se le reconoce por su token, guardado con el código de la sala).
+// Cada invitado lleva un jugador (pid). Sala normal: hasta tres, GUEST_IDS. Con anfitrión dedicado
+// (este ordenador no juega, solo ejecuta el torneo): también el jugador del propio anfitrión
+// (HUMAN_ID: el suyo de la carrera, o el de «Participar yo»), que es el del primero que entra. Cada
+// invitado vuelve siempre a su mismo jugador (se le reconoce por su token, guardado con el código de la sala).
 const SLOTS = 'stf_net_slots';
-const slots = () => S.dedicated ? [HUMAN_ID, GUEST_ID] : [GUEST_ID];
+const slots = () => S.dedicated ? [HUMAN_ID, ...GUEST_IDS] : GUEST_IDS;
 const live = () => S.sessions.filter(h => h.guest && !h.closed);
 const bySlot = (pid, not = null) => live().find(h => h.pid === pid && h !== not) || null;
 const connected = (pid = null) => pid == null ? live().length > 0 : !!bySlot(pid);
 const slotLabel = (pid) => pid === HUMAN_ID ? 'jugador del anfitrión' : 'invitado';
+
+// Dúos entre las personas de la sala: el anfitrión (o el jugador del anfitrión, si es dedicado) y los
+// invitados conectados. Si nadie ha elegido, por orden de llegada (el anfitrión con el primero, el
+// segundo con el tercero); si se elige, cada uno con el suyo y los demás con un bot.
+const people = () => [HUMAN_ID, ...GUEST_IDS.filter(id => bySlot(id))];
+function duoPairs() {
+    const ids = people(), out = [], used = new Set();
+    for (const id of ids) {
+        if (used.has(id)) continue;
+        used.add(id);
+        const m = mateOf(id);
+        if (m != null) used.add(m);
+        out.push([id, m]);
+    }
+    return out;
+}
+function mateOf(pid) {
+    const ids = people();
+    if (!ids.includes(pid)) return null;
+    if (!S.mateSet) { const i = ids.indexOf(pid); return ids[i % 2 ? i - 1 : i + 1] ?? null; }
+    const m = S.mate[pid];
+    return m != null && S.mate[m] === pid && ids.includes(m) ? m : null;
+}
+function setMate(a, b) {
+    if (!S.mateSet) { S.mate = {}; for (const id of people()) { const m = mateOf(id); if (m != null) S.mate[id] = m; } S.mateSet = true; }
+    for (const id of [a, b]) { if (id == null) continue; const o = S.mate[id]; if (o != null && S.mate[o] === id) delete S.mate[o]; delete S.mate[id]; }
+    if (b != null && b !== a) { S.mate[a] = b; S.mate[b] = a; }
+    showBadge();
+}
+// Para main.js (torneo de dúos): un dúo por pareja, con los datos de sus jugadores y sus spots (lo
+// último que haya marcado cualquiera de los dos). Sin compañero humano, main.js le pone un bot.
+function netDuoTeams(me) {
+    if (S.role !== 'host') return null;
+    const data = (pid) => pid === HUMAN_ID ? me || null : bySlot(pid) ? { ...bySlot(pid).guestPlayerData(), isHuman: true } : null;
+    const out = [];
+    for (const pair of duoPairs()) {
+        const players = pair.map(data).filter(Boolean);
+        if (!players.length) continue;
+        const picks = pair.filter(id => id != null).map(id => (S.picks && S.picks[id]) || (id === HUMAN_ID ? (loadPick() && { pick: { ...loadPick(), by: id }, at: 0 }) : null)
+            || (bySlot(id) && cleanPick(bySlot(id).guest.duo) && { pick: { ...cleanPick(bySlot(id).guest.duo), by: id }, at: 0 })).filter(Boolean);
+        const pick = picks.sort((x, y) => y.at - x.at)[0]?.pick || null;
+        out.push({ players, spot: pick?.spot || null, spot2: pick?.spot2 || null, lead: pick?.by ?? null });
+    }
+    return out;
+}
 
 function loadSlots() {
     try { const o = JSON.parse(localStorage.getItem(SLOTS)); return o && o.code === S.code ? o.map || {} : {}; } catch (e) { return {}; }
@@ -292,11 +342,15 @@ function addGuestTo(list, config) {
 
 // Partida nueva del torneo con el invitado: si está conectado, la juega él; si no, la IA
 function hostGuestMatch(match) {
-    const g = match.participants.find(p => p.id === GUEST_ID);
-    if (!g) return;
-    if (g.globalPlayer) g.globalPlayer.isHuman = true;   // (que no le cambien el spot: spotMoves.js)
-    const h = S.role === 'host' && bySlot(GUEST_ID);
-    if (h) { match.startLoading(); h.begin(match); }
+    let loading = false;
+    for (const g of match.participants) {
+        if (!isGuestId(g.id)) continue;
+        if (g.globalPlayer) g.globalPlayer.isHuman = true;   // (que no le cambien el spot: spotMoves.js)
+        const h = S.role === 'host' && bySlot(g.id);
+        if (!h) continue;
+        if (!loading) { match.startLoading(); loading = true; }
+        h.begin(match);
+    }
 }
 
 // ------------------------------------------------------------------------------------
@@ -415,16 +469,19 @@ function hostTick() {
 // "Jugadores" de la carrera, con OVR 60 como un jugador nuevo, y juega los eventos que le toquen).
 // (El jugador del anfitrión ya es de la carrera: es el suyo.)
 function hostCareer() {
-    const h = bySlot(GUEST_ID);
-    if (S.mode !== 'carrera' || !h) return;
+    if (S.mode !== 'carrera') return;
     const c = activeCareer();
-    if (!c || !['IDLE', 'EVENT_PENDING'].includes(c.state) || c.players.some(p => p.id === GUEST_ID)) return;
-    const g = h.guest;
-    const b = NEW_PLAYER_BASE;
-    const added = c.addPlayers([{ id: GUEST_ID, nombre: g.name, microGame: b, macroGame: b, gameSens: b, stats: generateSubStats(b, b, b, g.name), spot: careerSpot(g.spot) }]);
-    if (!added.length) return;
-    saveCareer(c);
-    toast(`🎮 ${g.name} se ha unido a la carrera`);
+    if (!c || !['IDLE', 'EVENT_PENDING'].includes(c.state)) return;
+    for (const h of live()) {
+        const pid = h.pid;
+        if (!isGuestId(pid) || c.players.some(p => p.id === pid)) continue;
+        const g = h.guest;
+        const b = NEW_PLAYER_BASE;
+        const added = c.addPlayers([{ id: pid, nombre: g.name, microGame: b, macroGame: b, gameSens: b, stats: generateSubStats(b, b, b, g.name), spot: careerSpot(g.spot) }]);
+        if (!added.length) continue;
+        saveCareer(c);
+        toast(`🎮 ${g.name} se ha unido a la carrera`);
+    }
 }
 
 function saveCareer(c) {
@@ -450,6 +507,7 @@ function duoPicked(pid, raw, h = null) {
     const pick = cleanPick(raw);
     if (!pick) return;
     S.duoPick = { ...pick, by: pid };
+    (S.picks || (S.picks = {}))[pid] = { pick: { ...pick, by: pid }, at: Date.now() };
     if (h) {
         if (h.guest) h.guest.duo = pick;
         if (window.sim?.isDuos) applyPick(window.sim, pid, pick);
@@ -595,6 +653,10 @@ function showBadge() {
         b.id = 'net-badge';
         b.className = 'net-badge';
         document.body.appendChild(b);
+        b.addEventListener('change', (e) => {
+            const s = e.target.closest('select[data-mate]');
+            if (s) setMate(+s.dataset.mate, s.value === '' ? null : +s.value);
+        });
         b.addEventListener('click', (e) => {
             if (e.target.closest('[data-net-copy]')) navigator.clipboard?.writeText(S.code);
             if (e.target.closest('[data-net-swap]')) swapSlots();
@@ -605,21 +667,37 @@ function showBadge() {
     if (S.dedicated) {
         b.classList.add('ded');
         b.innerHTML = `<b>🖥️ Anfitrión dedicado · ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span>`
-            + `<span class="nb-who">🎮 Jugador del anfitrión: ${who(HUMAN_ID)}</span><span class="nb-who">🎮 Invitado: ${who(GUEST_ID)}</span>`
+            + `<span class="nb-who">🎮 Jugador del anfitrión: ${who(HUMAN_ID)}</span>`
+            + GUEST_IDS.map((id, i) => `<span class="nb-who">🎮 Invitado ${i + 1}: ${who(id)}</span>`).join('')
+            + duoBox()
             + `<span class="nb-who nb-note">Este ordenador no juega: no cierres ni ocultes esta pestaña${S.pending.size ? ' · alguien se está uniendo…' : ''}</span>`
             + (live().length === 2 ? `<button type="button" class="net-btn" data-net-swap title="Si cada uno ha entrado con el jugador del otro">⇄ Intercambiar jugadores</button>` : '')
             + CLOSE_BTN;
         status(`Sala ${S.code} abierta. Entrad desde vuestros ordenadores con «Unirse»: el primero juega con el jugador del anfitrión.`);
     } else {
-        const h = bySlot(GUEST_ID);
-        const w = h ? `✅ ${esc(h.guest.name)} conectado` : (S.pending.size ? 'Alguien se está uniendo…' : 'Esperando a tu amigo…');
-        b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span><span class="nb-who">${w}</span>${CLOSE_BTN}`;
-        status(h ? `${h.guest.name} se ha unido. Monta el torneo o entra en tu carrera: jugará contigo.` : `Sala ${S.code} abierta. Esperando al invitado…`);
+        const gs = GUEST_IDS.map(id => bySlot(id)).filter(Boolean);
+        const w = gs.length ? gs.map(h => `✅ ${esc(h.guest.name)}`).join(' · ') + ` <span class="nb-n">(${gs.length + 1}/4)</span>` : '';
+        const wait = S.pending.size ? 'Alguien se está uniendo…' : gs.length ? '' : 'Esperando a tus amigos (hasta 3)…';
+        b.innerHTML = `<b>🌐 ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span>`
+            + (w ? `<span class="nb-who">${w}</span>` : '') + (wait ? `<span class="nb-who">${wait}</span>` : '') + duoBox() + CLOSE_BTN;
+        status(gs.length ? `${gs.map(h => h.guest.name).join(', ')} ${gs.length === 1 ? 'se ha unido' : 'se han unido'}. Monta el torneo o entra en tu carrera: ${gs.length === 1 ? 'jugará' : 'jugarán'} contigo.` : `Sala ${S.code} abierta. Esperando a los invitados…`);
     }
-    // Quién hay en la sala, a cada uno
-    const list = live().map(h => ({ pid: h.pid, name: h.guest.name }));
+    // Quién hay en la sala (y con quién va cada uno en dúos), a cada uno
+    const list = live().map(h => ({ pid: h.pid, name: h.guest.name, mate: mateOf(h.pid) }));
     const key = JSON.stringify(list);
     if (key !== S.whoKey) { S.whoKey = key; for (const h of live()) h.send({ t: 'who', list }); }
+}
+
+// Dúos de la sala (solo si hay más de dos personas: con dos, van juntos como siempre)
+function duoBox() {
+    const ids = people();
+    if (ids.length < 3) return '';
+    const name = (pid) => pid === HUMAN_ID ? (S.dedicated ? 'Jugador del anfitrión' : 'Tú') : esc(bySlot(pid)?.guest.name || '');
+    return `<span class="nb-who nb-duos"><b>Dúos</b>` + ids.map(id => {
+        const m = mateOf(id);
+        return `<span class="nb-duo">${name(id)} con <select data-mate="${id}"><option value="">🤖 un bot</option>`
+            + ids.filter(x => x !== id).map(x => `<option value="${x}"${m === x ? ' selected' : ''}>${name(x)}</option>`).join('') + `</select></span>`;
+    }).join('') + `</span>`;
 }
 
 const CLOSE_BTN = `<button type="button" class="net-btn nb-close" data-net-close title="Cerrar la sala y volver al menú (el torneo o la carrera quedan guardados)">✕ Cerrar sala</button>`;
@@ -968,8 +1046,11 @@ function setBar(note) {
         ? `<button class="net-btn${S.mirrorOpen ? ' on' : ''}" data-net-act="mirror">${S.mirrorOpen ? '✕ Cerrar pantalla del anfitrión' : '📺 Pantalla del anfitrión'}</button>` : '';
     const pts = S.pts ? ` · 🏆 <b>${S.pts.total} pts</b> (${S.pts.rank}º de ${S.pts.of})` : '';
     const pause = window.sim && window.sim.netGuest && window.sim.isPaused ? ' · <b>⏸ Torneo en pausa</b>' : '';
-    const other = (S.who || []).find(x => x.pid !== S.myId);
-    const host = S.ctrl ? ' · 🖥️ anfitrión dedicado' + (other ? ` · con ${esc(other.name)}` : '') : (S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : '');
+    const others = (S.who || []).filter(x => x.pid !== S.myId);
+    const me = (S.who || []).find(x => x.pid === S.myId);
+    const mate = me && me.mate != null && others.length > 1 ? (S.who.find(x => x.pid === me.mate)?.name || (me.mate === HUMAN_ID && !S.ctrl ? S.hostName : null)) : null;
+    const host = (S.ctrl ? ' · 🖥️ anfitrión dedicado' : (S.hostName ? ` · anfitrión: ${esc(S.hostName)}` : ''))
+        + (others.length ? ` · con ${others.map(x => esc(x.name)).join(', ')}` : '') + (mate ? ` · dúo: ${esc(mate)}` : '');
     const html = `<span>🌐 <b>${MODES[S.mode] || 'Online'}</b> · Sala ${esc(S.code)}${host}${pts}${pause}`
         + `${S.barNote ? ` · ${esc(S.barNote)}` : ''}</span>`
         + `${btn}${tourBtn}${mirrorBtn}<button class="net-btn" data-net-act="leave">Salir</button>`;
@@ -1146,6 +1227,9 @@ function injectStyle() {
     .net-ded-row { display: flex; gap: 8px; align-items: flex-start; font-size: 0.82rem; opacity: 0.85; cursor: pointer; line-height: 1.4; }
     .net-ded-row input { margin-top: 3px; accent-color: #f97316; }
     .net-badge.ded { font-size: 14px; padding: 12px 16px; max-width: 420px; }
+    .net-badge .nb-duos { margin-top: 4px; } .net-badge .nb-duo { display: block; font-size: 12px; }
+    .net-badge .nb-duo select { font-size: 12px; padding: 1px 3px; background: #0f172a; color: #fff; border: 1px solid #475569; border-radius: 4px; }
+    .net-badge.in-play .nb-duos { display: none; }
     .net-badge.ded .nb-note { margin-top: 4px; font-size: 12px; color: #fbbf24; }
     .net-badge.ded .net-btn { margin-top: 8px; padding: 5px 10px; font-size: 12px; }
     .net-badge .nb-close { display: block; margin-top: 7px; padding: 4px 10px; font-size: 12px; }
