@@ -55,7 +55,7 @@ const kn = (pack, name, n, pad = 3, sep = '_') => Array.from({ length: n }, (_, 
 const kr = (name, ids) => ids.map(i => `kenney/rpg-audio/${name}${i}.ogg`);
 const LIB = {
     rifle: ['ia/01_rifle.mp3'], shotgun: ['ia/03_escopeta.mp3'],
-    pistol: ['ia/59_pistola.mp3', 'ia/59_pistola_b.mp3'], pistolLast: ['ia/60_pistola_ultima.mp3'], reloadPISTOL: ['ia/61_recarga_pistola.mp3'],
+    pistol: ['ia/62_pistola.mp3', 'ia/62_pistola_b.mp3'], pistolLast: ['ia/63_pistola_grave.mp3'], reloadPISTOL: ['ia/61_recarga_pistola.mp3'],
     reloadRIFLE: ['ia/04_recarga_rifle.mp3'], reloadSHOTGUN: ['ia/05_recarga_escopeta.mp3'], dry: ['ia/06_sin_balas.mp3'],
     bandage: ['ia/07_venda.mp3'], potion: ['ia/08_pocion_escudo.mp3'], shieldBreak: ['ia/09_escudo_roto.mp3'],
     hit: ['ia/10_impacto.mp3'], head: ['ia/11_impacto_cabeza.mp3'], kill: ['ia/12_baja.mp3'],
@@ -107,7 +107,7 @@ const GAIN = {
 };
 // …y de cada fichero, cuando las variantes de un mismo sonido no vienen parejas
 const FILE_GAIN = {
-    'ia/59_pistola.mp3': 1.3, 'ia/59_pistola_b.mp3': 1.5, 'ia/60_pistola_ultima.mp3': 16.5,
+    'ia/62_pistola.mp3': 0.42, 'ia/62_pistola_b.mp3': 0.46, 'ia/63_pistola_grave.mp3': 0.35,
     'ia/50_bala_roza.mp3': 0.45, 'ia/50_bala_roza_b.mp3': 1.7, 'ia/57_coger_municion.mp3': 4.5,
     'ia/36_puerta_abrir.mp3': 2.5, 'ia/36_puerta_abrir_b.mp3': 1.1, 'ia/37_puerta_cerrar.mp3': 0.6, 'ia/37_puerta_cerrar_b.mp3': 0.7,
     'ia/39_ala_abrir.mp3': 0.45, 'ia/39_ala_abrir_b.mp3': 0.3, 'ia/42_ala_guardar.mp3': 0.35, 'ia/40_paraguas_abrir.mp3': 0.8,
@@ -228,7 +228,7 @@ export function shot(type, d = 0, pan = 0, last = false) {
     const vol = shotVolume(type, d);
     if (vol <= 0.004 || !ready()) return;
     const [name, k] = SHOTS[type];
-    if (type === 'PISTOL' && last && sample('pistolLast', vol * k, pan, { jitter: 0.03 })) return;
+    if (type === 'PISTOL' && last) sample('pistolLast', vol * k, pan, { jitter: 0.03 });   // (el mismo disparo, con un golpe grave debajo)
     if (sample(name, vol * k, pan)) return;
     const t = ctx.currentTime, o = out(vol, pan);
     if (type === 'RIFLE') {
