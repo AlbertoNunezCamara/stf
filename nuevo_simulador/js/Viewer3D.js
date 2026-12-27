@@ -924,13 +924,16 @@ export class Viewer3D {
             let desired = a.heading;
             const aimTarget = this.findAimTarget(match, p, now);
             const fighting = typeof p.aimAngle === 'number' && now < (p.aimUntil || 0);
-            if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
+            const eyes = !p.isHuman && typeof p.yaw === 'number';   // (los bots: hacia donde miran de verdad, ai/Gaze.js)
+            if (eyes) desired = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
+            else if (aimTarget) desired = Math.atan2(toWorldX(aimTarget.x) - a.pos.x, toWorldZ(aimTarget.y) - a.pos.z);
             else if (fighting) desired = Math.atan2(Math.cos(p.aimAngle), Math.sin(p.aimAngle));
             else if (move > 0.002) desired = Math.atan2(a.pos.x - prev.x, a.pos.z - prev.z);
             let diff = desired - a.heading;
             diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-            a.heading += diff * Math.min(1, dt * (aimTarget || now - (p.lastShotTime || 0) < 600 ? 24 : 10));   // al disparar se gira en seguida
+            a.heading += diff * Math.min(1, dt * (eyes || aimTarget || now - (p.lastShotTime || 0) < 600 ? 24 : 10));   // al disparar se gira en seguida
 
+            a.back = eyes && move > 0.002 && Math.cos(Math.atan2(a.pos.x - prev.x, a.pos.z - prev.z) - a.heading) < -0.3;   // (retrocede encarado: las piernas, al revés)
             a.group.position.copy(a.pos);
             a.group.rotation.y = a.heading;
             a.box.position.set(a.pos.x, ground, a.pos.z);
@@ -1282,6 +1285,7 @@ export class Viewer3D {
         if (a.skFlewAt && now - a.skFlewAt < 280) return { loco: 'crouchWalk', upper, speed: 1.4 };   // aterriza en marcha: encoge las piernas
         if (p.crouch || p.crouched) return speed > 0.4 ? { loco: 'crouchWalk', upper, speed: Math.min(1.6, Math.max(0.6, speed / 2.2)) } : { loco: 'crouchIdle', upper };
         if (speed < 0.4) return { loco: 'idle', upper };
+        if (a.back) return { loco: speed < 3 ? 'walk' : 'jog', upper, speed: -Math.min(1.5, Math.max(0.6, speed / (speed < 3 ? 1.6 : 4.5))) };
         if (speed < 3) return { loco: 'walk', upper, speed: Math.max(0.6, speed / 1.6) };
         if (p.sprint || p.sprinting || speed > 7.5) return { loco: 'sprint', upper, speed: Math.min(1.5, Math.max(0.7, speed / 7)) };
         return { loco: 'jog', upper, speed: Math.min(1.5, Math.max(0.7, speed / 4.5)) };

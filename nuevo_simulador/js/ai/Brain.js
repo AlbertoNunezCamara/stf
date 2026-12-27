@@ -190,7 +190,7 @@ export function perceive(match, p, now) {
     const busy = p.isHealing || p.isOpeningChest || p.isFarming;
     const range = 11 + per * 12 + perP * 5;             // 90-185 m (los pros, hasta 225 m)
     const half = (68 + per * 32 + perP * 20) * Math.PI / 180 * (busy ? 0.65 + perP * 0.2 : 1);
-    let facing = p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
+    let facing = typeof p.yaw === 'number' ? p.yaw : p.aimUntil && now < p.aimUntil ? p.aimAngle : (typeof p.rotation === 'number' ? p.rotation : 0);
     if (!(p.aimUntil && now < p.aimUntil) && Math.hypot(p.vx || 0, p.vy || 0) < 0.01) {
         // Parado (aguantando, en su caja, picando...): va mirando alrededor, y sobre todo hacia
         // donde sabe que hay rivales

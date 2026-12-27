@@ -7,6 +7,7 @@
 //    una roca enorme; los malos a veces sí. Romper una pared de casa saca al que se esconde dentro.
 
 import * as Hands from './Hands.js';
+import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { WEAPONS } from '../constants_utils.js';
@@ -120,6 +121,7 @@ export function fireAtCover(match, p, e, now) {
     if (p.lastWeaponUsed && p.lastWeaponUsed !== w.type) { p.weaponSwitchCooldown = now + 500; p.lastWeaponUsed = w.type; return true; }
     if (!Hands.armed(p, w.type, now)) return true;
     if (now - (p.lastShotTime || 0) < 1000 / cfg.fireRate) return true;
+    if (!Gaze.at(p, pos.x, pos.y, now)) return true;
     const dmg = cfg.stats[w.rarity].dmg;
     const broke = c.ob.obj ? World.damageObject(c.ob.obj, dmg) : Builds.damageMap(c.ob.piece, dmg);
     match.bullets.push({

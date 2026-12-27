@@ -15,6 +15,7 @@ import * as Buildfight from './ai/Buildfight.js';
 import * as Targets from './ai/Targets.js';
 import * as Aim from './ai/Aim.js';
 import * as Expose from './ai/Expose.js';
+import * as Gaze from './ai/Gaze.js';
 import * as Peek from './ai/Peek.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -802,6 +803,7 @@ export class Match {
         if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
         const shooters = this.alivePlayers.slice();
         Expose.tick(shooters, now);
+        for (const p of shooters) Gaze.tick(p, now);   // hacia dónde mira cada bot (ai/Gaze.js)
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
         for (let k = 0; k < shooters.length; k++) {
             const p = shooters[(k + off) % shooters.length];
@@ -824,7 +826,7 @@ export class Match {
                 // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
                 p._aimAt = e;
                 const br = p.brain;
-                p._reactAt = now + Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500));
+                p._reactAt = now + Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500)));
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
                 if (now < (p._reactAt || 0)) continue;
@@ -844,7 +846,7 @@ export class Match {
                 continue;
             }
             const piece = sight.piece;
-            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0));   // la mira le va siguiendo
+            if (!piece && !p.isHuman) Aim.track(p, e, Brain.trackSkill(p), now, now < (p._reactAt || 0) || Gaze.off(p, e.x, e.y) > 0.35);   // la mira le va siguiendo
             if (piece) {
                 if (now < (p._reactAt || 0)) continue;
                 const mine = piece.owner === p.id || (p.team != null && piece.team === p.team);
@@ -856,6 +858,7 @@ export class Match {
                 continue;
             }
             if (!Hands.sees(p, e, now)) continue;   // (se le acaba de abrir la línea: tarda en reaccionar)
+            if (!Gaze.onFoe(p, e)) continue;        // (aún no se ha girado hacia él, o va corriendo hacia otro lado)
             if (!p.isHuman && now >= (p._reactAt || 0) && !Peek.gate(this, p, e, dist, now)) continue;   // vuelve a cubierto entre ráfaga y ráfaga (ai/Peek.js)
             const em = e.brain && e.brain.mem.get(p.id);
             const unaware = e.isHuman ? !Human.awareOf(e, p, now) : (!em || now - em.t > 3000);
@@ -1023,6 +1026,7 @@ export class Match {
         }
         if (now - attacker.lastShotTime < 1000 / weaponConfig.fireRate) return;
         if (dist > rangeOf(weaponEntry.type)) return;
+        if (!Gaze.at(attacker, c.x, c.y, now)) return;
         const dmg = weaponConfig.stats[weaponEntry.rarity].dmg;
         const destroyed = Builds.damage(this, piece, dmg);
         if (destroyed) {
@@ -1124,7 +1128,7 @@ export class Match {
             a._spray = 0;
         }
         const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
-        if (now - (a.lastShotTime || 0) > 350 && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
+        if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         const stats = cfg.stats[w.rarity];
         const r = dist / R;
         let hit, dmgMult = 1;
@@ -1194,7 +1198,7 @@ export class Match {
     isAware(a, b, dist, now) {
         if (dist < 2.5) return true;                              // lo tiene encima: lo oye
         if (now - (b.lastShotTime || 0) < 1500) return true;      // está disparando: se delata
-        const facing = (a.aimUntil && now < a.aimUntil) ? a.aimAngle : a.rotation;
+        const facing = typeof a.yaw === 'number' ? a.yaw : (a.aimUntil && now < a.aimUntil) ? a.aimAngle : a.rotation;
         if (typeof facing !== 'number' || Number.isNaN(facing)) return true;
         let diff = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) - facing) % (Math.PI * 2);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
@@ -1433,6 +1437,7 @@ export class Match {
         const fireRateCooldown = 1000 / weaponConfig.fireRate;
         if (now - attacker.lastShotTime < fireRateCooldown) return;
         if (dist > weaponConfig.range) return;
+        if (!Gaze.onFoe(attacker, victim)) return;
         this.noises.push({ x: attacker.x, y: attacker.y, t: now, id: attacker.id, team: attacker.team, kind: 'shot' });
 
         const stats = weaponConfig.stats[weaponEntry.rarity];

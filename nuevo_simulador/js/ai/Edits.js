@@ -24,6 +24,7 @@ import * as Builds from '../Builds.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
 import * as Hands from './Hands.js';
+import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -182,6 +183,7 @@ function apply(match, p, e, now) {
     if (Builds.commitEdit(match, e.q, e.sel, e.strokes, now)) { drop(p, e); return false; }   // la pieza se reconstruye
     release(p, e.q);   // (confirmada: ya no está en modo edición)
     Hands.used(p, now);   // (y ahora, a sacar el arma)
+    const c = Builds.pieceCenter(e.q); Gaze.hands(p, c.x, c.y, now);
     e.open = true; e.openT = now; e.ax = undefined; e.lastUse = now; e.editAt = e.q.editAt;
     // Cerrar: los pros resetean de inmediato; los malos tardan o a veces se lo dejan abierto
     const s = editSkill(p);
