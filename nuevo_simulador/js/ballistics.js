@@ -16,6 +16,15 @@ export function rifleFalloff(m) {
 // Pistola: entera hasta 75 m y de ahí baja poco a poco, hasta el 90 % a 275 m (su alcance)
 export const PISTOL_M = 275;
 export const pistolFalloff = (m) => 1 - 0.1 * Math.max(0, Math.min(1, (m - 75) / (PISTOL_M - 75)));
+// Cadencia de la pistola clavada (WEAPONS.PISTOL.fireRate): cada tiro sale en el primer fotograma o paso que
+// toca, siempre un pelín tarde. Lo que se retrasó un tiro (p._late, ms) se descuenta de la espera del
+// siguiente, y la media sale exacta. Las demás armas, como siempre. shotDone: justo antes de apuntar el tiro.
+export const shotGap = (p, type, rate) => 1000 / rate - (type === 'PISTOL' ? p._late || 0 : 0);
+export function shotDone(p, type, rate, last, now) {
+    if (type !== 'PISTOL') return;
+    const over = now - (last || 0) - shotGap(p, type, rate);
+    p._late = over > 0 && over < 100 ? over : 0;      // (más de eso no es un retraso: es que no disparaba)
+}
 // Grados del cono de la pistola: quieto, el suyo (WEAPONS.PISTOL.spread), apuntando o sin apuntar
 export const pistolSpread = (base, { moving, air, crouch }) => (crouch && !air ? 0.75 : 1) * (base + (moving ? 0.2 : 0) + (air ? 1 : 0));
 

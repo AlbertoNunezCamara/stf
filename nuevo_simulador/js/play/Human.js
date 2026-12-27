@@ -13,7 +13,7 @@ import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
 import * as LongGun from '../ai/LongGun.js';
-import { MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M } from '../ballistics.js';   // (las mismas que los bots)
+import { MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M, shotGap, shotDone } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
 import { WEAPONS, ITEMS, RARITIES, SPOT_COORDS } from '../constants_utils.js';
 
@@ -23,7 +23,8 @@ export const HUMAN_ID = 999999;          // id del jugador humano en partidas y 
 export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
 // Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
 export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
-const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9, PISTOL: 2.25 };         // disparos por segundo
+const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo (la pistola: WEAPONS.PISTOL.fireRate)
+const rateOf = (t) => FIRE_RATE[t] || WEAPONS[t].fireRate;
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
 export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PISTOL: PISTOL_M, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
@@ -1056,7 +1057,7 @@ function shoot(match, p, w, ray, now) {
     if (isReloading(p, t)) return;
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
     const shotAt = p._shotAt || (p._shotAt = {});
-    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < equipMs(t)) return;
+    if (now - (shotAt[t] || 0) < shotGap(p, t, rateOf(t)) || now - (p._equipAt || 0) < equipMs(t)) return;
     const mag = Loot.magOf(p, w);
     if (mag <= 0) {
         if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
@@ -1101,6 +1102,7 @@ function shoot(match, p, w, ray, now) {
     // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
     p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
     p._shotSeq = (p._shotSeq || 0) + 1;
+    shotDone(p, t, rateOf(t), shotAt[t], now);
     p.lastShotTime = shotAt[t] = now;
     p.lastWeaponUsed = t;
     match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null, weapon: t, last });

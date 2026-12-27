@@ -41,6 +41,7 @@ import { pickModel, loadPick, loadedPickIds, picksReady } from './Picks3D.js';
 let picksLoaded = false;
 picksReady.then(() => { picksLoaded = true; });
 import { BuildsView } from './Builds3D.js';
+import { stormClosed } from './stormConfig.js';
 import { ActorCull } from './ActorCull.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
@@ -822,16 +823,16 @@ export class Viewer3D {
     // tapaba este método y la pared se quedaba con 1 m de radio en el centro del mapa)
     updateStormWall(match) {
         const st = match.storm;
-        const r = Math.max(0.5, st.radius * S);
+        const r = Math.max(0.05, st.radius * S);
         this.stormWall.position.x = toWorldX(st.x);
         this.stormWall.position.z = toWorldZ(st.y);
         this.stormWall.scale.set(r, 1, r);
-        this.stormWall.visible = st.radius < 99;
+        this.stormWall.visible = st.radius < 99 && !stormClosed(st);   // (cerrada del todo no queda círculo: todo es tormenta)
         const u = this.stormWall.material.uniforms;
         u.uRadius.value = r;
         u.uTime.value = performance.now() / 1000;
 
-        const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length;
+        const showNext = match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length && !stormClosed(st);
         this.nextRing.visible = showNext;
         if (showNext) this.layRing(this.nextRing, st.targetX, st.targetY, st.targetRadius);
         // El de después: solo si el jugador al que se sigue ha leído un Vigía

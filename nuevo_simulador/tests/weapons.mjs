@@ -17,6 +17,7 @@ const { Player } = await js('Player.js');
 const Human = await js('play/Human.js');
 const Loot = await js('Loot.js');
 const { WEAPONS } = await js('constants_utils.js');
+const { shotGap, shotDone } = await js('ballistics.js');
 const { HostSession, GUEST_ID } = await js('play/net/Host.js');
 const { GuestSession } = await js('play/net/Guest.js');
 World.ready = true;
@@ -102,6 +103,29 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     now = t0 + secs * 1000 - 20; tick(m, p); const early = p.inventory.rifle.mag;
     now += 40; tick(m, p);
     ok(early === 0 && p.inventory.rifle.mag === 5 && p.ammoReserve.RIFLE === 3, `${r}: recarga de ${secs} s con munición de fusil`);
+}
+// Cadencia: con el gatillo apretado y la pantalla a 60, 30 o 16 imágenes por segundo, siempre 2,25 disparos por segundo
+for (const fps of [60, 30, 16]) {
+    const m = match(), [p] = m.participants;
+    Human.makeHuman(p); p.held = 'rifle'; p.vx = p.vy = 0; m.alivePlayers = [p]; m.applyHit = () => { };
+    p.inventory = { rifle: gun('PISTOL', 'COMUN', 5), shotgun: null, slot3: null, slot4: null, slot5: null };
+    p.ammoReserve = { RIFLE: 99, SHOTGUN: 0 }; now += 5000;
+    const at = [];
+    for (let k = 0, t0 = now; k < fps * 20; k++) {
+        now = Math.round(t0 + k * 1000 / fps); const n = p._shotSeq || 0;
+        p.inventory.rifle.mag = 5;
+        Human.primary(m, p, { o: [p.x * 8, 1.6, p.y * 8], d: [1, 0, 0] }, now);
+        if ((p._shotSeq || 0) > n) at.push(now);
+    }
+    const rate = (at.length - 1) / (at.at(-1) - at[0]) * 1000;
+    ok(near(rate, 2.25, 0.01), `a ${fps} imágenes por segundo: ${rate.toFixed(3)} disparos por segundo`);
+}
+// Los bots miran la partida cada 50 ms
+{
+    const p = {}; let last = 0, first = 0, n = 0;
+    for (let t = 1000; t < 41000; t += 50) if (t - last >= shotGap(p, 'PISTOL', WEAPONS.PISTOL.fireRate)) { shotDone(p, 'PISTOL', WEAPONS.PISTOL.fireRate, last, t); last = t; first ||= t; n++; }
+    const rate = (n - 1) / (last - first) * 1000;
+    ok(near(rate, 2.25, 0.01), `bots: ${rate.toFixed(3)} disparos por segundo`);
 }
 ok([0, 1].every(ads => near(Human.spreadOf({ ads: !!ads, vx: 0, vy: 0 }, gun('PISTOL')), 0.1, 1e-9)), 'dispersión de 0,1 apuntando y sin apuntar');
 ok(Object.values(WEAPONS.PISTOL.stats).every(s => s.build && s.reload), 'daño a construcciones y recarga en cada rareza');
