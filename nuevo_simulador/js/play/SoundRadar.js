@@ -4,17 +4,17 @@
 // apunta a donde SONÓ (no sigue al rival). Lo alimentan EventSounds.js y PlayView.js justo donde hacen sonar cada cosa.
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" stroke="none">${d}</svg>`;
 const foot = (x, y, r) => `<g transform="translate(${x} ${y}) rotate(${r})"><ellipse cx="0" cy="-2.6" rx="2.6" ry="3.7"/><ellipse cx="0.2" cy="3.7" rx="1.9" ry="2"/></g>`;
+// Colores: rojo, disparos; verde, curarse; blanco, lo demás
 // ms: lo que tarda en apagarse · pr: si hay demasiados, quién se queda
 const KINDS = {
     shot: { ms: 1500, pr: 3, color: '#ff5a4f', icon: svg('<path d="M12 1.5l2.1 6 5.3-3.4-3.2 5.5 6.3 1.4-6.1 2.2 3.6 5.2-5.7-2.5L12 22.5l-2.3-6.6L4 18.4l3.6-5.2-6.1-2.2 6.3-1.4-3.2-5.5 5.3 3.4z"/>') },
-    step: { ms: 1000, pr: 2, color: '#ffd84a', icon: svg(foot(7.5, 14.5, -10) + foot(16.5, 8.5, 10)) },
-    shock: { ms: 1300, pr: 2, color: '#6fe3ff', icon: svg('<path d="M12 3l6.5 7h-4v4h-5v-4h-4zM5 17h14v3H5z"/>') },
-    glide: { ms: 1500, pr: 2, color: '#9bd6ff', icon: svg('<path d="M12 4C6.5 4 2.5 7.6 2 12.5c1.8-1.5 3.7-1.5 5 0 1.3-1.3 3.7-1.3 5 0 1.3-1.3 3.7-1.3 5 0 1.3-1.5 3.2-1.5 5 0C21.5 7.6 17.5 4 12 4zM11.2 13.5h1.6V21h-1.6z"/>') },
-    heal: { ms: 1500, pr: 1, color: '#7ef0a0', icon: svg('<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>') },
-    reload: { ms: 1300, pr: 1, color: '#ffb35a', icon: svg('<path d="M6 21V9l2-5 2 5v12zM14 21V9l2-5 2 5v12z"/>') },
+    step: { ms: 1000, pr: 2, color: '#ffffff', icon: svg(foot(7.5, 14.5, -10) + foot(16.5, 8.5, 10)) },
+    shock: { ms: 1300, pr: 2, color: '#ffffff', icon: svg('<path d="M12 3l6.5 7h-4v4h-5v-4h-4zM5 17h14v3H5z"/>') },
+    glide: { ms: 1500, pr: 2, color: '#ffffff', icon: svg('<path d="M12 4C6.5 4 2.5 7.6 2 12.5c1.8-1.5 3.7-1.5 5 0 1.3-1.3 3.7-1.3 5 0 1.3-1.3 3.7-1.3 5 0 1.3-1.5 3.2-1.5 5 0C21.5 7.6 17.5 4 12 4zM11.2 13.5h1.6V21h-1.6z"/>') },
+    heal: { ms: 1500, pr: 1, color: '#4ade80', icon: svg('<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>') },
+    reload: { ms: 1300, pr: 1, color: '#ffffff', icon: svg('<path d="M6 21V9l2-5 2 5v12zM14 21V9l2-5 2 5v12z"/>') },
 };
-// Lo que te da a ti no va aparte: sale dentro de la flecha roja de daño (PlayView.updateEvents)
-export const HIT_ICON = { shot: KINDS.shot.icon, pick: svg('<path d="M3 8.5C8 3.5 16 3.5 21 8.5l-1.3 1.3c-2-1.6-4.2-2.5-6.4-2.7V21h-2.6V7.1C8.5 7.3 6.3 8.2 4.3 9.8z"/>') };
+// (lo que te da a ti no va aquí: es el arco de daño, PlayView.updateEvents)
 const MATE = '#5aa9ff', MAX = 10;
 const JOIN = 14 * Math.PI / 180;      // dos del mismo tipo más juntos que esto se dibujan como uno
 

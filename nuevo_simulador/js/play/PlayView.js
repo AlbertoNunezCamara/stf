@@ -1,6 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
-import { SoundRadar, HIT_ICON } from './SoundRadar.js';
+import { SoundRadar } from './SoundRadar.js';
 import { EventSounds, HIT_WHIZ } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
@@ -81,8 +81,8 @@ function camKick(p) {
 // ¿Ha sido la última bala del cargador de la pistola?
 const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
-// Con qué te acaba de dar a: 'pick' (picazo) o 'shot' (bala)
-const hitBy = (a) => a.isHuman && a.held === 'PICKAXE' ? 'pick' : 'shot';
+// Aviso de que te han dado: un arco pequeño alrededor de la mira, hacia quien ha sido. Rojo si quita vida, azul si solo escudo
+const HIT_ARC = `<svg viewBox="-44 -138 88 26" fill="none" stroke-linecap="round"><path class="o" d="M-35.8 -125A130 130 0 0 1 35.8 -125"/><path d="M-35.8 -125A130 130 0 0 1 35.8 -125"/></svg>`;
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {
@@ -1654,8 +1654,8 @@ export class PlayView extends Viewer3D {
             if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
             if (a && !storm && L > 0.8 && a.lastWeaponUsed) Sound.whiz(HIT_WHIZ, pan);   // (la bala que te mata, venga de donde venga: a más de 240 m el arma no se oye)
             Sound.eliminated(pan);
-            // La flecha hacia quien te ha dado se queda mientras te vas
-            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 500, by: hitBy(a) });
+            // El arco hacia quien te ha dado se queda mientras te vas
+            if (a && !storm) this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id).concat({ id: a.id, ref: { x: a.x, y: a.y }, at: now + 500, life: true });
         }
     }
 
@@ -1787,7 +1787,7 @@ export class PlayView extends Viewer3D {
             this.seeSound('shot', shooter, n.x, n.y, Sound.shotVolume(n.weapon || (shooter && shooter.lastWeaponUsed), d));
         }
 
-        // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
+        // Daño recibido (no de tormenta): viñeta roja y sonido
         const total = p.hp + p.shield + (p.extraShield || 0);
         if (total < ev.total - 0.5 && p.alive && now - (p.lastStormDamageTime || 0) > 200) {
             ev.hurtAt = now;
@@ -1796,22 +1796,25 @@ export class PlayView extends Viewer3D {
             if (a) {
                 const dx = a.x - p.x, dy = a.y - p.y, L = Math.hypot(dx, dy) || 1;
                 pan = (rx * dx + ry * dy) / L;
-                this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id);
-                this.dmgMarks.push({ id: a.id, ref: a, at: now, by: hitBy(a) });
-                if (this.radar) this.radar.drop('shot', a.id);   // (ya sale en la flecha)
             }
             if (this.mateCam) Sound.hurt(pan, ev.total - total);   // (lo tuyo: ownHits)
         }
         ev.total = total;
-        // Las flechas apuntan al rival y se recolocan al girar la cámara
+        // Te ha dado otro jugador, con lo que sea (tormenta, surge y caídas no cambian lastAttackerTime): su arco, que apunta
+        // a él y se recoloca al girar la cámara
+        const by = p.lastAttacker && typeof p.lastAttacker === 'object' ? p.lastAttacker : null, hitT = p.lastAttackerTime || 0;
+        if (by && hitT && ev.hitT !== undefined && hitT !== ev.hitT && p.alive) {
+            this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== by.id);
+            this.dmgMarks.push({ id: by.id, ref: by, at: now, life: !!p.isKnocked || p.hp < ev.hp - 0.5 });
+            if (this.radar) this.radar.drop('shot', by.id);   // (con el arco basta)
+        }
+        ev.hitT = hitT; ev.hp = p.hp;
         this.dmgMarks = (this.dmgMarks || []).filter(m => now - m.at < 1400);
         this.el.dmg.innerHTML = this.dmgMarks.map(m => {
             const dx = m.ref.x - p.x, dy = m.ref.y - p.y, L = Math.hypot(dx, dy) || 1;
             const ang = Math.atan2((rx * dx + ry * dy) / L, (fx * dx + fy * dy) / L) * 180 / Math.PI;
-            const op = Math.min(1, 1 - (now - m.at) / 1400).toFixed(2);
-            // (con los sonidos en pantalla, dentro de la flecha va lo que te ha dado: bala o picazo)
-            if (Controls.seeSounds()) return `<i class="by" style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"><span style="transform:rotate(${-ang.toFixed(0)}deg)">${HIT_ICON[m.by]}</span></i>`;
-            return `<i style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}"></i>`;
+            const op = Math.min(1, 1.6 * (1 - (now - m.at) / 1400)).toFixed(2);
+            return `<i class="${m.life ? 'life' : 'shield'}" style="transform:rotate(${ang.toFixed(0)}deg);opacity:${op}">${HIT_ARC}</i>`;
         }).join('');
         const gone = !p.alive && this._death && this._death.at ? now - this._death.at : -1;      // (eliminado: el fogonazo rojo aguanta medio segundo)
         const hurtK = gone >= 0 ? Math.max(0, Math.min(1.15, 1.15 - (gone - 500) / 600)) : Math.max(0, 1 - (now - ev.hurtAt) / 600);
@@ -1945,7 +1948,7 @@ export class PlayView extends Viewer3D {
     seeSound(kind, e, x, y, vol) {
         const p = this._ear;
         if (!p || !this.radar || !Controls.seeSounds()) return;
-        if (kind === 'shot' && e && (this.dmgMarks || []).some(m => m.id === e.id)) return;   // (te está dando: sale en la flecha de daño)
+        if (kind === 'shot' && e && (this.dmgMarks || []).some(m => m.id === e.id)) return;   // (te está dando: ya sale su arco)
         this.radar.heard(kind, x, y, vol, { id: e ? e.id : 0, mate: !!e && p.team != null && e.team === p.team });
     }
 

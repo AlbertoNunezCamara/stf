@@ -184,7 +184,10 @@
 /* Viñeta (daño / tormenta) e indicador de dirección del daño */
 .ph-vig { position: absolute; inset: 0; pointer-events: none; }
 .ph-dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-.ph-dmg i { position: absolute; left: -12px; top: -130px; width: 0; height: 0; border-left: 12px solid transparent; border-right: 12px solid transparent; border-bottom: 22px solid rgba(239, 68, 68, 0.95); transform-origin: 12px 130px; filter: drop-shadow(0 0 4px #000); }
+.ph-dmg i { position: absolute; left: -44px; top: -138px; width: 88px; height: 26px; transform-origin: 44px 138px; }
+.ph-dmg svg { display: block; width: 100%; height: 100%; stroke: #ff3b3b; stroke-width: 7; }
+.ph-dmg .shield svg { stroke: #38a8ff; }
+.ph-dmg .o { stroke: rgba(0, 0, 0, 0.45); stroke-width: 10; }
 
 /* Punto de mira por arma: cruz (carabina), cuatro esquinas (escopeta), punto (piqueta/objetos) */
 /* Escopeta: cuatro esquinas de un cuadrado (huecos arriba, abajo y a los lados) del tamaño de la
@@ -364,6 +367,4 @@
 /* Sonidos de los demás dibujados alrededor de la mira (opción de accesibilidad, SoundRadar.js) */
 .ph-sounds { --r: min(25vh, 25vw); position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
 .sr-mark { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; }
-.sr-mark svg, .ph-dmg i.by svg { display: block; width: 100%; height: 100%; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 1.2px; }
-.ph-dmg i.by { left: -18px; top: -150px; width: 36px; height: 54px; border: 0; background: rgba(239, 68, 68, 0.9); clip-path: polygon(50% 0, 100% 100%, 50% 90%, 0 100%); transform-origin: 18px 150px; filter: none; }
-.ph-dmg i.by span { position: absolute; left: 10px; bottom: 7px; width: 16px; height: 16px; color: #fff; }
+.sr-mark svg { display: block; width: 100%; height: 100%; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 1.2px; }
