@@ -90,7 +90,9 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
         Human.primary(m, p, { o: [p.x * 8, eye, p.y * 8], d: v.map(k => k / L) }, now);
         return hits[0];
     };
-    now += 2000;
+    now += 2000; p._equipAt = now;
+    ok(shot(20) === undefined && (now = p._equipAt + 960, shot(20) !== undefined), `${r}: 0,97 s en sacarla`);
+    p.inventory.rifle.mag = 5; p._ammo.PISTOL = 5; now += 2000;
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
     ok(near(shot(60), dmg) && near(shot(175), dmg * 0.95), `${r}: entera a 60 m y al 95 % a 175 m`);
@@ -101,6 +103,7 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     now += 40; tick(m, p);
     ok(early === 0 && p.inventory.rifle.mag === 5 && p.ammoReserve.RIFLE === 3, `${r}: recarga de ${secs} s con munición de fusil`);
 }
+ok([0, 1].every(ads => near(Human.spreadOf({ ads: !!ads, vx: 0, vy: 0 }, gun('PISTOL')), 0.1, 1e-9)), 'dispersión de 0,1 apuntando y sin apuntar');
 ok(Object.values(WEAPONS.PISTOL.stats).every(s => s.build && s.reload), 'daño a construcciones y recarga en cada rareza');
 
 console.log('En red');

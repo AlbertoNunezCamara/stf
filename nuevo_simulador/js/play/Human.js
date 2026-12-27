@@ -23,7 +23,8 @@ export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, rel
 // Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
 export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
 const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9, PISTOL: 2.25 };         // disparos por segundo
-const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350, PISTOL: 250 };               // al sacar el arma, lo que tarda en poder disparar
+const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
+export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PISTOL: PISTOL_M, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
@@ -119,7 +120,7 @@ export function spreadOf(p, w, now = Date.now()) {
     const air = p.airborne ? 1 : 0;
     const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
     if (w.type === 'SHOTGUN') return shotgunSpread({ ads: p.ads, moving, air, crouch: p.crouched });
-    if (w.type === 'PISTOL') return pistolSpread({ ads: p.ads, moving, air, crouch: p.crouched });
+    if (w.type === 'PISTOL') return pistolSpread(WEAPONS.PISTOL.spread, { moving, air, crouch: p.crouched });
     const b = bloomOf(p, now);
     return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
@@ -1053,7 +1054,7 @@ function shoot(match, p, w, ray, now) {
     if (isReloading(p, t)) return;
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
     const shotAt = p._shotAt || (p._shotAt = {});
-    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < EQUIP_MS[t]) return;
+    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < equipMs(t)) return;
     const mag = Loot.magOf(p, w);
     if (mag <= 0) {
         if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }

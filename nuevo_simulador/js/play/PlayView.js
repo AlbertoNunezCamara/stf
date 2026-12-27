@@ -8,7 +8,7 @@ import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { GUNS, isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
 import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
-import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
+import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
@@ -65,8 +65,16 @@ const placeAt = (x, y) => {
 };
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-// Retroceso de la cámara al disparar (rad)
-const CAM_KICK = { RIFLE: 0.011, SHOTGUN: 0.065, PISTOL: 0.045 };
+// Retroceso de la cámara al disparar (rad): [hacia arriba, a cada lado como mucho]. La pistola, el de su rareza
+// (WEAPONS: recoil y recoilH, en grados), igual apuntando que sin apuntar
+const CAM_KICK = { RIFLE: 0.011, SHOTGUN: 0.065 };
+function camKick(p) {
+    const cfg = WEAPONS[p.lastWeaponUsed], w = Human.heldWeapon(p), rad = Math.PI / 180;
+    const st = cfg && cfg.recoilH != null && (cfg.stats[w && w.type === cfg.type ? w.rarity : 'COMUN'] || cfg.stats.COMUN);
+    if (st) return [st.recoil * rad, cfg.recoilH * rad];
+    const k = (CAM_KICK[p.lastWeaponUsed] || CAM_KICK.RIFLE) * (p.ads ? 0.6 : 1);
+    return [k, k * 0.4];
+}
 // ¿Ha sido la última bala del cargador de la pistola?
 const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
@@ -571,16 +579,19 @@ export class PlayView extends Viewer3D {
         const cs = this._cam || (this._cam = { dist: null, side: 0.75, up: 1.9, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
+        // Lo rápido que se abre y se cierra la mira: el arma que lleva su tiempo (WEAPONS.ads) lo cumple; las demás, el de siempre
+        const gunNow = !p.isFlying && !p.inBus ? Human.heldWeapon(p) : null, adsT = gunNow && WEAPONS[gunNow.type].ads;
+        const aimRate = (k) => adsT ? 3 / adsT : k;   // (en ese tiempo hace el 95 % del recorrido)
         if (p.inBus && this.bus.visible) {
             focus = this.bus.position.clone().add(new THREE.Vector3(0, 6, 0));
             dist = CAM_DIST_BUS;
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(12);
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(aimRate(12));
             // Agachado o deslizándose la cámara baja con el personaje
             const low = p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
-            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(12);
+            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(aimRate(12));
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
@@ -597,7 +608,7 @@ export class PlayView extends Viewer3D {
         // Distancia deseada suavizada (apuntar / dejar de apuntar / saltar del dirigible)
         if (!p.inBus) {
             if (cs.base == null) cs.base = dist;
-            cs.base += (dist - cs.base) * ease(14);
+            cs.base += (dist - cs.base) * ease(aimRate(14));
             dist = cs.base;
         } else cs.base = null;
         // Acercar la cámara si el terreno se mete entre ella y el jugador
@@ -636,7 +647,7 @@ export class PlayView extends Viewer3D {
         // (y un poco más al esprintar o deslizarse)
         const fov = p.inBus ? FOV.bus : p.isFlying ? (p.glider ? FOV.glide : FOV.dive) : aimCam ? FOV.aim : p.sliding ? FOV.slide : p.sprinting ? FOV.sprint : FOV.base;
         if (Math.abs(this.camera.fov - fov) > 0.2) {
-            this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
+            this.camera.fov += (fov - this.camera.fov) * (adsT ? ease(aimRate(14)) : Math.min(1, dt * 14));
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
@@ -1590,9 +1601,9 @@ export class PlayView extends Viewer3D {
             ev.shot = p.lastShotTime;
             Sound.shot(p.lastWeaponUsed, 0, 0, lastRound(p));
             const sg = !!(GUNS[p.lastWeaponUsed] || GUNS.RIFLE).kick.flash;   // (escopeta y pistola: fogonazo grande)
-            const k = (CAM_KICK[p.lastWeaponUsed] || CAM_KICK.RIFLE) * (p.ads ? 0.6 : 1);
-            this.kick += k;
-            this.kickYaw += (Math.random() - 0.5) * k * 0.8;
+            const [up, side] = camKick(p);
+            this.kick += up;
+            this.kickYaw += (Math.random() * 2 - 1) * side;
             const mine = !this.spectating, from = mine && this.muzzleOf(p) ? this._muzzle : null;   // (también para el invitado online, que no simula sus disparos)
             if (from) {
                 const a = this.actors.get(p.id), d = this.camera.getWorldDirection(new THREE.Vector3());
