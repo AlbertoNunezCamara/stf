@@ -5,10 +5,10 @@ import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
-import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
+import { GUNS, isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
 import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
-import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
+import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
@@ -34,7 +34,7 @@ const FOV = { base: 50.5, aim: 36, sprint: 53, slide: 55, glide: 58, dive: 70, b
 // Acciones (js/play/controls.js) -> posición de la barra (0-4, según el orden del jugador) / piqueta
 const SLOT_ACTS = { rifle: 0, shotgun: 1, slot3: 2, slot4: 3, slot5: 4, pickaxe: 'PICKAXE' };
 const POS_ACTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];   // acción (tecla) de cada posición
-const AMMO_NAMES = { RIFLE: 'Munición de fusil', SHOTGUN: 'Munición de escopeta' };
+const AMMO_NAMES = { RIFLE: 'Munición de fusil y pistola', SHOTGUN: 'Munición de escopeta' };
 const BUILD_ACTS = { wall: 'wall', floor: 'floor', ramp: 'ramp', cone: 'cone' };
 const BUILD_NAMES = { wall: 'Muro', floor: 'Suelo', ramp: 'Rampa', cone: 'Tejado' };
 const BUILD_ORDER = ['wall', 'floor', 'ramp', 'cone'];
@@ -64,6 +64,19 @@ const placeAt = (x, y) => {
     return best;
 };
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+// Retroceso de la cámara al disparar (rad): [hacia arriba, a cada lado como mucho]. La pistola, el de su rareza
+// (WEAPONS: recoil y recoilH, en grados), igual apuntando que sin apuntar
+const CAM_KICK = { RIFLE: 0.011, SHOTGUN: 0.065 };
+function camKick(p) {
+    const cfg = WEAPONS[p.lastWeaponUsed], w = Human.heldWeapon(p), rad = Math.PI / 180;
+    const st = cfg && cfg.recoilH != null && (cfg.stats[w && w.type === cfg.type ? w.rarity : 'COMUN'] || cfg.stats.COMUN);
+    if (st) return [st.recoil * rad, cfg.recoilH * rad];
+    const k = (CAM_KICK[p.lastWeaponUsed] || CAM_KICK.RIFLE) * (p.ads ? 0.6 : 1);
+    return [k, k * 0.4];
+}
+// ¿Ha sido la última bala del cargador de la pistola?
+const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {
@@ -458,8 +471,6 @@ export class PlayView extends Viewer3D {
             v.held = slot || 'PICKAXE';
         }
         if (!v.materials) v.materials = {};
-        v._ammo = { ...mate._ammo };       // (los bots no tienen cargador hasta que disparan)
-        for (const w of [mate.inventory?.rifle, mate.inventory?.shotgun]) if (w && v._ammo[w.type] == null) v._ammo[w.type] = w.mag ?? Human.MAGS[w.type].size;
         if (!v.inventory) v.inventory = {};
         return v;
     }
@@ -568,16 +579,19 @@ export class PlayView extends Viewer3D {
         const cs = this._cam || (this._cam = { dist: null, side: 0.75, up: 1.9, fy: null, bus: false });
         const ease = (k) => 1 - Math.exp(-dt * k);
         const aimCam = this.aiming && !p.isFlying && !p.inBus;
+        // Lo rápido que se abre y se cierra la mira: el arma que lleva su tiempo (WEAPONS.ads) lo cumple; las demás, el de siempre
+        const gunNow = !p.isFlying && !p.inBus ? Human.heldWeapon(p) : null, adsT = gunNow && WEAPONS[gunNow.type].ads;
+        const aimRate = (k) => adsT ? 3 / adsT : k;   // (en ese tiempo hace el 95 % del recorrido)
         if (p.inBus && this.bus.visible) {
             focus = this.bus.position.clone().add(new THREE.Vector3(0, 6, 0));
             dist = CAM_DIST_BUS;
             cs.bus = true; cs.fy = null;
         } else if (a) {
             // Hombro: más pegado y algo más bajo al apuntar; centrado en el aire
-            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(12);
+            cs.side += ((p.isFlying ? 0.4 : aimCam ? 0.6 : 0.75) - cs.side) * ease(aimRate(12));
             // Agachado o deslizándose la cámara baja con el personaje
             const low = p.isKnocked && p.carriedBy == null ? 0.95 : p.sliding ? 0.75 : p.crouched && !p.airborne ? 0.5 : 0;
-            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(12);
+            cs.up += ((aimCam ? 1.7 : 1.9) - low - cs.up) * ease(aimRate(12));
             // Altura del foco con un poco de retraso (escalones, saltos y aterrizajes sin tirones),
             // pero sin quedarse atrás más de 1,2 m
             const ty = a.pos.y + cs.up;
@@ -594,7 +608,7 @@ export class PlayView extends Viewer3D {
         // Distancia deseada suavizada (apuntar / dejar de apuntar / saltar del dirigible)
         if (!p.inBus) {
             if (cs.base == null) cs.base = dist;
-            cs.base += (dist - cs.base) * ease(14);
+            cs.base += (dist - cs.base) * ease(aimRate(14));
             dist = cs.base;
         } else cs.base = null;
         // Acercar la cámara si el terreno se mete entre ella y el jugador
@@ -633,7 +647,7 @@ export class PlayView extends Viewer3D {
         // (y un poco más al esprintar o deslizarse)
         const fov = p.inBus ? FOV.bus : p.isFlying ? (p.glider ? FOV.glide : FOV.dive) : aimCam ? FOV.aim : p.sliding ? FOV.slide : p.sprinting ? FOV.sprint : FOV.base;
         if (Math.abs(this.camera.fov - fov) > 0.2) {
-            this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 14);
+            this.camera.fov += (fov - this.camera.fov) * (adsT ? ease(aimRate(14)) : Math.min(1, dt * 14));
             this.camera.updateProjectionMatrix();
         }
         this.controls.target.copy(focus);
@@ -724,7 +738,7 @@ export class PlayView extends Viewer3D {
             if (!p.isFlying && !p.isShockwaving) {
                 // Brazos: arma a dos manos que sigue la mirada, retroceso, recarga y golpes de pico
                 const item = a.heldKind;
-                const w = item === 'RIFLE' || item === 'SHOTGUN' ? item : null;
+                const w = isGun(item) ? item : null;
                 const swingAge = now - (p._swingAt || 0);
                 poseUpper(a, {
                     item, swing: sw, dt,
@@ -1176,18 +1190,18 @@ export class PlayView extends Viewer3D {
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
+        // Con los cinco huecos llenos se cambia por lo que tengas en la mano
+        const swap = (what) => {
+            if (Human.hasRoom(p, l)) return `Pulsa ${k} para coger ${what}`;
+            const h = p.inventory[p.held];
+            if (!Human.canSwap(p)) return `${what}: inventario lleno, ten en la mano lo que quieras cambiar`;
+            return `Pulsa ${k} para coger ${what} (sueltas ${esc(ITEM_NAMES[h.type || h.key] || h.key)}${h.rarity ? ' ' + esc((RARITY[h.rarity] || RARITY.COMUN).name.toLowerCase()) : ''})`;
+        };
         if (l.type === 'ITEM') {
-            const full = !['slot3', 'slot4', 'slot5'].some(s => !p.inventory[s] || p.inventory[s].key === l.name);
-            const held = p.inventory[p.held];
-            const swap = full && held && held.key ? ` (cambiar por ${esc(ITEM_NAMES[held.key] || held.key)})` : (full ? ' · inventario lleno' : '');
-            return `Pulsa ${k} para coger ${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}${swap}`;
+            return swap(`${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}`);
         }
         const r = RARITY[l.rarity] || RARITY.COMUN;
-        const cur = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
-        const name = `<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`;
-        const slot = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
-        if (cur && !Human.canSwapWeapon(p, slot)) return `${name}: ten ${l.type === 'RIFLE' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${l.type === 'RIFLE' ? 'lo' : 'la'}`;
-        return `Pulsa ${k} para coger ${name}` + (cur ? ` (sueltas la ${esc((RARITY[cur.rarity] || RARITY.COMUN).name.toLowerCase())})` : '');
+        return swap(`<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`);
     }
 
     // ---------- Inventario: arrastrar para reordenar la barra, clic derecho o botón para tirar ----------
@@ -1288,7 +1302,7 @@ export class PlayView extends Viewer3D {
                 col = r ? r.color : '#94a3b8';
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
                     + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
-                    + `<span class="qty">${r ? `${p._ammo[k]}<small>/${res[k] || 0}</small>` : '×' + it.count}</span>`;
+                    + `<span class="qty">${r ? `${Loot.magOf(p, it)}<small>/${res[Loot.ammoType(k)] || 0}</small>` : '×' + it.count}</span>`;
                 full = true;
             }
             return `<div class="ph-inv-slot ${this._pickPos === i ? 'sel' : ''} ${p.held === s ? 'on' : ''}" draggable="${full}" data-pos="${i}" style="--rar:${col}">
@@ -1300,7 +1314,7 @@ export class PlayView extends Viewer3D {
                 <div class="amount"><b>${have}</b><small>/ ${cap}</small></div>
                 <div class="bar"><i style="width:${Math.min(100, have / cap * 100).toFixed(0)}%"></i></div></div>`;
         const ammo = ['RIFLE', 'SHOTGUN'].map(t =>
-            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil de asalto' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
+            card('ammo', t, 'AMMO_' + t, t === 'RIFLE' ? 'Fusil y pistola' : 'Escopeta', res[t] || 0, Loot.AMMO_CAP[t])).join('');
         const mats = ['wood', 'stone', 'metal'].map(m =>
             card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
@@ -1404,7 +1418,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = Human.isReloading(p, k) ? '⟳ recargando' : `${p._ammo ? p._ammo[k] ?? '–' : '–'} · ${Loot.ammoOf(p)[k] || 0}`;
+                        sub = p.held === s && Human.isReloading(p, k) ? '⟳ recargando' : `${Loot.magOf(p, it)} · ${Loot.ammoOf(p)[Loot.ammoType(k)] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -1486,14 +1500,14 @@ export class PlayView extends Viewer3D {
         // Recarga (anillo) y munición junto a la mira
         let ammo = '', ring = '';
         if (w) {
-            const t = w.type, mag = Human.MAGS[t];
+            const t = w.type, left = Loot.magOf(p, w);
             if (Human.isReloading(p, t)) {
-                const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / mag.reload));
+                const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / Human.reloadMs(w)));
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
-            } else if (p._ammo && p._ammo[t] != null) {
-                const low = p._ammo[t] <= Math.ceil(mag.size * 0.2);
-                const res = Loot.ammoOf(p)[t] || 0;
-                ammo = `<span class="${low ? 'low' : ''}">${p._ammo[t]}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
+            } else {
+                const low = left <= Math.ceil(Human.MAGS[t].size * 0.2);
+                const res = Loot.ammoOf(p)[Loot.ammoType(t)] || 0;
+                ammo = `<span class="${low ? 'low' : ''}">${left}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
             }
         }
         this.el.reload.style.display = ring ? 'block' : 'none';
@@ -1576,7 +1590,7 @@ export class PlayView extends Viewer3D {
         const dmg = down ? (o.ko ? 0 : o.total) : o.total - s.total;
         if (dmg > 0.5 && !storm && !(o.ko && s.ko)) Sound.hurt(pan, dmg);
         if (!s.alive) {
-            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, Math.max(0.55, Math.min(0.9, 1.4 / (1 + L / 2.5))), pan);   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
+            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
             Sound.eliminated(pan);
         }
     }
@@ -1585,11 +1599,11 @@ export class PlayView extends Viewer3D {
         const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield + (p.extraShield || 0), noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
             ev.shot = p.lastShotTime;
-            Sound.shot(p.lastWeaponUsed, 1, 0);
-            const sg = p.lastWeaponUsed === 'SHOTGUN';
-            const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
-            this.kick += k;
-            this.kickYaw += (Math.random() - 0.5) * k * 0.8;
+            Sound.shot(p.lastWeaponUsed, 0, 0, lastRound(p));
+            const sg = !!(GUNS[p.lastWeaponUsed] || GUNS.RIFLE).kick.flash;   // (escopeta y pistola: fogonazo grande)
+            const [up, side] = camKick(p);
+            this.kick += up;
+            this.kickYaw += (Math.random() * 2 - 1) * side;
             const mine = !this.spectating, from = mine && this.muzzleOf(p) ? this._muzzle : null;   // (también para el invitado online, que no simula sus disparos)
             if (from) {
                 const a = this.actors.get(p.id), d = this.camera.getWorldDirection(new THREE.Vector3());
@@ -1641,7 +1655,7 @@ export class PlayView extends Viewer3D {
         ev.chest = !!p.isOpeningChest;
         // Recarga, sin munición, cambio de arma, escudo roto, planeador y aterrizaje
         const rl = p._reloadUntil || {};
-        for (const t of ['RIFLE', 'SHOTGUN']) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
+        for (const t of Object.keys(GUNS)) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
         if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
         ev.dry = p._dryAt || 0;
         if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();
@@ -1690,15 +1704,19 @@ export class PlayView extends Viewer3D {
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
         const yaw = this.look.yaw;
         const fx = -Math.sin(yaw), fy = -Math.cos(yaw), rx = Math.cos(yaw), ry = -Math.sin(yaw);
-        let heard = 0, newest = ev.noiseT;
+        let newest = ev.noiseT;
+        const shots = [];
         for (const n of match.noises || []) {
             if (n.t <= ev.noiseT) continue;
             if (n.t > newest) newest = n.t;
             if (n.kind !== 'shot' || n.id === p.id) continue;
             const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
-            if (d > 45 || heard++ > 6) continue;
+            shots.push({ n, d, pan: d > 0.01 ? (rx * dx + ry * dy) / d : 0 });
+        }
+        // (si coinciden muchos, los más cercanos; el alcance de cada arma, en Sound.SHOT_R)
+        for (const { n, d, pan } of shots.sort((a, b) => a.d - b.d).slice(0, 7)) {
             const shooter = match.participants.find(o => o.id === n.id);
-            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.max(this.shotAtMe(n, shooter, p, now) ? 0.5 : 0, Math.min(0.9, 1.4 / (1 + d / 2.5))), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+            Sound.shot(n.weapon || (shooter && shooter.lastWeaponUsed), d, pan, n.last || !!shooter && lastRound(shooter));
         }
         ev.noiseT = newest;
 
@@ -1735,8 +1753,8 @@ export class PlayView extends Viewer3D {
     updatePickups(p, now) {
         const inv = p.inventory || {};
         const sig = {};
-        for (const s of ['rifle', 'shotgun']) sig[s] = inv[s] ? inv[s].type + '|' + inv[s].rarity : '';
-        for (const s of ['slot3', 'slot4', 'slot5']) if (inv[s]) sig['i:' + inv[s].key] = (sig['i:' + inv[s].key] || 0) + inv[s].count;
+        // (armas, w:tipo|rareza; consumibles, i:nombre: en cualquier hueco y aunque se repitan)
+        for (const s of Loot.SLOTS) if (inv[s]) { const e = inv[s], k = e.type ? `w:${e.type}|${e.rarity}` : 'i:' + e.key; sig[k] = (sig[k] || 0) + (e.type ? 1 : e.count); }
         for (const m of ['wood', 'stone', 'metal']) sig['m:' + m] = Math.floor((p.materials || {})[m] || 0);
         const res = Loot.ammoOf(p);
         for (const t of ['RIFLE', 'SHOTGUN']) sig['a:' + t] = res[t] || 0;
@@ -1745,11 +1763,12 @@ export class PlayView extends Viewer3D {
         this.picks = (this.picks || []).filter(x => now - x.at < 2600);
         if (old && p.alive) {
             const add = (text, col, icon = '') => { this.picks.push({ text, col, icon, at: now }); if (this.picks.length > 4) this.picks.shift(); };
-            for (const s of ['rifle', 'shotgun']) if (sig[s] && sig[s] !== old[s]) {
+            for (const key of Object.keys(sig)) if (key.startsWith('w:') && sig[key] > (old[key] || 0)) {
                 Sound.pickup();
-                const it = inv[s], r = RARITY[it.rarity] || RARITY.COMUN;
-                const pos = (p.slotOrder || []).indexOf(s);
-                add(`${ITEM_NAMES[it.type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(it.type, 'pk-img'));
+                const [type, rarity] = key.slice(2).split('|'), r = RARITY[rarity] || RARITY.COMUN;
+                // (la tecla del hueco donde ha caído; si hay dos iguales, la última de la barra)
+                const pos = POS_ACTS.map((a, i) => inv[Human.slotAt(p, i)]).findLastIndex(e => e && e.type === type && e.rarity === rarity);
+                add(`${ITEM_NAMES[type]} ${r.name.toLowerCase()} · ${Controls.keyOf(POS_ACTS[pos] || 'rifle')}`, r.color, itemIconHtml(type, 'pk-img'));
             }
             for (const key of Object.keys(sig)) if (key.startsWith('i:') && sig[key] > (old[key] || 0)) {
                 const k = key.slice(2);
@@ -1772,11 +1791,6 @@ export class PlayView extends Viewer3D {
             }
         }
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
-    }
-
-    // ¿Ese disparo va a por ti? (se oye bien aunque venga de lejos)
-    shotAtMe(n, shooter, p, now) {
-        return n.target === p.id || !!shooter && p.lastAttacker === shooter && now - (p.lastDamageTime || 0) < 1500;
     }
 
     // Tus pasos, flojitos (los de los demás: EventSounds.steps)

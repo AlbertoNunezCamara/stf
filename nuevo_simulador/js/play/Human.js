@@ -12,17 +12,21 @@ import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
-import { rifleFalloff, PELLETS, shotgunSpread, pelletDamage } from '../ballistics.js';   // (las mismas que los bots)
+import * as LongGun from '../ai/LongGun.js';
+import { MAGS, rifleFalloff, PELLETS, shotgunSpread, pelletDamage, pistolFalloff, pistolSpread, PISTOL_M } from '../ballistics.js';   // (las mismas que los bots)
 import { isDown } from './controls.js';
-import { WEAPONS, ITEMS, SPOT_COORDS } from '../constants_utils.js';
+import { WEAPONS, ITEMS, RARITIES, SPOT_COORDS } from '../constants_utils.js';
 
 const S = 8;
 export const BUS_ALT = 420;                // m: altura del dirigible (Viewer3D la dibuja igual)
 export const HUMAN_ID = 999999;          // id del jugador humano en partidas y torneos
-export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };
-const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo
-const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar
-const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
+export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
+// Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
+export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
+const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9, PISTOL: 2.25 };         // disparos por segundo
+const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
+export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
+const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PISTOL: PISTOL_M, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
 // Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
 const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
 export const gliderAt = (p) => p.gliderAt || GLIDER_AT;    // (en Reload, más abajo: Reload.js)
@@ -40,7 +44,7 @@ export const MANTLE_REACH = 4.3;                                 // m por encima
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
 export const eyeHeight = (p) => p.sliding ? 0.68 : p.crouched ? 0.85 : 1.23;   // (jugadores al 72 %)
-const SLOTS = ['PICKAXE', 'rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
+const SLOTS = ['PICKAXE', ...Loot.SLOTS];
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
@@ -117,6 +121,7 @@ export function spreadOf(p, w, now = Date.now()) {
     const air = p.airborne ? 1 : 0;
     const ck = p.crouched && !p.airborne ? 0.75 : 1;       // agachado: más preciso
     if (w.type === 'SHOTGUN') return shotgunSpread({ ads: p.ads, moving, air, crouch: p.crouched });
+    if (w.type === 'PISTOL') return pistolSpread(WEAPONS.PISTOL.spread, { moving, air, crouch: p.crouched });
     const b = bloomOf(p, now);
     return ck * (p.ads
         ? 0.1 + b * 1.1 + (moving ? 0.35 : 0) + air * 1.6
@@ -135,15 +140,46 @@ export function makeHuman(p) {
     p.input = { dx: 0, dy: 0, sprint: false, jump: false };
     p.crouched = false; p.sliding = false; p.sprinting = false;
     p._slide = null; p._mantle = null; p._crouchQueued = 0;
-    p._ammo = { RIFLE: 0, SHOTGUN: 0 };   // cargador de cada arma (lo trae el arma al cogerla)
+    p._ammo = { RIFLE: 0, SHOTGUN: 0, PISTOL: 0 };   // copia del cargador del arma en la mano, por tipo (sonidos y vista); el de verdad va en cada arma: w.mag
     p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };
     // Orden de la barra de objetos (posiciones 1-5): se puede reordenar desde el inventario
-    p.slotOrder = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
+    p.slotOrder = [...Loot.SLOTS];
     p.shootTarget = null;
     p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
     Builds.restoreMap();   // partida nueva: los edificios del mapa vuelven a estar enteros
     World.doors?.closeAll();   // y con todas las puertas cerradas (Towns3D)
     return p;
+}
+
+// Partidas en red: el jugador de un invitado pasa a la IA (se ha ido) y vuelve a sus mandos (se conecta otra vez).
+// La IA solo sabe llevar un fusil, una escopeta y tres consumibles, cada cosa en su hueco (Loot.SLOTS): se le
+// ordena así, y lo que no le cabe cae a sus pies.
+export function toBot(match, p) {
+    p.isHuman = false;
+    p._reloadUntil = {};
+    const old = Loot.SLOTS.map(s => p.inventory && p.inventory[s]).filter(Boolean);
+    if (!old.length) return;
+    const inv = { rifle: null, shotgun: null, slot3: null, slot4: null, slot5: null }, rest = [];
+    const rank = (e) => Object.keys(RARITIES).indexOf(e.rarity);
+    p.isHuman = true;                              // (sus balas, las de cada arma)
+    // (entre fusil y pistola, la que prefiera él como bot)
+    for (const e of old.sort((a, b) => LongGun.isLong(b.type) - LongGun.isLong(a.type) || (LongGun.isLong(a.type) ? LongGun.value(p, b) - LongGun.value(p, a) : rank(b) - rank(a)))) {
+        const s = e.type === 'RIFLE' || e.type === 'PISTOL' ? 'rifle' : e.type === 'SHOTGUN' ? 'shotgun' : e.key ? ['slot3', 'slot4', 'slot5'].find(k => !inv[k]) : null;
+        if (!s || inv[s]) { rest.push(Loot.asLoot(p, e)); continue; }
+        inv[s] = e;
+        if (e.type) p._ammo[e.type] = Loot.magOf(p, e);
+    }
+    p.isHuman = false;
+    p.inventory = inv;
+    p.isHealing = false; p.activeHealItem = null; p.waitTime = 0;   // (la cura que usaba puede haber cambiado de hueco)
+    if (match && p.alive) for (const l of rest) Loot.drop(match, p.x, p.y, footZ(p), l, 0.3);
+}
+export function toHuman(p) {
+    for (const s of Loot.SLOTS) { const w = p.inventory && p.inventory[s]; if (w && w.type) w.mag = Loot.magOf(p, w); }
+    p.isHuman = true;
+    p._reloadUntil = {};
+    p.input = { dx: 0, dy: 0, sprint: false, jump: false };
+    p.shootTarget = null;
 }
 
 // ---------- Modo Reload (js/Reload.js) ----------
@@ -254,13 +290,13 @@ export function tick(p, match, dt, now, storm, bus) {
     if (p.held !== 'PICKAXE' && !p.inventory[p.held] && !p.isHealing) { p.held = 'PICKAXE'; p._switchAt = now; }
 
     // Recarga
-    for (const t of ['RIFLE', 'SHOTGUN']) {
-        if (p._reloadUntil && p._reloadUntil[t] && now >= p._reloadUntil[t]) {
-            // La recarga sale de la reserva (Loot.js: tope de 500 de fusil y 100 de escopeta)
-            const res = Loot.ammoOf(p), k = Math.min(MAGS[t].size - p._ammo[t], res[t] || 0);
-            p._ammo[t] += k; res[t] -= k;
-            p._reloadUntil[t] = 0;
-        }
+    const rw = heldWeapon(p);   // (solo se recarga la que llevas en la mano: al cambiar se corta)
+    if (rw && isReloading(p, rw.type) && now >= p._reloadUntil[rw.type]) {
+        // La recarga sale de la reserva (Loot.js: tope de 500 de fusil y 100 de escopeta)
+        const res = Loot.ammoOf(p), a = Loot.ammoType(rw.type), mag = Loot.magOf(p, rw);
+        const k = Math.max(0, Math.min(MAGS[rw.type].size - mag, res[a] || 0));
+        setMag(p, rw, mag + k); res[a] -= k;
+        p._reloadUntil[rw.type] = 0;
     }
 
     // Munición y consumibles que ya llevas: se cogen solos al pasar por encima (si caben)
@@ -865,14 +901,15 @@ function mantleStep(p, now) {
 // cambiar de arma o de material sí son locales y viajan con su estado).
 export function selectSlot(p, slot) {
     if (!SLOTS.includes(slot) || p.held === slot) return;
-    if (slot !== 'PICKAXE' && slot !== 'rifle' && slot !== 'shotgun' && !p.inventory[slot]) return;
-    if ((slot === 'rifle' || slot === 'shotgun') && !p.inventory[slot]) return;
+    if (slot !== 'PICKAXE' && !p.inventory[slot]) return;
     if (p.isHealing) cancelHeal(p);
     // Cambiar de arma corta la recarga de la que guardas (hay que acabarla con ella en la mano)
     const prev = heldWeapon(p);
     if (prev && p._reloadUntil && p._reloadUntil[prev.type]) p._reloadUntil[prev.type] = 0;
     p.held = slot;
     p._switchAt = p._equipAt = Date.now();
+    const w = heldWeapon(p);
+    if (w) setMag(p, w, Loot.magOf(p, w));
 }
 
 // Al dejar de construir o de editar se vuelve a sacar el arma: tarda lo mismo que al cambiar a ella
@@ -885,7 +922,8 @@ export function cycleSlot(p, step) {
     selectSlot(p, usable[(i + step + usable.length) % usable.length]);
 }
 
-export const heldWeapon = (p) => (p.held === 'rifle' || p.held === 'shotgun') ? p.inventory[p.held] : null;
+export const heldWeapon = (p) => { const e = p.inventory && p.inventory[p.held]; return e && e.type ? e : null; };
+const setMag = (p, w, n) => { w.mag = n; (p._ammo || (p._ammo = {}))[w.type] = n; };
 
 export function reload(p, now = Date.now()) {
     if (p && p.isKnocked) return;
@@ -894,9 +932,9 @@ export function reload(p, now = Date.now()) {
     if (!w) return;
     const t = w.type;
     p._reloadUntil = p._reloadUntil || {};
-    if (p._reloadUntil[t] || p._ammo[t] >= MAGS[t].size) return;
-    if (!(Loot.ammoOf(p)[t] > 0)) return note(p, t === 'RIFLE' ? 'Sin munición de fusil' : 'Sin munición de escopeta');
-    p._reloadUntil[t] = now + MAGS[t].reload;
+    if (p._reloadUntil[t] || Loot.magOf(p, w) >= MAGS[t].size) return;
+    if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0)) return note(p, Loot.ammoType(t) === 'RIFLE' ? 'Sin munición de fusil' : 'Sin munición de escopeta');
+    p._reloadUntil[t] = now + reloadMs(w);
 }
 
 export const isReloading = (p, t) => !!(p._reloadUntil && p._reloadUntil[t]);
@@ -1018,9 +1056,10 @@ function shoot(match, p, w, ray, now) {
     if (isReloading(p, t)) return;
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
     const shotAt = p._shotAt || (p._shotAt = {});
-    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < EQUIP_MS[t]) return;
-    if (p._ammo[t] <= 0) {
-        if (!(Loot.ammoOf(p)[t] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
+    if (now - (shotAt[t] || 0) < 1000 / FIRE_RATE[t] || now - (p._equipAt || 0) < equipMs(t)) return;
+    const mag = Loot.magOf(p, w);
+    if (mag <= 0) {
+        if (!(Loot.ammoOf(p)[Loot.ammoType(t)] > 0) && now - (p._dryAt || 0) > 400) { p._dryAt = now; note(p, 'Sin munición'); }
         reload(p, now); return;
     }
     if (p.isHealing) cancelHeal(p);
@@ -1031,6 +1070,8 @@ function shoot(match, p, w, ray, now) {
     const spread = spreadOf(p, w, now);
     if (t === 'RIFLE') { p._bloom = Math.min(1, bloomOf(p, now) + BLOOM_SHOT); p._bloomAt = now; }
     const pellets = t === 'SHOTGUN' ? PELLETS.length : 1;
+    const last = t === 'PISTOL' && mag === 1;      // (la última bala de la pistola suena distinta; pega lo mismo)
+    const wreck = t === 'SHOTGUN' ? stats.dmg / pellets : stats.build ?? stats.dmg * 0.9;   // a construcciones y objetos
     const impacts = [];
 
     let total = 0, head = false, victim = null, hitPos = null, built = null;
@@ -1043,26 +1084,26 @@ function shoot(match, p, w, ray, now) {
         if (h.kind === 'player') {
             let dmg;
             if (t === 'SHOTGUN') dmg = pelletDamage(stats.dmg, h.t);
-            else dmg = stats.dmg * rifleFalloff(h.t);
+            else dmg = stats.dmg * (t === 'PISTOL' ? pistolFalloff(h.t) : rifleFalloff(h.t));
             if (h.head) { dmg *= stats.hs || 1.5; head = true; }
             if (victim && victim !== h.target) continue; // con la escopeta, un solo blanco por disparo
             victim = h.target;
             total += dmg;
         } else if (h.kind === 'build') {
-            Builds.damage(match, h.piece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
+            Builds.damage(match, h.piece, wreck);
             built = h.piece;
         } else if (h.mapPiece) {
-            Builds.damageMap(h.mapPiece, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);   // pared de un edificio
-        } else if (h.obj) World.damageObject(h.obj, t === 'SHOTGUN' ? stats.dmg / pellets : stats.dmg * 0.9);
+            Builds.damageMap(h.mapPiece, wreck);   // pared de un edificio
+        } else if (h.obj) World.damageObject(h.obj, wreck);
     }
-    p._ammo[t]--;
-    if (p._ammo[t] <= 0) reload(p, now);
+    setMag(p, w, mag - 1);
+    if (w.mag <= 0) reload(p, now);
     // Para la vista: chispas donde ha dado cada perdigón y el número de daño sobre el rival
     p._impacts = (p._impacts || []).filter(i => now - i.at < 300).concat(impacts.map(i => ({ ...i, at: now })));
     p._shotSeq = (p._shotSeq || 0) + 1;
     p.lastShotTime = shotAt[t] = now;
     p.lastWeaponUsed = t;
-    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null });
+    match.noises.push({ x: p.x, y: p.y, t: now, id: p.id, team: p.team, kind: 'shot', target: victim ? victim.id : null, weapon: t, last });
     const end = hitPos || [eye[0] + dir[0] * 60, eye[1] + dir[1] * 60, eye[2] + dir[2] * 60];
     const mz = (hooks.muzzleOf && hooks.muzzleOf(p)) || [eye[0], eye[1], eye[2]];
     p._lastMuzzle = mz;
@@ -1338,18 +1379,31 @@ export function nearestInteract(match, p) {
 function canTake(p, l) {
     const inv = p.inventory;
     if (!inv) return true;
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') { const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun'; return !inv[s] || canSwapWeapon(p, s); }
-    if (l.type !== 'ITEM') return true;
+    if (l.type !== 'ITEM' && !Loot.isWeapon(l.type)) return true;
+    return hasRoom(p, l) || canSwap(p);
+}
+// ¿Cabe sin soltar nada? Un hueco vacío o, si es un consumible, una pila suya sin llenar
+export function hasRoom(p, l) {
     const max = ITEMS[l.name] ? ITEMS[l.name].maxStack : 1;
-    return (isItemSlot(p.held) && !!inv[p.held]) || ['slot3', 'slot4', 'slot5'].some(s => !inv[s] || (inv[s].key === l.name && inv[s].count < max));
+    return order(p).some(s => { const e = p.inventory[s]; return !e || (l.type === 'ITEM' && e.key === l.name && e.count < max); });
 }
 
-const order = (p) => p.slotOrder || (p.slotOrder = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5']);
-const isItemSlot = (s) => s === 'slot3' || s === 'slot4' || s === 'slot5';
+const order = (p) => p.slotOrder || (p.slotOrder = [...Loot.SLOTS]);
 
-// Coger un objeto del suelo. Nada se cambia solo: si no cabe, se cambia por lo que tengas en la
-// mano (del mismo tipo) y eso se queda en el suelo.
-export const canSwapWeapon = (p, slot) => p.held === slot && !p.buildMode;
+// Coger un objeto del suelo: va al primer hueco libre de la barra, sea arma o consumible. Con los cinco
+// llenos se cambia por lo que tengas en la mano (construyendo o con la piqueta no hay cambio), que se queda en el suelo.
+export const canSwap = (p) => !p.buildMode && !!p.inventory[p.held];
+// Suelta lo que lleva en la mano para poner otra cosa en ese hueco
+function swapOut(match, p) {
+    if (p.isHealing) cancelHeal(p);
+    const old = p.inventory[p.held];
+    if (old.type && p._reloadUntil) p._reloadUntil[old.type] = 0;
+    const d = Loot.drop(match, p.x, p.y, footZ(p), Loot.asLoot(p, old), 0.15);
+    if (d && old.key) d.noAuto = p.id;
+    p.inventory[p.held] = null;
+    p._switchAt = p._equipAt = Date.now();
+}
+const FULL = 'Inventario lleno: ten en la mano lo que quieras cambiar';
 
 export function pickup(match, p, it) {
     const l = it.loot, inv = p.inventory;
@@ -1367,17 +1421,14 @@ export function pickup(match, p, it) {
         p._pickAt = Date.now();
         return;
     }
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-        const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
-        const old = inv[s];
-        // Cambiar un arma por otra: solo con esa en la mano (construyendo no la llevas)
-        if (old && !canSwapWeapon(p, s)) return note(p, `Ten ${s === 'rifle' ? 'el fusil' : 'la escopeta'} en la mano para cambiar${s === 'rifle' ? 'lo' : 'la'}`);
+    if (Loot.isWeapon(l.type)) {
+        const free = order(p).find(k => !inv[k]);
+        if (!free && !canSwap(p)) return note(p, FULL);
         Loot.removeFloor(match, it);
-        if (old) Loot.drop(match, p.x, p.y, footZ(p), { type: old.type, rarity: old.rarity, mag: p._ammo[old.type] || 0 }, 0.15);
-        inv[s] = { type: l.type, rarity: l.rarity };
-        p._ammo[l.type] = Math.min(MAGS[l.type].size, l.mag ?? MAGS[l.type].size);
-        if (p._reloadUntil) p._reloadUntil[l.type] = 0;
-        if (p.held === s) p._switchAt = Date.now();
+        if (!free) swapOut(match, p);
+        const s = free || p.held;
+        inv[s] = { type: l.type, rarity: l.rarity, mag: Math.min(MAGS[l.type].size, l.mag ?? MAGS[l.type].size) };
+        if (s === p.held) setMag(p, inv[s], inv[s].mag);
         p._pickAt = Date.now();
         return;
     }
@@ -1388,27 +1439,24 @@ export function pickup(match, p, it) {
     // 1) Apilar con lo que ya tienes
     for (const s of order(p)) {
         const cur = inv[s];
-        if (!isItemSlot(s) || !cur || cur.key !== l.name || cur.count >= info.maxStack) continue;
+        if (!cur || cur.key !== l.name || cur.count >= info.maxStack) continue;
         const k = Math.min(left, info.maxStack - cur.count);
         cur.count += k; left -= k;
         if (!left) break;
     }
     // 2) Ranura libre (en el orden de tu barra)
     if (left) for (const s of order(p)) {
-        if (!isItemSlot(s) || inv[s]) continue;
+        if (inv[s]) continue;
         const k = Math.min(left, info.maxStack);
         inv[s] = { key: l.name, count: k }; left -= k;
         if (!left) break;
     }
-    // 3) Inventario lleno: se cambia por el objeto que tengas en la mano
+    // 3) Inventario lleno: se cambia por lo que tengas en la mano
     if (left && left === (l.count || 1)) {
-        if (!isItemSlot(p.held) || !inv[p.held]) return note(p, 'Inventario lleno: ten en la mano el objeto que quieras cambiar');
-        if (p.isHealing) cancelHeal(p);
-        const old = inv[p.held];
+        if (!canSwap(p)) return note(p, FULL);
+        swapOut(match, p);
         inv[p.held] = { key: l.name, count: Math.min(left, info.maxStack) };
         left -= inv[p.held].count;
-        const d = Loot.drop(match, p.x, p.y, footZ(p), { type: 'ITEM', name: old.key, count: old.count }, 0.15);
-        if (d) d.noAuto = p.id;
     }
     if (left > 0) l.count = left; else Loot.removeFloor(match, it);
     p._pickAt = Date.now();
@@ -1438,7 +1486,7 @@ function autoPickup(match, p) {
         let left = l.count || 1;
         for (const s of order(p)) {
             const cur = p.inventory[s];
-            if (!isItemSlot(s) || !cur || cur.key !== l.name || cur.count >= info.maxStack) continue;
+            if (!cur || cur.key !== l.name || cur.count >= info.maxStack) continue;
             const k = Math.min(left, info.maxStack - cur.count);
             cur.count += k; left -= k;
             if (!left) break;
@@ -1456,10 +1504,9 @@ export function dropSlot(match, p, s, count) {
     const it = p.inventory[s];
     if (!it || !p.alive || p.inBus || p.isFlying) return;
     const z = footZ(p);
-    if (s === 'rifle' || s === 'shotgun') {
-        if (p._reloadUntil) p._reloadUntil[it.type] = 0;
-        Loot.drop(match, p.x, p.y, z, { type: it.type, rarity: it.rarity, mag: p._ammo[it.type] || 0 }, 0.25);
-        p._ammo[it.type] = 0;
+    if (it.type) {
+        if (p.held === s && p._reloadUntil) p._reloadUntil[it.type] = 0;
+        Loot.drop(match, p.x, p.y, z, Loot.asLoot(p, it), 0.25);
     } else {
         const n = count > 0 ? Math.min(Math.floor(count), it.count) : it.count;
         const d = Loot.drop(match, p.x, p.y, z, { type: 'ITEM', name: it.key, count: n }, 0.25);

@@ -8,6 +8,7 @@ import { STYLES } from './Stats.js';
 const RAR_FILE = { COMUN: ['Comun', 'Comun'], ESPECIAL: ['Especial', 'Especial'], SUPERESPECIAL: ['Super Especial', 'Super Especial'], EPICO: ['Epico', 'Epica'], LEGENDARIO: ['Legendario', 'Legendaria'] };
 const ITEM_FILE = { MINI_SHIELD: 'Mini Escudo', BIG_SHIELD: 'Escudo Grande', MEDKIT: 'Botiquín', BANDAGE: 'Vendaje', CHUG_SPLASH: 'Salpicón Saludable', SHOCKWAVE: 'Granada de Choque' };
 const weaponImg = (w) => {
+    if (w.type === 'PISTOL') return 'img/items/pistola.webp';
     const f = RAR_FILE[w.rarity];
     if (!f) return null;
     return encodeURI(w.type === 'RIFLE' ? `img/armas/AR ${f[0]}.jpg` : `img/armas/Escopeta ${f[1]}.jpg`);
@@ -113,6 +114,7 @@ export class PlayerCard {
         };
         const slot = (s) => {
             const it = p.inventory[s];
+            if (it && it.type) return wpn(it, '');   // (el jugador puede llevar cualquier cosa en cualquier hueco)
             if (!it) return '<div class="pc-item empty"></div>';
             const info = ITEMS[it.key] || {};
             const src = itemImg(it.key);
@@ -192,7 +194,7 @@ export class PlayerCard {
             <div class="pc-sec"><div class="pc-lbl">Qué piensa</div>${think}${pts}</div>
             ${surge}
             <div class="pc-sec"><div class="pc-lbl">Inventario</div>
-                <div class="pc-inv">${wpn(p.inventory.rifle, 'Fusil')}${wpn(p.inventory.shotgun, 'Escopeta')}${slot('slot3')}${slot('slot4')}${slot('slot5')}</div>
+                <div class="pc-inv">${p.inventory.rifle ? slot('rifle') : wpn(null, 'Fusil')}${p.inventory.shotgun ? slot('shotgun') : wpn(null, 'Escopeta')}${slot('slot3')}${slot('slot4')}${slot('slot5')}</div>
                 <div class="pc-mats">${['wood', 'stone', 'metal'].map(k => `<span style="color:${MAT[k][1]}">${MAT[k][0]} ${Math.round(mats[k] || 0)}</span>`).join('')}</div>
             </div>
             ${known}${comms}

@@ -8,8 +8,8 @@
 // (última vez y desde cuándo le tiene a la vista, y cuándo puede ya dispararle)
 
 import * as Builds from '../Builds.js';
+import { typeOf, equipMs, extraDraw } from './LongGun.js';
 
-const EQUIP = { RIFLE: 250, SHOTGUN: 350 };          // (los del jugador: play/Human.js, EQUIP_MS)
 const slow = (p) => 1 - (Builds.stat(p, 'build') * 0.5 + Builds.stat(p, 'reflexes') * 0.5);
 
 // Acaba de editar o de colocar una pieza
@@ -24,22 +24,25 @@ export function used(p, now) {
 function drawing(p, now) {
     const L = p._line, e = p.shootTarget, k = 1 - slow(p);
     // (con su ventana recién abierta, tampoco: a por su tiro, salvo que le den)
-    if (k > 0.6 && e && (p._edits || []).some(x => x.mode === 'peek' && x.open && !x.closeAt && now - x.openT < 1000
+    if (k > 0.6 && e && (p._edits || []).some(x => x.mode === 'peek' && x.open && !x.closeAt && now - x.openT < 1000 + extraDraw(p)
         && (p.lastShotTime || 0) < x.openT && (p.lastDamageTime || 0) < x.openT)) return true;
     if (!e || !L || L.id !== e.id || now - L.t > 120 || p._ninety) return false;
     const n = p._handsN || 0, since = now - (p._handsAt || 0);
     const cap = k > 0.75 ? 1 : 2;                                        // piezas seguidas antes de sacar el arma
     if (since < 700 && n >= cap) return true;
-    return k > 0.6 && now - L.from < 600 + k * 1200 && now - (p.lastDamageTime || 0) > 500;   // (sin que le den: a disparar)
+    return k > 0.6 && now - L.from < 600 + k * 1200 + extraDraw(p) && now - (p.lastDamageTime || 0) > 500;   // (sin que le den: a disparar)
 }
 
 // ¿Tiene ya el arma en la mano para disparar?
 export function armed(p, type, now) {
     // (los mejores encadenan algo más rápido, ~0,2 s con el fusil; los flojos tardan hasta el doble)
-    return p.isHuman || now - (p._handsAt || 0) >= (EQUIP[type] || 250) * 0.75 + slow(p) * 300;
+    if (p.isHuman) return true;
+    // (la pistola tarda casi 1 s: nadie la saca antes que el jugador, y también se nota al dejar el pico o una cura)
+    if (type === 'PISTOL') return now - Math.max(p._handsAt || 0, p._toolAt || 0) >= equipMs(type) + slow(p) * 200;
+    return now - (p._handsAt || 0) >= equipMs(type) * 0.75 + slow(p) * 300;
 }
 // ¿Ya tiene en la mano el arma que va a usar contra e?
-export const ready = (p, now, e) => armed(p, Math.hypot(e.x - p.x, e.y - p.y) < 3 && p.inventory && p.inventory.shotgun ? 'SHOTGUN' : 'RIFLE', now);
+export const ready = (p, now, e) => armed(p, Math.hypot(e.x - p.x, e.y - p.y) < 3 && p.inventory && p.inventory.shotgun ? 'SHOTGUN' : typeOf(p), now);
 // ¿No ha disparado desde la última pieza o edición? (el arma que saque ahora es la que quiera)
 export const drawn = (p) => !p.isHuman && (p._handsAt || 0) > (p.lastShotTime || 0);
 // Del disparo a la primera pieza o a empezar a editar

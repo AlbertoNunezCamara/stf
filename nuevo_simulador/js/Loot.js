@@ -7,16 +7,27 @@
 // · Al eliminar a alguien, lo que no se queda el ganador cae al suelo donde murió.
 //
 // Objetos del suelo: match.floorLoot = [{ id, x, y, z, loot, at }] con loot =
-//   { type: 'RIFLE'|'SHOTGUN', rarity, mag }  ·  { type: 'ITEM', name, count }  ·  { type: 'AMMO', ammo: 'RIFLE'|'SHOTGUN', count }
+//   { type: 'RIFLE'|'SHOTGUN'|'PISTOL', rarity, mag }  ·  { type: 'ITEM', name, count }  ·  { type: 'AMMO', ammo: 'RIFLE'|'SHOTGUN', count }
 //   · { type: 'MATS', mat: 'wood'|'stone'|'metal', count } (lo que se sueltan los compañeros de dúo: ai/Duo.js)
 //   { type: 'MAT', mat: 'wood'|'stone'|'metal', count }  (solo lo que suelta el jugador)
 import { World } from './World.js';
 import * as Builds from './Builds.js';
 import { PICK_R, AUTO_R } from './reach.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
+import * as LongGun from './ai/LongGun.js';
 
 export const AMMO_CAP = { RIFLE: 500, SHOTGUN: 100 };
-export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5 };
+export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5, PISTOL: 5 };
+// Los cinco huecos. En el jugador son iguales: en cualquiera cabe cualquier arma o consumible, aunque se repita.
+// Los bots siguen con su arma larga en rifle, la escopeta en shotgun y lo demás en slot3-5.
+export const SLOTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
+export const isWeapon = (t) => !!WEAPONS[t];
+// Munición de reserva que gasta cada arma (la pistola, la del fusil)
+export const ammoType = LongGun.ammoOf;
+// Un arma de ese tipo que lleve, esté en el hueco que esté
+export const gunOf = (p, type) => { const inv = p && p.inventory; const s = inv && SLOTS.find(k => inv[k] && inv[k].type === type); return s ? inv[s] : null; };
+// Balas en el cargador de un arma w de p: el jugador las lleva en cada arma (w.mag: puede tener dos iguales); los bots, por tipo
+export const magOf = (p, w) => (p.isHuman ? w.mag : (p._ammo && p._ammo[w.type]) ?? w.mag) ?? MAG_SIZE[w.type];
 const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
 
 let seq = 1;
@@ -68,13 +79,15 @@ export function rollItem() {
 
 // Lo que sale de un cofre
 export function rollChest() {
+    // El arma, según WEAPONS[..].chest (se cambia en el editor)
     const keys = Object.keys(WEAPONS);
-    const t = keys[Math.floor(Math.random() * keys.length)];
+    let r = Math.random() * keys.reduce((a, k) => a + WEAPONS[k].chest, 0);
+    const t = keys.find(k => (r -= WEAPONS[k].chest) < 0) || keys[0];
     const item = rollItem();
     return [
         { type: t, rarity: rollRarity(), mag: MAG_SIZE[t] },
         { type: 'ITEM', name: item, count: startCount(item) },
-        { type: 'AMMO', ammo: t, count: CHEST_AMMO[t] },
+        { type: 'AMMO', ammo: ammoType(t), count: CHEST_AMMO[ammoType(t)] },
     ];
 }
 
@@ -107,9 +120,9 @@ export function botWants(p, l) {
     const inv = p.inventory || {};
     if (l.type === 'AMMO') return (ammoOf(p)[l.ammo] || 0) < AMMO_CAP[l.ammo];
     if ((l.type === 'MAT' || l.type === 'MATS')) return Math.floor((p.materials || {})[l.mat] || 0) < (p.maxMaterials || 500);
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-        const cur = inv[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
-        return !cur || p.isBetterRarity(l.rarity, cur.rarity);
+    if (LongGun.isGun(l.type)) {
+        const cur = inv[LongGun.slotOf(l.type)];
+        return LongGun.better(p, l, cur);   // (fusil o pistola: ai/LongGun.js)
     }
     if (l.type === 'ITEM') {
         const info = ITEMS[l.name];
@@ -134,12 +147,13 @@ export function botTake(p, l) {
         const left = addMat(p, l.mat, l.count);
         return left >= 1 ? [{ ...l, count: left }] : [];
     }
-    if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-        const s = l.type === 'RIFLE' ? 'rifle' : 'shotgun';
+    if (LongGun.isGun(l.type)) {
+        const s = LongGun.slotOf(l.type);
         const old = inv[s];
         p.addLoot({ type: l.type, rarity: l.rarity });
         if (inv[s] === old) return [l];                       // no le mejora
         if (inv[s]) inv[s].mag = l.mag;
+        if (old && old.type !== l.type && p._ammo) { p._ammo[l.type] = l.mag; p._ammo[l.type + '_r'] = p._ammo[old.type + '_r'] = 0; }   // (otra clase de arma: con las balas que trae)
         return old ? [{ type: old.type, rarity: old.rarity, mag: MAG_SIZE[old.type] }] : [];
     }
     if (l.type === 'ITEM') {
@@ -186,7 +200,7 @@ const ITEM_SLOTS = ['slot3', 'slot4', 'slot5'];
 // ¿Se coge solo al pasar? Munición, materiales y consumibles que ya lleva
 const isAuto = (p, l) => l.type === 'AMMO' || l.type === 'MAT' || l.type === 'MATS' || (l.type === 'ITEM' && ITEM_SLOTS.some(s => p.inventory[s] && p.inventory[s].key === l.name));
 // Lo que más falta le hace primero: el arma que no tiene, curas, y luego lo que mejora
-const worth = (p, l) => l.type === 'ITEM' ? 2 : !p.inventory.rifle && !p.inventory.shotgun ? 4 : p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'] ? 1 : 3;
+const worth = (p, l) => l.type === 'ITEM' ? 2 : !p.inventory.rifle && !p.inventory.shotgun ? 4 : p.inventory[LongGun.slotOf(l.type)] ? 1 : 3;
 // Lo mejor que le queda por coger a mano a menos de r de él (un cofre recién abierto, sobre todo)
 export function near(match, p, r) {
     let best = null, bv = -Infinity;
@@ -204,6 +218,7 @@ export function near(match, p, r) {
 // Cada tick: los bots cogen lo que les sirve del suelo. La munición y lo que ya llevan, al pasar; lo demás, a mano
 export function botTick(match, p, now) {
     if (p.isHuman || !p.alive || p.inBus || p.isFlying || p.isKnocked) return;
+    if (p.isHealing) p._toolAt = now;                         // (con la cura en la mano: Hands.armed)
     if (now < (p._lootScanAt || 0)) return;
     p._lootScanAt = now + 100;
     ensure(match);
@@ -244,6 +259,9 @@ export function openChest(match, p, chest) {
     });
 }
 
+// Lo que hay en un hueco de p, como objeto del suelo
+export const asLoot = (p, e) => e.type ? { type: e.type, rarity: e.rarity, mag: magOf(p, e) } : { type: 'ITEM', name: e.key, count: e.count || 0 };
+
 // Lo que llevaba un eliminado y no se queda nadie cae al suelo (skip: ranuras que ya se ha
 // llevado el ganador)
 export function dropAll(match, loser, skip = []) {
@@ -251,15 +269,7 @@ export function dropAll(match, loser, skip = []) {
     loser._lootDropped = true;
     const inv = loser.inventory || {};
     const x = loser.x, y = loser.y, z = loser.z;
-    for (const s of ['rifle', 'shotgun']) {
-        const w = inv[s];
-        if (!w || skip.includes(s)) continue;
-        drop(match, x, y, z, { type: w.type, rarity: w.rarity, mag: (loser._ammo && loser._ammo[w.type]) ?? MAG_SIZE[w.type] }, 0.4);
-    }
-    for (const s of ['slot3', 'slot4', 'slot5']) {
-        const it = inv[s];
-        if (it && it.count > 0) drop(match, x, y, z, { type: 'ITEM', name: it.key, count: it.count }, 0.4);
-    }
+    for (const s of SLOTS) if (inv[s] && !skip.includes(s)) drop(match, x, y, z, asLoot(loser, inv[s]), 0.4);
     const a = ammoOf(loser);
     for (const t of ['RIFLE', 'SHOTGUN']) if (a[t] > 0) drop(match, x, y, z, { type: 'AMMO', ammo: t, count: a[t] }, 0.4);
     loser.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };

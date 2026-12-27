@@ -4629,20 +4629,14 @@ function renderModalHTML(match) {
         const slotStyle = "width: 32px; height: 32px; border: 2px solid rgba(255,255,255,0.1); border-radius: 6px; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.2); overflow: hidden;";
         const emptySlot = `<div style="${slotStyle} border-style: solid; border-color: rgba(128,128,128,0.3);"></div>`;
 
-        let rifleSlot = emptySlot;
-        if (p.inventory.rifle) {
-            rifleSlot = `<div style="${slotStyle} border-color: ${RARITIES[p.inventory.rifle.rarity].color}88;"><img src="${LOOT_IMAGES.RIFLE[p.inventory.rifle.rarity].src}" style="width:100%; height:100%; object-fit:contain;"></div>`;
-        }
-
-        let shotgunSlot = emptySlot;
-        if (p.inventory.shotgun) {
-            shotgunSlot = `<div style="${slotStyle} border-color: ${RARITIES[p.inventory.shotgun.rarity].color}88;"><img src="${LOOT_IMAGES.SHOTGUN[p.inventory.shotgun.rarity].src}" style="width:100%; height:100%; object-fit:contain;"></div>`;
-        }
+        // (el jugador puede llevar un arma o un consumible en cualquier hueco)
+        const gunSlot = (w) => `<div style="${slotStyle} border-color: ${RARITIES[w.rarity].color}88;"><img src="${w.type === 'PISTOL' ? 'img/items/pistola.webp' : LOOT_IMAGES[w.type][w.rarity].src}" style="width:100%; height:100%; object-fit:contain;"></div>`;
 
         let itemSlotsHtml = "";
-        ['slot3', 'slot4', 'slot5'].forEach(sKey => {
+        ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'].forEach(sKey => {
             const item = p.inventory[sKey];
-            if (item) {
+            if (item && item.type) itemSlotsHtml += gunSlot(item);
+            else if (item) {
                 const img = LOOT_IMAGES.ITEMS[item.key];
                 itemSlotsHtml += `<div style="${slotStyle} border-color: rgba(255,255,255,0.2); position: relative;">
                     <img src="${img.src}" style="width:100%; height:100%; object-fit:contain;">
@@ -4681,8 +4675,6 @@ function renderModalHTML(match) {
             <td>
                 <div style="display:flex; flex-direction:column; align-items: flex-start;">
                     <div style="display:flex; gap:6px;">
-                        ${rifleSlot}
-                        ${shotgunSlot}
                         ${itemSlotsHtml}
                     </div>
                     ${actionTag}

@@ -185,12 +185,14 @@ export const RARITIES = {
     LEGENDARIO: { name: "Legendario", color: "#eab308", chance: 0.01 }
 };
 
+// chest: parte de los cofres en la que el arma es esa (si no suman 1, se reparte en proporción)
 export const WEAPONS = {
     RIFLE: {
         name: "Fusil de Asalto",
         type: "RIFLE",
         range: 7,
         fireRate: 3,
+        chest: 0.3,
         stats: {
             COMUN: { dmg: 18, dps: 120, hs: 1.5 },
             ESPECIAL: { dmg: 22, dps: 145, hs: 1.5 },
@@ -204,12 +206,34 @@ export const WEAPONS = {
         type: "SHOTGUN",
         range: 2,
         fireRate: 0.8,
+        chest: 0.4,
         stats: {
             COMUN: { dmg: 65, dps: 80, hs: 1.75 },
             ESPECIAL: { dmg: 75, dps: 95, hs: 1.75 },
             SUPERESPECIAL: { dmg: 90, dps: 115, hs: 1.75 },
             EPICO: { dmg: 105, dps: 135, hs: 1.75 },
             LEGENDARIO: { dmg: 125, dps: 160, hs: 2.0 }
+        }
+    },
+    // Gasta munición de fusil (Loot.ammoType). build: daño por bala a construcciones · reload: recarga (s) ·
+    // recoil: lo que sube la mira con cada tiro (grados) · recoilH: lo que se va a los lados, como mucho (grados) ·
+    // spread: dispersión (grados) · ads: lo que tarda en apuntar (s) · equip: lo que tarda en sacarse y poder disparar (s)
+    PISTOL: {
+        name: "Pistola Carpetazo",
+        type: "PISTOL",
+        range: 7,
+        fireRate: 2.25,
+        spread: 0.1,
+        recoilH: 0.65,
+        ads: 0.15,
+        equip: 0.97,
+        chest: 0.3,
+        stats: {
+            COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },
+            ESPECIAL: { dmg: 50, dps: 112.5, hs: 1.85, build: 42, reload: 2.31, recoil: 5.25 },
+            SUPERESPECIAL: { dmg: 53, dps: 119.3, hs: 1.85, build: 44, reload: 2.2, recoil: 5 },
+            EPICO: { dmg: 56, dps: 126, hs: 1.85, build: 46, reload: 2.09, recoil: 4.75 },
+            LEGENDARIO: { dmg: 58, dps: 130.5, hs: 1.85, build: 48, reload: 1.98, recoil: 4.5 }
         }
     }
 };

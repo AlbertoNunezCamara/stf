@@ -15,6 +15,7 @@
 // Estado: b.plan = { id, kind, t0, tk, hp0, ehp0, ref (vida al empezar el tramo), dmgT, top, said, nextAt }
 
 import * as Builds from '../Builds.js';
+import * as Loot from '../Loot.js';
 import { World } from '../World.js';
 import * as Read from './Read.js';
 import * as Choice from './Choice.js';
@@ -45,7 +46,7 @@ function say(b, now, text) {
 // Qué plan le sale ahora contra e
 function choose(match, p, e, mm, d, avoid = null) {
     const inv = p.inventory || {}, hasSG = !!inv.shotgun, hasAR = !!inv.rifle;
-    const eInv = e.inventory || {};
+    const eSG = !!Loot.gunOf(e, 'SHOTGUN');
     const agr = st(p, 'aggression'), pick = st(p, 'fightPick'), bs = st(p, 'build'), pos = st(p, 'positioning');
     const my = life(p), his = mm.hpEst != null ? mm.hpEst : life(e);
     const mats = p.totalMaterials || 0;
@@ -53,8 +54,8 @@ function choose(match, p, e, mm, d, avoid = null) {
     const edge = (st(p, 'aim') + bs + st(p, 'movement')) / 3 - (e.ovr || 60) / 100;
     const noise = () => (rnd() - 0.5) * (1 - pick) * 0.6;      // (los que eligen mal leen mal la pelea)
     const S = {
-        PRESION: hasSG && my >= 90 ? 0.25 + agr * 0.45 + clamp(edge * 2, -0.3, 0.4) + (his < 100 ? 0.45 : 0) + (d < 3 ? 0.2 : 0) + (eInv.shotgun ? 0 : 0.1) + noise() : -9,
-        DESGASTE: hasAR ? 0.35 + (1 - agr) * 0.3 + pos * 0.15 + (d > 4 ? 0.2 : 0) + (eInv.shotgun && !hasSG ? 0.3 : 0) + (my < 120 ? 0.1 : 0) + noise() : -9,
+        PRESION: hasSG && my >= 90 ? 0.25 + agr * 0.45 + clamp(edge * 2, -0.3, 0.4) + (his < 100 ? 0.45 : 0) + (d < 3 ? 0.2 : 0) + (eSG ? 0 : 0.1) + noise() : -9,
+        DESGASTE: hasAR ? 0.35 + (1 - agr) * 0.3 + pos * 0.15 + (d > 4 ? 0.2 : 0) + (eSG && !hasSG ? 0.3 : 0) + (my < 120 ? 0.1 : 0) + noise() : -9,
         ALTURA: mats >= 150 && bs > 0.45 && dz > -2 && d > 1.2 && d < 7 && !p.inStorm ? 0.1 + bs * 0.5 + proK(p, 'build') * 0.3 + pos * 0.2 + (dz > 2 ? 0.45 : 0) + noise() : -9,
     };
     // Lo que ha leído de él (ai/Read.js)

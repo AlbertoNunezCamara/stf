@@ -257,9 +257,9 @@ const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eul
     _s = new THREE.Vector3(), _c = new THREE.Color(), _box = new THREE.Box3(), _proj = new THREE.Matrix4();
 
 // Variante de un ejemplar (siempre la misma) y su sitio, giro y escala (en _m4)
-function variantOf(variants, list, i, env, detail) {
+function variantOf(detail, type, list, i, env) {
+    const variants = detail[type], own = detail[list[i][9]];   // (own: variante pedida, los cerezos)
     const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
-    const own = detail[list[i][9]];   // (variante pedida: cerezos)
     const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
     return set[Math.floor(hash(i, 99) * set.length)];
 }
@@ -280,7 +280,7 @@ export function vegetationShapes(items, env, detail) {
         return solids.get(key);
     };
     for (const type of VEGETATION_TYPES) (items[type] || []).forEach((it, i, list) => {
-        const v = detail && detail[type] ? variantOf(detail[type], list, i, env, detail) : null;
+        const v = detail && detail[type] ? variantOf(detail, type, list, i, env) : null;
         const parts = v ? v.parts : type === 'cactus' || type === 'rock' ? simple[type].parts : simple[type].parts.slice(0, 1);
         out.push({ geos: solid(parts, v || type), m: placeItem(env, type, it).toArray(), it });
     });
@@ -321,7 +321,7 @@ export class VegetationSystem {
                 if (variants) {
                     const byVariant = new Map();
                     for (const i of idxAll) {
-                        const v = variantOf(variants, list, i, env, detail);
+                        const v = variantOf(detail, type, list, i, env);
                         if (!byVariant.has(v)) byVariant.set(v, []);
                         byVariant.get(v).push(i);
                     }

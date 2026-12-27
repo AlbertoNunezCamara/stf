@@ -88,9 +88,7 @@ export class HostSession {
         // (makeHuman le vaciaría los cargadores y la munición y arreglaría todo el mapa)
         if (this.gp && !this.gp.isHuman) {
             if (this.gp._ammo && this.gp.ammoReserve) {
-                this.gp.isHuman = true;
-                this.gp.input = { dx: 0, dy: 0, sprint: false, jump: false };
-                this.gp.shootTarget = null;
+                Human.toHuman(this.gp);
             } else Human.makeHuman(this.gp);
         }
         const records = roster ? roster.records : match.participants.map(p => ({

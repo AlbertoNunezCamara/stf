@@ -193,7 +193,7 @@ function giveLoot(match, p) {
     p.materials = { wood: L.wood || 0, stone: L.stone || 0, metal: L.metal || 0 };
     p.inventory = { rifle: null, shotgun: null, slot3: null, slot4: null, slot5: null };
     p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };
-    p._ammo = p.isHuman ? { RIFLE: 0, SHOTGUN: 0 } : {};
+    p._ammo = p.isHuman ? { RIFLE: 0, SHOTGUN: 0, PISTOL: 0 } : {};
     for (const [slot, type] of [['rifle', 'RIFLE'], ['shotgun', 'SHOTGUN']]) {
         const g = L[slot];
         if (!g) continue;

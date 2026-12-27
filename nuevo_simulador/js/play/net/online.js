@@ -7,7 +7,7 @@
 import { openRoom, joinRoom, cleanCode, localMode, deviceToken } from './Link.js';
 import { HostSession, GUEST_IDS } from './Host.js';
 import { GuestSession } from './Guest.js';
-import { HUMAN_ID } from '../Human.js';
+import { HUMAN_ID, toBot } from '../Human.js';
 import { Team } from '../../Team.js';
 
 const $ = (id) => document.getElementById(id);
@@ -69,7 +69,7 @@ class Room {
         // Su jugador sigue, con la IA (si vuelve, lo retoma: HostSession.begin)
         const p = h.gp;
         if (p && (p.alive || p.respawn) && this.api.match()) {
-            p.isHuman = false;
+            toBot(this.api.match(), p);
             if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
             this.api.feed(`${name} se ha desconectado (le lleva la IA)`);
         }
