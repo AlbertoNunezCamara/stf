@@ -21,6 +21,7 @@ const healKind = (i) => { const t = i && i.type; return t === 'HEAL_HP' ? 'hp' :
 export const HIT_WHIZ = 0.55;   // volumen del chasquido de la bala que te da
 
 export class EventSounds {
+    // seen(kind, quién, x, y, vol): lo que suena (menos obras y pico), para quien lo ve en pantalla (PlayView, SoundRadar.js)
     reset(match, p) {
         this.match = match; this.p = p;
         this.maxId = 0; this.edits = new Map(); this.st = new Map(); this.bul = new Set(); this.wait = new Map();
@@ -91,8 +92,9 @@ export class EventSounds {
             // (como mucho dos a la vez y, entre todos, una cada 90 ms)
             if (n >= 2 || !this.can(h.k + h.q.owner, now, h.k === 'build' ? 160 : 900) || !this.can(h.k, now, h.k === 'build' ? 90 : 350)) continue;
             n++;
-            if (h.k === 'build') Sound.buildFar(h.q.mat, 0.4 / (1 + h.d * 0.9) * (1 - h.d / R.build * 0.6), pan(h.x, h.y), h.d > 1.5);
-            else Sound.editFar(0.3 / (1 + h.d), pan(h.x, h.y));
+            const v = h.k === 'build' ? 0.4 / (1 + h.d * 0.9) * (1 - h.d / R.build * 0.6) : 0.3 / (1 + h.d);
+            if (h.k === 'build') Sound.buildFar(h.q.mat, v, pan(h.x, h.y), h.d > 1.5);
+            else Sound.editFar(v, pan(h.x, h.y));
         }
     }
 
@@ -123,6 +125,7 @@ export class EventSounds {
             const mate = p.team != null && e.team === p.team, back = D > 2 && (-Math.sin(yaw) * (e.x - p.x) - Math.cos(yaw) * (e.y - p.y)) * S < -D * 0.4;
             const vol = 0.95 * Math.pow(1 - m / ((low ? CROUCH_M : STEP_M) + 2), 1.25) * (low ? 0.45 : 1) * (mate ? 0.3 : 1);
             Sound.foeStep(vol, pan(e.x, e.y), this.surface ? this.surface(e) : 'grass', Math.abs(dz) > 2.8 ? 1300 : back ? 2600 : 0);
+            if (this.seen) this.seen('step', e, e.x, e.y, vol);
         }
     }
 
@@ -141,7 +144,7 @@ export class EventSounds {
             if (s.ko && !o.ko && h && h.name === e.nombre && now - h.at < 1200) Sound.enemyKnocked();
             if (!hear || e.inBus || e.isFlying) continue;
             const d = hyp(e.x - p.x, e.y - p.y);
-            if (s.sw && !o.sw && d < R.shock) Sound.shockFar(0.7 / (1 + d * 0.45), pan(e.x, e.y));
+            if (s.sw && !o.sw && d < R.shock) { Sound.shockFar(0.7 / (1 + d * 0.45), pan(e.x, e.y)); if (this.seen) this.seen('shock', e, e.x, e.y, 0.7 / (1 + d * 0.45)); }
             if (d > R.pick || n >= 4) continue;
             const swing = e.isHuman ? s.swing > o.swing : e.isFarming && !e.isKnocked && this.can('pick' + e.id, now, 620);
             if (swing) {
@@ -155,8 +158,9 @@ export class EventSounds {
                 n++;
                 const i = e.activeHealItem && e.activeHealItem.info;
                 Sound.healFar(healKind(i), v, pan(e.x, e.y), low, ((i && i.timeToUse) || 2000) / 1000);
+                if (this.seen) this.seen('heal', e, e.x, e.y, v);
             }
-            if (s.rl && s.rl !== o.rl) { n++; Sound.reloadFar(s.rl, v, pan(e.x, e.y), low); }
+            if (s.rl && s.rl !== o.rl) { n++; Sound.reloadFar(s.rl, v, pan(e.x, e.y), low); if (this.seen) this.seen('reload', e, e.x, e.y, v); }
         }
     }
 
