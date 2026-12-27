@@ -95,7 +95,7 @@ function canStep(match, p, x, y) {
     const z = zOf(p), g = World.heightAt(x, y);
     const on = Math.max(Builds.surfaceAt(match, x, y, z), Builds.mapSurfaceAt(x, y, z));
     if (Math.max(g, on) < z - 0.9) return false;
-    if (!World.isWalkable(x, y) && !World.isIndoor(x, y) && !(on > g + 0.3)) return false;
+    if (!World.isWalkable(x, y) && !World.isIndoor(x, y) && !(on > g + 0.3) || World.vegBlocked?.(p.x, p.y, x, y, z)) return false;
     return !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y);
 }
 const reviving = (p) => !!(p.teammate && p.teammate.isReviving && hyp(p.x, p.y, p.teammate.x, p.teammate.y) < 1.4);

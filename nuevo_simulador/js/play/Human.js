@@ -55,13 +55,15 @@ const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const OBJ_N = 400, OBJ_CELL = 100 / OBJ_N;
 // Lo más alto de un objeto en la celda de (x, y) por debajo de zRef + 1,3 m (como Builds.surfaceAt)
 function objSurfaceAt(x, y, zRef = Infinity) {
-    if (!World.cellObjs || x < 0 || y < 0 || x >= 100 || y >= 100 || World.isWalkable(x, y)) return -Infinity;
+    if (!World.cellObjs || x < 0 || y < 0 || x >= 100 || y >= 100) return -Infinity;
+    const rock = World.rockTop ? World.rockTop(x, y) : -Infinity;   // (rocas: con su forma)
+    if (World.isWalkable(x, y)) return rock > World.heightAt(x, y) + 0.05 && rock <= zRef + 1.3 ? rock : -Infinity;
     const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
     const inside = World.isIndoor(x, y);
-    let best = World.furnSurfaceAt(x, y, zRef);   // (muebles: con su forma; andando no se suben)
+    let best = Math.max(World.furnSurfaceAt(x, y, zRef), rock > World.heightAt(x, y) + 0.05 && rock <= zRef + 1.3 ? rock : -Infinity);   // (muebles: con su forma; andando no se suben)
     if (list) for (const c of list) {
         const ob = World.objects[c.obj];
-        if (!ob || !ob.alive || ob.kind === 'tree' || ob.thin || ob.furn || ob.roof || c.hi == null) continue;   // (contenedor abierto: World.thinSurfaceAt; tejado inclinado: roofSurfaceAt)
+        if (!ob || !ob.alive || ob.kind === 'tree' || ob.kind === 'rock' || ob.thin || ob.furn || ob.roof || c.hi == null) continue;   // (contenedor: World.thinSurfaceAt; tejado inclinado: roofSurfaceAt)
         if (inside && (ob._base ??= Math.min(...ob.items.map(i => i[1]))) < World.heightAt(x, y) + 0.5 && ob.name !== 'rackShelf') continue;   // (dentro de una casa, no lo aparcado fuera cuya casilla asoma)
         if (c.hi <= zRef + 1.3 && c.hi > best) best = c.hi;
     }
@@ -89,14 +91,14 @@ export function groundUnder(match, x, y, z, from = z) {
 function flyBlocked(match, p, x, y, z) {
     const z0 = p.z;
     p.z = z;   // (las comprobaciones de paredes miran la altura de los pies en p.z)
-    const wall = Builds.moveBlocked(match, p, p.x, p.y, x, y) || Builds.mapMoveBlocked(p, p.x, p.y, x, y) || World.thinBlocked(p.x, p.y, x, y, z);
+    const wall = Builds.moveBlocked(match, p, p.x, p.y, x, y) || Builds.mapMoveBlocked(p, p.x, p.y, x, y) || World.thinBlocked(p.x, p.y, x, y, z) || World.vegBlocked(p.x, p.y, x, y, z + 0.8);
     p.z = z0;
     if (wall || (inRoof(x, y, z) && !inRoof(p.x, p.y, z))) return true;
     if (!World.cellObjs || World.isWalkable(x, y) || World.isIndoor(x, y)) return false;
     const list = World.cellObjs.get(Math.floor(y / OBJ_CELL) * OBJ_N + Math.floor(x / OBJ_CELL));
     return !!list && list.some(c => {
         const ob = World.objects[c.obj];
-        return ob && ob.alive && ob.kind !== 'tree' && !ob.thin && !ob.furn && !ob.roof && c.hi != null && c.hi > z + 1.3 && c.lo < z + 1.5;
+        return ob && ob.alive && ob.kind !== 'tree' && ob.kind !== 'rock' && !ob.thin && !ob.furn && !ob.roof && c.hi != null && c.hi > z + 1.3 && c.lo < z + 1.5;
     });
 }
 
@@ -612,7 +614,7 @@ function vertical(p, match, inp, dt, now) {
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = Math.max(groundUnder(match, p.x, p.y, z - 1.0, z0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0));   // superficies hasta 0,3 m por encima de los pies
+        const land = Math.max(groundUnder(match, p.x, p.y, z - 1.0, z0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0), World.thinSurfaceAt(p.x, p.y, z0 - 0.55));   // superficies hasta 0,3 m por encima de los pies
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;
@@ -629,7 +631,7 @@ function vertical(p, match, inp, dt, now) {
     }
     p.z = z;
     const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, z) > g + 0.3;
-    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.isIndoor(p.x, p.y) && !onSolid && !(objSurfaceAt(p.x, p.y) >= z - 0.35)) {
+    if (!p.airborne && z < g + 1.5 && !World.isWalkable(p.x, p.y) && !World.shapeOnly(p.x, p.y) && !World.thinAt(p.x, p.y) && !World.isIndoor(p.x, p.y) && !onSolid && !(objSurfaceAt(p.x, p.y) >= z - 0.35)) {
         const w = World.nearestWalkable(p.x, p.y, 4);
         if (w) { p.x = w.x; p.y = w.y; }
     }
@@ -699,8 +701,8 @@ function stepMove(p, match, v, dt) {
     if (rise && lowRoof(p.x, p.y)) rise = 0;
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
     const tall = bodyH(p) + 0.13;   // (agachado o deslizándose cabe por huecos más bajos)
-    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y) && !(inRoof(x, y, z) && !inRoof(p.x, p.y, z))
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z, tall) && !World.furnBlocked(p.x, p.y, x, y, z, tall);
+    const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.shapeOnly(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y) && !(inRoof(x, y, z) && !inRoof(p.x, p.y, z))
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z, tall) && !World.vegBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z, tall);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
@@ -771,7 +773,10 @@ function findMantle(p, match, inp, z, minRise) {
     if (typeof p.lookYaw === 'number' && dirs[0][0] * -Math.sin(p.lookYaw) + dirs[0][1] * -Math.cos(p.lookYaw) < CLIMB_FACING) return null;
     const ref = z + MANTLE_REACH - 1.3;      // surfaceAt da lo que hay hasta 1,3 m por encima de ref
     const under = roofCeilingAt(p.x, p.y, z) < Infinity;   // (desde dentro de la casa no se trepa a su tejado)
-    const objTop = (x, y) => Math.max(objSurfaceAt(x, y, ref), under ? -Infinity : roofSurfaceAt(x, y, ref));
+    // (contenedores: con su forma; desde dentro de uno no se trepa a su techo)
+    const inBox = World.thinCeilingAt(p.x, p.y, z) < z + MANTLE_REACH;
+    const boxTop = (x, y) => inBox ? -Infinity : World.thinSurfaceAt(x, y, z + MANTLE_REACH - 0.6);
+    const objTop = (x, y) => Math.max(objSurfaceAt(x, y, ref), under ? -Infinity : roofSurfaceAt(x, y, ref), boxTop(x, y));
     for (const [dx, dy] of dirs) for (const d of [0.04, 0.07, 0.1, 0.13, 0.16]) {
         const x = p.x + dx * d, y = p.y + dy * d;
         if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) continue;
@@ -786,6 +791,7 @@ function findMantle(p, match, inp, z, minRise) {
         if (!(World.isWalkable(x, y) || World.isIndoor(x, y) || top > g + 1.5 || obj >= top - 0.01)) continue;
         // Sitio para la cabeza encima del borde
         if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.mapCeilingAt(x, y, top)) < top + HEAD_H) continue;
+        if (!World.thinFits(p.x, p.y, x, y, top, HEAD_H)) continue;
         // ...y al subir. Si está pegado al borde y ya tiene el suelo encima de la cabeza, se agarra
         // desde justo antes del borde (a menos de 0,8 m hacia atrás)
         const roofAt = (bx, by) => Math.min(Builds.ceilingAt(match, bx, by, z), Builds.mapCeilingAt(bx, by, z));

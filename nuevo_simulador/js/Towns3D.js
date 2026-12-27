@@ -6,7 +6,6 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import { VIGIAS, CONSOLE_D } from './vigias.js';
 import * as THREE from 'three';
-import { rockGeometry, rockMaterial } from './Rocks3D.js';
 import { fineShapes, newShapes, BEVEL, bevelMaterial, TRIM } from './KitShapes.js';
 import { foliageMaterial } from './Foliage3D.js';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
@@ -35,9 +34,9 @@ export function makeGeometries() {
     const rock = new THREE.DodecahedronGeometry(0.5, 0);
     // (de cerca, la versión fina: KitShapes.js)
     for (const [k, [g, d, r]] of Object.entries(fineShapes())) Object.assign({ box, cyl, cylc, cone, sphere, dome }[k].userData, { fine: g, split: [d, r] });
-    return { ...newShapes(), box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: rockGeometry('penasco')?.[0] || cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
+    return { ...newShapes(), box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
 }
-// Peñasco de repuesto, por si no se carga el esculpido (Rocks3D.js). De base plana (caja unidad, apoyado en y = 0): tres anillos que se cierran hacia arriba, con las
+// Peñasco de base plana (caja unidad, apoyado en y = 0): tres anillos que se cierran hacia arriba, con las
 // esquinas mordidas. El perfil (CRAG_RINGS, en World.js) es el mismo con el que se choca y se pisa
 function cragGeometry() {
     const bite = [[0.94, 0.9, 0.97, 0.88, 0.95, 0.9, 1, 0.86], [0.9, 1, 0.88, 0.97, 0.9, 0.95, 0.88, 1], [0.95, 0.82, 1, 0.9, 0.84, 1, 0.9, 0.86]];
@@ -383,7 +382,7 @@ class Kit {
             }
             const toned = mat === 'std' || mat === 'room' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood' || mat === 'ashlar';
             for (const [ck, list] of chunks) {
-                const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || (type === 'crag' && rockGeometry('penasco') && rockMaterial('snow')) || mats[mat], list.length);
+                const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || mats[mat], list.length);
                 mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
                 fresh.add(mesh);
                 list.forEach((it, k) => {
@@ -1633,7 +1632,7 @@ function glue(b, info, w, d, floors) {
 // Contenedor marítimo alto (3,4 m: cabe el jugador, que mide 2,85), un objeto rompible que se dibuja con modelo
 // (Models3D: shipContainer…). open: null (cerrado), 'one' (sin puertas en +z) o 'both' (abierto por los dos
 // extremos); los abiertos tienen suelo, paredes y techo para poder entrar y subirse encima.
-const CONT_H = 3.4;
+const CONT_H = 3.4, CONT_COLORS = ['#6d28d9', '#7c3aed', '#0f766e', '#14b8a6', '#c2410c', '#ea580c', '#15803d', '#475569'];   // (alto; colores de los patios de contenedores)
 function shipBox(b, x, y, z, color, open = null, ry = 0) {
     const s = sub(b, x, z, ry, y);
     asProp(open === 'both' ? 'shipContainerThru' : open ? 'shipContainerOpen' : 'shipContainer', () => {
@@ -5014,10 +5013,10 @@ const RECIPES = {
         for (let k = 0; k < 11; k++) { const a = k / 11 * PI * 2 + 0.1; if (T.reliefL(Math.sin(a) * 34, Math.cos(a) * 34, 6) <= 5) T.putFacing(Math.sin(a) * 34, Math.cos(a) * 34, A.chalet); }
         T.scatterRing(10, 40, A.pine, { snow: true });
     },
-    // Desguace con chiringuito: valla perimetral, columnas de coches, prensa, grúa y bar de contenedor
+    // Desguace con chiringuito: valla perimetral, pilas de contenedores, prensa y grúa
     'Chiringuito Chatarra': (T) => {
         // Desguace tapiado: muro de ladrillo con pilastras y remate, portada con alambre de espino y vallas
-        // de rejilla, pilas de coches, cubos de chatarra, nave de bóveda, oficina de ladrillo, grúa y prensa
+        // de rejilla, pilas de contenedores de colores (los de Containers), nave de bóveda, oficina de ladrillo, grúa y prensa
         T.base(GC.dirt, 5);
         const W = T.hx * 2 - 2, D = T.hz * 2 - 2;
         T.paintLocal(0, T.hz + 6, 9, 12, GC.dirtDark, 0, 5);
@@ -5044,12 +5043,10 @@ const RECIPES = {
         T.put(T.hx - 7, -T.hz + 6, A.junkOffice, {}, 0, true);
         T.put(-3, -T.hz + 5, A.crane, {}, 0, true);
         T.put(T.hx - 5, 5, A.crusher, {}, 0, true);
-        // Pilas de coches a lo largo de los muros (el paso de la entrada, libre)
-        for (let x = -W / 2 + 2.5; x < -5; x += 3) T.put(x, D / 2 - 4, A.carStack, {}, 0, true);
-        for (let x = 6; x < W / 2 - 9; x += 3) T.put(x, D / 2 - 4, A.carStack, {}, 0, true);
-        for (let z = 0; z < D / 2 - 7; z += 3.2) T.put(-W / 2 + 3, z, A.carStack, {}, PI / 2, true);
-        for (let x = -8; x < 6; x += 3) T.put(x, 2, A.carStack, {}, 0.05, true);
-        for (const [x, z] of [[-W / 2 + 6, -2], [W / 2 - 3, -2], [10, 9], [-11, 10], [2, -7], [8, -2]]) T.put(x, z, A.carCubes, {}, T.rng() * 0.4, true);
+        // Pilas de contenedores, como las de Containers, con pasillos entre ellas (el paso de la entrada, libre):
+        // [x, z, cuántos en fila, pisos como mucho, giro]
+        for (const [x, z, n, layers, r] of [[-15.4, 10.6, 3, 3, 0], [8.6, 10.6, 2, 3, 0], [-16.4, 0, 2, 2, PI / 2], [-7, 0.8, 2, 3, 0], [4.6, -1.8, 2, 3, 0], [16.9, -1.9, 1, 2, PI / 2], [5.2, -10, 1, 1, 0.3]])
+            T.put(x, z, A.containerStack, { n, layers, colors: CONT_COLORS }, r, true);
         T.put(2, 9, A.truck, { cab: '#c2410c', box: '#78716c' }, -0.2, true);
         T.put(5, D / 2 + 3, A.car, { color: '#a8a29e' }, 0.3, true);
         T.put(T.hx - 10, -2, A.tires, {}, 0, true);
@@ -5494,7 +5491,7 @@ const RECIPES = {
         // Patio de contenedores tapiado: muro de ladrillo, una gran grúa pórtico de celosía que pasa por
         // encima de las pilas de contenedores de colores, nave de ladrillo con bóveda y claraboyas, almacén
         // de dos plantas, aparcamiento con plazas delante y contenedores sueltos fuera
-        const W = 38, D = 30, COLS = ['#6d28d9', '#7c3aed', '#0f766e', '#14b8a6', '#c2410c', '#ea580c', '#15803d', '#475569'];
+        const W = 38, D = 30, COLS = CONT_COLORS;
         T.base(GC.dirt, 5);
         T.paintLocal(0, 0, W, D, GC.asphalt);
         T.paintLocal(8, D / 2 + 8, 20, 16, GC.asphalt);
