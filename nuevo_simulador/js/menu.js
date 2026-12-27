@@ -7,7 +7,7 @@ import { SOLO_LOBBIES, DUO_LOBBIES, DEFAULT_DUO_LOBBY } from './careerFormat.js'
 import { askCircuit } from './circuitUI.js';
 import { startNewCareer, hasSavedCareer, getSavedCareerInfo, continueSavedCareer, exportCareerToFile, parseCareerFile, importCareerData, describeCareerData, FIRST_SEASON } from './career.js';
 import { joinData } from './play/tournament.js';
-import { readJson } from './storage.js';
+import { peekTournament } from './storage.js';
 import { spotsText } from './spotPairs.js';
 import { pickSpots, wirePickButton } from './spotMap.js';
 
@@ -1136,10 +1136,10 @@ function refreshContinueCards() {
     const torneoBadge = document.getElementById('menu-torneo-continue-badge');
     let torneoSavedAt = null;
     try {
-        const parsed = readJson('stf_last_tournament');
+        const parsed = peekTournament();
         // Un torneo ligado a un evento de Carrera no se ofrece aquí: se continúa desde
         // la propia pantalla de Carrera ("Continuar Torneo" en la tarjeta del evento).
-        if (parsed && !parsed.state?.careerEventId) torneoSavedAt = parsed.savedAt;
+        if (parsed && !parsed.careerEventId) torneoSavedAt = parsed.savedAt;
     } catch (e) { /* ignore */ }
 
     if (torneoCard) {

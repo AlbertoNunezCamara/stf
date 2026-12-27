@@ -6,7 +6,7 @@
 // actualiza sola. Bloqueos: avanzar de día, añadir o cambiar jugadores, simular o empezar torneos,
 // jugar el evento y los ajustes (en la carrera online, los ajustes tampoco los cambia el anfitrión).
 
-import { readJson } from '../../storage.js';
+import { peekTournament } from '../../storage.js';
 
 export const SHARED_KEYS = ['stf_last_career', 'stf_last_tournament', 'stf_jugadores', 'stf_jugadores_seed_added', 'stf_duos', 'stf_career_lobby', 'stf_career_me_mode'];
 const DATA_CACHE = 'stf_net_data';
@@ -17,18 +17,8 @@ const $ = (id) => document.getElementById(id);
 // evento de la carrera es ("Continuar torneo"). El torneo en sí lo ve con su copia (__netTournamentView).
 // Mandarlo entero cada 10 s llenaba la conexión y la memoria del anfitrión hasta cerrarle la pestaña.
 function tournamentStub() {
-    let raw = null;
-    try { raw = localStorage.getItem('stf_last_tournament'); } catch (e) { /* nada */ }
-    if (raw == null) return null;
-    const m = /^\{"savedAt":(\d+),"state":\{"careerEventId":(null|"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?)/.exec(raw.slice(0, 300));
-    let savedAt, ev;
-    if (m) { savedAt = Number(m[1]); ev = JSON.parse(m[2]); }
-    else {   // (guardado comprimido: hay que leerlo entero)
-        const o = readJson('stf_last_tournament');
-        if (!o) return null;
-        savedAt = o.savedAt; ev = o.state ? o.state.careerEventId ?? null : null;
-    }
-    return JSON.stringify({ savedAt, state: { careerEventId: ev }, netStub: true });
+    const t = peekTournament();
+    return t ? JSON.stringify({ savedAt: t.savedAt, state: { careerEventId: t.careerEventId }, netStub: true }) : null;
 }
 
 // ------------------------------------------------------------------------------------
