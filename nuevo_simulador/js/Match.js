@@ -23,7 +23,7 @@ import * as Loot from './Loot.js';
 import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
-import { phaseKind } from './stormConfig.js';
+import { phaseKind, CLOSED_R } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
 import { placeMapBuilds } from './mapBuilds.js';
@@ -543,6 +543,9 @@ export class Match {
             this.storm.radius = this.storm.prevRadius + (this.storm.targetRadius - this.storm.prevRadius) * progress;
             this.storm.x = this.storm.prevX + (this.storm.targetX - this.storm.prevX) * progress;
             this.storm.y = this.storm.prevY + (this.storm.targetY - this.storm.prevY) * progress;
+
+            // Cerrada del todo: todo es tormenta, también el centro (radio por debajo de 0: stormClosed, stormConfig.js)
+            if (progress >= 1 && !(this.storm.targetRadius > 0)) this.storm.radius = CLOSED_R;
 
             if (progress >= 1) {
                 this.goToNextPhase();

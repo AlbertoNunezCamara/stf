@@ -243,7 +243,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
             }
             if (ph > 1 && R() < K.slip * small * (1.6 - u.surv)) { u.hp = 0; fall(u, credit(u)); continue; }
             // Fuera de la zona
-            const out = Math.hypot(u.x - cx, u.y - cy) > r;
+            const out = r <= 0 || Math.hypot(u.x - cx, u.y - cy) > r;
             if (out) { u.storm++; u.hp -= F.dmg; u.taken += F.dmg; if (u.hp <= 0) { fall(u, credit(u)); continue; } }
 
             // Rotar: a un sitio dentro de la siguiente zona. Los que se colocan bien salen antes y van más al centro

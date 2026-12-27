@@ -10,6 +10,7 @@ import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE,
 import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS } from '../constants_utils.js';
 import { World } from '../World.js';
+import { stormClosed } from '../stormConfig.js';
 import { makeGeometries } from '../Builds3D.js';
 import { TILE, DIRS, bottomOf, segmentHit, mapHit, damagedNear } from '../Builds.js';
 import * as Human from './Human.js';
@@ -2033,16 +2034,19 @@ export class PlayView extends Viewer3D {
         ctx.fillStyle = this.stormFill(ctx);
         ctx.beginPath();
         ctx.rect(0, 0, W, W);
-        ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2, true);
+        const closed = stormClosed(st);      // (cerrada del todo: el mapa entero, sin círculos)
+        if (!closed) ctx.arc(X(st.x), Y(st.y), st.radius * sc, 0, Math.PI * 2, true);
         ctx.fill('evenodd');
-        ctx.strokeStyle = 'rgba(46,16,101,0.7)'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), Math.max(0, st.radius) * sc, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = '#d8b4fe'; ctx.lineWidth = 2;
-        ctx.stroke();
+        if (!closed) {
+            ctx.strokeStyle = 'rgba(46,16,101,0.7)'; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), st.radius * sc, 0, Math.PI * 2); ctx.stroke();
+            ctx.strokeStyle = '#d8b4fe'; ctx.lineWidth = 2;
+            ctx.stroke();
+        }
         // Próxima zona marcada (la que se está cerrando, o se cerrará dentro de un rato). En la
         // Fase 0 (bus y loot) el objetivo guardado ya es el de la Fase 1, pero todavía no hay nada
         // cerrándose de verdad: no se marca hasta la Fase 1, para no tapar casi todo el mapa sin venir a cuento.
-        const hasTarget = st.targetRadius != null && match.phaseIndex > 0;
+        const hasTarget = st.targetRadius != null && match.phaseIndex > 0 && !closed;
         if (hasTarget) {
             ctx.beginPath(); ctx.arc(X(st.targetX), Y(st.targetY), Math.max(0.3, st.targetRadius) * sc, 0, Math.PI * 2);
             ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4; ctx.stroke();
@@ -2273,7 +2277,8 @@ export class PlayView extends Viewer3D {
         // Cabecera: fase, tormenta, vivos y dónde estás
         const cfg = match.STORM_CONFIG[match.phaseIndex], now = Date.now();
         let storm = '';
-        if (cfg && match.phaseIndex > 0) {
+        if (stormClosed(match.storm)) storm = '<b class="closing">La tormenta lo cubre todo</b>';
+        else if (cfg && match.phaseIndex > 0) {
             const left = Math.max(0, Math.ceil(((match.phaseState === 'WAITING' ? cfg.wait : cfg.close) - (now - match.lastPhaseChange)) / 1000));
             const t = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
             storm = match.phaseState === 'WAITING' ? `La tormenta se cierra en <b>${t}</b>` : `<b class="closing">La tormenta se está cerrando · ${t}</b>`;
@@ -2283,7 +2288,7 @@ export class PlayView extends Viewer3D {
         if (me) {
             const place = placeAt(p.x, p.y);
             where = `<span class="bm-me">${HUD_SVG.person}<b>${gridRef(p.x, p.y)}</b>${place ? ' · ' + esc(place) : ''}</span>`;
-            if (st.targetRadius != null && match.phaseIndex > 0) {
+            if (st.targetRadius != null && match.phaseIndex > 0 && !stormClosed(st)) {
                 const out = Math.hypot(p.x - st.targetX, p.y - st.targetY) - st.targetRadius;
                 where += out > 0 ? `<span class="bm-out">A ${Math.round(out * S)} m de la zona segura</span>` : '<span class="bm-in">Dentro de la próxima zona</span>';
             }

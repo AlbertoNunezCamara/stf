@@ -3872,21 +3872,21 @@ function renderMatchMap(match) {
     // Draw Storm
     const stormX = (match.storm.x / 100) * w;
     const stormY = (match.storm.y / 100) * h;
-    const stormR = (match.storm.radius / 100) * w;
+    const stormR = Math.max(0, match.storm.radius / 100) * w;   // (0: cerrada del todo, todo es tormenta)
 
     // Draw Storm Overlay (Purple with hole)
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, w, h);
     // Create the hole for the current safe zone
-    ctx.arc(stormX, stormY, stormR, 0, Math.PI * 2, true);
+    if (stormR > 0) ctx.arc(stormX, stormY, stormR, 0, Math.PI * 2, true);
     ctx.fillStyle = 'rgba(139, 92, 246, 0.55)'; // Deep Purple Storm
     ctx.fill();
     ctx.restore();
 
     // Draw Next Circle (White Dash - Prediction)
     // Drawn AFTER purple overlay to be on top
-    if (match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length) {
+    if (stormR > 0 && match.phaseIndex > 0 && match.phaseIndex < match.STORM_CONFIG.length) {
         const nextX = (match.storm.targetX / 100) * w;
         const nextY = (match.storm.targetY / 100) * h;
         const nextR = (match.storm.targetRadius / 100) * w;
@@ -3995,9 +3995,9 @@ function renderMatchPlayersOnMap(ctx, match, w, h) {
     // 2. Draw Storm Borders
     const stormX = (match.storm.x / 100) * w;
     const stormY = (match.storm.y / 100) * h;
-    const stormR = (match.storm.radius / 100) * w;
+    const stormR = Math.max(0, match.storm.radius / 100) * w;   // (0: cerrada del todo, todo es tormenta)
 
-    if (match.phaseIndex > 0 || stormR < w * 0.98) {
+    if (stormR > 0 && (match.phaseIndex > 0 || stormR < w * 0.98)) {
         ctx.beginPath();
         ctx.arc(stormX, stormY, stormR, 0, Math.PI * 2);
         ctx.strokeStyle = 'white';

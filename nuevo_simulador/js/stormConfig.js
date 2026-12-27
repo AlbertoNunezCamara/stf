@@ -8,6 +8,10 @@
 
 import { getMapType, getMapChar } from './constants_utils.js';
 
+// Radio de la tormenta cerrada del todo: menor que 0, para que ni el centro exacto quede a salvo
+export const CLOSED_R = -0.01;
+export const stormClosed = (st) => !!st && st.radius <= 0;
+
 // Fases de serie (= Match.js)
 export const DEFAULT_STORM = [
     { wait: 35000, close: 0, radius: 44, dmg: 1, kind: 'start' },
