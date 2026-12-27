@@ -44,6 +44,7 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
     S.realRandom = S.realRandom || Math.random;
     S.realNow = S.realNow || Date.now;
     Math.random = seeded(seed);
+    globalThis.__stfNoThreads = true;   // (el banco mira las partidas por dentro: todas en la página)
     window.launchTournament(list, TP.getPresetConfig(preset, size));
     await new Promise(r => setTimeout(r, 300));
     const sim = window.sim;

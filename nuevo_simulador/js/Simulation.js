@@ -8,6 +8,7 @@ import { planDrops, reviewSecond } from './spotPairs.js';
 import * as Clock from './simClock.js';
 import * as Cups from './cupRules.js';
 import { pointsQueue } from './pointsQueue.js';
+import * as LiveThreads from './fast/LiveThreads.js';
 
 const TICK_MS = 50;            // paso de la simulación
 const BUDGET_MS = 40;          // a cámara rápida, lo que puede ocupar cada tanda de pasos (el resto, para pintar)
@@ -50,6 +51,8 @@ export class Simulation {
         // Auto-launch timer
         this.nextMatchTimer = 0; // ms
         this.isWaitingForMatch = false;
+
+        this.threads = null;   // partidas repartidas en hilos (fast/LiveThreads.js), si hay más de un lobby
 
         this.onComplete = null; // callback(simulation) when tournament finishes
         this._completed = false;
@@ -153,6 +156,7 @@ export class Simulation {
 
     pause() {
         if (!this.isRunning || this.isPaused) return;
+        this.endHold();
         this.isPaused = true;
         this.pauseStartTime = Date.now();
         Clock.release();
@@ -161,7 +165,11 @@ export class Simulation {
     resume() {
         if (!this.isRunning || !this.isPaused) return;
         this.isPaused = false;
-        const pauseDuration = Date.now() - this.pauseStartTime;
+        this.shiftAll(Date.now() - this.pauseStartTime);
+    }
+
+    // El rato que el torneo ha estado parado no cuenta
+    shiftAll(pauseDuration) {
         this.startTime += pauseDuration;
         if (this.humanRejoinAt) this.humanRejoinAt += pauseDuration;
         
@@ -171,6 +179,7 @@ export class Simulation {
                 m.shiftTime(pauseDuration);
             }
         });
+        if (this.threads) this.threads.shift(pauseDuration);
     }
 
     start(maxMinutes = 30) {
@@ -181,6 +190,34 @@ export class Simulation {
         const timerContainer = document.getElementById('tournament-timer-container');
         if (timerContainer) timerContainer.style.display = 'flex';
         this.loopId = setInterval(() => this.loop(), TICK_MS);
+    }
+
+    // Con varias partidas a la vez, las que nadie tiene delante se juegan en hilos (en cuanto está el mapa)
+    startThreads() {
+        if (this._threadsAsked || !World.ready || typeof Worker === 'undefined' || globalThis.__stfNoThreads) return;
+        this._threadsAsked = true;
+        if (this.allPlayers.length < this.playersPerMatch * 1.5) return;
+        if (LiveThreads.cores() > 2) this.threads = new LiveThreads.LiveThreads(this);
+    }
+
+    // Al continuar un torneo grande, todas sus partidas están en la página y los hilos aún no: jugarlas aquí iba a
+    // tirones y no los dejaba ni arrancar. Se espera parado (unos segundos) y luego se mandan todas a la vez.
+    holding() {
+        if (this._held) return false;
+        const live = this.activeMatches.filter(m => m.phaseIndex !== -1).length, now = performance.now();
+        if (this._hold === undefined) { this._hold = Date.now(); this._holdT0 = now; }
+        const can = typeof Worker !== 'undefined' && !globalThis.__stfNoThreads && LiveThreads.cores() > 2;
+        if (live > 3 && can && now - this._holdT0 < 40000 && (!World.ready || (this.threads && this.threads.starting()))) return true;
+        this.endHold();
+        return false;
+    }
+    endHold() {
+        if (this._held) return;
+        this._held = true;
+        if (this._hold === undefined) return;
+        const d = Date.now() - this._hold;
+        if (d > 0) this.shiftAll(d);
+        if (this.threads) for (const m of [...this.activeMatches]) this.threads.send(m);
     }
 
     // ---------- Velocidad ----------
@@ -196,7 +233,14 @@ export class Simulation {
 
     loop() {
         const speed = this.effectiveSpeed();
-        if (speed <= 1 || !this.isRunning || this.isPaused) { Clock.release(); this.realSpeed = 1; this.tick(); return; }
+        this.startThreads();
+        if (this.isRunning && !this.isPaused && this.holding()) return;
+        if (speed <= 1 || !this.isRunning || this.isPaused) {
+            Clock.release(); this.realSpeed = 1; this.tick();
+            if (this.threads && this.isRunning && !this.isPaused) this.threads.step();
+            return;
+        }
+        if (this.threads && this.threads.behind()) { this.paint(); return; }   // (se espera a los hilos)
         const t0 = performance.now();
         let t = Date.now(), n = 0;
         // (si el ordenador no da para tanto, va a lo que pueda: nunca se alargan los pasos)
@@ -204,7 +248,8 @@ export class Simulation {
             t += TICK_MS; n++;
             Clock.hold(t);
             this.tick(false);
-        } while (n < speed && performance.now() - t0 < BUDGET_MS && this.isRunning && !this.isPaused && this.effectiveSpeed() > 1);
+        } while (n < speed && performance.now() - t0 < BUDGET_MS && this.isRunning && !this.isPaused && this.effectiveSpeed() > 1 && !(this.threads && this.threads.behind()));
+        if (this.threads && this.isRunning) this.threads.step();
         this.paint();
         // Velocidad que sale de verdad (media de los últimos pasos), para enseñarla
         const dt = this._loopAt ? t0 - this._loopAt : TICK_MS;
@@ -293,6 +338,7 @@ export class Simulation {
                 this.isRunning = false;
                 clearInterval(this.loopId);
                 Clock.release();
+                if (this.threads) this.threads.close();
                 this.logGlobal('Torneo finalizado.');
                 if (typeof globalThis.updateUI === 'function') globalThis.updateUI();
                 if (typeof this.onComplete === 'function') this.onComplete(this);
@@ -341,6 +387,9 @@ export class Simulation {
         // Torneo con menos participantes que un lobby: se juega con todos los que hay (si no, esperaría siempre)
         threshold = Math.min(threshold, this.isDuos ? this.teams.length : this.allPlayers.length);
         if (this.winners || this.rebootMode) threshold = Math.min(threshold, Math.max(1, Cups.unitsLeft(this)));   // (los que ya tienen plaza no vuelven)
+
+        // Con los hilos arrancando (unos segundos), solo empieza la primera partida: todas a la vez en la página van a tirones
+        if (this.threads && this.threads.starting() && this.activeMatches.some(m => m.phaseIndex !== -1)) return;
 
         if (this.queue.length >= threshold) {
             // Delay 15s only if total players in tournament matches players per match
@@ -414,6 +463,7 @@ export class Simulation {
             this.startHumanMatch(match);
             this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
             this.logGlobal(`Partida #${match.id} creada con ${count} equipos (${lobbyPlayers.length} jugadores).`);
+            if (this.threads) this.threads.send(match);
             return;
         }
 
@@ -434,6 +484,7 @@ export class Simulation {
         // "Rival más frecuente" (stats personalizadas): con quién coincide más en lobby.
         this.matchParticipants.push({ matchId: match.id, playerIds: lobbyPlayers.map(p => p.id) });
         this.logGlobal(`Partida #${match.id} creada con ${count} jugadores.`);
+        if (this.threads) this.threads.send(match);
     }
 
     // Partida nueva: si en el lobby está el humano, la juega él (PlayView); si está el invitado

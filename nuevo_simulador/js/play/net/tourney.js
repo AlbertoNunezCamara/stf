@@ -96,6 +96,10 @@ export function initOnlineTourney() {
     if (auto) setTimeout(() => resume(auto), 300);
     else showResume(recall(localStorage, LAST));
 
+    // Hilos del torneo (fast/LiveThreads.js): las partidas de las personas de la sala y las que un invitado tiene
+    // abiertas en su pantalla se juegan en la página, que es quien se las manda
+    window.__netPerson = (id) => S.role === 'host' && (id === HUMAN_ID || isGuestId(id));
+    window.__netWatched = () => S.role === 'host' ? live().filter(h => h.st && h.st.tv && h.st.tv.on && h.st.tv.open != null).map(h => h.st.tv.open) : [];
     // Simulation.createMatch avisa de cada partida nueva con el invitado dentro
     globalThis.onGuestMatch = (match) => hostGuestMatch(match);
     // main.js (launchTournament): añade al invitado a la lista de jugadores

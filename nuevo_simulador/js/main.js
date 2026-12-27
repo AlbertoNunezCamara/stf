@@ -13,7 +13,8 @@ import { PlayerCard } from './PlayerCard.js';
 import * as TournamentPlay from './play/tournament.js';
 import { initOnlineTourney } from './play/net/tourney.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
-import { writeJson, readJson } from './storage.js';
+import { writeJson, readJson, peekTournament } from './storage.js';
+import { matchCheckpointReplacer, serializeActiveMatchesJson, rehydrateMatch } from './matchState.js';
 import { planTeams, isClosedDuos, spotsText, applyPick } from './spotPairs.js';
 import { drawSpotMap, mapReady, pickSpots, loadPick } from './spotMap.js';
 import { cupCompare, setReverse, winsLeft, isQualified, unitsLeft, BOUNTY_TIERS } from './cupRules.js';
@@ -271,6 +272,7 @@ function renderDuoGlobalLeaderboard() {
     }
     const rows = sim.teams.map(computeDuoStats).sort(compareDuoStats);
     tableGlobal.innerHTML = '';
+    tableGlobal._html = null;
     rows.forEach((d, index) => {
         const rank = index + 1;
         // USER REQUEST: Corte por EQUIPO en Duos — "Top N" son N equipos, nunca separa un dúo.
@@ -1748,6 +1750,7 @@ function launchTournament(playerDataList, config) {
 
     scoringSystem = JSON.parse(JSON.stringify(config.scoring));
 
+    if (sim && sim.threads) sim.threads.close();
     sim = createTournamentSim(players, config);
     window.sim = sim;
 
@@ -1795,106 +1798,14 @@ function launchTournament(playerDataList, config) {
 // del torneo (puntos, kills, historial) al recargar la página, sin tener que
 // reconstruir posiciones/inventario/IA de cada jugador en pleno combate.
 
-// JSON.stringify replacer para serializar una Match: quita las referencias circulares/no
-// serializables (globalPlayer/allPlayersInTournament duplicarían todo el roster dentro de
-// cada partida; returnToQueueCallback es una función; lastAttacker es otro MatchPlayer y
-// puede formar un ciclo real A<->B si se atacaron mutuamente) y las deja como IDs simples
-// para poder re-enlazarlas en rehydrateMatch().
-//
-// Los campos de paso ('_...') de un jugador o de la partida pueden llevar dentro algo que no se puede guardar:
-// un rival (_bf, _ninety), una casa con su mapa de puertas (_enter), la puerta que acaba de cruzar (_thru) o el
-// objeto que está picando (_weakRef). Con la vista 3D montada, los del mundo llevan además sus mallas (vis /
-// _vis) y el guardado entero fallaba por circular. Se quita el campo ENTERO y la IA lo vuelve a calcular: a
-// medias (sin el rival o la puerta dentro) daba error al continuar.
-function holdsLive(v, depth = 4) {
-    if (!v || typeof v !== 'object') return false;
-    if (v instanceof MatchPlayer || v instanceof Map || v instanceof Set) return true;
-    if (v.isObject3D || v.vis || v._vis) return true;
-    if (v.id !== undefined && World.objects && World.objects[v.id] === v) return true;   // árbol, roca, coche...
-    if (v.static && v.kind) return true;                                                // pieza de un edificio
-    if (depth <= 0) return false;
-    for (const k in v) if (k !== 'lastAttacker' && holdsLive(v[k], depth - 1)) return true;   // (lastAttacker va como id)
-    return false;
-}
-
-function matchCheckpointReplacer(key, value) {
-    if (key === 'vis' || key === '_vis') return undefined;   // mallas de la vista 3D: nunca
-    if (key === 'globalPlayer' || key === 'allPlayersInTournament' || key === 'returnToQueueCallback') return undefined;
-    if (key === 'lastAttacker') return value ? value.id : null;
-    // Cualquier otra referencia a un rival (la IA apunta en cada jugador a quién dispara, a quién presiona...):
-    // no se vuelve a enlazar al restaurar y formaba ciclos, con lo que el guardado entero fallaba
-    if (value instanceof MatchPlayer && !Array.isArray(this)) return undefined;
-    if (value instanceof Map || value instanceof Set) return undefined;   // (en JSON quedan en {}: mejor que se vuelvan a crear)
-    if (Array.isArray(value) && key !== 'participants' && key !== 'alivePlayers' && key !== 'deadPlayers' && value[0] instanceof MatchPlayer) return [];
-    // Estado táctico temporal de la IA 3D (referencias a otros jugadores, caminos): se recalcula solo
-    // (_coverShot: lleva al rival entero dentro, que lleva el suyo... era la mitad del checkpoint)
-    if (key === '_coverShot' || key === 'lastThreat' || key === '_threat' || key === '_seekingCover' || key === '_nav' || key === '_bRoute' || key === '_noiseGoal' || key === '_highGround' || key === '_push' || key === '_buildGoal' || key === '_farm' || key === '_fight' || key === '_boxTile') return undefined;
-    // Cerebro de la IA (memoria con referencias a otros jugadores, pizarra del dúo): se rehace solo
-    if (key === 'brain' || key === 'shootTarget' || key === '_aimAt' || key === '_moveGoal' || key === '_byId' || key === '_boards') return undefined;
-    if (key[0] === '_' && (this instanceof MatchPlayer || this instanceof Match) && holdsLive(value)) return undefined;
-    // alivePlayers/deadPlayers son los mismos MatchPlayer que participants: se guardan solo sus ids
-    // (antes se guardaba cada jugador dos veces). rehydrateMatch() acepta ids u objetos.
-    if ((key === 'alivePlayers' || key === 'deadPlayers') && Array.isArray(value)) {
-        return value.map(p => (p && typeof p === 'object' && p.id != null) ? p.id : p);
-    }
-    // Decimales de más (posiciones, ángulos, tiempos con fracción): 3 decimales sobran y el JSON pesa
-    // mucho menos. Nunca en ids ni semillas (los cofres usan Math.random() como id).
-    if (typeof value === 'number' && !Number.isInteger(value) && Number.isFinite(value) && !/(^id$|Id$|seed|^killer$)/i.test(key)) return Math.round(value * 1000) / 1000;
-    return value;
-}
-
-// Serializa las partidas en curso (activeMatches) a texto JSON para que "Volver" + "Continuar
-// Torneo" las reanude tal cual estaban. Se mete tal cual en el JSON del checkpoint (sin el
-// JSON.parse(JSON.stringify()) de antes, que serializaba cada partida dos veces).
-const _endedMatchJson = new WeakMap();
-function serializeActiveMatchesJson(matches) {
-    return '[' + matches.map(m => {
-        if (m.phaseIndex !== -1) return JSON.stringify(m, matchCheckpointReplacer);
-        let j = _endedMatchJson.get(m);
-        if (j === undefined) _endedMatchJson.set(m, j = JSON.stringify(m, matchCheckpointReplacer));
-        return j;
-    }).join(',') + ']';
-}
-
-// Reconstruye una Match (y sus MatchPlayer) a partir del JSON guardado: reasigna el
-// prototipo (Object.create se salta el constructor, que reiniciaría todo el estado) y
-// vuelve a enlazar las referencias que se quitaron al serializar.
-// reuse = la misma partida ya montada (copia del invitado online): se actualizan sus objetos en vez de
-// crear otros, para que el visor 3D y la ficha del jugador sigan con los mismos.
-function rehydrateMatch(raw, sim, playersById, reuse = null) {
-    const fill = (o, r) => { for (const k of Object.keys(o)) if (!(k in r)) delete o[k]; return Object.assign(o, r); };
-    const old = reuse ? new Map(reuse.participants.map(p => [p.id, p])) : null;
-    const match = reuse ? fill(reuse, raw) : Object.create(Match.prototype);
-    if (!reuse) Object.assign(match, raw);
-    match.allPlayersInTournament = sim.allPlayers;
-    match.returnToQueueCallback = (p, info) => sim.returnToQueue(p, info);
-
-    const byId = new Map();
-    const rehydratePlayer = (rawP) => {
-        const prev = old && old.get(rawP.id);
-        const mp = prev ? fill(prev, rawP) : Object.assign(Object.create(MatchPlayer.prototype), rawP);
-        mp.globalPlayer = playersById.get(rawP.id) || null;
-        byId.set(mp.id, mp);
-        return mp;
-    };
-    match.participants = (raw.participants || []).map(rehydratePlayer);
-    // Guardados nuevos: ids de participants; guardados antiguos: el jugador entero
-    const relink = rawP => (rawP && typeof rawP === 'object') ? (byId.get(rawP.id) || rehydratePlayer(rawP)) : byId.get(rawP);
-    match.alivePlayers = (raw.alivePlayers || []).map(relink).filter(Boolean);
-    match.deadPlayers = (raw.deadPlayers || []).map(relink).filter(Boolean);
-    // lastAttacker se guardó como un id (ver matchCheckpointReplacer): re-enlazarlo al MatchPlayer real
-    byId.forEach(mp => {
-        if (typeof mp.lastAttacker === 'number') mp.lastAttacker = byId.get(mp.lastAttacker) || null;
-        else mp.lastAttacker = null;
-    });
-
-    return match;
-}
-
 // Compresión del checkpoint en segundo plano (checkpointWorker.js). _ckSeq numera cada guardado:
 // si llega una compresión vieja (después de un guardado inmediato, de borrar el checkpoint o de
 // empezar otro torneo) se descarta, para no pisar un estado más nuevo.
 let _ckSeq = 0;
+let _ckUnsaved = null;     // último guardado que aún no ha llegado a localStorage (se está comprimiendo)
+let _ckPending = false;
+let _ckSize = 0;
+const CK_RAW_MAX = 5e6;    // más largo que esto no cabe sin comprimir: ni se intenta
 let _ckWorker = null;
 let _ckWorkerBusy = false;
 let _ckWorkerFailed = false;
@@ -1907,7 +1818,7 @@ function getCheckpointWorker() {
             _ckWorkerBusy = false;
             const { seq, packed, error } = e.data || {};
             if (error || seq !== _ckSeq) return;
-            try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, packed); }
+            try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, packed); _ckUnsaved = null; }
             catch (err) { console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido'); }
         };
         _ckWorker.onerror = () => { _ckWorkerBusy = false; _ckWorkerFailed = true; _ckWorker = null; };
@@ -1988,17 +1899,35 @@ const CK_MATCHES_SLOT = '\u0000activeMatches\u0000';
 // Guarda el checkpoint del torneo.
 // - immediate (Volver, salir de la página): en el acto; si hay que comprimir, comprime aquí mismo.
 // - automático: sin comprimir si cabe (rápido); si no cabe, la compresión va al worker y no bloquea.
+// Las partidas que van en hilos las guarda cada hilo: el automático se las pide antes (saveTournamentSoon) y, al
+// salir de la página (ya no hay tiempo de pedirlas), vale el último guardado, que es de unos segundos antes.
+async function saveTournamentSoon() {
+    if (_ckPending) return;
+    _ckPending = true;
+    const s = sim;
+    try {
+        if (s.threads) await s.threads.snapshot();
+        if (sim === s && gameUI && gameUI.style.display !== 'none') saveTournamentCheckpoint({ immediate: false });
+    } finally { _ckPending = false; }
+}
 function saveTournamentCheckpoint({ immediate = true } = {}) {
     try {
+        if (immediate && sim && sim.threads && sim.threads.hasRemote()) {
+            const last = _ckUnsaved;
+            if (last && last.length < CK_RAW_MAX * 1.6) { _ckSeq++; if (writeJson(TOURNAMENT_STORAGE_KEY, last).ok) _ckUnsaved = null; }
+            return;
+        }
         const json = buildTournamentCheckpointJson();
         if (json == null) return;
+        _ckSize = json.length;
         if (immediate) {
             _ckSeq++; // invalida cualquier compresión en marcha (es más vieja)
             const res = writeJson(TOURNAMENT_STORAGE_KEY, json);
             if (!res.ok) console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido');
             return;
         }
-        try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, json); _ckSeq++; return; } catch (e) { /* no cabe: se comprime */ }
+        if (json.length < CK_RAW_MAX) try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, json); _ckSeq++; _ckUnsaved = null; return; } catch (e) { /* no cabe: se comprime */ }
+        _ckUnsaved = json;
         const worker = getCheckpointWorker();
         if (worker) {
             if (_ckWorkerBusy) return; // ya hay una compresión en marcha: la siguiente vez
@@ -2015,6 +1944,27 @@ function saveTournamentCheckpoint({ immediate = true } = {}) {
     }
 }
 let _lastLzFallback = 0;
+
+// Guarda ya un torneo grande sin congelar la pantalla: si hay que comprimir, lo hace el worker y se le espera
+function writeCheckpointAway(json) {
+    _ckSeq++; _ckUnsaved = null;
+    if (json.length < CK_RAW_MAX) try { localStorage.setItem(TOURNAMENT_STORAGE_KEY, json); return Promise.resolve(); } catch (e) { /* no cabe */ }
+    return new Promise(ok => {
+        let w;
+        const end = (packed) => {
+            if (w) w.terminate();
+            try { if (packed) localStorage.setItem(TOURNAMENT_STORAGE_KEY, packed); else writeJson(TOURNAMENT_STORAGE_KEY, json); }
+            catch (e) { console.warn('No se pudo guardar el torneo: no cabe en localStorage ni comprimido'); }
+            ok();
+        };
+        try {
+            w = new Worker(new URL('./checkpointWorker.js', import.meta.url), { type: 'module' });
+            w.onmessage = (e) => end(e.data && e.data.packed);
+            w.onerror = () => end(null);
+            w.postMessage({ seq: 0, raw: json });
+        } catch (e) { end(null); }
+    });
+}
 
 // Finaliza el torneo (botón "Finalizar", tanto en directo como tras restaurar un checkpoint):
 // limpia el checkpoint y devuelve al menú principal, o resuelve el evento de Carrera.
@@ -2036,12 +1986,23 @@ function finishStandaloneOrCareerTournament(simulation) {
 // Botón "Volver" durante un torneo en curso: pausa, guarda un checkpoint inmediato y sale
 // sin perder nada — al menú principal (torneo suelto) o a la pantalla de Carrera, donde el
 // evento queda marcado como "Continuar Torneo" en vez de "Jugar Evento".
-function goBackFromTournament() {
-    if (!sim) return;
-    if (!sim.isPaused) sim.pause();
-    saveTournamentCheckpoint();
-    if (sim.loopId) clearInterval(sim.loopId);
-    sim.isRunning = false;
+async function goBackFromTournament() {
+    if (!sim || sim._leaving) return;
+    const s = sim;
+    s._leaving = true;
+    if (!s.isPaused) s.pause();
+    // (las partidas de los hilos, tal como están ahora mismo; con ellas ya en texto, el guardado es el de siempre)
+    if (s.threads && s.threads.hasRemote()) {
+        await s.threads.snapshot();
+        s.threads.close();
+        const json = buildTournamentCheckpointJson();
+        if (json != null) await writeCheckpointAway(json);
+    } else {
+        saveTournamentCheckpoint();
+        if (s.threads) s.threads.close();
+    }
+    if (s.loopId) clearInterval(s.loopId);
+    s.isRunning = false;
 
     gameUI.style.display = 'none';
     document.querySelector('.main-header').style.display = 'none';
@@ -2205,6 +2166,7 @@ window.__netTournamentState = function () {
 };
 window.__netTournamentMatch = function (id) {
     const m = sim && !sim._netView && sim.activeMatches.find(x => x.id === id);
+    if (m && m._thin) { if (sim.threads) sim.threads.want(id); return null; }   // (en un hilo: la próxima vez ya está)
     return m ? JSON.stringify(m, matchCheckpointReplacer) : null;
 };
 
@@ -2320,18 +2282,18 @@ window.compareTeamsByRank = (a, b) => compareDuoStats(computeDuoStats(a), comput
 // se ofrece desde la propia pantalla de Carrera con "Continuar Torneo").
 window.hasSavedTournament = function () {
     try {
-        const saved = readJson(TOURNAMENT_STORAGE_KEY);
+        const saved = peekTournament(TOURNAMENT_STORAGE_KEY);
         if (!saved) return false;
-        return !saved.state?.careerEventId;
+        return !saved.careerEventId;
     } catch (e) { return false; }
 };
 
 // Para la pantalla de Carrera: ¿hay un checkpoint guardado de ESTE evento en concreto?
 window.hasResumableCareerTournament = function (eventId) {
     try {
-        const saved = readJson(TOURNAMENT_STORAGE_KEY);
+        const saved = peekTournament(TOURNAMENT_STORAGE_KEY);
         if (!saved) return false;
-        return saved.state?.careerEventId === eventId;
+        return saved.careerEventId === eventId;
     } catch (e) { return false; }
 };
 
@@ -2344,7 +2306,7 @@ function saveTournamentNow() {
     } catch (e) { /* ignore */ }
 }
 window.addEventListener('pagehide', saveTournamentNow);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveTournamentNow(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (sim && sim.threads && sim.threads.hasRemote()) saveTournamentSoon(); else saveTournamentNow(); } });
 
 window.restoreTournamentFromStorage = function () {
     const saved = readJson(TOURNAMENT_STORAGE_KEY);
@@ -2398,6 +2360,13 @@ function updateSpeedUI() {
         ? (on === 1 ? 'Jugando: ×1' : real < want * 0.9 ? `va a ×${Math.max(1, real)}` : '') : '';
 }
 
+// Repinta solo si ha cambiado algo (en un torneo grande, rehacer la lista entera dos veces por segundo pesa)
+function setHtmlIfNew(el, html) {
+    if (el._html === html && el.firstChild) return;
+    el._html = html;
+    el.innerHTML = html;
+}
+
 function updateUI() {
     if (!sim) return;
     updateSpeedUI();
@@ -2410,12 +2379,14 @@ function updateUI() {
     const ckSig = sim.matchesStartedCount + '|' + sim.finishedPlayers.length + '|' + sim.activeMatches.map(m => m.id + (m.phaseIndex === -1 ? 'e' : '')).join(',');
     const sinceCk = performance.now() - _lastCheckpointSave;   // (reloj real: el del torneo puede ir a cámara rápida)
     // (jugando su partida, el guardado congela un momento la pantalla: solo cada CHECKPOINT_EVERY)
-    const ckGap = window.__playOpen ? CHECKPOINT_EVERY : CHECKPOINT_MIN_GAP;
+    // (y un torneo muy grande, igual: hay que comprimir decenas de MB)
+    const ckGap = window.__playOpen || _ckSize > CK_RAW_MAX ? CHECKPOINT_EVERY : CHECKPOINT_MIN_GAP;
     if (!sim._netView && ((ckSig !== _lastCheckpointSig && sinceCk > ckGap) || sinceCk > CHECKPOINT_EVERY)) {
         _lastCheckpointSave = performance.now();
         _lastCheckpointSig = ckSig;
-        saveTournamentCheckpoint({ immediate: false });
+        saveTournamentSoon();
     }
+    if (window.__playOpen) return;   // (jugando a pantalla completa: la lista y la clasificación no se ven)
 
     // 1. Queue Info
     // Only count players in matches that are NOT valid "END" (though logic keeps them, "Jugando" usually means active)
@@ -2432,23 +2403,18 @@ function updateUI() {
     if (queueEl) queueEl.textContent = sim.queue.length;
 
     // 2. Matches List
-    listMatches.innerHTML = '';
     // Reverse so new matches are at the top
     const matchesToShow = [...sim.activeMatches].reverse();
+    const cards = [];
     matchesToShow.forEach(m => {
-        const card = document.createElement('div');
-        card.style.background = 'rgba(255,255,255,0.05)';
-        card.style.padding = '10px';
-        card.style.borderRadius = '8px';
-        card.style.border = '1px solid rgba(255,255,255,0.1)';
+        let look = 'background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.1);';
 
         let color = "var(--text-primary)";
         if (m.phaseIndex >= 3 && m.phaseIndex <= 4) color = "#fca5a5";
         if (m.phaseIndex >= 5) color = "#ef4444";
         if (m.phaseIndex === -1) {
             color = "#888";
-            card.style.opacity = "0.7";
-            card.style.filter = "grayscale(100%)";
+            look += ' opacity:0.7; filter:grayscale(100%);';
         }
 
         let statusText = `Vivos: ${m.alivePlayers.length} / ${sim.playersPerMatch}`;
@@ -2460,7 +2426,7 @@ function updateUI() {
             statusText = `Vivos: ${m.alivePlayers.length}${sim.reload ? ` | Esperando: ${back}` : ''} | ${stateText}`;
         }
 
-        card.innerHTML = `
+        cards.push(`<div style="${look}">
             <div style="display:flex; justify-content:space-between; align-items:center;">
                 <h4 style="margin:0;">Partida #${m.id}${sim.reload ? ' <span style="font-size:0.65rem; color:#22d3ee; font-weight:800; letter-spacing:0.5px;">RELOAD</span>' : ''}</h4>
                 <span style="font-size:0.8rem; background:${color}; padding:2px 6px; border-radius:4px; color:black; font-weight:bold;">${m.phaseIndex === -1 ? 'FIN' : 'F' + m.phaseIndex}</span>
@@ -2470,9 +2436,9 @@ function updateUI() {
             </div>
             ${sim.elimination ? `<div style="margin-top:0.3rem; font-size:0.85rem; font-weight:700; color:#f87171;"><i class="fas fa-skull"></i> ${m.id === sim.elimFinalMatchId ? 'Partida final' : `Se eliminan ${m.elimPerGame ?? sim.elimPerGameAt()}`}</div>` : ''}
             <button class="btn btn-secondary btn-view-match" data-id="${m.id}" style="width:100%; margin-top:0.5rem; padding:0.25rem;">Ver Detalles</button>
-        `;
-        listMatches.appendChild(card);
+        </div>`);
     });
+    setHtmlIfNew(listMatches, cards.join(''));
 
     // 3. Global Leaderboard
     // "sorted" se usa también más abajo para el Corte — se calcula siempre. USER REQUEST: en
@@ -2499,25 +2465,20 @@ function updateUI() {
                     <th style="width: 15%;">Partidas</th>
                 </tr>`;
         }
-        tableGlobal.innerHTML = '';
+        const rows = [];
         const shown = dayView === 'global' ? sorted : [...dayRows()].sort(comparePlayersByRank); // (Grand Finals: Día 1 / Día 2)
         shown.forEach((p, index) => {
             const rank = index + 1;
             const zone = getCutoffZone(rank, sorted.length);
-            const tr = document.createElement('tr');
-            tr.style.background = (p.id % 2 === 0) ? 'rgba(255,255,255,0.02)' : 'transparent';
-            tr.style.cursor = 'pointer';
-            tr.setAttribute('data-id', p.id);
-            if (zone) tr.style.boxShadow = `inset 3px 0 0 ${zone.color}`;
-            tr.innerHTML = `
+            rows.push(`<tr data-id="${p.id}" style="cursor:pointer; background:${(p.id % 2 === 0) ? 'rgba(255,255,255,0.02)' : 'transparent'};${zone ? ` box-shadow:inset 3px 0 0 ${zone.color};` : ''}">
                 <td>${rank}</td>
                 <td>${p.nombre}</td>
                 <td><strong>${p.totalPoints}</strong></td>
                 <td>${p.totalKills}</td>
                 <td>${p.gamesPlayed}</td>
-            `;
-            tableGlobal.appendChild(tr);
+            </tr>`);
         });
+        setHtmlIfNew(tableGlobal, rows.join(''));
     }
 
 
@@ -2557,9 +2518,15 @@ function updateUI() {
 
 // Make accessible for inline click
 window.openMatch = function openMatch(id) {
+    let m = sim.activeMatches.find(x => x.id === id);
+    if (m && m._thin) {   // (se juega en un hilo: se abre en cuanto la devuelve)
+        const s = sim;
+        if (!s.threads) return;
+        s.threads.want(id).then(() => { const q = sim === s && s.activeMatches.find(x => x.id === id); if (q && !q._thin) window.openMatch(id); });
+        return;
+    }
     currentOpenMatchId = id;
     window.currentOpenMatchId = currentOpenMatchId;
-    const m = sim.activeMatches.find(x => x.id === id);
     if (!m) return;
 
     modal.style.display = 'flex';
