@@ -668,7 +668,8 @@ function showBadge() {
         b.classList.add('ded');
         b.innerHTML = `<b>🖥️ Anfitrión dedicado · ${MODES[S.mode]}</b> · Sala <span class="net-code" data-net-copy title="Copiar">${esc(S.code)}</span>`
             + `<span class="nb-who">🎮 Jugador del anfitrión: ${who(HUMAN_ID)}</span>`
-            + GUEST_IDS.map((id, i) => `<span class="nb-who">🎮 Invitado ${i + 1}: ${who(id)}</span>`).join('')
+            + GUEST_IDS.map((id, i) => i === 0 || bySlot(id) ? `<span class="nb-who">🎮 Invitado${i ? ' ' + (i + 1) : ''}: ${who(id)}</span>` : '').join('')
+            + (live().length < 4 ? `<span class="nb-who nb-n">Caben ${4 - live().length} más</span>` : '')
             + duoBox()
             + `<span class="nb-who nb-note">Este ordenador no juega: no cierres ni ocultes esta pestaña${S.pending.size ? ' · alguien se está uniendo…' : ''}</span>`
             + (live().length === 2 ? `<button type="button" class="net-btn" data-net-swap title="Si cada uno ha entrado con el jugador del otro">⇄ Intercambiar jugadores</button>` : '')
