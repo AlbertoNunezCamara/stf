@@ -291,7 +291,8 @@ export class VegetationSystem {
                     const plain = variants.filter(v => !v.snow), snowy = variants.filter(v => v.snow);
                     const byVariant = new Map();
                     for (const i of idxAll) {
-                        const set = snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
+                        const own = detail[list[i][9]];   // (variante pedida: cerezos)
+                        const set = own ? own : snowy.length && env.isSnow?.(list[i][0], list[i][1]) ? snowy : plain.length ? plain : variants;
                         const v = set[Math.floor(hash(i, 99) * set.length)];
                         if (!byVariant.has(v)) byVariant.set(v, []);
                         byVariant.get(v).push(i);

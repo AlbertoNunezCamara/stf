@@ -3,6 +3,7 @@
 // la simulación (posiciones, peleas, tormenta...) sigue siendo exactamente la misma que en 2D.
 import { foreseen } from './vigias.js';
 import { VigiasView } from './Vigia3D.js';
+import { BeaconsView } from './Beacon3D.js';
 import * as THREE from 'three';
 import { FxView } from './Fx3D.js';
 import { ShotsView } from './Shots3D.js';
@@ -791,6 +792,7 @@ export class Viewer3D {
         this.updateEffects(dt);
         if (this.rebootVans) this.rebootVans.update(match, this.camera);
         (this.vigias || (this.vigias = new VigiasView(this.scene))).update(match, dt, now, World);
+        (this.beacons || (this.beacons = new BeaconsView(this.scene))).update(dt, World);
         (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position, this.buildsView && this.buildsView.blocks);
         if (this.buildsView) this.buildsView.blocks.update(dt, this.camera.position);
         this.shots.watchShields(this.actors.values(), now);

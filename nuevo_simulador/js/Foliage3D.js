@@ -193,6 +193,7 @@ export function foliageVariants() {
     const g = ['#ffffff', '#f2ffd9', '#e3f7e0', '#fff6cf'], p = ['#ffffff', '#e6fff2', '#f3ffdc'], s = ['#ffffff', '#f1f7ff'];
     return {
         round: ROUND.map((d, i) => mk(roundTree(d, 11 + i), 'round', g)),
+        cerezo: ROUND.slice(0, 2).map((d, i) => mk(roundTree({ ...d, bark: ['#4a2f2a', '#7a5148'], ramp: ['#d8628f', '#f59cc0', '#ffd9e6'] }, 51 + i), 'round', ['#ffffff', '#fff0f5'])),
         pine: [mk(pineTree(21, false), 'pine', p), mk(pineTree(22, false, 10.4, 6, 2.3), 'pine', p), mk(pineTree(23, false, 8.4, 4, 2.6), 'pine', p)],
         snowPine: [mk(pineTree(31, true), 'pine', s), mk(pineTree(32, true, 10.2, 6, 2.3), 'pine', s)],
     };
