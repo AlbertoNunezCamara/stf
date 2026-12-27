@@ -1,0 +1,63 @@
+// ===================== EL BORDE BUENO =====================
+// Cuando la zona final ya se está moviendo se ve hacia dónde va. Ir detrás de ella todo el rato es ir andando y
+// destapado entre todos los demás. El que lo lee va a saltos: elige un sitio del lado de delante donde la
+// tormenta tarde en llegar, en un hueco suyo (lejos de los que conoce y sin construcciones de otros), se encaja
+// allí y no se mueve hasta que le toca; entonces, al siguiente.
+// Solo usa la zona anunciada. Estado: b.lead = { key, x, y, until (próxima revisión), load }
+
+import * as Builds from '../Builds.js';
+import { World } from '../World.js';
+import * as Gaps from './Gaps.js';
+import { coverTime } from './Ahead.js';
+
+const st = (p, k) => Builds.stat(p, k), rnd = Math.random;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const dbg = (k) => { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; };
+export const wit = (p) => st(p, 'positioning') * 0.5 + st(p, 'gameSense') * 0.35 + st(p, 'survival') * 0.15;
+
+// Brain.wantRotation con la zona moviéndose. edge(x, y): ms hasta que la tormenta llega ahí
+export function spot(match, p, b, key, now, edge) {
+    const s = match.storm, w = wit(p), cfg = match.STORM_CONFIG[match.phaseIndex] || {};
+    const x0 = s.prevX ?? s.x, y0 = s.prevY ?? s.y, r0 = s.prevRadius ?? s.radius, mx = s.targetX - x0, my = s.targetY - y0;
+    if (!World.ready || hyp(0, 0, mx, my) < 0.5 || w < 0.15 || !cfg.close) return null;
+    const L = b.lead, same = L && L.key === key;
+    const left = same ? edge(L.x, L.y) : 0, walkL = same ? hyp(p.x, p.y, L.x, L.y) * 1400 : 0;
+    if (same && now < L.until && left > walkL + 3500) return L;
+    // Los que conoce
+    const foes = [];
+    for (const m of b.mem.values()) {
+        const e = m.ref;
+        if (e && e.alive && !e.isKnocked && !(p.team != null && e.team === p.team) && m.by !== 'intuición' && now - m.t < 7000) foes.push(m);
+    }
+    // Sitios por donde va a pasar la zona, cada cierto tiempo
+    const f0 = clamp((now - match.lastPhaseChange) / cfg.close), a0 = Math.atan2(my, mx);
+    let best = null;
+    for (const dt of [0, 7000, 14000, 22000]) {
+        const f = Math.min(1, f0 + dt / cfg.close), cx = x0 + mx * f, cy = y0 + my * f, r = Math.max(0.05, r0 + (s.targetRadius - r0) * f);
+        for (const k of r < 0.8 ? [0, 0.6] : [0.15, 0.5, 0.8]) for (let i = 0; i < (k ? 7 : 1); i++) {
+            const a = a0 + (i - 3) * 0.75 + (b.seedA - 0.5) * 0.7, x = cx + Math.cos(a) * r * k, y = cy + Math.sin(a) * r * k;
+            if (!World.isWalkable(x, y) || World.isWater(x, y) || World.isIndoor(x, y)) continue;
+            const d = hyp(p.x, p.y, x, y), walk = d * 1400, wait = coverTime(match, x, y, now);
+            if (wait > walk + 1500) continue;                         // (aún está en la tormenta cuando llegue)
+            const stay = Math.min(cfg.close * (1 - f0), edge(x, y)) - walk;
+            if (stay < 2500 && f0 < 0.8) continue;
+            let v = clamp(stay / 20000) * (0.55 + w * 0.8) - d * 0.13;
+            for (const m of foes) { const q = hyp(m.x, m.y, x, y); if (q < 1.6) v -= (1 - q / 1.6) * (0.35 + w * 0.5); }
+            v -= Gaps.load(match, p, p.x, p.y, x, y, now) * 0.07;
+            v += (rnd() - 0.5) * (1 - w) * 0.6;
+            if (!best || v > best.v) best = { v, x, y };
+        }
+    }
+    if (!best) return null;
+    // (se queda en el que tenía si el otro no es claramente mejor)
+    if (same && left > walkL + 3500) {
+        const d = hyp(p.x, p.y, L.x, L.y);
+        let v = clamp((Math.min(cfg.close * (1 - f0), left) - walkL) / 20000) * (0.55 + w * 0.8) - d * 0.13;
+        for (const m of foes) { const q = hyp(m.x, m.y, L.x, L.y); if (q < 1.6) v -= (1 - q / 1.6) * (0.35 + w * 0.5); }
+        if (best.v < v + 0.2) { L.until = now + 2500; return L; }
+    }
+    const q = World.nearestWalkable(best.x, best.y, 1) || best;
+    dbg(same ? 'BORDE siguiente sitio' : 'BORDE primer sitio');
+    return (b.lead = { key, x: q.x, y: q.y, until: now + 3000 + rnd() * 1000, load: Gaps.load(match, p, p.x, p.y, q.x, q.y, now) });
+}
