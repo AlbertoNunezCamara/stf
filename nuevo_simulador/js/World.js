@@ -112,11 +112,72 @@ export const World = {
         return now.some(t => out(t, x1, y1) < Math.min(R, out(t, x0, y0)) - 1e-6);
     },
 
+    // Árboles (tronco redondo) y rocas (su forma de verdad, en una rejilla de alturas): W.veg, por casillas de 1 unidad
+    _vegNear(mx, my) { return (this.veg && this.veg.get(Math.floor(mx) + ',' + Math.floor(my))) || NONE; },
+    // Lo alto de las rocas en (mx, my), o -Infinity
+    rockTop(mx, my) {
+        let best = -Infinity;
+        for (const t of this._vegNear(mx, my)) if (t.h && t.ob.alive) best = Math.max(best, rockAt(t, mx, my));
+        return best;
+    },
+    // ¿La casilla solo está cortada por rocas? (el jugador choca con su forma, no con la rejilla de 2 m)
+    rockOnly(mx, my) {
+        if (!this.rockCells || mx < 0 || my < 0 || mx > 100 || my > 100) return false;
+        const k = idxOf(mx, my);
+        return !!this.rockCells[k] && !this._base.blocked[k] && this.water[k] !== 2
+            && !(this.cellObjs.get(k) || []).some(c => c.blk && this.objects[c.obj].kind !== 'rock' && this.objects[c.obj].alive);
+    },
+    // Lo más alto de las rocas alrededor del cuerpo (0,28 m)
+    _rockRing(mx, my) {
+        let h = this.rockTop(mx, my);
+        if (this._vegNear(mx, my) !== NONE) for (const [a, b] of RING) h = Math.max(h, this.rockTop(mx + a, my + b));
+        return h;
+    },
+    // ¿Pasar de (x0, y0) a (x1, y1) con los pies en z es meterse en un tronco o en una roca? (salir, siempre se puede;
+    // a las rocas se sube andando si no son muy empinadas)
+    vegBlocked(x0, y0, x1, y1, z) {
+        const near = this._vegNear(x1, y1);
+        if (near === NONE) return false;
+        let rock = false;
+        for (const t of near) {
+            if (!t.ob.alive) continue;
+            if (t.h) { rock = true; continue; }
+            const d = Math.hypot(x1 - t.x, y1 - t.y);
+            if (d < t.r + TRUNK_R && z < t.hi && z > t.lo - 2 && d < Math.hypot(x0 - t.x, y0 - t.y) - 1e-7) return true;
+        }
+        if (!rock) return false;
+        const h = this._rockRing(x1, y1);
+        return h > z + ROCK_STEP && h > this._rockRing(x0, y0) + 1e-4;
+    },
+    // Los bots van por la rejilla: si rozan un tronco o una roca se les saca a su borde (rodeándolo). null si no toca nada
+    vegPush(x, y, z) {
+        const near = this._vegNear(x, y);
+        for (const t of near) {
+            if (!t.ob.alive || t.h) continue;
+            const dx = x - t.x, dy = y - t.y, d = Math.hypot(dx, dy), R = t.r + TRUNK_R;
+            if (d >= R || z >= t.hi || z <= t.lo - 2) continue;
+            const a = (d > 1e-6 ? Math.atan2(dy, dx) : 0) + 0.3 * (1 - d / R), q = R + 0.002;   // (un poco de lado: si va de frente, lo rodea)
+            return [t.x + Math.cos(a) * q, t.y + Math.sin(a) * q];
+        }
+        if (near === NONE || this._rockRing(x, y) <= z + ROCK_STEP) return null;
+        for (const t of near) {
+            if (!t.h || !t.ob.alive || !(rockAt(t, x, y) > -Infinity || Math.hypot(x - t.x, y - t.y) < t.r + 0.05)) continue;
+            const a = Math.atan2(y - t.y, x - t.x);
+            for (let s = 0.02; s < 0.6; s += 0.02) for (const b of [0, 0.5, -0.5]) {
+                const nx = x + Math.cos(a + b) * s, ny = y + Math.sin(a + b) * s;
+                if (this._rockRing(nx, ny) <= z + ROCK_STEP) { const m = Math.min(1, 0.07 / s); return [x + (nx - x) * m, y + (ny - y) * m]; }
+            }
+        }
+        return null;
+    },
+
     // Altura de la superficie de un objeto sólido o roca en (mx, my) si zRef está cerca o encima
     solidSurfaceAt(mx, my, zRef) {
         if (!this.ready || mx < 0 || my < 0 || mx > 100 || my > 100) return -Infinity;
         if (this.thinAt(mx, my)) return this.thinSurfaceAt(mx, my, typeof zRef === 'number' ? zRef : Infinity);
         const k = idxOf(mx, my);
+        const rock = this.rockTop(mx, my);
+        if (rock > this._groundAt(mx, my) + 0.05 && (typeof zRef !== 'number' || zRef >= rock - 1.3)) return rock;
         // Tejados a dos aguas: la altura exacta del faldón (en la rejilla solo cabe la de la cumbrera)
         const rl = this.roofCells && this.roofCells.get(k);
         let best = -Infinity;
@@ -129,12 +190,12 @@ export const World = {
         }
         if (best > -Infinity) return best;
         let hi = this.solidHi[k];
-        if (rl && rl.some(ob => ob.alive)) {
+        if (this.rockCells[k] || (rl && rl.some(ob => ob.alive))) {
             // Bajo el alero (porche, escalones...): lo que hay sin contar el tejado
             hi = this._base.solidHi[k];
             for (const c of this.cellObjs.get(k) || []) {
                 const ob = this.objects[c.obj];
-                if (ob.alive && !ob.roof && c.hi != null && c.hi > hi) hi = c.hi;
+                if (ob.alive && !ob.roof && ob.kind !== 'rock' && c.hi != null && c.hi > hi) hi = c.hi;
             }
         }
         if (hi > -1e8 && (!this.indoor || !this.indoor[k])) {
@@ -483,6 +544,9 @@ export const World = {
             }
         }
         const R = 0.5, z0 = s.z ?? this.ground[idxOf(s.x, s.y)];
+        // (ni en un tronco o una roca)
+        for (const t of this._vegNear(s.x, s.y)) if (!t.h && t.ob.alive && t.hi > z0 && Math.hypot(s.x - t.x, s.y - t.y) < t.r + R / S) return false;
+        for (const m of [0, 0.4, 0.8, 1.2, 1.6].map(q => q * R / S)) for (const [a, b] of RING) if (this.rockTop(s.x + a / 0.035 * m, s.y + b / 0.035 * m) > z0 + 0.25) return false;
         for (let j = Math.floor(s.y) - 1; j <= Math.floor(s.y) + 1; j++) for (let i = Math.floor(s.x) - 1; i <= Math.floor(s.x) + 1; i++) {
             for (const { ob, it } of this._chestBoxes.get(i + ',' + j) || []) {
                 if (ob.alive === false || (s.inBox && ob.name.startsWith('shipContainer'))) continue;   // (dentro de un contenedor: los de al lado no estorban)
@@ -954,7 +1018,7 @@ function shakeObject(ob) {
 
 // Modelos de los pueblos (Models3D) y de la vegetación (Vegetation3D) que se dibujan
 async function loadSolids() {
-    const [M, V, T, C] = await Promise.all([import('./Models3D.js'), import('./Vegetation3D.js'), import('./Towns3D.js'), import('./Cliffs3D.js')]);
+    const [M, V, T] = await Promise.all([import('./Models3D.js'), import('./Vegetation3D.js'), import('./Towns3D.js')]);
     const van = import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('models/furgoneta/reinicio.glb')).catch(() => null);
     const [models, detail, g] = await Promise.all([M.preloadModels().catch(() => null), V.loadDetailModels(), van]);
     // Furgoneta de reinicio: una sola malla, con sus piezas en su sitio
@@ -964,7 +1028,7 @@ async function loadSolids() {
         g.scene.traverse(o => { if (o.isMesh) vanGeos.push(o.geometry.clone().applyMatrix4(o.matrixWorld)); });
     }
     World.vanMesh = vanGeos.length ? buildMesh(trianglesOf(vanGeos)) : null;
-    return { M, V, T, C, models, detail };
+    return { M, V, T, models, detail };
 }
 // Triángulos de unas geometrías de Three.js: { pos, both }
 function trianglesOf(geos) {
@@ -977,7 +1041,7 @@ function trianglesOf(geos) {
 }
 function shotShapes(data, solids) {
     if (!solids) return buildShots(data.towns.parts, {}, []);
-    const { M, V, T, C, models, detail } = solids, made = new Map();
+    const { M, V, T, models, detail } = solids, made = new Map();
     const mesh = (key, geos, both) => {
         if (made.has(key)) return made.get(key);
         const pos = trianglesOf(geos), sig = pos.length + '|' + both + '|' + pos.reduce((s, v, i) => s + v * (i % 97 + 1), 0);   // (los que solo cambian de color comparten malla)
@@ -994,8 +1058,71 @@ function shotShapes(data, solids) {
         list.push({ mesh: mesh(md, md.parts.map(p => p.geo.userData.fine || p.geo), md.parts.some(p => [p.mat].flat().some(q => q.side === 2))), m: m.elements, ob: it._ob || it[12] || null, items: g.items });
     }
     for (const { geos: gs, m, it } of V.vegetationShapes(data.vegetation, data.vegEnv, detail)) list.push({ mesh: mesh(gs, gs), m, ob: it._ob || null });
-    for (const { geo, m } of C.ledgeShapes(data)) list.push({ mesh: mesh(geo, [geo]), m, ob: null });   // (salientes de las montañas)
     return buildShots(data.towns.parts, geos, list);
+}
+
+// ---------- Forma de los árboles y las rocas para chocar con ellos (World.vegBlocked) ----------
+const NONE = [], TRUNK_R = 0.04, ROCK_STEP = 0.45;   // medio cuerpo contra un tronco (0,32 m); lo que se sube andando (m)
+const RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4) * 0.035, Math.sin(i * Math.PI / 4) * 0.035]);
+const TREE_PROPS = new Set(['streetTree', 'tree', 'poplar', 'pine', 'palm', 'deadTree', 'festiveTree']);
+// Altura de una roca en (mx, my) (la más alta de las cuatro casillas de alrededor, mezcladas), o -Infinity
+function rockAt(t, mx, my) {
+    const u = (mx - t.x0) / t.d - 0.5, v = (my - t.y0) / t.d - 0.5, i = Math.floor(u), j = Math.floor(v), n = t.n;
+    if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return -Infinity;
+    const fu = u - i, fv = v - j, k = j * n + i, h = t.h;
+    const z = (h[k] * (1 - fu) + h[k + 1] * fu) * (1 - fv) + (h[k + n] * (1 - fu) + h[k + n + 1] * fu) * fv;
+    return z > t.lo + 0.02 ? z : -Infinity;
+}
+const vert = (e, a, i) => [e[0] * a.getX(i) + e[4] * a.getY(i) + e[8] * a.getZ(i) + e[12], e[1] * a.getX(i) + e[5] * a.getY(i) + e[9] * a.getZ(i) + e[13], e[2] * a.getX(i) + e[6] * a.getY(i) + e[10] * a.getZ(i) + e[14]];
+// Rejilla de alturas de una roca (casillas de 0,24 m) con los triángulos del modelo; sin modelo, un montículo
+function rockField(shape, ob, x, y, g, rad, top) {
+    const d = 0.03, lo = g - 1.2, tris = [];
+    let r = rad / S;
+    if (shape) {
+        const P = [];
+        for (const geo of shape.geos) {
+            const a = geo.attributes.position, ix = geo.index, n = ix ? ix.count : a.count, vs = Array.from({ length: a.count }, (_, i) => vert(shape.m, a, i));
+            for (let i = 0; i < n; i++) P.push(vs[ix ? ix.getX(i) : i]);
+        }
+        r = 0;
+        for (const p of new Set(P)) { p[0] = (p[0] + HALF) / S; p[2] = (p[2] + HALF) / S; r = Math.max(r, Math.abs(p[0] - x), Math.abs(p[2] - y)); }
+        for (let i = 0; i + 2 < P.length; i += 3) tris.push([P[i], P[i + 1], P[i + 2]]);
+    }
+    const n = Math.ceil((r + d * 2) * 2 / d), t = { ob, x, y, r, x0: x - n * d / 2, y0: y - n * d / 2, d, n, lo, hi: top, h: new Float32Array(n * n).fill(lo) };
+    if (!tris.length) {
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = Math.hypot(t.x0 + (i + 0.5) * d - x, t.y0 + (j + 0.5) * d - y) / r; if (q < 1) t.h[j * n + i] = lo + (top - lo) * Math.sqrt(1 - q * q * 0.7); }
+        return t;
+    }
+    t.hi = -Infinity;
+    for (const [A, B, C] of tris) {
+        const den = (B[2] - C[2]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[2] - C[2]);
+        t.hi = Math.max(t.hi, A[1], B[1], C[1]);
+        if (Math.abs(den) < 1e-9) continue;
+        const f = (v, o) => Math.max(0, Math.min(n - 1, Math.floor((v - o) / d)));
+        for (let j = f(Math.min(A[2], B[2], C[2]), t.y0); j <= f(Math.max(A[2], B[2], C[2]), t.y0); j++) for (let i = f(Math.min(A[0], B[0], C[0]), t.x0); i <= f(Math.max(A[0], B[0], C[0]), t.x0); i++) {
+            const px = t.x0 + (i + 0.5) * d, py = t.y0 + (j + 0.5) * d;
+            const u = ((B[2] - C[2]) * (px - C[0]) + (C[0] - B[0]) * (py - C[2])) / den, v = ((C[2] - A[2]) * (px - C[0]) + (A[0] - C[0]) * (py - C[2])) / den, w = 1 - u - v;
+            if (u < -0.001 || v < -0.001 || w < -0.001) continue;
+            const h = u * A[1] + v * B[1] + w * C[1];
+            if (h > t.h[j * n + i]) t.h[j * n + i] = h;
+        }
+    }
+    return t;
+}
+// Centro y radio del tronco a la altura del cuerpo, medidos en el modelo
+function trunkField(shape, x, y, g, s) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    if (shape) for (const geo of shape.geos) {
+        const a = geo.attributes.position, end = Math.min(a.count, geo.userData.trunk || (Number.isFinite(geo.drawRange.count) ? geo.drawRange.count : a.count));
+        for (let i = 0; i < end; i++) {
+            const p = vert(shape.m, a, i);
+            if (p[1] < g + 0.25 || p[1] > g + 1.7) continue;
+            x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[2]); y1 = Math.max(y1, p[2]);
+        }
+    }
+    const r = Math.max(x1 - x0, y1 - y0) / 2;
+    if (!(r > 0.05 && r < 0.9 * s)) return { x, y, r: 0.34 * s / S };
+    return { x: ((x0 + x1) / 2 + HALF) / S, y: ((y0 + y1) / 2 + HALF) / S, r: r * 0.95 / S };
 }
 
 let initPromise = null;
@@ -1189,6 +1316,17 @@ export function initWorld() {
 
         // Vegetación: rocas sólidas, copas de árbol que tapan la vista (cada ejemplar es un objeto rompible)
         const veg = data.vegetation;
+        W.veg = new Map();
+        W.rockCells = new Uint8Array(NN);
+        const shapeOf = new Map(solids ? solids.V.vegetationShapes(veg, data.vegEnv, solids.detail).map(v => [v.it, v]) : []);
+        const addVeg = (t) => {
+            const m = t.r + 0.08;
+            for (let j = Math.floor(t.y - m); j <= Math.floor(t.y + m); j++) for (let i = Math.floor(t.x - m); i <= Math.floor(t.x + m); i++) {
+                const k = i + ',' + j;
+                if (!W.veg.has(k)) W.veg.set(k, []);
+                W.veg.get(k).push(t);
+            }
+        };
         const addCanopy = (ob, x, y, dens, lo, hi) => {
             const ci = cellX(x), cj = cellX(y);
             for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -1204,6 +1342,8 @@ export function initWorld() {
             it._ob = ob;
             ob.maxHp = ob.hp;
             addCanopy(ob, x, y, dens, lo, top);
+            const T = trunkField(shapeOf.get(it), x, y, g, s);
+            addVeg({ ob, x: T.x, y: T.y, r: T.r, lo: g, hi: trunk ? top : lo + (top - lo) * 0.9 });
             if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });
         };
         for (const it of veg.pine.concat(veg.snowPine)) tree(it, 0.55, it[2] + 1.1, it[2] + 9 * it[4], 150, true);
@@ -1215,14 +1355,30 @@ export function initWorld() {
             const ob = newObject({ kind: 'rock', mat: 'stone', items: [it], x, y, g, top, hp: Math.round(Math.min(600, Math.max(150, 220 * s))) });
             it._ob = ob;
             ob.maxHp = ob.hp;
-            const r = rad / S;
-            for (let j = cellX(y - r); j <= cellX(y + r); j++) for (let i = cellX(x - r); i <= cellX(x + r); i++) {
-                if (((centerOf(i) - x) * S) ** 2 + ((centerOf(j) - y) * S) ** 2 > rad * rad) continue;
+            const F = rockField(shapeOf.get(it), ob, x, y, g, rad, top);
+            ob.top = F.hi; ob.r = F.r * S;
+            addVeg(F);
+            // Casillas de los bots: lo que ocupa de verdad en cada una
+            for (let j = cellX(y - F.r); j <= cellX(y + F.r); j++) for (let i = cellX(x - F.r); i <= cellX(x + F.r); i++) {
+                if (i < 0 || j < 0 || i >= N || j >= N) continue;
                 const k = j * N + i;
-                addContrib(ob, { k, lo: g - 1, hi: top, res: 2, resForce: true, blk: top > W.ground[k] + 1.4, sol: top > W.ground[k] + 0.9 });
+                let hi = -Infinity, tall = 0;
+                for (let v = 0.5; v < 5; v++) for (let u = 0.5; u < 5; u++) {
+                    const h = rockAt(F, (i + u / 5) * CELL, (j + v / 5) * CELL);
+                    if (h > hi) hi = h;
+                    if (h > W.ground[k] + 0.9) tall++;
+                }
+                if (hi < W.ground[k] + 0.3) continue;
+                W.rockCells[k] = 1;
+                addContrib(ob, { k, lo: g - 1, hi, res: 2, resForce: true, blk: tall >= 6, sol: hi > W.ground[k] + 0.9 });
             }
         }
+        // (y los árboles que son piezas de un pueblo)
+        for (const ob of propObj.values()) if (TREE_PROPS.has(ob.name)) for (const it of ob.items) {
+            if (it[4] > 1.5 && Math.max(it[3], it[5]) < 1.6) { addVeg({ ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, r: Math.max(it[3], it[5]) * 0.45 / S, lo: it[1], hi: it[1] + it[4] }); break; }
+        }
 
+        W.openSlots = W.openSlots.filter(q => W.chestClear(q));   // (los cofres de al lado de los contenedores, tampoco contra una roca)
         W.shots = shotShapes(data, solids);   // formas de verdad, para la línea de tiro
 
         // Valores fijos (sin objetos) para recalcular las celdas al romper o restaurar, y después los objetos

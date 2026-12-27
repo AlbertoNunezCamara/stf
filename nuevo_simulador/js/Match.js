@@ -643,6 +643,9 @@ export class Match {
                         }
                     }
                     p.z = z;
+                    // Los troncos y las rocas no se atraviesan: se rodean
+                    const out = World.vegPush && World.vegPush(p.x, p.y, z);
+                    if (out && !Builds.moveBlocked(this, p, p.x, p.y, out[0], out[1]) && !Builds.mapMoveBlocked(p, p.x, p.y, out[0], out[1])) { p.x = out[0]; p.y = out[1]; }
                     const onSolid = World.solidSurfaceAt && World.solidSurfaceAt(p.x, p.y, Math.max(z, top)) > g + 0.3;
                     // (salvo dentro de una casa o subiendo su rampa de entrada)
                     if (z < g + 1.5 && !World.isWalkable(p.x, p.y) && !onSolid && !World.isIndoor(p.x, p.y) && !(onMap > g + 0.05) && !World.nearDoor(p.x, p.y)) {

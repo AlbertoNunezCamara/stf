@@ -14,8 +14,6 @@ import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
 import { applyItemEdits } from './itemEdits.js';
 import { applyAreaEdits } from './townAreas.js';
-import { loadRocks } from './Rocks3D.js';
-import { buildLedges } from './Cliffs3D.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -1777,7 +1775,7 @@ export function generateWorldData() {
 
 // Genera todo el mundo y lo añade a la escena
 export async function buildWorld3D(scene) {
-    const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures), loadRocks()]);
+    const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures)]);
     contact = isEditor() ? null : buildContact(data.towns, data.vegetation);   // (en el editor las cosas se mueven)
     scene.add(buildTerrainMesh(layers));
     // Fondo marino más allá del borde del terreno (si no, se ve el "cuadrado" del mapa bajo el agua)
@@ -1788,7 +1786,6 @@ export async function buildWorld3D(scene) {
 
     buildTownMeshes(scene, data.towns);
     const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
-    buildLedges(scene, data);   // salientes de piedra de las montañas
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };
 }

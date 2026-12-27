@@ -58,7 +58,7 @@ export class InstanceCull {
             m.layers.set(HIDDEN);   // (la fuente no se dibuja)
             const furn = m.parent === models && m.userData.cullDist === 110, tree = !!veg && m.parent === veg.group, low = tree && m.name.endsWith(':lod');
             const has = tree && !low && veg.hasLod(m);
-            const band = m.userData.band ? m.userData.band : low ? [TREE_FAR, Infinity] : [0, m.userData.far || (has ? TREE_FAR : furn ? FURN_FAR : Infinity)];
+            const band = low ? [TREE_FAR, Infinity] : [0, m.userData.far || (has ? TREE_FAR : furn ? FURN_FAR : Infinity)];
             // (lo transparente, por trozos como estaba: Three ordena las mallas de lejos a cerca)
             if (m.geometry.userData.far) band[1] = Math.min(band[1], m.geometry.userData.far);
             // Con versión fina (KitShapes.js): cerca, esa; lejos, la sencilla. split: [metros, metros por cada metro de radio]
