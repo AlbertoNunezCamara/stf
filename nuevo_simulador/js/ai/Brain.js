@@ -1639,10 +1639,9 @@ function moveStyle(match, p, b, now, move) {
     const mov = st(p, 'movement'), movP = pro(p, 'movement'), posS = st(p, 'positioning');
     const still = !move || hyp(p.x, p.y, move.x, move.y) < 0.15;
     const busy = p.isHealing || p.isBoxed || p.isFarming || p.isReviving || p.isRebooting || p.isOpeningChest || p.isShockwaving || p._mantle;
-    const water = World.ready && World.isWater(p.x, p.y);
-    if (busy || water || !g) { p.sprint = false; if (!p.isHealing || water) p.crouch = false; }
+    if (busy || !g) { p.sprint = false; if (!p.isHealing) p.crouch = false; }
     // Decisión de postura (cada ~0,5 s; los pros la ajustan más a menudo)
-    if (now >= (b.mmAt || 0) && !water) {
+    if (now >= (b.mmAt || 0)) {
         b.mmAt = now + 520 - movP * 200 + rnd() * 160;
         const tgt = g && g.target;
         const dT = tgt ? hyp(p.x, p.y, tgt.x, tgt.y) : Infinity;
@@ -1669,14 +1668,14 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
-    if (now < (b.crouchHold || 0) && !water && !p._slide) { p.crouch = true; p.sprint = false; }
+    if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sprintando no se dispara: o corre o dispara (huir y salir del azul: correr; si no, disparar)
     if (p.sprint && p.shootTarget) {
         if (g && (g.type === 'DISENGAGE' || g.type === 'STORM' || (b.fire && !b.fire.counter && now - b.fire.last < 1800))) p.shootTarget = null;
         else p.sprint = false;
     }
     // Deslizarse (con su espera entre uno y otro)
-    if (p._slide || busy || water || still || now < (b.slideCd || 0) || !g) return;
+    if (p._slide || busy || still || now < (b.slideCd || 0) || !g) return;
     const speed = Math.hypot(p.vx || 0, p.vy || 0) * 20;
     if (speed < 0.7) return;
     let why = null;
