@@ -954,7 +954,7 @@ export class MatchPlayer {
         // (también con la zona final a punto de comérselo: no hay tiempo de editar una puerta)
         const s = match.storm;
         // (rotando en una zona que se mueve, con más margen: si espera a tenerla al lado va siempre a rastras)
-        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - (this._zoneRush ? 2 : 0.7);
+        const edgeNear = s && Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && Math.hypot(this.x - s.x, this.y - s.y) > s.radius - (this._zoneRush ? 2 : 0.7 + smart * 1.3);
         const rush = (this.inStorm || edgeNear) && !this.isHuman;
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
@@ -994,7 +994,7 @@ export class MatchPlayer {
         }
         const w = this.inventory && (this.inventory.shotgun || this.inventory.rifle);
         const dps = w ? Math.min(160, WEAPONS[w.type].stats[w.rarity].dps) : 45; // con el pico si no tiene arma
-        Builds.damage(match, wall, dps * 0.05 * (rush ? 1.6 + Builds.stat(this, 'aim') * 1.2 : 1));
+        Builds.damage(match, wall, dps * 0.05 * (rush ? 1.6 + Builds.stat(this, 'aim') * 1.2 : 1), rush ? null : this);
         this.buildAction = rush ? 'Rompe para entrar en la zona' : 'Rompiendo pared';
         this.buildActionAt = nowMs;
         return true;

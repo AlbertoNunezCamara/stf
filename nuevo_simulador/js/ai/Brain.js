@@ -32,6 +32,7 @@ import * as Prefire from './Prefire.js';
 import * as Nerves from './Nerves.js';
 import * as Look from './Look.js';
 import * as Ambush from './Ambush.js';
+import * as Gaps from './Gaps.js';
 import * as ThirdParty from './ThirdParty.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
@@ -522,6 +523,9 @@ function wantRotation(match, p, b) {
         const hg = World.findHighGround(tx, ty, Math.min(3, zr * 0.5), 2, (x, y) => hyp(x, y, zx, zy) < zr * 0.9);
         if (hg) { tx = hg.x; ty = hg.y; }
     }
+    // El lado con menos construcciones por el camino; si está todo lleno, sale antes (ai/Gaps.js)
+    const gp = Gaps.side(match, p, b, moving ? 'm' + phase : key, zx, zy, zr, tx, ty, Date.now());
+    tx = gp.x; ty = gp.y;
     if (World.ready) { const w = World.nearestWalkable(tx, ty, 3); if (w) { tx = w.x; ty = w.y; } }
     // Margen con el que sale: los buenos rotan pronto; los malos calculan mal (a veces tarde)
     const misread = (b.seedC - 0.5) * 9000 * (1 - surv) + gauss() * 2500 * (1 - rotS);
@@ -533,6 +537,7 @@ function wantRotation(match, p, b) {
     // Zonas finales: el borde está lleno de construcciones (hay que romper o rodear para entrar):
     // los que leen bien la partida entran mucho antes
     if (phase >= 4) margin += (2500 + (phase - 4) * 1500) * (0.4 + rotS * 0.4 + surv * 0.4);
+    margin += Gaps.early(p, gp.load);
     margin += Lessons.amount(b, 'late');   // (le pilló la tormenta en otras partidas)
     if (p.teammate) margin += Duo.teamMargin(match, p);
     margin += Foresee.early(match, p, b);
@@ -1779,7 +1784,7 @@ function actInner(match, p, now) {
                 const known = [...b.mem.values()].filter(m => m.by !== 'intuición').map(m => ({ id: m.ref.id, x: m.x, y: m.y, alive: true }));
                 if (p.useHeal(false, s, known) || p.isHealing) return null;
             }
-            return freeEntry(match, p, b, now) || safePoint(match, p);
+            return freeEntry(match, p, b, now) || Gaps.lane(match, p, b, safePoint(match, p), now);
         }
         case 'ROTATE': {
             selfDefense();
@@ -1791,7 +1796,7 @@ function actInner(match, p, now) {
             // Le aparece alguien cerca: replantea el camino ya, no cuando toque
             if (b.dRoute && threat && td < 3.2 && b.dRoute.near !== threat.id) b.dRoute = { until: 0 };
             if ((b.ctx && b.ctx.rotUrgency > 0.6) || p.inStorm || p._zoneRush) { const fe = freeEntry(match, p, b, now); if (fe) return fe; }
-            return coverHop(match, p, b, r, now, inZone) || Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y };
+            return coverHop(match, p, b, r, now, inZone) || Gaps.lane(match, p, b, Danger.route(match, p, b, r, now, (b.ctx && b.ctx.rotUrgency) || 0, inZone, threat && td < 3.2 ? threat.id : 0) || { x: r.x, y: r.y }, now);
         }
         case 'PICKUP': {
             selfDefense();

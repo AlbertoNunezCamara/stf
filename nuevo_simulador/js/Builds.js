@@ -8,6 +8,7 @@ import * as Hands from './ai/Hands.js';
 import * as Nest from './ai/Nest.js';
 import { hands as lookAtPiece } from './ai/Gaze.js';
 import * as Doors from './ai/Doors.js';
+import * as Control from './ai/Control.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -115,6 +116,7 @@ export function place(match, p, kind, gx, gy, lvl, dir, mat, base, now) {
     if (!Hands.free(p, now)) return null;   // (bots: acaba de disparar, ai/Hands.js)
     const q = candidate(match, p, kind, gx, gy, lvl, dir, base);
     if (!q) return null;
+    if (Control.taken(match, q, p, now)) return null;   // (se la acaba de llevar otro: el pulso por la pieza, ai/Control.js)
     // (un bot que acaba de quitar su pared para salir no la vuelve a poner enseguida: MatchPlayer._buildBlocks)
     const X = p._exitWall;
     if (X && kind === 'wall' && now < X.until && q.ax === X.ax && q.ex === X.ex && q.ey === X.ey) return null;
@@ -353,7 +355,8 @@ function pushFits(match, o, z, x, y) {
 // Daña una pieza; true si se rompe. Vale también para las de los edificios del mapa (static, en
 // World.mapMatch): se quitan de la física, se ocultan en 3D (q._setVis, ver Towns3D) y vuelven a
 // estar enteras en la siguiente partida (restoreMap).
-export function damage(match, q, amount) {
+// (by: quién la rompe, si es a tiros o a golpes: los dos se la disputan, ai/Control.js)
+export function damage(match, q, amount, by = null) {
     if (!q || q.hp <= 0) return false;
     q.hp -= amount;
     q.hitAt = Date.now();
@@ -365,6 +368,7 @@ export function damage(match, q, amount) {
     const gone = [q, ...settle(match)];
     if (q.static && lastMatch && lastMatch !== match) settle(lastMatch);
     noteBreak(q, gone);
+    if (by) Control.broken(match, q, by, Date.now());
     if (q.static) for (const g of gone) {
         g.hp = 0;
         (match.broken || (match.broken = [])).push(g);
@@ -2110,34 +2114,3 @@ export function think(match, p, now) {
     }
 }
 
-// Retake / Wall replacement (Piece Control): cuando una pieza se destruye en combate,
-// el atacante intenta robarla y el defensor intenta reponerla (turbo-build / wall take).
-export function contestWall(match, attacker, defender, piece, now) {
-    if (!piece || !match) return null;
-    const kind = piece.kind, gx = piece.gx, gy = piece.gy, lvl = piece.lvl, dir = piece.dir, base = piece.base;
-    const attOk = attacker && attacker.alive && !attacker.isKnocked && attacker.materials && sumMats(attacker) >= 10;
-    const defOk = defender && defender.alive && !defender.isKnocked && defender.materials && sumMats(defender) >= 10;
-    if (!attOk && !defOk) return null;
-
-    const attSkill = attOk ? (stat(attacker, 'build') * 0.65 + stat(attacker, 'reflexes') * 0.35) : -1;
-    const defSkill = defOk ? (stat(defender, 'build') * 0.65 + stat(defender, 'reflexes') * 0.35) : -1;
-
-    // Coinflip ponderado por reflejos y habilidad de construcción
-    const attScore = attSkill + (Math.random() - 0.5) * 0.32;
-    const defScore = defSkill + (Math.random() - 0.5) * 0.32;
-
-    const winner = (attOk && defOk) ? (attScore >= defScore ? attacker : defender) : (attOk ? attacker : defender);
-    if (!winner) return null;
-
-    const mat = pickMat(winner, 'fight', match.phaseIndex) || pickMat(winner, 'box', match.phaseIndex);
-    if (!mat) return null;
-
-    const placed = place(match, winner, kind, gx, gy, lvl, dir, mat, base, now);
-    if (placed) {
-        act(winner, winner === attacker ? 'Piece control (roba pared)' : 'Repone pared', now);
-        if (winner === attacker && attacker.brain) {
-            attacker.brain.claimedPiece = placed;
-        }
-    }
-    return placed;
-}

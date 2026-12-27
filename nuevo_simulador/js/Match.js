@@ -20,6 +20,7 @@ import * as LongGun from './ai/LongGun.js';
 import { BODY, MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, pelletsOn, cooling, shotDone } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
 import * as Prefire from './ai/Prefire.js';
+import * as Control from './ai/Control.js';
 import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -811,6 +812,7 @@ export class Match {
         // suya) o se rompe a tiros (si es del rival y va a por él).
         if (this._byId === undefined) this._byId = new Map(this.participants.map(p => [p.id, p]));
         const shooters = this.alivePlayers.slice();
+        Control.tick(this, now);   // el pulso por las piezas rotas (ai/Control.js)
         Expose.tick(shooters, now);
         for (const p of shooters) Gaze.tick(p, now);   // hacia dónde mira cada bot (ai/Gaze.js)
         const off = Math.floor(Math.random() * Math.max(1, shooters.length));
@@ -1037,11 +1039,7 @@ export class Match {
         if (!Gaze.at(attacker, c.x, c.y, now)) return;
         const dmg = LongGun.wreck(attacker, weaponEntry, now);
         if (!dmg) return;   // (recargando)
-        const destroyed = Builds.damage(this, piece, dmg);
-        if (destroyed) {
-            const defender = this._byId ? this._byId.get(piece.owner) : null;
-            Builds.contestWall(this, attacker, defender, piece, now);
-        }
+        const destroyed = Builds.damage(this, piece, dmg, attacker);
         this.bullets.push({
             x: attacker.x, y: attacker.y, targetX: c.x, targetY: c.y, za: attacker.z ?? undefined, zb: c.z - 1.3,
             progress: 0, speed: weaponEntry.type === 'SHOTGUN' ? 0.15 : 0.25,

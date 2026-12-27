@@ -1096,7 +1096,7 @@ function shoot(match, p, w, ray, now) {
             victim = h.target;
             total += dmg;
         } else if (h.kind === 'build') {
-            Builds.damage(match, h.piece, wreck);
+            Builds.damage(match, h.piece, wreck, p);
             built = h.piece;
         } else if (h.mapPiece) {
             Builds.damageMap(h.mapPiece, wreck);   // pared de un edificio
@@ -1227,7 +1227,7 @@ function swing(match, p, ray, now) {
     const target = weakTarget(h), crit = !!target && onWeak(p, target, eye, dir, now);
     const k = crit ? 2 : 1;   // en el punto débil: doble de daño y de materiales
     if (h.kind === 'build') {
-        Builds.damage(match, h.piece, 50 * k);
+        Builds.damage(match, h.piece, 50 * k, p);
         afterWeak(match, p, eye, dir, h, target, crit, h.piece.hp <= 0, now);
         p._lastFarm = null;     // (otra cosa: el contador de materiales del HUD vuelve a 0)
         return;
@@ -1657,6 +1657,7 @@ const BUILD_GAP = 60;
 export function build(match, p, kind, yaw, pitch, now = Date.now()) {
     if (p && p.netSend) return p.netSend('build', [kind, yaw, pitch]);   // invitado en red
     if (!canBuild(p) || paused()) return false;
+    p._buildTry = now;   // (está manteniendo la pieza: ai/Control.js)
     if (now - (p._buildAt || 0) < BUILD_GAP) return false;
     const mat = buildMat(p);
     if (!mat) { note(p, 'No te quedan materiales'); return false; }
