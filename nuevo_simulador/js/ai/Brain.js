@@ -57,6 +57,7 @@ import * as Early from './Early.js';
 import * as Respawn from './Respawn.js';
 import * as Marks from './Marks.js';
 import * as Doors from './Doors.js';
+import { BODY } from '../ballistics.js';
 
 // ---------- utilidades ----------
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -240,7 +241,7 @@ export function perceive(match, p, now) {
         // Editando su rampa o su cono: ve a través (solo él; Builds.seeThrough)
         if (s.piece && Builds.seeThrough(s.piece, p)) {
             const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
-            const h2 = Builds.segmentHit(match, p.x, p.y, pz + 1.6, e.x, e.y, ez + (e.crouch ? 0.9 : 1.3), now, Builds.sightSkip(p));
+            const h2 = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + (e.crouch ? BODY.chestLow : BODY.chest), now, Builds.sightSkip(p));
             s = { visible: true, piece: h2 ? h2.piece : null, through: true };
         }
         if (s.piece) {
@@ -1537,11 +1538,11 @@ function actCore(match, p, now) {
 // ¿Qué partes del cuerpo le ve "att" desde sus ojos? Mismos obstáculos que los disparos: el
 // terreno, sus construcciones y las del mapa. Puntos: pies, rodillas, pecho, hombros, cabeza (más
 // bajos si está agachado), en el centro y a los lados del cuerpo.
-const BODY_H = [0.17, 0.6, 1.02, 1.4, 1.73], BODY_H_CROUCH = [0.17, 0.5, 0.76, 0.93, 1.15];   // (jugadores al 72 %)
+const BODY_H = [0.16, 0.57, 0.97, 1.33, BODY.head], BODY_H_CROUCH = [0.16, 0.48, 0.72, 0.88, BODY.headLow];
 function exposure(match, p, att, now) {
     const gp = World.heightAt(p.x, p.y), ga = World.heightAt(att.x, att.y);
     const pz = typeof p.z === 'number' ? p.z : gp, az = typeof att.z === 'number' ? att.z : ga;
-    const eye = az + 1.6;
+    const eye = az + BODY.eye;
     const dx = p.x - att.x, dy = p.y - att.y, L = Math.hypot(dx, dy) || 1;
     const ox = -dy / L * 0.04, oy = dx / L * 0.04;          // ±0,3 m a los lados
     const hs = p.crouch ? BODY_H_CROUCH : BODY_H;
@@ -1936,7 +1937,7 @@ function underFire(match, p, b, now, threat) {
     // ¿Está tapado de él? (una construcción o el terreno en medio)
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const az = typeof att.z === 'number' ? att.z : World.heightAt(att.x, att.y);
-    const covered = Builds.segmentHit(match, p.x, p.y, pz + 1.6, att.x, att.y, az + 1.3, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
+    const covered = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, att.x, att.y, az + BODY.chest, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
     // Va de cara a por él con escopeta y le tiene encima: mejor seguir disparando
     const pushing = b.goal && (b.goal.type === 'FIGHT' || b.goal.type === 'THIRD') && b.goal.target === att && p.inventory.shotgun && hyp(p.x, p.y, att.x, att.y) < 1.6 && hpT > 90;
     if (pushing) return null;

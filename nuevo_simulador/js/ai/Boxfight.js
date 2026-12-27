@@ -18,6 +18,7 @@ import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Phase from './Phase.js';
 import * as Read from './Read.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -136,7 +137,7 @@ export function tick(match, p, b, now) {
         label(SAY[B.play]);
     }
     // ESPERA: con su pared cerrada no abre; si el otro abre o entra, le dispara
-    if (B.play === 'ESPERA' && shared && Builds.segmentHit(match, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3, now)) { p.shootTarget = null; p.shootMode = null; }
+    if (B.play === 'ESPERA' && shared && Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + BODY.chest, now)) { p.shootTarget = null; p.shootMode = null; }
     // 3) Piezas, una cada poco (los pros casi sin pausa)
     if (now < B.at) return here;
     const mat = Builds.pickMat(p, 'fight', Phase.stage(match));

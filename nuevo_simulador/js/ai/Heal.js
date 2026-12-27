@@ -12,6 +12,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { ITEMS } from '../constants_utils.js';
 import * as Phase from './Phase.js';
+import { BODY } from '../ballistics.js';
 
 const rnd = Math.random;
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -120,7 +121,7 @@ export function smart(p, b, now) {
 export function outOfSight(match, p, e, now) {
     const o = e.ref || e;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof o.z === 'number' ? o.z : World.heightAt(e.x, e.y);
-    return !!Builds.segmentHit(match, p.x, p.y, pz + 1.4, e.x, e.y, ez + 1.6, now) || !World.hasLineOfSight(p.x, p.y, e.x, e.y);
+    return !!Builds.segmentHit(match, p.x, p.y, pz + BODY.top, e.x, e.y, ez + BODY.eye, now) || !World.hasLineOfSight(p.x, p.y, e.x, e.y);
 }
 // Tapado de verdad mientras se cura: 2 = caja cerrada, 1 = no le ven, 0 = al descubierto. Con una
 // pared en medio, tener a alguien a 15 m no impide tomarse unos minis

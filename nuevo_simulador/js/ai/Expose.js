@@ -8,18 +8,19 @@
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import { shotBlocked } from '../ShotLine.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 // Puntos del cuerpo: altura (m, de pie), a un lado (m) y cuánto cuentan
-const BODY = [[1.7, 0, 0.15], [1.25, 0.3, 0.18], [1.25, 0, 0.14], [1.25, -0.3, 0.18], [0.75, 0.25, 0.12], [0.75, -0.25, 0.12], [0.3, 0, 0.11]];
+const POINTS = [[1.62, 0, 0.15], [1.19, 0.29, 0.18], [1.19, 0, 0.14], [1.19, -0.29, 0.18], [0.71, 0.24, 0.12], [0.71, -0.24, 0.12], [0.29, 0, 0.11]];
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
 // { f: parte del cuerpo de b que ve a (0..1), head: ¿le ve la cabeza? }
 export function seen(match, a, b, now) {
-    const za = zOf(a) + 1.6, zb = zOf(b), low = b.crouch || b.crouched || b._slide || b.sliding ? 0.65 : 1;
+    const za = zOf(a) + BODY.eye, zb = zOf(b), low = b.crouch || b.crouched || b._slide || b.sliding ? 0.65 : 1;
     const d = Math.hypot(b.x - a.x, b.y - a.y) || 1, sx = -(b.y - a.y) / d / 8, sy = (b.x - a.x) / d / 8;
     let f = 0, head = false;
-    for (const [h, side, w] of BODY) {
+    for (const [h, side, w] of POINTS) {
         const x = b.x + sx * side, y = b.y + sy * side, z = zb + h * low;
         if (Builds.segmentHit(match, a.x, a.y, za, x, y, z, now, null, false, true) || shotBlocked(World, a.x, a.y, za, x, y, z)) continue;
         f += w;

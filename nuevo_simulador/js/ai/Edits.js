@@ -28,6 +28,7 @@ import * as Peek from './Peek.js';
 import * as Hands from './Hands.js';
 import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -208,7 +209,7 @@ const alive = (match, q) => q.hp > 0 && match.builds && match.builds.includes(q)
 // ¿Corta q la línea de visión de p a e? (mismos puntos que Match.sightBetween)
 function blocksSight(match, p, e, now, px = p.x, py = p.y, ex = e.x, ey = e.y) {
     const pz = zOf(p), ez = zOf(e);
-    return (q) => !!Builds.segmentHit(match, px, py, pz + 1.6, ex, ey, ez + 1.3, now, (o) => o !== q);
+    return (q) => !!Builds.segmentHit(match, px, py, pz + BODY.eye, ex, ey, ez + BODY.chest, now, (o) => o !== q);
 }
 
 // Abre una ventana y aún no ha disparado por ella (editando o recién abierta): sacar el arma lleva un
@@ -236,7 +237,7 @@ function aside(match, p, e, foe, now) {
     for (const r of [0.08, 0.13, 0.18, 0.24]) for (const k of rnd() < 0.5 ? [1, -1] : [-1, 1]) {
         const x = p.x - dy / L * r * k, y = p.y + dx / L * r * k;
         if (e.hx !== undefined || x < x0 + 0.06 || x > x0 + T - 0.06 || y < y0 + 0.06 || y > y0 + T - 0.06) continue;
-        if (Builds.segmentHit(match, x, y, zOf(p) + 1.6, foe.x, foe.y, zOf(foe) + 1.3, now)) { e.hx = x; e.hy = y; }
+        if (Builds.segmentHit(match, x, y, zOf(p) + BODY.eye, foe.x, foe.y, zOf(foe) + BODY.chest, now)) { e.hx = x; e.hy = y; }
     }
     restore(e.q, s0);
 }
@@ -287,7 +288,7 @@ export function peek(match, p, q, e, now) {
     if (tooHurtToPeek(p, e, now)) { p._edWait = now + 1300 + rnd() * 700 + Builds.stat(p, 'fightPick') * 800; return true; }
     const blocks = blocksSight(match, p, e, now);
     const pz = zOf(p), ez = zOf(e);
-    const cell = Builds.editCellOnRay(q, p.x, p.y, pz + 1.6, e.x, e.y, ez + 1.3);
+    const cell = Builds.editCellOnRay(q, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + BODY.chest);
     // (el que sabe abre un hueco que le sirva también para donde va a estar el rival cuando tenga el arma)
     // De cerca, donde un paso le saca del hueco, lo busca grande: que le sirva vaya hacia el lado que vaya
     let c = null;
@@ -320,7 +321,7 @@ export function door(match, p, q, nx, ny, now) {
     const len = Math.hypot(nx - p.x, ny - p.y) || 1e-6;
     const ex = nx + (nx - p.x) / len * 0.08, ey = ny + (ny - p.y) / len * 0.08;
     const cell = Builds.editCellOnRay(q, p.x, p.y, z + 1.0, ex, ey, z + 1.0);
-    const test = (qq) => ![0.5, 1.0, 1.7].some(h => Builds.segmentHit(match, p.x, p.y, z + h, ex, ey, z + h, now, (o) => o !== qq));
+    const test = (qq) => ![0.5, 1.0, BODY.head].some(h => Builds.segmentHit(match, p.x, p.y, z + h, ex, ey, z + h, now, (o) => o !== qq));
     const c = plan(match, p, q, cell, 'door', test);
     if (!c) { if (en) en.failAt = now + 2000; return false; }
     schedule(match, p, q, 'door', c, now, !!en);

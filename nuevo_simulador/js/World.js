@@ -176,7 +176,7 @@ export const World = {
     // ¿Tiene el defensor el cuerpo tapado (le asoma solo la cabeza) por algo entre él y el atacante?
     bodyCovered(def, att) {
         const z = (p) => typeof p.z === 'number' ? p.z : this._groundAt(p.x, p.y);
-        return shotBlocked(this, att.x, att.y, z(att) + 1.6, def.x, def.y, z(def) + 0.8);
+        return shotBlocked(this, att.x, att.y, z(att) + 1.52, def.x, def.y, z(def) + 0.76);
     },
 
     // ¿Se puede ir andando en línea recta de A a B? (sin muros, mar ni acantilados hacia arriba)
@@ -252,7 +252,7 @@ export const World = {
                 const base = d + (this.cover[k] === 2 ? 1.2 : 0) + toward;
                 if (base >= bestScore) continue;
                 if (inZone && !inZone(x, y)) continue;
-                if (this.hasLineOfSight(tx, ty, x, y, 1.6, 1.3)) continue;
+                if (this.hasLineOfSight(tx, ty, x, y)) continue;
                 // Que no asome nada: hombros, cabeza y piernas también tapados (antes bastaba con el
                 // pecho y se quedaban detrás de un coche con medio cuerpo fuera)
                 const ex = this.exposure(x, y, tx, ty);
