@@ -1,5 +1,6 @@
 // Vista del modo Jugar: el mismo mundo 3D del simulador, pero con cámara en tercera persona
 // pegada al jugador humano, ratón para apuntar (pointer lock) y un HUD propio.
+import { SoundRadar } from './SoundRadar.js';
 import { EventSounds, HIT_WHIZ } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
@@ -859,6 +860,7 @@ export class PlayView extends Viewer3D {
             <div data-el="play">
                 <div class="ph-vig" data-el="vig"></div>
                 <div class="ph-dmg" data-el="dmg"></div>
+                <div class="ph-sounds" data-el="sounds" aria-hidden="true"></div>
                 <div class="ph-stormwarn" data-el="stormwarn"></div>
                 <div class="ph-nums" data-el="nums"></div>
                 <div class="ph-block" data-el="block">⊘</div>
@@ -913,7 +915,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
+        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1421,6 +1423,8 @@ export class PlayView extends Viewer3D {
         this.updateElim(match, now, own);
         this.updateMate(p);
         this.updateDeath(own, now);
+        this._ear = p;
+        if (this.el.sounds) (this.radar || (this.radar = new SoundRadar(this.el.sounds))).update(p, this.look.yaw, !!p && p.alive && !p.inBus && (!this.spectating || !!this.mateCam) && Controls.seeSounds());
 
         // Feed de bajas (lo rellena sim.logGlobal)
         this.setHtml('feed', this.feed.filter(f => now - f.at < 7000).map(f => `<div>${esc(f.text)}</div>`).join(''));
@@ -1754,7 +1758,7 @@ export class PlayView extends Viewer3D {
             if (!p.alive) { if (!p.respawn) { ev.end = true; Sound.defeat(); } }   // (Reload: puede volver)
             else if (match.aliveTeamsUnits() === 1 && !match.teamsInMatch || match.alivePlayers.length === 1 && !match.reload || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
         }
-        if (!this.evSnd) { this.evSnd = new EventSounds(); this.evSnd.surface = (e) => this.surfaceAt(e); }
+        if (!this.evSnd) { this.evSnd = new EventSounds(); this.evSnd.surface = (e) => this.surfaceAt(e); this.evSnd.seen = (kind, e, x, y, vol) => this.seeSound(kind, e, x, y, vol); }
         this.evSnd.update(match, p, now, this.look.yaw);
         this.updateAmbience(match, p, now);
 
@@ -1777,6 +1781,7 @@ export class PlayView extends Viewer3D {
         for (const { n, d, pan } of shots.sort((a, b) => (b.n.target === p.id) - (a.n.target === p.id) || a.d - b.d).slice(0, 7)) {
             const shooter = match.participants.find(o => o.id === n.id);
             Sound.shot(n.weapon || (shooter && shooter.lastWeaponUsed), d, pan, n.last || !!shooter && lastRound(shooter));
+            this.seeSound('shot', shooter, n.x, n.y, Sound.shotVolume(n.weapon || (shooter && shooter.lastWeaponUsed), d));
         }
 
         // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
@@ -1930,6 +1935,14 @@ export class PlayView extends Viewer3D {
 
     foldOf(e) { const a = this.actors.get(e.id); return a && a.sk ? gliderFold(this.gliderFor(a, e)) : 'ala'; }
 
+    // Sonido de otro, dibujado en pantalla para quien lo tenga activado en los controles (SoundRadar.js)
+    seeSound(kind, e, x, y, vol, id = e ? e.id : 0) {
+        const p = this._ear;
+        if (!p || !this.radar || !Controls.seeSounds()) return;
+        const high = (q) => q.isFlying && typeof q.airZ === 'number' ? q.airZ : typeof q.z === 'number' ? q.z : 0;
+        this.radar.heard(kind, x, y, vol, { id, dz: e ? high(e) - high(p) : 0, mate: !!e && p.team != null && e.team === p.team });
+    }
+
     // Puertas que alguien abre o cierra cerca, y rivales que abren el ala o aterrizan
     updateNearSounds(match, p, now) {
         const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
@@ -1943,6 +1956,7 @@ export class PlayView extends Viewer3D {
             if (D > 3.5) continue;       // (hasta ~28 m)
             n++;
             Sound.door(d.open, 0.75 / (1 + D * 1.3), pan(d, D));
+            if (D > 0.45) this.seeSound('door', null, d.x, d.y, 0.75 / (1 + D * 1.3), d.key || `${d.x},${d.y}`);   // (la que abres tú, no)
         }
         const st = this._airSnd || (this._airSnd = new Map()), high = (e) => e.isFlying && typeof e.airZ === 'number' ? e.airZ : (typeof e.z === 'number' ? e.z : 0);
         for (const e of match.participants) {
@@ -1952,8 +1966,8 @@ export class PlayView extends Viewer3D {
             st.set(e.id, is);
             if (!was || !is || p.inBus) continue;
             const D = Math.hypot(e.x - p.x, e.y - p.y), m = Math.hypot(D * S, high(e) - high(p));
-            if (is === 3 && m < 80) Sound.gliderOpen(this.foldOf(e), 0.6 / (1 + m / 18), pan(e, D), m > 30);
-            else if (is === 1 && was > 1 && m < 40) Sound.landFar(0.7 / (1 + m / 14), pan(e, D));
+            if (is === 3 && m < 80) { Sound.gliderOpen(this.foldOf(e), 0.6 / (1 + m / 18), pan(e, D), m > 30); this.seeSound('glide', e, e.x, e.y, 0.6 / (1 + m / 18)); }
+            else if (is === 1 && was > 1 && m < 40) { Sound.landFar(0.7 / (1 + m / 14), pan(e, D)); this.seeSound('step', e, e.x, e.y, 0.7 / (1 + m / 14)); }
         }
     }
 

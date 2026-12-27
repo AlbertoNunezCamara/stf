@@ -109,6 +109,15 @@ export function setAutoDoor(v) {
     try { localStorage.setItem(AUTO_DOOR_KEY, autoDoor ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
     listeners.forEach(f => f());
 }
+// Accesibilidad: los sonidos de los demás, dibujados en pantalla (SoundRadar.js)
+const SEE_SOUND_KEY = 'stf_play_see_sound';
+let seeSound = (() => { try { return localStorage.getItem(SEE_SOUND_KEY) === '1'; } catch (e) { return false; } })();
+export const seeSounds = () => seeSound;
+export function setSeeSounds(v) {
+    seeSound = !!v;
+    try { localStorage.setItem(SEE_SOUND_KEY, seeSound ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
+    listeners.forEach(f => f());
+}
 export function isBound(code) { return actionOf(code) != null; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
 
@@ -159,6 +168,7 @@ function css() {
 .ctl-body { overflow-y: auto; padding: 6px 18px 12px; }
 .ctl-group { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #f97316; margin: 14px 0 6px; font-weight: 800; }
 .ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 0.9rem; }
+.ctl-note { display: block; margin-top: 2px; color: #94a3b8; font-size: 0.76rem; }
 .ctl-key { min-width: 104px; padding: 6px 10px; border-radius: 7px; border: 1px solid #475569; background: #1e293b; color: #fff; font-weight: 700; font-family: inherit; cursor: pointer; }
 .ctl-key:hover { border-color: #f97316; }
 .ctl-key.wait { background: #f97316; border-color: #f97316; animation: ctl-pulse 0.9s infinite alternate; }
@@ -170,7 +180,7 @@ function css() {
 }
 
 function render() {
-    let html = '', group = '';
+    let html = `<div class="ctl-group">Accesibilidad</div><div class="ctl-row"><span>Ver los sonidos en pantalla (para personas sordas)<small class="ctl-note">Pasos, disparos y demás ruidos de otros jugadores, dibujados alrededor de la mira en la dirección de la que vienen.</small></span><button class="ctl-key" data-act="seesound">${seeSound ? 'Sí' : 'No'}</button></div>`, group = '';
     for (const a of ACTIONS) {
         if (a.group !== group) { group = a.group; html += `<div class="ctl-group">${group}</div>`; }
         const wait = capturing === a.id;
@@ -236,6 +246,7 @@ export function openControls() {
             if (act === 'close' && !capturing) closeControls();
             if (act === 'reset' && !capturing) { resetBinds(); render(); }
             if (act === 'editrelease' && !capturing) { setEditOnRelease(!editRelease); render(); }
+            if (act === 'seesound' && !capturing) { setSeeSounds(!seeSound); render(); }
             if (act === 'autodoor' && !capturing) { setAutoDoor(!autoDoor); render(); }
             if (e.target === modal && !capturing) closeControls();
         });
