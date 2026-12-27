@@ -7,7 +7,7 @@ import { bushGeometry, foliageMaterial } from './Foliage3D.js';
 
 const DIR = new URL('../models/naturaleza2/', import.meta.url).href;
 const CHUNK = 64;          // metros
-const VIEW = 110;          // a partir de aquí (cámara al centro del chunk) no se dibuja
+const VIEW = 140;          // a partir de aquí (cámara al centro del chunk) no se dibuja
 const STEP = 0.3;          // separación de la rejilla de candidatos, en unidades de mapa (2,4 m)
 
 // altura (o largo) en metros de cada modelo

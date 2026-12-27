@@ -214,6 +214,7 @@ function placeModels(group, towns, models) {
         for (const part of models.get(file.split('|')[0]).parts) {
             const mesh = new THREE.InstancedMesh(part.geo, part.mat, list.length);
             mesh.userData.items = list.map(([, g]) => g.items[0]);   // (el editor sabe qué ha pulsado)
+            mesh.userData.model = models.get(file.split('|')[0]);   // (InstanceCull: una sola sombra para todas sus piezas)
             mesh.userData.shared = true;   // (geometría y material del modelo: no se tiran al rehacer)
             list.forEach(([mat, g], i) => {
                 const dead = g.items[0].prop?._ob && !g.items[0].prop._ob.alive;

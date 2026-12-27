@@ -515,7 +515,7 @@ export class Atmosphere {
             const s = this.renderer.getSize(new THREE.Vector2());
             this.resize(s.x, s.y);
         }
-        const mapSize = this.quality === 'ultra' ? 4096 : this.quality === 'high' ? 3072 : this.quality === 'medium' ? 2048 : 1024;
+        const mapSize = this.quality === 'ultra' || this.quality === 'high' ? 4096 : this.quality === 'medium' ? 3072 : 1024;
         this.sun.shadow.mapSize.setScalar(mapSize);
         // Tipo de sombras: básicas (rápidas) en Baja; suavizadas en las demás, con el borde más ancho en Alta y Ultra
         const newType = this.quality === 'low' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
@@ -560,7 +560,12 @@ export class Atmosphere {
     }
 
     render() {
-        if (this.composer && this.quality !== 'low') this.composer.render();
-        else this.renderer.render(this.scene, this.camera);
+        if (this.composer && this.quality !== 'low') {
+            // Las sombras, una vez por fotograma: cada pasada que dibuja la escena (la oclusión ambiental) las repetía
+            const sm = this.renderer.shadowMap;
+            sm.autoUpdate = false; sm.needsUpdate = true;
+            this.composer.render();
+            sm.autoUpdate = true;
+        } else this.renderer.render(this.scene, this.camera);
     }
 }

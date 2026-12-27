@@ -121,7 +121,7 @@ export class ChestsView {
         this.geos = geos;
         this.body = new THREE.InstancedMesh(geos.body, mats.body, chests.length);
         this.lid = new THREE.InstancedMesh(geos.lid, mats.lid, chests.length);
-        for (const m of [this.body, this.lid]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.castShadow = true; scene.add(m); }
+        for (const m of [this.body, this.lid]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.castShadow = true; scene.add(m); (scene.userData.pieces || (scene.userData.pieces = new Set())).add(m); }   // (InstanceCull.js)
         this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
         this._up = new THREE.Vector3(0, 1, 0);
     }
@@ -142,6 +142,7 @@ export class ChestsView {
     }
     dispose() {
         this.scene.remove(this.body, this.lid);
+        for (const m of [this.body, this.lid]) this.scene.userData.pieces.delete(m);
         this.geos.body.dispose(); this.geos.lid.dispose();
     }
 }

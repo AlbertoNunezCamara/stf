@@ -554,7 +554,7 @@ export function dress(root, tint, i = 0, body = 'm', look = '') {
     for (const [g, mat] of [[geo[0], partsMat], [shell(kit, body), cloth]]) {
         const m = new THREE.SkinnedMesh(g, mat);
         m.bind(ref.skeleton, ref.bindMatrix); m.castShadow = true; m.frustumCulled = false;
-        if (g === geo[0]) m.onBeforeRender = farSwap(m, geo);
+        if (g === geo[0]) { m.onBeforeRender = farSwap(m, geo); m.userData.low = geo[1]; }   // (en partida lo cambia ActorCull.js)
         m.position.copy(ref.position); m.quaternion.copy(ref.quaternion); m.scale.copy(ref.scale);
         ref.parent.add(m);
     }

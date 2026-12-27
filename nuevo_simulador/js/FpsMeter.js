@@ -6,11 +6,13 @@
 //  - Recorte: los objetos con userData.cullDist se ocultan cuando la cámara está más lejos que esa
 //    distancia del centro de su bounding sphere (antes de la pasada de sombras, así que tampoco la pagan).
 
+import { InstanceCull } from './InstanceCull.js';
+
 let tick = 0;
 (function loop() { tick++; requestAnimationFrame(loop); })();
 
 export function installRenderHooks(scene) {
-    const culled = [];
+    const culled = [], cull = scene.userData.cull = new InstanceCull(scene);
     scene.traverse(o => { if (o.userData && o.userData.cullDist) culled.push(o); });
 
     let label = null, lastTick = -1, frames = 0, t0 = performance.now(), lastFrame = 0, msSum = 0;
@@ -18,6 +20,7 @@ export function installRenderHooks(scene) {
     const v = { x: 0, y: 0, z: 0 };
     scene.onBeforeRender = function (renderer, sc, camera, ...rest) {
         if (prev) prev.call(this, renderer, sc, camera, ...rest);
+        cull.update(camera);   // piezas de los pueblos: solo las que se ven (InstanceCull.js)
         if (tick === lastTick) return; // otra pasada del mismo fotograma
         lastTick = tick;
 
