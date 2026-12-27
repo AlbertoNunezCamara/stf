@@ -6,14 +6,17 @@
 //  · o corre o dispara: si va en dirección contraria al rival, o le da la espalda y corre, o se encara
 //    y retrocede despacio (pace)
 //  · al construir o editar mira a la pieza
+//  · le disparan y se tapa: ahí sí se gira de golpe hacia el tirador para poner la pieza (es un gesto
+//    aprendido, no hay que apuntar), pero eso no le ahorra nada para devolver el tiro
 //
 // Estado: p.yaw (rad, plano del mapa; null si no aplica: volando, derribado...), p._lookAt = { x, y, until }
-// (la pieza o el sitio que está mirando), p._gz = { t, w, mode: 'run' | 'fight' | null, until, flick }
+// (la pieza o el sitio que está mirando), p._gz = { t, w, mode: 'run' | 'fight' | null, until, flick, done, snap }
 
 import * as Builds from '../Builds.js';
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const lerp = (a, b, t) => a + (b - a) * t;
+const SNAP_MS = 260;                 // lo que se queda encarado tras ponerse la pared de golpe
 const BACK = 1.9;                    // más de ~110° respecto a donde va: va de espaldas
 const FLEE = new Set(['STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'COVER', 'HEAL', 'VIGIA']);
 
@@ -84,7 +87,8 @@ export const flicked = (p, now) => !!p._gz && now - (p._gz.done || 0) < 450;
 // ¿Tiene la mira en el blanco? (de cerca ocupa más; al que corre de lado se le sigue con algo de margen)
 export function onFoe(p, e) {
     if (p.isHuman) return true;
-    if (p._gz && p._gz.mode === 'run') return false;
+    const G = p._gz;
+    if (G && (G.mode === 'run' || G.t - (G.snap || 0) < lag(p) + 200)) return false;   // (tras girarse a taparse, tiene que buscarle y sacar el arma)
     return off(p, e.x, e.y) < 0.12 + Math.atan2(0.05, Math.hypot(e.x - p.x, e.y - p.y));
 }
 // ¿Puede disparar a ese sitio (una pared, la cobertura)? Si no lo mira, se gira hacia él y ya disparará
@@ -99,7 +103,19 @@ export function at(p, x, y, now) {
 // Mira a la pieza que coloca o edita
 // (si cae casi delante del rival al que mira, no aparta la vista)
 export function hands(p, x, y, now) {
-    if (p.isHuman || (p._gz && p._gz.mode === 'fight' && off(p, x, y) < 0.9)) return;
+    if (p.isHuman) return;
+    const G = p._gz, t = p.lastThreat;
+    if (G && now - (G.snap || 0) < SNAP_MS) return;      // (ya encarado al tirador: las demás piezas no le mueven la vista)
+    if (G && typeof p.yaw === 'number' && t && now - (p.lastThreatTime || 0) < 900 && Math.hypot(x - p.x, y - p.y) > 0.12) {
+        const th = Math.atan2(y - p.y, x - p.x);
+        if (Math.abs(wrap(Math.atan2(t.y - p.y, t.x - p.x) - th)) < 1 && Math.abs(wrap(th - p.yaw)) > 0.6) {
+            p.yaw = Math.round(wrap(th) * 1000) / 1000;
+            G.snap = G.done = now; G.flick = 0; G.w = 0;
+            p._lookAt = { x, y, until: now + SNAP_MS };
+            return;
+        }
+    }
+    if (G && G.mode === 'fight' && off(p, x, y) < 0.9) return;
     p._lookAt = { x, y, until: now + 130 };
 }
 
