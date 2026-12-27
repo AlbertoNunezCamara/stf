@@ -42,19 +42,23 @@ export function inReach(p, f) {
 
 const targetAlive = (f) => f.obj ? f.obj.alive : f.piece ? f.piece.hp > 0 : true;
 
-// Cada tick que está picando: el material entra poco a poco (como antes) y el daño va a golpes.
-// Devuelve el material ganado (0 si lo que picaba ya no está).
-export function farmTick(p, f, rate) {
-    if (!f || (!f.obj && !f.piece)) return rate;          // recurso sin objeto (terreno): como siempre
-    if (!targetAlive(f)) { f.until = 0; return 0; }
-    const gain = PICK_GAIN[f.mat] || 5;
-    f.dmg = (f.dmg || 0) + rate * PICK_DMG / gain;
-    if (f.dmg >= PICK_DMG) {
-        f.dmg -= PICK_DMG;
-        const broke = f.obj ? World.damageObject(f.obj, PICK_DMG) : Builds.damageMap(f.piece, PICK_DMG);
+// Cada tick que está picando: un golpe cada SWING_MS, con lo mismo que saca el jugador (play/Human.js, swing).
+// Al primer golpe a algo le sale el punto débil; acertarlo en los siguientes da el doble de daño y de material:
+// los que gestionan bien los recursos casi siempre, los demás a ratos. Devuelve el material ganado
+const SWING_MS = 420;
+export function farmTick(p, f, mat, dt = 50) {
+    const on = f && (f.obj || f.piece);
+    if (on && !targetAlive(f)) { f.until = 0; return 0; }
+    p._swingT = (p._swingT || 0) + dt;
+    if (p._swingT < SWING_MS) return 0;
+    p._swingT -= SWING_MS;
+    const crit = on && f.hits > 0 && rnd() < 0.2 + stat(p, 'resources') * 0.5 + stat(p, 'aim') * 0.2, k = crit ? 2 : 1;
+    if (on) {
+        f.hits = (f.hits || 0) + 1;
+        const broke = f.obj ? World.damageObject(f.obj, PICK_DMG * k) : Builds.damageMap(f.piece, PICK_DMG * k);
         if (broke) { f.until = 0; p.buildAction = f.obj ? `Rompe ${f.obj.name || 'un objeto'}` : 'Rompe una pared'; p.buildActionAt = Date.now(); }
     }
-    return rate;
+    return (PICK_GAIN[mat] || 12) * k;
 }
 
 // ---------- lo que tapa al rival ----------

@@ -1498,7 +1498,7 @@ export const BODY_H = 2.07;   // (jugadores al 72 %)
 export const DUCK_H = 1.3;
 // Agachado y deslizándose: caben por el hueco de una casilla de pared (1,33 m) aunque pisen un suelo (0,2 m)
 export const CROUCH_H = 1.1, SLIDE_H = 0.95;
-export const bodyHeight = (p) => !p.isHuman ? BODY_H : p.sliding ? SLIDE_H : p.crouched ? CROUCH_H : BODY_H;
+export const bodyHeight = (p) => p.sliding || p._slide ? SLIDE_H : p.crouched || (!p.isHuman && p.crouch) ? CROUCH_H : BODY_H;   // (bots: crouch y _slide)
 const PROBES = [0.15, 0.5, 1.0, 1.7, 2.2], PROBES_CROUCH = [0.15, 0.5, 0.8, CROUCH_H], PROBES_SLIDE = [0.15, 0.5, SLIDE_H];
 const ARM_IN = 0.55;   // los hombros se encogen contra el canto de las piezas editadas y las rampas (× BODY_R)
 // Grosor de las losas (suelos, rampas, conos editados), igual que en Builds3D

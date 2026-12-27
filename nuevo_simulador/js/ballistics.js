@@ -1,0 +1,40 @@
+// ===================== DAÑO DE LAS ARMAS EN EL MUNDO 3D =====================
+// Las mismas reglas para el jugador (play/Human.js, que lanza cada bala) y para los bots (Match.worldShot, que
+// deciden si aciertan con su puntería y aquí se cuenta lo que da ese tiro).
+
+// Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
+// no baja (llega a cualquier distancia, pero de lejos hace poco)
+export function rifleFalloff(m) {
+    if (m <= 40) return 1;
+    if (m <= 120) return 1 - (m - 40) / 80 * 0.4;
+    return Math.max(0.3, 0.6 - (m - 120) / 280 * 0.3);
+}
+
+// Perdigones de la escopeta: siempre el mismo dibujo (uno en el centro, 3 alrededor y 6 por fuera),
+// así el daño depende de la puntería. [ángulo, fracción del radio de la dispersión]
+export const PELLETS = [[0, 0],
+    ...[90, 210, 330].map(a => [a * Math.PI / 180, 0.5]),
+    ...[0, 60, 120, 180, 240, 300].map(a => [a * Math.PI / 180, 0.84])];
+export const SHOTGUN_M = 22;     // alcance (m)
+// Grados del cono de la escopeta
+export const shotgunSpread = ({ ads, moving, air, crouch }) => (crouch && !air ? 0.75 : 1) * ((ads ? 1.45 : 1.9) + (moving ? 0.4 : 0) + (air ? 0.65 : 0));
+// Daño de cada perdigón a m metros
+export const pelletDamage = (dmg, m) => dmg / PELLETS.length * 1.15 * Math.max(0.2, 1.1 - m / SHOTGUN_M * 0.9);
+
+// Tiro de escopeta de un bot que lleva la mira al cuerpo (o a la cabeza): cuántos perdigones entran, con las
+// medidas del cuerpo que usa el jugador al disparar (Human.castRay). skill 0..1: lo centrada que va la mira ·
+// seen 0..1: cuánto cuerpo se ve · low: agachado. Devuelve { body, head } (siempre alguno: el fallo ya se ha contado antes)
+export function pelletsOn(m, spread, skill, aimHead, seen = 1, low = false) {
+    const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+    const sd = (0.3 - 0.2 * skill) * (0.5 + m / SHOTGUN_M), headY = low ? 1.15 : 1.73, top = low ? 1.01 : 1.47;
+    const cx = gauss() * sd, cy = (aimHead ? headY : low ? 0.65 : 1.05) + gauss() * sd, R = Math.tan(spread * Math.PI / 180) * m;
+    let body = 0, head = 0;
+    for (const [a, k] of PELLETS) {
+        const x = cx + Math.cos(a) * k * R, y = cy + Math.sin(a) * k * R;
+        if (Math.hypot(x, y - headY) < 0.33) head++;
+        else if (Math.abs(x) < 0.45 && y > 0.05 && y < top && Math.random() < seen) body++;
+    }
+    if (!body && !head) body = 1;
+    if (!aimHead) { body += head; head = 0; }      // (a la cabeza solo cuenta si apuntaba ahí: lo decide su puntería)
+    return { body, head };
+}
