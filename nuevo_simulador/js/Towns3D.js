@@ -21,10 +21,11 @@ const PI = Math.PI;
 export function makeGeometries() {
     const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
     box.setAttribute('aStfBox', new THREE.Float32BufferAttribute(new Float32Array(box.attributes.position.count).fill(1), 1));   // (bisel en el shader)
-    const pyr = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4); pyr.rotateY(PI / 4); pyr.translate(0, 0.5, 0);
+    // (caras planas: cada una con su normal, sin calcularla en el shader, que en algún píxel salía inválida)
+    const flat = (g) => { g = g.toNonIndexed(); g.computeVertexNormals(); return g; };
+    const pyr = flat(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(PI / 4).translate(0, 0.5, 0));
     // Prisma triangular (tejado a dos aguas): base 1×1 en XZ, cumbrera a lo largo de Z, altura 1
-    const gable = new THREE.CylinderGeometry(0.57735, 0.57735, 1, 3);
-    gable.rotateX(-PI / 2); gable.scale(1, 1 / 0.866, 1); gable.translate(0, 0.3333, 0);
+    const gable = flat(new THREE.CylinderGeometry(0.57735, 0.57735, 1, 3).rotateX(-PI / 2).scale(1, 1 / 0.866, 1).translate(0, 0.3333, 0));
     const cyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 14); cyl.translate(0, 0.5, 0);
     const cylc = new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
     const cone = new THREE.ConeGeometry(0.5, 1, 12); cone.translate(0, 0.5, 0);
@@ -322,7 +323,7 @@ function makeMaterials() {
         ashlar: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), 'ashlar'),
         brick: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 }), 'brick'),
         roof: surfaceDetail(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0 }), 'roof'),
-        flat: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true }), 'flat'),
+        flat: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), 'flat'),
         leaf: bevelMaterial(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }), 'leaf'),
         follaje: foliageMaterial('round'),
         glass: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
@@ -346,7 +347,7 @@ class Kit {
     // nr: la pieza no cuenta para la rejilla física de World (interiores: su física son las piezas de MAP)
     // piece: pieza física (de MAP) a la que pertenece; si se rompe, se oculta (ver setPieceVisible)
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
-        if (mat === 'std' && type === 'box') {   // (fachadas de ladrillo y de madera: con hileras / tablas)
+        if (mat === 'std' && (type === 'box' || type === 'caja')) {   // (fachadas de ladrillo y de madera: con hileras / tablas)
             if (BRICK_COLORS.has(color)) mat = 'brick';
             else if (ASHLAR_COLORS.has(color)) mat = 'ashlar';
             else if (WOOD_COLORS.has(color)) mat = 'wood';
@@ -723,7 +724,7 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
         const t = (k - 0.35) / n * L;
         put('box', sd * (t * Math.cos(a) + 0.03 * Math.sin(a)), y + H - t * Math.sin(a) + 0.03 * Math.cos(a), 0, 0.14, 0.05, len + 0.02, dark, -sd * a, true);
     }
-    if (o.tiles !== false && M !== 'metal') for (const sd of [0, PI]) tileRows(b, x, y + H, z, ry + sd, a, L, () => len, color);
+    if (o.tiles !== false && M !== 'metal') for (const sd of [0, PI]) tileRows(b, x, y + H, z, ry + sd, a, L, () => len, color, o.snow ? L * 0.6 : 0);
     if (o.tiles !== false) for (const sd of [-1, 1]) b('canalon', alongX ? x : x + sd * (span / 2 + 0.1), y - 0.12, alongX ? z + sd * (span / 2 + 0.1) : z, len + 0.1, 0.2, 0.2, trim, { mat: 'metal', ry: alongX ? 0 : PI / 2, nr: true });
     // Remate de la cumbrera, tablas de alero y de los piñones
     put('box', 0, y + H - 0.12, 0, 0.42, 0.24, len + 0.14, trim, 0, true);
@@ -733,11 +734,11 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
 
 // Tejas de un faldón (solo se ven de cerca; las hiladas de debajo, siempre). (cx, y, cz): la cumbrera; ry: hacia dónde
 // baja el faldón (+x local); a: pendiente; L: largo; lenAt(t): ancho de la hilada a t metros de la cumbrera
-function tileRows(b, cx, y, cz, ry, a, L, lenAt, color) {
+function tileRows(b, cx, y, cz, ry, a, L, lenAt, color, from = 0) {
     const n = Math.max(2, Math.round(L / 0.7)), p = L / n, dx = Math.cos(ry), dz = -Math.sin(ry), ca = Math.cos(a), sa = Math.sin(a);
     for (let k = 0; k < n; k++) {
         const t = (k + 0.55) * p, w = lenAt(t), m = Math.max(1, Math.round(w / 2.3)), u = t * ca + 0.02 * sa;
-        if (w < 0.4) continue;
+        if (w < 0.4 || t < from) continue;
         for (let i = 0; i < m; i++) {
             const v = ((i + 0.5) / m - 0.5) * w, h = Math.abs(Math.sin(k * 12.9 + i * 78.2 + L) * 43758.5) % 1;
             b('tejas', cx + dx * u + dz * -v, y - t * sa + 0.02 * ca, cz + dz * u + dx * v, p * 1.12, 0.1, w / m, shade(color, 0.93 + h * 0.17), { mat: 'leaf', ry, rz: -a, nr: true });
@@ -785,7 +786,7 @@ function hipRoof(b, x, y, z, W, H, D, color, o = {}) {
 // cristal más oscuro, cortinas, persiana medio bajada o luz encendida. Opciones extra:
 // o.ac (prob. de aparato de aire acondicionado bajo la ventana), o.flowers (jardinera), o.shutters
 // (contraventanas de ese color a los lados).
-const SHAPED = new Set(['ventana', 'marco', 'lamas']);   // (piezas con delante y detrás: se giran con la fachada)
+const SHAPED = new Set(['ventana', 'marco', 'lamas', 'flores']);   // (piezas con delante y detrás: se giran con la fachada)
 function windowGrid(b, w, d, floors, fh, y0 = 0, o = {}) {
     const frame = o.frame || '#e7e2d6';
     const ww = o.ww || 1.3, wh = o.wh || 1.5, glass = o.glass || PAL.glass;
@@ -816,7 +817,7 @@ function windowGrid(b, w, d, floors, fh, y0 = 0, o = {}) {
                     if (o.shutters) for (const sd of [-1, 1]) at('lamas', t + sd * (ww / 2 + 0.42), y - 0.05, 0.08, 0.5, wh + 0.1, 0.1, o.shutters);
                     if (o.flowers && (f > 0 || y0 > 0) && r() < o.flowers) {
                         at('box', t, y - 0.62, 0.3, ww, 0.32, 0.4, '#7a4b2a');
-                        at('ico', t, y - 0.35, 0.3, ww * 0.9, 0.4, 0.4, pick(r, ['#ef4444', '#f472b6', '#facc15', '#a855f7', '#22c55e']));
+                        at('flores', t, y - 0.36, 0.3, ww * 0.95, 0.4, 0.42, pick(r, ['#ef4444', '#f472b6', '#facc15', '#a855f7', '#22c55e']));
                     }
                     if (o.ac && (f > 0 || y0 > 0) && r() < o.ac) at('box', t + ww * 0.25, y - 1.15, 0.35, 0.9, 0.6, 0.55, '#d4d4d8', { mat: 'metal' });
                 }
@@ -1233,6 +1234,14 @@ function shell(b, rng, w, d, floors, o = {}) {
                 const out = a + e * (CELL / 2 + 0.19), inn = out - e * 0.34;
                 faceBox(face, Math.min(out, inn), Math.max(out, inn), f === 0 ? 0 : yb, yt, 0.165, face < 2 ? 0.05 : 0.049, o.corner || shade(wall, 0.84), T);
             }
+            // Muros sin huecos: alguna ventana cerrada, solo de adorno (detrás sigue la pared entera)
+            if (!o.open && face && (o.frontOnly || (o.noSides && face >= 2)) && o.blind !== false) for (const { k, a, hl, T } of tiles) {
+                if (hl || (k + f * 2 + face) % 3 === 0) continue;
+                const col = o.shutters || shade(wall, 0.62);
+                shaped('marco', face, a, 1.66, yb + 1.2, yb + 2.62, 0.17, 0.2, frame, T);
+                for (const e of [-1, 1]) shaped('lamas', face, a + e * 0.36, 0.71, yb + 1.3, yb + 2.52, 0.17, 0.08, col, T);
+                faceBox(face, a - 0.9, a + 0.9, yb + 1.08, yb + 1.2, 0.2, 0.28, frame, T);
+            }
             // Marcos, alféizares, cristales y puertas abiertas
             for (const { a, hl, T } of tiles) {
                 if (!hl || hl.open) continue;
@@ -1253,7 +1262,8 @@ function shell(b, rng, w, d, floors, o = {}) {
                     const fh2 = Math.abs(Math.sin(a * 12.9898 + f * 78.233 + face * 37.719) * 43758.5453) % 1;   // (sin gastar rng)
                     if (o.flowers && fh2 < o.flowers) {   // jardinera con flores bajo el alféizar
                         faceBox(face, h0 - 0.05, h1 + 0.05, yb + z0 - 0.5, yb + z0 - 0.14, 0.38, 0.34, '#7a4b2a', T);
-                        faceBox(face, h0, h1, yb + z0 - 0.14, yb + z0 + 0.12, 0.38, 0.28, ['#ef4444', '#f472b6', '#facc15', '#a855f7'][Math.floor(fh2 * 97) % 4], T);
+                        const col = ['#ef4444', '#f472b6', '#facc15', '#a855f7'][Math.floor(fh2 * 97) % 4];
+                        shaped('flores', face, a, h1 - h0, yb + z0 - 0.2, yb + z0 + 0.16, 0.38, 0.36, col, T);
                     }
                     if (o.lintel) {   // dintel de piedra con clave, y ménsulas bajo el alféizar
                         faceBox(face, h0 - 0.3, h1 + 0.3, yb + z1 + 0.14, yb + z1 + 0.42, 0.2, 0.2, o.lintel, T);
@@ -2671,7 +2681,7 @@ const A = {
         const hb = sub(b, 0, -1);
         const [hw, hd] = hb.fit(12, 8);
         const { r, hollow } = body(hb, rng, hw, hd, 2, stone, { mat: 'stone', furn: 'home', frame: '#f8fafc', doorColor: '#374151', shutters: lr() < 0.5 ? '#374151' : null, lintel: '#e7e5e4' });
-        if (!hollow) hb('box', 0, 0, 0, hw, 8, hd, stone);
+        if (!hollow) { hb('box', 0, 0, 0, hw, 8, hd, stone); windowGrid(hb, hw, hd, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 1.5, frame: '#f8fafc', skipDoor: true, shutters: '#4b5563' }); hb('box', 0, 0, hd / 2 + 0.06, 1.3, 2.5, 0.14, '#374151'); }
         ring(r, hw, hd, 0, 0.6, '#78716c', 0.08);
         ring(r, hw, hd, 8 - 0.35, 0.35, '#e7e5e4', 0.25);
         hipRoof(r, 0, 8, 0, hw + 1.2, 3.2, hd + 1.2, roof);
@@ -2710,7 +2720,7 @@ const A = {
         const [w, d] = b.fit(o.w || 8, o.d || 8), floors = o.floors || 2, h = floors * WALL_H;
         const wall = '#f3ede2', wood = '#7c2d12', tile = o.roof || pick(lr, ['#b4532a', '#a8432a', '#9a3d22']), stone = '#9c968c';
         const { r, hollow } = body(b, rng, w, d, floors, wall, { mat: 'wood', furn: 'home', frame: wood, inner: '#f3ede2', floor: '#8a5a32', doorColor: wood, glass: '#fde7c2', winP: 0.6, partition: false });
-        if (!hollow) b('box', 0, 0, 0, w, h, d, wall);
+        if (!hollow) { b('box', 0, 0, 0, w, h, d, wall); windowGrid(b, w, d, floors, WALL_H, 0, { spacing: 4, ww: 1.3, wh: 1.4, frame: wood, glass: '#fde7c2', skipDoor: true }); }
         ring(r, w, d, 0, 0.7, stone, 0.12);
         for (let f = 1; f <= floors; f++) ring(r, w, d, f * WALL_H - 0.35, 0.35, wood, 0.1);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0.7, z, 0.45, h - 0.7, 0.45, wood);
@@ -2880,7 +2890,7 @@ const A = {
     // Remolque-oficina de obra (pequeño, sobre tacos) y bandera
     siteTrailer(b, rng) {
         for (const z of [-2.2, 2.2]) b('box', 0, 0, z, 2.2, 0.4, 0.5, '#57534e');
-        b('box', 0, 0.4, 0, 2.6, 2.5, 6.4, '#f1f5f9', { mat: 'metal' });
+        b('caja', 0, 0.4, 0, 2.6, 2.6, 6.4, '#f1f5f9', { mat: 'metal' });
         b('box', 1.32, 1.4, -1.4, 0.05, 0.8, 1.8, '#0ea5e9', { mat: 'glass' });
         b('box', 1.32, 0.4, 1.6, 0.05, 2.1, 0.9, '#64748b');
         b('box', 0, 2.9, 0, 2.7, 0.12, 6.5, '#94a3b8', { mat: 'metal' });
@@ -2941,7 +2951,7 @@ const A = {
     stoneMansion(b, rng) {
         const [w, d] = b.fit(20, 12), h = 3 * WALL_H, st = '#9a8c78', lt = '#cfc6b4', dk = '#5f554a';
         const { r, hollow } = body(b, rng, w, d, 3, st, { mat: 'stone', furn: 'home', frame: lt, glass: '#cbd5e1', inner: '#d6cfc0', floor: '#5b4a3a', doorColor: '#3f2a1d', lintel: lt, winP: 0.8 });
-        if (!hollow) b('box', 0, 0, 0, w, h, d, st);
+        if (!hollow) { b('box', 0, 0, 0, w, h, d, st); windowGrid(b, w, d, 3, WALL_H, 0, { spacing: 3.3, ww: 1.3, wh: 1.7, frame: lt, skipDoor: true }); }
         ring(r, w, d, 0, 0.9, dk, 0.15);
         for (const y of [WALL_H, 2 * WALL_H]) ring(r, w, d, y - 0.25, 0.3, lt, 0.14);
         ring(r, w, d, h - 0.5, 0.5, lt, 0.3);
@@ -3578,11 +3588,16 @@ const A = {
         return 2.5;
     },
     truck(b, rng, o = {}) {
-        b('box', 0, 0.6, 3.6, 2.4, 2.4, 2.6, o.cab || pick(rng, ['#dc2626', '#f8fafc', '#2563eb', '#16a34a']));
+        b('caja', 0, 0.6, 3.6, 2.4, 2.4, 2.6, o.cab || pick(rng, ['#dc2626', '#f8fafc', '#2563eb', '#16a34a']));
         b('box', 0, 2.0, 4.85, 2.2, 0.9, 0.1, '#1e293b', { mat: 'glass' });
         b('box', 0, 0.9, -1.6, 2.5, o.load === 'logs' ? 0.4 : 2.9, 7.5, o.box || '#e5e7eb');
         if (o.load === 'logs') for (let k = 0; k < 5; k++) b('cylc', (k % 3 - 1) * 0.8, 1.7 + Math.floor(k / 3) * 0.7, -1.6, 0.75, 7.4, 0.75, '#8b5a2b', { rx: PI / 2 });
-        b('box', 0, 0, 0, 2.2, 0.7, 10, '#111827');
+        b('box', 0, 0.35, 0, 2.0, 0.4, 10, '#1f242c');
+        for (const z of [3.7, -2.6, -4.0]) for (const x of [-1.0, 1.0]) { b('cylc', x, 0.5, z, 1.0, 0.42, 1.0, '#1a1d23', { rz: PI / 2 }); b('cylc', x * 1.2, 0.5, z, 0.5, 0.06, 0.5, '#c3cad3', { rz: PI / 2, mat: 'metal' }); }
+        b('box', 0, 0.55, 4.95, 2.4, 0.35, 0.25, '#c3cad3', { mat: 'metal' });
+        b('box', 0, 1.1, 4.92, 1.5, 0.6, 0.06, '#23272e');
+        for (const x of [-0.95, 0.95]) b('box', x, 1.2, 4.9, 0.35, 0.28, 0.08, '#fff3cf', { mat: 'lamp' });
+        for (const x of [-1.21, 1.21]) b('box', x, 1.95, 3.9, 0.04, 0.8, 1.1, '#1e293b', { mat: 'glass' });
         return 5.5;
     },
     // Avioneta de hélice
@@ -4743,7 +4758,7 @@ const A = {
         if (hollow) ring(b, 8, 8, 0, 0.6, '#78716c', 0.3);
         else b('box', 0, 0, 0, 9, 0.6, 9, '#78716c');
         for (const x of [-3, 0, 3]) if (!hollow || x) r('box', x, 0.6, 4.05, 0.25, WALL_H - 0.6, 0.15, '#7f1d1d');
-        r('pyr', 0, WALL_H, 0, 11, 2.2, 11, pick(rng, ['#b91c1c', '#0f766e']), { mat: 'flat' });
+        hipRoof(r, 0, WALL_H, 0, 11, 2.2, 11, pick(rng, ['#b91c1c', '#0f766e']));
         b('box', 0, 0, 5.2, 3, 0.4, 1.6, '#a8a29e');
         return 6;
     },

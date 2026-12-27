@@ -7,6 +7,7 @@
 // shader (BEVEL) hace el resto. Las placas finas y anchas (tramos de pared, forjados) no se biselan: van pegadas.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { hedgeGeometry } from './Foliage3D.js';
 
 const PI = Math.PI;
@@ -18,8 +19,8 @@ export const BEVEL = /* glsl */`
         vec3 stfZ = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));
         #endif
         float stfT = min(stfZ.x, min(stfZ.y, stfZ.z)), stfB = max(stfZ.x, max(stfZ.y, stfZ.z));
-        float stfR = min(0.07, stfT * 0.24);
-        if (stfT < 0.4 && stfZ.x + stfZ.y + stfZ.z - stfT - stfB > 0.6 && aStfCut.w > 0.5) stfR = 0.0;
+        float stfR = aStfCut.w > 1.5 ? min(0.42, stfT * 0.3) : min(0.07, stfT * 0.24);
+        if (stfT < 0.4 && stfZ.x + stfZ.y + stfZ.z - stfT - stfB > 0.6 && abs(aStfCut.w - 1.0) < 0.5) stfR = 0.0;
         transformed += aStfCut.xyz * stfR / stfZ;
     }`;
 // Para los materiales sin detalle de superficie (metal, lisos...)
@@ -155,14 +156,32 @@ function shingles() {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
     return g;
 }
+// Mata de flores de una jardinera (el color, el de la pieza)
+function blooms() {
+    const l = [];
+    for (let i = 0; i < 22; i++) {
+        const h = (k) => Math.abs(Math.sin(i * k + 1.7) * 43758.5) % 1, r = 0.055 + h(3.1) * 0.03, x = ((i % 11) + 0.5) / 11 - 0.5 + (h(7.7) - 0.5) * 0.05, z = i < 11 ? 0.2 : -0.15;
+        l.push(new THREE.SphereGeometry(1, 7, 5).scale(r, r * 3.2, r * 3.4).translate(x, 0.52 + h(5.3) * 0.28, z + (h(9.1) - 0.5) * 0.3));
+    }
+    l.push(new THREE.BoxGeometry(0.98, 0.5, 0.8).translate(0, 0.25, 0));
+    return mergeGeometries(l);
+}
+// Caja de esquinas muy redondas (carrocerías, caravanas): el radio lo pone BEVEL (aStfCut.w = 2)
+function roundBox() {
+    const g = new RoundedBoxGeometry(1, 1, 1, 3, 0.2), P = g.attributes.position, N = g.attributes.normal, cut = [];
+    for (let i = 0; i < P.count; i++) { const s = [P.getX(i), P.getY(i), P.getZ(i)].map(Math.sign), n = [N.getX(i), N.getY(i), N.getZ(i)]; cut.push(...s.map((v, k) => n[k] - v), 2); P.setXYZ(i, s[0] / 2, s[1] / 2 + 0.5, s[2] / 2); }
+    g.setAttribute('aStfCut', new THREE.Float32BufferAttribute(cut, 4)); g.clearGroups();
+    return g;
+}
 const plain = () => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); return g; };
 // trim: remates que no paran balas por su cuenta (detrás hay pared o tejado) ni dan sombra
-export const TRIM = new Set(['tejas', 'cornisa', 'canalon', 'lamas']);
+export const TRIM = new Set(['tejas', 'cornisa', 'canalon', 'lamas', 'flores']);
 export function newShapes() {
     return {
         ventana: windowFrame(0.085, true), marco: windowFrame(0.07, false),
-        tejas: tag(shingles(), { far: 62 }), cornisa: tag(cornice(), { far: 260 }), canalon: tag(gutter(), { far: 120 }),
+        tejas: tag(shingles(), { far: 48 }), cornisa: tag(cornice(), { far: 260 }), canalon: tag(gutter(), { far: 120 }),
         lamas: tag(plain(), { fine: shutter(), split: [24, 6] }),
-        seto: hedgeGeometry(),
+        seto: hedgeGeometry(), flores: tag(plain(), { fine: blooms(), split: [26, 14], far: 150 }),
+        caja: tag(plain(), { fine: roundBox(), split: [40, 26] }),
     };
 }

@@ -1,10 +1,10 @@
 // Dibujo 3D de los cofres y del loot del suelo (Loot.js). Lo usa Viewer3D (y por tanto PlayView).
-//  · Cofres: madera de tablones con herrajes dorados, tapa curva y cerradura (texturas en canvas,
-//    sin imágenes externas), con un brillo dorado suave en los herrajes.
+//  · Cofres: madera de tablones con herrajes dorados, tapa curva y cerradura (Objects3D.chestModel).
 //  · Suelo: cada objeto flota girando sobre el suelo con su icono, y un haz de luz del color de
 //    su rareza (armas) para verlo de lejos; la munición y los materiales, su dibujo del HUD, más pequeño.
 import * as THREE from 'three';
 import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
+import { chestModel } from './Objects3D.js';
 
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
@@ -17,133 +17,43 @@ const PILE_IMG = {
     wood: ['madera', 381 / 384], stone: ['piedra', 372 / 384], metal: ['metal', 311 / 384],
 };
 const PILE_H = 0.62, PILE_Y = 0.42;   // m: alto del dibujo y altura a la que flota
-const CW = 1.2, CH = 0.62, CD = 0.8, LID_R = CD / 2;   // medidas del cofre (m)
+const CW = 1.2, CH = 0.62, CD = 0.8;   // medidas del cofre (m)
 
-function canvas(w, h, draw) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    draw(c.getContext('2d'), w, h);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
-}
-
-// Tablones de madera con vetas
-function planks(g, w, h, n, vertical = false) {
-    const L = vertical ? w : h, step = L / n;
-    for (let i = 0; i < n; i++) {
-        const shade = 0.82 + Math.random() * 0.25;
-        g.fillStyle = `rgb(${Math.round(132 * shade)},${Math.round(78 * shade)},${Math.round(36 * shade)})`;
-        if (vertical) g.fillRect(i * step, 0, step, h); else g.fillRect(0, i * step, w, step);
-        g.strokeStyle = 'rgba(60,30,10,0.35)';
-        g.lineWidth = 1;
-        for (let k = 0; k < 6; k++) {   // vetas
-            g.beginPath();
-            const o = i * step + Math.random() * step;
-            if (vertical) { g.moveTo(o, 0); g.bezierCurveTo(o + 3, h * 0.3, o - 3, h * 0.7, o + 1, h); }
-            else { g.moveTo(0, o); g.bezierCurveTo(w * 0.3, o + 3, w * 0.7, o - 3, w, o + 1); }
-            g.stroke();
-        }
-        g.fillStyle = 'rgba(30,14,4,0.75)';   // junta entre tablones
-        if (vertical) g.fillRect(i * step, 0, 2, h); else g.fillRect(0, i * step, w, 2);
-    }
-}
-
-// Herrajes dorados (bandas con remaches); emissive = solo el dibujo de las bandas en claro
-function bands(g, w, h, xs, emissive = false) {
-    const bw = w * 0.07;
-    const gold = (x0, y0, ww, hh) => {
-        if (emissive) { g.fillStyle = '#ffcc55'; g.fillRect(x0, y0, ww, hh); return; }
-        const gr = g.createLinearGradient(x0, y0, x0 + ww, y0);
-        gr.addColorStop(0, '#8a5a12'); gr.addColorStop(0.35, '#ffd86b'); gr.addColorStop(0.6, '#e2a52a'); gr.addColorStop(1, '#7a4c0c');
-        g.fillStyle = gr; g.fillRect(x0, y0, ww, hh);
-        g.fillStyle = '#5b3a08';
-        for (let y = y0 + hh * 0.12; y < y0 + hh; y += hh * 0.25) { g.beginPath(); g.arc(x0 + ww / 2, y, ww * 0.16, 0, Math.PI * 2); g.fill(); }
-    };
-    for (const fx of xs) gold(fx * w - bw / 2, 0, bw, h);
-    // marco de arriba y de abajo
-    if (emissive) { g.fillStyle = '#ffcc55'; g.fillRect(0, 0, w, h * 0.07); g.fillRect(0, h * 0.93, w, h * 0.07); }
-    else { g.fillStyle = '#b07a1c'; g.fillRect(0, 0, w, h * 0.07); g.fillRect(0, h * 0.93, w, h * 0.07); }
-}
-
-let CHEST_MATS = null;
-function chestMaterials() {
-    if (CHEST_MATS) return CHEST_MATS;
-    const xs = [0.06, 0.5, 0.94];
-    const side = canvas(256, 128, (g, w, h) => { planks(g, w, h, 4); bands(g, w, h, xs); });
-    const sideE = canvas(64, 32, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); bands(g, w, h, xs, true); });
-    const front = canvas(256, 128, (g, w, h) => {
-        planks(g, w, h, 4); bands(g, w, h, xs);
-        // Cerradura
-        const cx = w / 2, cy = h * 0.32;
-        g.fillStyle = '#5b3a08'; g.fillRect(cx - 22, cy - 6, 44, 50);
-        const gr = g.createLinearGradient(cx - 18, 0, cx + 18, 0);
-        gr.addColorStop(0, '#a86f12'); gr.addColorStop(0.5, '#ffe08a'); gr.addColorStop(1, '#a86f12');
-        g.fillStyle = gr; g.fillRect(cx - 18, cy - 2, 36, 42);
-        g.fillStyle = '#2a1803'; g.beginPath(); g.arc(cx, cy + 14, 5, 0, Math.PI * 2); g.fill(); g.fillRect(cx - 2, cy + 14, 4, 14);
-    });
-    const frontE = canvas(64, 32, (g, w, h) => {
-        g.fillStyle = '#000'; g.fillRect(0, 0, w, h); bands(g, w, h, xs, true);
-        g.fillStyle = '#ffcc55'; g.fillRect(w / 2 - 5, h * 0.3, 10, 11);
-    });
-    const end = canvas(128, 128, (g, w, h) => { planks(g, w, h, 3); bands(g, w, h, [0.08, 0.92]); });
-    const endE = canvas(32, 32, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); bands(g, w, h, [0.08, 0.92], true); });
-    const lid = canvas(256, 128, (g, w, h) => { planks(g, w, h, 5, true); bands(g, w, h, xs); });
-    const lidE = canvas(64, 32, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); bands(g, w, h, xs, true); });
-    const m = (map, emissiveMap) => new THREE.MeshStandardMaterial({ map, emissiveMap, emissive: '#ffb020', emissiveIntensity: 0.55, roughness: 0.75, metalness: 0.15 });
-    const bottom = new THREE.MeshStandardMaterial({ color: '#4a2a10', roughness: 0.9 });
-    // Caras de BoxGeometry: +x, -x, +y, -y, +z (frente), -z
-    CHEST_MATS = {
-        body: [m(end, endE), m(end, endE), bottom, bottom, m(front, frontE), m(side, sideE)],
-        lid: [m(lid, lidE), m(end, endE), m(end, endE)],   // curva, tapa de un lado, tapa del otro
-    };
-    return CHEST_MATS;
-}
-
-function chestGeometries() {
-    const body = new THREE.BoxGeometry(CW, CH, CD);
-    body.translate(0, CH / 2, 0);
-    // Tapa: medio cilindro tumbado a lo largo del cofre
-    const lid = new THREE.CylinderGeometry(LID_R, LID_R, CW, 16, 1, false, 0, Math.PI);
-    lid.rotateZ(Math.PI / 2);          // eje a lo largo de X, la media caña hacia arriba
-    lid.scale(1, 0.62, 1);
-    lid.translate(0, CH, 0);
-    return { body, lid };
-}
+// Cofre: madera y herrajes (Objects3D.chestModel); los herrajes brillan un poco para verlos dentro de las casas
+const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+const goldMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: '#ff9d14', emissiveIntensity: 0.42, roughness: 0.35, metalness: 0.35 });
+let CHEST = null;
 
 const hash = (v) => { const x = Math.sin(v * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
 
 export class ChestsView {
     constructor(scene, chests) {
         this.scene = scene;
-        const mats = chestMaterials(), geos = chestGeometries();
-        this.geos = geos;
-        this.body = new THREE.InstancedMesh(geos.body, mats.body, chests.length);
-        this.lid = new THREE.InstancedMesh(geos.lid, mats.lid, chests.length);
-        for (const m of [this.body, this.lid]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.castShadow = true; scene.add(m); (scene.userData.pieces || (scene.userData.pieces = new Set())).add(m); }   // (InstanceCull.js)
+        CHEST ||= chestModel(CW, CH, CD);
+        this.meshes = CHEST.map((geo, i) => {
+            const m = new THREE.InstancedMesh(geo, i ? goldMat : woodMat, chests.length);
+            m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.castShadow = true; scene.add(m); (scene.userData.pieces || (scene.userData.pieces = new Set())).add(m);   // (InstanceCull.js)
+            return m;
+        });
         this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
         this._up = new THREE.Vector3(0, 1, 0);
     }
     update(chests) {
         const m = this._m, zero = new THREE.Matrix4().makeScale(0, 0, 0);
-        const n = Math.min(chests.length, this.body.count);
+        const n = Math.min(chests.length, this.meshes[0].count);
         for (let k = 0; k < n; k++) {
             const c = chests[k];
-            if (c.opened) { this.body.setMatrixAt(k, zero); this.lid.setMatrixAt(k, zero); continue; }
+            if (c.opened) { for (const q of this.meshes) q.setMatrixAt(k, zero); continue; }
             // Dentro de una casa: en el suelo de su planta, de espaldas a la pared (c.z, c.rot)
             this._q.setFromAxisAngle(this._up, typeof c.rot === 'number' ? c.rot : Math.floor(hash(c.id || k) * 4) * Math.PI / 2);
             this._p.set(toWorldX(c.x), typeof c.z === 'number' ? c.z : groundAt(c.x, c.y), toWorldZ(c.y));
             m.compose(this._p, this._q, this._s);
-            this.body.setMatrixAt(k, m); this.lid.setMatrixAt(k, m);
+            for (const q of this.meshes) q.setMatrixAt(k, m);
         }
-        this.body.instanceMatrix.needsUpdate = true;
-        this.lid.instanceMatrix.needsUpdate = true;
+        for (const q of this.meshes) q.instanceMatrix.needsUpdate = true;
     }
     dispose() {
-        this.scene.remove(this.body, this.lid);
-        for (const m of [this.body, this.lid]) this.scene.userData.pieces.delete(m);
-        this.geos.body.dispose(); this.geos.lid.dispose();
+        for (const m of this.meshes) { this.scene.remove(m); this.scene.userData.pieces.delete(m); m.dispose(); }   // (la forma y los materiales, para la siguiente partida)
     }
 }
 

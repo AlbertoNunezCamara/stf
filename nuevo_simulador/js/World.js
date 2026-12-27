@@ -991,7 +991,7 @@ function shotShapes(data, solids) {
     if (models) for (const { md, m, g } of M.modelPlacements(data.towns, models)) {
         const it = g.items[0];
         if (g.one && Math.min(it[3], it[4], it[5]) < 0.12) continue;   // (alfombras y cuadros)
-        list.push({ mesh: mesh(md, md.parts.map(p => p.geo), md.parts.some(p => [p.mat].flat().some(q => q.side === 2))), m: m.elements, ob: it._ob || it[12] || null, items: g.items });
+        list.push({ mesh: mesh(md, md.parts.map(p => p.geo.userData.fine || p.geo), md.parts.some(p => [p.mat].flat().some(q => q.side === 2))), m: m.elements, ob: it._ob || it[12] || null, items: g.items });
     }
     for (const { geos: gs, m, it } of V.vegetationShapes(data.vegetation, data.vegEnv, detail)) list.push({ mesh: mesh(gs, gs), m, ob: it._ob || null });
     for (const { geo, m } of C.ledgeShapes(data)) list.push({ mesh: mesh(geo, [geo]), m, ob: null });   // (salientes de las montañas)

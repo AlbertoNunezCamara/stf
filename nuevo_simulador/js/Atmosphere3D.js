@@ -480,6 +480,12 @@ export class Atmosphere {
         ao.setSize(width, height);
         composer.addPass(ao);
         const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.2, 0.5, 0.96);
+        // Un solo píxel inválido (NaN, de una derivada nula con MSAA) se extendía por todo el desenfoque y dejaba la pantalla en
+        // negro: se descarta al entrar en el brillo, mirando los bits (el compilador se salta isnan y las comparaciones)
+        const hp = bloom.materialHighPassFilter, read = 'vec4 texel = texture2D( tDiffuse, vUv );', hs = hp.fragmentShader;
+        hp.fragmentShader = hs.replace(read, `${read}
+            if (any(equal(floatBitsToUint(texel) & uvec4(0x7f800000u), uvec4(0x7f800000u)))) texel = vec4(0.0);`);
+        if (hp.fragmentShader === hs) console.warn('Brillo: no se ha podido poner el filtro de píxeles inválidos');
         composer.addPass(bloom);
         composer.addPass(new OutputPass());
         composer.addPass(this.gradePass = new ShaderPass(GRADE_SHADER));
