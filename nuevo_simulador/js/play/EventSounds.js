@@ -18,6 +18,8 @@ const LOW_HP = 40;
 
 const healKind = (i) => { const t = i && i.type; return t === 'HEAL_HP' ? 'hp' : t === 'HEAL_BOTH' ? 'both' : 'shield'; };
 
+export const HIT_WHIZ = 0.55;   // volumen del chasquido de la bala que te da
+
 export class EventSounds {
     reset(match, p) {
         this.match = match; this.p = p;
@@ -164,9 +166,14 @@ export class EventSounds {
         for (const b of match.bullets || []) {
             const key = b.x + ',' + b.y + ',' + b.targetX + ',' + b.targetY;
             cur.add(key);
-            if (this.bul.has(key) || this.first || !hear || b.own === p.id || b.hit) continue;
+            if (this.bul.has(key) || this.first || !hear || b.own === p.id) continue;
             const dx = b.targetX - b.x, dy = b.targetY - b.y, L = hyp(dx, dy);
             if (L < 0.8 || hyp(b.x - p.x, b.y - p.y) < 0.8) continue;
+            // La que te da: chasquido desde donde viene, dispare desde donde dispare (el del arma, a más de 240 m, no llega)
+            if (b.hit) {
+                if (hyp(b.targetX - p.x, b.targetY - p.y) < 0.45 && this.can('hit', now, 60)) Sound.whiz(HIT_WHIZ, pan(b.x, b.y));
+                continue;
+            }
             const t = Math.max(0, Math.min(1.15, ((p.x - b.x) * dx + (p.y - b.y) * dy) / (L * L)));   // (sigue un poco más allá del blanco)
             const x = b.x + dx * t, y = b.y + dy * t, d = hyp(x - p.x, y - p.y);
             if (d < R.whiz && this.can('whiz', now, 90)) Sound.whiz(0.6 * (1 - d / R.whiz * 0.6), pan(x, y));

@@ -193,6 +193,7 @@ class Diffs {
     }
 
     snapshot(m) {
+        for (const n of m.noises || []) if (!n.n) n.n = m._noiseN = (m._noiseN || 0) + 1;   // (para que el invitado oiga cada uno una vez)
         const s = { t: 's' };
         let any = false;
         const put = (k, v) => { if (v) { s[k] = v; any = true; } };
