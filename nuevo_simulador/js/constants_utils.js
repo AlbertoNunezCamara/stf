@@ -185,12 +185,14 @@ export const RARITIES = {
     LEGENDARIO: { name: "Legendario", color: "#eab308", chance: 0.01 }
 };
 
+// chest: parte de los cofres en la que el arma es esa (si no suman 1, se reparte en proporción)
 export const WEAPONS = {
     RIFLE: {
         name: "Fusil de Asalto",
         type: "RIFLE",
         range: 7,
         fireRate: 3,
+        chest: 0.3,
         stats: {
             COMUN: { dmg: 18, dps: 120, hs: 1.5 },
             ESPECIAL: { dmg: 22, dps: 145, hs: 1.5 },
@@ -204,6 +206,7 @@ export const WEAPONS = {
         type: "SHOTGUN",
         range: 2,
         fireRate: 0.8,
+        chest: 0.4,
         stats: {
             COMUN: { dmg: 65, dps: 80, hs: 1.75 },
             ESPECIAL: { dmg: 75, dps: 95, hs: 1.75 },
@@ -212,14 +215,13 @@ export const WEAPONS = {
             LEGENDARIO: { dmg: 125, dps: 160, hs: 2.0 }
         }
     },
-    // Gasta munición de fusil (Loot.ammoType). build: daño por bala a construcciones · reload: recarga (s) ·
-    // chest: probabilidad de que el arma de un cofre sea esta (el resto se reparte entre las que no lo llevan)
+    // Gasta munición de fusil (Loot.ammoType). build: daño por bala a construcciones · reload: recarga (s)
     PISTOL: {
         name: "Pistola Carpetazo",
         type: "PISTOL",
         range: 7,
         fireRate: 2.25,
-        chest: 0.075,
+        chest: 0.3,
         stats: {
             COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42 },
             ESPECIAL: { dmg: 50, dps: 112, hs: 1.85, build: 42, reload: 2.31 },

@@ -858,7 +858,7 @@ function resetItems(prefix) {
     if (JSON.stringify(before) === JSON.stringify(itemEd)) return;
     applyItemEdits(itemEd); pushUndo({ items: before }); saveSoon(); renderPage();
 }
-const ITEM_IMG = (key) => `img/items/${key.toLowerCase()}.png`;
+const ITEM_IMG = (key) => key === 'PISTOL' ? 'img/items/pistola.webp' : `img/items/${key.toLowerCase()}.png`;
 const RARITY_KEYS = Object.keys(RARITIES);
 // Campo numérico (o de texto) de una ruta; marcado si no es el original
 function field(path, label, o = {}) {
@@ -873,7 +873,7 @@ function weaponsPage() {
     return `<div class="el-page items-page">${NOTE('Cambia el nombre, la cadencia, el cargador y el daño de cada rareza. Lo que cambies sale en las partidas (bots y jugador) y en el simulador. El valor original se ve al pasar el ratón por un campo cambiado.')}
         ${Object.entries(WEAPONS).map(([k, w]) => `<section class="item-card">
             <header><img src="${ITEM_IMG(k)}" alt=""><b>${esc(w.name)}</b>${resetBtn('weapons.' + k) || resetBtn('mag.' + k)}</header>
-            <div class="fields">${field(`weapons.${k}.name`, 'Nombre')}${field(`weapons.${k}.fireRate`, 'Cadencia', { step: 0.1, unit: 'disparos/s' })}${field(`mag.${k}`, 'Cargador', { unit: 'balas' })}${w.chest != null ? field(`weapons.${k}.chest`, 'En cofres', { pct: 1, step: 0.5, unit: '%' }) : ''}</div>
+            <div class="fields">${field(`weapons.${k}.name`, 'Nombre')}${field(`weapons.${k}.fireRate`, 'Cadencia', { step: 0.1, unit: 'disparos/s' })}${field(`mag.${k}`, 'Cargador', { unit: 'balas' })}${field(`weapons.${k}.chest`, 'En cofres', { pct: 1, step: 0.5, unit: '%' })}</div>
             <table class="rar"><thead><tr><th></th><th>Daño</th><th title="Daño por segundo a paredes y construcciones">A construcciones</th><th>Cabeza ×</th></tr></thead><tbody>
             ${RARITY_KEYS.filter(r => w.stats[r]).map(r => `<tr><th><i style="background:${RARITIES[r].color}"></i>${RARITIES[r].name}</th>
                 <td>${field(`weapons.${k}.stats.${r}.dmg`, '')}</td><td>${field(`weapons.${k}.stats.${r}.dps`, '', { unit: '/s' })}</td><td>${field(`weapons.${k}.stats.${r}.hs`, '', { step: 0.05 })}</td></tr>`).join('')}

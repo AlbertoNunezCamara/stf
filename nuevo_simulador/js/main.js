@@ -4630,7 +4630,7 @@ function renderModalHTML(match) {
         const emptySlot = `<div style="${slotStyle} border-style: solid; border-color: rgba(128,128,128,0.3);"></div>`;
 
         // (el jugador puede llevar un arma o un consumible en cualquier hueco)
-        const gunSlot = (w) => `<div style="${slotStyle} border-color: ${RARITIES[w.rarity].color}88;"><img src="${w.type === 'PISTOL' ? 'img/items/pistol.png' : LOOT_IMAGES[w.type][w.rarity].src}" style="width:100%; height:100%; object-fit:contain;"></div>`;
+        const gunSlot = (w) => `<div style="${slotStyle} border-color: ${RARITIES[w.rarity].color}88;"><img src="${w.type === 'PISTOL' ? 'img/items/pistola.webp' : LOOT_IMAGES[w.type][w.rarity].src}" style="width:100%; height:100%; object-fit:contain;"></div>`;
 
         let itemSlotsHtml = "";
         ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'].forEach(sKey => {

@@ -46,8 +46,8 @@ console.log('Cofres');
     const n = { RIFLE: 0, SHOTGUN: 0, PISTOL: 0 }, N = 40000;
     let ammo = true;
     for (let i = 0; i < N; i++) { const [w, , a] = Loot.rollChest(); n[w.type]++; ammo &&= a.ammo === (w.type === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE'); }
-    ok(near(n.PISTOL / N, 0.075, 0.006), `pistola en el ${(n.PISTOL / N * 100).toFixed(1)} % de los cofres`);
-    ok(near(n.RIFLE / N, 0.4625, 0.012) && near(n.SHOTGUN / N, 0.4625, 0.012), 'el resto, a medias entre fusil y escopeta');
+    ok(near(n.PISTOL / N, 0.3, 0.012), `pistola en el ${(n.PISTOL / N * 100).toFixed(1)} % de los cofres`);
+    ok(near(n.RIFLE / N, 0.3, 0.012) && near(n.SHOTGUN / N, 0.4, 0.012), 'fusil en el 30 % y escopeta en el 40 %');
     ok(ammo, 'la pistola sale con munición de fusil');
 }
 

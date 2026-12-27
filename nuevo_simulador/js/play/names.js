@@ -19,7 +19,7 @@ export const ITEM_ICONS = {
 
 // Dibujos propios de armas y consumibles (img/items); el pico sigue con su emoji
 const ITEM_IMG = {
-    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistol', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
+    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistola.webp', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
     // Munición (fusil / escopeta) y materiales
     AMMO_RIFLE: 'municion_mediana', AMMO_SHOTGUN: 'cartuchos', wood: 'madera', stone: 'piedra', metal: 'metal',
@@ -27,7 +27,7 @@ const ITEM_IMG = {
 // HTML del icono de un objeto: <img> si tiene dibujo, si no el emoji
 export function itemIconHtml(k, cls = 'it-img') {
     const f = ITEM_IMG[k];
-    return f ? `<img class="${cls}" src="img/items/${f}.png" alt="" draggable="false">` : (ITEM_ICONS[k] || '❔');
+    return f ? `<img class="${cls}" src="img/items/${f.includes('.') ? f : f + '.png'}" alt="" draggable="false">` : (ITEM_ICONS[k] || '❔');
 }
 
 export const RARITY = {

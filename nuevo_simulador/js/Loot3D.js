@@ -8,7 +8,7 @@ import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
 
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
-    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistol', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
+    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistola.webp', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
 };
 // Munición y materiales: [dibujo, ancho / alto de la imagen]
@@ -150,7 +150,7 @@ export class ChestsView {
 const texCache = new Map();
 function iconTex(f) {
     if (!texCache.has(f)) {
-        const t = f ? new THREE.TextureLoader().load(`img/items/${f}.png`) : null;
+        const t = f ? new THREE.TextureLoader().load(`img/items/${f.includes('.') ? f : f + '.png'}`) : null;
         if (t) t.colorSpace = THREE.SRGBColorSpace;
         texCache.set(f, t);
     }

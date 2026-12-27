@@ -78,10 +78,10 @@ export function rollItem() {
 
 // Lo que sale de un cofre
 export function rollChest() {
-    const keys = Object.keys(WEAPONS), usual = keys.filter(k => WEAPONS[k].chest == null);
-    let r = Math.random(), t = null;
-    for (const k of keys) if (WEAPONS[k].chest != null && !t && (r -= WEAPONS[k].chest) < 0) t = k;
-    t = t || usual[Math.floor(Math.random() * usual.length)];
+    // El arma, según WEAPONS[..].chest (se cambia en el editor)
+    const keys = Object.keys(WEAPONS);
+    let r = Math.random() * keys.reduce((a, k) => a + WEAPONS[k].chest, 0);
+    const t = keys.find(k => (r -= WEAPONS[k].chest) < 0) || keys[0];
     const item = rollItem();
     return [
         { type: t, rarity: rollRarity(), mag: MAG_SIZE[t] },

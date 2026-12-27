@@ -8,7 +8,7 @@ import { STYLES } from './Stats.js';
 const RAR_FILE = { COMUN: ['Comun', 'Comun'], ESPECIAL: ['Especial', 'Especial'], SUPERESPECIAL: ['Super Especial', 'Super Especial'], EPICO: ['Epico', 'Epica'], LEGENDARIO: ['Legendario', 'Legendaria'] };
 const ITEM_FILE = { MINI_SHIELD: 'Mini Escudo', BIG_SHIELD: 'Escudo Grande', MEDKIT: 'Botiquín', BANDAGE: 'Vendaje', CHUG_SPLASH: 'Salpicón Saludable', SHOCKWAVE: 'Granada de Choque' };
 const weaponImg = (w) => {
-    if (w.type === 'PISTOL') return 'img/items/pistol.png';
+    if (w.type === 'PISTOL') return 'img/items/pistola.webp';
     const f = RAR_FILE[w.rarity];
     if (!f) return null;
     return encodeURI(w.type === 'RIFLE' ? `img/armas/AR ${f[0]}.jpg` : `img/armas/Escopeta ${f[1]}.jpg`);
