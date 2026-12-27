@@ -226,7 +226,7 @@ export const WEAPONS = {
         spread: 0.1,
         recoilH: 0.65,
         ads: 0.15,
-        equip: 0.97,
+        equip: 0.5,
         chest: 0.3,
         stats: {
             COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },

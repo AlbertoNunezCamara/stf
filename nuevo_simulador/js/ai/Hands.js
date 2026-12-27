@@ -37,7 +37,7 @@ function drawing(p, now) {
 export function armed(p, type, now) {
     // (los mejores encadenan algo más rápido, ~0,2 s con el fusil; los flojos tardan hasta el doble)
     if (p.isHuman) return true;
-    // (la pistola tarda casi 1 s: nadie la saca antes que el jugador, y también se nota al dejar el pico o una cura)
+    // (la pistola tarda medio segundo: nadie la saca antes que el jugador, y también se nota al dejar el pico o una cura)
     if (type === 'PISTOL') return now - Math.max(p._handsAt || 0, p._toolAt || 0) >= equipMs(type) + slow(p) * 200;
     return now - (p._handsAt || 0) >= equipMs(type) * 0.75 + slow(p) * 300;
 }

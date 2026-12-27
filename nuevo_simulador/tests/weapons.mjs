@@ -92,7 +92,7 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
         return hits[0];
     };
     now += 2000; p._equipAt = now;
-    ok(shot(20) === undefined && (now = p._equipAt + 960, shot(20) !== undefined), `${r}: 0,97 s en sacarla`);
+    ok(shot(20) === undefined && (now = p._equipAt + 40, shot(20) === undefined) && (now = p._equipAt + 60, shot(20) !== undefined), `${r}: 0,5 s en sacarla`);
     p.inventory.rifle.mag = 5; p._ammo.PISTOL = 5; now += 2000;
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
