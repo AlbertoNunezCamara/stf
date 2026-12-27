@@ -1025,6 +1025,12 @@ function castRay(match, p, o, d, tMin, tMax, now) {
     return best;
 }
 
+// Lo mismo sin contar jugadores (para dibujar dónde acaban las balas de los demás): { t, kind, mat }
+export function castWorld(match, o, d, tMin, tMax) {
+    const h = castRay(Object.create(match, { alivePlayers: { value: [] } }), {}, o, d, tMin, tMax, Date.now());
+    return { t: h.t, kind: h.kind, mat: (h.piece || h.mapPiece || h.obj || {}).mat };
+}
+
 // Primer punto del rayo (entre t0 y t1, metros) dentro del suelo o de algo sólido del mapa
 function solidAlong(o, d, t0, t1) {
     const lo = World.solidLo, hi = World.solidHi;
@@ -1067,7 +1073,7 @@ function shoot(match, p, w, ray, now) {
         const h = castRay(match, p, eye, d, 0.3, RANGE_M[t], now);
         const end = [eye[0] + d[0] * h.t, eye[1] + d[1] * h.t, eye[2] + d[2] * h.t];
         if (!hitPos || h.kind === 'player') hitPos = end;
-        impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || {}).mat });
+        impacts.push({ p: end, kind: h.mapPiece ? 'build' : h.kind || null, shield: h.kind === 'player' && h.target.shield > 0, head: !!h.head, mat: (h.piece || h.mapPiece || h.obj || {}).mat });
         if (h.kind === 'player') {
             let dmg;
             if (t === 'SHOTGUN') dmg = stats.dmg / pellets * 1.15 * Math.max(0.2, 1.1 - h.t / RANGE_M.SHOTGUN * 0.9);

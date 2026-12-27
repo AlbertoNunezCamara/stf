@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
 import { World } from './World.js';
 
-const MAX = 160, NEAR = 55;   // partículas de cada clase; más lejos (m) no se crean
-const COL = { wood: ['#b07a48', '#8a5a34', '#d09a62'], stone: ['#b3aea4', '#8e8a82', '#d2cdc2'], metal: ['#9fb0c2', '#6f8196', '#d5dfe8'], leaf: ['#5cb83c', '#8fdc4e', '#3b8f33'], dust: ['#e9dcc2', '#d8c8a8', '#f4ead6'] };
+const MAX = 240, NEAR = 55;   // partículas de cada clase; más lejos (m) no se crean
+const COL = { wood: ['#b07a48', '#8a5a34', '#d09a62'], stone: ['#b3aea4', '#8e8a82', '#d2cdc2'], metal: ['#9fb0c2', '#6f8196', '#d5dfe8'], leaf: ['#5cb83c', '#8fdc4e', '#3b8f33'], dust: ['#e9dcc2', '#d8c8a8', '#f4ead6'], dirt: ['#8a6b48', '#a5845c', '#6f5539'], smoke: ['#c9c5bd', '#dedad2', '#b3afa8'] };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 
 class Pool {
@@ -25,7 +25,7 @@ class Pool {
             o.p.addScaledVector(o.v, dt);
             if (o.p.y < o.y0) { o.p.y = o.y0; o.v.set(o.v.x * 0.5, -o.v.y * 0.35, o.v.z * 0.5); }
             const k = o.t / o.life, s = o.size * (o.puff ? Math.sin(Math.min(1, k * 1.15 + 0.12) * Math.PI) : 1 - k * k);
-            _m.compose(o.p, _q.setFromEuler(_e.set(o.t * o.spin, o.t * o.spin * 0.7, 0)), _s.setScalar(Math.max(0.001, s)));
+            _m.compose(o.p, _q.setFromEuler(_e.set(o.t * o.spin, o.t * o.spin * 0.7, 0)), o.long ? _s.set(s * o.long, s * 0.45, s * 0.45) : _s.setScalar(Math.max(0.001, s)));
             m.setMatrixAt(n, _m); m.setColorAt(n, _c.set(o.c)); n++;
         }
         m.count = n;
@@ -57,6 +57,15 @@ export class FxView {
     burst(x, y, z, mat, n, floor) {
         const col = COL[mat] || COL.stone;
         for (let k = 0; k < n; k++) { const a = Math.random() * 6.3, s = R(1.5, 4.5); this.chips.add({ p: new THREE.Vector3(x + R(-0.4, 0.4), y + R(-0.4, 0.4), z + R(-0.4, 0.4)), v: new THREE.Vector3(Math.cos(a) * s, R(2, 5.5), Math.sin(a) * s), g: 14, drag: 0.4, y0: floor, t: 0, life: R(0.5, 1), size: R(0.1, 0.28), spin: R(-12, 12), c: pick(col) }); }
+    }
+    // Bala en madera (astillas), piedra, metal o tierra: saltan hacia dir (Shots3D.js pone las chispas)
+    impact(p, dir, mat, n, floor, k = 1) {
+        const col = COL[mat] || COL.dirt, wood = mat === 'wood';
+        for (let i = 0; i < n; i++) this.chips.add({ p: p.clone(), v: dir.clone().multiplyScalar(R(1, 4)).add(new THREE.Vector3(R(-1.8, 1.8), R(0.3, 3), R(-1.8, 1.8))), g: 13, drag: 0.6, y0: floor, t: 0, life: R(0.35, 0.75), size: R(0.08, 0.18), long: wood ? R(1.6, 2.8) : 0, spin: R(-16, 16), c: pick(col) });
+        if (mat !== 'metal') this.smoke(p, dir, 0.6 * k, mat === 'stone' ? COL.smoke : mat === 'dirt' ? ['#b79c74', '#c9b08a'] : COL.dust);
+    }
+    smoke(p, dir, size, col = COL.smoke) {
+        this.puffs.add({ p: p.clone(), v: dir.clone().multiplyScalar(R(0.8, 1.6)).add(new THREE.Vector3(0, R(0.3, 0.7), 0)), g: -0.6, drag: 3, y0: -1e3, t: 0, life: R(0.28, 0.45), size: size * R(0.8, 1.2), spin: 0, puff: true, c: pick(col) });
     }
     // blocks: los trozos de las construcciones (BuildFx3D.js), también para las piezas de los edificios del mapa
     update(actors, dt, cam, blocks) {

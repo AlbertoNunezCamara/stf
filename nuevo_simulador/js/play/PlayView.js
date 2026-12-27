@@ -4,7 +4,6 @@ import { EventSounds } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
-import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
@@ -116,97 +115,24 @@ export class PlayView extends Viewer3D {
     // Tu muñeco (de pie y en el suelo) lo anima updateActors de aquí, no el visor
     posedByView(p) { return !this.spectating && p === this.human(); }
 
-    // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
+    ownActor() { const p = !this.spectating && this.human(); return p ? this.actors.get(p.id) : null; }
+
+    // Luz de tu fogonazo (lo demás de los disparos, en Shots3D.js)
     makeFx() {
-        this.flash = new THREE.Mesh(flashGeometry(0.22), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
-        this.flash.visible = false;
-        this.flashLight = new THREE.PointLight('#ffb347', 0, 9, 2); // siempre en la escena (sin recompilar shaders)
-        this.scene.add(this.flash, this.flashLight);
+        this.flashLight = new THREE.PointLight('#ffb347', 0, 12, 2); // siempre en la escena (sin recompilar shaders)
+        this.scene.add(this.flashLight);
         this.flashUntil = 0;
-        const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
-        this.sparkMats = {};
-        this.sparks = [];
-        for (let i = 0; i < 90; i++) {
-            const m = new THREE.Mesh(geo, this.sparkMat('#ffffff'));
-            m.visible = false;
-            this.scene.add(m);
-            this.sparks.push({ mesh: m, vel: new THREE.Vector3(), life: 0 });
-        }
-        this.sparkNext = 0;
-        // Trazadoras propias, animadas cada frame (las de la simulación van a saltos de 50 ms)
-        const TN = 48;
-        const tg = new THREE.BufferGeometry();
-        tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
-        tg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
-        this.ownTracers = new THREE.LineSegments(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
-        this.ownTracers.frustumCulled = false;
-        this.scene.add(this.ownTracers);
-        this.tracerList = [];
-        this.TN = TN;
     }
 
-    // a, b en metros de los rayos ([X, Y, Z] con X = x·8)
-    addTracer(a, b, shotgun, hit) {
-        const A = new THREE.Vector3(a[0] - HALF, a[1], a[2] - HALF), B = new THREE.Vector3(b[0] - HALF, b[1], b[2] - HALF);
-        const len = A.distanceTo(B);
-        if (len < 0.5) return;
-        if (this.tracerList.length >= this.TN) this.tracerList.shift();
-        this.tracerList.push({ A, dir: B.sub(A).divideScalar(len), len, d: 0, streak: shotgun ? 2.5 : 6, speed: Math.max(220, Math.min(650, len / 0.07)), // se ve al menos ~4 frames
-            col: new THREE.Color(hit ? '#fff7d6' : (shotgun ? '#fca5a5' : '#fde68a')) });
-    }
-
-    updateOwnTracers(dt) {
-        const pos = this.ownTracers.geometry.attributes.position.array, col = this.ownTracers.geometry.attributes.color.array;
-        this.tracerList = this.tracerList.filter(t => (t.d += t.speed * dt) - t.streak < t.len);
-        let k = 0;
-        for (const t of this.tracerList) {
-            const h = Math.min(t.len, t.d), tail = Math.max(0, t.d - t.streak);
-            const o = k * 6;
-            pos[o] = t.A.x + t.dir.x * tail; pos[o + 1] = t.A.y + t.dir.y * tail; pos[o + 2] = t.A.z + t.dir.z * tail;
-            pos[o + 3] = t.A.x + t.dir.x * h; pos[o + 4] = t.A.y + t.dir.y * h; pos[o + 5] = t.A.z + t.dir.z * h;
-            col[o] = t.col.r * 0.25; col[o + 1] = t.col.g * 0.25; col[o + 2] = t.col.b * 0.25;   // cola tenue
-            col[o + 3] = t.col.r; col[o + 4] = t.col.g; col[o + 5] = t.col.b;
-            k++;
-        }
-        this.ownTracers.geometry.setDrawRange(0, k * 2);
-        this.ownTracers.geometry.attributes.position.needsUpdate = true;
-        this.ownTracers.geometry.attributes.color.needsUpdate = true;
-    }
-
-    // Las balas propias las dibuja updateOwnTracers (salvo espectando)
+    // Tus balas se dibujan al disparar, desde _impacts (salvo espectando)
     updateTracers(match) {
-        if (this.spectating || !match.bullets.some(b => b.own)) return super.updateTracers(match);
-        super.updateTracers({ ...match, bullets: match.bullets.filter(b => !b.own) });
+        const p = !this.spectating && this.human();
+        super.updateTracers(match, p ? p.id : null);
     }
 
-    sparkMat(color) {
-        return this.sparkMats[color] || (this.sparkMats[color] = new THREE.MeshBasicMaterial({ color }));
-    }
-
-    spawnSparks(pos, color, n, speed) {
-        for (let i = 0; i < n; i++) {
-            const sp = this.sparks[this.sparkNext];
-            this.sparkNext = (this.sparkNext + 1) % this.sparks.length;
-            sp.mesh.material = this.sparkMat(color);
-            sp.mesh.position.copy(pos);
-            sp.mesh.visible = true;
-            sp.vel.set((Math.random() - 0.5) * speed, Math.random() * speed * 0.8, (Math.random() - 0.5) * speed);
-            sp.life = 0.25 + Math.random() * 0.2;
-        }
-    }
-
-    updateFx(dt, now) {
-        for (const sp of this.sparks) {
-            if (!sp.mesh.visible) continue;
-            sp.life -= dt;
-            if (sp.life <= 0) { sp.mesh.visible = false; continue; }
-            sp.vel.y -= 14 * dt;
-            sp.mesh.position.addScaledVector(sp.vel, dt);
-            sp.mesh.scale.setScalar(Math.max(0.2, sp.life * 3));
-        }
-        const on = now < this.flashUntil;
-        this.flash.visible = on;
-        this.flashLight.intensity = on ? 3 : 0;
+    updateFx(now) {
+        const left = this.flashUntil - now;
+        this.flashLight.intensity = left > 0 ? 14 * Math.min(1, left / 50) : 0;
     }
 
     // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no), con el contorno
@@ -618,8 +544,7 @@ export class PlayView extends Viewer3D {
         if (!p) return;
         let { yaw, pitch } = this.look;
         if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
-        this.updateFx(dt, Date.now());
-        this.updateOwnTracers(dt);
+        this.updateFx(Date.now());
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
         this.kick *= rec; this.kickYaw *= rec;
@@ -1661,11 +1586,12 @@ export class PlayView extends Viewer3D {
             const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
             this.kick += k;
             this.kickYaw += (Math.random() - 0.5) * k * 0.8;
-            if (this.muzzleOf(p)) {   // (también para el invitado online, que no simula sus disparos)
-                this.flash.position.copy(this._muzzle);
-                this.flashLight.position.copy(this._muzzle);
-                this.flash.scale.setScalar(sg ? 1.6 : 1); this.flash.rotation.z = Math.random() * 6;
-                this.flashUntil = now + (sg ? 70 : 45);
+            const mine = !this.spectating, from = mine && this.muzzleOf(p) ? this._muzzle : null;   // (también para el invitado online, que no simula sus disparos)
+            if (from) {
+                const a = this.actors.get(p.id), d = this.camera.getWorldDirection(new THREE.Vector3());
+                this.shots.muzzle(from, d, sg, a.group, p.ads ? 0.55 : 0.8);   // (más pequeño que el de los demás: no tapa la mira)
+                this.flashLight.position.copy(from).addScaledVector(d, 0.4);
+                this.flashUntil = now + (sg ? 95 : 65);
             }
             let wallHit = false;
             for (const i of p._impacts || []) {
@@ -1675,12 +1601,10 @@ export class PlayView extends Viewer3D {
                     const dd = Math.hypot(i.p[0] / S - p.x, i.p[2] / S - p.y);
                     Sound.bulletHit(Math.min(0.45, 0.6 / (1 + dd * 0.8)));
                 }
+                if (!mine) continue;
                 const pos = new THREE.Vector3(i.p[0] - HALF, i.p[1], i.p[2] - HALF);
-                if (i.kind === 'player') this.spawnSparks(pos, i.head ? '#facc15' : (i.shield ? '#38bdf8' : '#f87171'), 4, 5);
-                else if (i.kind === 'build') this.spawnSparks(pos, i.mat === 'metal' ? '#cbd5e1' : i.mat === 'stone' ? '#94a3b8' : '#c08a4e', sg ? 1 : 3, 4);
-                else if (i.kind === 'ground') this.spawnSparks(pos, '#a8a29e', sg ? 1 : 3, 3);
-                // Trazadora propia: sale del cañón y llega al impacto en unas décimas
-                if (p._lastMuzzle && (!sg || Math.random() < 0.5)) this.addTracer(p._lastMuzzle, i.p, sg, i.kind === 'player');
+                const m = p._lastMuzzle, A = m ? new THREE.Vector3(m[0] - HALF, m[1], m[2] - HALF) : from || this.camera.position;
+                this.shots.shot(A, pos, { shotgun: sg, kind: i.kind, mat: i.mat, shield: i.shield, head: i.head });
             }
         }
         if (p._lastHit && p._lastHit.at !== ev.numAt && p._lastHit.pos) {

@@ -4,7 +4,8 @@
 import { foreseen } from './vigias.js';
 import { VigiasView } from './Vigia3D.js';
 import * as THREE from 'three';
-import { FxView, flashGeometry } from './Fx3D.js';
+import { FxView } from './Fx3D.js';
+import { ShotsView } from './Shots3D.js';
 import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -14,7 +15,7 @@ import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, STRIDE } from './Skins3D.js';
-import { groundUnder } from './play/Human.js';
+import { groundUnder, castWorld } from './play/Human.js';
 import { restore, stepMotion, poseMotion, plantFeet } from './Motion3D.js';   // caderas, inclinación, mirada y apoyo de los pies
 import { activeList, pickActive, castOf, gearOf } from './SkinStore.js';
 const ACTIVE = { skins: { me: ['m'], bots: ['m', 'f'] }, picks: { me: ['default'], bots: ['default'] }, gliders: { me: ['default'], bots: ['default'] } };
@@ -487,22 +488,8 @@ export class Viewer3D {
         // Autocar volador: el mismo en todos los modos
         scene.add(this.bus = makeSkyCoach());
 
-        // Trazadoras de balas (un único LineSegments que se reescribe cada frame)
-        this.maxTracers = 256;
-        const tGeo = new THREE.BufferGeometry();
-        tGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxTracers * 6), 3));
-        tGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxTracers * 6), 3));
-        this.tracers = new THREE.LineSegments(tGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }));
-        this.tracers.frustumCulled = false;
-        this.tracers.renderOrder = 5;
-        scene.add(this.tracers);
-
-        // Fogonazos de los demás jugadores (el tuyo lo pone PlayView, con luz): una sola llamada
-        this.flashes = new THREE.InstancedMesh(flashGeometry(0.2),
-            new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), 24);
-        this.flashes.frustumCulled = false;
-        this.flashes.count = 0;
-        scene.add(this.flashes);
+        // Balas, fogonazos, impactos y escudos
+        this.shots = new ShotsView(scene, castWorld);
         this.muzzles = new WeakMap();   // bala -> punta del cañón de quien la disparó
 
         this.chestMesh = null;
@@ -798,6 +785,8 @@ export class Viewer3D {
         (this.vigias || (this.vigias = new VigiasView(this.scene))).update(match, dt, now, World);
         (this.fx || (this.fx = new FxView(this.scene))).update(this.actors.values(), dt, this.camera.position, this.buildsView && this.buildsView.blocks);
         if (this.buildsView) this.buildsView.blocks.update(dt, this.camera.position);
+        this.shots.watchShields(this.actors.values(), now);
+        this.shots.update(dt, this.camera.position, this.fx, this.ownActor());
         this.updateHud(match);
         this.updateCamera(match, dt, now);
         this.updateSkins(dt, now);
@@ -1295,27 +1284,22 @@ export class Viewer3D {
         return { loco: 'jog', upper, speed: Math.min(1.4, Math.max(0.65, speed / STRIDE.jog)) };
     }
 
+    ownActor() { return null; }
+
     // ¿Lo dibuja otro con luz propia / lo anima la vista? (PlayView: tu jugador)
     posedByView() { return false; }
 
-    // Fogonazo en la punta del cañón de quien acaba de disparar
+    // Fogonazo en la punta del cañón de quien acaba de disparar (el tuyo lo pone PlayView, con luz)
     updateFlashes(now) {
-        const m = this._flashM || (this._flashM = new THREE.Matrix4()), v = this._flashV || (this._flashV = new THREE.Vector3());
-        this._flashS = this._flashS || new THREE.Vector3();
-        let n = 0;
+        const v = this._flashV || (this._flashV = new THREE.Vector3()), d = this._flashD || (this._flashD = new THREE.Vector3());
         for (const a of this.actors.values()) {
             const t = a.p.lastShotTime;
-            if (t !== a.shotSeen) {
-                a.shotSeen = t;
-                if (t && now - t < 250) a.flashUntil = now + 60;
-            }
-            if (!(now < a.flashUntil) || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p) || n >= 24) continue;
+            if (t === a.shotSeen) continue;
+            a.shotSeen = t;
+            if (!t || now - t > 250 || !a.group.visible || !isGun(a.heldKind) || this.posedByView(a.p)) continue;
             drawnMuzzle(a, a.heldKind, v);
-            const s = a.heldKind === 'SHOTGUN' ? 1.6 : 1;
-            this.flashes.setMatrixAt(n++, m.makeRotationZ(a.shotSeen % 6).scale(this._flashS.setScalar(s)).setPosition(v));
+            this.shots.muzzle(v, a.held[a.heldKind].getWorldDirection(d), a.heldKind === 'SHOTGUN', a.group);
         }
-        this.flashes.count = n;
-        this.flashes.instanceMatrix.needsUpdate = true;
     }
 
     // Punta del cañón del tirador de una bala (se calcula al verla por primera vez), o null
@@ -1344,38 +1328,13 @@ export class Viewer3D {
         return best;
     }
 
-    updateTracers(match) {
-        const posArr = this.tracers.geometry.attributes.position.array;
-        const colArr = this.tracers.geometry.attributes.color.array;
-        const n = Math.min(this.maxTracers, match.bullets.length);
-        const c = new THREE.Color(), now = Date.now();
-        for (let k = 0; k < n; k++) {
-            const b = match.bullets[k];
-            const t1 = Math.min(1, b.progress + 0.15);
-            const t0 = Math.max(0, t1 - 0.45);
-            const x0 = b.x + (b.targetX - b.x) * t0, y0 = b.y + (b.targetY - b.y) * t0;
-            const x1 = b.x + (b.targetX - b.x) * t1, y1 = b.y + (b.targetY - b.y) * t1;
-            const o = k * 6;
-            // Altura de tirador y blanco (pueden estar sobre construcciones)
-            const za = (typeof b.za === 'number' ? b.za : groundAt(b.x, b.y)) + 1.6;
-            const zb = (typeof b.zb === 'number' ? b.zb : groundAt(b.targetX, b.targetY)) + 1.3;
-            posArr[o] = toWorldX(x0); posArr[o + 1] = za + (zb - za) * t0; posArr[o + 2] = toWorldZ(y0);
-            posArr[o + 3] = toWorldX(x1); posArr[o + 4] = za + (zb - za) * t1; posArr[o + 5] = toWorldZ(y1);
-            const mz = this.muzzleOfBullet(b, now);
-            if (mz) {   // sale de la punta del cañón hacia el blanco
-                const tx = toWorldX(b.targetX), tz = toWorldZ(b.targetY);
-                posArr[o] = mz.x + (tx - mz.x) * t0; posArr[o + 1] = mz.y + (zb - mz.y) * t0; posArr[o + 2] = mz.z + (tz - mz.z) * t0;
-                posArr[o + 3] = mz.x + (tx - mz.x) * t1; posArr[o + 4] = mz.y + (zb - mz.y) * t1; posArr[o + 5] = mz.z + (tz - mz.z) * t1;
-            }
-            c.set(b.type === 'SHOTGUN' ? '#ef4444' : '#fbbf24');
-            if (!b.hit) c.multiplyScalar(0.45);
-            colArr[o] = colArr[o + 3] = c.r;
-            colArr[o + 1] = colArr[o + 4] = c.g;
-            colArr[o + 2] = colArr[o + 5] = c.b;
-        }
-        this.tracers.geometry.setDrawRange(0, n * 2);
-        this.tracers.geometry.attributes.position.needsUpdate = true;
-        this.tracers.geometry.attributes.color.needsUpdate = true;
+    // skip: jugador cuyas balas dibuja otro (PlayView: las tuyas)
+    updateTracers(match, skip = null) {
+        this.shots.bullets(match, Date.now(), skip, (b, now) => this.muzzleOfBullet(b, now), (x, y) => {
+            let best = null, bd = 0.4;
+            for (const a of this.actors.values()) { const d = Math.hypot(a.p.x - x, a.p.y - y); if (d < bd && a.p.alive) { bd = d; best = a; } }
+            return best;
+        });
     }
 
     spawnBurst(pos, color) {
