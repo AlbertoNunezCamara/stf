@@ -97,6 +97,7 @@ class Builder {
         g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
         g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
         g.computeBoundingBox(); g.computeBoundingSphere();
+        g.userData.trunk = this.trunk;   // (vértices del tronco y las ramas, los primeros: paran las balas; ShotLine.js)
         return g;
     }
 }
@@ -145,6 +146,7 @@ function roundTree(d, seed) {
     const top = V(0.12, 3.4, 0.05);
     B.tube(V(0, -0.4, 0), V(0.05, 1.3, 0), 0.52, 0.32); B.tube(V(0.05, 1.3, 0), top, 0.32, 0.25);
     for (const f of d.forks) B.tube(V(0.08, 2.4, 0.02), V(...f), 0.19, 0.1, 5);
+    B.trunk = B.pos.length / 3;
     crown(B, d.blobs, d.ramp);
     const F = new Builder('round', seed);
     F.bark = B.bark;
@@ -157,6 +159,7 @@ function pineTree(seed, snow, H = 9.4, tiers = 5, W = 2.5) {
     const B = new Builder('pine', seed), F = new Builder('pine', seed);
     B.bark = F.bark = [new THREE.Color('#6b4630'), new THREE.Color('#9a6b48')];
     B.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3); F.tube(V(0, -0.4, 0), V(0, 2.4, 0), 0.42, 0.3, 4);
+    B.trunk = B.pos.length / 3;
     const [lo, mid, hi] = PINE.map(c => new THREE.Color(c)), white = new THREE.Color('#f4faff'), ice = new THREE.Color('#b8dcf2');
     for (let k = 0; k < tiers; k++) {
         const t = k / (tiers - 1), y0 = 1.5 + (H - 3.9) * t, r = W * (1 - t * 0.68), h = 2.9 - t * 0.5, turn = B.r() * 6;
