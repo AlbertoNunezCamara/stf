@@ -11,6 +11,7 @@
 //   err: ángulo (rad) entre la mira y el blanco; v: giro que cree que lleva el blanco; n: pulso; q: s que lleva apuntándole parado (Expose.js)
 
 import * as Read from './Read.js';
+import * as Nerves from './Nerves.js';
 
 const rnd = Math.random;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -21,7 +22,7 @@ const LOST_MS = 400;          // sin verle este rato, al volver tiene que buscar
 export function track(a, b, tr, now, reacting = false) {
     const th = Math.atan2(b.y - a.y, b.x - a.x), d = Math.hypot(b.x - a.x, b.y - a.y) || 1e-3;
     let s = a._aim;
-    const flick = () => (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd()) * lerp(0.06, 0.014, tr);
+    const flick = () => (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd()) * lerp(0.06, 0.014, tr) * (1 + Nerves.of(a) * 0.8);
     if (!s || s.id !== b.id) s = a._aim = { id: b.id, t: now, x: a.x, y: a.y, bx: b.x, by: b.y, v: 0, err: flick(), n: 0 };
     const dt = (now - s.t) / 1000;
     if (dt <= 0) return s;
@@ -40,7 +41,7 @@ export function track(a, b, tr, now, reacting = false) {
         }
         s.err = Math.max(-0.7, Math.min(0.7, wrap(s.err)));
         const k = Math.exp(-dt / 0.35);
-        s.n = s.n * k + (rnd() + rnd() + rnd() - 1.5) * 2 * lerp(0.006, 0.0018, tr) * Math.sqrt(1 - k * k);
+        s.n = s.n * k + (rnd() + rnd() + rnd() - 1.5) * 2 * lerp(0.006, 0.0018, tr) * (1 + Nerves.of(a)) * Math.sqrt(1 - k * k);
     }
     s.t = now; s.x = a.x; s.y = a.y; s.bx = b.x; s.by = b.y;
     return s;

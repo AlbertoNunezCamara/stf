@@ -19,6 +19,8 @@ import * as Gaze from './ai/Gaze.js';
 import * as LongGun from './ai/LongGun.js';
 import { BODY, MAGS, rifleFalloff, pistolFalloff, shotgunSpread, pelletDamage, pelletsOn, cooling, shotDone } from './ballistics.js';
 import * as Peek from './ai/Peek.js';
+import * as Prefire from './ai/Prefire.js';
+import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import { CHEST_R } from './reach.js';
@@ -833,7 +835,7 @@ export class Match {
                 // Objetivo nuevo: tarda en reaccionar (reflejos), más si le han pillado por sorpresa
                 p._aimAt = e;
                 const br = p.brain;
-                p._reactAt = now + Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500)));
+                p._reactAt = now + Prefire.reaction(p, e, Gaze.reaction(p, e, Brain.reactionMs(p, !!(br && now - (br.surprisedAt || 0) < 1500))), now);
             }
             if (e.isKnocked) {   // rematar: blanco fácil, ver resolveFinishingShot
                 if (now < (p._reactAt || 0)) continue;
@@ -1087,7 +1089,7 @@ export class Match {
         const tilt = (a.brain && a.brain.tilt) || 0;
         const comp = Builds.stat(a, 'composure');
         const lowHp = a.hp + a.shield < 80 ? 1 : 0;
-        const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
+        const micro = Math.max(0, Math.min(1, Builds.stat(a, 'aim') * (a.isHuman ? 1 : 1 - Nerves.of(a) * 0.15) - tilt * 0.12 - lowHp * (1 - comp) * 0.08));
         const reflex = Builds.stat(a, 'reflexes');
         const ammo = a._ammo || (a._ammo = {});
         for (const w0 of [inv.rifle, inv.shotgun]) {
@@ -1139,7 +1141,8 @@ export class Match {
             a._spray = 0;
         }
         const tr = Brain.trackSkill(a), quiet = Expose.still(a, b, tr);
-        if ((now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
+        const nv = a.isHuman ? 0 : Nerves.of(a);                      // (nervioso: dispara antes de tener la mira puesta)
+        if (Math.random() > nv * 0.3 && (now - (a.lastShotTime || 0) > 350 || Gaze.flicked(a, now)) && a._aim && a._aim.id === b.id && Expose.settling(b, quiet, now)) return;
         if (w.type === 'PISTOL' && dist > 0.6 && LongGun.holdShot(a, Aim.onTarget(a, b, dist, w.type), now - Math.max(a.lastShotTime || 0, a._line && a._line.id === b.id ? a._line.from : 0))) return;   // (espera a tener la mira encima)
         const stats = cfg.stats[w.rarity];
         const r = dist / R;

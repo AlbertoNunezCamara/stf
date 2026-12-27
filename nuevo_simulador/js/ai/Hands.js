@@ -52,6 +52,11 @@ export function editWait(p, now) {
     const s = slow(p);
     return Math.max(0, 90 + s * 160 - (now - (p.lastShotTime || 0)), 70 + s * 130 - (now - (p._handsAt || 0)));
 }
+// ¿Ha aparecido donde le esperaba apuntando? (p._pre: ai/Prefire.js)
+export function expected(p, e) {
+    const P = p._pre, da = Math.atan2(e.y - p.y, e.x - p.x) - Math.atan2(P.y - p.y, P.x - p.x);
+    return Math.hypot(e.x - P.x, e.y - P.y) < 0.45 || Math.abs(Math.atan2(Math.sin(da), Math.cos(da))) < 0.06;
+}
 // Se le abre la línea con el rival (edita él, edita el otro, sale de detrás de algo): aunque ya le
 // tuviera fichado, tarda un momento en reaccionar. true = ya puede disparar
 export function sees(p, e, now) {
@@ -61,7 +66,9 @@ export function sees(p, e, now) {
         const r = 1 - Builds.stat(p, 'reflexes');
         // (le acaba de tener a la vista y le espera: solo volver a ponerle la mira, no reaccionar de cero)
         const back = L && L.id === e.id && now - L.t < 4000;
-        p._line = { id: e.id, t: now, from: now, at: now + (back ? 40 + r * 120 : 110 + r * 220) + Math.random() * 50 };
+        const pre = p._pre && p._pre.id === e.id && now - p._pre.t < 500 && expected(p, e);   // (le esperaba justo ahí: ai/Prefire.js)
+        if (p._pre && p._pre.id === e.id && globalThis.__bfDbg) { const D = globalThis.__bfDbg, k = pre ? 'PREFIRE sale por donde esperaba' : 'PREFIRE sale por otro sitio'; D[k] = (D[k] || 0) + 1; }
+        p._line = { id: e.id, t: now, from: now, at: now + (pre && p._pre.n && now - (p.lastShotTime || 0) < 350 ? 0 : back ? 40 + r * 120 : 110 + r * 220) + Math.random() * 50 };
         return false;
     }
     L.t = now;

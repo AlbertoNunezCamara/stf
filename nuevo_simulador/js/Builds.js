@@ -1802,8 +1802,8 @@ export function think(match, p, now) {
     const agr = stat(p, 'aggression');
     const tilt = (p.brain && p.brain.tilt) || 0;
     const cooldown = (ms) => { p._buildCd = now + ms * (1.5 - skill) * (1 + tilt * 0.3); };
-    // Error mecánico: a veces se le va la pieza (se queda mirando, la pone tarde...)
-    if (Math.random() < (1 - skill) * 0.05 + tilt * 0.02) { p._buildCd = now + 250 + (1 - skill) * 400; return; }
+    // Error mecánico: a veces se le va la pieza (se queda mirando, la pone tarde...); con nervios, más (ai/Nerves.js)
+    if (Math.random() < (1 - skill) * 0.05 + tilt * 0.02 + ((p._nv && p._nv.v) || 0) * 0.08) { p._buildCd = now + 250 + (1 - skill) * 400; return; }
     const goalType = p.brain && p.brain.goal ? p.brain.goal.type : null;
     const pz = zOf(p);
     const gx = tileOf(p.x), gy = tileOf(p.y);

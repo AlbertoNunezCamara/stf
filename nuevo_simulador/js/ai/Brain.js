@@ -28,6 +28,8 @@ import * as Height from './Height.js';
 import * as LowHp from './LowHp.js';
 import * as NoMats from './NoMats.js';
 import * as Peek from './Peek.js';
+import * as Prefire from './Prefire.js';
+import * as Nerves from './Nerves.js';
 import * as High from './High.js';
 import * as Plan from './Plan.js';
 import * as Read from './Read.js';
@@ -1324,6 +1326,7 @@ export function act(match, p, now) {
     // Lecciones (ai/Lessons.js): qué está haciendo (por si muere) y qué aprenden los que han caído
     Lessons.snapshot(match, p, b, now);
     Lessons.sweep(match, now);
+    Nerves.update(match, p, now);   // los de poca compostura, en el final o tocados (ai/Nerves.js)
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
@@ -1331,6 +1334,7 @@ export function act(match, p, now) {
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
     return watchdog(match, p, b, now, move);

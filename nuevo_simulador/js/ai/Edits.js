@@ -26,6 +26,7 @@ import { extraDraw } from './LongGun.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
 import * as Nest from './Nest.js';
+import * as Nerves from './Nerves.js';
 import * as Hands from './Hands.js';
 import * as Gaze from './Gaze.js';
 import { World } from '../World.js';
@@ -57,9 +58,9 @@ export function editTime(p, cells = 1) {
     const s = editSkill(p);
     const late = rnd() < (1 - s) * 0.15 ? 150 + rnd() * 350 : 0; // confirma tarde
     // Cuanto mejor construye, más rápido edita; ni el mejor baja de ~0,15 s (marcar y confirmar)
-    return 150 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (14 + (1 - s) * 70) + rnd() * 60 + late;
+    return 150 + Math.pow(1 - s, 1.3) * 560 + (cells - 1) * (14 + (1 - s) * 70) + rnd() * 60 + late + Nerves.of(p) * rnd() * 220;   // (con nervios se atasca)
 }
-const mistakeP = (p) => (1 - editSkill(p)) * 0.25;
+const mistakeP = (p) => (1 - editSkill(p)) * 0.25 + Nerves.of(p) * 0.35;   // (y con nervios, muchas más)
 // Daño recibido en los últimos ms (MatchPlayer._dmgLog)
 export function recentDamage(p, now, ms = 1500) {
     let n = 0;
@@ -79,7 +80,7 @@ export function tooHurtToPeek(p, e, now) {
     if (burst < limit) return false;
     p._hideFrom = now;
     if (e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
-    if (rnd() < (1 - comp) * 0.2) return false;                        // poca cabeza: se asoma igual
+    if (rnd() < (1 - comp) * 0.2 + Nerves.of(p) * 0.4) return false;                        // poca cabeza: se asoma igual
     p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
     return true;
 }
@@ -164,7 +165,9 @@ function plan(match, p, q, cell, purpose, test) {
         if (good && bad) break;
     }
     if (!good) return null;
-    return bad && rnd() < mistakeP(p) ? { ...bad, wrong: true } : good;
+    if (!bad || rnd() >= mistakeP(p)) return good;
+    { const D = globalThis.__bfDbg, k = Nerves.of(p) > 0.25 ? 'EDIT falla con nervios' : 'EDIT falla'; if (D) D[k] = (D[k] || 0) + 1; }
+    return { ...bad, wrong: true };
 }
 
 function entryOf(p, q) { return (p._edits || []).find(e => e.q === q); }

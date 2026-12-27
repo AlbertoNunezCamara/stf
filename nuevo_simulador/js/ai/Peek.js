@@ -20,6 +20,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Nest from './Nest.js';
+import * as Nerves from './Nerves.js';
 
 const rnd = Math.random;
 const st = Builds.stat;
@@ -49,7 +50,7 @@ function start(match, p, e, now, K0) {
     const agr = st(p, 'aggression'), fp = st(p, 'fightPick');
     const same = K0 && K0.id === e.id;
     // (los que no saben, más rato fuera del que deberían)
-    const max = 3 + Math.round(agr * 1.6 + (1 - fp) * 2.5 * rnd() + rnd());
+    const max = 3 + Math.round(agr * 1.6 + (1 - fp) * 2.5 * rnd() + rnd() + Nerves.of(p) * 3);
     const few = Math.round((1 - st(p, 'positioning')) * 3 * rnd());
     p._pk = {
         id: e.id, phase: 'out', t0: now, openT: now, until: now + 700 + max * 360, n: 0, max: bare(match, p) ? Math.min(max, 1 + few) : max, ls: p.lastShotTime || 0,
@@ -62,7 +63,8 @@ function hide(p, now, K, hurt) {
     const agr = st(p, 'aggression'), fp = st(p, 'fightPick');
     K.phase = 'in';
     // (el que sabe cambia el ritmo; el que no, siempre igual)
-    K.until = now + 500 + (1 - agr) * 450 + (0.5 + (rnd() - 0.5) * (0.4 + fp * 1.6)) * 600 + (hurt ? 300 + fp * 500 : 0);
+    // (con nervios sale antes de tiempo)
+    K.until = now + (500 + (1 - agr) * 450 + (0.5 + (rnd() - 0.5) * (0.4 + fp * 1.6)) * 600 + (hurt ? 300 + fp * 500 : 0)) * (1 - Nerves.of(p) * 0.5);
     K.inT = now;
 }
 
