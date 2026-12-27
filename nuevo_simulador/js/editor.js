@@ -19,6 +19,8 @@ import { DEFAULT_RELOAD, RELOAD_LIMITS, reloadRules, cutPhaseOf, cutTime } from 
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
 import { preloadModels } from './Models3D.js';
+import { BuildsView } from './Builds3D.js';
+import { mapBuilds } from './mapBuilds.js';
 import { applyElementEdits, buildTownMeshes, elementTransform, elementParts, elementGroup, addTownTrees, withoutTownTrees } from './Towns3D.js';
 import { CITY_AREAS, SPOT_COORDS, isWithinSpotArea } from './constants_utils.js';
 
@@ -79,6 +81,8 @@ vegChanged = !!info.edits?.vegetation;
 sea = info.seaLevel;
 veg = info.vegetationSystem;
 models = await loadDetailModels();
+// Construcciones que ya están en el mapa al empezar (la silla): aquí solo se ven, y salen en la foto del mapa
+new BuildsView(scene).update({ builds: mapBuilds(undefined, groundAt) }, Date.now());
 atmosphere.createWater(info);
 status('Listo. Los cambios se guardan solos como borrador.');
 
@@ -581,7 +585,7 @@ const EL_NAMES = {
     marketStall: 'Puesto de mercado', saltworks: 'Salinas', saltPile: 'Montón de sal', craterDiner: 'Restaurante del cráter',
     rigTower: 'Torre de perforación', roadSign: 'Cartel', gasTank: 'Depósito de gas', longhouse: 'Casa comunal', palisade: 'Empalizada',
     ship: 'Barco', runeStone: 'Piedra rúnica', disco: 'Discoteca', giantChair: 'Silla gigante', workshop: 'Taller',
-    iceCastle: 'Castillo de hielo', driveInScreen: 'Pantalla de autocine', snackBar: 'Chiringuito', gasStation: 'Gasolinera',
+    iceCastle: 'Castillo de piedra', mina: 'Mina', crag: 'Peñasco', campSign: 'Letrero de camping', lightString: 'Guirnalda de luces', driveInScreen: 'Pantalla de autocine', snackBar: 'Chiringuito', gasStation: 'Gasolinera',
     billboard: 'Valla publicitaria', motel: 'Motel', pitch: 'Campo de fútbol', grandstand: 'Grada', pitGarages: 'Boxes',
     startGantry: 'Pórtico de salida', raceCar: 'Coche de carreras', tireWall: 'Muro de neumáticos', caravan: 'Caravana',
     darkManor: 'Mansión oscura', tomatoDiner: 'Restaurante', lanternTower: 'Torre farol', teaHouse: 'Casa de té',
