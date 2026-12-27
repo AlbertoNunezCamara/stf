@@ -515,7 +515,7 @@ export class Atmosphere {
         for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
             if (t.samples !== Math.max(1, samples)) { t.samples = Math.max(1, samples); t.dispose(); }
         }
-        const dpr = 1;
+        const dpr = this.resScale || 1;   // (menos de 1 solo si la gráfica no llega: setBudget)
         if (this.renderer.getPixelRatio() !== dpr) {
             this.renderer.setPixelRatio(dpr);
             const s = this.renderer.getSize(new THREE.Vector2());
@@ -530,6 +530,16 @@ export class Atmosphere {
             this.renderer.shadowMap.type = newType;
         }
         if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    }
+
+    // Lo que manda el regulador (FrameBudget.js): sombras cada n fotogramas y resolución
+    setBudget({ shadows, scale }) {
+        this.shadowEvery = shadows;
+        if (scale === (this.resScale || 1)) return;
+        this.resScale = scale;
+        this.renderer.setPixelRatio(scale);
+        const s = this.renderer.getSize(new THREE.Vector2());
+        this.resize(s.x, s.y);
     }
 
     resize(w, h) {
@@ -566,12 +576,13 @@ export class Atmosphere {
     }
 
     render() {
-        if (this.composer && this.quality !== 'low') {
-            // Las sombras, una vez por fotograma: cada pasada que dibuja la escena (la oclusión ambiental) las repetía
-            const sm = this.renderer.shadowMap;
-            sm.autoUpdate = false; sm.needsUpdate = true;
-            this.composer.render();
-            sm.autoUpdate = true;
-        } else this.renderer.render(this.scene, this.camera);
+        // Las sombras, una vez por fotograma: cada pasada que dibuja la escena (la oclusión ambiental) las repetía. Y si va
+        // justo, un fotograma sí y otro no (siguen en su sitio aunque se mueva la cámara)
+        const sm = this.renderer.shadowMap;
+        this.shadowN = (this.shadowN || 0) + 1;
+        sm.autoUpdate = false; sm.needsUpdate = !this.sun.shadow.map || this.shadowN % (this.shadowEvery || 1) === 0;
+        if (this.composer && this.quality !== 'low') this.composer.render();
+        else this.renderer.render(this.scene, this.camera);
+        sm.autoUpdate = true;
     }
 }

@@ -14,6 +14,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D
 import { Atmosphere, timeOf } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
+import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, SKIN_H } from './Skins3D.js';
 import { groundUnder, castWorld } from './play/Human.js';
@@ -253,6 +254,8 @@ function makeCharacter(color, skin) {
     // Ala delta o paraguas: el modelo (Gliders3D.js) se pone al abrirlo por primera vez (Air3D.js)
     const glider = new THREE.Group();
     glider.visible = false;
+    skipHidden(glider);
+    Object.values(held).forEach(skipHidden);
     g.add(glider);
 
     // Caja de 4 paredes (isBoxed)
@@ -365,7 +368,7 @@ export class Viewer3D {
     }
 
     initRenderer() {
-        const r = this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
         r.setPixelRatio(1); // ver Atmosphere3D.applyQuality
         r.outputColorSpace = THREE.SRGBColorSpace;
         r.domElement.style.display = 'block';
@@ -425,6 +428,7 @@ export class Viewer3D {
 
         // Cielo, sol, sombras, niebla, nubes y post-procesado (ver Atmosphere3D.js)
         this.atmosphere = new Atmosphere(r, scene, this.camera);
+        this.governor = new Governor(s => this.atmosphere.setBudget(s));
 
         this.initKeyboard();
 
@@ -445,6 +449,7 @@ export class Viewer3D {
             this.atmosphere.createWater(info);
             createDecor(scene, info);   // matas, flores, troncos... (solo decoración)
             this.buildsView = new BuildsView(scene);
+            for (const n of ['terrain', 'towns', 'vegetation']) { const g = scene.getObjectByName(n); if (g) freezeStatic(g); }
             this.ready = true;
             if (this.match) this.buildChests(this.match); // re-asentar cofres/furgonetas sobre el terreno real
             this.warmUp();
@@ -660,9 +665,14 @@ export class Viewer3D {
         if (this.running) return;
         this.running = true;
         this.clock.getDelta();
+        let last = 0, js = 0;
         const loop = () => {
             if (!this.running) return;
+            const t = performance.now();
+            this.governor.frame(last ? t - last : 0, js, t);   // (antes de dibujar: cambiar la resolución borra el lienzo)
+            last = t;
             this.frame();
+            js = performance.now() - t;
             this.raf = requestAnimationFrame(loop);
         };
         this.raf = requestAnimationFrame(loop);
@@ -817,7 +827,7 @@ export class Viewer3D {
 
         if (this.cameraMode !== 'free') this.controls.update();
         const cull = this.actorCull || (this.actorCull = new ActorCull(this.scene));
-        cull.before(this.actors.values(), this.camera, this.atmosphere.sun);   // (personajes que no se ven o están lejos)
+        cull.before(this.actors.values(), this.camera, this.atmosphere.sun, this.renderer.shadowMap);   // (personajes que no se ven o están lejos)
         this.atmosphere.render();
         cull.after();
     }
@@ -880,7 +890,8 @@ export class Viewer3D {
         this._tickSeen = match.tickNo || 0;
         this._tickAge = (this._tickAge || 0) + dt;
         if (ticks > 0) { this._tickMs = (this._tickMs || 0.05) * 0.8 + Math.max(0.01, Math.min(0.12, this._tickAge)) * 0.2; this._tickAge = 0; }
-        const target = new THREE.Vector3();
+        const target = new THREE.Vector3(), plan = this.animPlan || (this.animPlan = new AnimPlan()), me = this.ownActor && this.ownActor();
+        plan.update(this.actors.values(), this.camera, dt, a => a === me || a.p.id === this.followId || isDowned(a) || a.p.carrying != null || a.p.isShockwaving);
         for (const a of this.actors.values()) {
             const p = a.p;
             const visible = p.alive && !p.inBus;
@@ -906,13 +917,16 @@ export class Viewer3D {
                 a.group.visible = true; a.box.visible = a.healRing.visible = a.label.sprite.visible = false;
                 continue;
             }
-            resetArms(a, p.isKnocked);
+            if (!a.still) resetArms(a, p.isKnocked);
             a.group.visible = visible;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
             a.box.visible = visible && !!p.isBoxed && !World.ready;
             a.healRing.visible = visible && !!p.isHealing;
             if (!visible) continue;
+            const heldKey = a.heldKey;
             this.updateHeldItem(a, p, now);   // antes de animar: la postura depende de lo que lleva
+            // (cambia de arma o dispara de cerca: no puede esperar)
+            if (a.still && (a.heldKey !== heldKey || (a.anShot !== p.lastShotTime && a.anD < 60))) { a.still = false; resetArms(a, p.isKnocked); }
 
             const ground = groundAt(p.x, p.y);
             let y = typeof p.z === 'number' ? p.z : ground; // sobre rampas/suelos construidos
@@ -962,12 +976,15 @@ export class Viewer3D {
 
             // Animación: caminar / planear / derribado
             const speed = move / Math.max(dt, 1e-4);
+            if (a.still) continue;   // (este fotograma conserva la postura: FrameBudget.js)
+            const adt = plan.take(a);
+            a.anShot = p.lastShotTime;
             a.body.rotation.y = 0;
             if (p.isKnocked) {
                 a.body.rotation.x = a.sk ? 0 : 1.2;   // (al personaje con esqueleto lo tumba Downed3D)
                 a.body.position.y = a.sk ? 0 : -0.1;
                 a.body.position.z = a.sk ? 0 : -0.9;   // tumbado y centrado en su sitio: es donde reciben los tiros
-                a.walk += dt * 3;
+                a.walk += adt * 3;
                 a.legL.rotation.x = Math.sin(a.walk) * 0.3;
                 a.legR.rotation.x = -Math.sin(a.walk) * 0.3;
             } else {
@@ -984,7 +1001,7 @@ export class Viewer3D {
                     poseWeapon(a, { item: a.heldKind, hide: true }, now);
                 } else {
                     a.armL.rotation.z = a.armR.rotation.z = 0;
-                    a.walk += dt * Math.min(14, speed * 2.2);
+                    a.walk += adt * Math.min(14, speed * 2.2);
                     const swing = speed > 0.3 ? Math.sin(a.walk) * 0.7 : 0;
                     a.legL.rotation.x = swing;
                     a.legR.rotation.x = -swing;
@@ -1000,7 +1017,7 @@ export class Viewer3D {
                     }
                     a.lookP = pitch;
                     if (!own) poseUpper(a, {
-                        item, swing, dt, pitch,
+                        item, swing, dt: adt, pitch,
                         aim: aimTarget || p.ads || (now - (p.lastShotTime || 0) < 900) ? 1 : 0,
                         ads: !!p.ads, shotAt: p.lastShotTime,
                         swingT: farming ? ((now + (a.phase || 0)) % period) / SWING_MS : null,
@@ -1021,7 +1038,7 @@ export class Viewer3D {
                         a.legL.rotation.x = swing * 1.35; a.legR.rotation.x = -swing * 1.35;
                     }
                     if (!own) poseWeapon(a, {
-                        item, pitch, dt, shotAt: p.lastShotTime, hide: !!p._mantle,
+                        item, pitch, dt: adt, shotAt: p.lastShotTime, hide: !!p._mantle,
                         sprint: !!(p.sprint || p.sprinting) && speed > 0.3,
                         reload: reloadProgress(a, p, item, now),
                     }, now);
@@ -1089,15 +1106,10 @@ export class Viewer3D {
             if (a.dying) { a.skLast.copy(a.group.position); continue; }
             if (!a.pickDone) this.applyPick(a, p);
             if (!a.group.visible) { a.skLast.copy(a.group.position); continue; }
-            // Lejos se anima menos a menudo
+            // (con mucha gente o de lejos, no a todos en cada fotograma: AnimPlan)
             const d = cam.distanceTo(a.group.position);
             a.skAcc += dt;
-            if (!isDowned(a) && p.carrying == null && a.skAcc < (d < 70 ? 0 : d < 160 ? 0.1 : 0.25)) {
-                // Entre una actualización y otra el muñeco vuelve a colocar el arma: se pega otra vez a la mano
-                const kind = a.heldKind, item = kind && a.held[kind];
-                if (a.skHands && d < 160 && item && item.visible) this.gripItem(a, kind, item);
-                continue;
-            }
+            if (a.still) continue;
             const sdt = a.skAcc; a.skAcc = 0;
             v.copy(a.group.position).sub(a.skLast); v.y = 0;
             a.skLast.copy(a.group.position);

@@ -3,8 +3,9 @@
 // · A partir de LOD[n].d metros usan los mismos vértices, huesos y materiales con un índice reducido: los vértices que
 //   caen en la misma cuadrícula de unos centímetros (menos de un píxel a esa distancia) se juntan en uno.
 import * as THREE from 'three';
+import { PERF } from './FrameBudget.js';
 
-const LOD = [{ d: 18, cell: 0.018 }, { d: 40, cell: 0.025 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
+const LOD = [{ d: 18, cell: 0.018 }, { d: 40, cell: 0.025 }, { d: 65, cell: 0.04 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
 const SHADE = LOD.push({ d: Infinity, cell: 0.05 }) - 1;   // el de las sombras de cerca (cada punto del mapa de sombras son unos 6 cm)
 const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _v = new THREE.Vector3();
 const reduced = new WeakMap();   // geometría original -> [reducidas]
@@ -14,10 +15,12 @@ function reduce(geo, cell) {
     const norm = geo.attributes.normal, first = new Map(), to = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
         // (además de la casilla, hacia dónde mira: las dos caras de una capa fina no se juntan)
-        let k = Math.round(pos.getX(i) / cell) + ',' + Math.round(pos.getY(i) / cell) + ',' + Math.round(pos.getZ(i) / cell);
-        if (norm) { const x = norm.getX(i), y = norm.getY(i), z = norm.getZ(i), a = Math.abs(x), b = Math.abs(y), c = Math.abs(z); k += a > b && a > c ? (x > 0 ? 'a' : 'b') : b > c ? (y > 0 ? 'c' : 'd') : (z > 0 ? 'e' : 'f'); }
+        // La clave es un número (11 bits por eje, 3 de cara y 6 + 6 de textura): con textos tardaba varias veces más
+        let k = ((Math.round(pos.getX(i) / cell) & 2047) * 2048 + (Math.round(pos.getY(i) / cell) & 2047)) * 2048 + (Math.round(pos.getZ(i) / cell) & 2047), f = 0;
+        if (norm) { const x = norm.getX(i), y = norm.getY(i), z = norm.getZ(i), a = Math.abs(x), b = Math.abs(y), c = Math.abs(z); f = a > b && a > c ? (x > 0 ? 1 : 2) : b > c ? (y > 0 ? 3 : 4) : (z > 0 ? 5 : 6); }
+        k = k * 8 + f;
         const u = geo.attributes.uv;
-        if (u) k += Math.floor(u.getX(i) * 8) + '.' + Math.floor(u.getY(i) * 8);   // (ni zonas distintas de la textura)
+        if (u) k = k * 4096 + (Math.floor(u.getX(i) * 8) & 63) * 64 + (Math.floor(u.getY(i) * 8) & 63);   // (ni zonas distintas de la textura)
         if (!first.has(k)) first.set(k, i);
         to[i] = first.get(k);
     }
@@ -27,7 +30,7 @@ function reduce(geo, cell) {
         for (let t = q.start; t + 2 < Math.min(len, q.start + q.count); t += 3) {
             const a = to[idx ? idx[t] : t], b = to[idx ? idx[t + 1] : t + 1], c = to[idx ? idx[t + 2] : t + 2];
             if (a === b || b === c || a === c) continue;
-            const lo = Math.min(a, b, c), key = a === lo ? a + '_' + b + '_' + c : b === lo ? b + '_' + c + '_' + a : c + '_' + a + '_' + b;
+            const lo = Math.min(a, b, c), key = a === lo ? (a * n + b) * n + c : b === lo ? (b * n + c) * n + a : (c * n + a) * n + b;
             if (seen.has(key)) continue;
             seen.add(key); out.push(a, b, c);
         }
@@ -47,22 +50,27 @@ function reducedOf(geo, level, unit) {
 
 export class ActorCull {
     constructor(scene) {
-        this.scene = scene; this.hidden = []; this.swap = [];
+        this.scene = scene; this.hidden = []; this.swap = []; this.back = [];
         // Three apunta qué geometría dibuja cada malla al recorrer la escena, y la pasada de sombras (que va después) la
         // vuelve a mirar: esta marca, la última de la escena, pone entre medias la ligera. Cada malla recupera la suya
         // en cuanto se dibuja su sombra
         this.cue = new THREE.Object3D();
         Object.assign(this.cue, { isLOD: true, autoUpdate: true, update: () => {
+            if (!this.shadowMap || !this.shadowMap.needsUpdate) return;   // (en esta pasada no tocan sombras)
             for (const q of this.swap) q.o.geometry = q.shade;
+            for (const a of this.back) a.group.visible = true;   // (los de fuera de la vista ya no entran en la imagen, pero sí en las sombras)
         } });
         this.cue.name = 'sombra-personajes';
+        // (en calidad alta la escena se dibuja más veces: los de fuera de la vista, otra vez fuera)
+        const prev = scene.onAfterRender;
+        scene.onAfterRender = (...r) => { if (prev) prev.apply(scene, r); for (const a of this.back) a.group.visible = false; };
     }
 
     // Mallas del personaje (cambian al vestirlo o al cambiar de skin o de pico)
     meshes(a) {
         const key = a.sk ? a.sk.root.uuid : '';
         if (a.cullKey === key && a.cullN === a.body.children.length && a.cullP === !!a.pickDone) return a.cullMeshes;
-        a.cullKey = key; a.cullN = a.body.children.length; a.cullP = !!a.pickDone; a.cullLod = -1; a.cullCast = true;
+        a.cullKey = key; a.cullN = a.body.children.length; a.cullP = !!a.pickDone; a.cullLod = -1; a.cullCast = 2;
         const list = [], own = new Set();
         if (a.sk) a.sk.root.traverse(o => own.add(o));
         a.group.traverse(o => {
@@ -74,27 +82,33 @@ export class ActorCull {
         return (a.cullMeshes = list);
     }
 
-    before(actors, camera, sun) {
+    before(actors, camera, sun, shadowMap) {
+        this.shadowMap = shadowMap;
         camera.updateMatrixWorld();
         _f.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, _m.copy(camera.matrixWorld).invert()));
         const half = sun.shadow.camera.right, zoom = Math.tan(camera.fov * Math.PI / 360) / 0.4716;   // (0,4716: con la vista normal)
         let made = 0;
-        this.swap.length = 0;
+        this.swap.length = this.back.length = 0;
         if (this.scene.children[this.scene.children.length - 1] !== this.cue) this.scene.add(this.cue);
         // Con mucha gente junta, el detalle entero es para los cuatro más cercanos (los que están a menos de 8 m, siempre)
         const order = [...actors].filter(a => a.group.visible).sort((a, b) => a.group.position.distanceToSquared(camera.position) - b.group.position.distanceToSquared(camera.position));
         let rank = 0;
         for (const a of order) {
-            const p = a.group.position, seen = _f.intersectsSphere(_s.set(_v.set(p.x, p.y + 1.5, p.z), 6));
+            const p = a.group.position, seen = _f.intersectsSphere(PERF.crowd && !a.p.isFlying ? _s.set(_v.set(p.x, p.y + 1.1, p.z), 2.6) : _s.set(_v.set(p.x, p.y + 1.5, p.z), 6));   // (volando, con el ala)
             const shade = Math.hypot(p.x - sun.target.position.x, p.z - sun.target.position.z) < half * 1.42 + 30;   // (la sombra puede caer algo más allá)
             if (!seen && !shade) { a.group.visible = false; this.hidden.push(a); continue; }
             const list = this.meshes(a), d = camera.position.distanceTo(p) * zoom;
-            if (a.cullCast !== shade) { a.cullCast = shade; for (const q of list) if (q.cast) q.o.castShadow = shade; }
+            if (!seen && PERF.crowd) { a.group.visible = false; this.back.push(a); }
+            // (entre mucha gente, la sombra de lo que llevan en la mano solo la echan los más cercanos)
+            if (seen) rank++;
+            const cast = !shade ? 0 : PERF.crowd && (rank > 8 || !seen && order.length > 12) ? 1 : 2;
+            if (a.cullCast !== cast) { a.cullCast = cast; for (const q of list) if (q.cast) q.o.castShadow = cast === 2 || cast === 1 && q.body; }
             // (con un poco de margen al acercarse, para que no baile en el límite)
             let lod = -1;
             for (let i = 0; i < SHADE; i++) if (d > LOD[i].d * (a.cullLod >= i ? 0.92 : 1)) lod = i;
-            if (seen && rank++ > 3 && d > 8) lod = Math.max(lod, rank > 8 ? 1 : 0);
-            if (lod === a.cullLod || made > 0) { this.shadows(a, list, shade); continue; }
+            if (seen && rank > 4 && d > 8) lod = Math.max(lod, !(rank > 8) ? 0 : PERF.crowd && rank > 12 && d > 13 ? 2 : 1);
+            const far = PERF.crowd && cast === 1;
+            if (lod === a.cullLod || made > 0) { this.shadows(a, list, shade, far); continue; }
             for (const q of list) {
                 if (!q.body || !q.o.isSkinnedMesh && !q.geo.index) continue;
                 const src = lod >= 0 && q.o.userData.low || q.geo;
@@ -102,16 +116,16 @@ export class ActorCull {
                 q.o.geometry = lod < 0 ? q.geo : reducedOf(src, lod, this.unit(q));
             }
             a.cullLod = lod;
-            this.shadows(a, list, shade);
+            this.shadows(a, list, shade, far);
         }
     }
-    // De cerca, la sombra con la versión ligera
-    shadows(a, list, on) {
+    // De cerca, la sombra con la versión ligera (far: entre mucha gente, con la más sencilla)
+    shadows(a, list, on, far) {
         for (const q of list) {
             if (!q.body || !q.cast || !q.o.isSkinnedMesh) continue;
             const src = q.o.userData.low || q.geo;
-            if (!on || a.cullLod > 1) continue;
-            q.shade = reducedOf(src, SHADE, this.unit(q)); q.view = q.o.geometry;
+            if (!on || a.cullLod > 2) continue;
+            q.shade = reducedOf(src, far ? 3 : SHADE, this.unit(q)); q.view = q.o.geometry;
             q.o.onAfterShadow = () => { q.o.geometry = q.view; };
             this.swap.push(q);
         }
@@ -128,7 +142,8 @@ export class ActorCull {
 
     after() {
         for (const a of this.hidden) a.group.visible = true;
+        for (const a of this.back) a.group.visible = true;   // (por si no había sombras)
         for (const q of this.swap) q.o.geometry = q.view;   // (por si no había sombras)
-        this.hidden.length = 0;
+        this.hidden.length = this.back.length = this.swap.length = 0;
     }
 }
