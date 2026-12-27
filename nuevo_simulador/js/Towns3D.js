@@ -6,6 +6,7 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import { VIGIAS, CONSOLE_D } from './vigias.js';
 import * as THREE from 'three';
+import { rockGeometry, rockMaterial } from './Rocks3D.js';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS, FURN_COLORS, FURN_ROOMS, FURN_STYLE, FURN_CENTER } from './furnitureSets.js';
 import { CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
@@ -29,9 +30,9 @@ export function makeGeometries() {
     const dome = new THREE.SphereGeometry(0.5, 16, 8, 0, PI * 2, 0, PI / 2);
     const ico = new THREE.IcosahedronGeometry(0.5, 0);
     const rock = new THREE.DodecahedronGeometry(0.5, 0);
-    return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
+    return { box, pyr, gable, cyl, cylc, cone, sphere, dome, ico, rock, crag: rockGeometry('penasco')?.[0] || cragGeometry(), frond: frondGeometry(), palmTrunk: palmTrunkGeometry() };
 }
-// Peñasco de base plana (caja unidad, apoyado en y = 0): tres anillos que se cierran hacia arriba, con las
+// Peñasco de repuesto, por si no se carga el esculpido (Rocks3D.js). De base plana (caja unidad, apoyado en y = 0): tres anillos que se cierran hacia arriba, con las
 // esquinas mordidas. El perfil (CRAG_RINGS, en World.js) es el mismo con el que se choca y se pisa
 function cragGeometry() {
     const bite = [[0.94, 0.9, 0.97, 0.88, 0.95, 0.9, 1, 0.86], [0.9, 1, 0.88, 0.97, 0.9, 0.95, 0.88, 1], [0.95, 0.82, 1, 0.9, 0.84, 1, 0.9, 0.86]];
@@ -375,7 +376,7 @@ class Kit {
             }
             const toned = mat === 'std' || mat === 'room' || mat === 'flat' || mat === 'metal' || mat === 'brick' || mat === 'wood' || mat === 'ashlar';
             for (const [ck, list] of chunks) {
-                const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || mats[mat], list.length);
+                const mesh = new THREE.InstancedMesh(geos[type], (type === 'gable' && mat === 'std' && mats.roof) || (type === 'crag' && rockGeometry('penasco') && rockMaterial('snow')) || mats[mat], list.length);
                 mesh.userData.items = list;   // (el editor sabe qué elemento ha pulsado: it.el)
                 fresh.add(mesh);
                 list.forEach((it, k) => {

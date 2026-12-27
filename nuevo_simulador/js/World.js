@@ -954,7 +954,7 @@ function shakeObject(ob) {
 
 // Modelos de los pueblos (Models3D) y de la vegetación (Vegetation3D) que se dibujan
 async function loadSolids() {
-    const [M, V, T] = await Promise.all([import('./Models3D.js'), import('./Vegetation3D.js'), import('./Towns3D.js')]);
+    const [M, V, T, C] = await Promise.all([import('./Models3D.js'), import('./Vegetation3D.js'), import('./Towns3D.js'), import('./Cliffs3D.js')]);
     const van = import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('models/furgoneta/reinicio.glb')).catch(() => null);
     const [models, detail, g] = await Promise.all([M.preloadModels().catch(() => null), V.loadDetailModels(), van]);
     // Furgoneta de reinicio: una sola malla, con sus piezas en su sitio
@@ -964,7 +964,7 @@ async function loadSolids() {
         g.scene.traverse(o => { if (o.isMesh) vanGeos.push(o.geometry.clone().applyMatrix4(o.matrixWorld)); });
     }
     World.vanMesh = vanGeos.length ? buildMesh(trianglesOf(vanGeos)) : null;
-    return { M, V, T, models, detail };
+    return { M, V, T, C, models, detail };
 }
 // Triángulos de unas geometrías de Three.js: { pos, both }
 function trianglesOf(geos) {
@@ -977,7 +977,7 @@ function trianglesOf(geos) {
 }
 function shotShapes(data, solids) {
     if (!solids) return buildShots(data.towns.parts, {}, []);
-    const { M, V, T, models, detail } = solids, made = new Map();
+    const { M, V, T, C, models, detail } = solids, made = new Map();
     const mesh = (key, geos, both) => {
         if (made.has(key)) return made.get(key);
         const pos = trianglesOf(geos), sig = pos.length + '|' + both + '|' + pos.reduce((s, v, i) => s + v * (i % 97 + 1), 0);   // (los que solo cambian de color comparten malla)
@@ -994,6 +994,7 @@ function shotShapes(data, solids) {
         list.push({ mesh: mesh(md, md.parts.map(p => p.geo), md.parts.some(p => [p.mat].flat().some(q => q.side === 2))), m: m.elements, ob: it._ob || it[12] || null, items: g.items });
     }
     for (const { geos: gs, m, it } of V.vegetationShapes(data.vegetation, data.vegEnv, detail)) list.push({ mesh: mesh(gs, gs), m, ob: it._ob || null });
+    for (const { geo, m } of C.ledgeShapes(data)) list.push({ mesh: mesh(geo, [geo]), m, ob: null });   // (salientes de las montañas)
     return buildShots(data.towns.parts, geos, list);
 }
 

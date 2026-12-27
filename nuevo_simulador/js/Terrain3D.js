@@ -14,6 +14,8 @@ import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
 import { applyItemEdits } from './itemEdits.js';
 import { applyAreaEdits } from './townAreas.js';
+import { loadRocks } from './Rocks3D.js';
+import { buildLedges } from './Cliffs3D.js';
 
 // Heightmap propio (opcional). Si existe el archivo, sustituye al relieve procedural; si no, se usa el
 // procedural. Manda el relieve Y la costa: por debajo de seaLevel es mar, por encima tierra.
@@ -1061,8 +1063,8 @@ export const TERRAIN_LAYERS = {
     // Pintadas por código (PaintedGround.js). Para usar una foto: { grass: 'img/terreno/hierba.jpg', ... }
     textures: {},
     tileMeters: [5, 9, 7, 7, 6],   // hierba, roca, nieve, arena, tierra
-    blendDepth: 0.5,
-    heightBlend: 0.35,
+    blendDepth: 0.24,
+    heightBlend: 0.45,
 };
 
 const BIOME_COLORS = {          // tono de la hierba según el bioma (recolorea la capa de hierba, hecha con GRASS_REF)
@@ -1245,6 +1247,13 @@ function buildTerrainAO() {
 // Capa superior con alfa: carreteras, explanadas, fondos de agua y el suelo de los pueblos. Las
 // carreteras van con alfa ROAD_ALPHA (el shader las reconoce y les da borde irregular y desgaste).
 const ROAD_ALPHA = 0.96;
+function hilly(mx, my) {
+    for (const r of [0.35, 1]) for (let a = 0; a < 8; a++) {
+        const x = mx + Math.cos(a * Math.PI / 4) * r, y = my + Math.sin(a * Math.PI / 4) * r;
+        if (Math.hypot(heightAt(x + 0.3, y) - heightAt(x - 0.3, y), heightAt(x, y + 0.3) - heightAt(x, y - 0.3)) > 0.6 * 4.8) return true;
+    }
+    return false;
+}
 function buildOverlay() {
     const N = MRES;
     const img = new ImageData(N, N), d = img.data, c = new THREE.Color();
@@ -1252,6 +1261,7 @@ function buildOverlay() {
         const mx = (x + 0.5) * 100 / N, my = (y + 0.5) * 100 / N, hC = heightAt(mx, my);
         let a = 0;
         if (hC <= SEA_LEVEL - 0.1) { /* (fondo del mar: textura del pintado automático) */ }
+        else if (!poiMask[y * N + x] && hilly(mx, my)) { /* (roca gris de la montaña, que en la imagen del mapa parece calzada) */ }
         else if (poiMask[y * N + x] && roadMask[y * N + x]) { /* (calles y plazas de los pueblos: asfalto, aceras y adoquines automáticos) */ }
         else {
             const rd = roadMask[y * N + x];
@@ -1560,7 +1570,7 @@ export function refreshTerrainAll() {
 // Se lee de data/vegetacion.json (posición, rotación y escala de cada ejemplar; ver Vegetation3D.js).
 // Si no existe, se genera de forma procedural (layoutVegetation). Los ejemplares son datos puros:
 // los usa también la IA para ver y cubrirse.
-const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF, isSnow: (mx, my) => biomeAt(mx, my) === BIOME.SNOW };
+const VEG_ENV = { toWorldX, toWorldZ, toMapX: (x) => (x + HALF) / S, toMapZ: (z) => (z + HALF) / S, groundAt, half: HALF, isSnow: (mx, my) => biomeAt(mx, my) === BIOME.SNOW, isDesert: (mx, my) => biomeAt(mx, my) === BIOME.SAND };
 
 // Sitios sin vegetación aunque la haya en data/vegetacion.json: dentro del cráter del Socavón (solo
 // los árboles que pone Towns3D) y la explanada de la instalación de su borde este
@@ -1687,6 +1697,26 @@ const copyItems = (items) => Object.fromEntries(Object.entries(items).map(([k, l
 // Datos del mundo (relieve, máscaras, distribución de pueblos y vegetación). Se generan una sola
 // vez y los comparten la vista 3D y la IA de la simulación (World.js).
 let worldData = null;
+// Paredes de las montañas sin estrías ni dientes: se alisan un poco (medio metro como mucho) las laderas
+// fuertes que no son de ningún pueblo. Cambia `heights`, así que lo ven igual los jugadores, los bots y las balas.
+function softenCliffs(isOccupied) {
+    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), sm = (t) => t * t * (3 - 2 * t);
+    for (let j = 2; j < RES - 1; j++) for (let i = 2; i < RES - 1; i++) {
+        const k = j * NV + i, s = Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / (2 * cell);
+        if (s < 0.6 || heights[k] < SEA_LEVEL + 1) continue;
+        const mx = i / K, my = j / K;
+        if (isOccupied(mx, my) || roadAt(mx, my) || waterSurf[k] === waterSurf[k]) continue;
+        w[k] = sm(Math.min(1, (s - 0.6) / 0.5));
+    }
+    for (let n = 0; n < 4; n++) {
+        const h = heights.slice();
+        for (let k = NV; k < w.length - NV; k++) if (w[k]) {
+            const avg = (h[k - 1] + h[k + 1] + h[k - NV] + h[k + NV]) / 6 + (h[k - NV - 1] + h[k - NV + 1] + h[k + NV - 1] + h[k + NV + 1]) / 12;
+            heights[k] = Math.max(first[k] - 0.5, Math.min(first[k] + 0.5, h[k] + (avg - h[k]) * 0.6 * w[k]));
+        }
+    }
+}
+
 export function generateWorldData() {
     if (!worldData) {
         worldData = (async () => {
@@ -1723,6 +1753,7 @@ export function generateWorldData() {
             setWaterBodies(water);
             const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0 || bodies.original;
             if (hasBodies) recomputeHeights(0, 0, RES, RES);
+            if (!isEditor()) softenCliffs(towns.isOccupied);   // (el editor trabaja con el relieve tal cual)
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
                 for (const k of Object.keys(vegetation)) vegetation[k] = vegetation[k].filter(it => vegAllowed(it[0], it[1]));   // (nada en el cráter)
@@ -1746,7 +1777,7 @@ export function generateWorldData() {
 
 // Genera todo el mundo y lo añade a la escena
 export async function buildWorld3D(scene) {
-    const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures)]);
+    const [data, layers] = await Promise.all([generateWorldData(), loadSplatLayers(TERRAIN_LAYERS.textures), loadRocks()]);
     contact = isEditor() ? null : buildContact(data.towns, data.vegetation);   // (en el editor las cosas se mueven)
     scene.add(buildTerrainMesh(layers));
     // Fondo marino más allá del borde del terreno (si no, se ve el "cuadrado" del mapa bajo el agua)
@@ -1757,6 +1788,7 @@ export async function buildWorld3D(scene) {
 
     buildTownMeshes(scene, data.towns);
     const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
+    buildLedges(scene, data);   // salientes de piedra de las montañas
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };
 }

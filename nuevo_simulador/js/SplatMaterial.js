@@ -316,12 +316,15 @@ if (ov.a < 0.995) {
     float far = smoothstep(uFarRange.x, uFarRange.y, distance(cameraPosition, vTerrainPos));
     vec4 sw = texture(tSplat, splatUv);
     sw /= max(dot(sw, vec4(1.0)), 1e-4);
+    sw.zw = smoothstep(vec2(0.30), vec2(0.70), sw.zw + ((nFine.ab - 0.5) * 0.9 + (nMid.ba - 0.5) * 0.5) * 4.0 * sw.zw * (1.0 - sw.zw));   // nieve y arena con borde de pincel
+    sw.xy *= (1.0 - min(1.0, sw.z + sw.w)) / max(sw.x + sw.y, 1e-4);
     // Roca automática: pendientes fuertes y cimas (umbrales rotos con ruido: sin bordes rectos)
-    float rockAdd = smoothstep(uSlopeRock.x, uSlopeRock.y, slope + (fractal - 0.5) * 0.18);
+    float torn = (nFine.a - 0.5) * 0.7 + (nFine.g - 0.5) * 0.5 + (nMid.a - 0.5) * 0.5;   // (bordes a mordiscos)
+    float rockAdd = smoothstep(uSlopeRock.x, uSlopeRock.y, slope + (fractal - 0.5) * 0.18 + torn * 0.10);
     rockAdd = max(rockAdd, smoothstep(uPeakRock.x, uPeakRock.y, vTerrainPos.y + (fractal - 0.5) * 10.0) * (0.85 - 0.5 * sw.z));
     sw = vec4(sw.x, 0.0, sw.z, sw.w) * (1.0 - rockAdd) + vec4(0.0, sw.y * (1.0 - rockAdd) + rockAdd, 0.0, 0.0);
     // La hierba se reparte en hierba y tierra (manchas + laderas medias)
-    float dirtT = smoothstep(0.6, 0.78, nMid.a * 0.55 + nFine.b * 0.25 + slope * 1.1 + (1.0 - fractal) * 0.15);
+    float dirtT = smoothstep(0.66, 0.73, nMid.a * 0.55 + nFine.b * 0.25 + slope * 1.1 + (1.0 - fractal) * 0.15);
     float darkT = smoothstep(0.38, 0.66, nMacro.g + (nMid.r - 0.5) * 0.5);
     float wDirt = sw.x * dirtT;
     sw.x *= 1.0 - dirtT;
@@ -331,7 +334,7 @@ if (ov.a < 0.995) {
     // Solo se leen las capas presentes (casi siempre 1 o 2)
     vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0), c4 = vec4(0.0);
     if (sw.x > 0.003) c0 = splatLayer(tGrass, wp * uTileScale.x, far);
-    if (sw.y > 0.003) c1 = slope > 0.22 ? triplanar(tRock, vTerrainPos, tN, uTileScale.y) : splatLayer(tRock, wp * uTileScale.y, far);
+    if (sw.y > 0.003) c1 = slope > 0.22 ? mix(triplanar(tRock, vTerrainPos, tN, uTileScale.y), triplanar(tRock, vTerrainPos.zyx * vec3(1.0, 0.8, 1.0) + 3.7, tN.zyx, uTileScale.y * 0.31), 0.45 + 0.35 * far) : splatLayer(tRock, wp * uTileScale.y, far);
     if (sw.z > 0.003) c2 = splatLayer(tSnow, wp * uTileScale.z, far);
     if (sw.w > 0.003) c3 = splatLayer(tSand, wp * uTileScale.w, far);
     if (wDirt > 0.003) c4 = splatLayerA(0.0, wp * uDirtScale, far);
