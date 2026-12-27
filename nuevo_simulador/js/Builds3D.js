@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { TILE, LEVEL_H, PIECE_TH, DIRS, BUILD_MATS, bottomOf, isOpen, editGrid, pieceCenter,
     wallShape, floorShape, rampCellH, CONE_H, CONE_UP, coneSplitBC, GRID_LIFT, START_HP } from './Builds.js';
 import { toWorldX, toWorldZ } from './Terrain3D.js';
+import { BlocksView } from './BuildFx3D.js';
 
 const MAX = 500;
 const KINDS = ['wall', 'wallOpen', 'floor', 'ramp', 'cone']; // wallOpen = pared editada (puerta)
@@ -239,6 +240,7 @@ function patternGeometry(key) {
 // metal (3 x 3). Los trozos salen de la posición en la pieza (no de la textura), así que coinciden
 // por las dos caras; en paredes, de lado (x, altura); en lo demás, en planta (x, z). Terminada,
 // la pieza queda entera (sin huecos).
+// Los trozos llegan volando a su sitio (BuildFx3D.js, que usa la misma cuenta: si cambia aquí, cambia allí) y brillan al encajar.
 // Al dañarse va perdiendo trozos al azar (más cuanto más dañada) y los recupera al repararse.
 // Plano y pieza usan la misma geometría y matriz: lo que dibuja uno lo descarta el otro, sin
 // solaparse (con el plano un poco más grande, parpadeaban en los bordes de los trozos).
@@ -247,7 +249,7 @@ const FILL_DONE = 2;
 const FILL_GLSL = `
 varying vec3 vFill;
 varying vec3 vFillPos;
-float fillHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float fillHash(vec2 p) { vec3 a = fract(vec3(p.xyx) * 0.1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
 // Trozo (bloque) de la pieza en el punto st (0–1)
 vec2 fillCell(vec2 st) {
 #if FILL_MAT == 0
@@ -258,6 +260,15 @@ vec2 fillCell(vec2 st) {
     return vec2(floor((st.x - mod(row, 2.0) * 0.125) * 4.0), row);
 #else
     return floor(st * 3.0);
+#endif
+}
+float fillHeight(vec2 c) {   // altura (0-1) del centro del trozo
+#if FILL_MAT == 0
+    return 1.0 - (c.y + 0.5) / 4.0;
+#elif FILL_MAT == 1
+    return 1.0 - (c.y + 0.5) / 8.0;
+#else
+    return (c.y + 0.5) / 3.0;
 #endif
 }
 `;
@@ -278,19 +289,27 @@ function withFill(material, mat, wall, mode) {
             '    vec2 fillC = fillCell(fillSt);',
             '    float fillR = fillHash(fillC + vFill.y);',
             '#if FILL_WALL == 1',
-            '    fillR = mix(fillR, clamp(fillSt.y, 0.0, 1.0), 0.3);',   // algo más pronto abajo
+            '    fillR = mix(fillR, fillHeight(fillC), 0.3);',   // algo más pronto abajo
             '#endif',
             '    float fillPlaced = fillR < vFill.x ? 1.0 : 0.0;',
             '    float fillLost = fillHash(fillC + vFill.y + 41.7) < vFill.z ? 1.0 : 0.0;',   // trozo perdido por daño
             '    ' + cut, ''].join('\n'));
+        if (mode !== 'mat') return;
+        sh.fragmentShader = sh.fragmentShader
+            .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    if (vFill.x < 1.5) totalEmissiveRadiance += vec3(0.25, 0.62, 1.0) * (1.0 - smoothstep(0.0, 0.09, vFill.x - fillR)) * 0.9;`);
     };
-    material.customProgramCacheKey = () => 'stf-fill-' + mode;
+    material.customProgramCacheKey = () => 'stf-fill-' + mode + mat;
     return material;
 }
 // Lo construido de la pieza b (aFill): sale con algunos trozos y se llena con el tiempo de su
 // material (lo mismo al reconstruirse tras editarla); la semilla, el orden de los trozos
 // Daño: lo que le falta de vida respecto a la que debería tener (construyéndose, la que lleva
 // ganada); con poco daño no pierde nada y casi rota, la mayor parte de los trozos
+// (el primer 30 %, la vida con la que nace, llega de golpe; el resto, al ritmo de su material)
+const RUSH_MS = 300;
+export const builtAt = (b, age, def = BUILD_MATS[b.mat]) => START_HP * clamp01(age / RUSH_MS) + (1 - START_HP) * clamp01(age / (def ? def.time : 1));
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
 function fillOf(b, now) {
     const seed = ((b.id || (b.gx * 31 + b.gy * 17 + (b.lvl || 0) * 7)) * 0.6180339887 % 1) * 97;
     const def = BUILD_MATS[b.mat];
@@ -298,7 +317,7 @@ function fillOf(b, now) {
     const should = (b.max || 1) * (b.done ? 1 : START_HP + (1 - START_HP) * k);
     const dmg = Math.max(0, Math.min(1, 1 - (b.hp != null ? b.hp : should) / should));
     const lost = dmg < 0.08 ? 0 : Math.min(0.85, (dmg - 0.08) * 1.05);
-    return [b.done ? FILL_DONE : 0.08 + 0.92 * k, seed, lost];
+    return [b.done ? FILL_DONE : builtAt(b, now - (b.t0 || 0), def), seed, lost];
 }
 
 // Tecla dibujada como una tecla de teclado (para el aviso de editar)
@@ -321,6 +340,7 @@ function keyCapTexture(label) {
     return t;
 }
 
+const FLY_MS = 230;                 // lo que tarda un trozo en llegar volando a su sitio
 const PAT_MAX = 96;                 // instancias por forma editada y material
 const RAMP_RY = [Math.PI, Math.PI / 2, 0, -Math.PI / 2];
 
@@ -338,6 +358,8 @@ export class BuildsView {
         this.seeMeshes = {};
         this.textures = {};
         for (const mat of MATS) this.textures[mat] = makeTexture(mat);
+        this.blocks = new BlocksView(scene, this.textures);   // trozos sueltos: los que llegan y los que saltan
+        this.known = new Map();
         for (const kind of KINDS) for (const mat of MATS) { this.mesh(kind, mat); this.bpMesh(kind, mat); }
 
         // Rejilla de edición: una caja fina por casilla; azul = se queda, gris = marcada (se ve
@@ -471,6 +493,8 @@ export class BuildsView {
         const counts = {}, bpCounts = {};
         const { _m4: m4, _q: q, _e: e, _p: p, _s: s, _c: c } = this;
         let editing = null;
+        this.lookForGone(match, list, now);
+        this.blocks.begin(now);
         for (const b of list) {
             if (!BUILD_MATS[b.mat]) continue;
             if (b._edit) editing = b;
@@ -494,6 +518,9 @@ export class BuildsView {
                 if (b.kind === 'floor' || b.kind === 'cone') s.set(0.6 + 0.4 * k, Math.max(0.05, k), 0.6 + 0.4 * k);
                 else s.set(0.85 + 0.15 * k, Math.max(0.05, k), 0.85 + 0.15 * k);
             } else s.set(1, 1, 1);
+            // Acusa el disparo: tiembla un instante
+            const hit = b.hitAt ? now - b.hitAt : 999;
+            if (hit >= 0 && hit < 160) { const j = Math.sin(hit * 0.12) * 0.07 * (1 - hit / 160); if (b.kind === 'wall') { if (b.ax === 'v') p.x += j; else p.z += j; } else p.y += j; }
             m4.compose(p, q, s);
             const n = counts[mesh.uuid] || 0;
             if (n >= mesh.instanceMatrix.count) {
@@ -515,6 +542,7 @@ export class BuildsView {
             mesh.setColorAt(n, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
+                if (!b.edit && !b.rp && !b.phased) this.blocks.arrive(b, p, ry, fk, builtAt(b, now - (b.t0 || 0) + FLY_MS), fs, fd);
                 let bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k >= bp.instanceMatrix.count) bp = this.grow(this.blueprint, key + '|' + b.mat, bp);
@@ -538,9 +566,25 @@ export class BuildsView {
             bp.instanceMatrix.needsUpdate = true;
             bp.geometry.attributes.aFill.needsUpdate = true;
         }
+
         this.updateEditGrid(editing);
         // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está
         if (this.hint && this.hint.visible && (Date.now() - this.hintAt > 300 || !list.includes(this.hintPiece))) this.hint.visible = false;
+    }
+
+    // Piezas que ya no están: rotas (o que se han quedado sin apoyo). Se mira aquí, y no al dañarlas, para que
+    // valga también para el invitado de una partida online
+    lookForGone(match, list, now) {
+        const last = list.length ? list[list.length - 1].id : null;
+        if (match === this.goneOf && list === this.goneList && list.length === this.goneN && last === this.goneLast) return;
+        const cur = new Map(list.map(b => [b.id, b]));
+        if (match === this.goneOf) {
+            const gone = [];
+            for (const b of this.known.values()) if (!cur.has(b.id)) gone.push(b);
+            if (gone.length && gone.length < 80) this.blocks.shatter(gone, now);   // (más de golpe es que se ha vaciado la partida)
+        }
+        this.known = cur;
+        this.goneOf = match; this.goneList = list; this.goneN = list.length; this.goneLast = last;
     }
 
     // Tecla de editar en el centro de la pieza que se editaría (q = null: nada). Siempre del

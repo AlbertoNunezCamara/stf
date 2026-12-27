@@ -857,7 +857,7 @@ function rasterizeParts(parts, put) {
             const hi = type === 'dome' ? y + sy / 2 : lo + sy;
             const mx = (x + HALF) / S, my = (z + HALF) / S;
             const margin = 0.6; // m: que las paredes finas no dejen huecos entre celdas
-            const round = ROUND.has(type);
+            const round = ROUND.has(type), crag = type === 'crag';
             const rad = round ? Math.max(sx, sz) / 2 + margin : Math.hypot(sx, sz) / 2 + margin;
             const r = rad / S;
             const c = Math.cos(ry), s = Math.sin(ry);
@@ -871,6 +871,11 @@ function rasterizeParts(parts, put) {
                         const lx = dx * c - dz * s, lz = dx * s + dz * c;
                         if (Math.abs(lx) > sx / 2 + margin || Math.abs(lz) > sz / 2 + margin) continue;
                     }
+                    if (crag) {   // (la altura de verdad en esa celda, no la del pico)
+                        const lx = dx * c - dz * s, lz = dx * s + dz * c, r = Math.max(Math.abs(lx) / (sx / 2), Math.abs(lz) / (sz / 2));
+                        if (r < 1) put(j * N + i, lo, lo + sy * cragTop(r), Math.min(sx, sz), res, it.prop);
+                        continue;
+                    }
                     put(j * N + i, lo, hi, Math.min(sx, sz), res, it.prop);
                 }
             }
@@ -883,17 +888,30 @@ function rasterizeParts(parts, put) {
 const OBJ_HP = { wood: 150, stone: 300, metal: 400 };
 // Altura (m) de un tejado a dos aguas en (mx, my), o -Infinity fuera de él (pad: margen en u. de mapa).
 // roof = { x, y, z (mundo, centro de la base), span (de alero a alero), H, len (a lo largo de la cumbrera), ry }
+// Peñascos de la mina: medio ancho (0..1) de cada anillo y a qué altura (0..1) está. Con esto se dibujan
+// (Towns3D.cragGeometry), se pisan y se choca con ellos
+export const CRAG_RINGS = [[1, 0], [0.86, 0.45], [0.5, 0.92], [0.02, 1]];
+function cragTop(r) {
+    if (r >= 1) return r > 1 ? -Infinity : 0;
+    for (let i = 1; i < CRAG_RINGS.length; i++) {
+        const [r1, y1] = CRAG_RINGS[i], [r0, y0] = CRAG_RINGS[i - 1];
+        if (r >= r1) return y1 + (y0 - y1) * (r - r1) / (r0 - r1);
+    }
+    return 1;
+}
 function roofHeight(roof, mx, my, pad = 0) {
     const dx = mx * S - HALF - roof.x, dz = my * S - HALF - roof.z, c = Math.cos(roof.ry), s = Math.sin(roof.ry);
     const px = dx * c - dz * s, pz = dx * s + dz * c, P = pad * S;
     if (Math.abs(px) > roof.span / 2 + P || Math.abs(pz) > roof.len / 2 + P) return -Infinity;
+    if (roof.crag) return roof.y + roof.H * Math.max(0, cragTop(Math.min(1, Math.max(Math.abs(px) / (roof.span / 2), Math.abs(pz) / (roof.len / 2)))));
     // (a cuatro aguas, los extremos también bajan)
     const e = roof.hip ? Math.max(Math.abs(px), Math.abs(pz) - (roof.len - roof.span) / 2) : Math.abs(px);
     return roof.y + roof.H * Math.max(0, 1 - e / (roof.span / 2));
 }
 // Material de algunos objetos de los pueblos por su nombre (arquetipo de Towns3D); el resto, por sus piezas
 const PROP_MAT = {
-    mueble: 'wood',
+    mueble: 'wood', mineRock: 'stone', mineCart: 'metal', castleWall: 'stone', castleTower: 'stone', castleGate: 'stone', brazier: 'stone',
+    controlTop: 'metal', bellTower: 'stone', gantry: 'metal', campSign: 'wood', lightString: 'wood', roofLantern: 'wood',
     vigia: 'metal', vigiaConsola: 'metal',
     meteorito: 'stone', meteorShard: 'stone', fieldLab: 'metal', generator: 'metal', probe: 'metal', cableReel: 'wood',
     streetTree: 'wood', tree: 'wood', poplar: 'wood', pine: 'wood', palm: 'wood', deadTree: 'wood', festiveTree: 'wood',

@@ -11,7 +11,7 @@
 const N = 400, CELL = 0.25, S = 8, HALF = 400;
 const F = 15;                       // por pieza: centro (3), tamaño (3), giro (9)
 const SKIP = new Set(['neon', 'lamp', 'water', 'glass', 'pane']);
-const KIND = { box: 0, gable: 1, pyr: 2, cone: 3, cyl: 4, cylc: 5, sphere: 6, dome: 7, ico: 6, rock: 6 };
+const KIND = { box: 0, gable: 1, pyr: 2, cone: 3, cyl: 4, cylc: 5, sphere: 6, dome: 7, ico: 6, rock: 6, crag: 8 };
 const RIM = 0.47;                   // (cilindros y conos: de 8 lados)
 const DIRS8 = [...Array(8)].map((_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
 const cell = (v) => Math.max(0, Math.min(N - 1, Math.floor(v / CELL)));
@@ -79,6 +79,11 @@ function crosses(G, n, ax, ay, az, dx, dy, dz) {
         if (k === 7 && !clip(-Y, -V, 0)) return false;
     } else {
         if (!clip(-Y, -V, k === 5 ? 0.5 : 0)) return false;
+        if (k === 8) {   // peñasco: dos pendientes por lado y tapa (World.CRAG_RINGS)
+            if (!clip(Y, V, 1)) return false;
+            for (const [a, d] of [[X, U], [-X, -U], [Z, Q], [-Z, -Q]]) if (!clip(2 * a + 0.311 * Y, 2 * d + 0.311 * V, 1) || !clip(2 * a + 0.766 * Y, 2 * d + 0.766 * V, 1.205)) return false;
+            return t0 > 0 && t1 < 1;
+        }
         if (k === 0 || k === 1) { if (!clip(Z, Q, 0.5) || !clip(-Z, -Q, 0.5)) return false; }
         if (k === 0) { if (!clip(Y, V, 1) || !clip(X, U, 0.5) || !clip(-X, -U, 0.5)) return false; }
         else if (k === 1 || k === 2) {

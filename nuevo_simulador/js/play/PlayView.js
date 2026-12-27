@@ -4,7 +4,6 @@ import { EventSounds } from './EventSounds.js';
 import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
-import { flashGeometry } from '../Fx3D.js';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
@@ -116,97 +115,24 @@ export class PlayView extends Viewer3D {
     // Tu muñeco (de pie y en el suelo) lo anima updateActors de aquí, no el visor
     posedByView(p) { return !this.spectating && p === this.human(); }
 
-    // Fogonazo (esfera + luz) y chispas de impacto (reutilizadas)
+    ownActor() { const p = !this.spectating && this.human(); return p ? this.actors.get(p.id) : null; }
+
+    // Luz de tu fogonazo (lo demás de los disparos, en Shots3D.js)
     makeFx() {
-        this.flash = new THREE.Mesh(flashGeometry(0.22), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
-        this.flash.visible = false;
-        this.flashLight = new THREE.PointLight('#ffb347', 0, 9, 2); // siempre en la escena (sin recompilar shaders)
-        this.scene.add(this.flash, this.flashLight);
+        this.flashLight = new THREE.PointLight('#ffb347', 0, 12, 2); // siempre en la escena (sin recompilar shaders)
+        this.scene.add(this.flashLight);
         this.flashUntil = 0;
-        const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
-        this.sparkMats = {};
-        this.sparks = [];
-        for (let i = 0; i < 90; i++) {
-            const m = new THREE.Mesh(geo, this.sparkMat('#ffffff'));
-            m.visible = false;
-            this.scene.add(m);
-            this.sparks.push({ mesh: m, vel: new THREE.Vector3(), life: 0 });
-        }
-        this.sparkNext = 0;
-        // Trazadoras propias, animadas cada frame (las de la simulación van a saltos de 50 ms)
-        const TN = 48;
-        const tg = new THREE.BufferGeometry();
-        tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
-        tg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TN * 6), 3));
-        this.ownTracers = new THREE.LineSegments(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
-        this.ownTracers.frustumCulled = false;
-        this.scene.add(this.ownTracers);
-        this.tracerList = [];
-        this.TN = TN;
     }
 
-    // a, b en metros de los rayos ([X, Y, Z] con X = x·8)
-    addTracer(a, b, shotgun, hit) {
-        const A = new THREE.Vector3(a[0] - HALF, a[1], a[2] - HALF), B = new THREE.Vector3(b[0] - HALF, b[1], b[2] - HALF);
-        const len = A.distanceTo(B);
-        if (len < 0.5) return;
-        if (this.tracerList.length >= this.TN) this.tracerList.shift();
-        this.tracerList.push({ A, dir: B.sub(A).divideScalar(len), len, d: 0, streak: shotgun ? 2.5 : 6, speed: Math.max(220, Math.min(650, len / 0.07)), // se ve al menos ~4 frames
-            col: new THREE.Color(hit ? '#fff7d6' : (shotgun ? '#fca5a5' : '#fde68a')) });
-    }
-
-    updateOwnTracers(dt) {
-        const pos = this.ownTracers.geometry.attributes.position.array, col = this.ownTracers.geometry.attributes.color.array;
-        this.tracerList = this.tracerList.filter(t => (t.d += t.speed * dt) - t.streak < t.len);
-        let k = 0;
-        for (const t of this.tracerList) {
-            const h = Math.min(t.len, t.d), tail = Math.max(0, t.d - t.streak);
-            const o = k * 6;
-            pos[o] = t.A.x + t.dir.x * tail; pos[o + 1] = t.A.y + t.dir.y * tail; pos[o + 2] = t.A.z + t.dir.z * tail;
-            pos[o + 3] = t.A.x + t.dir.x * h; pos[o + 4] = t.A.y + t.dir.y * h; pos[o + 5] = t.A.z + t.dir.z * h;
-            col[o] = t.col.r * 0.25; col[o + 1] = t.col.g * 0.25; col[o + 2] = t.col.b * 0.25;   // cola tenue
-            col[o + 3] = t.col.r; col[o + 4] = t.col.g; col[o + 5] = t.col.b;
-            k++;
-        }
-        this.ownTracers.geometry.setDrawRange(0, k * 2);
-        this.ownTracers.geometry.attributes.position.needsUpdate = true;
-        this.ownTracers.geometry.attributes.color.needsUpdate = true;
-    }
-
-    // Las balas propias las dibuja updateOwnTracers (salvo espectando)
+    // Tus balas se dibujan al disparar, desde _impacts (salvo espectando)
     updateTracers(match) {
-        if (this.spectating || !match.bullets.some(b => b.own)) return super.updateTracers(match);
-        super.updateTracers({ ...match, bullets: match.bullets.filter(b => !b.own) });
+        const p = !this.spectating && this.human();
+        super.updateTracers(match, p ? p.id : null);
     }
 
-    sparkMat(color) {
-        return this.sparkMats[color] || (this.sparkMats[color] = new THREE.MeshBasicMaterial({ color }));
-    }
-
-    spawnSparks(pos, color, n, speed) {
-        for (let i = 0; i < n; i++) {
-            const sp = this.sparks[this.sparkNext];
-            this.sparkNext = (this.sparkNext + 1) % this.sparks.length;
-            sp.mesh.material = this.sparkMat(color);
-            sp.mesh.position.copy(pos);
-            sp.mesh.visible = true;
-            sp.vel.set((Math.random() - 0.5) * speed, Math.random() * speed * 0.8, (Math.random() - 0.5) * speed);
-            sp.life = 0.25 + Math.random() * 0.2;
-        }
-    }
-
-    updateFx(dt, now) {
-        for (const sp of this.sparks) {
-            if (!sp.mesh.visible) continue;
-            sp.life -= dt;
-            if (sp.life <= 0) { sp.mesh.visible = false; continue; }
-            sp.vel.y -= 14 * dt;
-            sp.mesh.position.addScaledVector(sp.vel, dt);
-            sp.mesh.scale.setScalar(Math.max(0.2, sp.life * 3));
-        }
-        const on = now < this.flashUntil;
-        this.flash.visible = on;
-        this.flashLight.intensity = on ? 3 : 0;
+    updateFx(now) {
+        const left = this.flashUntil - now;
+        this.flashLight.intensity = left > 0 ? 14 * Math.min(1, left / 50) : 0;
     }
 
     // Pieza fantasma: muestra dónde irá la pieza (azul si cabe, roja si no), con el contorno
@@ -409,7 +335,8 @@ export class PlayView extends Viewer3D {
         };
         document.addEventListener('pointerlockerror', () => { this.noLock = true; });
         el.addEventListener('click', this.lockPointer);
-        el.addEventListener('pointerdown', () => Sound.unlock());
+        // (cualquier clic, no solo sobre el juego: si no, quien entra sin pinchar en el mapa no oye nada)
+        window.addEventListener('pointerdown', () => { if (this.running) Sound.unlock(); }, true);
         const locked = () => document.pointerLockElement === el;
         document.addEventListener('mousemove', (e) => {
             if (!locked() && !(this.noLock && e.buttons)) return;
@@ -466,6 +393,7 @@ export class PlayView extends Viewer3D {
 
     // Empezar a jugar (otra) partida con esta vista: deja de espectar y reinicia el estado
     playMatch() {
+        Sound.unlock();               // (se llega con el clic de JUGAR: el audio, listo desde ya)
         this.setMateCam(false);
         this.waitCam = false; this.hud.classList.remove('wait-cam'); this._cutSeen = 0;
         this.spectating = false;
@@ -616,8 +544,7 @@ export class PlayView extends Viewer3D {
         if (!p) return;
         let { yaw, pitch } = this.look;
         if (watch) { yaw = this.look.yaw = this.mateYaw(p, dt); pitch = -0.22; this.kick = this.kickYaw = 0; }
-        this.updateFx(dt, Date.now());
-        this.updateOwnTracers(dt);
+        this.updateFx(Date.now());
         // Retroceso: la mira sube un poco con cada disparo y vuelve sola
         const rec = Math.exp(-dt * 8);
         this.kick *= rec; this.kickYaw *= rec;
@@ -776,6 +703,7 @@ export class PlayView extends Viewer3D {
         if (!p.isKnocked) {
             a.heading = Math.atan2(-Math.sin(this.look.yaw), -Math.cos(this.look.yaw));
             a.group.rotation.y = a.heading;
+            a.lookP = this.look.pitch;
             let sw = 0;
             if (p.airborne && !p.isFlying) {
                 // En el aire (salto o caída): piernas recogidas
@@ -1428,7 +1356,12 @@ export class PlayView extends Viewer3D {
         this.drawMap(match, p);
         if (this.mapOpen) this.drawBigMap();
         this.updatePin(p);
-        if (!p || (this.spectating && !this.mateCam)) { Sound.setLoop('heart', 0); return; }
+        this.ownHits(match, own, now);
+        if (!p || (this.spectating && !this.mateCam)) {
+            Sound.setLoop('heart', 0);
+            if (this.waitCam && this.evSnd) this.evSnd.reload(match);   // (Reload en solos: vida perdida y cuenta atrás)
+            return;
+        }
         this.updateEvents(match, p, now);
 
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
@@ -1625,8 +1558,27 @@ export class PlayView extends Viewer3D {
             : `<div><b>☠ Se ${n === 1 ? 'elimina 1 jugador' : `eliminan ${n} jugadores`}</b><small>en esta partida · los últimos en caer</small></div>`);
     }
 
+    // Lo que te pasa a ti: el golpe de cada tiro, también el que te mata, y la eliminación. Aparte de updateEvents porque
+    // al caer la vista pasa a otra cámara (compañero, espera de Reload) en ese mismo frame
+    ownHits(match, own, now) {
+        const o = this._own;
+        if (!own) { this._own = null; return; }
+        const s = this._own = { match, alive: !!own.alive, ko: !!own.isKnocked, total: own.hp + own.shield + (own.extraShield || 0) };
+        if (!o || o.match !== match || !o.alive) return;
+        const a = own.lastAttacker && typeof own.lastAttacker === 'object' ? own.lastAttacker : null, yaw = this.look.yaw;
+        const L = a ? Math.hypot(a.x - own.x, a.y - own.y) || 1 : 1, pan = a ? (Math.cos(yaw) * (a.x - own.x) - Math.sin(yaw) * (a.y - own.y)) / L : 0;
+        const storm = now - (own.lastStormDamageTime || 0) < 200, down = !s.alive || s.ko && !o.ko;
+        // (al caer, la vida se rellena: el daño es lo que quedaba)
+        const dmg = down ? (o.ko ? 0 : o.total) : o.total - s.total;
+        if (dmg > 0.5 && !storm && !(o.ko && s.ko)) Sound.hurt(pan, dmg);
+        if (!s.alive) {
+            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, Math.max(0.55, Math.min(0.9, 1.4 / (1 + L / 2.5))), pan);   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
+            Sound.eliminated(pan);
+        }
+    }
+
     updateEvents(match, p, now) {
-        const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield, noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
+        const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield + (p.extraShield || 0), noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
             ev.shot = p.lastShotTime;
             Sound.shot(p.lastWeaponUsed, 1, 0);
@@ -1634,11 +1586,12 @@ export class PlayView extends Viewer3D {
             const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
             this.kick += k;
             this.kickYaw += (Math.random() - 0.5) * k * 0.8;
-            if (this.muzzleOf(p)) {   // (también para el invitado online, que no simula sus disparos)
-                this.flash.position.copy(this._muzzle);
-                this.flashLight.position.copy(this._muzzle);
-                this.flash.scale.setScalar(sg ? 1.6 : 1); this.flash.rotation.z = Math.random() * 6;
-                this.flashUntil = now + (sg ? 70 : 45);
+            const mine = !this.spectating, from = mine && this.muzzleOf(p) ? this._muzzle : null;   // (también para el invitado online, que no simula sus disparos)
+            if (from) {
+                const a = this.actors.get(p.id), d = this.camera.getWorldDirection(new THREE.Vector3());
+                this.shots.muzzle(from, d, sg, a.group, p.ads ? 0.55 : 0.8);   // (más pequeño que el de los demás: no tapa la mira)
+                this.flashLight.position.copy(from).addScaledVector(d, 0.4);
+                this.flashUntil = now + (sg ? 95 : 65);
             }
             let wallHit = false;
             for (const i of p._impacts || []) {
@@ -1648,12 +1601,10 @@ export class PlayView extends Viewer3D {
                     const dd = Math.hypot(i.p[0] / S - p.x, i.p[2] / S - p.y);
                     Sound.bulletHit(Math.min(0.45, 0.6 / (1 + dd * 0.8)));
                 }
+                if (!mine) continue;
                 const pos = new THREE.Vector3(i.p[0] - HALF, i.p[1], i.p[2] - HALF);
-                if (i.kind === 'player') this.spawnSparks(pos, i.head ? '#facc15' : (i.shield ? '#38bdf8' : '#f87171'), 4, 5);
-                else if (i.kind === 'build') this.spawnSparks(pos, i.mat === 'metal' ? '#cbd5e1' : i.mat === 'stone' ? '#94a3b8' : '#c08a4e', sg ? 1 : 3, 4);
-                else if (i.kind === 'ground') this.spawnSparks(pos, '#a8a29e', sg ? 1 : 3, 3);
-                // Trazadora propia: sale del cañón y llega al impacto en unas décimas
-                if (p._lastMuzzle && (!sg || Math.random() < 0.5)) this.addTracer(p._lastMuzzle, i.p, sg, i.kind === 'player');
+                const m = p._lastMuzzle, A = m ? new THREE.Vector3(m[0] - HALF, m[1], m[2] - HALF) : from || this.camera.position;
+                this.shots.shot(A, pos, { shotgun: sg, kind: i.kind, mat: i.mat, shield: i.shield, head: i.head });
             }
         }
         if (p._lastHit && p._lastHit.at !== ev.numAt && p._lastHit.pos) {
@@ -1684,15 +1635,13 @@ export class PlayView extends Viewer3D {
         }
         if (p.isOpeningChest && !ev.chest) Sound.chest();
         ev.chest = !!p.isOpeningChest;
-        // Recarga, sin munición, cambio de arma, curas, escudo roto, planeador y aterrizaje
+        // Recarga, sin munición, cambio de arma, escudo roto, planeador y aterrizaje
         const rl = p._reloadUntil || {};
         for (const t of ['RIFLE', 'SHOTGUN']) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
         if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
         ev.dry = p._dryAt || 0;
         if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();
         ev.swap = p._switchAt || 0;
-        if (p.isHealing && !ev.heal) Sound.heal(p.activeHealItem && p.activeHealItem.info && p.activeHealItem.info.type === 'HEAL_SHIELD' ? 'shield' : 'hp');
-        ev.heal = !!p.isHealing;
         if ((ev.shieldNow || 0) > 0 && p.shield <= 0 && p.alive) Sound.shieldBreak();
         ev.shieldNow = p.shield;
         const glide = !!(p.isFlying && p.glider);
@@ -1730,7 +1679,8 @@ export class PlayView extends Viewer3D {
             if (!p.alive) { if (!p.respawn) { ev.end = true; Sound.defeat(); } }   // (Reload: puede volver)
             else if (match.aliveTeamsUnits() === 1 && !match.teamsInMatch || match.alivePlayers.length === 1 && !match.reload || match.phaseIndex === -1) { ev.end = true; Sound.victory(); }
         }
-        (this.evSnd || (this.evSnd = new EventSounds())).update(match, p, now, this.look.yaw);
+        if (!this.evSnd) { this.evSnd = new EventSounds(); this.evSnd.surface = (e) => this.surfaceAt(e); }
+        this.evSnd.update(match, p, now, this.look.yaw);
         this.updateAmbience(match, p, now);
 
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
@@ -1744,12 +1694,12 @@ export class PlayView extends Viewer3D {
             const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
             if (d > 45 || heard++ > 6) continue;
             const shooter = match.participants.find(o => o.id === n.id);
-            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.min(0.9, 1.4 / (1 + d / 2.5)), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.max(this.shotAtMe(n, shooter, p, now) ? 0.5 : 0, Math.min(0.9, 1.4 / (1 + d / 2.5))), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
         }
         ev.noiseT = newest;
 
         // Daño recibido (no de tormenta): viñeta roja, sonido y flecha hacia quien dispara
-        const total = p.hp + p.shield;
+        const total = p.hp + p.shield + (p.extraShield || 0);
         if (total < ev.total - 0.5 && p.alive && now - (p.lastStormDamageTime || 0) > 200) {
             ev.hurtAt = now;
             const a = p.lastAttacker && typeof p.lastAttacker === 'object' ? p.lastAttacker : null;
@@ -1760,7 +1710,7 @@ export class PlayView extends Viewer3D {
                 this.dmgMarks = (this.dmgMarks || []).filter(m => m.id !== a.id);
                 this.dmgMarks.push({ id: a.id, ref: a, at: now });
             }
-            Sound.hurt(pan);
+            if (this.mateCam) Sound.hurt(pan, ev.total - total);   // (lo tuyo: ownHits)
         }
         ev.total = total;
         // Las flechas apuntan al rival y se recolocan al girar la cámara
@@ -1820,26 +1770,18 @@ export class PlayView extends Viewer3D {
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
     }
 
-    // Pasos de los rivales cercanos (y los tuyos, flojitos): a izquierda o derecha según dónde estén
+    // ¿Ese disparo va a por ti? (se oye bien aunque venga de lejos)
+    shotAtMe(n, shooter, p, now) {
+        return n.target === p.id || !!shooter && p.lastAttacker === shooter && now - (p.lastDamageTime || 0) < 1500;
+    }
+
+    // Tus pasos, flojitos (los de los demás: EventSounds.steps)
     updateSteps(match, p, now) {
-        const st = this._steps || (this._steps = new Map());
-        const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
-        let n = 0;
-        for (const e of match.alivePlayers) {
-            if (e.inBus || e.isFlying || e.airborne) continue;
-            const sp = Math.hypot(e.vx || 0, e.vy || 0);
-            if (sp < 0.012) { st.delete(e.id); continue; }
-            const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
-            const mine = e === p;
-            if (!mine && (d > 3.2 || n >= 4)) continue;   // a menos de ~25 m
-            const next = st.get(e.id) || 0;
-            if (now < next) { n++; continue; }
-            st.set(e.id, now + (sp > 0.042 ? 290 : 360));
-            n++;
-            const surf = this.surfaceAt(e);
-            if (mine) Sound.step(0.12, 0, surf);
-            else Sound.step(Math.min(0.8, 0.9 / (1 + d * 1.6)), d > 0.01 ? (rx * dx + ry * dy) / d : 0, surf);
-        }
+        const sp = Math.hypot(p.vx || 0, p.vy || 0);
+        if (!p.alive || p.inBus || p.isFlying || p.airborne || sp < 0.012) { this._stepAt = 0; return; }
+        if (now < (this._stepAt || 0)) return;
+        this._stepAt = now + (sp > 0.042 ? 290 : 360);
+        Sound.step(p.crouched ? 0.06 : 0.14, 0, this.surfaceAt(p));
     }
 
     // Suelo que pisa alguien (para el sonido de los pasos)
@@ -1879,7 +1821,7 @@ export class PlayView extends Viewer3D {
             if (alive && !air) for (const c of match.chests || []) {
                 if (c.opened || c.isOpen) continue;
                 const d = Math.hypot(c.x - p.x, c.y - p.y);
-                if (d < 2.5) chest = Math.max(chest, 1 - d / 2.5);
+                if (d < 1.8) chest = Math.max(chest, (1 - d / 1.8) ** 1.5);   // (~14 m: antes zumbaba el pueblo entero)
             }
             Sound.setLoop('wind', alive ? (air ? 0 : 0.18) : 0);
             Sound.setLoop('bus', alive && p.inBus ? 0.3 : 0);
@@ -1899,10 +1841,10 @@ export class PlayView extends Viewer3D {
         for (const b of brk) {
             if (b.at <= last) continue;
             const d = Math.hypot(b.x - p.x, b.y - p.y);
-            if (d > 12 || heard++ > 2) continue;
+            if (d > (b.kind === 'build' ? 4 : 6) || heard++ > 1) continue;   // (32 m las construcciones, 48 m lo demás)
             const yaw = this.look.yaw, rx = Math.cos(yaw), ry = -Math.sin(yaw);
             const mat = /car|van|bus/i.test(b.kind || '') ? 'metal' : b.mat;
-            Sound.breakObject(mat, Math.min(0.8, 1.2 / (1 + d)), d > 0.01 ? (rx * (b.x - p.x) + ry * (b.y - p.y)) / d : 0);
+            Sound.breakObject(mat, Math.min(0.7, 0.9 / (1 + d)) * (1 - d / 8), d > 0.01 ? (rx * (b.x - p.x) + ry * (b.y - p.y)) / d : 0);
         }
         if (brk.length) this._breakAt = Math.max(last, brk[brk.length - 1].at);
         else this._breakAt = last;

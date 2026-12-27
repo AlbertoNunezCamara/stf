@@ -23,6 +23,7 @@ import { phaseKind } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
 import { shotBlocked } from './ShotLine.js';
+import { placeMapBuilds } from './mapBuilds.js';
 
 // Cargador y recarga (ms) de cada arma, para las peleas con el mundo 3D
 const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 } };   // = play/Human.js
@@ -989,6 +990,7 @@ export class Match {
                 if (typeof s.rot === 'number') c.rot = s.rot;
             });
         }
+        placeMapBuilds(this);   // (la silla gigante, de piezas de madera)
     }
 
     // ¿Se ven a y b? Relieve real con la altura de cada uno (pueden estar sobre construcciones),
