@@ -1,6 +1,6 @@
 // Sonidos en pantalla (para personas sordas o que juegan sin sonido; Controles > Accesibilidad): cada paso, disparo,
-// cura... de otro jugador sale como un símbolo suelto y algo transparente (que deje ver) alrededor de la mira, hacia donde
-// suena. Enseña lo mismo que se oye y ni un metro más: mismo alcance, más grande y más claro cuanto más fuerte suena, y
+// cura... de otro jugador sale como un símbolo suelto (sin fondo, que deje ver) alrededor de la mira, hacia donde
+// suena. Enseña lo mismo que se oye y ni un metro más: mismo alcance, más grande cuanto más fuerte suena, y
 // apunta a donde SONÓ (no sigue al rival). Lo alimentan EventSounds.js y PlayView.js justo donde hacen sonar cada cosa.
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" stroke="none">${d}</svg>`;
 const foot = (x, y, r) => `<g transform="translate(${x} ${y}) rotate(${r})"><ellipse cx="0" cy="-2.6" rx="2.6" ry="3.7"/><ellipse cx="0.2" cy="3.7" rx="1.9" ry="2"/></g>`;
@@ -38,7 +38,7 @@ export class SoundRadar {
             const dx = s.x - p.x, dy = s.y - p.y;
             const ang = Math.atan2(Math.cos(yaw) * dx - Math.sin(yaw) * dy, -Math.sin(yaw) * dx - Math.cos(yaw) * dy);
             const loud = Math.min(1, 0.25 + 0.75 * Math.sqrt(Math.min(1, s.vol / 0.7)));
-            out.push({ s, K, ang, loud, op: Math.min(1, left * 2) * (0.35 + 0.35 * loud) });
+            out.push({ s, K, ang, loud, op: Math.min(1, left * 6) });
         }
         out.sort((a, b) => b.K.pr - a.K.pr || b.loud - a.loud);
         const show = [];
@@ -50,7 +50,7 @@ export class SoundRadar {
             if (o.row < 3) show.push(o);
         }
         show.forEach((o, i) => {
-            const e = this.pool[i] || this.make(), deg = (o.ang * 180 / Math.PI).toFixed(1), size = (0.75 + 0.4 * o.loud).toFixed(2);
+            const e = this.pool[i] || this.make(), deg = (o.ang * 180 / Math.PI).toFixed(1), size = (0.85 + 0.4 * o.loud).toFixed(2);
             if (e.kind !== o.s.kind) { e.kind = o.s.kind; e.root.innerHTML = o.K.icon; }
             e.root.style.cssText = `opacity:${o.op.toFixed(2)};color:${o.s.mate ? MATE : o.K.color};transform:rotate(${deg}deg) translateY(calc(var(--r) * -1 - ${o.row * 28}px)) rotate(${-deg}deg) scale(${size})`;
         });
