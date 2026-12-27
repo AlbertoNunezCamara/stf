@@ -14,6 +14,7 @@ import * as Hunch from './Hunch.js';
 import * as NoMats from './NoMats.js';
 import { rangeOf } from './Range.js';
 import * as Lessons from './Lessons.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -43,7 +44,7 @@ export function at(x, y, foes) {
         if (r > R || r < 0.3) continue;
         // (desde arriba se ve y se da mejor)
         const up = f.z - gz, fg = World.heightAt(f.x, f.y);
-        if (!World.hasLineOfSight(f.x, f.y, x, y, 1.6 + Math.max(0, f.z - fg), 1.3)) continue;
+        if (!World.hasLineOfSight(f.x, f.y, x, y, BODY.eye + Math.max(0, f.z - fg), BODY.chest)) continue;
         d += f.w * Math.sqrt(1 - r / R) * (up > 3 ? 1.35 : 1);
     }
     return d;

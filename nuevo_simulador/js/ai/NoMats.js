@@ -7,6 +7,7 @@
 // Todos lo hacen (es sentido común); los que sobreviven y se posicionan bien, mucho mejor.
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -54,7 +55,7 @@ export function notSittingDuck(match, p, b, now, move) {
     if (p.isBoxed) { p.isBoxed = false; p.boxTimer = 0; }
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const az = typeof att.z === 'number' ? att.z : World.heightAt(att.x, att.y);
-    const covered = Builds.segmentHit(match, p.x, p.y, pz + 1.6, att.x, att.y, az + 1.3, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
+    const covered = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, att.x, att.y, az + BODY.chest, now) || !World.hasLineOfSight(p.x, p.y, att.x, att.y);
     if (covered) return move;
     // Se mueve si no iba a moverse (o casi): pegado a él con escopeta, que pelee
     const dAtt = hyp(p.x, p.y, att.x, att.y);

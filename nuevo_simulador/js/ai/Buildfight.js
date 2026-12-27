@@ -16,6 +16,7 @@ import { World } from '../World.js';
 import * as Danger from './Danger.js';
 import * as Phase from './Phase.js';
 import * as High from './High.js';
+import { BODY } from '../ballistics.js';
 
 const { TILE, LEVEL_H: H, DIRS, tileOf, feetLvl, bodyLvl, has, place, pickMat, stat } = Builds;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -270,7 +271,7 @@ function tunnel(match, p, now, S) {
         // (el techo solo tapa si le tiran desde bastante por encima; si no, lo que tapa es la pared)
         const dz = f.z - pz, steep = dz > 3 && dz > r * 8 * 0.4;
         if (!steep && (r > 6 || !shot)) continue;
-        if (!World.hasLineOfSight(f.x, f.y, p.x, p.y, 1.6 + Math.max(0, f.z - World.heightAt(f.x, f.y)), 1.3)) continue;
+        if (!World.hasLineOfSight(f.x, f.y, p.x, p.y, BODY.eye + Math.max(0, f.z - World.heightAt(f.x, f.y)), BODY.chest)) continue;
         if (steep) { roof = true; if (!shot) continue; }
         const s = dirOf(f.x - p.x, f.y - p.y);
         sides.set(s, Math.max(sides.get(s) || 0, f.w * (1 - r / 10)));

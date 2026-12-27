@@ -7,6 +7,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { rangeOf } from './Range.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const rnd = Math.random;
@@ -45,7 +46,7 @@ export function tick(match, p, b, e, now) {
     if (!R.yes) return false;
     // ¿La ve? (algo suyo o del mapa en medio: no)
     const c = Builds.pieceCenter(q);
-    const az = pz + 1.6;
+    const az = pz + BODY.eye;
     const h = Builds.segmentHit(match, p.x, p.y, az, c.x, c.y, c.z, now);
     if (h && h.piece !== q) return false;
     if (Builds.mapHit(p.x, p.y, az, c.x, c.y, c.z)) return false;

@@ -12,7 +12,7 @@ import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as LongGun from './LongGun.js';
 import { WEAPONS } from '../constants_utils.js';
-import { shotGap, shotDone } from '../ballistics.js';
+import { BODY, shotGap, shotDone } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import { PICKAXE_R } from '../reach.js';
 
@@ -66,7 +66,7 @@ export function farmTick(p, f, mat, dt = 50) {
 // ---------- lo que tapa al rival ----------
 // Primer obstáculo del mapa entre p y e a la altura del pecho: { obj } o { piece }, con t (0..1)
 export function obstacleBetween(p, e) {
-    const pz = zOf(p) + 1.4, ez = zOf(e) + 1.2;
+    const pz = zOf(p) + BODY.eye, ez = zOf(e) + BODY.chest;
     const dx = (e.x - p.x) * S, dy = ez - pz, dz = (e.y - p.y) * S;
     const L = Math.hypot(dx, dy, dz) || 1;
     let best = null;

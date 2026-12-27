@@ -18,6 +18,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
 import * as Plan from './Plan.js';
+import { BODY } from '../ballistics.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -252,7 +253,7 @@ export function denyShot(match, p, now) {
     }
     if (!D.ramp) return false;
     // A la vista: ni terreno ni otra construcción en medio (la suya, la edita para asomarse: lo normal)
-    const pz = zOf(p) + 1.6;
+    const pz = zOf(p) + BODY.eye;
     if (!World.hasLineOfSight(p.x, p.y, c.x, c.y, pz - World.heightAt(p.x, p.y), c.z - World.heightAt(c.x, c.y))) return false;
     const hit = Builds.segmentHit(match, p.x, p.y, pz, c.x, c.y, c.z, now, null, false, true);
     if (hit && hit.piece !== q) return false;

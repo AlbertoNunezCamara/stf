@@ -41,7 +41,8 @@ export const pelletDamage = (dmg, m) => dmg / PELLETS.length * 1.15 * Math.max(0
 
 // El cuerpo al que se dispara (m, con los pies en 0; personajes de 1,85 m hasta la coronilla): centro y radio de la
 // cabeza, alto y radio del tronco; agachado (Low) y derribado (Down)
-export const BODY = { head: 1.65, headLow: 1.09, headDown: 0.4, headR: 0.315, top: 1.4, topLow: 0.96, topDown: 0.69, r: 0.43, rDown: 0.76 };
+export const BODY = { head: 1.65, headLow: 1.09, headDown: 0.4, headR: 0.315, top: 1.4, topLow: 0.96, topDown: 0.69, r: 0.43, rDown: 0.76,
+    eye: 1.52, chest: 1.24, chestLow: 0.86, chestDown: 0.48 };   // (desde dónde mira y a dónde apunta un bot: de pie, agachado y derribado)
 
 // Tiro de escopeta de un bot que lleva la mira al cuerpo (o a la cabeza): cuántos perdigones entran, con las
 // medidas del cuerpo que usa el jugador al disparar (Human.castRay). skill 0..1: lo centrada que va la mira ·
