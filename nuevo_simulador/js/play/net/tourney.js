@@ -16,7 +16,7 @@
 // anfitrión empieza un torneo entra en su pantalla de torneo, con una copia que le manda el anfitrión
 // (partidas, clasificación, estadísticas: main.js __netTournamentView), y cuando le sale partida la
 // juega a pantalla completa.
-import { openRoom, joinRoom, cleanCode, localMode } from './Link.js';
+import { openRoom, joinRoom, cleanCode, localMode, deviceToken } from './Link.js';
 import { HostSession, GUEST_ID } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
@@ -54,14 +54,7 @@ function recall(store, key) {
     } catch (e) { return null; }
 }
 // Identifica al invitado: si vuelve a entrar (recarga, corte), el anfitrión sabe que es el mismo
-function myToken() {
-    try {
-        const store = localMode() ? sessionStorage : localStorage;   // (prueba local: cada pestaña es una persona)
-        let t = store.getItem(TOKEN);
-        if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); store.setItem(TOKEN, t); }
-        return t;
-    } catch (e) { return S.tmpToken || (S.tmpToken = Math.random().toString(36).slice(2)); }
-}
+const myToken = () => deviceToken(TOKEN);
 
 const S = {
     role: null,         // 'host' | 'guest'
