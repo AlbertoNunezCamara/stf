@@ -14,6 +14,7 @@
 // con sus mismas velocidades: aquí solo se decide.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as LongGun from './LongGun.js';
 import { World } from '../World.js';
 import * as Early from './Early.js';
 import { dropFrom, dropOk } from '../bus.js';
@@ -213,9 +214,9 @@ function ownLoot(match, p, d) {
     for (const it of match.floorLoot) {
         if (hyp(it.x, it.y, d.x, d.y) > 0.8) continue;
         const l = it.loot;
-        if (l.type === 'RIFLE' || l.type === 'SHOTGUN') {
-            const mine = p.inventory[l.type === 'RIFLE' ? 'rifle' : 'shotgun'];
-            v += mine ? Math.max(0, RANK.indexOf(l.rarity) - RANK.indexOf(mine.rarity)) * 1.1 : 3;
+        if (LongGun.isGun(l.type)) {
+            const mine = p.inventory[LongGun.slotOf(l.type)];
+            v += mine && mine.type !== l.type ? (LongGun.better(p, l, mine) ? 1.1 : 0) : mine ? Math.max(0, RANK.indexOf(l.rarity) - RANK.indexOf(mine.rarity)) * 1.1 : 3;
         } else if (l.type === 'ITEM' && Loot.botWants(p, l)) v += 1.2;
         else if (l.type === 'MAT') v += Math.min(1, (l.count || 0) / 250);
     }

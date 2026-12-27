@@ -11,6 +11,7 @@
 //  · Compañero del jugador: le sigue, dispara a quien dispara él, le avisa de rivales y obedece
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
+import * as LongGun from './LongGun.js';
 import * as Loot from '../Loot.js';
 import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
 import { inZone } from '../spotPairs.js';
@@ -401,8 +402,8 @@ export function filter(match, p, b, opts, c, now) {
         for (const op of opts) {
             if (op.type !== 'PICKUP' || !op.item || op.item.forMate === p.id) continue;
             const l = op.item.loot, mi = mate.inventory, inv = p.inventory;
-            const needs = ((l.type === 'RIFLE' && !mi.rifle && inv.rifle) || (l.type === 'SHOTGUN' && !mi.shotgun && inv.shotgun)
-                || (l.type === 'ITEM' && ITEMS[l.name] && HEAL_TYPES.has(ITEMS[l.name].type) && !SLOTS.some(s => mi[s] && ITEMS[mi[s].key] && HEAL_TYPES.has(ITEMS[mi[s].key].type)))) && Loot.botWants(mate, l);
+            const needs = ((LongGun.isLong(l.type) && !LongGun.held(mate) && inv.rifle) || (l.type === 'SHOTGUN' && !Loot.gunOf(mate, 'SHOTGUN') && inv.shotgun)
+                || (l.type === 'ITEM' && ITEMS[l.name] && HEAL_TYPES.has(ITEMS[l.name].type) && !Loot.SLOTS.some(s => mi[s] && ITEMS[mi[s].key] && HEAL_TYPES.has(ITEMS[mi[s].key].type)))) && Loot.botWants(mate, l);
             if (needs && hyp(mate.x, mate.y, op.item.x, op.item.y) < 6 && rnd() < 0.3 + k * 0.7) {
                 op.score -= 0.25 + k * 0.4;
                 if (op.item.forMate == null) { op.item.forMate = mate.id; op.item.willPick = mate.isHuman ? true : rnd() < 0.4 + k * 0.6; }
@@ -668,7 +669,7 @@ export function surgeRole(match, p) {
     if (!mate) return 1;
     if (!up(mate) || mate.isKnocked) return 1.15;
     const k = sync(p);
-    const score = (q) => (q.inventory && q.inventory.rifle ? 1 + Math.max(0, RAR.indexOf(q.inventory.rifle.rarity)) * 0.15 : 0)
+    const score = (q) => (LongGun.held(q) ? 1 + Math.max(0, RAR.indexOf(LongGun.held(q).rarity)) * 0.15 : 0)
         + H.st(q, 'aim') * 0.8 + Math.min(1, (q.hp + (q.shield || 0) + (q.extraShield || 0)) / 200) * 0.6;
     const diff = Math.max(-1, Math.min(1, score(p) - score(mate)));
     return 1 + diff * 0.35 * (0.3 + k * 0.7);
@@ -687,8 +688,8 @@ function surgeCalls(match, p, b, now) {
 // Cofre que va a abrir: lo "pide" (el compañero no va al mismo). Lo que sale de un cofre o de una
 // baja que a él no le sirve pero a su compañero sí (un arma mejor, curas, escudos): se lo deja y se
 // lo dice; el compañero va a por ello (los poco compenetrados a veces ni se enteran)
-const lootName = (l) => l.type === 'RIFLE' || l.type === 'SHOTGUN'
-    ? `${l.type === 'RIFLE' ? 'un fusil' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
+const lootName = (l) => LongGun.isGun(l.type)
+    ? `${l.type === 'RIFLE' ? 'un fusil' : l.type === 'PISTOL' ? 'una pistola' : 'una escopeta'} ${((RARITIES[l.rarity] && RARITIES[l.rarity].name) || '').toLowerCase()}`.trim()
     : l.type === 'ITEM' ? ((ITEMS[l.name] && ITEMS[l.name].name) || l.name).toLowerCase() : null;
 function lootTick(match, p, b, mate, k, now) {
     const bd = H.boardOf(match, p), g = b.goal;
@@ -780,7 +781,7 @@ function share(match, p, b, mate, k, now) {
         }
     }
     // Curas: si él no tiene ninguna, va tocado y yo tengo un montón
-    const heals = (q) => SLOTS.filter(s => q.inventory && q.inventory[s] && q.inventory[s].count > 0 && ITEMS[q.inventory[s].key] && HEAL_TYPES.has(ITEMS[q.inventory[s].key].type));
+    const heals = (q) => Loot.SLOTS.filter(s => q.inventory && q.inventory[s] && q.inventory[s].count > 0 && ITEMS[q.inventory[s].key] && HEAL_TYPES.has(ITEMS[q.inventory[s].key].type));
     if (mate.inventory && !heals(mate).length && mate.hp + (mate.shield || 0) < 110 + k * 70) {
         const s = heals(p).find(s => p.inventory[s].count >= 2);
         if (s) {
@@ -790,10 +791,10 @@ function share(match, p, b, mate, k, now) {
     }
     // Armas: si él va sin ninguna y yo llevo las dos, le dejo una
     const inv = p.inventory, mi = mate.inventory;
-    if (inv && mi && !mi.rifle && !mi.shotgun && inv.rifle && inv.shotgun) {
+    if (inv && mi && !LongGun.held(mate) && !Loot.gunOf(mate, 'SHOTGUN') && inv.rifle && inv.shotgun) {
         const s = p.isBetterRarity && p.isBetterRarity(inv.rifle.rarity, inv.shotgun.rarity) ? 'shotgun' : 'rifle';
         const w = inv[s];
-        if (giveDrop(match, p, mate, { type: w.type, rarity: w.rarity, mag: (p._ammo && p._ammo[w.type]) ?? Loot.MAG_SIZE[w.type] }, k)) { inv[s] = null; said.push(`mi ${s === 'rifle' ? 'fusil' : 'escopeta'}`); }
+        if (giveDrop(match, p, mate, { type: w.type, rarity: w.rarity, mag: (p._ammo && p._ammo[w.type]) ?? Loot.MAG_SIZE[w.type] }, k)) { inv[s] = null; said.push(`mi ${s === 'shotgun' ? 'escopeta' : w.type === 'PISTOL' ? 'pistola' : 'fusil'}`); }
     }
     if (said.length) H.say(match, p, 'share', `Te dejo ${said.join(', ')} aquí`, now, 4000);
 }

@@ -21,6 +21,8 @@
 // Estado por jugador: p._edits = [{ q, mode, sel, strokes, readyAt, open, lastUse, closeDelay, closeAt, editAt }]
 
 import * as Builds from '../Builds.js';
+import * as Loot from '../Loot.js';
+import { extraDraw } from './LongGun.js';
 import * as LowHp from './LowHp.js';
 import * as Peek from './Peek.js';
 import * as Hands from './Hands.js';
@@ -213,7 +215,7 @@ function blocksSight(match, p, e, now, px = p.x, py = p.y, ex = e.x, ey = e.y) {
 // momento, así que no vuelve a editar porque el rival se haya movido un paso: se queda en el hueco y
 // ajusta el cuerpo para volver a verle
 const FRESH = 1300;
-const fresh = (p, e, now) => e.mode === 'peek' && (!e.open || (now - e.openT < FRESH && !e.closeAt && (p.lastShotTime || 0) < e.openT));
+const fresh = (p, e, now) => e.mode === 'peek' && (!e.open || (now - e.openT < FRESH + extraDraw(p) && !e.closeAt && (p.lastShotTime || 0) < e.openT));
 function align(match, p, e, foe, now) {
     if (now < (e.alignAt || 0) || (e.hx !== undefined && !Hands.ready(p, now, foe))) return;   // (aún sacando el arma, tapado)
     e.alignAt = now + 100; e.ax = undefined;
@@ -273,7 +275,7 @@ export function peek(match, p, q, e, now) {
     const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0);
     const aimed = e.shootTarget === p && now - (e.lastShotTime || 0) < 1200;
     const dist = Math.hypot(e.x - p.x, e.y - p.y);
-    const prefireDanger = aimed && dist < 3.5 && e.inventory && e.inventory.shotgun;
+    const prefireDanger = aimed && dist < 3.5 && !!Loot.gunOf(e, 'SHOTGUN');
     const gs = (Builds.stat(p, 'fightPick') + Builds.stat(p, 'perception') + Builds.stat(p, 'composure')) / 3;
     if ((aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) || (prefireDanger && gs > 0.45 && rnd() < gs * 0.85)) {
         p._edWait = now + 350 + rnd() * 400;
@@ -395,7 +397,7 @@ export function tick(match, p, now) {
             // (con el fusil, una ráfaga larga asomado es regalarse: los buenos cierran tras unas balas)
             if (e.shots === undefined) { e.shots = 0; e.shotAt = p.lastShotTime || 0; }
             if ((p.lastShotTime || 0) > e.shotAt) { e.shots++; e.shotAt = p.lastShotTime; }
-            if (!e.closeAt && p.lastWeaponUsed === 'RIFLE' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 120 + (1 - s) * 200;
+            if (!e.closeAt && p.lastWeaponUsed !== 'SHOTGUN' && e.shots >= 4 + Math.round(Builds.stat(p, 'aggression') * 4) && s > 0.5) e.closeAt = now + 120 + (1 - s) * 200;
             // Asomado con un plan (ai/Peek.js): la deja abierta hasta acabar su ráfaga y entonces cierra
             if (Peek.out(p, now)) { e.lastUse = now; if (!reloading && recentDamage(p, now, 1000) < 50) { e.closeAt = 0; continue; } }
             else if (!e.closeAt && Peek.hiding(p, now)) e.closeAt = now + 120 + (1 - s) * 260;
@@ -403,7 +405,7 @@ export function tick(match, p, now) {
             const hurt = (now - (p.lastAttackerTime || 0) < 250 && p.hp + (p.shield || 0) + (p.extraShield || 0) < 120) || LowHp.care(p) > 0.45;
             // (si ha decidido asomarse, aguanta hasta su tiro mientras no le den: cerrarla por ir mal de vida antes
             // de tener el arma en la mano era abrir y cerrar sin parar, sin disparar nunca)
-            const waiting = now - e.openT < 1000 && (p.lastShotTime || 0) < e.openT && (p.lastDamageTime || 0) < e.openT;
+            const waiting = now - e.openT < 1000 + extraDraw(p) && (p.lastShotTime || 0) < e.openT && (p.lastDamageTime || 0) < e.openT;
             if (s > 0.55 && (reloading || (hurt && !waiting)) && !e.closeAt) e.closeAt = now + 120 + (1 - s) * 200;
             // Ráfaga fuerte con la edición abierta: la cierra ya (los malos tardan algo más)
             if (!e.closeAt && recentDamage(p, now, 1000) >= 50) e.closeAt = now + 120 + (1 - s) * 260;

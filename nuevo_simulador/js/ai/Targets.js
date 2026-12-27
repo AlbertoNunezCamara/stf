@@ -46,7 +46,7 @@ function weapon(p, d) {
     const w = d < rangeOf('SHOTGUN') ? (inv.shotgun || inv.rifle) : (inv.rifle || inv.shotgun);
     if (!w || !WEAPONS[w.type]) return null;
     const cfg = WEAPONS[w.type], s = cfg.stats[w.rarity] || cfg.stats[Object.keys(cfg.stats)[0]];
-    return { dmg: s.dmg, rate: cfg.fireRate };
+    return { dmg: s.build ?? s.dmg, rate: cfg.fireRate };
 }
 // Segundos que tardaría en romper la pieza con su arma
 export function wallSecs(p, piece, d) {

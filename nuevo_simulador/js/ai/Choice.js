@@ -11,6 +11,7 @@
 // la agresividad.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as Loot from '../Loot.js';
 import * as Heal from './Heal.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -27,7 +28,7 @@ function edge(p, m, f, unaware) {
     if (unaware) v += 0.2;                                       // (primeras balas gratis)
     v += f.numbers * 0.2 - f.nearMe * (0.06 + pick * 0.12);
     if ((p.totalMaterials || 0) < 50) v -= 0.1 + pick * 0.1;     // (sin mats no hay con qué pelear de cerca)
-    if (!p.inventory.shotgun && e.inventory && e.inventory.shotgun) v -= 0.15;
+    if (!p.inventory.shotgun && Loot.gunOf(e, 'SHOTGUN')) v -= 0.15;
     if (typeof p.z === 'number' && typeof e.z === 'number') v += clamp((p.z - e.z) / 4, -1, 1) * 0.12;
     return v;
 }
