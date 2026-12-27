@@ -2,7 +2,7 @@
 // originales de models/naturaleza4/*.bin, que se rehacen con herramientas/naturaleza/rocas.py (Blender).
 // Cada una trae dos detalles, [cerca, lejos], y por vértice la luz que le llega (AO) y el canto gastado.
 // La piedra se pinta en el shader con la misma textura que las laderas del mapa, y lo que mira al cielo lleva
-// musgo, nieve o nada según el material (rockMaterial).
+// musgo, nieve o nada según el material (rockMaterial). La mayoría van sin musgo.
 import * as THREE from 'three';
 import { paintedLayer, PAINT_N } from './PaintedGround.js';
 

@@ -46,7 +46,7 @@ export function placeLedges(env) {
         const sink = 0.72 * k;
         p.set(env.toWorldX(x) - nx * sink * Math.sin(Math.atan(slope)), G(x, y) - sink * Math.cos(Math.atan(slope)), env.toWorldZ(y) - ny * sink * Math.sin(Math.atan(slope)));
         p.sub(s.set(0, h / 2, 0).applyQuaternion(q));                      // (el modelo se apoya en y = 0)
-        out.push({ name, kind: env.isSnow(x, y) || G(x, y) > 27 ? 'snow' : env.isDesert(x, y) ? 'desert' : 'moss', tone: r3, m: new THREE.Matrix4().compose(p, q, s.set(k, k, k)) });
+        out.push({ name, kind: env.isSnow(x, y) || G(x, y) > 27 ? 'snow' : env.isDesert(x, y) ? 'desert' : (r3 * 7.13) % 1 < 0.14 ? 'moss' : 'stone', tone: r3, m: new THREE.Matrix4().compose(p, q, s.set(k, k, k)) });
     }
     return out;
 }
@@ -56,7 +56,7 @@ export function ledgesOf(data) { return placed && placed.data === data ? placed.
 // Para las balas: [{ geo, m }]
 export const ledgeShapes = (data) => ledgesOf(data).map(({ name, m }) => ({ geo: rockGeometry(name)[0], m: m.toArray() }));
 
-const TONES = { moss: ['#ffffff', '#f3efe6'], snow: ['#ffffff', '#f1f3f7'], desert: ['#ffc59f', '#f7bb95'] };
+const TONES = { stone: ['#ffffff', '#f3efe6'], moss: ['#ffffff', '#f3efe6'], snow: ['#ffffff', '#f1f3f7'], desert: ['#ffc59f', '#f7bb95'] };
 export function buildLedges(scene, data) {
     if (holder) { holder.traverse(o => o.isInstancedMesh && o.dispose()); holder.removeFromParent(); }
     holder = new THREE.Group(); holder.name = 'riscos';
