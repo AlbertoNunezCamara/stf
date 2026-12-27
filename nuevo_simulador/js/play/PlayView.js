@@ -5,7 +5,7 @@ import { foreseen, vigiaFree } from '../vigias.js';
 import { gliderFold } from '../Gliders3D.js';
 import * as THREE from 'three';
 import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
-import { isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
+import { GUNS, isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
 import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
 import { SPOT_COORDS, SPOTS, CITY_AREAS } from '../constants_utils.js';
@@ -64,6 +64,11 @@ const placeAt = (x, y) => {
     return best;
 };
 const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+// Retroceso de la cámara al disparar (rad)
+const CAM_KICK = { RIFLE: 0.011, SHOTGUN: 0.065, PISTOL: 0.045 };
+// ¿Ha sido la última bala del cargador de la pistola?
+const lastRound = (p) => p.lastWeaponUsed === 'PISTOL' && !!p._ammo && p._ammo.PISTOL === 0;
 
 export class PlayView extends Viewer3D {
     constructor(container, getMatch, getHuman) {
@@ -724,7 +729,7 @@ export class PlayView extends Viewer3D {
             if (!p.isFlying && !p.isShockwaving) {
                 // Brazos: arma a dos manos que sigue la mirada, retroceso, recarga y golpes de pico
                 const item = a.heldKind;
-                const w = item === 'RIFLE' || item === 'SHOTGUN' ? item : null;
+                const w = isGun(item) ? item : null;
                 const swingAge = now - (p._swingAt || 0);
                 poseUpper(a, {
                     item, swing: sw, dt,
@@ -1576,7 +1581,7 @@ export class PlayView extends Viewer3D {
         const dmg = down ? (o.ko ? 0 : o.total) : o.total - s.total;
         if (dmg > 0.5 && !storm && !(o.ko && s.ko)) Sound.hurt(pan, dmg);
         if (!s.alive) {
-            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, Math.max(0.55, Math.min(0.9, 1.4 / (1 + L / 2.5))), pan);   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
+            if (this.spectating && a && !storm) Sound.shot(a.lastWeaponUsed, L, pan, lastRound(a));   // (con la cámara ya en otro sitio, updateEvents no llega a oír ese disparo)
             Sound.eliminated(pan);
         }
     }
@@ -1585,9 +1590,9 @@ export class PlayView extends Viewer3D {
         const ev = this._ev || (this._ev = { shot: p.lastShotTime || 0, hit: p._lastHit?.at || 0, kill: p._lastKill?.at || 0, build: p._buildAt || 0, swing: p._swingAt || 0, chest: false, total: p.hp + p.shield + (p.extraShield || 0), noiseT: now, hurtAt: 0, numAt: p._lastHit?.at || 0 });
         if ((p.lastShotTime || 0) !== ev.shot) {
             ev.shot = p.lastShotTime;
-            Sound.shot(p.lastWeaponUsed, 1, 0);
-            const sg = p.lastWeaponUsed === 'SHOTGUN';
-            const k = (sg ? 0.065 : 0.011) * (p.ads ? 0.6 : 1);
+            Sound.shot(p.lastWeaponUsed, 0, 0, lastRound(p));
+            const sg = !!(GUNS[p.lastWeaponUsed] || GUNS.RIFLE).kick.flash;   // (escopeta y pistola: fogonazo grande)
+            const k = (CAM_KICK[p.lastWeaponUsed] || CAM_KICK.RIFLE) * (p.ads ? 0.6 : 1);
             this.kick += k;
             this.kickYaw += (Math.random() - 0.5) * k * 0.8;
             const mine = !this.spectating, from = mine && this.muzzleOf(p) ? this._muzzle : null;   // (también para el invitado online, que no simula sus disparos)
@@ -1641,7 +1646,7 @@ export class PlayView extends Viewer3D {
         ev.chest = !!p.isOpeningChest;
         // Recarga, sin munición, cambio de arma, escudo roto, planeador y aterrizaje
         const rl = p._reloadUntil || {};
-        for (const t of ['RIFLE', 'SHOTGUN']) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
+        for (const t of Object.keys(GUNS)) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
         if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
         ev.dry = p._dryAt || 0;
         if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();
@@ -1690,15 +1695,19 @@ export class PlayView extends Viewer3D {
         // Disparos de los demás: volumen por distancia, a izquierda o derecha según de dónde vengan
         const yaw = this.look.yaw;
         const fx = -Math.sin(yaw), fy = -Math.cos(yaw), rx = Math.cos(yaw), ry = -Math.sin(yaw);
-        let heard = 0, newest = ev.noiseT;
+        let newest = ev.noiseT;
+        const shots = [];
         for (const n of match.noises || []) {
             if (n.t <= ev.noiseT) continue;
             if (n.t > newest) newest = n.t;
             if (n.kind !== 'shot' || n.id === p.id) continue;
             const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
-            if (d > 45 || heard++ > 6) continue;
+            shots.push({ n, d, pan: d > 0.01 ? (rx * dx + ry * dy) / d : 0 });
+        }
+        // (si coinciden muchos, los más cercanos; el alcance de cada arma, en Sound.SHOT_R)
+        for (const { n, d, pan } of shots.sort((a, b) => a.d - b.d).slice(0, 7)) {
             const shooter = match.participants.find(o => o.id === n.id);
-            Sound.shot(shooter && shooter.lastWeaponUsed === 'SHOTGUN' ? 'SHOTGUN' : 'RIFLE', Math.max(this.shotAtMe(n, shooter, p, now) ? 0.5 : 0, Math.min(0.9, 1.4 / (1 + d / 2.5))), d > 0.01 ? (rx * dx + ry * dy) / d : 0);
+            Sound.shot(n.weapon || (shooter && shooter.lastWeaponUsed), d, pan, n.last || !!shooter && lastRound(shooter));
         }
         ev.noiseT = newest;
 
@@ -1772,11 +1781,6 @@ export class PlayView extends Viewer3D {
             }
         }
         this.setHtml('pick', this.picks.map(x => `<div style="--c:${x.col}">${x.icon ? x.icon + ' ' : ''}${esc(x.text)}</div>`).join(''));
-    }
-
-    // ¿Ese disparo va a por ti? (se oye bien aunque venga de lejos)
-    shotAtMe(n, shooter, p, now) {
-        return n.target === p.id || !!shooter && p.lastAttacker === shooter && now - (p.lastDamageTime || 0) < 1500;
     }
 
     // Tus pasos, flojitos (los de los demás: EventSounds.steps)

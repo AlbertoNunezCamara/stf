@@ -8,6 +8,7 @@
 // Se usa desde Viewer3D.updateSkins: restore -> (estado) -> stepMotion -> animación -> poseMotion -> plantFeet.
 import * as THREE from 'three';
 import { limbTo } from './Skins3D.js';
+import { GUNS } from './Weapons3D.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const LOCO = new Set(['walk', 'jog', 'sprint', 'crouchWalk']);
@@ -104,7 +105,7 @@ export function poseMotion(a, p, st, dt, now) {
 
     const land = bump(now - m.landAt, 80, 300) * m.land;
     const hit = m.hitAt ? bump(now - m.hitAt, 45, 240) * m.hitK : 0;
-    const shot = now - (p.lastShotTime || 0), kick = shot >= 0 && shot < 260 && a.wpnKind ? bump(shot, 30, 230) * (a.wpnKind === 'SHOTGUN' ? 0.15 : 0.035) : 0;
+    const shot = now - (p.lastShotTime || 0), kick = shot >= 0 && shot < 260 && a.wpnKind ? bump(shot, 30, 230) * ((GUNS[a.wpnKind] || GUNS.RIFLE).kick.torso) : 0;
     const aim = 0.25 + 0.3 * (a.aimS || 0);
     // (x: + hacia delante, z: + hacia su derecha)
     const tx = -m.look * aim + 0.22 * land - kick - 0.4 * hit * Math.cos(m.hitDir), tz = 0.4 * hit * Math.sin(m.hitDir);

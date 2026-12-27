@@ -1,4 +1,4 @@
-// Fusil y escopeta del visor 3D: modelos (models/armas/), dónde van en el cuerpo y cómo se mueven.
+// Fusil, escopeta y pistola del visor 3D: modelos (models/armas/), dónde van en el cuerpo y cómo se mueven.
 // El arma cuelga del cuerpo (no del brazo): se coloca con el cañón apuntando de verdad y luego los dos
 // brazos se estiran hasta la empuñadura y el guardamanos. Unidades del muñeco sin escalar, cañón +Z.
 // El muñeco mira a +Z, así que su derecha es -X: el gatillo lo lleva el brazo armL (x < 0), que además
@@ -7,22 +7,30 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // muzzle: punta del cañón · support: mano de apoyo · load: por donde se recarga · strip: franja de rareza
+// slide: corredera que retrocede al disparar · reach: cuánto más lejos del cuerpo se empuña (la pistola, con los brazos
+// estirados) · kick: retroceso { ms, back (hacia atrás), up (rad), lean (cuerpo), flash (fogonazo grande) }
 // box: los mismos puntos para el arma de cajas (la que se ve si el modelo no carga)
 export const GUNS = {
     RIFLE: {
-        file: 'fusil', moving: 'cargador',
+        file: 'fusil', moving: 'cargador', kick: { ms: 120, back: 0.1, up: 0.1, lean: 0.04, torso: 0.035 },
         muzzle: [0, 0.172, 1.21], support: [0, 0.1, 0.55], load: [0, -0.13, 0.32],
         strip: { pos: [0, 0.178, 0.17], size: [0.17, 0.05, 0.34] },
         box: { muzzle: [0, 0.03, 1.23], support: [0, -0.06, 0.6], load: [0, -0.22, 0.3] },
     },
     SHOTGUN: {
-        file: 'escopeta', moving: 'corredera',
+        file: 'escopeta', moving: 'corredera', kick: { ms: 300, back: 0.24, up: 0.38, lean: 0.13, torso: 0.15, flash: true },
         muzzle: [0, 0.071, 1.235], support: [0, -0.03, 0.59], load: [0, -0.07, 0.24],
         strip: { pos: [0, 0.062, 0.2], size: [0.155, 0.05, 0.27] },
         box: { muzzle: [0, 0.02, 0.98], support: [0, -0.1, 0.55], load: [0, -0.1, 0.2] },
     },
+    PISTOL: {
+        file: 'pistola', moving: 'cargador', slide: 'corredera', reach: 0.15, kick: { ms: 260, back: 0.13, up: 0.45, lean: 0.07, torso: 0.08, flash: true },
+        muzzle: [0, 0.142, 0.73], support: [0.06, -0.035, 0.0], load: [0.02, -0.2, -0.05],
+        strip: { pos: [0, 0.066, 0.45], size: [0.15, 0.028, 0.36] },
+        box: { muzzle: [0, 0.1, 0.62], support: [0.09, -0.06, 0.04], load: [0, -0.2, 0] },
+    },
 };
-export const isGun = (kind) => kind === 'RIFLE' || kind === 'SHOTGUN';
+export const isGun = (kind) => Object.hasOwn(GUNS, kind);
 
 const models = {};
 const loader = new GLTFLoader();
@@ -47,6 +55,7 @@ export function dressGun(item, kind) {
     item.userData.strip = strip;
     item.userData.model = true;
     item.userData.moving = copy.getObjectByName(g.moving) || null;
+    item.userData.slide = (g.slide && copy.getObjectByName(g.slide)) || null;
 }
 
 const points = (item, kind) => (item && item.userData.model ? GUNS[kind] : GUNS[kind].box);
@@ -102,7 +111,7 @@ export function poseWeapon(a, st, now) {
     if (!item) return;
     item.visible = !st.hide;            // trepando o por los aires no se ve
     if (st.hide) return;
-    const pts = points(item, kind), shotgun = kind === 'SHOTGUN';
+    const pts = points(item, kind), shotgun = kind === 'SHOTGUN', pistol = kind === 'PISTOL', gun = GUNS[kind];
     const up = a.aimS || 0, ads = (a.adsS || 0) * up;
     a.runS = (a.runS || 0) + ((st.sprint && up < 0.5 ? 1 : 0) - (a.runS || 0)) * Math.min(1, (st.dt || 0.016) * 10);
     const run = a.runS * (1 - up);
@@ -118,21 +127,26 @@ export function poseWeapon(a, st, now) {
         rx = lerp(rx, 0.4 + bob * 0.08, run); ry = lerp(ry, 1.0, run); rz = lerp(0, -0.25, run);
     }
     if (up > 0.001) {
-        _a.copy(HIP).lerp(ADS, ads).applyAxisAngle(AXIS_X, -pitch).add(PIVOT);
+        _a.copy(HIP).lerp(ADS, ads);
+        _a.z += gun.reach || 0;
+        _a.applyAxisAngle(AXIS_X, -pitch).add(PIVOT);
         _p.lerp(_a, up);
         rx = lerp(rx, pitch, up); ry = lerp(ry, 0, up); rz = lerp(rz, 0, up);
     }
 
     // Retroceso: el arma va hacia atrás y sube el cañón
     const since = now - (st.shotAt || 0);
-    const dur = shotgun ? 300 : 120;
+    const dur = gun.kick.ms;
     if (since >= 0 && since < dur) {
         const k = (1 - since / dur) ** 2 * (1 - 0.4 * ads);
-        _p.z -= (shotgun ? 0.24 : 0.1) * k;
-        rx += (shotgun ? 0.38 : 0.1) * k;
+        _p.z -= gun.kick.back * k;
+        rx += gun.kick.up * k;
     }
     // Corredera de la escopeta después de disparar
     let pump = shotgun && since > 150 && since < 450 ? Math.sin((since - 150) / 300 * Math.PI) : 0;
+
+    // La de la pistola: atrás de golpe y vuelve sola
+    let slide = pistol && since >= 0 && since < 150 ? (since < 35 ? since / 35 : 1 - (since - 35) / 115) : 0;
 
     // Recarga: se ladea el arma; el fusil cambia el cargador y la escopeta mete cartuchos y bombea
     let handLoad = 0, drop = 0, magOut = false, shell = 0;
@@ -149,6 +163,11 @@ export function poseWeapon(a, st, now) {
             handLoad = smooth(Math.min((r - 0.05) / 0.12, (0.85 - r) / 0.1));
             drop = r < 0.5 ? smooth((r - 0.18) / 0.18) : 1 - smooth((r - 0.5) / 0.2);
             magOut = r > 0.36 && r < 0.5;
+            // Pistola: corredera atrás toda la recarga; con el cargador ya dentro se suelta y da un golpe seco
+            if (pistol) {
+                slide = r < 0.84 ? smooth(r / 0.08) : Math.max(0, 1 - (r - 0.84) / 0.03);
+                rx += 0.12 * Math.max(0, 1 - Math.abs(r - 0.88) / 0.04);
+            }
         }
     }
     // Sacar el arma al cambiar
@@ -166,9 +185,11 @@ export function poseWeapon(a, st, now) {
 
     const moving = item.userData.moving;
     if (moving) {
-        moving.position.set(0, shotgun ? 0 : -0.42 * drop, shotgun ? -0.17 * pump : 0);
+        // (el cargador de la pistola baja a lo largo de la empuñadura, que va inclinada)
+        moving.position.set(0, shotgun ? 0 : -0.42 * drop, shotgun ? -0.17 * pump : pistol ? -0.1 * drop : 0);
         moving.visible = !magOut;
     }
+    if (item.userData.slide) item.userData.slide.position.z = -0.085 * slide;
 
     // Manos: la del gatillo en la empuñadura; la otra en el guardamanos (o recargando)
     _r.set(0, -0.05, -0.02).applyQuaternion(item.quaternion).add(_p);
@@ -190,7 +211,9 @@ export function poseWeapon(a, st, now) {
 export function aimedMuzzle(a, kind, pitch, ads, out) {
     const item = a.held[kind];
     pitch = Math.max(-1.1, Math.min(1.1, pitch || 0));
-    out.copy(ads ? ADS : HIP).add(_a.fromArray(points(item, kind).muzzle)).applyAxisAngle(AXIS_X, -pitch).add(PIVOT).add(a.body.position);
+    out.copy(ads ? ADS : HIP);
+    out.z += GUNS[kind].reach || 0;
+    out.add(_a.fromArray(points(item, kind).muzzle)).applyAxisAngle(AXIS_X, -pitch).add(PIVOT).add(a.body.position);
     a.group.updateMatrixWorld(true);
     return out.applyMatrix4(a.group.matrixWorld);
 }

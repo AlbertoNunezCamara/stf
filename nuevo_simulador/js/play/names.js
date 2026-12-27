@@ -3,6 +3,7 @@ export const ITEM_NAMES = {
     PICKAXE: 'Piqueta',
     RIFLE: 'Fusil de asalto',
     SHOTGUN: 'Escopeta de corredera',
+    PISTOL: 'Pistola Carpetazo',
     MINI_SHIELD: 'Mini escudo',
     BIG_SHIELD: 'Escudo grande',
     MEDKIT: 'Botiquín',
@@ -12,13 +13,13 @@ export const ITEM_NAMES = {
 };
 
 export const ITEM_ICONS = {
-    PICKAXE: '⛏️', RIFLE: '🔫', SHOTGUN: '💥', MINI_SHIELD: '🧪', BIG_SHIELD: '🔋',
+    PICKAXE: '⛏️', RIFLE: '🔫', SHOTGUN: '💥', PISTOL: '🔫', MINI_SHIELD: '🧪', BIG_SHIELD: '🔋',
     MEDKIT: '🩹', BANDAGE: '🩹', CHUG_SPLASH: '⚗️', SHOCKWAVE: '🌀',
 };
 
 // Dibujos propios de armas y consumibles (img/items); el pico sigue con su emoji
 const ITEM_IMG = {
-    RIFLE: 'rifle', SHOTGUN: 'shotgun', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
+    RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistol', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
     MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
     // Munición (fusil / escopeta) y materiales
     AMMO_RIFLE: 'municion_mediana', AMMO_SHOTGUN: 'cartuchos', wood: 'madera', stone: 'piedra', metal: 'metal',

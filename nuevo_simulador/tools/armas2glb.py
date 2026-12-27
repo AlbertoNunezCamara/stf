@@ -4,7 +4,7 @@
 
 Cada GLB queda en las unidades del muñeco (sin escalar por CHAR_SCALE), con el cañón hacia +Z,
 arriba +Y y el origen en la empuñadura. Un solo material con color por vértice (1 llamada de dibujo
-por pieza) y la pieza que se mueve aparte: "cargador" (fusil) o "corredera" (escopeta).
+por pieza) y las piezas que se mueven aparte: "cargador" (fusil y pistola) y "corredera" (escopeta y pistola).
 Los puntos de la boca del cañón, apoyos, etc. están en js/Weapons3D.js.
 """
 import json
@@ -13,11 +13,30 @@ import os
 import struct
 import sys
 
-# archivo de salida: (modelo, escala, ensanche, empuñadura (x, y) en el OBJ, pieza móvil (nombre, x, material))
+# archivo de salida: (modelo, escala, ensanche, empuñadura (x, y) en el OBJ, pieza móvil (nombre, x, material, y))
 ARMAS = {
     'fusil': ('AssaultRifle2_1', 0.33, 1.4, (-0.06, 0.10), ('cargador', (0.6, 1.25), None, (-0.8, 0.40))),
     'escopeta': ('Shotgun_3', 0.29, 1.7, (0.05, -0.03), ('corredera', (1.6, 2.6), 'Wood', (-0.3, 0.2))),
+    'pistola': ('Pistol_6', 0.33, 1.5, (-0.08, 0.15), ('corredera', (-0.32, 2.08), None, (0.41, 0.8))),
 }
+# El cargador de la pistola va dentro de la empuñadura y el pack no lo trae: una caja a lo largo de su eje.
+# (y de abajo, y de arriba, medio fondo, medio grosor, color)
+CARGADORES = {'pistola': [(-0.44, 0.22, 0.085, 0.075, (0.42, 0.42, 0.45)), (-0.49, -0.43, 0.15, 0.1, (0.1, 0.1, 0.11))]}
+
+
+def cargador(archivo, verts, mats):
+    caras = []
+    for n, (y0, y1, fx, fz, color) in enumerate(CARGADORES.get(archivo, [])):
+        i = len(verts)
+        for y in (y0, y1):
+            cx = -0.13 + (y + 0.38) * 0.235
+            verts += [(cx - fx, y, -fz), (cx + fx, y, -fz), (cx + fx, y, fz), (cx - fx, y, fz)]
+        mats[f'cargador{n}'] = color
+        for f in ((0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)):
+            caras.append(([i + k for k in f], f'cargador{n}'))
+    return caras
+
+
 BRILLO = 1.6   # los colores del pack son casi negros: se aclaran un poco para que se lean en el juego
 
 
@@ -134,11 +153,14 @@ def main():
             es_movil = (min(xs) >= x0 and max(xs) <= x1 and min(ys) >= y0 and max(ys) <= y1
                         and (material is None or all(m == material for _, m in grupo)))
             (pieza if es_movil else cuerpo).extend(grupo)
+        mag = cargador(archivo, verts, mats)
         # OBJ: cañón +X, ancho Z  ->  juego: cañón +Z, ancho X (giro, sin espejar)
         nuevos = [(-z * escala * ancho, (y - gy) * escala, (x - gx) * escala) for x, y, z in verts]
         partes = [('cuerpo', malla(nuevos, cuerpo, mats))]
         if pieza:
             partes.append((movil, malla(nuevos, pieza, mats)))
+        if mag:
+            partes.append(('cargador', malla(nuevos, mag, mats)))
         ruta = os.path.join(salida, archivo + '.glb')
         escribir_glb(ruta, partes)
         todos = [v for _, (p, _, _) in partes for v in p]
