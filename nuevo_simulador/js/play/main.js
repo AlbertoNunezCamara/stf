@@ -24,7 +24,7 @@ function playerCount() {
 const $ = (id) => document.getElementById(id);
 
 let match = null, human = null, view = null, loop = null, ended = false;
-// Partida online de 2 (js/play/net/): net.host = este navegador ejecuta la partida y la manda;
+// Partida online (js/play/net/): net.host = este navegador ejecuta la partida y la manda (sala de hasta 3 invitados);
 // net.guest = este navegador solo la recibe y dibuja (no llama a match.update)
 const net = { host: null, guest: null };
 
@@ -65,10 +65,12 @@ function startMatch() {
     try { localStorage.setItem('stf_play_name', name); } catch (e) { /* sin almacenamiento */ }
     // Con spot elegido salta y cae solo, como los bots; si no, salta con Espacio
     const meData = { id: HUMAN_ID, nombre: name, microGame: 80, macroGame: 80, gameSens: 80, spot: chosenSpot() };
-    const guestData = net.host && net.host.guest ? [net.host.guestPlayerData()] : [];
+    const guestData = net.host && net.host.guest ? net.host.playersData() : [];
     let n = playerCount();
     if ($('duo') && $('duo').checked && n % 2) n = n < MAX_PLAYERS ? n + 1 : n - 1;   // (en dúos, por parejas)
     try { localStorage.setItem('stf_play_players', String(n)); } catch (e) { /* nada */ }
+    // (con invitados: que quepan todos y, en dúos, que haya un bot para cada uno por si va sin pareja)
+    if (guestData.length) n = Math.max(n, (1 + guestData.length) * ($('duo') && $('duo').checked ? 2 : 1));
     const records = [...pickBots(n - 1 - guestData.length), meData, ...guestData];
     const players = records.map(j => new Player(j));
     const me = players.find(p => p.id === HUMAN_ID);
@@ -80,7 +82,8 @@ function startMatch() {
     const duo = !!($('duo') && $('duo').checked);
     try { localStorage.setItem('stf_play_duo', duo ? '1' : ''); } catch (e) { /* nada */ }
     let teams = null;
-    if (duo) {
+    if (duo && net.host && net.host.guest) teams = net.host.makeTeams(players, me);   // (online: cada uno con quien ha elegido en la sala, o con un bot)
+    else if (duo) {
         teams = [new Team(1, me, bots[0], me.spot || null)];
         for (let i = 1; i + 1 < bots.length; i += 2) teams.push(new Team(teams.length + 1, bots[i], bots[i + 1], bots[i].spot || null));
     }

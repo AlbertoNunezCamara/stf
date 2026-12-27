@@ -40,7 +40,7 @@ export class GuestSession {
     }
 
     send(o) { if (!this.closed) this.link.send(o); }
-    hello(name, spot) { this.send({ t: 'hello', name, spot }); }
+    hello(name, spot, token = null) { this.send({ t: 'hello', name, spot, token }); }
     stopLoops() { clearInterval(this.pingT); clearInterval(this.stT); }
     close() { this.stopLoops(); this.link.close(); }
 
@@ -54,7 +54,7 @@ export class GuestSession {
             return;
         }
         if (m.t === 'feed') return this.onFeed(m.text);
-        if (m.t === 'full') return this.onStatus('La sala ya tiene dos jugadores');
+        if (m.t === 'full') return this.onStatus('La sala está llena');
         if (this.onExtra) this.onExtra(m);
     }
 

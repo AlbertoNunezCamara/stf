@@ -12,7 +12,7 @@ import { areaOf, inPoly } from './townAreas.js';
 const MAX_GAP = 5;              // 40 m
 const REVIEW_CHANCE = 0.35;     // tras cada partida, probabilidad de mirar si puede añadir un segundo spot
 
-const isHuman = (p) => !!p && (p.id === 999999 || p.id === 999998 || p.isHuman);
+const isHuman = (p) => !!p && (p.id >= 999996 && p.id <= 999999 || p.isHuman);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ovrOf = (p) => p?.ovr ?? Math.round(((p?.microGame ?? p?.baseMicro ?? 50) + (p?.macroGame ?? p?.baseMacro ?? 50) + (p?.gameSens ?? p?.baseGameSens ?? 50)) / 3);
 const aggrOf = (p) => (typeof p?.stats?.aggression === 'number' ? p.stats.aggression : 50);
