@@ -29,6 +29,35 @@ const LOAD = 0.6, STEPS = 20, COST_KEY = 'stf_play_ms_paso';
 let stepMs = 6;
 try { stepMs = Number(localStorage.getItem(COST_KEY)) || stepMs; } catch (e) { /* sin almacenamiento */ }
 
+// ---------- Una partida del torneo que se va a otro hilo (las de aquí y las de play/awayMatch.js) ----------
+// Lo que necesita para jugarla: la partida en texto, sus jugadores enteros y los totales de los demás
+export function packMatch(s, m, json = matchJson(m)) {
+    const mem = Lessons.memory(), lessons = {}, players = m.participants.map(p => p.globalPlayer).filter(Boolean);
+    players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
+    return {
+        id: m.id, json, at: Date.now(), lessons, players: players.map(light),
+        teams: m.teamsInMatch ? m.teamsInMatch.map(t => ({ ...light(t), player1: null, player2: null, p1: t.player1.id, p2: t.player2.id })) : null,
+        all: s.allPlayers.flatMap(p => [p.id, p.totalPoints || 0, p.totalKills || 0, p.totalWins || 0, p.gamesPlayed || 0, p.baseMicro || 0]),
+    };
+}
+// Reglas y ajustes del torneo (algunos se cambian en directo)
+export const simConf = (s) => ({
+    sim: { lobbyType: s.lobbyType, presetId: s.presetId, maxGames: s.maxGames, totalGames: s.totalGames || 0, maxTime: s.maxTime, startTime: s.startTime, isDuos: s.isDuos, rebootMode: s.rebootMode, reload: !!s.reload, scoring: s.scoring },
+    cutoffTop: globalThis.getCutoffTop ? globalThis.getCutoffTop() : 0, cuts: globalThis.getCutoffs ? globalThis.getCutoffs() : null,
+});
+// Lo que cuenta su hilo (workerEnv.matchNews), a los jugadores y equipos del torneo
+export function addTotals(r, get) {
+    for (const [kind, id, c] of r.ch || []) {
+        const o = get(kind, id);
+        if (!o) continue;
+        for (const k in c) {
+            if (k === '$h') o.matchHistory.unshift(...c.$h);
+            else if (k === 'bestWinKills' || k === 'longestKill') o[k] = Math.max(o[k] || 0, c[k]);
+            else o[k] = (o[k] || 0) + c[k];
+        }
+    }
+}
+
 // Ficha de una partida que se juega en un hilo (o que ha acabado en él)
 class Remote {
     constructor(m, thread) {
@@ -117,21 +146,15 @@ export class LiveThreads {
 
     // Manda una partida de la página al hilo que menos lleve (o la hace ligera, si no caben más)
     send(m) {
-        if (!this.ready || this.dead || m._thin || m.phaseIndex === -1 || this.watched(m)) return false;
+        if (!this.ready || this.dead || m._thin || (globalThis.__away && globalThis.__away.has(m)) || m.phaseIndex === -1 || this.watched(m)) return false;
         const s = this.sim, i = s.activeMatches.indexOf(m);
         if (i < 0) return false;
         if (!(m.tickNo > 200) && !this.fits()) { s.activeMatches[i] = new QuickLive(s, m); return true; }   // (solo recién empezada)
         if (!this.workers.length) return false;
         const x = this.workers.reduce((a, b) => b.n < a.n ? b : a);
-        const json = matchJson(m), mem = Lessons.memory(), lessons = {};
-        const players = m.participants.map(p => p.globalPlayer).filter(Boolean);
-        players.forEach(p => { if (mem[p.id]) lessons[p.id] = mem[p.id]; });
+        const pack = packMatch(s, m), json = pack.json;
         this.config();
-        x.w.postMessage({
-            t: 'add', id: m.id, json, at: Date.now(), lessons, players: players.map(light),
-            teams: m.teamsInMatch ? m.teamsInMatch.map(t => ({ ...light(t), player1: null, player2: null, p1: t.player1.id, p2: t.player2.id })) : null,
-            all: s.allPlayers.flatMap(p => [p.id, p.totalPoints || 0, p.totalKills || 0, p.totalWins || 0, p.gamesPlayed || 0, p.baseMicro || 0]),
-        });
+        x.w.postMessage({ t: 'add', ...pack });
         if (!x.n) x.at = Date.now();
         x.n++;
         const r = s.activeMatches[i] = new Remote(m, x);
@@ -181,13 +204,8 @@ export class LiveThreads {
     behind() { const t = Date.now(); return this.ready && this.workers.some(x => x.n && t - x.at > MAX_LAG); }
     shift(d) { for (const x of this.workers) { x.at += d; x.w.postMessage({ t: 'shift', d }); } }
 
-    // Reglas y ajustes del torneo (algunos se cambian en directo)
     config() {
-        const s = this.sim;
-        const conf = {
-            sim: { lobbyType: s.lobbyType, presetId: s.presetId, maxGames: s.maxGames, totalGames: s.totalGames || 0, maxTime: s.maxTime, startTime: s.startTime, isDuos: s.isDuos, rebootMode: s.rebootMode, reload: !!s.reload, scoring: s.scoring },
-            cutoffTop: globalThis.getCutoffTop ? globalThis.getCutoffTop() : 0, cuts: globalThis.getCutoffs ? globalThis.getCutoffs() : null,
-        };
+        const conf = simConf(this.sim);
         const key = JSON.stringify(conf);
         if (key === this.confKey) return;
         this.confKey = key;
@@ -220,15 +238,7 @@ export class LiveThreads {
         const s = this.sim, m = s.activeMatches.find(q => q.id === r.id);
         if (!this._byId || this._byIdN !== s.allPlayers.length) { this._byId = new Map(s.allPlayers.map(p => [p.id, p])); this._byIdN = s.allPlayers.length; }
         const get = (k, id) => k === 't' ? s.teams.find(t => t.id === id) : this._byId.get(id);
-        for (const [kind, id, c] of r.ch || []) {
-            const o = get(kind, id);
-            if (!o) continue;
-            for (const k in c) {
-                if (k === '$h') o.matchHistory.unshift(...c.$h);
-                else if (k === 'bestWinKills' || k === 'longestKill') o[k] = Math.max(o[k] || 0, c[k]);
-                else o[k] = (o[k] || 0) + c[k];
-            }
-        }
+        addTotals(r, get);
         if (m && m._thin) {
             const st = new Map(r.st.map(q => [q[0], q]));
             for (const p of m.participants) { const q = st.get(p.id); if (q) { p.alive = q[1] === 1; p.respawn = q[1] === 2 ? { left: q[3] } : null; p.kills = q[2]; p.landSpot = q[4]; } }

@@ -159,6 +159,7 @@ export class Simulation {
         this.endHold();
         this.isPaused = true;
         this.pauseStartTime = Date.now();
+        globalThis.__away?.pause(this, true);
         Clock.release();
     }
 
@@ -166,6 +167,7 @@ export class Simulation {
         if (!this.isRunning || !this.isPaused) return;
         this.isPaused = false;
         this.shiftAll(Date.now() - this.pauseStartTime);
+        globalThis.__away?.pause(this, false);
     }
 
     // El rato que el torneo ha estado parado no cuenta
@@ -233,11 +235,13 @@ export class Simulation {
 
     loop() {
         const speed = this.effectiveSpeed();
+        if (speed > 1) globalThis.__away?.back(this);   // (a cámara rápida, todas con el reloj del torneo: en la página)
         this.startThreads();
         if (this.isRunning && !this.isPaused && this.holding()) return;
         if (speed <= 1 || !this.isRunning || this.isPaused) {
             Clock.release(); this.realSpeed = 1; this.tick();
             if (this.threads && this.isRunning && !this.isPaused) this.threads.step();
+            if (this.isRunning && !this.isPaused) globalThis.__away?.step(this);   // (las de las personas, cada una en su hilo: play/awayMatch.js)
             return;
         }
         if (this.threads && this.threads.behind()) { this.paint(); return; }   // (se espera a los hilos)

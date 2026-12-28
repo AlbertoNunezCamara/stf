@@ -11,6 +11,7 @@
 import * as Human from '../Human.js';
 import { World } from '../../World.js';
 import * as Reload from '../../Reload.js';
+import * as Builds from '../../Builds.js';
 import * as Duo from '../../ai/Duo.js';
 import { KeyedDiff, PiecesDiff, mapKey } from './Sync.js';
 
@@ -31,6 +32,10 @@ const UNDER_OK = new Set(['_lastHit', '_lastKill', '_lastKnock', '_swingAt', '_v
 // (partida en un hilo de este mismo ordenador, play/localWorker.js: no hay red que ahorrar y va todo lo que se dibuja)
 export const seeAll = () => { for (const f of ['_airV', '_splash', '_lookAt', '_fall', '_landedAt']) UNDER_OK.add(f); };
 const playerFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || UNDER_OK.has(f));
+// (para la página de este mismo ordenador: también lo que solo se dibuja y lo que cuenta para las estadísticas)
+const HERE = new Set([...UNDER_OK, '_airV', '_splash', '_lookAt', '_fall', '_landedAt']);
+const HERE_SKIP = ['brain', 'globalPlayer', 'teamRef', 'teammate', 'input', 'netSend'];
+const hereFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || HERE.has(f));
 const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k in o) r[k] = typeof o[k] === 'number' ? Math.floor(o[k]) : o[k]; return r; };
 
 // Estado del invitado que manda su navegador (su movimiento es suyo)
@@ -38,6 +43,10 @@ const STATE_FIELDS = ['x', 'y', 'z', 'airZ', 'isFlying', 'glider', 'airborne', '
     '_vel', 'lookYaw', 'ads', 'buildMat', 'rampRot', 'buildMode', '_aimRay', 'finalTargetX', 'finalTargetY'];
 
 const HELD_SKIP = new Set(['x', 'y', 'z', 'airborne', 'vz', '_vel']);
+
+// Partidas que se juegan en su propio hilo (play/awayMatch.js): match -> quien la lleva desde aquí. Las conexiones
+// de sus invitados siguen en la página, que solo pasa los mensajes de un lado a otro
+export const away = new WeakMap();
 
 const MAX_BUFFER = 512 * 1024;   // si el canal va atascado, se salta instantáneas (las diferencias se acumulan)
 
@@ -70,6 +79,8 @@ export class HostSession {
         if (!m || typeof m !== 'object') return;
         if (m.t === 'hello') { this.guest = { name: String(m.name || 'Invitado').slice(0, 18), spot: m.spot || null, duo: m.duo || null, token: m.token || null }; onHello(this.guest); return; }
         if (m.t === 'ping') { this.send({ t: 'pong', c: m.c, h: Date.now() }); return; }
+        const far = this.match && away.get(this.match);
+        if (far && (m.t === 'st' || m.t === 'c')) { far.hear(this, m); return; }
         if (m.t === 'st') { this.applyState(m); return; }
         if (m.t === 'c') { this.command(m); return; }
         if (this.onExtra) this.onExtra(m);
@@ -87,6 +98,8 @@ export class HostSession {
         World.doors?.ensure?.();   // (aunque aquí no haya vista 3D, sus puertas se abren)
         this.match = match;
         this.gp = match.participants.find(p => p.id === this.pid) || null;
+        const far = away.get(match);
+        if (far) { far.join(this, roster); return; }
         // Vuelve a una partida en la que ya jugaba (se cortó y la llevaba la IA): sigue con lo que tenía
         // (makeHuman le vaciaría los cargadores y la munición y arreglaría todo el mapa)
         if (this.gp && !this.gp.isHuman) {
@@ -102,7 +115,7 @@ export class HostSession {
         const feed = feedOf(match);
         flush(feed, match, true);
         this.own = null;            // (diferencias propias solo si su conexión se atasca: ver flush)
-        feed.subs.add(this);
+        feed.subs.add(this); feed.all.add(this);
         this.send({
             t: 'start', now: Date.now(), guestId: this.pid, matchId: match.id,
             roster: records, scoring: match.scoring, snap: new Diffs(match).snapshot(match), vans: match.rebootVans,
@@ -114,14 +127,26 @@ export class HostSession {
         });
     }
 
+    // La partida cambia de hilo (o vuelve): sigue por donde iba, sin empezar otra vez. all: la página de este mismo
+    // ordenador, que la guarda y la enseña (se lleva también lo que a un invitado no le hace falta)
+    resume(match, all = false) {
+        this.match = match;
+        this.gp = match.participants.find(p => p.id === this.pid) || null;
+        if (this.gp && !this.gp.input) this.gp.input = { dx: 0, dy: 0, sprint: false, jump: false };
+        if (all) { this.own = new Diffs(match, true); this.own.told = match.events.length; return; }
+        this.own = null;
+        const feed = feedOf(match);
+        feed.subs.add(this); feed.all.add(this);
+    }
+
     // Cada tick de la partida (main.js, tras match.update). Con varios invitados en la misma partida,
     // las diferencias se calculan una vez y van a todos (la primera llamada del tick las manda)
     tick(force = false) {
-        if (!this.match || this.closed) return;
+        if (!this.match || this.closed || away.has(this.match)) return;
         if (!this.own) { flush(feedOf(this.match), this.match, force); return; }
         if ((this.link.bufferedAmount || 0) > MAX_BUFFER) return;   // (se acumulan: van todas juntas luego)
         const s = this.own.snapshot(this.match);
-        if (s) { this.send(s); this.stats.msgs++; this.stats.bytes += JSON.stringify(s).length; }
+        if (s) { this.send(s); this.stats.msgs++; if (!this.own.all) this.stats.bytes += JSON.stringify(s).length; }
     }
 
     applyState(st) {
@@ -174,10 +199,11 @@ export class HostSession {
 // Diferencias de una partida (instantáneas 's'): lo que ha cambiado desde la anterior. Con estado
 // nuevo (new Diffs) la primera es el estado completo.
 class Diffs {
-    constructor(match) {
+    constructor(match, all = false) {
+        this.all = all; this.told = 0;
         // El equipo (Team) es una clase y no viaja: va su resumen, para los puntos del dúo en el HUD
         const team = (t) => t && { id: t.id, totalPoints: t.totalPoints, matchId: match.id, matchHistory: t.matchHistory.filter(h => h.matchId === match.id) };
-        this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints, teamRef: team });
+        this.pDiff = new KeyedDiff(all ? HERE_SKIP : PLAYER_SKIP, { materials: ints, teamRef: team });
         this.mDiff = new KeyedDiff();
         this.bDiff = new PiecesDiff();
         this.lDiff = new KeyedDiff();
@@ -199,14 +225,17 @@ class Diffs {
         const s = { t: 's' };
         let any = false;
         const put = (k, v) => { if (v) { s[k] = v; any = true; } };
-        put('P', this.pDiff.diff(m.participants, p => p.id, playerFields));
+        put('P', this.pDiff.diff(m.participants, p => p.id, this.all ? hereFields : playerFields));
         const md = this.mDiff.diff([{
             phaseIndex: m.phaseIndex, phaseState: m.phaseState, lastPhaseChange: m.lastPhaseChange,
             storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0, vigias: m.vigias, bullets: m.bullets, noises: m.noises,
             ...(m.reload ? { reloadOff: !!m.reload.off } : {}),   // Reload: ya no se reaparece
             ...(window.sim && window.sim.winners ? { winsLeft: window.sim.winners.seats - window.sim.winners.done.length } : {}),   // Winners Cup
+            ...(this.all ? { deadIds: m.deadPlayers.map(p => p.id), tickNo: m.tickNo, startTime: m.startTime, lastUpdateTime: m.lastUpdateTime, zoneHistory: m.zoneHistory, bounty: m.bounty, _chestsPlaced: m._chestsPlaced } : {}),
         }], () => 'm');
         if (md && md.ch.m) put('m', md.ch.m);
+        // (el registro de la partida, solo lo nuevo: lo último va primero)
+        if (this.all && m.events.length > this.told) { put('E', m.events.slice(0, m.events.length - this.told)); this.told = m.events.length; }
         const aliveKey = m.alivePlayers.map(p => p.id).join(',');
         if (aliveKey !== this.aliveKey) { this.aliveKey = aliveKey; put('alive', m.alivePlayers.map(p => p.id)); }
         put('B', this.bDiff.diff(m.builds || [], q => q.id));
@@ -225,9 +254,12 @@ const feeds = new WeakMap();
 const TICK_GAP = 25;   // ms
 function feedOf(match) {
     let f = feeds.get(match);
-    if (!f) feeds.set(match, f = { diffs: new Diffs(match), subs: new Set(), at: 0 });
+    if (!f) feeds.set(match, f = { diffs: new Diffs(match), subs: new Set(), all: new Set(), at: 0 });
     return f;
 }
+// Los invitados que están jugando una partida
+export const sessionsOf = (match) => [...feedOf(match).all].filter(h => !h.closed && h.match === match);
+export const resetFeed = (match) => { feeds.delete(match); };   // (lo siguiente que se mande es el estado completo)
 function flush(feed, match, force = false) {
     const now = performance.now();
     if (!force && now - feed.at < TICK_GAP) return;
@@ -242,6 +274,21 @@ function flush(feed, match, force = false) {
     if (!s || !feed.subs.size) return;
     const bytes = JSON.stringify(s).length;
     for (const h of feed.subs) { h.send(s); h.stats.msgs++; h.stats.bytes += bytes; }
+}
+
+// Mapa roto y puertas abiertas, para que un hilo siga desde ahí (los aplica applyWorld)
+export const worldNow = () => ({ O: objDamage(), W: mapDamage() });
+export function applyWorld(w) {
+    for (const d of w.O) { const ob = World.objects[d.k]; if (ob && ob.alive) World.damageObject(ob, d.hp < 0 ? 1e9 : ob.hp - d.hp); }
+    const by = new Map(World.mapMatch.builds.map(q => [mapKey(q), q])), doors = new Map([...(World.doors?.list() || [])].map(d => [d.q, d]));
+    for (const c of w.W) {
+        const q = by.get(c.k);
+        if (!q) continue;
+        if (c.hp < 0) { Builds.damageMap(q, 1e9); continue; }
+        q.hp = c.hp;
+        const d = c.door && doors.get(q);
+        if (d && !d.open) World.doors.toggle(d, null, c.door);
+    }
 }
 
 // Objetos del mapa (árboles, rocas, coches...) dañados (hp) o rotos (-1). Su id es el mismo en los dos

@@ -14,6 +14,7 @@ import { Team } from '../Team.js';
 import { reloadRules } from '../reloadRules.js';
 import { gpuNotice } from '../gpuNotice.js';
 import * as LocalGame from './localGame.js';
+import './awayMatch.js';   // (la partida con invitados, en su hilo)
 
 const HUMAN_ID = 999999;
 const BOTS = 15;                 // (por defecto: el jugador elige cuántos hay en la partida)
@@ -100,7 +101,6 @@ async function enter() {
     }
     const reload = $('mode-reload').checked;   // modo Reload: se muere y se vuelve (js/Reload.js)
     try { localStorage.setItem('stf_play_mode', reload ? 'reload' : ''); } catch (e) { /* nada */ }
-    // (con invitados en la sala, la partida va en la página, como siempre)
     if (!guestData.length) {
         setStatus('Preparando la partida…');
         const ok = await LocalGame.prepare();
@@ -119,7 +119,11 @@ async function enter() {
     match = createMatch({ id: 1, players, allPlayers: players, scoring, rebootMode: false, teams, reload });
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
-    if (guestData.length) net.host.begin(match, { hostId: HUMAN_ID, records });
+    if (guestData.length) {
+        net.host.begin(match, { hostId: HUMAN_ID, records });
+        // Con invitados en la sala también va en su hilo (awayMatch.js); si no se puede, en la página
+        if (await LocalGame.prepare()) { globalThis.__away.give(LocalGame.lend()); globalThis.__away.start(window.sim, match); }
+    }
     lookAhead();
     beginPlay();
 }

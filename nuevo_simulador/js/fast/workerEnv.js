@@ -47,3 +47,38 @@ export function changes(o, last) {
     if (add > 0) { (c || (c = {})).$h = o.matchHistory.slice(0, add); last.h = o.matchHistory.length; }
     return c;
 }
+
+// Una partida del torneo que llega en texto (LiveThreads.packMatch), montada para jugarla aquí. sim = el torneo de
+// mentira de este hilo. Devuelve { match, track, mem, back }: lo que hace falta para ir contando lo que cambia
+export function joinMatch(L, rehydrate, sim, m) {
+    const mem = L.Lessons.memory();
+    Object.assign(mem, m.lessons);
+    // (los demás del torneo, solo con sus totales; los de esta partida, enteros)
+    const byId = new Map(m.players.map(p => [p.id, p])), all = [];
+    for (let i = 0; i < m.all.length; i += 6) {
+        const id = m.all[i];
+        all.push(byId.get(id) || { id, totalPoints: m.all[i + 1], totalKills: m.all[i + 2], totalWins: m.all[i + 3], gamesPlayed: m.all[i + 4], baseMicro: m.all[i + 5] });
+    }
+    sim.allPlayers = all;
+    const teams = (m.teams || []).map(t => ({ ...t, player1: byId.get(t.p1), player2: byId.get(t.p2) }));
+    const x = { mem: new Map(m.players.map(p => [p.id, JSON.stringify(mem[p.id])])), back: [] };
+    x.match = rehydrate(JSON.parse(m.json), { allPlayers: all, teams, returnToQueue: (who, info) => x.back.push({ id: who.id, info: info || null }) }, byId);
+    if (sim.scoring) x.match.scoring = sim.scoring;
+    x.track = [...m.players.map(p => ['p', p]), ...teams.map(t => ['t', t])].map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));
+    return x;
+}
+// Lo que ha cambiado en ella desde la última vez: totales, quién vuelve a la cola y lo que han aprendido los bots
+export function matchNews(L, x, now) {
+    const { match } = x, end = match.phaseIndex === -1, r = { id: match.id, end }, mem = L.Lessons.memory();
+    // Al caer, saca ya sus conclusiones (ai/Lessons.js): su próxima partida puede ir en otro hilo
+    if (x.back.length) { match._lessonsAt = 0; L.Lessons.sweep(match, now); }
+    for (const q of x.track) { const c = changes(q.o, q.last); if (c) (r.ch || (r.ch = [])).push([q.k, q.o.id, c]); }
+    if (x.back.length || end) {
+        for (const [id, was] of x.mem) {
+            const j = JSON.stringify(mem[id]);
+            if (j !== was) { x.mem.set(id, j); (r.lessons || (r.lessons = {}))[id] = mem[id]; }
+        }
+        r.back = x.back; x.back = [];
+    }
+    return r;
+}
