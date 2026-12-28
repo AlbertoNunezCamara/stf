@@ -9,6 +9,7 @@ import { doorsCopy } from '../townDoors.js';
 import { createMatch } from '../matchFactory.js';
 import { Team } from '../Team.js';
 import * as Lessons from '../ai/Lessons.js';
+import * as Loot from '../Loot.js';
 import { GuestSession } from './net/Guest.js';
 
 const START_MS = 15000, DEAD_MS = 5000;   // lo que se espera a que arranque; sin noticias en este rato, se da por parado
@@ -18,21 +19,28 @@ let worker = null, starting = null;
 export function prepare() {
     return starting || (starting = open().catch((err) => { console.warn('[partida] sin hilo:', err); drop(); return false; }));
 }
+// (con invitados en la sala lo usa awayMatch.js)
+export function lend() { const w = worker; worker = null; return w; }
 function drop() { if (worker) worker.terminate(); worker = null; }
 async function open() {
-    if (new URLSearchParams(location.search).has('sinhilo') || typeof Worker === 'undefined') return false;
+    if (!usable()) return false;
+    worker = await openWorker();
+    return true;
+}
+export const usable = () => typeof Worker !== 'undefined' && !new URLSearchParams(location.search).has('sinhilo');
+export async function openWorker() {
     const world = await worldCopy(), doors = doorsCopy();
-    worker = new Worker(new URL('./localWorker.js', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./localWorker.js', import.meta.url), { type: 'module' });
     await new Promise((ok, no) => {
-        const t = setTimeout(() => no(new Error('El hilo de la partida tarda demasiado en arrancar')), START_MS);
+        const t = setTimeout(() => { worker.terminate(); no(new Error('El hilo de la partida tarda demasiado en arrancar')); }, START_MS);
         worker.onmessage = ({ data }) => { if (data.t === 'ready') { clearTimeout(t); ok(); } else if (data.t === 'error') { clearTimeout(t); no(new Error(data.error)); } };
         worker.onerror = (e) => { clearTimeout(t); no(new Error(e.message || 'No arranca el hilo de la partida')); };
         worker.postMessage({ t: 'init', world, doors });
     });
-    return true;
+    return worker;
 }
 
-class LocalSession extends GuestSession {
+export class LocalSession extends GuestSession {
     constructor(link, opts) {
         super(link, opts);
         this.samples = [{ rtt: 0, off: 0 }];   // (mismo ordenador, mismo reloj)
@@ -57,12 +65,28 @@ class LocalSession extends GuestSession {
     }
     build(msg) {
         super.build(msg);
+        this.runLoops();
+    }
+    runLoops() {
         clearInterval(this.stT);
         this.stT = setInterval(() => { this.sendState(); this.syncDoors(); }, 50);   // (con la pestaña oculta)
         const step = () => { if (this.closed) return; this.sendState(); this.raf = requestAnimationFrame(step); };
         this.raf = requestAnimationFrame(step);
     }
     stopLoops() { super.stopLoops(); cancelAnimationFrame(this.raf); }
+
+    // ¿Mueve la vista a tu jugador? Si no se dibuja (vista cerrada, pestaña oculta), lo mueve la partida, como los tuyos
+    // de siempre (Human.tick), y aquí se copia dónde está
+    driven() { return !!this.me && Date.now() - (this.me._frameAt || 0) < 250; }
+    sendState() {
+        const p = this.me;
+        if (this.driven()) return super.sendState();
+        if (p && p.input && p.input.jump) { p.input.jump = false; this.cmd('jump', []); }
+    }
+    apply(s) {
+        if (!this.driven()) this.adopt = true;
+        super.apply(s);
+    }
 
     // Sin red no hace falta espaciar las órdenes, y antes de cada una va dónde estás y a dónde miras ahora mismo
     cmd(n, a) {
@@ -73,7 +97,7 @@ class LocalSession extends GuestSession {
     // La partida te ha movido (una pared que te aparta, un suelo recién puesto que te sube encima)
     pushed([dx, dy, dz]) {
         const p = this.me;
-        if (!p || !p.alive) return;
+        if (!p || !p.alive || !this.driven()) return;
         p.x += dx; p.y += dy;
         if ((dx || dy) && p._vel) p._vel = [0, 0];
         if (dz) { p.z += dz; if (dz > 0) { p.vz = 0; p.airborne = false; p._fallFrom = null; } }
@@ -112,11 +136,16 @@ export function begin(o) {
 
 // La copia pasa a ser la partida de verdad: tu jugador deja de mandar órdenes y los bots piensan aquí. Lo que no
 // llegaba (lo que tenían en la cabeza) lo vuelven a pensar
-function takeOver(match, me) {
-    delete me.netSend;
-    if (me.editing) me.editing = me._editTarget = null;
+export function takeOver(match, me) {
+    if (me) delete me.netSend;
+    if (me && me.editing) me.editing = me._editTarget = null;
     for (const q of match.builds || []) if (q._edit) delete q._edit;
-    match.deadPlayers = match.participants.filter(p => !p.alive && !p.respawn);
+    // (en el orden en que cayeron, si se sabe)
+    const out = (p) => !p.alive && !p.respawn, was = (match.deadPlayers || []).filter(out);
+    match.deadPlayers = [...was, ...match.participants.filter(p => out(p) && !was.includes(p))];
+    // (lo que se ponga desde ahora, con números que no tenga nadie)
+    match._buildSeq = (match.builds || []).reduce((n, q) => Math.max(n, q.id), match._buildSeq || 0);
+    Loot.keepIds(match);
     match.lastUpdateTime = Date.now();
     match._chestsPlaced = true;
     delete match._boards;

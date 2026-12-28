@@ -2,7 +2,7 @@
 // Juega a su hora varias partidas del torneo que se está viendo o jugando: las que nadie tiene delante. La página
 // (LiveThreads.js) le manda cada una en texto (matchState.js) y le va diciendo qué hora es; el hilo da los pasos
 // que tocan, los mismos que daría la página, y cuenta lo que cambia. Cuando alguien quiere ver una, la devuelve.
-import { ready, receiveWorld, numbers, changes, fail } from './workerEnv.js';
+import { ready, receiveWorld, joinMatch, matchNews, fail } from './workerEnv.js';
 
 const TICK = 50, SLICE = 30, REPORT = 500, LATE = 2000, BATCH = 5;
 let now = Date.now(), target = now;
@@ -45,20 +45,7 @@ function setConf(c) {
 
 function add(m) {
     if (!live.size) now = target = Math.max(target, m.at);
-    const mem = L.Lessons.memory();
-    Object.assign(mem, m.lessons);
-    // (los demás del torneo, solo con sus totales; los de esta partida, enteros)
-    const byId = new Map(m.players.map(p => [p.id, p])), all = [];
-    for (let i = 0; i < m.all.length; i += 6) {
-        const id = m.all[i];
-        all.push(byId.get(id) || { id, totalPoints: m.all[i + 1], totalKills: m.all[i + 2], totalWins: m.all[i + 3], gamesPlayed: m.all[i + 4], baseMicro: m.all[i + 5] });
-    }
-    sim.allPlayers = all;
-    const teams = (m.teams || []).map(t => ({ ...t, player1: byId.get(t.p1), player2: byId.get(t.p2) }));
-    const x = { mem: new Map(m.players.map(p => [p.id, JSON.stringify(mem[p.id])])), back: [], sent: now, alive: '', errors: 0 };
-    x.match = rehydrate(JSON.parse(m.json), { allPlayers: all, teams, returnToQueue: (who, info) => x.back.push({ id: who.id, info: info || null }) }, byId);
-    if (sim.scoring) x.match.scoring = sim.scoring;
-    x.track = [...m.players.map(p => ['p', p]), ...teams.map(t => ['t', t])].map(([k, o]) => ({ k, o, last: { n: numbers(o), h: o.matchHistory.length } }));
+    const x = Object.assign(joinMatch(L, rehydrate, sim, m), { sent: now, errors: 0 });
     live.set(m.id, x);
 }
 
@@ -101,22 +88,11 @@ function run() {
 let out = [], errs = [];
 const stat = { ms: 0, steps: 0 };
 function report(list) {
-    const mem = L.Lessons.memory();
     for (const x of list) {
-        const { match } = x, end = match.phaseIndex === -1, r = { id: match.id, end };
-        // Al caer, saca ya sus conclusiones (ai/Lessons.js): su próxima partida puede ir en otro hilo
-        if (x.back.length) { match._lessonsAt = 0; L.Lessons.sweep(match, now); }
-        for (const q of x.track) { const c = changes(q.o, q.last); if (c) (r.ch || (r.ch = [])).push([q.k, q.o.id, c]); }
+        const { match } = x, r = matchNews(L, x, now), end = r.end;
         // Ficha de la partida: fase y cómo está cada uno (0 fuera, 1 vivo, 2 esperando para volver) con sus bajas
         r.ph = match.phaseIndex; r.ps = match.phaseState;
         r.st = match.participants.map(p => [p.id, p.alive ? 1 : p.respawn ? 2 : 0, p.kills || 0, p.respawn ? p.respawn.left : 0, p.landSpot || null]);
-        if (x.back.length || end) {
-            for (const [id, was] of x.mem) {
-                const j = JSON.stringify(mem[id]);
-                if (j !== was) { x.mem.set(id, j); (r.lessons || (r.lessons = {}))[id] = mem[id]; }
-            }
-            r.back = x.back; x.back = [];
-        }
         if (end) { r.json = toJson(match); live.delete(match.id); }
         x.sent = now;
         out.push(r);

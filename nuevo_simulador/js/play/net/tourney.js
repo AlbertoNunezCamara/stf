@@ -17,7 +17,7 @@
 // (partidas, clasificación, estadísticas: main.js __netTournamentView), y cuando le sale partida la
 // juega a pantalla completa.
 import { openRoom, joinRoom, cleanCode, localMode, deviceToken } from './Link.js';
-import { HostSession, GUEST_ID, GUEST_IDS, isGuestId } from './Host.js';
+import { HostSession, GUEST_ID, GUEST_IDS, isGuestId, away } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { captureUI, pack, unpack, showUI, makeReadOnly } from './Mirror.js';
 import { PlayView } from '../PlayView.js';
@@ -314,6 +314,8 @@ function onGuestLink(link) {
 
 // Su jugador lo lleva la IA (sin spot, el humano no salta del autobús hasta que pulsa: la IA sí)
 function toAI(p, match = null) {
+    const far = match && away.get(match);
+    if (far) { far.leave(p.id); return; }   // (su partida va en un hilo: allí)
     toBot(match, p);
     if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
 }
@@ -539,7 +541,7 @@ function renameGuest(h, m) {
     }
     const s = window.sim;
     for (const p of (s && s.allPlayers) || []) if (p.id === pid) { p.nombre = name; if (m.spot !== undefined) p.spot = g.spot; }
-    for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === pid) p.nombre = name;
+    for (const match of (s && s.activeMatches) || []) for (const p of match.participants) if (p.id === pid) { p.nombre = name; away.get(match)?.rename(pid, name); }
     const c = activeCareer();
     const cp = c && c.players.find(p => p.id === pid);
     if (cp && (cp.nombre !== name || (m.spot !== undefined && m.spot !== cp.spot))) {

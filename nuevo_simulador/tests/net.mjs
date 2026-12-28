@@ -90,8 +90,32 @@ function room() {
     ok(all.every(h => h.guest.match._buildsClearAt), 'y los tres limpian el suelo al minuto');
     all.forEach(h => h.guest.stopLoops());
 }
+// Una partida que viene de un hilo o de un guardado: los objetos y piezas nuevos no repiten números, y se sabe el orden de caída
+async function handBack() {
+    console.log('Partida que cambia de manos');
+    World._groundAt = () => 0; World.isWalkable = () => true; World.isIndoor = () => false;   // (sin mapa)
+    const Loot = await js('Loot.js'), Builds = await js('Builds.js'), { takeOver } = await js('play/localGame.js');
+    const { matchJson, rehydrateMatch } = await js('matchState.js');
+    const players = [1, 2, 3].map(id => new Player({ id, nombre: `J${id}`, microGame: 50, macroGame: 50, gameSens: 50 }));
+    const m = createMatch({ id: 1, players, allPlayers: players, scoring: getPresetConfig('CASH_CUP_OPEN', 16).scoring, onReturnToQueue() { }, teams: null });
+    const piece = (gx) => Builds.addPiece(m, { kind: 'floor', gx, gy: 50, lvl: 0, dir: 0, base: 0, hp: 100, max: 100 });
+    m.floorLoot = [{ id: 5000, x: 50, y: 50, z: 0, loot: {} }];
+    piece(50); m.builds[0].id = 900; m._buildSeq = 0;
+    const [a, b] = m.participants;
+    b.alive = false; a.alive = false; m.deadPlayers = [b];
+    takeOver(m, null);
+    ok(m._buildSeq === 900, 'las piezas siguen a partir de la última');
+    ok(m.deadPlayers[0] === b && m.deadPlayers[1] === a, 'los caídos, en su orden');
+    Loot.drop(m, 50, 50, 0, { kind: 'mat', type: 'wood', n: 1 });
+    ok(m.floorLoot[1].id > 5000, 'y los objetos del suelo también');
+    m.floorLoot[0].id = 9000;
+    const r = rehydrateMatch(JSON.parse(matchJson(m)), { allPlayers: players, teams: [], returnToQueue() { } }, new Map(players.map(p => [p.id, p])));
+    Loot.drop(r, 50, 50, 0, { kind: 'mat', type: 'wood', n: 1 });
+    ok(new Set(r.floorLoot.map(i => i.id)).size === r.floorLoot.length && r.floorLoot.at(-1).id > 9000, 'también al recuperar una guardada');
+}
 play(false);
 play(true);
 room();
+await handBack();
 console.log(bad ? `ONLINE MAL: ${bad}` : 'ONLINE OK');
 process.exit(bad ? 1 : 0);

@@ -5,7 +5,7 @@
 // net = { host, guest } lo comparte main.js: net.host es la sala (Room, abajo: una HostSession de
 // Host.js por invitado) y net.guest la GuestSession (Guest.js).
 import { openRoom, joinRoom, cleanCode, localMode, deviceToken } from './Link.js';
-import { HostSession, GUEST_IDS } from './Host.js';
+import { HostSession, GUEST_IDS, away } from './Host.js';
 import { GuestSession } from './Guest.js';
 import { HUMAN_ID, toBot } from '../Human.js';
 import { Team } from '../../Team.js';
@@ -69,8 +69,12 @@ class Room {
         // Su jugador sigue, con la IA (si vuelve, lo retoma: HostSession.begin)
         const p = h.gp;
         if (p && (p.alive || p.respawn) && this.api.match()) {
-            toBot(this.api.match(), p);
-            if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
+            const far = away.get(this.api.match());
+            if (far) far.leave(p.id);   // (la partida va en su hilo: allí)
+            else {
+                toBot(this.api.match(), p);
+                if (p.inBus && p.jumpProgress > 1) p.jumpProgress = 0.1 + Math.random() * 0.7;
+            }
             this.api.feed(`${name} se ha desconectado (le lleva la IA)`);
         }
         this.changed(`${name} se ha ido. La sala sigue abierta: código ${this.code}`);

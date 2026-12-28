@@ -12,6 +12,7 @@ import { savePick } from '../spotMap.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import { isQualified, winsLeft } from '../cupRules.js';
 import { openLook } from '../lookPicker.js';
+import './awayMatch.js';   // (tu partida, en su hilo)
 
 // Mismos spots que usa la Carrera y los bots (spot.js solo lista los 20 del modo Jugar)
 const spotNames = () => Object.keys(SPOT_COORDS);
