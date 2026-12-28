@@ -230,10 +230,13 @@ function finishStep(match, p, now) {
 }
 
 // ---------- Un tick (50 ms) ----------
+const arranged = new WeakSet();
 export function tick(p, match, dt, now, storm, bus) {
     const inp = p.input || {};
     p.shootTarget = null;
     if (back(p)) cleanBack(p);
+    // Inventario nuevo (al reaparecer): cada cosa, a su hueco reservado
+    if (p.slotWant && !arranged.has(p.inventory)) { arranged.add(p.inventory); arrange(p); }
 
     if (p.inBus) {
         p.x = bus.x; p.y = bus.y;
@@ -1394,33 +1397,76 @@ export function nearestInteract(match, p) {
     if (v && free && !p.vigia) consider('vigia', v, USE_R);
     return best || stuck;
 }
-// ¿Cogería algo de esto? (lo mismo que mira pickup: arma sin tenerla en la mano o inventario lleno, no)
+// ¿Cogería algo de esto? (lo mismo que mira pickup)
 function canTake(p, l) {
-    const inv = p.inventory;
-    if (!inv) return true;
+    if (!p.inventory) return true;
     if (l.type !== 'ITEM' && !Loot.isWeapon(l.type)) return true;
-    return hasRoom(p, l) || canSwap(p);
-}
-// ¿Cabe sin soltar nada? Un hueco vacío o, si es un consumible, una pila suya sin llenar
-export function hasRoom(p, l) {
-    const max = ITEMS[l.name] ? ITEMS[l.name].maxStack : 1;
-    return order(p).some(s => { const e = p.inventory[s]; return !e || (l.type === 'ITEM' && e.key === l.name && e.count < max); });
+    return !!roomFor(p, l);
 }
 
 const order = (p) => p.slotOrder || (p.slotOrder = [...Loot.SLOTS]);
 
-// Coger un objeto del suelo: va al primer hueco libre de la barra, sea arma o consumible. Con los cinco
-// llenos se cambia por lo que tengas en la mano (construyendo o con la piqueta no hay cambio), que se queda en el suelo.
-export const canSwap = (p) => !p.buildMode && !!p.inventory[p.held];
-// Suelta lo que lleva en la mano para poner otra cosa en ese hueco
-function swapOut(match, p) {
-    if (p.isHealing) cancelHeal(p);
-    const old = p.inventory[p.held];
-    if (old.type && p._reloadUntil) p._reloadUntil[old.type] = 0;
+// ---------- Huecos reservados ----------
+// p.slotWant = [clase × 5]: para qué guarda el jugador cada posición de su barra ('' = para nada). Se elige en Controles
+// y la vista lo trae hasta aquí (setSlotWant). Los bots no lo tienen.
+const KINDS = ['shotgun', 'rifle', 'pistol', 'heal', 'utility'];
+const kindOf = (k) => Loot.isWeapon(k) ? k.toLowerCase() : ITEMS[k] && ITEMS[k].type === 'UTILITY' ? 'utility' : 'heal';
+const kindIn = (p, s) => { const e = p.inventory[s]; return e ? kindOf(e.type || e.key) : null; };
+const wantOf = (p) => p.slotWant || [];
+const rankOf = (e) => Object.keys(RARITIES).indexOf(e.rarity);
+
+export function setSlotWant(p, want) {
+    if (p && p.netSend) return p.netSend('slotWant', [want]);   // invitado en red
+    p.slotWant = Loot.SLOTS.map((s, i) => KINDS.includes(want && want[i]) ? want[i] : '');
+    arrange(p);
+}
+// Lleva a cada posición reservada algo de su clase, si lo tiene (cambia el orden de la barra: nada pasa de un hueco a otro)
+export function arrange(p) {
+    const o = order(p), want = wantOf(p);
+    for (let i = 0; i < o.length; i++) {
+        if (!want[i] || kindIn(p, o[i]) === want[i]) continue;
+        const j = o.findIndex((s, k) => want[k] !== want[i] && kindIn(p, s) === want[i]);
+        if (j >= 0) [o[i], o[j]] = [o[j], o[i]];
+    }
+}
+// Recién cogido en el hueco s: a la posición de su clase. Un arma nueva le quita el sitio a la que hubiera, que pasa al otro
+function settle(p, s) {
+    arrange(p);
+    const o = order(p), want = wantOf(p), kind = kindIn(p, s), i = o.indexOf(s);
+    if (want[i] === kind || !p.inventory[s].type) return;
+    const j = want.indexOf(kind);
+    if (j >= 0) [o[i], o[j]] = [o[j], o[i]];
+}
+
+// Dónde iría algo del suelo: { slot }, o { slot, swap: true } si hay que soltar lo que hay ahí; null, no cabe.
+//  · El hueco vacío reservado para su clase y, si no, el primero vacío sin reservar.
+//  · Si solo quedan vacíos los de otras clases y ya tiene lo suyo en su sitio, se cambia por eso (el arma de peor rareza,
+//    o la que lleve en la mano).
+//  · Con los cinco llenos, por lo que tenga en la mano (construyendo o con la piqueta no hay cambio).
+export function roomFor(p, l) {
+    const inv = p.inventory, o = order(p), want = wantOf(p), name = l.type === 'ITEM' ? l.name : l.type, kind = kindOf(name);
+    const free = o.filter(s => !inv[s]), mine = o.filter((s, i) => want[i] === kind);
+    const slot = mine.find(s => !inv[s]) || free.find(s => !want[o.indexOf(s)]);
+    if (slot) return { slot };
+    if (mine.length && mine.every(s => kindIn(p, s) === kind)) {
+        const old = mine.filter(s => inv[s].key !== name).sort((a, b) => rankOf(inv[a]) - rankOf(inv[b]));
+        if (old.length) return { slot: !p.buildMode && old.includes(p.held) ? p.held : old[0], swap: true };
+    }
+    if (free.length) return { slot: free[0] };
+    return !p.buildMode && inv[p.held] ? { slot: p.held, swap: true } : null;
+}
+// ¿Se apila (entero o en parte) con lo que ya lleva?
+export const stacks = (p, l) => l.type === 'ITEM' && order(p).some(s => { const e = p.inventory[s]; return e && e.key === l.name && e.count < (ITEMS[l.name]?.maxStack || 1); });
+
+// Suelta lo que hay en un hueco para poner otra cosa en él
+function swapOut(match, p, s) {
+    const old = p.inventory[s], held = s === p.held;
+    if (p.isHealing && (held || (p.activeHealItem && p.activeHealItem.slot === s))) cancelHeal(p);
+    if (held && old.type && p._reloadUntil) p._reloadUntil[old.type] = 0;
     const d = Loot.drop(match, p.x, p.y, footZ(p), Loot.asLoot(p, old), 0.15);
     if (d && old.key) d.noAuto = p.id;
-    p.inventory[p.held] = null;
-    p._switchAt = p._equipAt = Date.now();
+    p.inventory[s] = null;
+    if (held) p._switchAt = p._equipAt = Date.now();
 }
 const FULL = 'Inventario lleno: ten en la mano lo que quieras cambiar';
 
@@ -1441,13 +1487,14 @@ export function pickup(match, p, it) {
         return;
     }
     if (Loot.isWeapon(l.type)) {
-        const free = order(p).find(k => !inv[k]);
-        if (!free && !canSwap(p)) return note(p, FULL);
+        const to = roomFor(p, l);
+        if (!to) return note(p, FULL);
         Loot.removeFloor(match, it);
-        if (!free) swapOut(match, p);
-        const s = free || p.held;
+        const s = to.slot;
+        if (to.swap) swapOut(match, p, s);
         inv[s] = { type: l.type, rarity: l.rarity, mag: Math.min(MAGS[l.type].size, l.mag ?? MAGS[l.type].size) };
         if (s === p.held) setMag(p, inv[s], inv[s].mag);
+        settle(p, s);
         p._pickAt = Date.now();
         return;
     }
@@ -1463,19 +1510,16 @@ export function pickup(match, p, it) {
         cur.count += k; left -= k;
         if (!left) break;
     }
-    // 2) Ranura libre (en el orden de tu barra)
-    if (left) for (const s of order(p)) {
-        if (inv[s]) continue;
-        const k = Math.min(left, info.maxStack);
-        inv[s] = { key: l.name, count: k }; left -= k;
-        if (!left) break;
-    }
-    // 3) Inventario lleno: se cambia por lo que tengas en la mano
-    if (left && left === (l.count || 1)) {
-        if (!canSwap(p)) return note(p, FULL);
-        swapOut(match, p);
-        inv[p.held] = { key: l.name, count: Math.min(left, info.maxStack) };
-        left -= inv[p.held].count;
+    // 2) A un hueco (roomFor); soltando otra cosa, solo si no ha cabido nada
+    while (left) {
+        const to = roomFor(p, l), none = left === (l.count || 1);
+        if (!to && none) return note(p, FULL);
+        if (!to || (to.swap && !none)) break;
+        if (to.swap) swapOut(match, p, to.slot);
+        inv[to.slot] = { key: l.name, count: Math.min(left, info.maxStack) };
+        left -= inv[to.slot].count;
+        settle(p, to.slot);
+        if (to.swap) break;
     }
     if (left > 0) l.count = left; else Loot.removeFloor(match, it);
     p._pickAt = Date.now();
