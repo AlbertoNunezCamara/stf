@@ -5,10 +5,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createNormalTexture } from './SplatMaterial.js';
+import { FinalPass, bloomOnly } from './FinalPass.js';
+import { ShadowCache } from './ShadowCache.js';
 
 // Horas del día. el / az: altura del sol y de dónde viene (grados; 90 = este, 270 = oeste). El cielo va de zenith a
 // horizon; fog es el color con el que se funde lo lejano; cTop / cLow, las nubes por el lado del sol y por debajo.
@@ -97,7 +97,6 @@ function cloudNoise() {
 // contraste y saturación, sombras un poco frías, luces un poco cálidas y una viñeta suave.
 const GRADE_SHADER = {
     uniforms: {
-        tDiffuse: { value: null },
         uContrast: { value: 1.06 },
         uSaturation: { value: 1.12 },
         uVibrance: { value: 0.16 },
@@ -105,30 +104,32 @@ const GRADE_SHADER = {
         uHighlightTint: { value: new THREE.Vector3(0.018, 0.01, -0.012) },
         uVignette: { value: 0.07 },
     },
-    vertexShader: /* glsl */`
-        varying vec2 vUv;
-        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */`
-        uniform sampler2D tDiffuse;
+    glsl: /* glsl */`
         uniform float uContrast, uSaturation, uVibrance, uVignette;
         uniform vec3 uShadowTint, uHighlightTint;
-        varying vec2 vUv;
-        void main() {
-            vec4 c = texture2D(tDiffuse, vUv);
+        vec4 stfGrade(vec4 c, vec2 uv) {
             vec3 col = (c.rgb - 0.5) * uContrast + 0.5;
             float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
             // (lo apagado se aviva más que lo que ya tiene color, para no quemar el césped ni el agua)
             float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
             col = mix(vec3(l), col, uSaturation + uVibrance * (1.0 - smoothstep(0.0, 0.55, chroma)));
             col += uShadowTint * (1.0 - smoothstep(0.0, 0.5, l)) + uHighlightTint * smoothstep(0.5, 1.0, l);
-            vec2 d = vUv - 0.5;
+            vec2 d = uv - 0.5;
             col *= 1.0 - uVignette * smoothstep(0.25, 0.75, dot(d, d) * 2.0);
-            gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+            return vec4(clamp(col, 0.0, 1.0), c.a);
         }`,
 };
 
 export const QUALITIES = ['ultra', 'high', 'medium', 'low'];
 const QUALITY_KEY = 'stf_gfx_quality';
+const savedQuality = () => { try { const q = localStorage.getItem(QUALITY_KEY); return QUALITIES.includes(q) ? q : null; } catch { return null; } };
+// ¿El lienzo con antialias propio? Solo en Baja: en las demás el suavizado va en la escena (MSAA del composer) y al lienzo
+// solo llega un dibujo a pantalla completa, que con antialias costaba el cuádruple de memoria para nada
+export const canvasAA = () => savedQuality() === 'low';
+// Margen del cuadro de sombras: se queda quieto mientras lo que se mira no se salga de él, y así vale lo ya dibujado
+// (ShadowCache.js). El mapa crece lo mismo, para que las sombras sean igual de nítidas
+const SHADOW_PAD = 0.12;
+const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sd = new THREE.Vector3();
 
 export class Atmosphere {
     constructor(renderer, scene, camera) {
@@ -136,7 +137,7 @@ export class Atmosphere {
         this.scene = scene;
         this.camera = camera;
         // Calidad gráfica guardada (la misma en el simulador, el modo Jugar y el editor); por defecto Media
-        this.quality = (typeof localStorage !== 'undefined' && QUALITIES.includes(localStorage.getItem(QUALITY_KEY))) ? localStorage.getItem(QUALITY_KEY) : 'medium';
+        this.quality = savedQuality() || 'medium';
         this.time = 0;
 
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -262,6 +263,7 @@ export class Atmosphere {
         sun.shadow.camera.near = 1;
         sun.shadow.camera.far = 1600;
         this.scene.add(sun, sun.target);
+        this.shadowCache = new ShadowCache(this.renderer, this.scene, sun);
         // Relleno del cielo algo azulado: las sombras quedan frescas y con color, no grises
         this.hemi = new THREE.HemisphereLight('#ffffff', '#ffffff', 1);
         this.scene.add(this.hemi);
@@ -486,9 +488,8 @@ export class Atmosphere {
         hp.fragmentShader = hs.replace(read, `${read}
             if (any(equal(floatBitsToUint(texel) & uvec4(0x7f800000u), uvec4(0x7f800000u)))) texel = vec4(0.0);`);
         if (hp.fragmentShader === hs) console.warn('Brillo: no se ha podido poner el filtro de píxeles inválidos');
-        composer.addPass(bloom);
-        composer.addPass(new OutputPass());
-        composer.addPass(this.gradePass = new ShaderPass(GRADE_SHADER));
+        composer.addPass(bloomOnly(bloom));
+        composer.addPass(this.gradePass = new FinalPass(bloom, GRADE_SHADER));   // (suma el brillo, tono y color)
         this.tintGrade();
         this.applyQuality();
     }
@@ -511,7 +512,10 @@ export class Atmosphere {
         if (!this.composer) return;
         this.aoPass.enabled = this.quality === 'ultra' || this.quality === 'high';
         this.bloomPass.enabled = this.quality !== 'low';
-        const samples = this.quality === 'ultra' ? 4 : this.quality === 'high' ? 4 : this.quality === 'medium' ? 2 : 0;
+        // (Baja se dibuja directa al lienzo; si este se creó sin antialias, por el composer, sin brillo ni color)
+        this.direct = this.quality === 'low' && this.renderer.getContextAttributes().antialias;
+        this.gradePass.graded = this.quality !== 'low';
+        const samples = this.direct ? 0 : this.quality === 'medium' || this.quality === 'low' ? 2 : 4;
         for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
             if (t.samples !== Math.max(1, samples)) { t.samples = Math.max(1, samples); t.dispose(); }
         }
@@ -522,7 +526,8 @@ export class Atmosphere {
             this.resize(s.x, s.y);
         }
         const mapSize = this.quality === 'ultra' || this.quality === 'high' ? 4096 : this.quality === 'medium' ? 3072 : 1024;
-        this.sun.shadow.mapSize.setScalar(mapSize);
+        this.sun.shadow.mapSize.setScalar(Math.round(mapSize * (1 + SHADOW_PAD) / 8) * 8);
+        this.box = null;
         // Tipo de sombras: básicas (rápidas) en Baja; suavizadas en las demás, con el borde más ancho en Alta y Ultra
         const newType = this.quality === 'low' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
         this.sun.shadow.radius = this.quality === 'high' || this.quality === 'ultra' ? 2 : 1;
@@ -563,16 +568,30 @@ export class Atmosphere {
         const camDist = this.camera.position.distanceTo(focus);
         // Hasta 320 m: de más lejos las sombras apenas se distinguen y la pasada dibujaría casi todo el mapa
         const size = THREE.MathUtils.clamp(camDist * 1.3, 85, 320);
-        const sc = this.sun.shadow.camera;
-        if (Math.abs(sc.right - size) > size * 0.15) {
-            sc.left = sc.bottom = -size; sc.right = sc.top = size;
+        // El cuadro no se mueve hasta que lo que se mira se sale del margen (o cambia mucho el tamaño, o la hora)
+        const b = this.box, dir = this.sunDir;
+        _sx.set(0, 1, 0).cross(dir).normalize(); _sy.copy(dir).cross(_sx);
+        const near = b && b.dir.equals(dir) && Math.abs(b.size - size) <= b.size * 0.15;
+        let ax = 0, ay = 0;
+        if (near) {
+            _sd.subVectors(focus, b.at);
+            const pad = b.size * SHADOW_PAD, dx = _sd.dot(_sx), dy = _sd.dot(_sy);
+            if (Math.abs(dx) < pad && Math.abs(dy) < pad && Math.abs(_sd.dot(dir)) < 100) return;
+            // Andando, el nuevo cuadro se adelanta un poco hacia donde se va: dura más
+            const d = Math.hypot(dx, dy);
+            if (d < pad * 3) { ax = dx / d * pad * 0.6; ay = dy / d * pad * 0.6; }
+        }
+        const keep = near ? b.size : size, half = keep * (1 + SHADOW_PAD), sc = this.sun.shadow.camera;
+        if (sc.right !== half) {
+            sc.left = sc.bottom = -half; sc.right = sc.top = half;
             sc.updateProjectionMatrix();
         }
-        // Encajar en la rejilla de texels de la sombra evita que tiemble al mover la cámara
-        const texel = (2 * size) / this.sun.shadow.mapSize.x;
-        const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
-        this.sun.target.position.set(fx, focus.y, fz);
-        this.sun.position.set(fx, focus.y, fz).addScaledVector(this.sunDir, 700);
+        // Encajado en la rejilla de texels, vista desde el sol: la sombra de lo que está quieto sale siempre igual
+        const texel = (2 * half) / this.sun.shadow.mapSize.x, snap = (v) => Math.round(v / texel) * texel;
+        const at = new THREE.Vector3().addScaledVector(_sx, snap(focus.dot(_sx) + ax)).addScaledVector(_sy, snap(focus.dot(_sy) + ay)).addScaledVector(dir, focus.dot(dir));
+        this.box = { size: keep, dir: dir.clone(), at };
+        this.sun.target.position.copy(at);
+        this.sun.position.copy(at).addScaledVector(dir, 700);
     }
 
     render() {
@@ -581,7 +600,11 @@ export class Atmosphere {
         const sm = this.renderer.shadowMap;
         this.shadowN = (this.shadowN || 0) + 1;
         sm.autoUpdate = false; sm.needsUpdate = !this.sun.shadow.map || this.shadowN % (this.shadowEvery || 1) === 0;
-        if (this.composer && this.quality !== 'low') this.composer.render();
+        if (this.composer && !this.direct) {
+            // (la profundidad de la escena no la lee nadie después: sin esto se copiaba entera con el antialias)
+            for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) this.renderer.properties.get(t).__ignoreDepthValues = true;
+            this.composer.render();
+        }
         else this.renderer.render(this.scene, this.camera);
         sm.autoUpdate = true;
     }

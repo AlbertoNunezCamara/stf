@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 
 // (para comparar en pruebas: poner algo a false lo deja como si no existiera)
-export const PERF = { anim: true, governor: true, matrices: true, crowd: true };
+export const PERF = { anim: true, governor: true, matrices: true, crowd: true, pre: true, shadowCache: true };
 
 // ---------- A quién se anima ----------
 const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _v = new THREE.Vector3();

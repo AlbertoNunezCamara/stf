@@ -11,7 +11,7 @@ import { RebootVansView } from './RebootVans3D.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
-import { Atmosphere, timeOf } from './Atmosphere3D.js';
+import { Atmosphere, timeOf, canvasAA } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
@@ -368,7 +368,7 @@ export class Viewer3D {
     }
 
     initRenderer() {
-        const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        const r = this.renderer = new THREE.WebGLRenderer({ antialias: canvasAA(), powerPreference: 'high-performance' });
         r.setPixelRatio(1); // ver Atmosphere3D.applyQuality
         r.outputColorSpace = THREE.SRGBColorSpace;
         r.domElement.style.display = 'block';

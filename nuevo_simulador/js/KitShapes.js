@@ -25,6 +25,7 @@ export const BEVEL = /* glsl */`
     }`;
 // Para los materiales sin detalle de superficie (metal, lisos...)
 export function bevelMaterial(m, key) {
+    m.userData.bevel = true;   // (InstanceCull.js: su pasada previa, con la misma forma)
     m.onBeforeCompile = (sh) => {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aStfCut;').replace('#include <begin_vertex>', '#include <begin_vertex>\n' + BEVEL);
     };

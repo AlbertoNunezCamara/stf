@@ -165,6 +165,7 @@ function reliefTexture(kind) {
 
 function surfaceDetail(mat, kind) {
     const rk = kind === 'room' ? 'wall' : kind, relief = reliefTexture(rk), period = RELIEF_PERIOD[rk];
+    mat.userData.bevel = true;
     mat.onBeforeCompile = (sh) => {
         sh.uniforms.tStfRelief = { value: relief };
         sh.uniforms.uStfPeriod = { value: new THREE.Vector2(...period) };

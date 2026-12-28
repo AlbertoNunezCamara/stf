@@ -8,18 +8,34 @@
 //   · sombras: las que caen dentro del cuadro de sombras del sol, se vean o no. Como la sombra no mira el material, van
 //     juntas todas las de la misma forma, y un modelo de varios materiales es una sola pieza
 // Los árboles pasan al modelo simple cada uno a su distancia (TREE_FAR), no por trozos de mapa.
+// Antes que nada se dibuja solo la profundidad de las piezas sencillas (paredes, suelos, techos: PRE_TRIS): así lo que
+// queda detrás no se pinta para luego taparlo, que era casi la mitad del trabajo de la tarjeta. No cambia ningún píxel.
+// La lista de la sombra solo se rehace si cambia el cuadro de sombras o una pieza (castVer; ShadowCache.js la guarda dibujada).
 // Se sabe que una fuente ha cambiado por la versión de su instanceMatrix (needsUpdate = true la sube).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PERF } from './FrameBudget.js';
+import { bevelMaterial } from './KitShapes.js';
 
 export const HIDDEN = 30;     // capa de las mallas fuente: ninguna cámara la mira; para tocarlas con un rayo, Raycaster.layers.enable
 const MIN_PX = 4;             // diámetro mínimo en pantalla (a 1080 de alto) para dibujar una pieza
 const FURN_FAR = 170;         // m: los muebles (dentro de las casas), hasta aquí como mucho
 const TREE_FAR = 215;         // m: desde aquí, el árbol simple
-const FURN_SHADOW = 45;       // m: sombra de los muebles (casi siempre a cubierto)
+const FURN_SHADOW = 60;       // m: sombra de los muebles (casi siempre a cubierto), desde el centro del cuadro de sombras
+const RUN = 32;               // piezas seguidas que se descartan de una vez
+const PRE_TRIS = 60;          // triángulos de una pieza que entra en la pasada previa de profundidad
 const MIN_SHADOW_R = 0.1;     // m: radio de lo que ya no deja sombra visible
 
 const SHADE = new THREE.MeshBasicMaterial();   // (las sombras solo miran la forma)
+// Pasada previa: solo profundidad, un pelo por detrás de la pieza para que esta siempre la gane
+const pres = {};
+function preMaterial(side, bevel) {
+    const k = side + (bevel ? 'b' : '');
+    if (pres[k]) return pres[k];
+    const m = pres[k] = new THREE.MeshBasicMaterial({ colorWrite: false, side, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
+    m.name = 'previa';
+    return bevel ? bevelMaterial(m, 'previa') : m;
+}
 const _m = new THREE.Matrix4(), _f = new THREE.Frustum(), _v = new THREE.Vector3(), _z = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -34,7 +50,9 @@ export class InstanceCull {
         this.scene = scene;
         this.root = new THREE.Group(); this.root.name = 'piezas';
         this.shade = new THREE.Group(); this.shade.name = 'piezas-sombra';
-        this.root.add(new Cue(() => { this.shade.visible = false; }), this.shade, new Cue(() => { this.shade.visible = true; }));
+        this.pre = new THREE.Group(); this.pre.name = 'piezas-previa';
+        this.castVer = 0; this.box = new Float64Array(5);
+        this.root.add(new Cue(() => { this.shade.visible = false; this.pre.visible = PERF.pre && !scene.overrideMaterial; }), this.pre, this.shade, new Cue(() => { this.shade.visible = true; }));
         this.batches = [];
         this.sig = '';
         this.stats = { pieces: 0, drawn: 0, shadow: 0 };
@@ -50,7 +68,8 @@ export class InstanceCull {
         if (sig === this.sig) return this.batches.length > 0;
         this.sig = sig;
         if (this.root.parent !== this.scene) this.scene.add(this.root);
-        for (const b of this.batches) { b.mesh.removeFromParent(); b.mesh.dispose(); }
+        for (const b of this.batches) for (const q of [b.mesh, b.pre]) if (q) { q.removeFromParent(); q.dispose(); }
+        this.box.fill(NaN);
         const view = new Map(), cast = new Map(), add = (map, key, m, o) => { if (!map.has(key)) map.set(key, { ...o, src: [] }); map.get(key).src.push(m); };
         const veg = this.scene.userData.vegetation;
         for (const m of [...towns.children, ...(models ? models.children : []), ...more, ...(veg ? veg.group.children : [])]) {
@@ -71,9 +90,20 @@ export class InstanceCull {
             const geo = md ? this.shadowGeo(md) : m.geometry, own = tree || m.material.alphaTest > 0 || m.material.side === THREE.DoubleSide ? m.material : SHADE;
             add(cast, geo.uuid + '|' + own.uuid + '|' + furn, m, { band: [0, furn ? FURN_SHADOW : Infinity], geo, mat: own });
         }
+        this.todo = new Set();
+        for (const b of this.batches) for (const m of b.src) if (m.instanceMatrix._cull) m.instanceMatrix._cull.list.length = 0;
         this.batches = [...view.values()].map(q => this.batch(q, false)).concat([...cast.values()].map(q => this.batch(q, true)));
+        for (const b of this.batches) { this.todo.add(b); for (const m of b.src) this.watch(m.instanceMatrix, b); }
         this.stats.pieces = this.batches.reduce((s, b) => s + (b.cast ? 0 : b.n), 0);
         return true;
+    }
+
+    // Al escribir en una fuente (needsUpdate = true) sus lotes quedan apuntados: preguntar la versión de las casi 7.000
+    // fuentes en cada fotograma costaba más que todo lo demás
+    watch(at, b) {
+        if (at._cull && at._cull.of === this) { if (!at._cull.list.includes(b)) at._cull.list.push(b); return; }
+        const own = at._cull; at._cull = { of: this, list: [b] };
+        if (!own) Object.defineProperty(at, 'needsUpdate', { configurable: true, set(v) { if (v) { this.version++; for (const q of this._cull.list) this._cull.of.todo.add(q); } } });
     }
 
     // Todas las piezas de un modelo en una geometría (solo posiciones)
@@ -105,7 +135,18 @@ export class InstanceCull {
         if (!geo.boundingSphere) geo.computeBoundingSphere();
         // Un modelo con mucho detalle deja de dibujarse algo antes que una tabla: a ese tamaño ya no se distingue
         const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3, px = Math.min(7, Math.max(MIN_PX, Math.sqrt(tris) * 0.2));
-        return { side, split, src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
+        const own = mat.userData.bevel ? !!geo.attributes.aStfCut : false;
+        let pre = null;
+        if (!cast && tris <= PRE_TRIS && !mat.transparent && !(mat.alphaTest > 0) && mat.depthWrite && mat.depthTest && mat.colorWrite && mat.visible) {
+            pre = new THREE.InstancedMesh(geo, preMaterial(mat.side, own), 1);
+            pre.instanceMatrix = p.instanceMatrix;   // (las mismas piezas)
+            pre.frustumCulled = false; pre.renderOrder = -1000; pre.count = 0; pre.visible = false; pre.boundingSphere = p.boundingSphere;
+            this.pre.add(pre);
+        }
+        // Tramos de piezas seguidas (vienen por zonas del mapa) con la esfera que las rodea: [x, y, z, radio, radio de la mayor]
+        const runs = [], step = mat.transparent ? n : RUN;
+        for (let s = 0; s < src.length; s++) for (let i = 0; i < src[s].count; i += step) runs.push(off[s] + i, off[s] + Math.min(src[s].count, i + step), s);
+        return { pre, runs: new Int32Array(runs), rsph: new Float32Array(runs.length / 3 * 5), side, split, src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
     }
 
     // Copia lo que haya cambiado en las fuentes (roturas, puertas) y la esfera de cada pieza
@@ -125,8 +166,27 @@ export class InstanceCull {
                 S[j + 2] = A[k + 2] * c.x + A[k + 6] * c.y + A[k + 10] * c.z + A[k + 14];
                 S[j + 3] = r * Math.max(sx, sy, sz);   // (0 = rota: no se dibuja)
             }
+            this.wrap(b, s);
         }
         return any;
+    }
+
+    // Esferas de los tramos de la fuente s
+    wrap(b, s) {
+        const S = b.sph, R = b.runs, Q = b.rsph;
+        for (let k = 0, q = 0; k < R.length; k += 3, q += 5) {
+            if (R[k + 2] !== s) continue;
+            let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, top = 0, rad = 0;
+            for (let i = R[k]; i < R[k + 1]; i++) {
+                const j = i * 4, r = S[j + 3];
+                if (!(r > 0)) continue;
+                if (r > top) top = r;
+                x0 = Math.min(x0, S[j]); x1 = Math.max(x1, S[j]); y0 = Math.min(y0, S[j + 1]); y1 = Math.max(y1, S[j + 1]); z0 = Math.min(z0, S[j + 2]); z1 = Math.max(z1, S[j + 2]);
+            }
+            const x = (x0 + x1) / 2, y = (y0 + y1) / 2, z = (z0 + z1) / 2;
+            if (top) for (let i = R[k]; i < R[k + 1]; i++) { const j = i * 4, r = S[j + 3]; if (r > 0) rad = Math.max(rad, Math.hypot(S[j] - x, S[j + 1] - y, S[j + 2] - z) + r); }
+            Q[q] = x; Q[q + 1] = y; Q[q + 2] = z; Q[q + 3] = rad * 1.0001 + 0.001; Q[q + 4] = top;   // (top 0: no queda nada en pie)
+        }
     }
 
     // Pone en la malla las piezas de `list` (si no son las mismas que ya tenía)
@@ -135,8 +195,16 @@ export class InstanceCull {
         let same = !dirty && n === P.count;
         if (same) for (let i = 0; i < n; i++) if (P.ids[i] !== list[i]) { same = false; break; }
         P.mesh.visible = n > 0;
-        if (same) return;
+        if (P.pre) P.pre.visible = n > 0;
+        // (sombras: si lo que ha cambiado está fuera del cuadro, lo de dentro sigue igual)
+        if (!same && dirty && b.cast && n === P.count) {
+            const D = P.mesh.instanceMatrix.array, M = b.mats;
+            same = true;
+            for (let i = 0; same && i < n; i++) { const s = list[i] * 16, d = i * 16; if (P.ids[i] !== list[i]) same = false; else for (let k = 0; k < 16; k++) if (D[d + k] !== M[s + k] && Math.fround(M[s + k]) !== D[d + k]) { same = false; break; } }
+        }
+        if (same) return false;
         P.count = P.mesh.count = n;
+        if (P.pre) P.pre.count = n;
         const A = P.mesh.instanceMatrix, D = A.array, M = b.mats, col = P.mesh.instanceColor;
         for (let i = 0; i < n; i++) {
             const id = P.ids[i] = list[i], s = id * 16, d = i * 16;
@@ -144,6 +212,7 @@ export class InstanceCull {
             if (col) { const q = id * 3, e = i * 3; col.array[e] = b.cols[q]; col.array[e + 1] = b.cols[q + 1]; col.array[e + 2] = b.cols[q + 2]; }
         }
         for (const [at, size] of [[A, 16], [col, 3]]) if (at && n) { at.clearUpdateRanges(); at.addUpdateRange(0, n * size); at.needsUpdate = true; }
+        return true;
     }
 
     // Antes de cada fotograma (scene.onBeforeRender, FpsMeter.js)
@@ -171,21 +240,39 @@ export class InstanceCull {
             half = sc.right; tx = _x.dot(sun.target.position); ty = _y.dot(sun.target.position);
         }
         let drawn = 0, shadow = 0;
+        // Sombras: lo mismo que la última vez si no ha cambiado el cuadro ni ninguna pieza
+        const box = this.box;
+        let redo = all || box[0] !== half || box[1] !== tx || box[2] !== ty || box[3] !== _z.x || box[4] !== _z.y;
+        for (const b of this.todo) b.dirty = this.refresh(b);
+        if (redo) { box[0] = all ? NaN : half; box[1] = tx; box[2] = ty; box[3] = _z.x; box[4] = _z.y; this.castVer++; }
+        const near = half < 110;   // (visto desde lejos, la sombra de los muebles no se distingue)
         for (const b of this.batches) {
-            const dirty = this.refresh(b), S = b.sph, n = b.n, near2 = b.near2 * Z2, far2 = b.far2 * Z2;
+            if (b.cast && !redo && !b.dirty) { shadow += b.count; continue; }
+            const dirty = b.dirty, S = b.sph, R = b.runs, Q = b.rsph, n = b.n, near2 = b.near2 * Z2, far2 = b.far2 * Z2;
             if (!this.ids || this.ids.length < n) this.ids = new Int32Array(n);
             const ids = this.ids;
             let c = 0;
             if (all) for (let i = 0; i < n; i++) { if (!b.near2 && b.side !== 1 && S[i * 4 + 3] > 0) ids[c++] = i; }
             else if (b.cast) {
-                if (half) for (let i = 0, j = 0; i < n; i++, j += 4) {
-                    const r = S[j + 3];
-                    if (r <= MIN_SHADOW_R) continue;
-                    const x = S[j], y = S[j + 1], z = S[j + 2];
-                    if (Math.abs(_x.x * x + _x.y * y + _x.z * z - tx) < half + r && Math.abs(_y.x * x + _y.y * y + _y.z * z - ty) < half + r
-                        && (b.far2 === Infinity || (x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 < b.far2)) ids[c++] = i;
+                const furn = b.far2 !== Infinity;
+                if (half && (!furn || near)) for (let k = 0, q = 0; k < R.length; k += 3, q += 5) {
+                    if (Q[q + 4] <= MIN_SHADOW_R || Math.abs(_x.x * Q[q] + _x.y * Q[q + 1] + _x.z * Q[q + 2] - tx) > half + Q[q + 3] || Math.abs(_y.x * Q[q] + _y.y * Q[q + 1] + _y.z * Q[q + 2] - ty) > half + Q[q + 3]) continue;
+                    for (let i = R[k], j = i * 4; i < R[k + 1]; i++, j += 4) {
+                        const r = S[j + 3];
+                        if (r <= MIN_SHADOW_R) continue;
+                        const x = S[j], y = S[j + 1], z = S[j + 2];
+                        if (Math.abs(_x.x * x + _x.y * y + _x.z * z - tx) < half + r && Math.abs(_y.x * x + _y.y * y + _y.z * z - ty) < half + r
+                            && (!furn || (x - sun.target.position.x) ** 2 + (y - sun.target.position.y) ** 2 + (z - sun.target.position.z) ** 2 < b.far2)) ids[c++] = i;
+                    }
                 }
-            } else for (let i = 0, j = 0; i < n; i++, j += 4) {
+            } else for (let k = 0, q = 0; k < R.length; k += 3, q += 5) {
+                // (primero el tramo entero: si ninguna de sus piezas puede entrar, no se miran)
+                const X = Q[q], Y = Q[q + 1], Z = Q[q + 2], rr = Q[q + 3], top = Q[q + 4];
+                if (!top || F[0] * X + F[1] * Y + F[2] * Z + F[3] < -rr || F[4] * X + F[5] * Y + F[6] * Z + F[7] < -rr || F[8] * X + F[9] * Y + F[10] * Z + F[11] < -rr
+                    || F[12] * X + F[13] * Y + F[14] * Z + F[15] < -rr || F[16] * X + F[17] * Y + F[18] * Z + F[19] < -rr) continue;
+                const far = Math.sqrt((X - cx) ** 2 + (Y - cy) ** 2 + (Z - cz) ** 2), min = Math.max(0, far - rr), min2 = min * min;
+                if (min2 >= K * b.pxK * top * top || min2 >= far2 || (far + rr) ** 2 < near2 || b.side === 1 && min2 >= (b.split[0] + b.split[1] * top) ** 2 * Z2) continue;
+                for (let i = R[k], j = i * 4; i < R[k + 1]; i++, j += 4) {
                 const r = S[j + 3];
                 if (r <= 0) continue;
                 const x = S[j], y = S[j + 1], z = S[j + 2], dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
@@ -194,10 +281,13 @@ export class InstanceCull {
                     && F[0] * x + F[1] * y + F[2] * z + F[3] > -r && F[4] * x + F[5] * y + F[6] * z + F[7] > -r
                     && F[8] * x + F[9] * y + F[10] * z + F[11] > -r && F[12] * x + F[13] * y + F[14] * z + F[15] > -r
                     && F[16] * x + F[17] * y + F[18] * z + F[19] > -r) ids[c++] = i;
+                }
             }
-            this.fill(b, ids, c, dirty);
+            if (this.fill(b, ids, c, dirty) && b.cast) this.castVer++;
+            b.dirty = false;
             if (b.cast) shadow += c; else drawn += c;
         }
+        this.todo.clear();
         this._at = performance.now();
         this.stats.ms = this._at - now;
         this.stats.drawn = drawn; this.stats.shadow = shadow;

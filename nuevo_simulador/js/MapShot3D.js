@@ -60,7 +60,7 @@ export async function shootMap({ renderer, scene, atm, info, hide = [], size = 2
         const pr = renderer.getPixelRatio(), sz = renderer.getSize(new THREE.Vector2()), sh = atm.sun.shadow, ms = sh.mapSize.x;
         const shadowSize = (n) => { sh.mapSize.setScalar(n); if (sh.map) { sh.map.dispose(); sh.map = null; } };
         undo.push(() => { renderer.setPixelRatio(pr); renderer.setSize(sz.x, sz.y, false); shadowSize(ms); });
-        shadowSize(4096);
+        shadowSize(4592);   // (el cuadro lleva un margen: Atmosphere3D.SHADOW_PAD)
         renderer.setPixelRatio(1); renderer.setSize(T * over, T * over, false);
         c.width = size; c.height = size + Math.round(MAP_TOP * size / 100);
         const g = c.getContext('2d');

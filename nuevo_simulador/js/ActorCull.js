@@ -6,20 +6,21 @@ import * as THREE from 'three';
 import { PERF } from './FrameBudget.js';
 
 const LOD = [{ d: 18, cell: 0.018 }, { d: 40, cell: 0.025 }, { d: 65, cell: 0.04 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
-const SHADE = LOD.push({ d: Infinity, cell: 0.05 }) - 1;   // el de las sombras de cerca (cada punto del mapa de sombras son unos 6 cm)
+const SHADE = LOD.push({ d: Infinity, cell: 0.05 }, { d: Infinity, cell: 0.075 }) - 2;   // las sombras de cerca (solo la forma; cada punto del mapa de sombras son unos 6 cm) y, el segundo, entre mucha gente
 const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _v = new THREE.Vector3();
 const reduced = new WeakMap();   // geometría original -> [reducidas]
 
-function reduce(geo, cell) {
+// far: a más de 120 m (menos de 20 píxeles de alto) no se guardan las dos caras de cada capa
+function reduce(geo, cell, plain, far) {
     const pos = geo.attributes.position, n = pos.count, idx = geo.index ? geo.index.array : null, len = idx ? idx.length : n;
-    const norm = geo.attributes.normal, first = new Map(), to = new Uint32Array(n);
+    const norm = plain || far ? null : geo.attributes.normal, first = new Map(), to = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
         // (además de la casilla, hacia dónde mira: las dos caras de una capa fina no se juntan)
         // La clave es un número (11 bits por eje, 3 de cara y 6 + 6 de textura): con textos tardaba varias veces más
         let k = ((Math.round(pos.getX(i) / cell) & 2047) * 2048 + (Math.round(pos.getY(i) / cell) & 2047)) * 2048 + (Math.round(pos.getZ(i) / cell) & 2047), f = 0;
         if (norm) { const x = norm.getX(i), y = norm.getY(i), z = norm.getZ(i), a = Math.abs(x), b = Math.abs(y), c = Math.abs(z); f = a > b && a > c ? (x > 0 ? 1 : 2) : b > c ? (y > 0 ? 3 : 4) : (z > 0 ? 5 : 6); }
         k = k * 8 + f;
-        const u = geo.attributes.uv;
+        const u = plain ? null : geo.attributes.uv;
         if (u) k = k * 4096 + (Math.floor(u.getX(i) * 8) & 63) * 64 + (Math.floor(u.getY(i) * 8) & 63);   // (ni zonas distintas de la textura)
         if (!first.has(k)) first.set(k, i);
         to[i] = first.get(k);
@@ -45,7 +46,7 @@ function reduce(geo, cell) {
 function reducedOf(geo, level, unit) {
     let l = reduced.get(geo);
     if (!l) reduced.set(geo, l = []);
-    return l[level] || (l[level] = reduce(geo, LOD[level].cell / unit));
+    return l[level] || (l[level] = reduce(geo, LOD[level].cell / unit, level >= SHADE, level >= 3));
 }
 
 export class ActorCull {
@@ -125,7 +126,7 @@ export class ActorCull {
             if (!q.body || !q.cast || !q.o.isSkinnedMesh) continue;
             const src = q.o.userData.low || q.geo;
             if (!on || a.cullLod > 2) continue;
-            q.shade = reducedOf(src, far ? 3 : SHADE, this.unit(q)); q.view = q.o.geometry;
+            q.shade = reducedOf(src, far ? SHADE + 1 : SHADE, this.unit(q)); q.view = q.o.geometry;
             q.o.onAfterShadow = () => { q.o.geometry = q.view; };
             this.swap.push(q);
         }

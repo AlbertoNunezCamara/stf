@@ -37,12 +37,17 @@ export class ChestsView {
         });
         this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
         this._up = new THREE.Vector3(0, 1, 0);
+        this.was = new Float64Array(chests.length * 5).fill(NaN);   // abierto, x, y, z y giro de cada uno, como se dibujaron
     }
     update(chests) {
-        const m = this._m, zero = new THREE.Matrix4().makeScale(0, 0, 0);
+        // Solo los que cambian (al abrirse): escribir en la malla obliga a repasar piezas y sombras (InstanceCull.js)
+        const m = this._m, zero = this._zero || (this._zero = new THREE.Matrix4().makeScale(0, 0, 0)), W = this.was;
         const n = Math.min(chests.length, this.meshes[0].count);
-        for (let k = 0; k < n; k++) {
-            const c = chests[k];
+        let any = false;
+        for (let k = 0, j = 0; k < n; k++, j += 5) {
+            const c = chests[k], open = c.opened ? 1 : 0, z = typeof c.z === 'number' ? c.z : -1e9, rot = typeof c.rot === 'number' ? c.rot : -1e9;
+            if (W[j] === open && W[j + 1] === c.x && W[j + 2] === c.y && W[j + 3] === z && W[j + 4] === rot) continue;
+            W[j] = open; W[j + 1] = c.x; W[j + 2] = c.y; W[j + 3] = z; W[j + 4] = rot; any = true;
             if (c.opened) { for (const q of this.meshes) q.setMatrixAt(k, zero); continue; }
             // Dentro de una casa: en el suelo de su planta, de espaldas a la pared (c.z, c.rot)
             this._q.setFromAxisAngle(this._up, typeof c.rot === 'number' ? c.rot : Math.floor(hash(c.id || k) * 4) * Math.PI / 2);
@@ -50,7 +55,7 @@ export class ChestsView {
             m.compose(this._p, this._q, this._s);
             for (const q of this.meshes) q.setMatrixAt(k, m);
         }
-        for (const q of this.meshes) q.instanceMatrix.needsUpdate = true;
+        if (any) for (const q of this.meshes) q.instanceMatrix.needsUpdate = true;
     }
     dispose() {
         for (const m of this.meshes) { this.scene.remove(m); this.scene.userData.pieces.delete(m); m.dispose(); }   // (la forma y los materiales, para la siguiente partida)
