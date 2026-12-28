@@ -260,7 +260,7 @@ export class PlayView extends Viewer3D {
                 const v = SLOT_ACTS[act];
                 Human.selectSlot(p, typeof v === 'number' ? Human.slotAt(p, v) : v);
             }
-            if (act === 'inventory') this.toggleInventory();
+            if (act === 'inventory') { this.toggleInventory(); if (!this.invOpen) this.relock(); }
             if (BUILD_ACTS[act]) {
                 // Muro/suelo/rampa/tejado: elige la pieza (y entra en construcción). Si ya estaba elegida, la coloca.
                 const k = BUILD_ACTS[act];
@@ -327,6 +327,7 @@ export class PlayView extends Viewer3D {
             const t = e.target;
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
             Sound.unlock();
+            if (e.code === 'Escape') this._relock = false;
             if (e.code === 'Escape' && this.mapOpen) { this.toggleBigMap(false); return; }
             // Con Ctrl pulsado se dejan pasar los atajos del navegador, salvo si Ctrl es una tecla del
             // juego (agacharse): entonces Ctrl+S, Ctrl+D… tampoco hacen nada (Ctrl+W no se puede
@@ -344,21 +345,30 @@ export class PlayView extends Viewer3D {
         // Ratón: clic = capturar el puntero; con él capturado, mover = mirar, botones = disparar/apuntar
         // Si el navegador no deja capturar el ratón (algunos visores embebidos), se mira arrastrando.
         this.noLock = false;
+        this._hadLock = false;       // (si ya lo dejó una vez, un rechazo es pasajero: Chrome no lo permite justo después de Esc)
+        const noLock = () => { if (!this._hadLock) this.noLock = true; };
         this.lockPointer = () => {
             if (this.spectating || this.noLock || document.pointerLockElement === el || !el.requestPointerLock) return;
             const plain = () => {
                 try {
                     const r = el.requestPointerLock();
-                    if (r && r.catch) r.catch(() => { this.noLock = true; });
-                } catch (e) { this.noLock = true; }
+                    if (r && r.catch) r.catch(noLock);
+                } catch (e) { noLock(); }
             };
             // Movimiento del ratón en bruto (sin la aceleración del sistema): apuntar es más fiable
             try {
                 const r = el.requestPointerLock({ unadjustedMovement: true });
-                if (r && r.catch) r.catch((err) => { if (err && err.name === 'NotSupportedError') plain(); else this.noLock = true; });
+                if (r && r.catch) r.catch((err) => { if (err && err.name === 'NotSupportedError') plain(); else noLock(); });
             } catch (e) { plain(); }
         };
-        document.addEventListener('pointerlockerror', () => { this.noLock = true; });
+        document.addEventListener('pointerlockerror', noLock);
+        // Al cerrar el inventario se sigue jugando: se captura otra vez el ratón, sin el aviso de "Haz clic para jugar"
+        // (_relock lo calla hasta que se captura, o hasta que se pulsa Esc para verlo)
+        this.relock = () => {
+            if (!this.running || this.spectating) return;
+            this._relock = true;
+            this.lockPointer();
+        };
         el.addEventListener('click', this.lockPointer);
         // (cualquier clic, no solo sobre el juego: si no, quien entra sin pinchar en el mapa no oye nada)
         window.addEventListener('pointerdown', () => { if (this.running) Sound.unlock(); }, true);
@@ -381,7 +391,11 @@ export class PlayView extends Viewer3D {
         });
         el.addEventListener('auxclick', (e) => e.preventDefault());
         document.addEventListener('pointerlockchange', () => {
-            if (document.pointerLockElement === el && this.invOpen) this.toggleInventory(false);
+            if (locked()) {
+                this._hadLock = true;
+                this._relock = false;
+                if (this.invOpen) document.exitPointerLock();    // (abierto otra vez antes de que llegara la captura)
+            } else if (this._relock && !this.invOpen) this.lockPointer();   // (cerrado antes de que se soltara)
             if (document.pointerLockElement !== el) { this.firing = false; this.aiming = false; }
         });
         el.addEventListener('wheel', (e) => {
@@ -1251,11 +1265,12 @@ export class PlayView extends Viewer3D {
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
-        // Con los cinco huecos llenos se cambia por lo que tengas en la mano
+        // Sin hueco para él se cambia por lo de la mano o por lo de su hueco reservado
         const swap = (what) => {
-            if (Human.hasRoom(p, l)) return `Pulsa ${k} para coger ${what}`;
-            const h = p.inventory[p.held];
-            if (!Human.canSwap(p)) return `${what}: inventario lleno, ten en la mano lo que quieras cambiar`;
+            const to = Human.roomFor(p, l);
+            if (Human.stacks(p, l) || (to && !to.swap)) return `Pulsa ${k} para coger ${what}`;
+            const h = to && p.inventory[to.slot];
+            if (!h) return `${what}: inventario lleno, ten en la mano lo que quieras cambiar`;
             return `Pulsa ${k} para coger ${what} (sueltas ${esc(ITEM_NAMES[h.type || h.key] || h.key)}${h.rarity ? ' ' + esc((RARITY[h.rarity] || RARITY.COMUN).name.toLowerCase()) : ''})`;
         };
         if (l.type === 'ITEM') {
@@ -1304,9 +1319,10 @@ export class PlayView extends Viewer3D {
             el.addEventListener('dragend', () => { this._drag = null; el.classList.remove('dropping'); });
             // Sin arrastrar: clic en una ranura y luego en otra las intercambia
             el.addEventListener('click', (e) => {
+                e.stopPropagation();   // (que no llegue a la ventana del torneo: sus botones de cerrar salen de la partida)
                 const hp = this.human();
                 if (!hp) return;
-                if (e.target.closest('[data-act="close"]')) { this.toggleInventory(false); return; }
+                if (e.target.closest('[data-inv-close]')) { this.toggleInventory(false); this.relock(); return; }
                 const c = e.target.closest('[data-pos]');
                 if (!c) return;
                 const i = +c.dataset.pos;
@@ -1324,6 +1340,7 @@ export class PlayView extends Viewer3D {
                 this.renderInventory();
             });
         }
+        this._relock = false;
         this._pickPos = null;
         this._drag = null;
         this.invEl.classList.remove('dropping');
@@ -1356,7 +1373,8 @@ export class PlayView extends Viewer3D {
         const res = Loot.ammoOf(p);
         const cells = POS_ACTS.map((a, i) => {
             const s = Human.slotAt(p, i), it = p.inventory[s];
-            let body = '<span class="nm empty">Vacía</span>', col = '#475569', full = false;
+            const want = Controls.SLOT_KINDS.find(k => k[0] && k[0] === Controls.slotWants()[i]);   // (hueco reservado)
+            let body = `<span class="nm empty">${want ? 'Reservado:<br>' + want[1].toLowerCase() : 'Vacía'}</span>`, col = '#475569', full = false;
             if (it && (it.type || it.key)) {
                 const k = it.type || it.key;
                 const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
@@ -1379,7 +1397,7 @@ export class PlayView extends Viewer3D {
         const mats = ['wood', 'stone', 'metal'].map(m =>
             card('mat', m, m, MAT_NAMES[m], Math.floor((p.materials || {})[m] || 0), p.maxMaterials || 500)).join('');
         const html = `<div class="ph-inv-box">
-            <div class="ph-inv-head"><span>Inventario</span><button data-act="close">✕</button></div>
+            <div class="ph-inv-head"><span>Inventario</span><button data-inv-close>✕</button></div>
             <div class="ph-inv-title">Objetos</div>
             <div class="ph-inv-row">${cells}</div>
             <div class="ph-inv-cols">
@@ -1446,9 +1464,14 @@ export class PlayView extends Viewer3D {
         }
         this.updateEvents(match, p, now);
 
+        // Los huecos reservados en Controles, a su jugador (en red los guarda el anfitrión y vuelven con su estado)
+        if (p.isHuman && p.alive && !this.mateCam && now - (this._wantAt || 0) > 1000) {
+            this._wantAt = now;
+            if (String(p.slotWant || ',,,,') !== String(Controls.slotWants())) Human.setSlotWant(p, Controls.slotWants());
+        }
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
         else if (this.invOpen && now - (this._invDrawAt || 0) > 250) { this._invDrawAt = now; this.renderInventory(); }
-        this.el.lock.style.display = this.mateCam || document.pointerLockElement === this.renderer.domElement || this.noLock || this.invOpen || this.mapOpen ? 'none' : 'block';
+        this.el.lock.style.display = this.mateCam || document.pointerLockElement === this.renderer.domElement || this.noLock || this._relock || this.invOpen || this.mapOpen ? 'none' : 'block';
 
         // Vida y escudo
         this.el.sh.style.width = `${Math.max(0, Math.min(100, p.shield))}%`;

@@ -118,6 +118,20 @@ export function setSeeSounds(v) {
     try { localStorage.setItem(SEE_SOUND_KEY, seeSound ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
     listeners.forEach(f => f());
 }
+// Inventario: para qué se guarda cada hueco de la barra ('' = libre). Las reglas, en Human.roomFor
+const SLOT_KEY = 'stf_play_slots';
+export const SLOT_KINDS = [['', 'Libre'], ['shotgun', 'Escopetas'], ['rifle', 'Fusiles'], ['pistol', 'Pistolas'], ['heal', 'Consumibles'], ['utility', 'Utilidad']];
+let slotWant = (() => {
+    let a = null;
+    try { a = JSON.parse(localStorage.getItem(SLOT_KEY)); } catch (e) { /* sin almacenamiento */ }
+    return [0, 1, 2, 3, 4].map(i => Array.isArray(a) && SLOT_KINDS.some(k => k[0] === a[i]) ? a[i] : '');
+})();
+export const slotWants = () => slotWant;
+export function setSlotWant(i, kind) {
+    slotWant = slotWant.map((k, j) => j === i ? kind : k);
+    try { localStorage.setItem(SLOT_KEY, JSON.stringify(slotWant)); } catch (e) { /* sin almacenamiento */ }
+    listeners.forEach(f => f());
+}
 export function isBound(code) { return actionOf(code) != null; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
 
@@ -179,10 +193,17 @@ function css() {
     document.head.appendChild(s);
 }
 
+const slotRows = () => `<div class="ctl-group">Inventario: reservar huecos</div>
+    <small class="ctl-note">Lo que cojas va solo al hueco reservado para su clase. Si ya hay un arma igual, la nueva se queda ese hueco y la otra pasa a uno libre; si solo quedan huecos reservados para otra cosa, se cambian y la vieja cae al suelo.</small>`
+    + slotWant.map((w, i) => `<div class="ctl-row"><span>Hueco ${i + 1}</span><select class="ctl-key" data-slot="${i}">${SLOT_KINDS.map(([id, name]) => `<option value="${id}" ${id === w ? 'selected' : ''}>${name}</option>`).join('')}</select></div>`).join('');
+
 function render() {
     let html = `<div class="ctl-group">Accesibilidad</div><div class="ctl-row"><span>Ver los sonidos en pantalla (para personas sordas)<small class="ctl-note">Pasos, disparos, curas, recargas... de otros jugadores, como símbolos alrededor de la mira hacia donde suenan.</small></span><button class="ctl-key" data-act="seesound">${seeSound ? 'Sí' : 'No'}</button></div>`, group = '';
     for (const a of ACTIONS) {
-        if (a.group !== group) { group = a.group; html += `<div class="ctl-group">${group}</div>`; }
+        if (a.group !== group) {
+            if (group === 'Inventario') html += slotRows();
+            group = a.group; html += `<div class="ctl-group">${group}</div>`;
+        }
         const wait = capturing === a.id;
         html += `<div class="ctl-row"><span>${a.label}</span><button class="ctl-key ${wait ? 'wait' : ''}" data-id="${a.id}">${wait ? (a.optional ? 'Tecla… (Supr = ninguna)' : 'Tecla, botón o rueda…') : keyOf(a.id)}</button></div>`;
         if (a.id === 'editReset') {
@@ -250,6 +271,7 @@ export function openControls() {
             if (act === 'autodoor' && !capturing) { setAutoDoor(!autoDoor); render(); }
             if (e.target === modal && !capturing) closeControls();
         });
+        modal.addEventListener('change', (e) => { const s = e.target.closest('[data-slot]'); if (s) setSlotWant(+s.dataset.slot, s.value); });
         modal.addEventListener('contextmenu', (e) => e.preventDefault());
         window.addEventListener('keydown', onKey, true);
         window.addEventListener('pointerdown', onMouse, true);

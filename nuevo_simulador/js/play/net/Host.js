@@ -158,6 +158,7 @@ export class HostSession {
                 case 'editReset': Human.editReset(m, p); break;
                 case 'leaveEdit': Human.leaveEdit(m, p); break;
                 case 'moveSlot': Human.moveSlot(p, a[0], a[1]); break;
+                case 'slotWant': if (Array.isArray(a[0])) Human.setSlotWant(p, a[0]); break;   // (sus huecos reservados)
                 case 'dropSlot': Human.dropSlot(m, p, a[0], a[1]); break;
                 case 'dropAmmo': Human.dropAmmo(m, p, a[0], a[1]); break;
                 case 'dropMat': Human.dropMat(m, p, a[0], a[1]); break;

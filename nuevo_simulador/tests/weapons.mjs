@@ -75,6 +75,40 @@ console.log('Cinco huecos libres');
     ok(got === 'AMMO,PISTOL,RIFLE,SHOTGUN,SHOTGUN', `al morir cae todo (${got})`);
 }
 
+console.log('Huecos reservados');
+{
+    const start = (want) => { const m = match(), p = m.participants[0]; Human.makeHuman(p); Human.setSlotWant(p, want); return [m, p]; };
+    const bar = (p) => [0, 1, 2, 3, 4].map(i => { const e = p.inventory[Human.slotAt(p, i)]; return e ? (e.type || e.key) + (e.rarity ? ':' + e.rarity[0] : '') : '-'; }).join(' ');
+    const is = (p, want, msg) => ok(bar(p) === want, `${msg} (${bar(p)})`);
+    let [m, p] = start(['', 'shotgun', '', 'heal', 'utility']);
+    give(m, p, gun('SHOTGUN')); give(m, p, item('SHOCKWAVE', 2)); give(m, p, item('MEDKIT', 1)); give(m, p, gun('RIFLE'));
+    is(p, 'RIFLE:C SHOTGUN:C - MEDKIT SHOCKWAVE', 'cada cosa, a su hueco');
+    give(m, p, gun('SHOTGUN', 'EPICO'));
+    is(p, 'RIFLE:C SHOTGUN:E SHOTGUN:C MEDKIT SHOCKWAVE', 'con un hueco libre: la escopeta nueva, a su sitio y la otra al libre');
+    ok(!m.floorLoot.length, 'sin soltar nada');
+    [m, p] = start(['shotgun', 'rifle', 'pistol', 'heal', 'utility']);
+    give(m, p, gun('RIFLE')); give(m, p, gun('SHOTGUN')); give(m, p, gun('SHOTGUN', 'EPICO', 3));
+    is(p, 'SHOTGUN:E RIFLE:C - - -', 'los libres son de otras clases: se cambia por la vieja');
+    ok(m.floorLoot.length === 1 && m.floorLoot[0].loot.rarity === 'COMUN' && p.inventory[Human.slotAt(p, 0)].mag === 3, 'y la vieja cae al suelo');
+    give(m, p, item('MINI_SHIELD', 6)); give(m, p, item('MINI_SHIELD', 2)); give(m, p, gun('PISTOL')); give(m, p, item('SHOCKWAVE', 1));
+    const minis = p.inventory[Human.slotAt(p, 3)].count;
+    Human.selectSlot(p, Human.slotAt(p, 1)); give(m, p, gun('SHOTGUN', 'LEGENDARIO'));
+    ok(minis >= 6 && bar(p).startsWith('SHOTGUN:L RIFLE:C PISTOL:C MINI_SHIELD') && p.held === Human.slotAt(p, 1), 'lleno y con el fusil en la mano: cambia la escopeta, no el fusil');
+    [m, p] = start(['shotgun', 'shotgun', 'shotgun', 'shotgun', 'shotgun']);
+    ok(give(m, p, gun('RIFLE')) && bar(p).includes('RIFLE'), 'sin hueco para su clase: ocupa uno mientras esté vacío');
+    for (let i = 0; i < 4; i++) give(m, p, gun('SHOTGUN'));
+    ok(!m.floorLoot.length && !bar(p).includes('-'), 'cinco llenos, nada perdido');
+    // Al reaparecer (inventario nuevo) también se coloca
+    [m, p] = start(['heal', '', '', 'rifle', 'shotgun']);
+    p.inventory = { rifle: gun('RIFLE', 'COMUN', 30), shotgun: gun('SHOTGUN', 'COMUN', 5), slot3: { key: 'MINI_SHIELD', count: 3 }, slot4: null, slot5: null };
+    tick(m, p);
+    is(p, 'MINI_SHIELD - - RIFLE:C SHOTGUN:C', 'al reaparecer, cada cosa a su hueco');
+    Human.moveSlot(p, 0, 1); tick(m, p);
+    is(p, '- MINI_SHIELD - RIFLE:C SHOTGUN:C', 'lo que mueves a mano se queda donde lo pones');
+    [m, p] = start([]);
+    give(m, p, item('MEDKIT', 1)); give(m, p, gun('SHOTGUN')); is(p, 'MEDKIT SHOTGUN:C - - -', 'sin reservar nada: como siempre');
+}
+
 console.log('Pistola Carpetazo');
 for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58, 107.3, 1.98]]) {
     const m = match(), [p, e] = m.participants;
@@ -147,6 +181,8 @@ console.log('En red');
     give(m, p, gun('RIFLE', 'COMUN', 7)); give(m, p, gun('RIFLE', 'EPICO', 21)); give(m, p, item('MEDKIT', 1)); give(m, p, gun('PISTOL', 'COMUN', 2));
     host.tick(true);
     ok(me().inventory.rifle.mag === 7 && me().inventory.shotgun.mag === 21 && me().inventory.slot4.type === 'PISTOL', 'el invitado ve sus huecos y las balas de cada arma');
+    Human.setSlotWant(me(), ['pistol', '', '', '', 'heal']); host.tick(true);
+    ok([p, me()].every(q => q.inventory[Human.slotAt(q, 0)]?.type === 'PISTOL' && q.inventory[Human.slotAt(q, 4)]?.key === 'MEDKIT') && String(me().slotWant) === 'pistol,,,,heal', 'el invitado reserva huecos y se colocan en los dos lados');
     const before = m.floorLoot.length;
     Human.toBot(m, p);
     ok(!p.isHuman && p.inventory.rifle.rarity === 'EPICO' && p._ammo.RIFLE === 21 && !p.inventory.shotgun && p.inventory.slot3.key === 'MEDKIT', 'si se va, la IA recibe cada cosa en su hueco');
