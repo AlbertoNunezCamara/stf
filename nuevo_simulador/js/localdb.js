@@ -48,7 +48,7 @@ function loadAll() {
     }
     // Primera vez (o dato corrupto): sembramos con el roster de ejemplo de constants_utils.js
     try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
-    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(['Pgod', 'Jelty'])); } catch (e) { /* sin almacenamiento */ }
+    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(['Pgod', 'Jelty', '-ghost', '-ShotGunB'])); } catch (e) { /* sin almacenamiento */ }
     const seeded = JSON.parse(JSON.stringify(JUGADORES));
     seeded.forEach(j => normalizePlayerStats(j));
     saveAll(seeded);
@@ -106,6 +106,21 @@ function syncRealRoster(list) {
         const copy = JSON.parse(JSON.stringify(seed));
         if (list.some(j => j.id === copy.id)) copy.id = list.reduce((m, j) => Math.max(m, j.id || 0), 0) + 1;
         list.push(copy); changed = true;
+    }
+    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
+    // Quitados del roster real (una vez): fuera el jugador y su dúo
+    for (const n of ['ghost', 'ShotGunB']) {
+        if (done.includes('-' + n)) continue;
+        done.push('-' + n);
+        const i = list.findIndex(j => j.nombre === n && !byName.has(n.toLowerCase()));
+        if (i < 0) continue;
+        const id = list[i].id;
+        list.splice(i, 1); changed = true;
+        try {
+            const duos = JSON.parse(localStorage.getItem(DUOS_KEY) || '[]');
+            const left = duos.filter(d => d.player1Id !== id && d.player2Id !== id);
+            if (left.length !== duos.length) localStorage.setItem(DUOS_KEY, JSON.stringify(left));
+        } catch (e) { /* nada */ }
     }
     try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
     return changed;

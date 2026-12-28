@@ -485,6 +485,7 @@ function openAddJugadorForm() {
     document.getElementById('menu-jugador-name').value = '';
     menuStatsEditor().set(null);
     document.getElementById('menu-jugador-spot').value = Object.keys(SPOT_COORDS)[0];
+    document.getElementById('menu-jugador-country').innerHTML = countryOptions('');
     document.getElementById('menu-jugador-form').classList.add('active');
 }
 
@@ -498,6 +499,7 @@ function openEditJugadorForm(id) {
     normalizePlayerStats(j);
     menuStatsEditor().set(j.stats);
     document.getElementById('menu-jugador-spot').value = j.spot;
+    document.getElementById('menu-jugador-country').innerHTML = countryOptions(j.pais || '');
     document.getElementById('menu-jugador-form').classList.add('active');
 }
 
@@ -520,7 +522,8 @@ function saveJugadorForm() {
     if (!nombre) return;
 
     // Las medias (micro/macro/gameSens) se recalculan a partir de las 12 sub-stats
-    const jugador = { nombre, stats: menuStatsEditor().get(), spot };
+    const pais = document.getElementById('menu-jugador-country')?.value || '';
+    const jugador = { nombre, stats: menuStatsEditor().get(), spot, pais };
     normalizePlayerStats(jugador);
 
     if (editingMenuPlayerId) {
