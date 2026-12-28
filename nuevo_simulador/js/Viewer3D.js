@@ -450,7 +450,7 @@ export class Viewer3D {
 
         // Tormenta: pared cilíndrica + anillo de la siguiente zona
         // El cielo sale muy brillante (HDR) antes del tone mapping: un morado oscuro al 35 % se perdía
-        // del todo contra él. La pared es más opaca, algo luminosa y con vetas que se mueven.
+        // del todo contra él. La pared es algo luminosa y con vetas que se mueven.
         const stormGeo = new THREE.CylinderGeometry(1, 1, 800, 128, 1, true);
         this.stormWall = new THREE.Mesh(stormGeo, new THREE.ShaderMaterial({
             uniforms: { uTime: { value: 0 }, uRadius: { value: 1 }, uColor: { value: new THREE.Color('#a646ff') } },
@@ -473,7 +473,7 @@ export class Viewer3D {
                     float s = sin(arc * 0.045 + vY * 0.03 - uTime * 1.3) * sin(arc * 0.017 - vY * 0.012 + uTime * 0.6);
                     float streak = 0.5 + 0.5 * s;
                     float fade = 1.0 - 0.45 * smoothstep(120.0, 520.0, vY); // más tenue hacia arriba
-                    float alpha = (0.7 + 0.16 * streak) * fade;
+                    float alpha = (0.38 + 0.16 * streak) * fade;   // (deja ver lo que hay detrás)
                     gl_FragColor = vec4(uColor * (0.85 + 0.8 * streak), alpha);
                     #include <tonemapping_fragment>
                     #include <colorspace_fragment>
