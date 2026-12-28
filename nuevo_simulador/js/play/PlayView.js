@@ -26,6 +26,7 @@ import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names
 import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
+import * as Stamina from '../Stamina.js';
 import { LoadingScreen } from './LoadingScreen.js';
 import { canDrop } from '../bus.js';
 
@@ -907,6 +908,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-fin" data-el="fin"></div>
                 <div class="ph-lives" data-el="lives"></div>
                 <div class="ph-bars">
+                    <div class="ph-bar st" data-el="st" style="display:none"><div data-el="stb"></div></div>
                     <div class="ph-bar xs" data-el="xs" style="display:none"><div data-el="xsb"></div><span data-el="xstxt"></span></div>
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
                     <div class="ph-bar hp"><div data-el="hp"></div><span data-el="hptxt"></span></div>
@@ -934,7 +936,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
+        for (const n of ['st', 'stb', 'pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1265,7 +1267,7 @@ export class PlayView extends Viewer3D {
         const l = t.ref.loot;
         if (l.type === 'AMMO') return `Pulsa ${k} para coger ${AMMO_NAMES[l.ammo].toLowerCase()} ×${l.count}`;
         if (l.type === 'MAT') return `Pulsa ${k} para coger ${MAT_NAMES[l.mat].toLowerCase()} ×${l.count}`;
-        // Sin hueco para él se cambia por lo de la mano o por lo de su hueco reservado
+        // Con los cinco huecos llenos se cambia por lo que tengas en la mano
         const swap = (what) => {
             const to = Human.roomFor(p, l);
             if (Human.stacks(p, l) || (to && !to.swap)) return `Pulsa ${k} para coger ${what}`;
@@ -1469,6 +1471,10 @@ export class PlayView extends Viewer3D {
             this._wantAt = now;
             if (String(p.slotWant || ',,,,') !== String(Controls.slotWants())) Human.setSlotWant(p, Controls.slotWants());
         }
+        // Estamina: solo mientras se gasta o se rellena
+        const en = Stamina.left(p), tired = en < Stamina.MAX && p.alive && p.isHuman;
+        this.el.st.style.display = tired ? '' : 'none';
+        if (tired) { this.el.stb.style.width = en.toFixed(1) + '%'; this.el.st.classList.toggle('spent', !!p._spent); }
         if (this.invOpen && (!p.alive || p.inBus)) this.toggleInventory(false);
         else if (this.invOpen && now - (this._invDrawAt || 0) > 250) { this._invDrawAt = now; this.renderInventory(); }
         this.el.lock.style.display = this.mateCam || document.pointerLockElement === this.renderer.domElement || this.noLock || this._relock || this.invOpen || this.mapOpen ? 'none' : 'block';
@@ -1505,7 +1511,7 @@ export class PlayView extends Viewer3D {
                     name = ITEM_NAMES[k] || k;
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
-                        sub = p.held === s && Human.isReloading(p, k) ? '⟳ recargando' : `${Loot.magOf(p, it)} · ${Loot.ammoOf(p)[Loot.ammoType(k)] || 0}`;
+                        sub = p.held === s && Human.isReloading(p, k) && !Human.MAGS[k].shell ? '⟳ recargando' : `${Loot.magOf(p, it)} · ${Loot.ammoOf(p)[Loot.ammoType(k)] || 0}`;
                     } else sub = `×${it.count}`;
                 }
             }
@@ -1591,7 +1597,8 @@ export class PlayView extends Viewer3D {
             if (Human.isReloading(p, t)) {
                 const k = Math.max(0, Math.min(1, 1 - (p._reloadUntil[t] - now) / Human.reloadMs(w)));
                 ring = `conic-gradient(#fff ${(k * 360).toFixed(0)}deg, rgba(255,255,255,0.15) 0deg)`;
-            } else {
+            }
+            if (!ring || Human.MAGS[t].shell) {   // (la escopeta va cartucho a cartucho: se ve cuántos lleva)
                 const low = left <= Math.ceil(Human.MAGS[t].size * 0.2);
                 const res = Loot.ammoOf(p)[Loot.ammoType(t)] || 0;
                 ammo = `<span class="${low ? 'low' : ''}">${left}</span><small class="${res ? '' : 'low'}"> / ${res}</small>`;
@@ -1745,7 +1752,7 @@ export class PlayView extends Viewer3D {
         ev.chest = !!p.isOpeningChest;
         // Recarga, sin munición, cambio de arma, escudo roto, planeador y aterrizaje
         const rl = p._reloadUntil || {};
-        for (const t of Object.keys(GUNS)) { if (rl[t] && !ev['rl' + t]) Sound.reload(t); ev['rl' + t] = !!rl[t]; }
+        for (const t of Object.keys(GUNS)) { if (rl[t] && (Human.MAGS[t].shell ? rl[t] !== ev['rl' + t] : !ev['rl' + t])) Sound.reload(t); ev['rl' + t] = rl[t]; }   // (la escopeta, uno por cartucho)
         if ((p._dryAt || 0) !== (ev.dry ?? (p._dryAt || 0))) Sound.dryFire();
         ev.dry = p._dryAt || 0;
         if ((p._switchAt || 0) !== (ev.swap ?? (p._switchAt || 0)) && p.alive) Sound.swapWeapon();

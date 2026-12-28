@@ -10,6 +10,7 @@ import { World } from '../World.js';
 import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
+import * as Stamina from '../Stamina.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
 import * as LongGun from '../ai/LongGun.js';
@@ -28,17 +29,17 @@ const rateOf = (t) => FIRE_RATE[t] || WEAPONS[t].fireRate;
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
 export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
 const RANGE_M = { RIFLE: 2000, SHOTGUN: 22, PISTOL: PISTOL_M, PICKAXE: PICKAXE_R * 8 };   // (fusil: sin límite práctico; el mapa mide 800 m)
-// Unidades de mapa por segundo (×8 = m/s), parecidas a las de los bots (MatchPlayer.getSpeed: 0,8 y 1,28)
-const RUN = 0.85, SPRINT = 1.2, HEAL_WALK = 0.35;
+// Unidades de mapa por segundo (×8 = m/s), las de los bots (MatchPlayer.getSpeed)
+const { RUN, SPRINT } = Stamina, HEAL_WALK = 0.35;   // (correr 5,48 m/s, esprintar 7,39)
 export const gliderAt = (p) => p.gliderAt || GLIDER_AT;    // (en Reload, más abajo: Reload.js)
 export const GLIDER_AT = 60;                              // metros sobre el suelo: el ala delta se abre sola (y ya no se puede guardar)
 const SWING_MS = 420;
-const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m)
+const GRAVITY = 22, JUMP_V = 8.9;                         // m/s² y m/s (salto de ~1,8 m; esprintando, 2,4)
 const STEP_DOWN = 0.6;                                    // bajar más que esto de golpe = caer
 // Agacharse, deslizarse y trepar
 const CROUCH = 0.5;                                       // u/s agachado (4 m/s)
 const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima para que agacharse sea deslizarse (corriendo basta, sin esprintar)
-const SLIDE_START = 1.55, SLIDE_MAX = 2.1;                // u/s al empezar (12,4 m/s) y tope cuesta abajo
+const SLIDE_START = 1.25, SLIDE_MAX = 1.7;                // u/s al empezar (10 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
 export const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
@@ -147,6 +148,7 @@ export function makeHuman(p) {
     p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 };
     // Orden de la barra de objetos (posiciones 1-5): se puede reordenar desde el inventario
     p.slotOrder = [...Loot.SLOTS];
+    Stamina.reset(p);
     p.shootTarget = null;
     p.stats = { ...(p.stats || {}), build: 100, movement: 100, reflexes: 100 };
     Builds.restoreMap();   // partida nueva: los edificios del mapa vuelven a estar enteros
@@ -266,14 +268,7 @@ export function tick(p, match, dt, now, storm, bus) {
     // tick de 50 ms. Si la vista no dibuja (minimizada, overlay cerrado), lo hace el tick.
     const viewDriven = now - (p._frameAt || 0) < 250;
 
-    if (p.isFlying) {
-        if (!viewDriven) fly(p, inp, dt, match);
-        return;
-    }
-
-    if (p.isShockwaving) { p.tickShockwave(now, match); p.vz = 0; p.airborne = false; p._fallFrom = null; return; }
-
-    // Tormenta
+    // Tormenta (también cayendo del cielo o volando por una granada)
     p.inStorm = hyp(p.x, p.y, storm.x, storm.y) > storm.radius;
     if (p.inStorm) {
         p.stormDamageTimer -= dt;
@@ -284,6 +279,13 @@ export function tick(p, match, dt, now, storm, bus) {
         }
     } else p.stormDamageTimer = 1;
     if (p.hp <= 0) return;
+
+    if (p.isFlying) {
+        if (!viewDriven) fly(p, inp, dt, match);
+        return;
+    }
+
+    if (p.isShockwaving) { p.tickShockwave(now, match); p.vz = 0; p.airborne = false; p._fallFrom = null; return; }
 
     // Un disparo recibido corta la curación
     const total = p.hp + p.shield + (p.extraShield || 0);
@@ -300,9 +302,10 @@ export function tick(p, match, dt, now, storm, bus) {
     if (rw && isReloading(p, rw.type) && now >= p._reloadUntil[rw.type]) {
         // La recarga sale de la reserva (Loot.js: tope de 500 de fusil y 100 de escopeta)
         const res = Loot.ammoOf(p), a = Loot.ammoType(rw.type), mag = Loot.magOf(p, rw);
-        const k = Math.max(0, Math.min(MAGS[rw.type].size - mag, res[a] || 0));
+        const { size, shell } = MAGS[rw.type], k = Math.max(0, Math.min(shell ? 1 : size, size - mag, res[a] || 0));
         setMag(p, rw, mag + k); res[a] -= k;
-        p._reloadUntil[rw.type] = 0;
+        // (la escopeta, cartucho a cartucho: sigue con el siguiente hasta llenarla o hasta que la cortes)
+        p._reloadUntil[rw.type] = shell && rw.mag < size && res[a] > 0 ? Math.max(now, p._reloadUntil[rw.type] + reloadMs(rw)) : 0;
     }
 
     // Munición y consumibles que ya llevas: se cogen solos al pasar por encima (si caben)
@@ -469,6 +472,7 @@ function fly(p, inp, dt, match) {
 }
 
 function groundStep(p, match, inp, dt, now) {
+    Stamina.tick(p, !!p.sprinting && !p._mantle && !p.isOpeningChest && Math.hypot(p.vx || 0, p.vy || 0) > 0.005, dt);
     if (p.isKnocked) { p.crouched = p.sliding = false; p._slide = p._mantle = null; }
     if (p._mantle) { mantleStep(p, now); inp.jump = false; return; }
     if (p.isOpeningChest) {
@@ -558,7 +562,7 @@ function jumpNow(p, inp) {
     // Saltar levanta al agachado; deslizándose sale disparado con la inercia del deslizamiento
     if (p.sliding) endSlide(p, false);
     p.crouched = false;
-    p.vz = JUMP_V; p._coyote = 0; inp.jumpAt = 0; p._jumpPress = inp.climbAt || 0;
+    p.vz = JUMP_V * (p.sprinting ? Stamina.JUMP_K : 1); p._coyote = 0; inp.jumpAt = 0; p._jumpPress = inp.climbAt || 0;
 }
 function vertical(p, match, inp, dt, now) {
     const g = World.heightAt(p.x, p.y);
@@ -595,7 +599,7 @@ function vertical(p, match, inp, dt, now) {
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
             const c = Math.min(Builds.ceilingAt(match, p.x, p.y, z), Builds.mapCeilingAt(p.x, p.y, z), World.thinCeilingAt(p.x, p.y, z));
-            if (c < z + JUMP_V * JUMP_V / (2 * GRAVITY) + HEAD_H) underLip(p, match, inp, z);
+            if (c < z + p.vz * p.vz / (2 * GRAVITY) + HEAD_H) underLip(p, match, inp, z);
         }
         if (p.airborne) p._fallFrom = z;
     } else if (wantJump && p._coyote && now - p._coyote < COYOTE && p.vz <= 0) {
@@ -647,7 +651,7 @@ function moveGround(p, match, inp, dt, now) {
     // Esprintar levanta al que está agachado.
     const yaw = p.lookYaw;
     const ahead = len < 0.01 || typeof yaw !== 'number' || (inp.dx * -Math.sin(yaw) + inp.dy * -Math.cos(yaw)) / len > 0.5;
-    const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing && p.carrying == null;
+    const wantSprint = !!inp.sprint && len > 0.01 && ahead && !firing && !p.ads && !p.isHealing && p.carrying == null && Stamina.ready(p);
     if (p._low && !p.sliding && !p.airborne && !p.crouched) p.crouched = p._ducked = true;   // (se levanta al salir: autoDuck)
     if (wantSprint && p.crouched && !p.airborne) { if (p._low) p._ducked = true; else p.crouched = false; }
     p.sprinting = wantSprint && !p.sliding && (!p.crouched || !!p._ducked);
@@ -966,7 +970,9 @@ export function primary(match, p, ray, now = Date.now()) {
     if (now - (p._switchAt || 0) < 150 || p.buildMode) return;
     if (p.held === 'PICKAXE') return swing(match, p, ray, now);
     const w = heldWeapon(p);
-    if (w) return shoot(match, p, w, ray, now);
+    const click = now - (p._trigAt || 0) > 150;   // (pulsado ahora; con el gatillo apretado se llama en cada imagen)
+    p._trigAt = now;
+    if (w) return shoot(match, p, w, ray, now, click);
     useItem(match, p, p.held, ray, now);
 }
 
@@ -1061,9 +1067,13 @@ export function castWorld(match, o, d, tMin, tMax) {
     return { t: h.t, kind: h.kind, mat: (h.piece || h.mapPiece || h.obj || {}).mat };
 }
 
-function shoot(match, p, w, ray, now) {
+function shoot(match, p, w, ray, now, click) {
     const t = w.type;
-    if (isReloading(p, t)) return;
+    if (isReloading(p, t)) {
+        // Cartucho a cartucho: un clic corta la recarga y dispara con los que ya haya metido
+        if (!MAGS[t].shell || !click || Loot.magOf(p, w) <= 0) return;
+        p._reloadUntil[t] = 0;
+    }
     // Cada arma lleva su propia espera entre disparos (disparar el fusil no retrasa la escopeta)
     if (cooling(p, t, rateOf(t), now) || now - (p._equipAt || 0) < equipMs(t)) return;
     const mag = Loot.magOf(p, w);
@@ -1429,44 +1439,40 @@ export function arrange(p) {
         if (j >= 0) [o[i], o[j]] = [o[j], o[i]];
     }
 }
-// Recién cogido en el hueco s: a la posición de su clase. Un arma nueva le quita el sitio a la que hubiera, que pasa al otro
+// Recién cogido en el hueco s: a la posición de su clase. Lo que hubiera allí (si ya era de la suya, el arma de peor
+// rareza) pasa al hueco en el que lo ha cogido: no se suelta nada
 function settle(p, s) {
     arrange(p);
-    const o = order(p), want = wantOf(p), kind = kindIn(p, s), i = o.indexOf(s);
-    if (want[i] === kind || !p.inventory[s].type) return;
-    const j = want.indexOf(kind);
-    if (j >= 0) [o[i], o[j]] = [o[j], o[i]];
+    const o = order(p), want = wantOf(p), kind = kindIn(p, s), i = o.indexOf(s), key = p.inventory[s].key;
+    if (want[i] === kind) return;
+    const mine = o.filter((k, n) => want[n] === kind && !(key && p.inventory[k].key === key)).sort((a, b) => rankOf(p.inventory[a]) - rankOf(p.inventory[b]));
+    if (!mine.length) return;
+    const j = o.indexOf(mine[0]);
+    [o[i], o[j]] = [o[j], o[i]];
 }
 
 // Dónde iría algo del suelo: { slot }, o { slot, swap: true } si hay que soltar lo que hay ahí; null, no cabe.
-//  · El hueco vacío reservado para su clase y, si no, el primero vacío sin reservar.
-//  · Si solo quedan vacíos los de otras clases y ya tiene lo suyo en su sitio, se cambia por eso (el arma de peor rareza,
-//    o la que lleve en la mano).
+//  · El hueco vacío reservado para su clase; si no, el primero vacío sin reservar; y si no, cualquiera vacío.
 //  · Con los cinco llenos, por lo que tenga en la mano (construyendo o con la piqueta no hay cambio).
 export function roomFor(p, l) {
-    const inv = p.inventory, o = order(p), want = wantOf(p), name = l.type === 'ITEM' ? l.name : l.type, kind = kindOf(name);
-    const free = o.filter(s => !inv[s]), mine = o.filter((s, i) => want[i] === kind);
-    const slot = mine.find(s => !inv[s]) || free.find(s => !want[o.indexOf(s)]);
+    const inv = p.inventory, o = order(p), want = wantOf(p), kind = kindOf(l.type === 'ITEM' ? l.name : l.type);
+    const free = o.filter(s => !inv[s]), of = (w) => free.find(s => (want[o.indexOf(s)] || '') === w);
+    const slot = of(kind) || of('') || free[0];
     if (slot) return { slot };
-    if (mine.length && mine.every(s => kindIn(p, s) === kind)) {
-        const old = mine.filter(s => inv[s].key !== name).sort((a, b) => rankOf(inv[a]) - rankOf(inv[b]));
-        if (old.length) return { slot: !p.buildMode && old.includes(p.held) ? p.held : old[0], swap: true };
-    }
-    if (free.length) return { slot: free[0] };
     return !p.buildMode && inv[p.held] ? { slot: p.held, swap: true } : null;
 }
 // ¿Se apila (entero o en parte) con lo que ya lleva?
 export const stacks = (p, l) => l.type === 'ITEM' && order(p).some(s => { const e = p.inventory[s]; return e && e.key === l.name && e.count < (ITEMS[l.name]?.maxStack || 1); });
 
-// Suelta lo que hay en un hueco para poner otra cosa en él
+// Suelta lo que lleva en la mano (hueco s) para poner otra cosa en ese hueco
 function swapOut(match, p, s) {
-    const old = p.inventory[s], held = s === p.held;
-    if (p.isHealing && (held || (p.activeHealItem && p.activeHealItem.slot === s))) cancelHeal(p);
-    if (held && old.type && p._reloadUntil) p._reloadUntil[old.type] = 0;
+    if (p.isHealing) cancelHeal(p);
+    const old = p.inventory[s];
+    if (old.type && p._reloadUntil) p._reloadUntil[old.type] = 0;
     const d = Loot.drop(match, p.x, p.y, footZ(p), Loot.asLoot(p, old), 0.15);
     if (d && old.key) d.noAuto = p.id;
     p.inventory[s] = null;
-    if (held) p._switchAt = p._equipAt = Date.now();
+    p._switchAt = p._equipAt = Date.now();
 }
 const FULL = 'Inventario lleno: ten en la mano lo que quieras cambiar';
 

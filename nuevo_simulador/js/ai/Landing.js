@@ -51,7 +51,7 @@ export function fallTime(D, at, alt = BUS_ALT) {
 // ---------- a dónde cae ----------
 // Sitios desde los que llega antes a un cofre suyo: al lado (si está fuera), en la puerta de la casa o en
 // la azotea (rompe la losa y cae dentro). Cuenta todo: caída, andar por dentro y picar. De mejor a peor.
-const WALK = 1;                    // u/s
+const WALK = 0.8;                  // u/s
 // s que se ahorra por posarse h m más arriba (lo que se planea cerca del suelo es lo lento)
 const saved = (p, h) => Math.min(h, gliderAt(p)) / FALL.DOWN_V + Math.max(0, h - gliderAt(p)) / FALL.DIVE_V;
 const DIG = (p, q) => q.hp / (119 * (1.2 + Builds.stat(p, 'resources') * 0.5 + Builds.stat(p, 'aim') * 0.2)) + 0.7;   // s: romperla y caer (Breaks.farmTick)

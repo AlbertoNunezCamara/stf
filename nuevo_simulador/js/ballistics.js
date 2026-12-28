@@ -2,8 +2,9 @@
 // Las mismas reglas para el jugador (play/Human.js, que lanza cada bala) y para los bots (Match.worldShot, que
 // deciden si aciertan con su puntería y aquí se cuenta lo que da ese tiro).
 
-// Cargadores: balas y lo que se tarda en recargar (ms)
-export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 2100 }, PISTOL: { size: 5, reload: 2200 } };
+// Cargadores: balas y lo que se tarda en recargar (ms). shell: cartucho a cartucho (reload es lo de cada uno) y se
+// puede cortar con los que lleve metidos
+export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 420, shell: true }, PISTOL: { size: 5, reload: 2200 } };
 
 // Daño del fusil según la distancia (m): entero hasta 40 m, 60 % a 120 m, 30 % a 400 m y de ahí
 // no baja (llega a cualquier distancia, pero de lejos hace poco)
@@ -17,8 +18,8 @@ export function rifleFalloff(m) {
 export const PISTOL_M = 275;
 export const pistolFalloff = (m) => 1 - 0.1 * Math.max(0, Math.min(1, (m - 75) / (PISTOL_M - 75)));
 // Cuándo disparó p por última vez, para la espera entre tiros. Cada arma lleva la suya (p._shotAt), así que ir a otra y
-// volver no acorta la de la pistola (2,25 s como mínimo). Los bots usan para fusil y escopeta la del último tiro, sea de lo que
-// sea (lastShotTime), salvo que fuera de pistola: su espera es larguísima y no tiene por qué frenar a las demás
+// volver no acorta la de la pistola (2,25 tiros por segundo). Los bots usan para fusil y escopeta la del último tiro, sea de lo que
+// sea (lastShotTime), salvo que fuera de pistola: su espera no tiene por qué frenar a las demás
 export const lastShot = (p, type) => {
     const at = p._shotAt || {};
     return (p.isHuman || type === 'PISTOL' || (at.PISTOL && at.PISTOL === p.lastShotTime) ? at[type] : p.lastShotTime) || 0;

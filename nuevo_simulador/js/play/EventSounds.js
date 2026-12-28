@@ -135,7 +135,8 @@ export class EventSounds {
         for (const e of match.alivePlayers || []) {
             if (e === p) continue;
             const a = e._ammo || {}, r = e._reloadUntil || {};
-            const s = { heal: !!e.isHealing, rl: ['RIFLE', 'SHOTGUN', 'PISTOL'].find(t => (a[t + '_r'] || r[t] || 0) > now) || null, sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
+            const s = { heal: !!e.isHealing, rl: ['RIFLE', 'SHOTGUN', 'PISTOL'].map(t => [t, a[t + '_r'] || r[t] || 0]).filter(k => k[1] > now).map(k => k[0] === 'SHOTGUN' ? k[0] + k[1] : k[0])[0] || null,   // (la escopeta suena con cada cartucho)
+                sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
             const o = this.st.get(e.id);
             this.st.set(e.id, s);
             if (!o) continue;
@@ -160,7 +161,7 @@ export class EventSounds {
                 Sound.healFar(healKind(i), v, pan(e.x, e.y), low, ((i && i.timeToUse) || 2000) / 1000);
                 if (this.seen) this.seen('heal', e, e.x, e.y, v);
             }
-            if (s.rl && s.rl !== o.rl) { n++; Sound.reloadFar(s.rl, v, pan(e.x, e.y), low); if (this.seen) this.seen('reload', e, e.x, e.y, v); }
+            if (s.rl && s.rl !== o.rl) { n++; Sound.reloadFar(s.rl.replace(/\d.*/, ''), v, pan(e.x, e.y), low); if (this.seen) this.seen('reload', e, e.x, e.y, v); }
         }
     }
 

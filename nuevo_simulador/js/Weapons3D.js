@@ -148,17 +148,18 @@ export function poseWeapon(a, st, now) {
     // La de la pistola: atrás de golpe y vuelve sola
     let slide = pistol && since >= 0 && since < 150 ? (since < 35 ? since / 35 : 1 - (since - 35) / 115) : 0;
 
-    // Recarga: se ladea el arma; el fusil cambia el cargador y la escopeta mete cartuchos y bombea
+    // Recarga: se ladea el arma; el fusil cambia el cargador y la escopeta mete cartuchos
     let handLoad = 0, drop = 0, magOut = false, shell = 0;
     const r = st.reload;
-    if (r != null) {
-        const k = smooth(Math.min(r / 0.15, (1 - r) / 0.15));
+    // (la escopeta va cartucho a cartucho: r es el avance de cada uno; el arma se queda ladeada hasta el último)
+    a.loadS = (a.loadS || 0) + ((shotgun && r != null ? 1 : 0) - (a.loadS || 0)) * Math.min(1, (st.dt || 0.016) * 12);
+    if (r != null || (shotgun && a.loadS > 0.02)) {
+        const k = shotgun ? smooth(a.loadS) : smooth(Math.min(r / 0.15, (1 - r) / 0.15));
         rx = lerp(rx, rx * 0.35 + 0.22, k); ry = lerp(ry, 0.35, k); rz = lerp(rz, 0.7, k);
         _p.y -= 0.07 * k; _p.z -= 0.05 * k;
         if (shotgun) {
-            handLoad = smooth(Math.min((r - 0.08) / 0.1, (0.82 - r) / 0.08));
-            shell = Math.abs(Math.sin(clamp01((r - 0.15) / 0.65) * Math.PI * 4));
-            if (r > 0.8 && r < 0.96) pump = Math.sin((r - 0.8) / 0.16 * Math.PI);
+            handLoad = k;
+            shell = r == null ? 0 : Math.sin(clamp01(r) * Math.PI);
         } else {
             handLoad = smooth(Math.min((r - 0.05) / 0.12, (0.85 - r) / 0.1));
             drop = r < 0.5 ? smooth((r - 0.18) / 0.18) : 1 - smooth((r - 0.5) / 0.2);

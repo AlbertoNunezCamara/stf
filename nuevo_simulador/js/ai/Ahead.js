@@ -13,7 +13,7 @@ import * as Foresee from './Foresee.js';
 import { ITEMS } from '../constants_utils.js';
 
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-const SPEED = 0.8;                                           // u/s andando
+const SPEED = 0.65;                                          // u/s andando
 const SLOTS = ['slot3', 'slot4', 'slot5'];
 
 // Lo que tarda la zona en llegar a (x, y): 0 si ya está dentro, Infinity si no pasa por ahí en esta fase

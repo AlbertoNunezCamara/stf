@@ -3,7 +3,7 @@
 //  · la recarga acaba cuando acaba (antes, hasta que no volvía a tener a alguien a tiro seguía "sin balas":
 //    se escondía a recargar algo ya recargado y los demás le entraban por una recarga que no había)
 //  · en cuanto se queda sin nadie delante, recarga: a los que saben no les pilla nadie con medio cargador
-//  · si le sale alguien a medio recargar y le quedan balas, lo deja y dispara
+//  · si le sale alguien a medio recargar y le quedan balas, lo deja y dispara (la escopeta va cartucho a cartucho)
 //  · la escopeta no se tira de lejos: a más de ~12 m quita poco, da menos y le deja vendido
 //
 // Usa p._ammo = { [arma]: balas, [arma + '_r']: cuándo acaba de recargar } (Match.worldShot)
@@ -24,16 +24,15 @@ export function tick(p, b, now) {
     let busy = false;
     for (const w of [inv.rifle, inv.shotgun]) {
         if (!w) continue;
-        const t = w.type, size = MAGS[t].size, r = A[t + '_r'];
+        const t = w.type, r = A[t + '_r'];
         if (!r) {
             // (vacía y con balas en la mochila: a recargar, haya quien haya)
             if (A[t] === 0 && (Loot.ammoOf(p)[LongGun.ammoOf(t)] || 0) > 0) { A[t + '_r'] = now + LongGun.reloadFor(p, w); busy = true; }
             continue;
         }
         if (now >= r) {
-            const res = Loot.ammoOf(p), bag = LongGun.ammoOf(t), k = Math.min(size - (A[t] || 0), res[bag] || 0);
-            if (k > 0) { A[t] = (A[t] || 0) + k; res[bag] -= k; }
-            A[t + '_r'] = 0;
+            LongGun.load(p, w, now);
+            if (A[t + '_r']) busy = true;
         } else if (facing && (A[t] || 0) >= (t === 'RIFLE' ? 6 : 1)) A[t + '_r'] = 0;     // (le sale uno: con las que tiene)
         else busy = true;
     }
