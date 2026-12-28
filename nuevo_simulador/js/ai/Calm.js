@@ -19,7 +19,7 @@ import * as Early from './Early.js';
 
 const st = Builds.stat, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-const STAGE = [1, 1, 1, 0.5, 0, 0, 0, 0];              // (por zona: al final se pelea por el sitio)
+const STAGE = [1, 1, 1, 0.95, 0.8, 0.15, 0, 0];        // (por zona: rotando no se para a pelear con el que se cruza; al final se pelea por el sitio)
 const EACH = 5;                                              // cofres por cabeza para que merezca la pena repartirse
 
 // ---------- la cuenta ----------

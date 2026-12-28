@@ -19,6 +19,7 @@ import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
+import * as Priority from './Priority.js';
 import * as High from './High.js';
 import * as Control from './Control.js';
 import * as Boxfight from './Boxfight.js';
@@ -94,6 +95,8 @@ export function tick(match, p, b, now, H) {
         const s = match.sightBetween(p, p.shootTarget, now);
         if (!s.visible || !s.piece || s.piece.static || Builds.isMine(s.piece, p)) return;
     }
+    // (rotando con la zona encima no se para a esto: ai/Priority.js)
+    if (Priority.busy(match, p, b)) { b.siege = null; return; }
     const K = b.siege;
     if (K && now < K.until && K.id != null) {
         const m = b.mem.get(K.id), e = m && m.ref;

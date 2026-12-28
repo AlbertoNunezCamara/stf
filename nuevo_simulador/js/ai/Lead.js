@@ -32,6 +32,11 @@ export function spot(match, p, b, key, now, edge) {
     }
     // Sitios por donde va a pasar la zona, cada cierto tiempo
     const f0 = clamp((now - match.lastPhaseChange) / cfg.close), a0 = Math.atan2(my, mx);
+    // Un lado y a él: por el medio van todos, y cruzarse de un lado al otro es pasar por delante de los demás. Se queda en el
+    // suyo (el lado en el que está respecto a hacia dónde va la zona), y más cuanta más gente quede
+    const M = hyp(0, 0, mx, my), nx = -my / M, ny = mx / M, lat = (p.x - x0) * nx + (p.y - y0) * ny, own = Math.abs(lat) > 0.3 ? Math.sign(lat) : b.seedA < 0.5 ? -1 : 1;
+    const full = clamp((match.alivePlayers.length - 6) / 14) * w;
+    const flank = (x, y) => full * 0.3 * clamp(((x - x0) * nx + (y - y0) * ny) * own / Math.max(0.6, r0 * 0.5), -1, 1);
     let best = null;
     for (const dt of [0, 7000, 14000, 22000]) {
         const f = Math.min(1, f0 + dt / cfg.close), cx = x0 + mx * f, cy = y0 + my * f, r = Math.max(0.05, r0 + (s.targetRadius - r0) * f);
@@ -45,6 +50,7 @@ export function spot(match, p, b, key, now, edge) {
             let v = clamp(stay / 20000) * (0.55 + w * 0.8) - d * 0.13;
             for (const m of foes) { const q = hyp(m.x, m.y, x, y); if (q < 1.6) v -= (1 - q / 1.6) * (0.35 + w * 0.5); }
             v -= Gaps.load(match, p, p.x, p.y, x, y, now) * 0.07;
+            v += flank(x, y);
             v += (rnd() - 0.5) * (1 - w) * 0.6;
             if (!best || v > best.v) best = { v, x, y };
         }
@@ -55,7 +61,7 @@ export function spot(match, p, b, key, now, edge) {
         const d = hyp(p.x, p.y, L.x, L.y);
         let v = clamp((Math.min(cfg.close * (1 - f0), left) - walkL) / 20000) * (0.55 + w * 0.8) - d * 0.13;
         for (const m of foes) { const q = hyp(m.x, m.y, L.x, L.y); if (q < 1.6) v -= (1 - q / 1.6) * (0.35 + w * 0.5); }
-        if (best.v < v + 0.2) { L.until = now + 2500; return L; }
+        if (best.v < v + flank(L.x, L.y) + 0.2) { L.until = now + 2500; return L; }
     }
     const q = World.nearestWalkable(best.x, best.y, 1) || best;
     dbg(same ? 'BORDE siguiente sitio' : 'BORDE primer sitio');
