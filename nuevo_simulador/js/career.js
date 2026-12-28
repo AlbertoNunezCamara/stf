@@ -1,3 +1,4 @@
+import { flagged } from './flags.js';
 import { TOURNAMENT_PRESETS, getPresetConfig, cardText, calculatePR, calculateSeriesPoints } from './tournament-presets.js';
 import { STAT_GROUPS, normalizePlayerStats, rebaseGroup, groupAverage, ovrOf } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
@@ -1861,7 +1862,7 @@ function _updateFastSimOverlayLive(clock, activeCount, queueCount, matchesCreate
             const aboveCut = cutoffTop && rank <= cutoffTop;
             html += `<div class="fastsim-lb-row${i < 3 ? ' fastsim-top3' : ''}${aboveCut ? ' fastsim-lb-qualified' : ''}">
                 <span class="fastsim-lb-rank">${rank}</span>
-                <span class="fastsim-lb-name">${p.nombre}</span>
+                <span class="fastsim-lb-name">${flagged(p.nombre)}</span>
                 <span class="fastsim-lb-pts">${p.totalPoints ?? p.points ?? 0} pts</span>
                 <span class="fastsim-lb-kills">${p.totalKills ?? p.kills ?? 0} kills</span>
             </div>`;
@@ -2883,7 +2884,7 @@ function _openPRModal(career) {
                         <tr class="hover-row pr-player-row${p.isHuman ? ' pr-row-human' : ''}" data-player-id="${p.id}" data-nombre="${p.nombre.toLowerCase()}" style="cursor:pointer;">
                             <td class="pr-move-cell">${['pr', 'name'].includes(sortKey) ? moveTag(p.id) : ''}</td>
                             <td style="font-weight: 800; color: ${i < 3 ? '#fbbf24' : 'var(--text-secondary)'};">${i + 1}</td>
-                            <td style="font-weight: 700;">${p.nombre}${p.isHuman ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
+                            <td style="font-weight: 700;">${flagged(p.nombre)}${p.isHuman ? ' <span class="career-you-tag">TÚ</span>' : ''}</td>
                             <td style="text-align: right; font-weight: 800; color: var(--accent-color);">${p.prPoints}</td>
                             <td style="text-align: right; color: var(--text-secondary);">${p.totalCareerKills}</td>
                             <td style="text-align: right; color: var(--text-secondary);">${p.eventsPlayed}</td>
@@ -3439,7 +3440,7 @@ function showEventResults(event, view = 'global') {
                 ${rows.map(r => `
                 <tr class="hover-row" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
                     <td style="padding: 0.5rem; font-weight: 800; color: ${r.rank <= 3 ? '#fbbf24' : 'var(--text-secondary)'};">${r.rank}</td>
-                    <td style="padding: 0.5rem; font-weight: 700;">${r.nombre}</td>
+                    <td style="padding: 0.5rem; font-weight: 700;">${flagged(r.nombre)}</td>
                     <td style="padding: 0.5rem; text-align: right; font-weight: 700; color: var(--accent-color);">${r.points}</td>
                     <td style="padding: 0.5rem; text-align: right; color: var(--text-secondary);">${r.kills}</td>
                 </tr>`).join('')}

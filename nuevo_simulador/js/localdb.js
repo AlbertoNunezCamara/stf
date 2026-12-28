@@ -36,6 +36,7 @@ function loadAll() {
             if (Array.isArray(parsed)) {
                 // Migración: los jugadores antiguos (solo 3 stats) reciben sus 12 sub-stats
                 let changed = addNewSeedPlayers(parsed);
+                changed = syncRealRoster(parsed) || changed;
                 changed = renameSeedPlayers(parsed) || changed;
                 parsed.forEach(j => { changed = normalizePlayerStats(j) || changed; });
                 if (changed) saveAll(parsed);
@@ -47,6 +48,7 @@ function loadAll() {
     }
     // Primera vez (o dato corrupto): sembramos con el roster de ejemplo de constants_utils.js
     try { localStorage.setItem(SEED_ADDED_KEY, JSON.stringify(SEED_ADDITIONS.map(a => a.key))); } catch (e) { /* sin almacenamiento */ }
+    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(['Pgod', 'Jelty', '-ghost', '-ShotGunB'])); } catch (e) { /* sin almacenamiento */ }
     const seeded = JSON.parse(JSON.stringify(JUGADORES));
     seeded.forEach(j => normalizePlayerStats(j));
     saveAll(seeded);
@@ -84,6 +86,46 @@ function addNewSeedPlayers(list) {
     return changed;
 }
 
+// Roster real ya guardado: rellena el país de los jugadores que no lo tienen (por nombre) y añade
+// una sola vez los jugadores reales nuevos (Pgod, Jelty...)
+const REAL_ADDED_KEY = 'stf_roster_real_added';
+function syncRealRoster(list) {
+    let changed = false;
+    const byName = new Map(JUGADORES.map(j => [j.nombre.toLowerCase(), j]));
+    for (const j of list) {
+        const r = byName.get(String(j.nombre).toLowerCase());
+        if (r && r.pais && !j.pais) { j.pais = r.pais; changed = true; }
+    }
+    let done = [];
+    try { done = JSON.parse(localStorage.getItem(REAL_ADDED_KEY) || '[]'); } catch (e) { done = []; }
+    for (const n of ['Pgod', 'Jelty']) {
+        if (done.includes(n)) continue;
+        done.push(n);
+        const seed = byName.get(n.toLowerCase());
+        if (!seed || list.some(j => j.nombre.toLowerCase() === n.toLowerCase())) continue;
+        const copy = JSON.parse(JSON.stringify(seed));
+        if (list.some(j => j.id === copy.id)) copy.id = list.reduce((m, j) => Math.max(m, j.id || 0), 0) + 1;
+        list.push(copy); changed = true;
+    }
+    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
+    // Quitados del roster real (una vez): fuera el jugador y su dúo
+    for (const n of ['ghost', 'ShotGunB']) {
+        if (done.includes('-' + n)) continue;
+        done.push('-' + n);
+        const i = list.findIndex(j => j.nombre === n && !byName.has(n.toLowerCase()));
+        if (i < 0) continue;
+        const id = list[i].id;
+        list.splice(i, 1); changed = true;
+        try {
+            const duos = JSON.parse(localStorage.getItem(DUOS_KEY) || '[]');
+            const left = duos.filter(d => d.player1Id !== id && d.player2Id !== id);
+            if (left.length !== duos.length) localStorage.setItem(DUOS_KEY, JSON.stringify(left));
+        } catch (e) { /* nada */ }
+    }
+    try { localStorage.setItem(REAL_ADDED_KEY, JSON.stringify(done)); } catch (e) { /* sin almacenamiento */ }
+    return changed;
+}
+
 // Nombres corregidos del roster de ejemplo: se cambian en el roster guardado solo si el jugador
 // sigue llamándose como antes (si el usuario le ha puesto otro nombre, no se toca)
 const SEED_RENAMES = [{ from: 'Salas LVF', to: 'Salas NVL' }];
@@ -113,6 +155,7 @@ function cleanJugador(j) {
         stats: j.stats ? { ...j.stats } : null,
         spot: j.spot
     };
+    if (j.pais) out.pais = j.pais;
     normalizePlayerStats(out); // sub-stats + medias (micro/macro/gameSens) coherentes
     return out;
 }
@@ -135,7 +178,7 @@ export const jugadoresDb = {
         const list = loadAll();
         const idx = list.findIndex(j => j.id === id);
         if (idx === -1) return null;
-        list[idx] = { id, ...cleanJugador(jugador) };
+        list[idx] = { id, ...cleanJugador({ pais: list[idx].pais, ...jugador }) };
         saveAll(list);
         return list[idx];
     },

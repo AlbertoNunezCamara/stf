@@ -1,3 +1,4 @@
+import { withFlag, flagged, flagBg } from './flags.js';
 import { foreseen, vigiaFree } from './vigias.js';
 import { mapGrid, heightGrid, RELIEVE_MAPA, charToHeight, charToType, getMapChar, CITY_AREAS, RARITIES, WEAPONS, ITEMS, CHEST_CHANCES, ITEM_POOL, SPOT_COORDS, isWithinSpotArea, getMapType, getHeight, isObstructed, analyzeMap, SPOTS, JUGADORES } from './constants_utils.js';
 import { Player } from './Player.js';
@@ -285,7 +286,7 @@ function renderDuoGlobalLeaderboard() {
         tr.setAttribute('data-id', d.team.player1.id);
         tr.innerHTML = `
             <td>${rank}</td>
-            <td>${d.team.player1.nombre} x ${d.team.player2.nombre}</td>
+            <td>${withFlag(d.team.player1.nombre)} x ${withFlag(d.team.player2.nombre)}</td>
             <td><strong>${d.totalPoints}</strong></td>
             <td>${d.totalKills}</td>
             <td>${d.gamesPlayed}</td>
@@ -2472,7 +2473,7 @@ function updateUI() {
             const zone = getCutoffZone(rank, sorted.length);
             rows.push(`<tr data-id="${p.id}" style="cursor:pointer; background:${(p.id % 2 === 0) ? 'rgba(255,255,255,0.02)' : 'transparent'};${zone ? ` box-shadow:inset 3px 0 0 ${zone.color};` : ''}">
                 <td>${rank}</td>
-                <td>${p.nombre}</td>
+                <td>${flagged(p.nombre)}</td>
                 <td><strong>${p.totalPoints}</strong></td>
                 <td>${p.totalKills}</td>
                 <td>${p.gamesPlayed}</td>
@@ -2722,7 +2723,7 @@ function updateFullLeaderboard() {
             <td style="padding: 1rem;">
                 ${isCrowned ? '<span style="color:#fbbf24; font-size:1.2rem;">👑</span>' : tournamentRank + 'º'}
             </td>
-            <td style="padding: 1rem; font-weight: 600; color: ${isCrowned ? '#fbbf24' : 'white'};">${p.nombre}${statusIndicator}</td>
+            <td style="padding: 1rem; font-weight: 600; color: ${isCrowned ? '#fbbf24' : 'white'};">${flagged(p.nombre)}${statusIndicator}</td>
             <td style="padding: 1rem; color: ${isCrowned ? '#fbbf24' : 'var(--accent-color)'}; font-weight: 800;">${p.totalPoints}</td>
             <td style="padding: 1rem;">${p.gamesPlayed}</td>
             <td style="padding: 1rem; color: var(--success-color);">${p.totalWins}</td>
@@ -4647,7 +4648,7 @@ function renderModalHTML(match) {
                 <div style="display:flex; align-items:center; gap:0.5rem;">
                     ${match.teamsInMatch ? '' : `<span style="font-size:0.7rem; background:${isTopRank ? '#fbbf24' : 'rgba(255,255,255,0.1)'}; color:${isTopRank ? 'black' : '#888'}; padding:1px 4px; border-radius:3px; font-weight:bold;">#${globalRank}</span>`}
                     <div>
-                        <div style="font-weight: 700; color:${isTopRank ? '#fbbf24' : 'white'};">${p.nombre}</div>
+                        <div style="font-weight: 700; color:${isTopRank ? '#fbbf24' : 'white'};">${flagged(p.nombre)}</div>
                         <div style="font-size: 0.7rem; color: #aaa;">${p.spot}</div>
                     </div>
                 </div>
@@ -4811,7 +4812,7 @@ function renderPlayerSelection(filter = "") {
         d.innerHTML = `
             <input type="checkbox" class="jugador-card-checkbox" value="${p.id}" ${isChecked ? 'checked' : ''}>
             <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
-            <div class="jugador-card-name" style="padding-left: 1.6rem;">${p.nombre}</div>
+            ${flagBg(p.nombre)}<div class="jugador-card-name" style="padding-left: 1.6rem;">${withFlag(p.nombre)}</div>
             <div class="jugador-card-stats">
                 <span title="Micro Game"><i class="fas fa-crosshairs"></i> ${p.microGame||0}</span>
                 <span title="Macro Game"><i class="fas fa-brain"></i> ${p.macroGame||0}</span>
@@ -4947,7 +4948,7 @@ function renderCustomDuoSelection() {
             return `
                 <div class="jugador-card duo-frame-player">
                     <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
-                    <div class="jugador-card-name" style="padding-left: 1.6rem;">${p.nombre}</div>
+                    ${flagBg(p.nombre)}<div class="jugador-card-name" style="padding-left: 1.6rem;">${withFlag(p.nombre)}</div>
                     <div class="jugador-card-stats">
                         <span title="Micro Game"><i class="fas fa-crosshairs"></i> ${p.microGame||0}</span>
                         <span title="Macro Game"><i class="fas fa-brain"></i> ${p.macroGame||0}</span>

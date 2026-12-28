@@ -172,3 +172,9 @@ body:has(#setup-ui[style*="flex"]) { overflow-y: auto !important; }
 .join-block .spot-pick-btn { padding: .45rem .7rem; font-size: .8rem; white-space: nowrap; }
 .join-block .look-btn { padding: .25rem .5rem; margin-left: auto; }
 .join-block .look-btn img { height: 32px; }
+
+/* Banderas de país (js/flags.js) */
+.stf-flag { width: 1.15em; height: auto; vertical-align: -0.12em; margin-right: 0.35em; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.jugador-card { position: relative; isolation: isolate; }
+.stf-flag-bg { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-size: cover; background-position: center; opacity: .16; pointer-events: none; filter: saturate(1.2); }
+.career-me-country, .play-join-country { background: #141826; color: #fff; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; padding: .35rem .5rem; }

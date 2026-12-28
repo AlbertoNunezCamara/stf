@@ -1,3 +1,4 @@
+import { withFlag, flagBg, countryOptions, myCountry, setMyCountry } from './flags.js';
 import { jugadoresDb, duosDb, exportRosterData, parseRosterFile, importRosterData } from './localdb.js';
 import { ovrOf, createStatsEditor, parseStatsFromParts, normalizePlayerStats, generateSubStats } from './Stats.js';
 import { HUMAN_ID } from './play/Human.js';
@@ -404,7 +405,7 @@ function jugadorCardInnerHTML(j, { showSpot = true } = {}) {
     const { ovr, color } = getOvrInfo(j);
     return `
         <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
-        <div class="jugador-card-name">${j.nombre}</div>
+        ${flagBg(j.nombre)}<div class="jugador-card-name">${withFlag(j.nombre)}</div>
         <div class="jugador-card-stats">
             <span title="Micro Game"><i class="fas fa-crosshairs"></i> ${j.microGame}</span>
             <span title="Macro Game"><i class="fas fa-brain"></i> ${j.macroGame}</span>
@@ -484,6 +485,7 @@ function openAddJugadorForm() {
     document.getElementById('menu-jugador-name').value = '';
     menuStatsEditor().set(null);
     document.getElementById('menu-jugador-spot').value = Object.keys(SPOT_COORDS)[0];
+    document.getElementById('menu-jugador-country').innerHTML = countryOptions('');
     document.getElementById('menu-jugador-form').classList.add('active');
 }
 
@@ -497,6 +499,7 @@ function openEditJugadorForm(id) {
     normalizePlayerStats(j);
     menuStatsEditor().set(j.stats);
     document.getElementById('menu-jugador-spot').value = j.spot;
+    document.getElementById('menu-jugador-country').innerHTML = countryOptions(j.pais || '');
     document.getElementById('menu-jugador-form').classList.add('active');
 }
 
@@ -519,7 +522,8 @@ function saveJugadorForm() {
     if (!nombre) return;
 
     // Las medias (micro/macro/gameSens) se recalculan a partir de las 12 sub-stats
-    const jugador = { nombre, stats: menuStatsEditor().get(), spot };
+    const pais = document.getElementById('menu-jugador-country')?.value || '';
+    const jugador = { nombre, stats: menuStatsEditor().get(), spot, pais };
     normalizePlayerStats(jugador);
 
     if (editingMenuPlayerId) {
@@ -737,7 +741,7 @@ function renderPresetPlayersGrid() {
         <div class="jugador-card${sel ? ' selected' : ''}" data-id="${j.id}" style="cursor:pointer;">
             <input type="checkbox" class="jugador-card-checkbox" ${sel ? 'checked' : ''} data-id="${j.id}">
             <div class="jugador-card-tier" title="OVR" style="background: ${color}20; color: ${color}; border-color: ${color}40">${ovr}</div>
-            <div class="jugador-card-name" style="padding-left: 1.6rem;">${j.nombre}</div>
+            ${flagBg(j.nombre)}<div class="jugador-card-name" style="padding-left: 1.6rem;">${withFlag(j.nombre)}</div>
             <div class="jugador-card-stats">
                 <span><i class="fas fa-crosshairs"></i> ${j.microGame}</span>
                 <span><i class="fas fa-brain"></i> ${j.macroGame}</span>
@@ -1010,6 +1014,17 @@ function mountJoinBlock(beforeEl) {
         }
         const nm = label.querySelector('#play-join-name');
         if (nm) nm.title = 'Tu nombre';
+        if (nm && !label.querySelector('#play-join-country')) {
+            const cs = document.createElement('select');
+            cs.id = 'play-join-country'; cs.className = 'play-join-country'; cs.title = 'Tu país (sale tu bandera)';
+            cs.innerHTML = countryOptions(myCountry());
+            cs.addEventListener('change', () => setMyCountry(cs.value));
+            nm.after(cs);
+            const chk = label.querySelector('input[type="checkbox"]');
+            chk?.addEventListener('change', () => {
+                if (chk.checked && !myCountry()) { alert('Elige tu país para que salga tu bandera.'); cs.focus(); }
+            });
+        }
     }
     beforeEl.parentNode.insertBefore(block, beforeEl);
     block.style.display = '';
@@ -1064,6 +1079,7 @@ function showCareerMeBlock(show) {
         </div>
         <div class="career-me-fields" data-for="new">
             <label>Nombre <input type="text" id="career-me-name" maxlength="18" placeholder="Tu nombre" value="${escMenu(savedName)}"></label>
+            <label>País <select id="career-me-country" class="career-me-country">${countryOptions(myCountry())}</select></label>
             <label>Spot habitual <select id="career-me-spot">${spots.map(sp => `<option value="${escMenu(sp)}">${escMenu(sp)}</option>`).join('')}</select></label>
             <span class="career-me-hint">Empieza con OVR ${CAREER_NEW_PLAYER_BASE} y mejora con tus resultados.</span>
         </div>
@@ -1109,6 +1125,9 @@ function readCareerMe() {
             alert('Ya hay un jugador del roster con ese nombre: elige otro o contrólalo con "Controlar uno del roster".');
             return false;
         }
+        const pais = document.getElementById('career-me-country')?.value || '';
+        if (!pais) { alert('Elige tu país (sale tu bandera en las clasificaciones).'); return false; }
+        setMyCountry(pais);
         try { localStorage.setItem('stf_play_name', nombre); } catch (e) {}
         return { mode, nombre, spot: document.getElementById('career-me-spot').value };
     }
