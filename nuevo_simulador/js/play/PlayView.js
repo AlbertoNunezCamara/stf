@@ -309,19 +309,33 @@ export class PlayView extends Viewer3D {
         // de editar entra en edición o la confirma (también se confirma al soltar el clic si está
         // elegido "editar al soltar").
         this.editPress = (code) => {
-            const p = this.human(), m = this.match, now = Date.now();
+            const p = this.human(), m = this.match;
             if (!p || !m) return;
-            if (code.startsWith('Wheel')) {           // un paso de rueda puede llegar en varios eventos
-                if (now - (this._wheelEditAt || 0) < 200) return;
-                this._wheelEditAt = now;
+            const acts = Controls.actionsOf(code), g = code.startsWith('Wheel') ? this._wheelTurn : null;
+            // (g.entered: invitado en red, que aún no sabe que ya está editando)
+            if (acts.includes('editReset') && (p.editing || (g && g.entered && p.netSend))) {
+                Human.editReset(m, p);
+                if (g) g.done = true;
+                return;
             }
-            const acts = Controls.actionsOf(code);
-            if (p.editing && acts.includes('editReset')) { Human.editReset(m, p); return; }
+            if (g) { if (acts.includes('editReset')) g.entered = true; else g.done = true; }
             if (acts.includes('edit') || acts.includes('edit2')) {
                 // Construyendo con el clic mantenido: ese clic no marca casillas ni confirma al soltarlo
                 if (!p.editing && this.buildKind) this.firing = false;
                 Human.editFront(m, p, this.ray());
             }
+        };
+        // Rueda en las teclas de edición: el primer paso edita y el segundo reinicia, al momento y por
+        // rápido que vayan (el navegador puede juntar varios pasos en un evento, o partir uno en
+        // varios: se cuentan pasos de verdad). Lo que siga girando después no hace nada.
+        this.wheelEdit = (code, e) => {
+            const now = performance.now(), steps = Math.abs(e.wheelDeltaY || 0) / 120 || Math.abs(e.deltaY) / 100;
+            let g = this._wheelTurn;
+            if (!g || g.code !== code || now - g.at > 180) g = this._wheelTurn = { code, sum: 0, n: 0, entered: false, done: false };
+            g.at = now;
+            g.sum += steps;
+            const want = Math.min(8, Math.max(1, Math.floor(g.sum + 0.05)));
+            while (g.n < want && !g.done) { g.n++; this.press(code); this.release(code); }
         };
         this.onKeyDown = (e) => {
             if (!this.running || Controls.isOpen()) return;
@@ -403,7 +417,9 @@ export class PlayView extends Viewer3D {
             if (!e.deltaY || Controls.isOpen()) return;
             // Rueda asignada a una acción en los controles: un toque de esa acción por cada paso
             const code = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
-            if (Controls.actionOf(code)) { e.preventDefault(); this.press(code); this.release(code); return; }
+            const act = Controls.actionOf(code);
+            if (act === 'edit' || act === 'edit2' || act === 'editReset') { e.preventDefault(); this.wheelEdit(code, e); return; }
+            if (act) { e.preventDefault(); this.press(code); this.release(code); return; }
             const p = this.human();
             if (!p || !p.alive || this.spectating) return;
             if (p.editing) Human.leaveEdit(this.match, p);   // cambiar de pieza o arma sale de la edición
