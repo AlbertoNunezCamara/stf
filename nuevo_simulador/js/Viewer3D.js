@@ -791,7 +791,9 @@ export class Viewer3D {
         const dt = Math.min(0.1, this.clock.getDelta());
         const match = this.getMatch();
         // Modal cerrado (por cualquier vía): dejamos de renderizar hasta que se vuelva a abrir
-        if (this.container.offsetParent === null) { this.stop(); return; }
+        // (preguntarlo obliga al navegador a recolocar la página: 4 veces por segundo basta)
+        const seenAt = performance.now();
+        if (!(seenAt - this._seenAt < 250)) { this._seenAt = seenAt; if (this.container.offsetParent === null) { this.stop(); return; } }
         if (match !== this.match) this.setMatch(match);
         if (!this.ready) {
             this.hudInfo.textContent = '⏳ Generando mapa...';

@@ -109,10 +109,23 @@ export class ShadowCache {
         if (!geo.boundingSphere) geo.computeBoundingSphere();
         const s = geo.boundingSphere;
         if (!o.isInstancedMesh) { this.touch(_v.copy(s.center).applyMatrix4(o.matrixWorld), s.radius * o.matrixWorld.getMaxScaleOnAxis()); return; }
+        // Por piezas (las construcciones, más de 2.000 al final de una partida): las casillas de la última vez si ni ellas ni
+        // el cuadro de sombras se han movido
+        const L = this.sun.shadow.camera.matrixWorldInverse.elements, T = this.tiles, W = this.sun.shadow.map.width, half = this.sun.shadow.camera.right;
+        let c = o._tiles;
+        if (c && c.at === o.instanceMatrix && c.ver === o.instanceMatrix.version && c.count === o.count && c.geo === geo && c.w === W && c.half === half && c.sun.every((v, i) => v === L[i]) && c.of.equals(o.matrixWorld)) {
+            for (const t of c.list) T[t] = 1;
+            return;
+        }
+        const own = new Uint8Array(T.length);
+        this.tiles = own;
         for (let i = 0; i < o.count; i++) {
             _m.fromArray(o.instanceMatrix.array, i * 16).premultiply(o.matrixWorld);
             this.touch(_v.copy(s.center).applyMatrix4(_m), s.radius * _m.getMaxScaleOnAxis());
         }
+        this.tiles = T;
+        c = o._tiles = { at: o.instanceMatrix, ver: o.instanceMatrix.version, count: o.count, geo, w: W, half, sun: L.slice(), of: o.matrixWorld.clone(), list: [] };
+        for (let t = 0; t < own.length; t++) if (own[t]) { T[t] = 1; c.list.push(t); }
     }
     touch(p, r) {
         if (!(r > 0)) return;

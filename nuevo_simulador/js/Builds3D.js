@@ -521,14 +521,26 @@ export class BuildsView {
 
     update(match, now) {
         const list = match.builds || [];
-        const counts = {}, bpCounts = {};
         const { _m4: m4, _q: q, _e: e, _p: p, _s: s, _c: c } = this;
         let editing = null;
         this.lookForGone(match, list, now);
+        for (const dict of [this.seeMeshes, this.meshes, this.blueprint]) for (const k in dict) dict[k]._n = 0;   // (piezas puestas en esta imagen)
+        // Piezas quietas: terminadas, sin temblor ni destello y ya escritas en su sitio de la malla. Si nada de ella ha cambiado
+        // se deja como está (al final de una partida hay más de 2.000 y casi todas están así)
+        const rest = this.rest || (this.rest = new Map());
+        if (rest.size > list.length * 1.5 + 200) rest.clear();   // (las que ya no están)
         this.blocks.begin(now);
         for (const b of list) {
             if (!BUILD_MATS[b.mat]) continue;
             if (b._edit) editing = b;
+            const r = rest.get(b);
+            if (r) {
+                const m = r.mesh, n = m._n;
+                if (r.n === n && m._own[n] === b && m.parent && b.done && !b._edit && !b.phased && b.hp === r.hp && b.max === r.max && b.hitAt === r.hitAt && b.editAt === r.editAt
+                    && b.born === r.born && b.edit === r.edit && b.rp === r.rp && b.dir === r.dir && b.mat === r.mat && b.gx === r.gx && b.gy === r.gy && b.lvl === r.lvl && b.base === r.base
+                    && !(b.openUntil && isOpen(b, now))) { m._n = n + 1; continue; }
+                rest.delete(b);
+            }
             const key = geoKey(b, isOpen(b, now)); // isOpen: puerta que abre un bot un momento
             const see = b._edit && (b.kind === 'ramp' || b.kind === 'cone');
             let mesh = see ? this.seeMesh(key) : this.mesh(key, b.mat);
@@ -553,12 +565,13 @@ export class BuildsView {
             const hit = b.hitAt ? now - b.hitAt : 999;
             if (hit >= 0 && hit < 160) { const j = Math.sin(hit * 0.12) * 0.07 * (1 - hit / 160); if (b.kind === 'wall') { if (b.ax === 'v') p.x += j; else p.z += j; } else p.y += j; }
             m4.compose(p, q, s);
-            const n = counts[mesh.uuid] || 0;
+            const n = mesh._n || 0;
             if (n >= mesh.instanceMatrix.count) {
                 mesh = see ? this.grow(this.seeMeshes, key, mesh) : this.grow(this.meshes, key + '|' + b.mat, mesh);
-                counts[mesh.uuid] = n;
             }
-            if (see) { this.put(mesh, n, m4); counts[mesh.uuid] = n + 1; continue; }
+            mesh._n = n + 1;
+            (mesh._own || (mesh._own = []))[n] = b;
+            if (see) { this.put(mesh, n, m4); continue; }
             const [fk, fs, fd] = fillOf(b, now);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
@@ -569,18 +582,20 @@ export class BuildsView {
                 c.setRGB(2.2, 1.85, 0.2);
             }
             this.put(mesh, n, m4, fk, fs, fd, c);
-            counts[mesh.uuid] = n + 1;
+            if (b.done && !b.phased && !b._edit && age >= POP_MS && hit >= 160 && !(b.editAt && now - b.editAt < 90) && !isOpen(b, now)) {
+                rest.set(b, { mesh, n, hp: b.hp, max: b.max, hitAt: b.hitAt, editAt: b.editAt, born: b.born, edit: b.edit, rp: b.rp, dir: b.dir, mat: b.mat, gx: b.gx, gy: b.gy, lvl: b.lvl, base: b.base });
+            }
             if (!b.done) {
                 if (!b.edit && !b.rp && !b.phased) this.blocks.arrive(b, p, ry, fk, builtAt(b, now - (b.t0 || 0) + FLY_MS), fs, fd);
                 let bp = this.bpMesh(key, b.mat);
-                const k = bpCounts[bp.uuid] || 0;
+                const k = bp._n || 0;
                 if (k >= bp.instanceMatrix.count) bp = this.grow(this.blueprint, key + '|' + b.mat, bp);
                 this.put(bp, k, m4, fk, fs, fd);    // misma matriz que la pieza (ver withFill)
-                bpCounts[bp.uuid] = k + 1;
+                bp._n = k + 1;
             }
         }
-        for (const dict of [this.seeMeshes, this.meshes]) for (const mesh of Object.values(dict)) this.send(mesh, counts[mesh.uuid] || 0);
-        for (const bp of Object.values(this.blueprint)) this.send(bp, bpCounts[bp.uuid] || 0);
+        for (const dict of [this.seeMeshes, this.meshes]) for (const mesh of Object.values(dict)) this.send(mesh, mesh._n || 0);
+        for (const bp of Object.values(this.blueprint)) this.send(bp, bp._n || 0);
 
         this.updateEditGrid(editing);
         // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está
