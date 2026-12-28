@@ -6,6 +6,8 @@
 // con la puntuación del torneo.
 // Los números de K están ajustados para que se parezca al motor de verdad (bajas, duración, cuándo cae
 // cada uno, cuánto pesa cada stat): se calibraron con varios cientos de partidas jugadas con él.
+// Último ajuste (28 dic. 2026, con la IA que aguanta más y rota mejor), motor real -> modelo: solos de 24, 21,9 -> 20,4
+// bajas y 6,1 -> 6,0 min; dúos 20,0 -> 18,9 bajas y 6,0 -> 6,0 min (antes 5,4). Si cambia mucho la IA, hay que repetirlo.
 import { simulateStorm } from '../stormConfig.js';
 import { matchStorm, matchSurgeLimits } from '../matchRules.js';
 import { CITY_AREAS, SPOT_COORDS } from '../constants_utils.js';
@@ -13,50 +15,50 @@ import { spotFamiliarity } from '../spotMoves.js';
 import { reloadRules, cutPhaseOf, lootFor } from '../reloadRules.js';
 
 const SOLO = {
-    land: 24.0,       // s: autobús y vuelo hasta el suelo
+    land: 24,         // s: autobús y vuelo hasta el suelo
     loot: 0.00692,    // armas por segundo loteando
-    shield: 2.81,     // escudo por segundo loteando
-    mats: 7.06,       // materiales por segundo picando
-    speed: 0.46,      // unidades de mapa por segundo al rotar
-    nearSpot: 2.11,   // distancia a la que se pelea por el spot
-    near: 2.57,       // distancia a la que se empieza una pelea
+    shield: 3.03,     // escudo por segundo loteando
+    mats: 8.54,       // materiales por segundo picando
+    speed: 0.484,     // unidades de mapa por segundo al rotar
+    nearSpot: 3.04,   // distancia a la que se pelea por el spot
+    near: 2.1,        // distancia a la que se empieza una pelea
     spot: 0.0259,     // ganas de pelear por el spot (por segundo y rival cerca)
-    start: 0.0161,    // ganas de empezar una pelea después
-    late: 0.862,      // más peleas cuanto más pequeña es la zona
-    aggr: 1.04,       // cuánto pesa la agresividad
-    pick: 1.01,       // cuánto pesa elegir bien la pelea
-    third: 1.14,      // meterse en una pelea ajena
-    dps: 7.64,        // daño por segundo de un jugador medio con buen loot
-    skill: 1.82,      // cuánto pesa el nivel en el daño
-    def: 1.23,        // cuánto pesa construir y moverse en no recibirlo
-    noise: 0.123,     // suerte de cada pelea
-    day: 0.342,       // variación de una partida a otra
-    quit: 0.0361,     // dejar la pelea (por segundo)
-    heal: 23.4,       // vida por segundo curándose
-    rot: 0.177,       // errores al rotar de los que peor se colocan
-    revive: 9.96,     // s para levantar al compañero
-    finish: 0.215,    // rematar a un derribado (por segundo)
-    bleed: 1.75,      // vida por segundo que pierde un derribado
+    start: 0.0218,    // ganas de empezar una pelea después
+    late: 0.694,      // más peleas cuanto más pequeña es la zona
+    aggr: 1.35,       // cuánto pesa la agresividad
+    pick: 1.09,       // cuánto pesa elegir bien la pelea
+    third: 0.55,      // meterse en una pelea ajena
+    dps: 5.98,        // daño por segundo de un jugador medio con buen loot
+    skill: 2.04,      // cuánto pesa el nivel en el daño
+    def: 2.28,        // cuánto pesa construir y moverse en no recibirlo
+    noise: 0.096,     // suerte de cada pelea
+    day: 0.347,       // variación de una partida a otra
+    quit: 0.0354,     // dejar la pelea (por segundo)
+    heal: 26.7,       // vida por segundo curándose
+    rot: 0.215,       // errores al rotar de los que peor se colocan
+    revive: 9.12,     // s para levantar al compañero
+    finish: 0.288,    // rematar a un derribado (por segundo)
+    bleed: 1.49,      // vida por segundo que pierde un derribado
     credit: 14.5,     // s que cuenta para quien le pegó si luego le mata la tormenta o el surge
-    slip: 0.000424,   // fallos que matan solos en las zonas pequeñas: caídas, quedarse en la tormenta (por segundo)
-    snow: 0.0408,     // confianza que da cada baja (el micro sube en la partida)
-    bold: 0.103,      // ventaja de los agresivos al pelear
-    late2: 2.38,      // cómo crecen las peleas al cerrarse la zona
+    slip: 0.000211,   // fallos que matan solos en las zonas pequeñas: caídas, quedarse en la tormenta (por segundo)
+    snow: 0.0392,     // confianza que da cada baja (el micro sube en la partida)
+    bold: 0.0731,     // ventaja de los agresivos al pelear
+    late2: 2.25,      // cómo crecen las peleas al cerrarse la zona
 };
 // En dúos se pelea de otra manera (derribos, apoyo del compañero...): los mismos números, con su propio ajuste
 const DUO = {
     ...SOLO,
-    loot: 0.00649, shield: 5.46, mats: 6.77, speed: 0.967, nearSpot: 1.74, near: 2.86, spot: 0.0332, start: 0.0333, late: 0.639,
-    aggr: 1.12, pick: 0.713, third: 2.39, dps: 2.73, skill: 3.42, def: 0.997, noise: 0.249, day: 0.0841, quit: 0.125,
-    heal: 21.1, rot: 0.305, revive: 16.0, finish: 0.23, bleed: 11.1, credit: 7.47, slip: 0.000752, snow: 0.0625, bold: 0.112,
-    late2: 3.41,
+    loot: 0.00738, shield: 4.01, mats: 5.91, speed: 0.934, nearSpot: 1.89, near: 1.96, spot: 0.0416, start: 0.0462, late: 0.489,
+    aggr: 0.997, pick: 0.847, third: 1.47, dps: 2.26, skill: 2.07, def: 2.63, noise: 0.185, day: 0.0859, quit: 0.126,
+    heal: 21.7, rot: 0.267, revive: 9.79, finish: 0.101, bleed: 12.7, credit: 7.47, slip: 0.000281, snow: 0.0704, bold: 0.0715,
+    late2: 2.94,
 };
 // Modo Reload (Reload.js, docs/RELOAD.md): las reglas salen de reloadRules.js (vidas, esperas, corte, botín), igual
 // que en el motor. Aquí solo lo que el modelo no puede sacar de ellas. Para recalibrar cuando cambie la IA de
 // Reload: jugar copas Reload con la simulación rápida (motor real) y con esta, comparar con calibrateReload() de
 // fast/reloadCalib.js (bajas por partida, duración, reparto de puestos y ventaja del mejor) y mover esto.
-// Ajuste de dic. 2026 (Reload Cup Open, 100 jugadores, motor real -> modelo): solos 28,6 -> 28,3 bajas por partida,
-// 6,1 -> 6,0 min; dúos 21,6 -> 22,6 bajas, 6,0 -> 5,6 min.
+// Ajuste del 28 dic. 2026 (Reload Cup, 20 jugadores, motor real -> modelo): solos 27,1 -> 27,2 bajas por partida, 6,1 -> 6,0
+// min; dúos 17,4 -> 16,9 bajas, 6,0 -> 6,0 min.
 const RELOAD = {
     SOLO: {
         reland: 14,       // s desde que vuelve hasta que pelea (cae del dirigible con el ala a 30 m)
