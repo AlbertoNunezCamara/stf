@@ -232,7 +232,7 @@ class Diffs {
             storm: m.storm, stormSurge: m.stormSurge, bus: m.bus, loading: m.loading || 0, vigias: m.vigias, bullets: m.bullets, noises: m.noises,
             ...(m.reload ? { reloadOff: !!m.reload.off } : {}),   // Reload: ya no se reaparece
             ...(window.sim && window.sim.winners ? { winsLeft: window.sim.winners.seats - window.sim.winners.done.length } : {}),   // Winners Cup
-            ...(this.all ? { deadIds: m.deadPlayers.map(p => p.id), tickNo: m.tickNo, startTime: m.startTime, lastUpdateTime: m.lastUpdateTime, zoneHistory: m.zoneHistory, bounty: m.bounty, _chestsPlaced: m._chestsPlaced } : {}),
+            ...(this.all ? { deadIds: m.deadPlayers.map(p => p.id), tickNo: m.tickNo, _buildSeq: m._buildSeq, startTime: m.startTime, lastUpdateTime: m.lastUpdateTime, zoneHistory: m.zoneHistory, bounty: m.bounty, _chestsPlaced: m._chestsPlaced } : {}),
         }], () => 'm');
         if (md && md.ch.m) put('m', md.ch.m);
         // (el registro de la partida, solo lo nuevo: lo último va primero)

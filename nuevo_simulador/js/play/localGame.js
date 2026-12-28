@@ -9,6 +9,7 @@ import { doorsCopy } from '../townDoors.js';
 import { createMatch } from '../matchFactory.js';
 import { Team } from '../Team.js';
 import * as Lessons from '../ai/Lessons.js';
+import * as Loot from '../Loot.js';
 import { GuestSession } from './net/Guest.js';
 
 const START_MS = 15000, DEAD_MS = 5000;   // lo que se espera a que arranque; sin noticias en este rato, se da por parado
@@ -139,7 +140,12 @@ export function takeOver(match, me) {
     if (me) delete me.netSend;
     if (me && me.editing) me.editing = me._editTarget = null;
     for (const q of match.builds || []) if (q._edit) delete q._edit;
-    match.deadPlayers = match.participants.filter(p => !p.alive && !p.respawn);
+    // (en el orden en que cayeron, si se sabe)
+    const out = (p) => !p.alive && !p.respawn, was = (match.deadPlayers || []).filter(out);
+    match.deadPlayers = [...was, ...match.participants.filter(p => out(p) && !was.includes(p))];
+    // (lo que se ponga desde ahora, con números que no tenga nadie)
+    match._buildSeq = (match.builds || []).reduce((n, q) => Math.max(n, q.id), match._buildSeq || 0);
+    Loot.keepIds(match);
     match.lastUpdateTime = Date.now();
     match._chestsPlaced = true;
     delete match._boards;

@@ -31,6 +31,8 @@ export const magOf = (p, w) => (p.isHuman ? w.mag : (p._ammo && p._ammo[w.type])
 const CHEST_AMMO = { RIFLE: 20, SHOTGUN: 4 };         // munición que sale de un cofre (por tipo)
 
 let seq = 1;
+// Una partida que llega de fuera (guardada o de otro hilo) trae objetos con su número: los nuevos, a partir de ahí
+export function keepIds(match) { for (const it of match.floorLoot || []) if (it.id >= seq) seq = it.id + 1; }
 
 export function ensure(match) {
     if (!match.floorLoot) match.floorLoot = [];

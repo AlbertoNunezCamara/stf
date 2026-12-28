@@ -24,6 +24,11 @@ const NOBODY = { id: null, alive: true, inBus: true, held: 'PICKAXE' };   // (pa
 
 const inPlay = (p) => p.alive || !!p.respawn;
 const people = (m) => m.participants.some(p => p.isHuman && inPlay(p));
+// El jugador de este ordenador en una partida (con anfitrión dedicado no hay: ese lo lleva alguien desde fuera)
+const localIn = (m) => {
+    const S = window.__netOnline && window.__netOnline.S;
+    return S && S.role === 'host' && S.dedicated ? null : m.participants.find(p => p.id === HUMAN_ID && p.isHuman) || null;
+};
 const can = () => !broken && World.ready && cores() > 2 && !globalThis.__stfNoThreads && usable();
 
 class Away extends LocalSession {
@@ -41,7 +46,7 @@ class Away extends LocalSession {
         };
         w.onerror = (e) => this.fail(e.message || 'error');
 
-        const me = match.participants.find(p => p.id === HUMAN_ID && p.isHuman && !sessionsOf(match).some(h => h.pid === p.id)) || null;
+        const me = localIn(match);
         this.me = me || NOBODY;
         this.local = !!me;
         this.adopt = false;
@@ -184,7 +189,7 @@ function idle(w) {
 function start(sim, m) {
     if (away.has(m)) return true;
     if (!can()) return false;
-    if (front && m.participants.some(p => p.id === HUMAN_ID && p.isHuman)) { front.shown = false; front = null; }   // (empiezas otra: el mapa ya es el suyo)
+    if (front && localIn(m)) { front.shown = false; front = null; }   // (empiezas otra: el mapa ya es el suyo)
     const w = free.pop();
     if (w) { new Away(sim, m, w); return true; }
     if (!opening) {

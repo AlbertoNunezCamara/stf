@@ -4,6 +4,7 @@
 import { Match } from './Match.js';
 import { MatchPlayer } from './MatchPlayer.js';
 import { World } from './World.js';
+import { keepIds } from './Loot.js';
 
 // JSON.stringify replacer para serializar una Match: quita las referencias circulares/no
 // serializables (globalPlayer/allPlayersInTournament duplicarían todo el roster dentro de
@@ -124,5 +125,6 @@ export function rehydrateMatch(raw, sim, playersById, reuse = null) {
         }
     }
 
+    keepIds(match);   // (los objetos nuevos, con números que no tenga nadie)
     return match;
 }
