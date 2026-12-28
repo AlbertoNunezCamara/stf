@@ -648,6 +648,11 @@ derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', i
 derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Empiezas con los puntos de quedar último en todas las partidas. Cada partida resta según tu puesto (ganar, lo que más) y cada baja resta 1. Gana quien menos puntos tenga. 6 partidas en 20 minutos.' });
 derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-bullseye', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
 
+// FNCS de Dúos (Carrera con partidas de 30: careerFormat.js FNCS_DUOS): las mismas rondas que en solos, por dúos
+for (const id of Object.keys(P).filter(k => /^FNCS_/.test(k) && k !== 'FNCS_GRAND_FINALS')) {
+    derive(id, `DUOS_${id}`, { name: P[id].name.replace('FNCS ', 'FNCS Dúos '), shortName: P[id].shortName.replace('FNCS', 'FNCS Dúos'), isDuos: true, description: `${P[id].description} En dúos.` });
+}
+
 // Copa Reload: al morir se vuelve a caer (Reload.js, docs/RELOAD.md). No es el modo Reboot de los Heats de FNCS
 // (ahí quien gana una partida deja de jugar). cutLike: los que pasan, como en ese torneo.
 for (const d of ['', 'DUOS_']) {
@@ -846,6 +851,7 @@ export function calculateSeriesPoints(series, rank, lobby = 16) {
         const lo = { R3: 1, R2: 16, R1: 46 }[series], hi = { R3: 15, R2: 45, R1: 75 }[series];
         return rank >= lo && rank <= hi ? SERIES_30[rank === 1 ? 1 : rank * 2] : 0;
     }
+    if (lobby === 'D30') return calculateSeriesPoints(series, rank * 2, 30);   // (R2B y R1B: como en solos con el puesto x2)
     if (lobby === 20 && ['R3', 'R2', 'R1'].includes(series)) {
         const lo = { R3: 1, R2: 21, R1: 61 }[series], hi = { R3: 20, R2: 60, R1: 100 }[series];
         return rank >= lo && rank <= hi ? SERIES_20[rank] : 0;
