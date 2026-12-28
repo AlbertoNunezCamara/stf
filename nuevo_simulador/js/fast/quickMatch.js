@@ -22,7 +22,7 @@ const SOLO = {
     speed: 0.484,     // unidades de mapa por segundo al rotar
     nearSpot: 3.04,   // distancia a la que se pelea por el spot
     near: 2.1,        // distancia a la que se empieza una pelea
-    spot: 0.0259,     // ganas de pelear por el spot (por segundo y rival cerca)
+    spot: 0.007,      // ganas de pelear por el spot (por segundo y rival cerca; bajó al repartirse los bots los spots)
     start: 0.0218,    // ganas de empezar una pelea después
     late: 0.694,      // más peleas cuanto más pequeña es la zona
     aggr: 1.35,       // cuánto pesa la agresividad

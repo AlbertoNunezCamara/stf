@@ -8,6 +8,8 @@
 //  · Plan C: se queda sin cofres (se los han quitado o no daban para más) → el sitio de al lado donde no
 //    ha caído nadie.
 //  · Plan D: le disparan sin arma → los cofres que le alejan de él; ya volverá.
+//  · Plan E: el otro ya va armado y él no (o va tocado y sin curas) → da el spot por perdido y se va a otro a tiempo.
+//  · Si se reparten el spot (solos con cofres de sobra: ai/Calm.js), su ruta es la de su lado.
 //  El que lo traía pensado cambia en el acto; el que no, tarda en reaccionar y elige peor.
 //  · Primero el loot: salir un momento a por el mínimo del surge o al Vigía vale, pero contado; con el
 //    equipo a medias vuelve a lootear en cuanto lo tiene (o si se alarga).
@@ -19,6 +21,7 @@ import { World } from '../World.js';
 import { inZone } from '../spotPairs.js';
 import * as Foresee from './Foresee.js';
 import * as Surge from './Surge.js';
+import * as Calm from './Calm.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -166,14 +169,16 @@ function build(match, p, b, now) {
     const k = know(match, p);
     if (k < 0.35 && rnd() > k * 2) return { k, kind: 'libre', at: now, list: [], alt: null, side: null };
     const his = mateRoute(p), n = p.teammate && p.teammate.alive ? 7 : 11;
-    const cand = match.chests.filter(c => usable(b, c, now) && mine(p, c) && !(his && his.has(c)) && hyp(p.x, p.y, c.x, c.y) < 18);
+    const own = Calm.side(match, p);
+    const cand = match.chests.filter(c => usable(b, c, now) && (own ? own.has(c) : mine(p, c)) && !(his && his.has(c)) && hyp(p.x, p.y, c.x, c.y) < 18);
     const list = order(p, cand, n, k, now);
+    if (own && list.length) note(match, p, b, 'share', Calm.sideText(match, p), now);
     // (el primero, el que venía a buscar desde el aire: ai/Landing.js)
     const first = p._landChest;
     if (first && usable(b, first, now) && hyp(p.x, p.y, first.x, first.y) < 3) { const i = list.indexOf(first); if (i >= 0) list.splice(i, 1); list.unshift(first); }
     const R = { k, kind: 'A', at: now, list, alt: null, side: null };
     // Los planes de repuesto, ya pensados: el otro lado del spot y el sitio de al lado
-    if (k > 0.5 && list.length) { R.alt = other(match, p, b, list, k, now); R.side = aside(match, p, b, k, now); }
+    if (k > 0.5 && list.length) { R.alt = own ? null : other(match, p, b, list, k, now); R.side = aside(match, p, b, k, now); }
     if (list.length) {
         const f = floors(list), a = list[0];
         const up = f ? `, ${f} en plantas altas` : '';
@@ -214,7 +219,19 @@ function threat(match, p, b, x, y, now) {
     for (const m of b.mem.values()) {
         const e = m.ref;
         if (!e || !e.alive || e.isKnocked || m.by === 'intuición' || now - m.t > 6000 || (p.team != null && e.team === p.team)) continue;
-        if (hyp(m.x, m.y, x, y) < (ready ? 1.1 : 1.9)) return e;
+        if (hyp(m.x, m.y, x, y) < (ready ? 1.1 : 1.9) && !Calm.truce(match, p, b, e, now)) return e;
+    }
+    return null;
+}
+// Rival de su spot que le saca ventaja clara: le ve con arma mientras él va sin ella (o tocado y sin curas)
+function lost(match, p, b, now) {
+    const hpT = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0), inv = p.inventory || {};
+    const heals = ['slot3', 'slot4', 'slot5'].some(k => inv[k] && inv[k].count > 0 && inv[k].key !== 'SHOCKWAVE');
+    if (D.hasGun(p) && (hpT > 85 || heals)) return null;
+    for (const m of b.mem.values()) {
+        const e = m.ref;
+        if (!e || !e.alive || e.isKnocked || !m.seenT || now - m.seenT > 3000 || (p.team != null && e.team === p.team) || !D.hasGun(e)) continue;
+        if (hyp(m.x, m.y, p.x, p.y) < 7 && !Calm.truce(match, p, b, e, now)) return e;
     }
     return null;
 }
@@ -241,6 +258,21 @@ export function next(match, p, b, now) {
         R.list = order(p, away, 4, R.k, now);
         note(match, p, b, 'plD', `Plan D: le dispara ${shot.nombre} y va sin arma; sale de ahí y lootea por el otro lado`, now);
         return R.list[0] || null;
+    }
+    // Plan E: el que está en su spot ya va armado y él no tiene con qué: cuanto antes se vaya, mejor
+    if (!R.eAt && R.kind !== 'E' && match.phaseIndex < 1) {
+        const e = lost(match, p, b, now);
+        if (e) {
+            R.eAt = now;
+            const S = R.side && R.side.list.some(c => usable(b, c, now)) ? R.side : aside(match, p, b, Math.max(R.k, 0.5), now);
+            const l = S ? S.list.filter(c => usable(b, c, now) && hyp(c.x, c.y, e.x, e.y) > 3) : [];
+            if (l.length && rnd() < 0.35 + R.k * 0.6) {
+                R.kind = 'E'; R.wait = now + quick; R.alt = R.side = null;
+                R.list = order(p, l, 6, R.k, now);
+                note(match, p, b, 'plE', `Da el spot por perdido: ${e.nombre} ya va armado y él no; se va a ${S.name}`, now);
+                return R.list[0] || null;
+            }
+        }
     }
     if (R.list.length) {
         const c = R.list[0], e = now - (R.bAt || 0) > 5000 ? threat(match, p, b, c.x, c.y, now) : null;

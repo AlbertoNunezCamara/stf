@@ -17,6 +17,7 @@ import * as Builds from '../Builds.js';
 import * as LongGun from './LongGun.js';
 import { World } from '../World.js';
 import * as Early from './Early.js';
+import * as Calm from './Calm.js';
 import { dropFrom, dropOk } from '../bus.js';
 import { BUS_ALT, gliderAt, FALL, dropStep } from '../play/Human.js';
 import * as Loot from '../Loot.js';
@@ -72,7 +73,8 @@ export function roofTile(B, x, y) {
 function targets(match, p, s, o) {
     const bus = match.bus, bx = bus.endX - bus.startX, by = bus.endY - bus.startY, taken = new Set(), out = [];
     for (const o of match.alivePlayers) if (o !== p && o._landChest) taken.add(o._landChest);
-    const chests = o ? o.chests : match.chests.filter(c => !c.opened && Early.mine(p, c));
+    const own = o ? null : Calm.side(match, p);                    // (se reparten el spot: cae en su lado)
+    const chests = o ? o.chests : match.chests.filter(c => !c.opened && (own ? own.has(c) : Early.mine(p, c)));
     const air = o ? o.air : (x, y) => {                                        // s desde que empieza la partida hasta el suelo
         let t = Infinity;
         for (let q = bus.q0 ?? 0.06; q <= (bus.q1 ?? 0.94); q += 0.03) t = Math.min(t, q / (bus.speed * TICKS) + fallTime(Math.hypot(bus.startX + bx * q - x, bus.startY + by * q - y) * S, gliderAt(p)));

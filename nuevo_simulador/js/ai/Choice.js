@@ -50,15 +50,15 @@ export function meet(match, p, b, c, add, now, o) {
     if (!K || K.id !== m.ref.id || now > K.until || K.hp - hp > 45) {
         const f = o.value(m);
         const e = edge(p, m, f, o.unaware(m.ref));
-        const need = 0.04 + o.caution * o.crowd * 0.14 - agr * 0.14;
+        const need = 0.04 + o.caution * o.crowd * 0.14 - agr * 0.14 * (1 - o.peace * 0.6) + o.peace * 0.17;   // (ai/Calm.js)
         // (al que ya le está ganando no le suelta: rematar también es elegir bien)
         const win = m.hpEst != null && m.hpEst < 70 && hp > 70 ? 0.2 : 0;
         const yes = e + win > need;
-        K = b.choice = { id: m.ref.id, until: now + 2600 + pick * 1800, hp, yes, edge: e };
+        K = b.choice = { id: m.ref.id, until: now + 2600 + pick * 1800, hp, yes, edge: e, go: 0.18 + o.peace * 0.16 };
     }
     const name = m.ref.nombre;
     // (ventaja justita: ni la busca ni huye; sigue a lo suyo y contesta si hace falta)
-    if (K.yes && K.edge > 0.18 && c.slack > (d < 1.6 ? 2500 : 6000)) {
+    if (K.yes && K.edge > K.go && c.slack > (d < 1.6 ? 2500 : 6000)) {
         add('FIGHT', 1.3 + clamp(K.edge, 0, 0.5) * 0.4, { target: m.ref, x: m.x, y: m.y, why: `Se cruza con ${name} y le compensa: va a por todas` });
     } else if (!K.yes && c.slack > 8000 && c.mats >= 50) {
         add('DISENGAGE', 1.1 + pick * 0.15, { target: m.ref, why: `Se cruza con ${name} y no le compensa: se tapa y se aparta` });
@@ -66,7 +66,7 @@ export function meet(match, p, b, c, add, now, o) {
 }
 
 // ¿Va a por todas contra e? (Plan.js: empieza apretando, no a medir distancias)
-export function allIn(b, id, now) { const K = b.choice; return !!(K && K.id === id && K.yes && K.edge > 0.18 && now < K.until + 1500); }
+export function allIn(b, id, now) { const K = b.choice; return !!(K && K.id === id && K.yes && K.edge > K.go && now < K.until + 1500); }
 // No le compensa y tampoco puede pararse (la zona aprieta): el rival del que se va tapando sin
 // esperar al primer tiro (Brain.rotCover), o null
 export function shy(p, b, now) {

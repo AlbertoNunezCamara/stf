@@ -1796,6 +1796,13 @@ function knownNear(match, p, maxD) {
 const act = (p, label, now) => { p.buildAction = label; p.buildActionAt = now; };
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
+// El suelo queda a media altura de un piso y la pared que le cubre el cuerpo empezaría en el aire: primero la de
+// debajo, que apoya en el terreno y sostiene a la otra (sin ella no podía poner ninguna)
+function lowWall(match, p, gx, gy, lvl, dir, mat, B, now) {
+    if (B + lvl * LEVEL_H <= zOf(p) || has(match, 'wall', gx, gy, lvl - 1, dir, B)) return null;
+    return place(match, p, 'wall', gx, gy, lvl - 1, dir, mat, B, now);
+}
+
 // Decide una acción de construcción por tick (como mucho). Ajusta p.tactic y p._buildGoal.
 export function think(match, p, now) {
     if (!World.ready || !p.alive || p.isKnocked || p.carrying != null || p.inBus || p.isFlying || p.isShockwaving || p.pendingDeath || !p.materials) return;
@@ -1821,7 +1828,8 @@ export function think(match, p, now) {
     if (p.isBoxed) {
         const danger = knownNear(match, p, p.isHealing ? 9 : 7);
         const shotRecently = p.lastThreat && now - (p.lastThreatTime || 0) < 5000;
-        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
+        const want = (p._boxWant || 0) > now;             // (se va a curar con gente por la zona: la caja, antes; Brain.healMove)
+        if (danger || shotRecently || want || (p.isHealing && match.phaseIndex >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
                         const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'box', match.phaseIndex);
             if (!mat) return;
@@ -1834,13 +1842,13 @@ export function think(match, p, now) {
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
             const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
             // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
-            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
+            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) || want ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
                 if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
                 if (!has(match, 'wall', gx, gy, lvl, dir, B)) {
                     // Si no cabe (choca con algo), prueba la siguiente en vez de atascarse en esta
-                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
+                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now) || lowWall(match, p, gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
                 }
             }
             if (nWalls < 4) return;
@@ -1890,7 +1898,7 @@ export function think(match, p, now) {
             const dir = dirToward(p, att);
             const lvl = bodyLvl(pz, B);
             const mat = pickMat(p, 'fight', match.phaseIndex);
-            if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
+            if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now) || lowWall(match, p, gx, gy, lvl, dir, mat, B, now))) {
                 act(p, 'Pared de reacción', now);
                 cooldown(130);
                 return;
