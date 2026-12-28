@@ -1039,7 +1039,8 @@ function hitShape(q, ax, ay, az, bx, by, bz, raw) {
 
 // Primera pieza que corta el segmento (opcional: skip(q) para ignorar algunas)
 // (ghosts: también las que alguien está atravesando; se ven, así que paran las balas de los bots)
-export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false, ghosts = false) {
+// (any: solo importa si hay alguna; vale la primera que salga)
+export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw = false, ghosts = false, any = false) {
     if (!match.builds || !match.builds.length) return null;
     const I = ix(match);
     const zLo = Math.min(az, bz), zHi = Math.max(az, bz);
@@ -1054,11 +1055,13 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
     let tmx = dx ? (dx > 0 ? (gx + 1) * TILE - ax : ax - gx * TILE) / Math.abs(dx) : Infinity;
     let tmy = dy ? (dy > 0 ? (gy + 1) * TILE - ay : ay - gy * TILE) / Math.abs(dy) : Infinity;
     for (let i = 0; i <= n; i++) {
-        if (i) { if (tmx < tmy) { gx += sx; tmx += tdx; } else { gy += sy; tmy += tdy; } }
+        if (i) {
+            if ((tmx < tmy ? tmx : tmy) > bestT + 1e-6) break;   // (lo que queda está detrás de lo que ya ha tocado)
+            if (tmx < tmy) { gx += sx; tmx += tdx; } else { gy += sy; tmy += tdy; }
+        }
         const arr = I.tiles.get(tKey(gx, gy));
         if (!arr) continue;
         for (const q of arr) {
-            if ((q.phased && !ghosts) || isOpen(q, now)) continue;
             // Descartes baratos (lo mismo que saldría de hitPiece): otra altura o no cruza la línea de la pared
             const b = q.base + q.lvl * LEVEL_H;
             if (zHi < b - 1 || zLo > b + (q.h || LEVEL_H) + 1) continue;
@@ -1066,9 +1069,10 @@ export function segmentHit(match, ax, ay, az, bx, by, bz, now, skip = null, raw 
                 const L = (q.ax === 'h' ? q.ey : q.ex) * TILE;
                 if (q.ax === 'h' ? (ay - L) * (by - L) > 0 : (ax - L) * (bx - L) > 0) continue;
             }
+            if ((q.phased && !ghosts) || isOpen(q, now)) continue;
             if (skip && skip(q)) continue;
             const th = hitPiece(q, ax, ay, az, bx, by, bz, raw);
-            if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { bestT = th; best = q; }
+            if (th !== null && th >= 1e-6 && th <= 1 && th < bestT) { if (any) return { piece: q, t: th }; bestT = th; best = q; }
         }
     }
     return best ? { piece: best, t: bestT } : null;
@@ -1468,8 +1472,8 @@ export const canEdit = (q, p) => isMine(q, p) || !!q.free;   // (free: las del m
 // ---------- Edificios del mapa (paredes, suelos y escaleras de los interiores) ----------
 // World.mapMatch = { builds: [...] } con piezas en el mismo formato (static: true, base = suelo del
 // edificio, hole = { w, z0, z1 } para puertas y ventanas). Las consultas son las mismas.
-export function mapHit(ax, ay, az, bx, by, bz) {
-    return World.mapMatch ? segmentHit(World.mapMatch, ax, ay, az, bx, by, bz, 0) : null;
+export function mapHit(ax, ay, az, bx, by, bz, any = false) {
+    return World.mapMatch ? segmentHit(World.mapMatch, ax, ay, az, bx, by, bz, 0, null, false, false, any) : null;
 }
 export function mapSurfaceAt(x, y, zRef) {
     return World.mapMatch ? surfaceAt(World.mapMatch, x, y, zRef) : -Infinity;

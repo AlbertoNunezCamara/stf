@@ -190,7 +190,7 @@ function vanHit(W, v, ax, ay, za, dx, dy, dz, best) {
 // cercano (¿está tapado?). only: solo objetos (ni edificios ni terreno). match: la partida (por sus furgonetas)
 export function shotHit(W, ax, ay, za, bx, by, zb, any = false, only = false, match = W._curMatch) {
     let best = 1, ob = null, piece = null, hit = false;
-    const m = !only && W.mapHit && W.mapHit(ax, ay, za, bx, by, zb);
+    const m = !only && W.mapHit && W.mapHit(ax, ay, za, bx, by, zb, any);
     if (m) { best = m.t; piece = m.piece; hit = true; if (any) return { t: best, ob, piece }; }
     const dx = (bx - ax) * S, dy = zb - za, dz = (by - ay) * S, L = Math.hypot(dx, dy, dz);
     const G = W.shots, ghost = W._curMatch?._ghost;

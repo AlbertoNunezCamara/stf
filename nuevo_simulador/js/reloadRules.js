@@ -81,6 +81,12 @@ export const cutTime = (rules, storm) => storm.slice(0, cutPhaseOf(rules, storm)
 // Puestos que quedan por repartir: jugadores (en dúos, equipos) que siguen en la partida. Quien espera para volver
 // (p.respawn) también cuenta: su muerte no le sube el puesto a nadie. Vale para la copia del invitado online
 export function unitsLeft(match) {
+    // (la IA lo pregunta por cada pelea que valora: sin equipos se cuenta, y con ellos se mira quién hay)
+    if (!match.participants.some(p => p.team != null)) {
+        let n = match.alivePlayers.length;
+        for (const p of match.participants) if (p.respawn && !p.alive) n++;
+        return n;
+    }
     const left = new Set();
     for (const p of match.alivePlayers) left.add(p.team ?? p.id);
     for (const p of match.participants) if (p.respawn) left.add(p.team ?? p.id);

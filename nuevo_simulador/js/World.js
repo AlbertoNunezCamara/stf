@@ -16,6 +16,7 @@ const HALF = 50 * S;
 const STEP_UP_MAX = 2.4;    // subida máxima entre celdas vecinas (m); más es un acantilado
 const PATH_BUDGET = 6;      // búsquedas A* por tick de partida
 const MAX_EXPANSIONS = 30000;
+const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1];   // vecinas de una celda (las cuatro últimas, en diagonal)
 
 const clampI = (v) => v < 0 ? 0 : v >= N ? N - 1 : v;
 const cellX = (mx) => clampI(Math.floor(mx / CELL));
@@ -222,17 +223,18 @@ export const World = {
         const steps = Math.ceil(dist / (CELL * 0.5));
         if (steps < 2) return true;
         const k0 = idxOf(ax, ay), k1 = idxOf(bx, by);
+        const ground = this.ground, canopy = this.canopy, high = this.canopyHi, low = this.canopyLo;
         let foliage = 0;
         for (let s = 1; s < steps; s++) {
             const t = s / steps;
             const k = idxOf(ax + (bx - ax) * t, ay + (by - ay) * t);
             if (k === k0 || k === k1) continue;
             const z = za + (zb - za) * t;
-            if (this.ground[k] > z + 1.5) return false;   // (una loma de sobra: no hace falta mirar más fino)
-            if (this.canopy[k] > 0 && this.canopyHi[k] > z && this.canopyLo[k] < z) {
+            if (ground[k] > z + 1.5) return false;   // (una loma de sobra: no hace falta mirar más fino)
+            if (canopy[k] > 0 && high[k] > z && low[k] < z) {
                 // dos muestras por celda: ~4 celdas de bosque cerrado (8 m) tapan del todo,
                 // un bosque normal deja ver entre los troncos a 15-25 m
-                foliage += this.canopy[k] * 0.12;
+                foliage += canopy[k] * 0.12;
                 if (foliage >= 1) return false;
             }
         }
@@ -249,13 +251,14 @@ export const World = {
     walkLine(ax, ay, bx, by) {
         const dist = Math.hypot(bx - ax, by - ay);
         const steps = Math.ceil(dist / (CELL * 0.5));
+        const blocked = this.blocked, water = this.water, ground = this.ground;
         let prev = idxOf(ax, ay);
         for (let s = 1; s <= steps; s++) {
             const t = s / steps;
             const k = idxOf(ax + (bx - ax) * t, ay + (by - ay) * t);
             if (k === prev) continue;
-            if (this.blocked[k] || this.water[k] === 2) return false;
-            if (this.ground[k] - this.ground[prev] > STEP_UP_MAX) return false;
+            if (blocked[k] || water[k] === 2) return false;
+            if (ground[k] - ground[prev] > STEP_UP_MAX) return false;
             prev = k;
         }
         return true;
@@ -448,6 +451,7 @@ export const World = {
         if (!ob || !ob.alive || ob.fixed || !(dmg > 0)) return false;   // (fixed: indestructible)
         ob.hp -= dmg;
         ob.hitAt = performance.now();
+        this.hits.add(ob);
         if (ob.hp > 0) { shakeObject(ob); return false; }
         ob.hp = 0;
         ob.alive = false;
@@ -779,35 +783,34 @@ export const World = {
         const g = this._g, came = this._came, stamp = this._stamp, closed = this._closed;
         const run = ++this._run;
         const gi = goal % N, gj = (goal / N) | 0;
-        const h = (k) => { const dx = Math.abs(k % N - gi), dy = Math.abs(((k / N) | 0) - gj); return (dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy)) * 1.15; };
+        const h = (i, j) => { const dx = Math.abs(i - gi), dy = Math.abs(j - gj); return (dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy)) * 1.15; };
+        const { blocked, water, ground, canopy } = this;
         const heap = this._heap; heap.clear();
         stamp[start] = run; g[start] = 0; came[start] = -1;
-        heap.push(start, h(start));
+        heap.push(start, h(start % N, (start / N) | 0));
         let bestK = start, bestH = Infinity, expanded = 0;
-        const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
         while (heap.size) {
             const k = heap.pop();
             if (closed[k] === run) continue;
             closed[k] = run;
             if (k === goal) { bestK = k; break; }
-            const hk = h(k);
+            const ki = k % N, kj = (k / N) | 0, hk = h(ki, kj), gk = g[k], zk = ground[k];
             if (hk < bestH) { bestH = hk; bestK = k; }
             if (++expanded > MAX_EXPANSIONS) break;
-            const ki = k % N, kj = (k / N) | 0;
-            for (const [di, dj, base] of DIRS) {
-                const ni = ki + di, nj = kj + dj;
+            for (let d = 0; d < 8; d++) {
+                const di = DI[d], dj = DJ[d], ni = ki + di, nj = kj + dj;
                 if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
                 const nk = nj * N + ni;
-                if (this.blocked[nk] || this.water[nk] === 2 || closed[nk] === run) continue;
-                if (di && dj && (this.blocked[kj * N + ni] || this.blocked[nj * N + ki])) continue;
-                const dh = this.ground[nk] - this.ground[k];
+                if (blocked[nk] || closed[nk] === run || water[nk] === 2) continue;
+                if (di && dj && (blocked[kj * N + ni] || blocked[nj * N + ki])) continue;
+                const dh = ground[nk] - zk;
                 if (dh > STEP_UP_MAX) continue;
-                let cost = base * (this.water[nk] ? 1.15 : 1) + Math.abs(dh) * 0.35;
-                if (this.canopy[nk] > 0.4) cost += 0.15; // el bosque cerrado se evita un poco
-                const ng = g[k] + cost;
+                let cost = (d < 4 ? 1 : Math.SQRT2) * (water[nk] ? 1.15 : 1) + Math.abs(dh) * 0.35;
+                if (canopy[nk] > 0.4) cost += 0.15; // el bosque cerrado se evita un poco
+                const ng = gk + cost;
                 if (stamp[nk] === run && ng >= g[nk]) continue;
                 stamp[nk] = run; g[nk] = ng; came[nk] = k;
-                heap.push(nk, ng + h(nk));
+                heap.push(nk, ng + h(ni, nj));
             }
         }
         // Reconstruir y suavizar (tirar de la cuerda: saltar puntos con línea recta transitable)
@@ -843,16 +846,16 @@ class Heap {
         this.k[i] = k; this.p[i] = p;
     }
     pop() {
-        const top = this.k[0], lk = this.k[--this.size], lp = this.p[this.size];
+        const K = this.k, P = this.p, n = --this.size, top = K[0], lk = K[n], lp = P[n];
         let i = 0;
         for (;;) {
             let c = 2 * i + 1;
-            if (c >= this.size) break;
-            if (c + 1 < this.size && this.p[c + 1] < this.p[c]) c++;
-            if (this.p[c] >= lp) break;
-            this.k[i] = this.k[c]; this.p[i] = this.p[c]; i = c;
+            if (c >= n) break;
+            if (c + 1 < n && P[c + 1] < P[c]) c++;
+            if (P[c] >= lp) break;
+            K[i] = K[c]; P[i] = P[c]; i = c;
         }
-        this.k[i] = lk; this.p[i] = lp;
+        K[i] = lk; P[i] = lp;
         return top;
     }
 }
@@ -1177,6 +1180,7 @@ export function initWorld() {
         W.objects = [];
         W.cellObjs = new Map();       // celda -> [contribuciones]
         W.brokenObjects = new Set();
+        W.hits = new Set();           // objetos golpeados hace poco (los trozos que saltan: Fx3D.js)
         W.breaks = [];                // últimas roturas { x, y, z, mat, kind, at } (efectos de la vista)
         const contribs = [];
         const newObject = (o) => { const ob = { id: W.objects.length, alive: true, cells: [], items: [], ...o }; W.objects.push(ob); return ob; };

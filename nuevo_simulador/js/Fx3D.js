@@ -93,7 +93,8 @@ export class FxView {
         this.lastBreak = now;
         if (now - this.scanAt > 60) {
             this.scanAt = now;
-            for (const o of World.objects || []) {
+            for (const o of World.hits || []) {   // (solo los golpeados: mirar los 5.000 objetos del mapa costaba varios ms)
+                if (now - o.hitAt > 2000) { World.hits.delete(o); continue; }
                 if (!(o.hitAt > this.lastHit) || !o.alive) continue;
                 const x = toWorldX(o.x), z = toWorldZ(o.y);
                 if (!near(x, z)) continue;
