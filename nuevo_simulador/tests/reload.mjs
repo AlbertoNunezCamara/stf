@@ -34,10 +34,11 @@ function make(duos, n = 16) {
 const wait = (m, s) => Reload.tick(m, s);
 const toPhase = (m, i) => { while (m.phaseIndex < i) m.goToNextPhase(); };
 
+const CUT = World.worldConfig.reload?.cutPhase ?? 5;   // (la que tenga puesta el mapa)
 console.log('Reglas en solos');
 {
     const { m, P } = make(false), [a, b, c, d] = P;
-    ok(m.reload.cutPhase === 5, `corte en la fase ${m.reload.cutPhase}, no en la 5`);
+    ok(m.reload.cutPhase === CUT, `corte en la fase ${m.reload.cutPhase}, no en la ${CUT}`);
     ok(a.gliderAt === 30, 'altura del ala');
     b.inventory.rifle = { type: 'RIFLE', rarity: 'EPICO' };
     m.processKill(a, b, 'x');
@@ -59,7 +60,7 @@ console.log('Reglas en solos');
     const games = b.globalPlayer.gamesPlayed;
     m.processKill(a, b, 'x');
     ok(!b.respawn && m.deadPlayers.includes(b) && a.kills === 2 && b.globalPlayer.gamesPlayed === games + 1 && b.globalPlayer.matchHistory[0].rank === 16, 'tercera muerte: eliminado (puesto 16)');
-    toPhase(m, 4);
+    toPhase(m, CUT - 1);
     m.processKill(a, c, 'x');
     m.goToNextPhase();
     ok(m.reload.off && a.extraShield === 100 && a.lives === 0 && c.extraShield === 50 && !b.extraShield, 'corte: vidas a escudo extra');
@@ -90,7 +91,7 @@ console.log('Reglas en dúos');
     ok(a.respawn.left === L0 - 15000 && a.respawn.cuts.length === 5, `dúo entero: -3 y -5 (${a.respawn.left - L0})`);
     ok(!c.respawn && m.deadPlayers.includes(c) && m.deadPlayers.includes(c2) && c.globalPlayer.gamesPlayed === 1 && c2.teamRef.matchHistory[0].rank === 8, 'caen los dos: eliminados');
     wait(m, 0.05); ok(a.alive, 'vuelve antes');
-    toPhase(m, 4); m.processKill(b, a, 'x'); ok(a.respawn, 'espera antes del corte');
+    toPhase(m, CUT - 1); m.processKill(b, a, 'x'); ok(a.respawn, 'espera antes del corte');
     m.goToNextPhase(); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
     ok(!m.rebootVans.length, 'sin Reboot Vans');
 }
