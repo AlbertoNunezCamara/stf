@@ -4,6 +4,7 @@
 // así que el resto del código (Player.js, Simulation.js, etc.) no cambia.
 
 import { JUGADORES, JUGADORES_CLASICO } from './constants_utils.js';
+import { DUOS_REALES } from './rosterReal.js';
 import { normalizePlayerStats } from './Stats.js';
 
 const JUGADORES_KEY = 'stf_jugadores';
@@ -157,11 +158,21 @@ function loadAllDuos() {
         const raw = localStorage.getItem(DUOS_KEY);
         if (raw) {
             const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) return parsed;
+            if (Array.isArray(parsed) && (parsed.length || localStorage.getItem('stf_duos_reales_v1'))) return parsed;
         }
     } catch (e) {
         console.warn('No se pudo leer los dúos de localStorage:', e.message);
     }
+    // Primera vez con el roster real: se siembran los dúos reales (una sola vez; si luego se
+    // borran todos, no vuelven)
+    try {
+        if (!localStorage.getItem('stf_duos_reales_v1')) {
+            localStorage.setItem('stf_duos_reales_v1', '1');
+            const seeded = JSON.parse(JSON.stringify(DUOS_REALES));
+            saveAllDuos(seeded);
+            return seeded;
+        }
+    } catch (e) { /* sin almacenamiento */ }
     return [];
 }
 
