@@ -488,6 +488,37 @@ export class BuildsView {
         return (this.blueprint[k] = bp);
     }
 
+    // Escribe la pieza n en la malla y, si algo ha cambiado, lo apunta: a la gráfica solo se manda lo que cambia, y solo
+    // hasta la última pieza (mandar enteras las listas de todas las mallas en cada imagen eran unos 2 MB)
+    put(mesh, n, m4, fk, fs, fd, c) {
+        const A = mesh.instanceMatrix.array, e = m4.elements, o = n * 16;
+        let moved = false;
+        for (let i = 0; i < 16; i++) { const v = Math.fround(e[i]); if (A[o + i] !== v) { A[o + i] = v; moved = true; } }
+        if (moved) (mesh._new || (mesh._new = new Set())).add(mesh.instanceMatrix);
+        const F = mesh.geometry.attributes.aFill;
+        if (F && this.put3(F.array, n * 3, fk, fs, fd)) (mesh._new || (mesh._new = new Set())).add(F);
+        if (!c) return;
+        if (!mesh.instanceColor) mesh.setColorAt(n, c);
+        if (this.put3(mesh.instanceColor.array, n * 3, c.r, c.g, c.b)) (mesh._new || (mesh._new = new Set())).add(mesh.instanceColor);
+    }
+    put3(A, o, x, y, z) {
+        x = Math.fround(x); y = Math.fround(y); z = Math.fround(z);
+        if (A[o] === x && A[o + 1] === y && A[o + 2] === z) return false;
+        A[o] = x; A[o + 1] = y; A[o + 2] = z;
+        return true;
+    }
+    // Cuántas piezas se dibujan y lo que hay que mandar de nuevo
+    send(mesh, n) {
+        mesh.count = n;
+        mesh.visible = n > 0;
+        if (!mesh._new || !mesh._new.size) return;
+        for (const at of mesh._new) {
+            const was = at.updateRanges[0], top = Math.max(n * at.itemSize, was ? was.count : 0);   // (lo que no se llegó a mandar)
+            at.clearUpdateRanges(); at.addUpdateRange(0, top); at.needsUpdate = true;
+        }
+        mesh._new.clear();
+    }
+
     update(match, now) {
         const list = match.builds || [];
         const counts = {}, bpCounts = {};
@@ -527,10 +558,8 @@ export class BuildsView {
                 mesh = see ? this.grow(this.seeMeshes, key, mesh) : this.grow(this.meshes, key + '|' + b.mat, mesh);
                 counts[mesh.uuid] = n;
             }
-            mesh.setMatrixAt(n, m4);
-            if (see) { counts[mesh.uuid] = n + 1; continue; }
+            if (see) { this.put(mesh, n, m4); counts[mesh.uuid] = n + 1; continue; }
             const [fk, fs, fd] = fillOf(b, now);
-            mesh.geometry.attributes.aFill.setXYZ(n, fk, fs, fd);
             // Más oscura cuanto más dañada; destello al recibir un disparo o al editarla
             const life = Math.max(0, Math.min(1, b.hp / b.max));
             c.setScalar(0.55 + 0.45 * life);
@@ -539,33 +568,19 @@ export class BuildsView {
                 // Amarillo translúcido / dorado cuando un jugador la está atravesando (phasing de Fortnite)
                 c.setRGB(2.2, 1.85, 0.2);
             }
-            mesh.setColorAt(n, c);
+            this.put(mesh, n, m4, fk, fs, fd, c);
             counts[mesh.uuid] = n + 1;
             if (!b.done) {
                 if (!b.edit && !b.rp && !b.phased) this.blocks.arrive(b, p, ry, fk, builtAt(b, now - (b.t0 || 0) + FLY_MS), fs, fd);
                 let bp = this.bpMesh(key, b.mat);
                 const k = bpCounts[bp.uuid] || 0;
                 if (k >= bp.instanceMatrix.count) bp = this.grow(this.blueprint, key + '|' + b.mat, bp);
-                bp.setMatrixAt(k, m4);    // misma matriz que la pieza (ver withFill)
-                bp.geometry.attributes.aFill.setXYZ(k, fk, fs, fd);
+                this.put(bp, k, m4, fk, fs, fd);    // misma matriz que la pieza (ver withFill)
                 bpCounts[bp.uuid] = k + 1;
             }
         }
-        for (const mesh of Object.values(this.seeMeshes)) {
-            mesh.count = counts[mesh.uuid] || 0;
-            mesh.instanceMatrix.needsUpdate = true;
-        }
-        for (const mesh of Object.values(this.meshes)) {
-            mesh.count = counts[mesh.uuid] || 0;
-            mesh.instanceMatrix.needsUpdate = true;
-            mesh.geometry.attributes.aFill.needsUpdate = true;
-            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        }
-        for (const bp of Object.values(this.blueprint)) {
-            bp.count = bpCounts[bp.uuid] || 0;
-            bp.instanceMatrix.needsUpdate = true;
-            bp.geometry.attributes.aFill.needsUpdate = true;
-        }
+        for (const dict of [this.seeMeshes, this.meshes]) for (const mesh of Object.values(dict)) this.send(mesh, counts[mesh.uuid] || 0);
+        for (const bp of Object.values(this.blueprint)) this.send(bp, bpCounts[bp.uuid] || 0);
 
         this.updateEditGrid(editing);
         // El aviso de editar se va si nadie lo renueva (fuera de la partida, muerto…) o si la pieza ya no está

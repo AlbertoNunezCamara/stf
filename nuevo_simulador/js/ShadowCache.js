@@ -14,6 +14,21 @@ const TILE = 128;
 const WAIT = 90;   // ms: si solo ha cambiado una pieza (un golpe a un árbol, una puerta que se abre), no más seguido que esto
 const _v = new THREE.Vector3(), _m = new THREE.Matrix4();
 
+// Three pinta todas las sombras corrientes con un único material de profundidad, y cada vez que cambia el tipo de malla
+// (con huesos, por piezas, suelta) rehace la cuenta de qué sombreador le toca: unas 100 veces por imagen con gente.
+// Aquí cada tipo tiene el suyo: el mismo dibujo sin esa cuenta.
+const depth = new Map();
+function depthFor(o, geo, mat) {
+    if (!mat.isMeshDepthMaterial || mat === o.customDepthMaterial || mat.alphaTest > 0 || mat.displacementMap || mat.clippingPlanes) return mat;
+    const at = geo.attributes, mo = geo.morphAttributes;
+    if (mo.position || mo.normal || mo.color) return mat;
+    const k = (o.isSkinnedMesh ? 1 : 0) + (o.isInstancedMesh ? 2 : 0) + (o.isInstancedMesh && o.instanceColor ? 4 : 0) + (at.color && at.color.itemSize === 4 ? 8 : 0) + (at.tangent ? 16 : 0);
+    let m = depth.get(k);
+    if (!m) depth.set(k, m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+    m.side = mat.side; m.wireframe = mat.wireframe; m.visible = mat.visible;
+    return m;
+}
+
 export class ShadowCache {
     constructor(renderer, scene, sun) {
         Object.assign(this, { renderer, scene, sun, gl: renderer.getContext(), copy: null, key: [], inner: false, marking: false, tiles: new Uint8Array(0), n: 0 });
@@ -21,7 +36,7 @@ export class ShadowCache {
         const clear = renderer.clear, draw = renderer.renderBufferDirect;
         renderer.clear = (...a) => { if (!this.begin(clear)) clear.apply(renderer, a); };
         renderer.renderBufferDirect = (camera, sc, geo, mat, obj, group) => {
-            if (this.marking && camera === sun.shadow.camera) this.mark(obj, geo);
+            if (camera === sun.shadow.camera) { if (this.marking) this.mark(obj, geo); if (PERF.pose) mat = depthFor(obj, geo, mat); }
             draw.call(renderer, camera, sc, geo, mat, obj, group);
         };
     }

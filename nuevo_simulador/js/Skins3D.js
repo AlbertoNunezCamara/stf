@@ -507,6 +507,8 @@ export function makeSkinned(skinId, tint, seed = 0) {
         if (t.some(w => w.startsWith('middle')) && first && !hand[side].mid) hand[side].mid = o;
         if (t.some(w => w.startsWith('thumb')) && first && !hand[side].thumb) hand[side].thumb = o;
     });
+    // De los huesos no cuelga nada que se dibuje: ocultos, Three no los recorre uno a uno en cada pasada (se mueven igual)
+    root.traverse(o => { if (o.isBone && !(o.parent && o.parent.isBone)) { let only = true; o.traverse(q => { if (!q.isBone) only = false; }); if (only) o.visible = false; } });
     return { root, bones, mixer, fingers, hand, clips: def.clips, slots: { lower: null, upper: null }, cur: {}, skinId };
 }
 

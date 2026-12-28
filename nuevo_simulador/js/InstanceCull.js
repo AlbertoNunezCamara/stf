@@ -61,9 +61,11 @@ export class InstanceCull {
 
     // Las fuentes: hijas de «towns» y, cuando llegan los modelos, de «town-models»
     adopt() {
-        const towns = this.scene.getObjectByName('towns');
+        // (buscarlos por su nombre entre miles de mallas en cada fotograma se notaba)
+        let towns = this.towns, models = this.models;
+        if (!towns || towns.parent !== this.scene) towns = this.towns = this.scene.children.find(o => o.name === 'towns');
         if (!towns) return false;
-        const models = towns.getObjectByName('town-models');
+        if (!models || models.parent !== towns) models = this.models = towns.children.find(o => o.name === 'town-models');
         const more = [...(this.scene.userData.pieces || [])];   // (otras mallas que se apuntan: los cofres)
         const sig = towns.uuid + '|' + (models ? models.uuid : '') + '|' + towns.children.length + '|' + more.map(m => m.uuid).join() + '|' + (this.scene.userData.vegetation?.group.uuid || '');
         if (sig === this.sig) return this.batches.length > 0;
@@ -91,6 +93,8 @@ export class InstanceCull {
             const geo = md ? this.shadowGeo(md) : m.geometry, own = tree || m.material.alphaTest > 0 || m.material.side === THREE.DoubleSide ? m.material : SHADE;
             add(cast, geo.uuid + '|' + own.uuid + '|' + furn, m, { band: [0, furn ? FURN_SHADOW : Infinity], geo, mat: own });
         }
+        // Un grupo en el que ya solo quedan fuentes no se enseña: así Three no las recorre una a una en cada pasada
+        for (const g of [models, towns, veg && veg.group]) if (g) g.visible = g.children.some(o => o === models ? models.visible : !(o.isInstancedMesh && o.layers.mask === 1 << HIDDEN));
         this.todo = new Set();
         for (const b of this.batches) for (const m of b.src) if (m.instanceMatrix._cull) m.instanceMatrix._cull.list.length = 0;
         this.batches = [...view.values()].map(q => this.batch(q, false)).concat([...cast.values()].map(q => this.batch(q, true)));
