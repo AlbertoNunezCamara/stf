@@ -95,7 +95,9 @@ function lockedIds(career) {
     for (const e of career.calendar || []) {
         if (e.status === 'SCHEDULED' && e.from && TOURNAMENT_PRESETS[e.presetId]?.isDuos) career.qualifiedIds(e).forEach(id => ids.add(id));
     }
-    const gf = career.grandFinal;
+    const gf = career.grandFinal, day2 = career.calendar?.find(e => e.gfDay === 2);
+    // (la Gran Final dura dos días: entre uno y otro tampoco se separan los finalistas)
+    if (gf && gf.status === 'COMPLETED' && day2?.status === 'SCHEDULED' && TOURNAMENT_PRESETS[gf.presetId]?.isDuos) (gf.results || []).forEach(r => ids.add(r.id));
     if (gf && gf.status === 'SCHEDULED' && TOURNAMENT_PRESETS[gf.presetId]?.isDuos && career.calendar.some(e => e.last) && career.calendar.filter(e => e.last).every(e => e.status === 'COMPLETED')) {
         career.fncsTable().forEach(p => { if (p.total > 0) ids.add(p.id); });
         career.grandsQualified().forEach(p => ids.add(p.id));

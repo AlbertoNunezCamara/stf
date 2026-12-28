@@ -1642,6 +1642,15 @@ function applyDayCarry(sim, carry) {
         p.matchHistory = (matchHistory || []).map(h => ({ ...h }));
         p.prevDay = Object.fromEntries(PREV_DAY_FIELDS.map(k => [k, c[k] || 0]));
     });
+    // Dúos: puntúa el equipo (Team.js), que también sigue donde estaba
+    if (sim.isDuos) sim.teams.forEach(t => {
+        const c = (carry.teams || []).find(x => x.ids.includes(t.player1.id) && x.ids.includes(t.player2.id));
+        if (!c) return;
+        const { ids, matchHistory, ...totals } = c;
+        Object.assign(t, totals);
+        t.matchHistory = (matchHistory || []).map(h => ({ ...h }));
+        t.prevDay = Object.fromEntries(PREV_DAY_FIELDS.map(k => [k, c[k] || 0]));
+    });
     sim.matchIdCounter = carry.matchCount || 0;
     sim.killLog = [...(carry.killLog || [])];
     // (la lucha por el liderato sigue donde se quedó: el Día 1 queda en tiempos negativos)

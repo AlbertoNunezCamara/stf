@@ -320,6 +320,7 @@ const isGrandFinal = (e) => ['FNCS_GRAND_FINALS', 'FNCS_GRAND_FINALS_D2', 'DUOS_
 const GF_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'totalTimeAlive',
     'totalDamageDealt', 'totalDamageTaken', 'totalDistanceTraveled', 'totalTimeInStorm', 'totalHeadshots',
     'totalChestsOpened', 'totalStormSurgeDamageTaken', 'bestWinKills', 'longestKill', 'matsSpent'];
+const GF_TEAM_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'bestWinKills'];   // lo que lleva un dúo
 const GF_GAMES = 12;
 
 // Mismo orden de desempate que la clasificación en vivo: puntos, victorias, media de kills y media de posición
@@ -732,9 +733,11 @@ class Career {
 
     // Fin de un día de las Grand Finals. players: finalistas con sus totales (GF_FIELDS + matchHistory).
     // Día 1: lo guarda para mañana. Día 2: saca la clasificación de cada día (la global son los results).
-    _gfClose(event, players, extra = {}) {
+    _gfClose(event, players, extra = {}, teams = null) {
         if (event.gfDay === 1) {
             const state = { players: {}, matchCount: 0, ...extra };
+            // (dúos: puntúa el equipo, así que también se guarda lo suyo)
+            if (teams) state.teams = teams.map(t => ({ ids: [t.player1.id, t.player2.id], ...Object.fromEntries(GF_TEAM_FIELDS.map(k => [k, t[k] || 0])), matchHistory: (t.matchHistory || []).map(h => ({ ...h, prevDay: true })) }));
             players.forEach(p => {
                 const s = { matchHistory: (p.matchHistory || []).map(h => ({ ...h, prevDay: true })) };
                 GF_FIELDS.forEach(k => { s[k] = p[k] || 0; });
@@ -747,6 +750,17 @@ class Career {
             const carry = d1?.gfState;
             if (!carry) return;
             const rows = (list) => list.sort(gfCompare).map((p, i) => [p.id, i + 1, p.totalPoints, p.totalKills]);
+            if (teams) {
+                // Dúos: dos filas por equipo (una por jugador), como en los resultados
+                const list = teams.map(t => {
+                    const c = carry.teams?.find(x => x.ids.includes(t.player1.id)) || {}, o = { ids: [t.player1.id, t.player2.id] };
+                    GF_TEAM_FIELDS.forEach(k => { o[k] = (t[k] || 0) - (c[k] || 0); });
+                    return o;
+                }).sort(gfCompare);
+                event.days = [(d1.results || []).map(r => [r.id, r.rank, r.points, r.kills]), list.flatMap((t, i) => t.ids.map(id => [id, i + 1, t.totalPoints, t.totalKills]))];
+                delete d1.gfState;
+                return;
+            }
             const day2 = players.map(p => {
                 const c = carry.players[p.id] || {}, o = { id: p.id };
                 ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements'].forEach(k => { o[k] = (p[k] || 0) - (c[k] || 0); });
@@ -764,6 +778,7 @@ class Career {
         if (!d1) return null;
         d2.nightDone = true;
         const finalists = this.getEventParticipants(d2);
+        if (isDuosEvent(d2)) return new Set(finalists);   // (dúos: su spot de solos no pinta nada aquí)
         const moves = grandsNightMoves(this, finalists, d1.results || []);
         if (moves.length) {
             this._logSpotMoves(moves, 'FNCS Grand Finals');
@@ -819,8 +834,15 @@ class Career {
     _duoPairsFor(event) {
         if (event.duoTeams) return event.duoTeams;
         // Los clasificados siguen con la pareja con la que se clasificaron
-        if (event.from) return event.from.flatMap(f => this._slice(f)).filter(u => u.length === 2);
-        return currentDuoPairs(this);
+        const from = (event.from || []).flatMap(f => this._slice(f)).filter(u => u.length === 2);
+        if (event.from && !event.who) return from;
+        // (Día 2 de las Grand Finals: los mismos dúos del Día 1)
+        const day1 = event.gfDay === 2 && this.calendar.find(e => e.id === event.qualifiesFrom)?.duoTeams;
+        if (day1) return day1;
+        if (!event.who || event.who.all) return currentDuoPairs(this);
+        // Rondas con plazas por la tabla (o abiertas): sus dúos actuales, además de los que vienen de otra ronda
+        const inEvent = new Set(this.getEventParticipants(event).map(p => p.id)), used = new Set(from.flat());
+        return [...from, ...currentDuoPairs(this).filter(d => d.every(id => inEvent.has(id) && !used.has(id)))];
     }
 
     // Dos spots pegados en un lobby cerrado de dúos: { 'idA-idB': segundo spot o null }. Los de los jugadores reales los
@@ -1395,7 +1417,7 @@ class Career {
 
         event.results = results;
         event.status = 'COMPLETED';
-        if (event.gfDay) this._gfClose(event, sim.allPlayers, { matchCount: sim.matchIdCounter, killLog: sim.killLog, matchParticipants: sim.matchParticipants, deathHeatmap: sim.deathHeatmap, leaderLog: sim.leaderLog, leaderSeen: sim.leaderSeen });
+        if (event.gfDay) this._gfClose(event, sim.allPlayers, { matchCount: sim.matchIdCounter, killLog: sim.killLog, matchParticipants: sim.matchParticipants, deathHeatmap: sim.deathHeatmap, leaderLog: sim.leaderLog, leaderSeen: sim.leaderSeen }, sim.isDuos ? sim.teams : null);
 
         // Cambios de spot que hicieron los jugadores durante el torneo (solo valieron para ese torneo),
         // y cómo les fue en cada spot probado: la carrera lo recuerda
@@ -3450,7 +3472,7 @@ function showEventResults(event, view = 'global') {
     let rows = resultRows(event);
     if (event.days && view !== 'global') {
         const nameOf = new Map((event.results || []).map(r => [r.id, r.nombre]));
-        rows = event.days[view === 'd1' ? 0 : 1].map(d => ({ rank: d[1], nombre: nameOf.get(d[0]) || '', points: d[2], kills: d[3] }));
+        rows = resultRows(event, event.days[view === 'd1' ? 0 : 1].map(d => ({ id: d[0], rank: d[1], nombre: nameOf.get(d[0]) || '', points: d[2], kills: d[3] })));
     }
     const tabs = event.days ? `<div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">${[['global', 'Global'], ['d1', 'Día 1'], ['d2', 'Día 2']]
         .map(([k, t]) => `<button class="career-bulletin-chip${k === view ? ' active' : ''}" data-gf-view="${k}">${t}</button>`).join('')}</div>` : '';
