@@ -456,6 +456,8 @@ class Career {
     constructor(players, opts = {}) {
         this.lobbySize = SOLO_LOBBIES.includes(opts.lobbySize) ? opts.lobbySize : 16;
         this.lobbyDuos = DUO_LOBBIES.includes(opts.lobbyDuos) ? opts.lobbyDuos : DEFAULT_DUO_LOBBY;
+        // Modo de la carrera: 'RELOAD' = todos los torneos en modo Reload (menos las Cash Cups)
+        this.mode = opts.mode === 'RELOAD' ? 'RELOAD' : 'NORMAL';
         // Identificador de la carrera (para reconocerla al importar un archivo exportado)
         this.careerId = crypto.randomUUID();
         this.absoluteSeason = 1;
@@ -492,7 +494,7 @@ class Career {
         const cfg = getPresetConfig(event.presetId, event.lobby || (TOURNAMENT_PRESETS[event.presetId]?.isDuos ? this.lobbyDuos : this.lobbySize));
         if (!cfg) return null;
         Object.assign(cfg, event.cfg || {});
-        if (isReloadPreset(event.presetId)) cfg.reload = true;
+        if (isReloadPreset(event.presetId) || (this.mode === 'RELOAD' && !/CASH_CUP/.test(event.presetId))) cfg.reload = true;
         if (/^FNCS_LOWER[12]$/.test(event.presetId)) cfg.maxTime = TOURNAMENT_PRESETS.FNCS_OPEN.maxTime;   // (Lower 1 y 2: el tiempo de un open, también en carreras guardadas)   // (Reload Cup: main.js lo pasa a sim.reload)
         const top = this.getEventCutoffInfo(event).top;
         cfg.cutoff = { ...cfg.cutoff, enabled: top > 0, top };
@@ -1130,6 +1132,7 @@ class Career {
     fncsTable() {
         const weeks = this.qualifierWeeks, map = new Map();
         weeks.forEach((evs, w) => evs.forEach(e => (e.results || []).forEach(r => {
+            if (!this._samePair(e, r.id)) return;   // (dúos: separado de aquella pareja, esos puntos ya no cuentan)
             let p = map.get(r.id);
             if (!p) map.set(r.id, p = { id: r.id, nombre: r.nombre, total: 0, weeks: weeks.map(() => 0), best: weeks.map(() => null) });
             const pts = calculateSeriesPoints(e.series, r.rank, isDuosEvent(e) && e.lobby === 30 ? 'D30' : e.lobby || this.lobbySize);
@@ -1151,6 +1154,13 @@ class Career {
     // La tabla solo cuenta cuando han acabado los clasificatorios (live: antes de acabar,
     // guardando las plazas de las semanas que faltan)
     // FNCS de dúos: cada plaza son dos jugadores (las filas de resultados y de la tabla van de dos en dos)
+    // ¿Sigue con la pareja con la que jugó el evento de dúos e? (en solos, siempre)
+    _samePair(e, id) {
+        if (!isDuosEvent(e) || !e.duoTeams) return true;
+        const t = e.duoTeams.find(x => x.includes(id)), cur = teamOf(this, id);
+        return !t || (!!cur && t.includes(cur.a) && t.includes(cur.b));
+    }
+
     get fncsUnit() { return isDuosEvent(this.grandFinal) ? 2 : 1; }
 
     directQualified(live = false) {
@@ -1159,7 +1169,7 @@ class Career {
         const out = [], inn = new Set();
         const add = (r, via) => { if (!inn.has(r.id)) { inn.add(r.id); out.push({ id: r.id, nombre: r.nombre, via }); } };
         const lasts = this.calendar.filter(e => e.last);
-        lasts.forEach(e => (e.results || []).slice(0, d.weekTop * u).forEach((r, i) => add(r, `${i >= u ? `${Math.floor(i / u) + 1}º` : 'Ganador'} · Semana ${e.fncsWeek}`)));
+        lasts.forEach(e => (e.results || []).slice(0, d.weekTop * u).forEach((r, i) => this._samePair(e, r.id) && add(r, `${i >= u ? `${Math.floor(i / u) + 1}º` : 'Ganador'} · Semana ${e.fncsWeek}`)));
         const left = lasts.filter(e => e.status !== 'COMPLETED').length;
         if (live || !left) for (const p of this.fncsTable()) {
             if (out.length >= (d.n - left * d.weekTop) * u || !p.total) break;
@@ -1508,6 +1518,7 @@ class Career {
             spotMeta: this.spotMeta || {},
             lobbySize: this.lobbySize,
             lobbyDuos: this.lobbyDuos,
+            mode: this.mode,
             circuit: this.circuit,
             seasonStart: this.seasonStart
         };
@@ -1552,6 +1563,7 @@ class Career {
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize || 16;
         c.lobbyDuos = data.lobbyDuos || DEFAULT_DUO_LOBBY;
+        c.mode = data.mode === 'RELOAD' ? 'RELOAD' : 'NORMAL';
         migrateGrandFinals(c);
         sortEvents(c.calendar);
         if (!c.circuit) convertOldSeason(c);
@@ -1713,6 +1725,7 @@ function describeCareerData(data) {
         players: (data.players || []).length,
         lobbySize: data.lobbySize || 16,
         lobbyDuos: data.lobbyDuos || DEFAULT_DUO_LOBBY,
+        mode: data.mode || 'NORMAL',
         human: human ? human.nombre : null
     };
 }

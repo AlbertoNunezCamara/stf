@@ -87,14 +87,29 @@ export function teamOf(career, id) {
     return (career.duo?.teams || []).find(t => t.a === id || t.b === id) || null;
 }
 
-// Ids de los dúos clasificados a una final de Duos aún por jugar: no se separan hasta jugarla
+// Ids de los dúos clasificados a una final de Duos aún por jugar: no se separan hasta jugarla.
+// FNCS de Dúos: tampoco los clasificados a R2/R3/R4, ni, acabados los clasificatorios, los que tienen
+// puntos en la tabla (van a semis) o plaza en la Gran Final, hasta que se juega
 function lockedIds(career) {
     const ids = new Set();
     for (const e of career.calendar || []) {
         if (e.status === 'SCHEDULED' && e.from && TOURNAMENT_PRESETS[e.presetId]?.isDuos) career.qualifiedIds(e).forEach(id => ids.add(id));
     }
+    const gf = career.grandFinal;
+    if (gf && gf.status === 'SCHEDULED' && TOURNAMENT_PRESETS[gf.presetId]?.isDuos && career.calendar.some(e => e.last) && career.calendar.filter(e => e.last).every(e => e.status === 'COMPLETED')) {
+        career.fncsTable().forEach(p => { if (p.total > 0) ids.add(p.id); });
+        career.grandsQualified().forEach(p => ids.add(p.id));
+    }
     return ids;
 }
+
+// FNCS de Dúos en marcha: los que llevan puntos en la tabla casi nunca se separan entre semanas
+function fncsCalm(career) {
+    const gf = career.grandFinal;
+    if (!gf || gf.status !== 'SCHEDULED' || !TOURNAMENT_PRESETS[gf.presetId]?.isDuos) return new Set();
+    return new Set(career.fncsTable().filter(p => p.total > 0).map(p => p.id));
+}
+const FNCS_CALM = 0.12;   // (probabilidad de separarse x0,12)
 
 // Al formarse: el spot del dúo es el de dúos del mejor de los dos (o su spot de solos si no tenía)
 function teamSpotFor(pa, pb) {
@@ -193,12 +208,13 @@ export function dailyDuoMoves(career) {
         processRequests(career, s, byId, locked, news);
 
         // Cabreos al azar (menos entre pros, menos con mucha química)
+        const calm = fncsCalm(career);
         for (const t of [...duo.teams]) {
             if (locked.has(t.a)) continue;
             const pa = byId.get(t.a), pb = byId.get(t.b);
             const pro = (s(pa) + s(pb)) / 2 >= 80;
             const chem = chemistryOf(career, pa, pb);
-            const p = ANGER_PER_DAY * (pro ? 0.5 : 1) * (1.5 - chem / CHEM_MAX) * (1 + t.strikes);
+            const p = ANGER_PER_DAY * (pro ? 0.5 : 1) * (1.5 - chem / CHEM_MAX) * (1 + t.strikes) * (calm.has(t.a) ? FNCS_CALM : 1);
             if (Math.random() < p) split(career, t, 'cabreo', news);
         }
 
@@ -209,7 +225,7 @@ export function dailyDuoMoves(career) {
             if (teamed.has(f.id) || Math.random() > POACH_CHANCE) continue;
             let best = null, gain = POACH_MARGIN;
             for (const t of duo.teams) {
-                if (locked.has(t.a)) continue;
+                if (locked.has(t.a) || (calm.has(t.a) && Math.random() > FNCS_CALM)) continue;
                 for (const [qid, mid] of [[t.a, t.b], [t.b, t.a]]) {
                     const q = byId.get(qid), mate = byId.get(mid);
                     if (isHuman(q) || recentSplit(career, f.id, q.id)) continue; // el jugador real decide él (peticiones)
@@ -268,7 +284,7 @@ export function afterDuoEvent(career, event, results) {
     const nT = teams.length;
     const maxRank = Math.max(...teams.map(x => rankOf.get(x.a)));
     const news = [];
-    const locked = lockedIds(career);
+    const locked = lockedIds(career), calm = fncsCalm(career);
     byLevel.forEach((x, i) => {
         const expected = 1 - i / (nT - 1);
         const actual = maxRank > 1 ? 1 - (rankOf.get(x.a) - 1) / (maxRank - 1) : 1;
@@ -285,7 +301,7 @@ export function afterDuoEvent(career, event, results) {
         const trial = !t.established && t.events <= TRIAL_EVENTS;
         const chem = chemistryOf(career, x.pa, x.pb);
         const pro = (s(x.pa) + s(x.pb)) / 2 >= 80;
-        const p = clamp(t.strikes * (trial ? 0.28 : 0.1) * (1.4 - chem / CHEM_MAX) * (pro ? 0.6 : 1), 0, 0.85);
+        const p = clamp(t.strikes * (trial ? 0.28 : 0.1) * (1.4 - chem / CHEM_MAX) * (pro ? 0.6 : 1), 0, 0.85) * (calm.has(x.a) ? FNCS_CALM : 1);
         if (Math.random() < p) split(career, t, trial ? 'prueba' : 'resultados', news, { eventName: event.name });
     });
     if (news.length) career.addBulletin({ type: 'duos', kind: 'evento', eventName: event.name, items: news });
