@@ -514,6 +514,8 @@ export function analyzeMap() {
     // (Already handled in Step 2 above)
 }
 
+export { JUGADORES_REALES as JUGADORES } from './rosterReal.js';
+
 export const SPOTS = {
     "Pisos Picados": { types: [{ type: "Legendario", pct: 65 }, { type: "Epico", pct: 30 }, { type: "Especial", pct: 5 }] },
     "Ciudad Comercio": { types: [{ type: "Legendario", pct: 55 }, { type: "Epico", pct: 30 }, { type: "Especial", pct: 15 }] },
@@ -538,7 +540,8 @@ export const SPOTS = {
 };
 
 
-export const JUGADORES = [
+// Roster antiguo (ficticio): ya no es el de por defecto, se guarda por si se quiere recuperar.
+export const JUGADORES_CLASICO = [
     { id: 1, nombre: "Dani Perez", microGame: 100, macroGame: 98, gameSens: 100, spot: "Pisos Picados" },
     { id: 2, nombre: "Copito", microGame: 93, macroGame: 95, gameSens: 95, spot: "Ciudad Comercio" },
     { id: 3, nombre: "AdriFn", microGame: 95, macroGame: 90, gameSens: 90, spot: "Oasis Ostentoso" },

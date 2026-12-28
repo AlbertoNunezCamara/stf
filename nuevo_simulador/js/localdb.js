@@ -3,12 +3,31 @@
 // La forma de los datos es idéntica a la que usaba Supabase (dbToJugador),
 // así que el resto del código (Player.js, Simulation.js, etc.) no cambia.
 
-import { JUGADORES } from './constants_utils.js';
+import { JUGADORES, JUGADORES_CLASICO } from './constants_utils.js';
 import { normalizePlayerStats } from './Stats.js';
 
 const JUGADORES_KEY = 'stf_jugadores';
 
+// Cambio al roster de jugadores reales (una sola vez): el roster y los dúos guardados se copian
+// en stf_jugadores_clasico / stf_duos_clasico y se siembra el roster nuevo.
+const ROSTER_REAL_KEY = 'stf_roster_real_v1';
+function switchToRealRoster() {
+    try {
+        if (localStorage.getItem(ROSTER_REAL_KEY)) return;
+        const old = localStorage.getItem(JUGADORES_KEY);
+        if (old) {
+            localStorage.setItem('stf_jugadores_clasico', old);
+            const duos = localStorage.getItem('stf_duos');
+            if (duos) localStorage.setItem('stf_duos_clasico', duos);
+            localStorage.removeItem(JUGADORES_KEY);
+            localStorage.removeItem('stf_duos');
+        }
+        localStorage.setItem(ROSTER_REAL_KEY, '1');
+    } catch (e) { /* sin almacenamiento */ }
+}
+
 function loadAll() {
+    switchToRealRoster();
     try {
         const raw = localStorage.getItem(JUGADORES_KEY);
         if (raw) {
@@ -51,7 +70,7 @@ function addNewSeedPlayers(list) {
     for (const add of SEED_ADDITIONS) {
         if (done.includes(add.key)) continue;
         for (const id of add.ids) {
-            const seed = JUGADORES.find(j => j.id === id);
+            const seed = JUGADORES_CLASICO.find(j => j.id === id);
             if (!seed || list.some(j => j.nombre === seed.nombre)) continue;
             const copy = JSON.parse(JSON.stringify(seed));
             if (list.some(j => j.id === copy.id)) copy.id = list.reduce((m, j) => Math.max(m, j.id || 0), 0) + 1;
@@ -133,6 +152,7 @@ export const jugadoresDb = {
 const DUOS_KEY = 'stf_duos';
 
 function loadAllDuos() {
+    switchToRealRoster();
     try {
         const raw = localStorage.getItem(DUOS_KEY);
         if (raw) {
