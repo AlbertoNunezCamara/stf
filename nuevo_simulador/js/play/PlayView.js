@@ -21,6 +21,7 @@ import * as Reload from '../Reload.js';
 import { badgeHtml, paintBadge } from './pointsBadge.js';
 import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
+import { unitsLeft } from '../reloadRules.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
 import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
@@ -991,9 +992,10 @@ export class PlayView extends Viewer3D {
         if (!on) { this.setHtml('pts', ''); this.setHtml('ptsfeed', ''); return; }
         const sc = match.scoring, place = sc.placements || {};
         const team = p.team ? p.teamRef : null, mate = team && p.teammate;
-        // (equipos vivos contados aquí: la copia del invitado online no tiene la lista de equipos)
-        const rank = team ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
-        const alive = p.alive || !!(mate && mate.alive);
+        // (contados aquí: la copia del invitado online no tiene la lista de equipos. En Reload, un puesto no se gana hasta
+        // que alguien cae del todo: quien espera para volver sigue contando, y uno mismo conserva el suyo mientras espera)
+        const rank = unitsLeft(match), inGame = (q) => !!q && (q.alive || !!q.respawn);
+        const alive = inGame(p) || inGame(mate);
         // (Reverse Cup: cada puesto que se gana resta más; avisa solo en unos cuantos, con lo restado desde el último aviso)
         const minus = !!sim.reverse;
         const secured = alive ? (place[rank] || 0) : 0;         // eliminado: ya está dentro de totalPoints

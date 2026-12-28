@@ -13,6 +13,7 @@
 // Solo cuenta con lo que ve u oye. Estado: b.siege = { id, mode, until }, b.gapSeen (último hueco mirado),
 // p._cut = { q, until } (pieza a la que dispara), p._dropIn (hasta cuándo se deja caer dentro)
 
+import { unitsLeft } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
@@ -69,7 +70,7 @@ export function mood(match, p, b, now, inNext) {
     const set = inNext(p.x, p.y) && hp >= 120 && (p.totalMaterials || 0) >= Math.min(250, (p._matReserve || 0) + 40);
     const head = st(p, 'survival') * 0.4 + st(p, 'gameSense') * 0.35 + st(p, 'fightPick') * 0.25;
     // (lo que ganan sus puntos con que caigan otros dos sin hacer nada)
-    const sc = match.scoring, al = match.teamsInMatch ? Math.ceil(match.alivePlayers.length / 2) : match.alivePlayers.length, P = (r) => (sc && sc.placements && sc.placements[Math.max(1, r)]) || 0;
+    const sc = match.scoring, al = match.reload ? unitsLeft(match) : match.teamsInMatch ? Math.ceil(match.alivePlayers.length / 2) : match.alivePlayers.length, P = (r) => (sc && sc.placements && sc.placements[Math.max(1, r)]) || 0;
     const step = Math.abs(P(al - 2) - P(al)), kill = Math.abs((sc && sc.kill) || 0);
     const pays = clamp(step / Math.max(1, kill * 1.5 + step));
     const calm = clamp((S.safe * 0.6 + (set ? 0.2 + pays * 0.5 + (closed ? 0.15 : 0) : 0)) * (0.35 + head * 0.65)) * (1 - S.risk);

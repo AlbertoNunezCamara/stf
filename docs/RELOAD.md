@@ -13,7 +13,9 @@ Comunes
 - Botín al volver: fases 0-1, 100 madera y fusil común; 2-3, 150/50 y fusil y escopeta especiales (poco común) y 3 minis;
   4 en adelante, 150/100/50, fusil y escopeta superespeciales (raro), 3 minis y 3 salpicones. 80 y 20 balas, contando el cargador.
 - Corte: al empezar la fase 50/50 (índice 5 en el mundo actual, 4:15) ya no se reaparece.
-- Misma tormenta que el modo normal. El surge funciona igual; quien espera no cuenta como vivo y puede activarlo al volver.
+- Misma tormenta que el modo normal. El surge funciona igual; quien espera no cuenta como vivo y puede activarlo al volver,
+  y también quita vida a quien está cayendo (la tormenta, no).
+- El puesto se gana cuando alguien cae del todo: quien espera sigue contando (`unitsLeft` en `reloadRules.js`).
 - Todas las bajas puntúan, también las repetidas al mismo rival.
 
 Solos

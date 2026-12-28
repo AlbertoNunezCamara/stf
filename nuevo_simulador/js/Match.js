@@ -964,7 +964,7 @@ export class Match {
                     if (now - this.stormSurge.lastDmgTime >= 5000) {
                         this.stormSurge.lastDmgTime = now;
                         this.alivePlayers.forEach(p => {
-                            if (p.surgeStatus === 'BELOW' && !p.isKnocked && !(this.reload && p.isFlying)) {   // (cayendo tras reaparecer, tampoco le da la tormenta)
+                            if (p.surgeStatus === 'BELOW' && !p.isKnocked) {   // (volando también: a diferencia de la tormenta, da igual dónde esté)
                                 let damage = 25;
                                 // "Jugadores más afectados por Storm Surge": daño total recibido (antes de
                                 // que el escudo lo absorba, igual que cualquier otro daño entrante).

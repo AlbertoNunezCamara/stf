@@ -13,6 +13,7 @@ const { getPresetConfig } = await js('tournament-presets.js');
 const { Player } = await js('Player.js');
 const { Team } = await js('Team.js');
 const Reload = await js('Reload.js');
+const { unitsLeft } = await js('reloadRules.js');
 globalThis.sim = { logGlobal() { }, killLog: [], deathHeatmap: null, activeMatches: [], startTime: 0, tick: 0 };
 World.worldConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'mundo.json'), 'utf8')).config ?? null;
 const scoring = getPresetConfig('CASH_CUP_OPEN', 16).scoring;
@@ -44,6 +45,7 @@ console.log('Reglas en solos');
     m.processKill(a, b, 'x');
     ok(b.respawn && !b.alive && b.lives === 1 && a.kills === 1, 'primera muerte: espera y gasta vida');
     ok(!m.deadPlayers.includes(b) && !m.alivePlayers.includes(b) && m.aliveTeamsUnits() === 16, 'quien espera no está vivo ni eliminado');
+    ok(unitsLeft(m) === 16, 'si va a volver, no sube el puesto de nadie');
     m.processKill(a, b, 'x');
     ok(a.kills === 1 && b.lives === 1, 'no se le puede matar mientras espera');
     wait(m, 4.9); ok(b.respawn, 'a los 4,9 s aún espera');
@@ -60,6 +62,7 @@ console.log('Reglas en solos');
     const games = b.globalPlayer.gamesPlayed;
     m.processKill(a, b, 'x');
     ok(!b.respawn && m.deadPlayers.includes(b) && a.kills === 2 && b.globalPlayer.gamesPlayed === games + 1 && b.globalPlayer.matchHistory[0].rank === 16, 'tercera muerte: eliminado (puesto 16)');
+    ok(unitsLeft(m) === 15, 'eliminado del todo: ahora sí, top 15');
     toPhase(m, CUT - 1);
     m.processKill(a, c, 'x');
     m.goToNextPhase();
@@ -84,16 +87,30 @@ console.log('Reglas en dúos');
     const L0 = a.respawn.left;
     m.knockPlayer(c, a2); ok(a.respawn.left === L0 - 2000, 'derribar: -2');
     m.processKill(a2, c, 'Remate'); ok(a.respawn.left === L0 - 5000, 'eliminar: -3');
-    ok(c.respawn, 'c espera');
+    ok(c.respawn && unitsLeft(m) === 8, 'c espera: siguen los 8 dúos');
     a2.targetChest = { x: 1, y: 1, opened: false }; m.finishOpeningChest(a2);
     ok(a.respawn.left === L0 - 7000, 'cofre: -2');
     m.processKill(a2, c2, 'x');
     ok(a.respawn.left === L0 - 15000 && a.respawn.cuts.length === 5, `dúo entero: -3 y -5 (${a.respawn.left - L0})`);
-    ok(!c.respawn && m.deadPlayers.includes(c) && m.deadPlayers.includes(c2) && c.globalPlayer.gamesPlayed === 1 && c2.teamRef.matchHistory[0].rank === 8, 'caen los dos: eliminados');
+    ok(!c.respawn && m.deadPlayers.includes(c) && m.deadPlayers.includes(c2) && c.globalPlayer.gamesPlayed === 1 && c2.teamRef.matchHistory[0].rank === 8 && unitsLeft(m) === 7, 'caen los dos: eliminados, top 7');
     wait(m, 0.05); ok(a.alive, 'vuelve antes');
     toPhase(m, CUT - 1); m.processKill(b, a, 'x'); ok(a.respawn, 'espera antes del corte');
     m.goToNextPhase(); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
     ok(!m.rebootVans.length, 'sin Reboot Vans');
+}
+
+console.log('Surge volando');
+{
+    const { m, P } = make(false), [a, b, c] = P;
+    m.checkCombat = () => { }; P.forEach(p => { p.update = () => { }; p.x = p.y = 50; p.shield = 0; p.damageDealt = 500; });
+    m.phaseIndex = 2; m.phaseState = 'CLOSING'; m.lastPhaseChange = now;
+    m.STORM_CONFIG.forEach(f => { f.surge = 14; f.dmg = 0; f.wait = f.close = 1e9; });
+    m.storm = { ...m.storm, radius: 200, x: 50, y: 50 };
+    m.processKill(c, b, 'x'); wait(m, 5); ok(b.isFlying && b.hp === 100, 'b vuelve cayendo');
+    const hit = () => { m.stormSurge.lastDmgTime = 0; now += 50; m.lastUpdateTime = now - 50; m._update(); };
+    P.forEach(p => { p.damageDealt = 500; }); a.damageDealt = b.damageDealt = -30; b.airZ = 300;
+    hit(); ok(a.hp === 75 && b.isFlying && b.hp === 75, `surge: en el suelo ${a.hp}, volando ${b.hp}`);
+    b.hp = 20; hit(); hit(); ok(!b.alive, 'y volando también mata');
 }
 
 console.log('Partidas enteras');

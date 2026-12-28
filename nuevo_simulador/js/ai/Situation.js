@@ -10,6 +10,7 @@
 //    caen los últimos de cada partida; en la Bounty cada baja vale lo suyo; en la Reverse se resta.
 // Con eso: fuera de su objetivo, si aguantando le llega, aguanta; si no, busca bajas. Con el objetivo
 // hecho, rota antes y no persigue. Los que leen bien la partida echan bien la cuenta; los demás, a medias.
+import { unitsLeft } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
 import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 
@@ -33,7 +34,7 @@ export function read(match, p, now) {
     return (p._sit = { ...s, at: now + 3000 });
 }
 
-const unitsAlive = (match) => match.teamsInMatch ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
+const unitsAlive = (match) => match.reload ? unitsLeft(match) : match.teamsInMatch ? new Set(match.alivePlayers.map(q => q.team)).size : match.alivePlayers.length;
 
 // Copas en las que los puntos no cuentan
 function special(match, p, sim) {
