@@ -8,7 +8,9 @@ import * as Lessons from '../ai/Lessons.js';
 import { matchJson, rehydrateMatch } from '../matchState.js';
 import { worldCopy } from './worldCopy.js';
 import { HUMAN_ID } from '../play/Human.js';
+import { QuickLive } from './QuickLive.js';
 
+const GO_MS = 250;             // cada cuánto se manda avanzar a cada hilo
 const KEEP_MS = 4000;          // una que se deja de mirar se queda en la página un poco (por si se vuelve a abrir)
 const MAX_LAG = 1500;          // a cámara rápida, lo más que se deja atrás a un hilo
 const FULL_ENDED = 12;         // partidas acabadas que se guardan enteras (de las anteriores, sin construcciones ni objetos)
@@ -16,8 +18,16 @@ const EXTRA = new Set(['matchHistory', 'prevDay']);
 const light = (o) => { const r = {}; for (const k of Object.keys(o)) if (!EXTRA.has(k) && typeof o[k] !== 'function') r[k] = o[k]; r.matchHistory = []; return r; };
 
 export const cores = () => navigator.hardwareConcurrency || 4;
-// Cuántos hilos: uno por cada tres partidas, dejando libres dos núcleos (el juego y el navegador)
-export const threadsFor = (lobbies) => Math.max(1, Math.min(8, cores() - 2, Math.ceil(lobbies * 1.6 / 3)));
+// Cuántos hilos: uno por cada dos partidas, dejando libres dos núcleos (el juego y el navegador). Si alguien está
+// jugando, la mitad de los que quedan: el resto, para el juego y la gráfica (los "núcleos" van de dos en dos)
+export const threadsFor = (lobbies, playing = false) => cores() <= 2 ? 0
+    : Math.max(1, Math.min(8, playing ? Math.floor((cores() - 2) / 2) : cores() - 2, Math.ceil(lobbies * 1.6 / 3)));
+
+// Partidas que lleva cada hilo si alguien está jugando: las que caben en LOAD de su tiempo, según lo que tarda este
+// ordenador en dar un paso (se mide jugando y se recuerda; la primera vez, un número prudente). Las demás, ligeras
+const LOAD = 0.6, STEPS = 20, COST_KEY = 'stf_play_ms_paso';
+let stepMs = 6;
+try { stepMs = Number(localStorage.getItem(COST_KEY)) || stepMs; } catch (e) { /* sin almacenamiento */ }
 
 // Ficha de una partida que se juega en un hilo (o que ha acabado en él)
 class Remote {
@@ -50,7 +60,8 @@ export class LiveThreads {
     }
 
     async open() {
-        const s = this.sim, n = globalThis.__stfThreads || threadsFor(s.allPlayers.length / Math.max(1, s.playersPerMatch));
+        const s = this.sim, n = globalThis.__stfThreads ?? threadsFor(s.allPlayers.length / Math.max(1, s.playersPerMatch), this.playing());
+        if (!n) { this.ready = true; return; }   // (ni para uno: las que nadie ve, todas ligeras)
         const channel = `stf-live-${Math.random().toString(36).slice(2)}`;
         const copy = await worldCopy();
         if (this.dead) return;
@@ -87,11 +98,30 @@ export class LiveThreads {
         return false;
     }
 
-    // Manda una partida de la página al hilo que menos lleve
+    playing() { const s = this.sim; return !!s.human || s.online(); }
+    // ¿Cabe otra partida en los hilos? (si nadie juega, siempre, salvo que ya no den abasto)
+    fits() {
+        const n = this.workers.reduce((a, x) => a + x.n, 0), late = this.workers.some(x => x.n && Date.now() - x.at > 3000);
+        if (late && this.sim.effectiveSpeed() <= 1) return false;
+        return !this.playing() || n < this.workers.length * Math.max(1, Math.min(12, Math.floor(LOAD * 1000 / (STEPS * stepMs))));
+    }
+    // Lo que tarda de verdad un paso de una partida en este ordenador
+    measure() {
+        let ms = 0, steps = 0;
+        for (const x of this.workers) if (x.stat) { ms += x.stat.ms - (x.ms0 || 0); steps += x.stat.steps - (x.steps0 || 0); }
+        if (steps < 6000) return;
+        for (const x of this.workers) if (x.stat) { x.ms0 = x.stat.ms; x.steps0 = x.stat.steps; }
+        stepMs = Math.max(0.5, Math.min(60, ms / steps));
+        try { localStorage.setItem(COST_KEY, stepMs.toFixed(2)); } catch (e) { /* sin almacenamiento */ }
+    }
+
+    // Manda una partida de la página al hilo que menos lleve (o la hace ligera, si no caben más)
     send(m) {
         if (!this.ready || this.dead || m._thin || m.phaseIndex === -1 || this.watched(m)) return false;
         const s = this.sim, i = s.activeMatches.indexOf(m);
         if (i < 0) return false;
+        if (!(m.tickNo > 200) && !this.fits()) { s.activeMatches[i] = new QuickLive(s, m); return true; }   // (solo recién empezada)
+        if (!this.workers.length) return false;
         const x = this.workers.reduce((a, b) => b.n < a.n ? b : a);
         const json = matchJson(m), mem = Lessons.memory(), lessons = {};
         const players = m.participants.map(p => p.globalPlayer).filter(Boolean);
@@ -113,7 +143,7 @@ export class LiveThreads {
     want(id) {
         const m = this.sim.activeMatches.find(q => q.id === id);
         this.wanted.set(id, performance.now() + KEEP_MS * 2);
-        if (!m || !m._thin) return Promise.resolve();
+        if (!m || !m._thin || (m._quick && m.phaseIndex !== -1)) return Promise.resolve();
         if (m.phaseIndex === -1 || !m._thread) { this.mount(m, m._json); return Promise.resolve(); }
         return new Promise(ok => {
             const w = this.waits.get(id);
@@ -135,12 +165,17 @@ export class LiveThreads {
     step() {
         if (this.dead || !this.ready) return;
         if (this.ticks++ % 10 === 0) this.config();
+        if (this.ticks % 200 === 0) this.measure();
         const to = Date.now();
-        for (const x of this.workers) if (x.n) x.w.postMessage({ t: 'go', to });
+        // (por tandas de GO_MS y por turnos: así no se ponen todos los hilos a la vez, que le quitaba sitio al juego)
+        this.workers.forEach((x, i) => {
+            const turn = Math.floor((to + GO_MS * i / this.workers.length) / GO_MS);
+            if (x.n && turn !== x.turn) { x.turn = turn; x.w.postMessage({ t: 'go', to }); }
+        });
         // Las que ya nadie mira, a su hilo (una por paso: que no se note)
         for (const m of this.sim.activeMatches) if (!m._thin && m.phaseIndex !== -1 && this.send(m)) break;
         // (online: la que ha abierto un invitado)
-        if (globalThis.__netWatched) for (const id of globalThis.__netWatched()) { const m = this.sim.activeMatches.find(q => q.id === id); if (m && m._thin) this.want(id); }
+        if (globalThis.__netWatched) for (const id of globalThis.__netWatched()) { const m = this.sim.activeMatches.find(q => q.id === id); if (m && m._thin && !m._quick) this.want(id); }
     }
     // ¿Va algún hilo demasiado por detrás? (a cámara rápida, se le espera)
     behind() { const t = Date.now(); return this.ready && this.workers.some(x => x.n && t - x.at > MAX_LAG); }
@@ -163,7 +198,7 @@ export class LiveThreads {
     take(x, d) {
         if (this.dead || d.t !== 'rep') return;
         const s = this.sim;
-        x.at = d.at;
+        x.at = d.at; x.stat = d.stat;
         if (d.heat) s.deathHeatmap.push(...d.heat);
         if (d.kills) s.killLog.push(...d.kills);
         for (const t of d.logs || []) s.logGlobal(t);
@@ -236,7 +271,7 @@ export class LiveThreads {
         });
     }
 
-    hasRemote() { return this.sim.activeMatches.some(m => m._thin && m.phaseIndex !== -1); }
+    hasRemote() { return this.sim.activeMatches.some(m => m._thin && !m._quick && m.phaseIndex !== -1); }
 
     // Algo ha fallado: sus partidas siguen en la página desde lo último que se sabe de ellas
     fail(err) {
@@ -245,7 +280,7 @@ export class LiveThreads {
         const s = this.sim;
         this.close();
         for (const r of [...s.activeMatches]) {
-            if (!r._thin || r.phaseIndex === -1) continue;
+            if (!r._thin || r._quick || r.phaseIndex === -1) continue;
             const on = new Map(r.participants.map(p => [p.id, p])), m = this.mount(r, r._json);
             if (!m) continue;
             // (quien ya había caído y vuelto a la cola no resucita)

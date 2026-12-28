@@ -197,7 +197,7 @@ export class Simulation {
         if (this._threadsAsked || !World.ready || typeof Worker === 'undefined' || globalThis.__stfNoThreads) return;
         this._threadsAsked = true;
         if (this.allPlayers.length < this.playersPerMatch * 1.5) return;
-        if (LiveThreads.cores() > 2) this.threads = new LiveThreads.LiveThreads(this);
+        this.threads = new LiveThreads.LiveThreads(this);
     }
 
     // Al continuar un torneo grande, todas sus partidas están en la página y los hilos aún no: jugarlas aquí iba a

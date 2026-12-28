@@ -16,6 +16,7 @@ import { initOnlineTourney } from './play/net/tourney.js';
 import { normalizePlayerStats, ovrOf, createStatsEditor, parseStatsFromParts, exportLine } from './Stats.js';
 import { writeJson, readJson, peekTournament } from './storage.js';
 import { matchCheckpointReplacer, serializeActiveMatchesJson, rehydrateMatch } from './matchState.js';
+import { restoreMatch } from './fast/QuickLive.js';
 import { planTeams, isClosedDuos, spotsText, applyPick } from './spotPairs.js';
 import { drawSpotMap, mapReady, pickSpots, loadPick } from './spotMap.js';
 import { cupCompare, setReverse, winsLeft, isQualified, unitsLeft, BOUNTY_TIERS } from './cupRules.js';
@@ -2095,7 +2096,7 @@ function checkpointToSim(saved) {
     // tryCreateMatch() cree otras nuevas con jugadores mezclados al azar).
     const playersById = new Map(players.map(p => [p.id, p]));
     if (Array.isArray(state.activeMatches) && state.activeMatches.length) {
-        sim.activeMatches = state.activeMatches.map(raw => rehydrateMatch(raw, sim, playersById));
+        sim.activeMatches = state.activeMatches.map(raw => restoreMatch(raw, sim, playersById));
         // El tiempo pasado entre el "Volver" (guardado) y este "Continuar" no debe contar
         // como tiempo de partida: desplaza todos los timestamps internos de cada partida.
         const downtime = Date.now() - (saved.savedAt || Date.now());
@@ -2159,7 +2160,7 @@ function restoreTournament(saved) {
 window.__netTournamentState = function () {
     if (!sim || sim.isDuos || sim._netView) return null;
     const light = '[' + sim.activeMatches.map(m => JSON.stringify({
-        id: m.id, phaseIndex: m.phaseIndex, phaseState: m.phaseState, _light: true,
+        id: m.id, phaseIndex: m.phaseIndex, phaseState: m.phaseState, _light: true, _quick: !!m._quick && m.phaseIndex !== -1,
         participants: m.participants.map(p => ({ id: p.id, nombre: p.nombre, alive: p.alive, kills: p.kills, respawn: p.respawn ? { left: p.respawn.left } : undefined })),
         alivePlayers: (m.alivePlayers || []).map(p => p.id), deadPlayers: []
     })).join(',') + ']';
@@ -2436,7 +2437,9 @@ function updateUI() {
                 ${statusText}
             </div>
             ${sim.elimination ? `<div style="margin-top:0.3rem; font-size:0.85rem; font-weight:700; color:#f87171;"><i class="fas fa-skull"></i> ${m.id === sim.elimFinalMatchId ? 'Partida final' : `Se eliminan ${m.elimPerGame ?? sim.elimPerGameAt()}`}</div>` : ''}
-            <button class="btn btn-secondary btn-view-match" data-id="${m.id}" style="width:100%; margin-top:0.5rem; padding:0.25rem;">Ver Detalles</button>
+            ${m._quick && m.phaseIndex !== -1
+                ? `<div title="Para que tu partida vaya fluida, esta se calcula en modo ligero: sin mapa, con las mismas reglas y puntos" style="margin-top:0.5rem; padding:0.25rem; text-align:center; font-size:0.8rem; color:var(--text-secondary);"><i class="fas fa-feather"></i> Ligera: detalles al acabar</div>`
+                : `<button class="btn btn-secondary btn-view-match" data-id="${m.id}" style="width:100%; margin-top:0.5rem; padding:0.25rem;">Ver Detalles</button>`}
         </div>`);
     });
     setHtmlIfNew(listMatches, cards.join(''));

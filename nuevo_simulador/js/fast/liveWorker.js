@@ -4,7 +4,7 @@
 // que tocan, los mismos que daría la página, y cuenta lo que cambia. Cuando alguien quiere ver una, la devuelve.
 import { ready, receiveWorld, numbers, changes, fail } from './workerEnv.js';
 
-const TICK = 50, SLICE = 30, REPORT = 500, LATE = 2000;
+const TICK = 50, SLICE = 30, REPORT = 500, LATE = 2000, BATCH = 5;
 let now = Date.now(), target = now;
 Date.now = () => now;
 
@@ -66,27 +66,40 @@ function add(m) {
 function run() {
     if (busy) return;
     busy = true;
-    const t0 = performance.now();
+    const t0 = performance.now(), from = now, had = live.size;
     try {
         while (live.size && now < target) {
             const d = target - now;
             // (si el ordenador no da para más, pasos algo más largos, como hace la página: el torneo no se retrasa)
-            now = Math.round(now + (d <= TICK * 1.5 ? d : d > LATE ? d / 40 : TICK));
+            const len = d > LATE ? d / 40 : TICK, n = Math.max(1, Math.min(BATCH, Math.round(d / len))), from = now;
+            // Varios pasos seguidos de cada partida antes de pasar a la siguiente: saltando de una a otra en cada
+            // paso, el procesador no tiene a mano los datos de ninguna y tardaba bastante más
+            const at = (i) => i === n && d <= len * (BATCH + 0.5) ? target : Math.round(from + len * i);
+            const end = at(n);
             for (const x of live.values()) {
-                // (un error suelto de la IA no para el torneo: solo se pierde ese paso)
-                try { x.match.update(); x.errors = 0; } catch (err) { if (++x.errors === 1) errs.push(String(err && err.stack || err).slice(0, 600)); if (x.errors > 400) throw err; }
-                if (x.back.length || x.match.phaseIndex === -1 || now - x.sent >= REPORT) report([x]);
+                for (let i = 1; i <= n; i++) {
+                    now = at(i);
+                    // (un error suelto de la IA no para el torneo: solo se pierde ese paso)
+                    try { x.match.update(); x.errors = 0; } catch (err) { if (++x.errors === 1) errs.push(String(err && err.stack || err).slice(0, 600)); if (x.errors > 400) throw err; }
+                    const over = x.match.phaseIndex === -1;
+                    if (x.back.length || over || now - x.sent >= REPORT) report([x]);
+                    if (over) break;
+                }
             }
+            now = end;
             if (performance.now() - t0 > SLICE) break;
         }
         if (!live.size) now = Math.max(now, target);
         flush();
+        // (para las pruebas: lo trabajado y los pasos dados)
+        stat.ms += performance.now() - t0; stat.steps += had * (now - from) / TICK;
     } catch (err) { fail(err); } finally { busy = false; }
     if (live.size && now < target) chan.port2.postMessage(0);
 }
 
 // Lo que ha cambiado en cada partida desde la última vez
 let out = [], errs = [];
+const stat = { ms: 0, steps: 0 };
 function report(list) {
     const mem = L.Lessons.memory();
     for (const x of list) {
@@ -110,7 +123,7 @@ function report(list) {
     }
 }
 function flush() {
-    const r = { t: 'rep', at: now, m: out };
+    const r = { t: 'rep', at: now, m: out, stat };
     if (sim.deathHeatmap.length) { r.heat = sim.deathHeatmap; sim.deathHeatmap = []; }
     if (sim.killLog.length) { r.kills = sim.killLog; sim.killLog = []; }
     if (errs.length) { r.errs = errs; errs = []; }
