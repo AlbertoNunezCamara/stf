@@ -49,6 +49,7 @@ export class InstanceCull {
     constructor(scene) {
         this.scene = scene;
         this.root = new THREE.Group(); this.root.name = 'piezas';
+        this.root.updateMatrixWorld = () => { };   // (todo en el origen: lo que se coloca son las piezas)
         this.shade = new THREE.Group(); this.shade.name = 'piezas-sombra';
         this.pre = new THREE.Group(); this.pre.name = 'piezas-previa';
         this.castVer = 0; this.box = new Float64Array(5);

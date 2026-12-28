@@ -14,6 +14,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D
 import { Atmosphere, timeOf, canvasAA } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
+import { lightMatrices } from './ActorMatrices.js';
 import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
 import { skinsReady, loadStoredSkin, skinsLoaded, skinLoaded, makeSkinned, animateSkinned, reachTo, curlFingers, alignHand, palmOf, fistOf, SKIN_H } from './Skins3D.js';
@@ -712,7 +713,9 @@ export class Viewer3D {
             label.sprite.position.y = 3.3;
             label.sprite.scale.multiplyScalar(1 / CHAR_SCALE);   // el nombre no encoge
             this.scene.add(ch.group, ch.box, ch.healRing);
-            this.actors.set(p.id, { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false });
+            const a = { p, ...ch, label, pos: new THREE.Vector3(), heading: 0, walk: 0, phase: Math.random() * 2000, wasAlive: true, placed: false };
+            lightMatrices(a);
+            this.actors.set(p.id, a);
         });
         if (this.ready) this.warmUp(); // personajes, cofres y botín recién creados
     }

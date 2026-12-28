@@ -4,6 +4,7 @@
 //   caen en la misma cuadrícula de unos centímetros (menos de un píxel a esa distancia) se juntan en uno.
 import * as THREE from 'three';
 import { PERF } from './FrameBudget.js';
+import { drawing } from './ActorMatrices.js';
 
 const LOD = [{ d: 18, cell: 0.018 }, { d: 40, cell: 0.025 }, { d: 65, cell: 0.04 }, { d: 120, cell: 0.075 }, { d: 240, cell: 0.13 }];   // cell: m, con el personaje a su tamaño
 const SHADE = LOD.push({ d: Infinity, cell: 0.05 }, { d: Infinity, cell: 0.075 }) - 2;   // las sombras de cerca (solo la forma; cada punto del mapa de sombras son unos 6 cm) y, el segundo, entre mucha gente
@@ -99,7 +100,7 @@ export class ActorCull {
             const shade = Math.hypot(p.x - sun.target.position.x, p.z - sun.target.position.z) < half * 1.42 + 30;   // (la sombra puede caer algo más allá)
             if (!seen && !shade) { a.group.visible = false; this.hidden.push(a); continue; }
             const list = this.meshes(a), d = camera.position.distanceTo(p) * zoom;
-            if (!seen && PERF.crowd) { a.group.visible = false; this.back.push(a); }
+            if (!seen && PERF.crowd) { a.group.visible = false; a.back = true; this.back.push(a); }
             // (entre mucha gente, la sombra de lo que llevan en la mano solo la echan los más cercanos)
             if (seen) rank++;
             const cast = !shade ? 0 : PERF.crowd && (rank > 8 || !seen && order.length > 12) ? 1 : 2;
@@ -119,6 +120,7 @@ export class ActorCull {
             a.cullLod = lod;
             this.shadows(a, list, shade, far);
         }
+        drawing(true);
     }
     // De cerca, la sombra con la versión ligera (far: entre mucha gente, con la más sencilla)
     shadows(a, list, on, far) {
@@ -142,8 +144,9 @@ export class ActorCull {
     }
 
     after() {
+        drawing(false);
         for (const a of this.hidden) a.group.visible = true;
-        for (const a of this.back) a.group.visible = true;   // (por si no había sombras)
+        for (const a of this.back) { a.group.visible = true; a.back = false; }   // (por si no había sombras)
         for (const q of this.swap) q.o.geometry = q.view;   // (por si no había sombras)
         this.hidden.length = this.back.length = this.swap.length = 0;
     }
