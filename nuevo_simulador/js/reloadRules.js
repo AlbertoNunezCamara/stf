@@ -77,3 +77,12 @@ export const lootFor = (rules, phase) => rules.loot.filter(l => l.from <= phase)
 
 // Segundos hasta el corte desde que empieza la partida (para textos)
 export const cutTime = (rules, storm) => storm.slice(0, cutPhaseOf(rules, storm)).reduce((s, ph) => s + ph.wait + ph.close, 0) / 1000;
+
+// Puestos que quedan por repartir: jugadores (en dúos, equipos) que siguen en la partida. Quien espera para volver
+// (p.respawn) también cuenta: su muerte no le sube el puesto a nadie. Vale para la copia del invitado online
+export function unitsLeft(match) {
+    const left = new Set();
+    for (const p of match.alivePlayers) left.add(p.team ?? p.id);
+    for (const p of match.participants) if (p.respawn) left.add(p.team ?? p.id);
+    return left.size;
+}

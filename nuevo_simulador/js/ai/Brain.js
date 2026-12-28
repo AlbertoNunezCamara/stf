@@ -15,6 +15,7 @@
 //   p.isFarming           está picando materiales
 //   p.intent / p.lastDecision   para la interfaz
 
+import { unitsLeft } from '../reloadRules.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as LongGun from './LongGun.js';
@@ -773,7 +774,7 @@ function pointsEV(match, adv, easy) {
     const sc = match.scoring;
     if (!sc || !sc.placements) return 0;
     const alive = match.alivePlayers.length;
-    const left = match.teamsInMatch ? Math.ceil(alive / 2) : alive;
+    const left = match.reload ? unitsLeft(match) : match.teamsInMatch ? Math.ceil(alive / 2) : alive;
     const P = (r) => sc.placements[r] || 0;
     const atStake = Math.max(0, P(Math.max(1, Math.ceil(left / 2))) - P(left)) * 0.6;
     const pWin = clamp(0.5 + adv * 1.5 + (easy ? 0.15 : 0), 0.08, 0.92);
