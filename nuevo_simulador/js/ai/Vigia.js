@@ -16,6 +16,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Danger from './Danger.js';
 import * as Foresee from './Foresee.js';
+import * as Phase from './Phase.js';
 import * as LowHp from './LowHp.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import { vigiaFree, vigiaNear, startVigia, foreseen, USE_R, USE_MS } from '../vigias.js';
@@ -96,14 +97,11 @@ export function plan(match, p, b) {
 // Cuánto manda el plan ahora (0..1): 'salida', en cuanto lleva lo justo; 'ruta', cuando ya hay que ir saliendo
 // para leerlo antes de que empiece a cerrar la primera zona (ahí se ve el primer círculo de más)
 function due(match, p, c, P, d, now) {
-    if (P.type === 'cede' || match.phaseIndex > 2) return 0;
+    if (P.type === 'cede' || Phase.stage(match) > 2) return 0;
     const kit = (p.inventory.rifle || p.inventory.shotgun) && c.hpT >= 125 && c.mats >= 120;
     if (!kit) return 0;
     if (P.type === 'salida') return 1;
-    let left = 0;                                            // ms hasta que empieza a cerrar la fase 1
-    const C = match.STORM_CONFIG, i = match.phaseIndex, el = now - match.lastPhaseChange;
-    if (i === 0) left = Math.max(0, (C[0].wait || 0) + (C[0].close || 0) - el) + ((C[1] && C[1].wait) || 0);
-    else if (i === 1 && match.phaseState === 'WAITING') left = Math.max(0, C[1].wait - el);
+    const left = Phase.lootLeft(match, now);                 // ms hasta que toca rotar
     return clamp(1 - (left - d / D.WALK * 1350 - USE_MS - 6000) / 15000);
 }
 // Lootear hacia la torre: de dos cofres parecidos, el que le deja más cerca

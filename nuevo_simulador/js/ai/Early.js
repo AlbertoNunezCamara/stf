@@ -22,6 +22,7 @@ import { inZone } from '../spotPairs.js';
 import * as Foresee from './Foresee.js';
 import * as Surge from './Surge.js';
 import * as Calm from './Calm.js';
+import * as Phase from './Phase.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -106,14 +107,16 @@ export function kit(p) {
         + clamp(((p.hp || 0) + (p.shield || 0) - 100) / 80) * 0.13 + clamp((p.totalMaterials || 0) / 250) * 0.13;
 }
 export const lacking = (p) => kit(p) < FULL;
+// 0..1: lo que le falta (0: va equipado). Vale en cualquier fase: al que le falta algo, abre cofres también en mid y late
+export const short = (p) => clamp((FULL - kit(p)) / FULL);
 // Con tiempo de sobra no deja su ruta a medias aunque ya vaya equipado (mejores armas, más curas)
 export function onRoute(match, p) {
     const R = p.brain && p.brain.lr;
-    return !!(R && R.k > 0.45 && R.list.length && R.kind !== 'C' && (match.phaseIndex < 1 || (match.phaseIndex === 1 && match.phaseState === 'WAITING')));
+    return !!(R && R.k > 0.45 && R.list.length && R.kind !== 'C' && Phase.lootLeft(match) > 0);
 }
 // Ganas de más por no tener el equipo hecho (Brain: LOOT)
 export function want(match, p) {
-    if (match.phaseIndex > 1) return 0;
+    if (Phase.stage(match) > 1) return 0;
     return clamp((FULL - kit(p)) / FULL) * (0.25 + st(p, 'preparation') * 0.2) + (onRoute(match, p) ? 0.1 + st(p, 'preparation') * 0.12 : 0);
 }
 
@@ -237,7 +240,7 @@ function lost(match, p, b, now) {
 }
 // El cofre que toca ahora según su plan (null: sin plan, el que le pille mejor). Cambia de plan si hace falta
 export function next(match, p, b, now) {
-    if (!World.ready || !match._chestsPlaced || p.isHuman || match.phaseIndex > 1) return null;
+    if (!World.ready || !match._chestsPlaced || p.isHuman || Phase.stage(match) > 1) return null;
     const R = b.lr || (b.lr = build(match, p, b, now));
     if (R.kind === 'libre') return null;
     if (now < (R.wait || 0)) return null;
@@ -260,7 +263,7 @@ export function next(match, p, b, now) {
         return R.list[0] || null;
     }
     // Plan E: el que está en su spot ya va armado y él no tiene con qué: cuanto antes se vaya, mejor
-    if (!R.eAt && R.kind !== 'E' && match.phaseIndex < 1) {
+    if (!R.eAt && R.kind !== 'E' && Date.now() - match.startTime < 60000) {
         const e = lost(match, p, b, now);
         if (e) {
             R.eAt = now;
@@ -319,7 +322,7 @@ const OUT = new Set(['SURGE_POS', 'RAID', 'TAG', 'VIGIA']);
 const OUT_MS = 24000, BACK_MS = 45000;
 // Brain, con todas las opciones puntuadas: sin equipo no se vende el loot por el surge ni por la torre
 export function filter(match, p, b, opts, c, now) {
-    if (match.phaseIndex > 1 || match.phaseIndex < 0 || p.isHuman || c.inStorm) return;
+    if (Phase.stage(match) > 1 || match.phaseIndex < 0 || p.isHuman || c.inStorm) return;
     const loot = opts.find(o => o.type === 'LOOT');
     const E = b.exc || (b.exc = { ms: 0, last: now, block: 0, said: false });
     const dt = Math.min(1500, now - E.last); E.last = now;

@@ -15,6 +15,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import * as Hands from './Hands.js';
+import * as Phase from './Phase.js';
 
 const rnd = Math.random;
 const T = 0.5, H = 4;                                // (Builds.TILE y LEVEL_H; a mano: Builds importa este archivo)
@@ -89,7 +90,7 @@ export function build(match, p, e, now, kind) {
         if (kind === 'ramp' && roof) return no(1500, 'techo');
         const m = p.teammate;                         // (al compañero que está en el mismo cubo no se le mete debajo)
         if (m && m.alive && Builds.tileOf(m.x) === gx && Builds.tileOf(m.y) === gy && Math.abs(zOf(m) - z) < H) return no(1500, 'compañero');
-        const mat = Builds.pickMat(p, 'fight', match.phaseIndex);
+        const mat = Builds.pickMat(p, 'fight', Phase.stage(match));
         q = mat && Builds.place(match, p, kind, gx, gy, L, kind === 'ramp' ? dirTo(p, e) : 0, mat, B, now);
         if (!q) return no(1200, 'no cabe');
     }

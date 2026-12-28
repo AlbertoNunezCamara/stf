@@ -95,7 +95,7 @@ export function side(match, p) {
 }
 // ¿Le deja en paz? Solo en las dos primeras zonas y mientras el otro no le busque
 export function truce(match, p, b, e, now) {
-    if (!e || match.phaseIndex > 1 || e.spot !== p.spot || e.team != null || e.isKnocked || !side(match, p)) return false;
+    if (!e || Phase.stage(match) > 1 || e.spot !== p.spot || e.team != null || e.isKnocked || !side(match, p)) return false;
     const B = b.brk || (b.brk = new Set());
     if (B.has(e.id)) return false;
     // (le dispara, le apunta de cerca o se le mete encima: se acabó el trato)

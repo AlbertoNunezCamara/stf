@@ -48,7 +48,7 @@ const SOLO = {
 // En dúos se pelea de otra manera (derribos, apoyo del compañero...): los mismos números, con su propio ajuste
 const DUO = {
     ...SOLO,
-    loot: 0.00738, shield: 4.01, mats: 5.91, speed: 0.934, nearSpot: 1.89, near: 1.96, spot: 0.0416, start: 0.0462, late: 0.489,
+    loot: 0.00738, shield: 4.01, mats: 5.91, speed: 0.934, nearSpot: 1.89, near: 1.96, spot: 0.0416, start: 0.11, late: 0.489,
     aggr: 0.997, pick: 0.847, third: 1.47, dps: 2.26, skill: 2.07, def: 2.63, noise: 0.185, day: 0.0859, quit: 0.126,
     heal: 21.7, rot: 0.267, revive: 9.79, finish: 0.101, bleed: 12.7, credit: 7.47, slip: 0.000281, snow: 0.0704, bold: 0.0715,
     late2: 2.94,

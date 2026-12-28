@@ -23,6 +23,7 @@ import { BUS_ALT, gliderAt, FALL, dropStep } from '../play/Human.js';
 import * as Loot from '../Loot.js';
 import * as Reload from '../Reload.js';
 import * as Surge from './Surge.js';
+import * as Phase from './Phase.js';
 
 const S = 8;                       // m por unidad de mapa
 const TICKS = 20;                  // el dirigible avanza bus.speed por tick de 50 ms
@@ -239,7 +240,7 @@ function spotted(match, p, s) {
 
 function choose(match, p, s, died, alt) {
     const at = gliderAt(p), from = { x: p.x, y: p.y }, foes = spotted(match, p, s), mate = p.team ? p.teammate : null;
-    const reach = Math.min(12, Math.max(4, (alt - at) / FALL.FWD_V * FALL.FWD_H / S)), ph = match.phaseIndex;
+    const reach = Math.min(12, Math.max(4, (alt - at) / FALL.FWD_V * FALL.FWD_H / S)), ph = Phase.stage(match);
     const air = (x, y) => fallTime(hyp(x, y, from.x, from.y) * S, at, alt);
     const need = ph <= 1 ? 1 : ph <= 3 ? 0.6 : 0.12;               // (al final, el botín ya viene puesto)
     const sg = Surge.situation(match, p), hunt = sg.band === 'below' || (sg.on && sg.band === 'near');   // (le hace falta dar balas)
@@ -247,7 +248,7 @@ function choose(match, p, s, died, alt) {
     // Lo que tiene de malo un sitio (s de más)
     const cost = (x, y) => {
         const t = air(x, y), z = Reload.zoneIn(match, t + 25), out = hyp(x, y, z.x, z.y) - (z.r - 1);
-        let v = out > 0 ? 4 + out * 3 : 0;
+        let v = out > 0 ? 4 + out * (2.5 + (st.dmgConfig || 1) * 0.5) : 0;
         v += Math.max(0, hyp(x, y, st.targetX, st.targetY) - st.targetRadius) * (ph >= 3 ? 0.5 : 0.12) * eyeZ;
         let near = 0;
         for (const q of foes) {
@@ -343,7 +344,7 @@ function crowd(p, R, x, y, mine) {
 function lookDown(match, p, now) {
     const L = p._land, s = improv(p), alt = p.airZ - World.heightAt(p.x, p.y), mate = p.team ? p.teammate : null;
     L.lookAt = now + 700 + (1 - s) * 900 + Math.random() * 400;
-    if ((L.moves || 0) >= 2 || (L.back && match.phaseIndex >= 3) || (mate && mate.isHuman) || Math.random() > 0.15 + s * 0.85) return;   // (con el jugador de compañero va a donde va él)
+    if ((L.moves || 0) >= 2 || (L.back && Phase.stage(match) >= 3) || (mate && mate.isHuman) || Math.random() > 0.15 + s * 0.85) return;   // (con el jugador de compañero va a donde va él)
     const at = gliderAt(p), R = rivals(match, p, s);
     const air = (x, y) => fallTime(hyp(p.x, p.y, x, y) * S, at, alt);
     const far = (Math.min(alt, at) / FALL.GLIDE_V * FALL.GLIDE_H * 0.5 + Math.max(0, alt - at) / FALL.FWD_V * FALL.FWD_H) / S + 6;
@@ -355,7 +356,7 @@ function lookDown(match, p, now) {
         if (mx !== null) w.v += Math.max(0, hyp(mx, my, x, y) - 2) * (L.back ? 2.6 : 1.6);   // (en dúo, los dos cerca)
         if (match.phaseIndex >= 0) {                                                       // (y dentro de la zona que habrá al llegar)
             const z = Reload.zoneIn(match, t + 25), out = hyp(x, y, z.x, z.y) - (z.r - 1);
-            if (out > 0) { w.v += 4 + out * 3; w.out = true; }
+            if (out > 0) { w.v += 4 + out * (2.5 + (match.storm.dmgConfig || 1) * 0.5); w.out = true; }
         }
         return w;
     };

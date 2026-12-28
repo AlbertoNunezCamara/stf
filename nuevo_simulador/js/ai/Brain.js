@@ -443,6 +443,18 @@ const healCount = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inv
 const hasGun = (p) => !!(p.inventory.rifle || p.inventory.shotgun);
 const weaponQ = (p) => typeof p.calculateLootQuality === 'function' ? p.calculateLootQuality() : 0.4;
 
+// Vida que le costaría abrir ese cofre por la tormenta (0: le da tiempo de sobra a volver). walk: lo que anda hasta él
+function lootToll(match, ch, walk, now) {
+    const s = match.storm, S = match.STORM_CONFIG, cfg = S[match.phaseIndex];
+    if (!cfg || cfg.kind === 'start') return 0;
+    const el = now - match.lastPhaseChange, end = Math.max(0, (match.phaseState === 'WAITING' ? (cfg.wait || 0) : 0) + (cfg.close || 0) - el);
+    const back = Math.max(0, hyp(ch.x, ch.y, s.targetX, s.targetY) - s.targetRadius * 0.95) / WALK * 1000;
+    const leave = walk / WALK * 1000 + 2500, tS = stormEdgeTime(match, ch.x, ch.y, now);
+    const late = leave + back > end, out = leave > tS ? leave - tS + back : late && tS !== Infinity ? leave + back - end : 0;
+    const next = S[match.phaseIndex + 1];
+    return out / 1000 * Math.max(cfg.dmg || 1, late && next ? next.dmg || 1 : 0);
+}
+
 // ---------- rotación ----------
 function inNextZone(match, x, y, k = 0.95) {
     const s = match.storm;
@@ -946,10 +958,14 @@ export function think(match, p, now) {
     // Lootear (primero su spot; luego cofres que vea cerca si va justo de loot)
     const lootQ = weaponQ(p);
     const bringBack = Respawn.wantsChest(match, p, now);   // (Reload, dúos: abrir cofres le trae antes al compañero)
-    const moreLoot = phase <= 1 && (Early.lacking(p) || Early.onRoute(match, p)) || !!bringBack;
+    // (se lootea en cualquier fase: al que le falta algo le vale un cofre a mano también en mid y en late; ai/Early.js)
+    const lack = Early.short(p), needy = !hasGun(p) || lack > 0.2 && !(p.surgeStatus === 'BELOW' && c.surge > 0.5 && p.inventory.rifle);   // (con el surge quitándole vida, lo que hace falta son balas)
+    const moreLoot = phase <= 1 && (Early.lacking(p) || Early.onRoute(match, p)) || needy || !!bringBack;
     if (!hasGun(p) || moreLoot || lootQ < (p.spot2 && phase <= 1 ? 0.9 : 0.75)) {   // (con dos spots hay loot de sobra: apura más)
         const early = phase <= 1;
-        let best = null, bd = early ? (moreLoot ? 22 : 16) : 6;
+        let best = null, bestToll = 0, bd = early ? (moreLoot ? 22 : 16) : !hasGun(p) ? 18 : needy ? 7 + lack * 9 + (match.reload ? 3 : 0) : 6;
+        // Vida que está dispuesto a dejarse en la tormenta por un cofre: solo si le hace falta, y nunca hasta quedarse tocado
+        const spend = needy ? Math.min((hpT - 75) * 0.45, 12 + lack * 45 + (hasGun(p) ? 0 : 20) + (1 - surv) * 10) : 0;
         const pz = typeof p.z === 'number' ? p.z : null;
         // Preparación: el que se sabe el spot conoce todos sus cofres y la escalera para llegar a los
         // de otra planta; el que no, solo va a los que ve o tiene muy cerca
@@ -964,29 +980,37 @@ export function think(match, p, now) {
             if (d >= bd + 8) continue;
             const same = home && World.buildingAt(ch.x, ch.y) === home;
             if (plan || same) { /* (ya sabe que está ahí) */ }
-            else if (!early || !Early.mine(p, ch)) { if (d > 6 || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
+            else if (needy && !early && d < 4 + prep * 7) { /* (se sabe los cofres del mapa) */ }
+            else if (!early || !Early.mine(p, ch)) { if (d > (needy ? 10 : 6) || !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue; }
             else if (d > 3 + prep * 13 && !World.hasLineOfSight(p.x, p.y, ch.x, ch.y)) continue;
-            if (inStorm || !inNextZone(match, ch.x, ch.y, 1.15) && phase >= 2) continue;
+            // En la tormenta, o donde le va a pillar: si le hace falta y le cuesta poca vida (al principio hace poco daño)
+            const toll = inStorm || phase >= 1 && !inNextZone(match, ch.x, ch.y, 1.0) ? lootToll(match, ch, Early.travel(p, ch), now) : 0;
+            if (toll > 0 ? toll > spend : inStorm) continue;
             if (b.badChests && (b.badChests.get(ch) || 0) > now) continue;     // no llegaba: descartado un rato
             if ((ch._badUntil || 0) > now && hyp(p.x, p.y, ch.x, ch.y) < 4) continue;   // (otro piso sin camino desde aquí: a otros tampoco les sale)
             // Dúo: repartirse el spot (los del lado del compañero son suyos) y no ir al que ha pedido él
             // (lo que anda de verdad, por puertas y escaleras; el que no se sabe el sitio sube menos)
             const w = Early.travel(p, ch), dz = pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) : 0;
-            const dc = w + (dz > 2.5 && ch !== cur ? (1 - prep) * 1.2 : 0) + Early.bias(b, ch, w, nxt, cur) - (same ? 1 + prep * 2.6 : 0) + (own && ch !== nxt && ch !== cur && !own.has(ch) && Early.mine(p, ch) ? 5 : 0) + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch);   // (y hacia la torre, si va a por ella)
+            const dc = w + (dz > 2.5 && ch !== cur ? (1 - prep) * 1.2 : 0) + Early.bias(b, ch, w, nxt, cur) - (same ? 1 + prep * 2.6 : 0) + (own && ch !== nxt && ch !== cur && !own.has(ch) && Early.mine(p, ch) ? 5 : 0) + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch) + toll * 0.25;   // (y hacia la torre, si va a por ella)
             if (dc >= bd) continue;
-            best = ch; bd = dc;
+            best = ch; bd = dc; bestToll = toll;
         }
         if (best) {
             const greed = (1 - surv) * 0.25; // los que sobreviven mal arriesgan por loot
             // (un cofre que se va a comer la tormenta antes de volver a la zona: no, salvo sin arma)
             const backL = (hyp(p.x, p.y, best.x, best.y) + hyp(best.x, best.y, s.targetX, s.targetY)) / WALK * 1000 + 6000;
-            const lootLate = phase >= 2 && hasGun(p) && stormEdgeTime(match, best.x, best.y, now) < backL ? 0.35 + surv * 0.3 : 0;
+            const lootLate = phase >= 2 && hasGun(p) && !needy && stormEdgeTime(match, best.x, best.y, now) < backL ? 0.35 + surv * 0.3 : 0;
             // (en early, con buen loot ya y pocos materiales, prefiere picar a abrir otro cofre;
             // con loot flojo sigue buscándolo)
             const goodLoot = hasGun(p) && lootQ >= 0.6 && mats < 700;
             // (sin curas y tocado: un cofre vale bastante más)
             const noHeals = heals === 0 && hpS < maxHP - 50 ? 0.18 + Heal.iq(p) * 0.2 : 0;
-            add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + noHeals + (early ? (goodLoot ? 0.02 : 0.25) + Early.want(match, p) : 0) - (goodLoot && !moreLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
+            // (en la tormenta compite con salir de ella: solo gana al que va casi sin nada)
+            const wet = inStorm ? 1.2 + (hasGun(p) ? 0 : 0.2) : 0, calm = needy && (early || phase < 4) ? 0.45 : 1;
+            if (inStorm) add('LOOT', wet + lack * 0.8 + greed * 0.4 - bestToll / 80, { x: best.x, y: best.y, chest: best, why: `Le falta equipo y el cofre está a mano: se deja ${Math.round(bestToll)} de vida en la tormenta` });
+            // Mientras la tormenta haga poco daño no corre a la zona con el equipo a medias: acaba y sale
+            if (needy && spend > 0) c.linger = clamp(lack / 0.45, 0.35, 1) * clamp(1.15 - bestToll / spend) * clamp((4 - (match.STORM_CONFIG[match.phaseIndex]?.dmg || 1)) / 2);
+            if (!inStorm) add('LOOT', (!hasGun(p) ? 0.95 : 0.25 + (1 - lootQ) * 0.6) + (!early ? lack * 0.45 : 0) - bestToll / 120 + noHeals + (early ? (goodLoot ? 0.02 : 0.25) + Early.want(match, p) : 0) - (goodLoot && !moreLoot ? 0.08 : 0) - rotUrgency * (0.8 - greed) * calm - lootLate, { x: best.x, y: best.y, chest: best, why: !hasGun(p) ? 'No tiene arma' : noHeals ? 'No le quedan curas: busca un cofre' : `Su loot es flojo (${Math.round(lootQ * 100)}%)` });
         }
     }
 
@@ -1246,6 +1270,7 @@ export function think(match, p, now) {
     if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
     Ambush.filter(b, opts, (m) => memVisible(m, now));
     Choice.after(p, opts, c, now, visibleN);
+    if (c.linger) for (const o of opts) if (o.type === 'ROTATE' || o.type === 'STORM') o.score -= c.linger * (o.type === 'STORM' ? 0.35 : 0.65);
     // Sin con qué taparse no se va a buscar a nadie (salvo que el surge le esté quitando vida)
     if (mats < 90 && phase <= 3 && !(c.surge > 0.5 && p.surgeStatus === 'BELOW')) {
         const k = clamp((90 - mats) / 70) * (0.25 + NoMats.sense(p) * 0.4);
