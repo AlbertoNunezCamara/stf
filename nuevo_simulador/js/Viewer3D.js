@@ -1338,7 +1338,7 @@ export class Viewer3D {
         if (p.crouch || p.crouched) return speed > 0.4 ? { ...gait('crouchWalk', speed), upper } : { loco: 'crouchIdle', upper };
         if (speed < 0.4) return { loco: 'idle', upper };
         if (speed < (a.skLoco === 'walk' ? 2.2 : 1.8)) return { ...gait('walk', speed), upper };
-        if (p.sprint || p.sprinting || speed > (a.skLoco === 'sprint' ? 7.6 : 8.2)) return { ...gait('sprint', speed), upper };
+        if (p.sprint || p.sprinting || speed > (a.skLoco === 'sprint' ? 6.2 : 6.7)) return { ...gait('sprint', speed), upper };
         return { ...gait('jog', speed), upper };
     }
 

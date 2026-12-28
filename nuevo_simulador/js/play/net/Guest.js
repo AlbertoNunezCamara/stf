@@ -12,12 +12,13 @@ import { createMatch } from '../../matchFactory.js';
 import { World, initWorld } from '../../World.js';
 import * as Builds from '../../Builds.js';
 import * as Human from '../Human.js';
+import * as Stamina from '../../Stamina.js';
 import { applyFields, mapKey } from './Sync.js';
 
 // Campos de su jugador que son suyos (física local): las instantáneas no los pisan
 const OWN = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', '_vel', 'airZ', 'airborne', 'crouched', 'sliding', 'sprinting', 'glider',
     'isFlying', '_ducked', '_coyote', '_crouchQueued', '_drop', '_manualFly', '_fallFrom', '_frameAt', '_landedAt', '_mantle', '_slide',
-    '_slideAt', 'finalTargetX', 'finalTargetY', 'rotation', 'input', 'lookYaw', 'ads', 'held', '_switchAt', 'buildMat',
+    '_slideAt', 'finalTargetX', 'finalTargetY', 'rotation', 'input', 'lookYaw', 'ads', 'held', '_switchAt', 'buildMat', 'stamina',
     'rampRot', 'buildMode', '_aimRay', 'jump', 'jumpAt', 'netSend']);
 const THROTTLE = { primary: 40, build: 40, editAim: 45 };   // ms: estas se llaman cada frame mientras pulsas
 
@@ -175,7 +176,7 @@ export class GuestSession {
         me._drop = null; me._manualFly = true; me._landingSnapped = true; me._fallFrom = null;
         me._mantle = me._slide = null; me._swZ = undefined;
         me.vz = 0; me._vel = [0, 0]; me.airborne = me.crouched = me.sliding = me.sprinting = false;
-        me.glider = false; me.isFlying = true;
+        me.glider = false; me.isFlying = true; Stamina.reset(me);
         if (me.input) { me.input.jump = false; me.input.dx = me.input.dy = 0; }
         me._respawnSnap = now;   // (la vista: salto de cámara, sin suavizar desde donde murió)
     }

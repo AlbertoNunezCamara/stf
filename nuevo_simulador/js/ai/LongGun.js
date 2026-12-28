@@ -2,13 +2,13 @@
 // Un bot lleva una sola arma de media y larga distancia, en inventory.rifle: fusil de asalto (RIFLE) o
 // pistola (PISTOL; gasta balas de fusil). Cuál prefiere sale de cuatro cosas:
 //  1. Lo que hace cada una: daño por segundo contando el cargador y la recarga, con los datos de WEAPONS. El
-//     fusil mejora mucho con la rareza; la pistola casi no, y solo tira cada 2,25 s: pega fuerte de una en una, pero pierde en un tiroteo.
+//     fusil mejora mucho con la rareza; la pistola casi no; pega fuerte, pero son cinco balas y a recargar.
 //     Al fusil se le descuentan las balas que se van en ráfaga (SPRAY).
-//     También lo que tarda en sacarse (la pistola, medio segundo), que se paga después de cada pieza o edición.
+//     También lo que tarda en sacarse, que se paga después de cada pieza o edición.
 //  2. Sus manos: la pistola son pocas balas y fallar sale caro. Con puntería y compostura la aprovecha más; si no, tira algo al fusil.
 //  3. Lo demás que lleva: con escopeta, la pistola remata bien de un tiro; sin ella, de cerca hace falta
 //     cargador. Con pocas balas en la reserva, la pistola les saca más.
-//  4. La partida: en las zonas finales se construye más, y sacar la pistola tantas veces cuesta: se tira al fusil. En dúos, si su
+//  4. La partida: en las zonas finales se construye más, y el arma se saca más veces. En dúos, si su
 //     compañero ya lleva una, tiende a la otra. Y cada uno tiene su gusto, siempre el mismo.
 // Todo son datos suyos o de su compañero.
 import { WEAPONS } from '../constants_utils.js';
@@ -38,6 +38,14 @@ export const switchMs = (t, ms) => WEAPONS[t].equip ? Math.max(ms, equipMs(t)) :
 export const extraDraw = (p) => Math.max(0, equipMs(typeOf(p)) - EQUIP_MS.RIFLE);
 // Retroceso de un tiro, en lo que desvía la mira (rad; 0 si el arma no lo tiene)
 export const recoilOf = (w) => (WEAPONS[w.type].stats[w.rarity].recoil || 0) * Math.PI / 180 * 0.7;
+
+// Acaba la recarga de w: el cargador entero o, si va cartucho a cartucho, uno y a por el siguiente
+export function load(p, w, now) {
+    const A = p._ammo, t = w.type, { size, shell } = MAGS[t], R = p.ammoReserve || (p.ammoReserve = { RIFLE: 0, SHOTGUN: 0 }), bag = ammoOf(t);
+    const k = Math.min(shell ? 1 : size, size - (A[t] || 0), R[bag] || 0);
+    if (k > 0) { A[t] = (A[t] || 0) + k; R[bag] -= k; }
+    A[t + '_r'] = shell && A[t] < size && R[bag] > 0 ? now + reloadFor(p, w) : 0;
+}
 
 const SPRAY = 0.72;    // del daño que promete el fusil, lo que llega: en ráfaga la mira se abre y muchas balas se van (medido en partidas)
 const TRADE = 5;      // s que dura un intercambio de tiros
@@ -107,5 +115,5 @@ export const shotNoise = (p, w) => ({ weapon: w.type, last: w.type === 'PISTOL' 
 // Con la pistola, los que saben esperan a tener la mira encima (on: Aim.onTarget) en vez de tirar una de sus cinco balas
 export function holdShot(p, on, since) {
     const care = stat(p, 'composure') * 0.5 + stat(p, 'aim') * 0.5;
-    return since < 1000 + care * 500 && on < 0.15 + care * 0.45;
+    return since < 250 + care * 250 && on < 0.15 + care * 0.45;
 }

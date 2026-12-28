@@ -418,7 +418,8 @@ export function click() {
 }
 
 // ---------- Eventos que antes no sonaban ----------
-export function reload(type) { if (ready()) sample('reload' + (SHOTS[type] ? type : 'RIFLE'), 0.55, 0, { jitter: 0.02 }); }
+// (la escopeta, uno por cartucho: el audio empieza con medio segundo de silencio)
+export function reload(type) { if (ready()) sample('reload' + (SHOTS[type] ? type : 'RIFLE'), 0.55, 0, { jitter: 0.02, from: type === 'SHOTGUN' ? 0.48 : 0 }); }
 export function dryFire() {
     if (!ready()) return;
     if (!sample('dry', 0.5)) tone(out(0.3, 0), ctx.currentTime, 0.03, 1400, 1400, 'square', 0.2);
@@ -554,7 +555,7 @@ export function buildFar(mat, vol, pan, far) { near('build_' + matOf(mat), vol, 
 export function editFar(vol, pan) { near('edit_foe', vol, pan, 1200, { bus: world }); }   // (un toque sordo de madera)
 // (sec: lo que tarda esa cura; no suena más que eso)
 export function healFar(kind, vol, pan, low, sec) { near(kind === 'both' ? 'splash' : kind === 'hp' ? 'bandage' : 'potion', vol, pan, low ? 1800 : 0, kind === 'both' ? {} : { dur: sec }); }
-export function reloadFar(type, vol, pan, low) { near('reload' + (SHOTS[type] ? type : 'RIFLE'), vol, pan, low ? 2000 : 0); }
+export function reloadFar(type, vol, pan, low) { near('reload' + (SHOTS[type] ? type : 'RIFLE'), vol, pan, low ? 2000 : 0, { from: type === 'SHOTGUN' ? 0.48 : 0 }); }
 export function pickFar(mat, vol, pan, far) { near('pick_' + matOf(mat), vol, pan, far ? 1600 : 0, { bus: world }); }
 export function shockFar(vol, pan) { if (!ready() || vol < 0.02) return; explosion(vol, pan); near('zone', vol * 0.7, pan, 0, { rate: 1.3 }); }
 export function whiz(vol, pan) { near('whiz', vol, pan, 0, { jitter: 0.12 }); }

@@ -194,7 +194,7 @@ function css() {
 }
 
 const slotRows = () => `<div class="ctl-group">Inventario: reservar huecos</div>
-    <small class="ctl-note">Lo que cojas va solo al hueco reservado para su clase. Si ya hay un arma igual, la nueva se queda ese hueco y la otra pasa a uno libre; si solo quedan huecos reservados para otra cosa, se cambian y la vieja cae al suelo.</small>`
+    <small class="ctl-note">Lo que cojas va solo al hueco reservado para su clase. Si ya tienes algo de esa clase, lo nuevo se queda ese hueco y lo viejo pasa a donde lo has cogido.</small>`
     + slotWant.map((w, i) => `<div class="ctl-row"><span>Hueco ${i + 1}</span><select class="ctl-key" data-slot="${i}">${SLOT_KINDS.map(([id, name]) => `<option value="${id}" ${id === w ? 'selected' : ''}>${name}</option>`).join('')}</select></div>`).join('');
 
 function render() {

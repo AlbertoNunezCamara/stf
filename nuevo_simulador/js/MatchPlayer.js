@@ -19,6 +19,7 @@ import * as Phase from './ai/Phase.js';
 import * as Doors from './ai/Doors.js';
 import * as Carry from './Carry.js';
 import * as Loot from './Loot.js';
+import * as Stamina from './Stamina.js';
 import { styleOf } from './Stats.js';
 import { spotFamiliarity } from './spotMoves.js';
 import { shapePlayer } from './ai/shapes.js';
@@ -232,13 +233,14 @@ export class MatchPlayer {
         return Loot.SLOTS.some(s => this.inventory[s] && this.inventory[s].key === itemKey && this.inventory[s].count > 0);
     }
 
-    // (velocidades del jugador, play/Human.js, en u/s: correr 0,85 · esprintar 1,2 · agachado 0,5 · curándose 0,35)
+    // (velocidades del jugador, play/Human.js, en u/s: correr y esprintar en Stamina.js · agachado 0,5 · curándose 0,35)
     getSpeed(storm = null, otherPlayers = [], tournamentInfo = {}) {
         if (!this.alive) return 0.0;
-        const globalSpeedMult = 0.04, RUN = 0.85 / 0.8, SPRINT = 1.2 / 0.8, CROUCH = 0.5 / 0.8, HEAL_WALK = 0.35 / 0.8;   // (por 0,04 cada 50 ms: 0,8 u/s)
+        const globalSpeedMult = 0.04, RUN = Stamina.RUN / 0.8, SPRINT = Stamina.SPRINT / 0.8, CROUCH = 0.5 / 0.8, HEAL_WALK = 0.35 / 0.8;   // (por 0,04 cada 50 ms: 0,8 u/s)
+        const fast = () => { if (!Stamina.ready(this)) return RUN * globalSpeedMult; this._fast = true; return SPRINT * globalSpeedMult; };   // (gasta estamina)
 
         // 90s (ai/Buildfight.js): sube rampa a rampa sin pararse (aunque la IA quiera taparse)
-        if (this._ninety && !this.isHealing) { this._slide = null; return SPRINT * globalSpeedMult; }
+        if (this._ninety && !this.isHealing) { this._slide = null; return fast(); }
 
         // Healing/Boxed: static
         // (encajado puede recolocarse despacio al centro de su casilla: en la raya entre dos no le
@@ -253,15 +255,15 @@ export class MatchPlayer {
         if (this._slide) {
             const f = (Date.now() - this._slide.t0) / this._slide.dur;
             if (f >= 1) this._slide = null;
-            else return (1.95 - f * 0.8) * globalSpeedMult;
+            else return (1.55 - f * 0.65) * globalSpeedMult;
         }
         if (this.crouch && (!this.inStorm || Date.now() < (this._duckUntil || 0))) return CROUCH * globalSpeedMult;
-        if (this.sprint) return SPRINT * globalSpeedMult;
+        if (this.sprint) return fast();
 
         // (el agua no frena a nadie: ni a los bots ni al jugador)
 
         // Storm panic: move faster to escape
-        if (this.inStorm) return (this.shootTarget ? RUN : SPRINT) * globalSpeedMult;
+        if (this.inStorm) return this.shootTarget ? RUN * globalSpeedMult : fast();
 
         // Sprinting: only when safe, and when far from next safe zone
         const hasEnemiesNear = this.brain && this.brain.ctx ? this.brain.ctx.nearestD < 10 : false;
@@ -273,10 +275,19 @@ export class MatchPlayer {
             farFromZone = nextEdge > 10;
         }
 
-        if (!hasEnemiesNear && farFromZone && !this.shootTarget) return SPRINT * globalSpeedMult;
+        if (!hasEnemiesNear && farFromZone && !this.shootTarget) return fast();
 
         // Base
         return RUN * globalSpeedMult;
+    }
+
+    // Fuera de la zona: el daño, por segundos enteros
+    _stormHit(storm, dtSec) {
+        this.stormDamageTimer -= dtSec;
+        if (this.stormDamageTimer > 0) return;
+        this.takeDamage(storm.dmgConfig || 1, true);
+        this.stormDamageTimer = 1.0;
+        this.lastStormDamageTime = Date.now();
     }
 
     takeDamage(amount = 0, isStormDamage = false) {
@@ -402,6 +413,8 @@ export class MatchPlayer {
         if (this.isFlying) {
             this.intent = 'Flying';
             this.lastDecision = 'Cayendo a su spot';
+            this.inStorm = Math.hypot(this.x - storm.x, this.y - storm.y) > storm.radius;   // (la tormenta también quita cayendo)
+            if (this.inStorm) { this._stormHit(storm, dtSec); if (this.hp <= 0) return; } else this.stormDamageTimer = 1.0;
             // Caída libre y ala delta hacia su spot, con la física del jugador y las decisiones de ai/Landing.js
             Landing.steer(this, now, match);
             if (Human.dropStep(this, dtSec, null, this._land && this._land.solid ? match : null)) {
@@ -434,16 +447,13 @@ export class MatchPlayer {
         }
         this._lastHealthTotal = healthTotalNow;
 
+        Stamina.tick(this, !!this._fast && Math.hypot(this.vx || 0, this.vy || 0) > 0.005, dtSec);
+        this._fast = false;
         if (!this.inStorm && !this.isOpeningChest) this.gatherMaterials(this.isFarming);
         this.isTarping = false;
 
         if (this.inStorm) {
-            this.stormDamageTimer -= dtSec;
-            if (this.stormDamageTimer <= 0) {
-                this.takeDamage(storm.dmgConfig || 1, true);
-                this.stormDamageTimer = 1.0;
-                this.lastStormDamageTime = Date.now();
-            }
+            this._stormHit(storm, dtSec);
             if (this.isHealing && this.hp < 10 && distToStormCenter - storm.radius > 10) {
                 this.isHealing = false;
                 this.activeHealItem = null;
@@ -505,7 +515,7 @@ export class MatchPlayer {
             const distFoe = Math.hypot(this.shootTarget.x - this.x, this.shootTarget.y - this.y);
             // Salto con escopeta de cerca (jump-shot pro): solo a distancia de escopetazo y con balas dentro
             if (distFoe < 1.4 && this.inventory.shotgun && mvSkill > 0.45 && now > (this._nextJump || 0) && !((this._ammo || {}).SHOTGUN === 0) && !((this._ammo || {}).SHOTGUN_r > now)) {
-                this._jumpUntil = now + JUMP_MS;
+                this._jumpUntil = now + JUMP_MS; this._jumpK = 1;
                 this._nextJump = now + 1200 + (1 - mvSkill) * 1500 + Math.random() * 800;
             }
             // Agacharse brevemente en duelos de fusil a media distancia (crouch bobbing / esquivar tiros a la cabeza)
@@ -521,7 +531,7 @@ export class MatchPlayer {
             let hot = now - (this.lastThreatTime || 0) < 4000;
             if (!hot && b) for (const m of b.mem.values()) if (m.seenT && now - m.seenT < 2500 && Math.hypot(m.x - this.x, m.y - this.y) < 14) { hot = true; break; }
             const onGround = !this.airborne && !this._fall && !this._slide && Math.abs((this.z ?? 0) - World.heightAt(this.x, this.y)) < 0.4 && !World.isIndoor(this.x, this.y) && Math.hypot(this.vx, this.vy) > 0.04;
-            if (onGround && this._hopAt) this._jumpUntil = now + JUMP_MS;
+            if (onGround && this._hopAt) { this._jumpK = Stamina.JUMP_K; this._jumpUntil = now + JUMP_MS * this._jumpK; }
             this._hopAt = now + (hot ? 1000 + (1 - mv) * 3500 + Math.random() * 1600 : 4500 + (1 - mv) * 9000 + Math.random() * 7000);
         }
         // PHYSICAL MOVEMENT EXECUTION

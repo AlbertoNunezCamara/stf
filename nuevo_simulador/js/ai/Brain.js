@@ -22,6 +22,7 @@ import * as LongGun from './LongGun.js';
 import * as Mags from './Mags.js';
 import * as Pulse from './Pulse.js';
 import * as Breaks from './Breaks.js';
+import * as Stamina from '../Stamina.js';
 import * as Loot from '../Loot.js';
 import { REVIVE_R } from '../reach.js';
 import * as Edits from './Edits.js';
@@ -88,7 +89,7 @@ export const st = (p, k) => k === 'aggression' ? rawSt(p, k) : Builds.skillCurve
 export const pro = (p, k) => Math.pow(clamp(rawSt(p, k)), 3);
 const isFoe = (p, e) => e && e !== p && e.alive && !e.pendingDeath && !e.inBus && !e.isFlying && !(p.team != null && e.team === p.team);
 const angDiff = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
-const WALK = 1.0; // unidades de mapa por segundo de media (andar 0,8 / correr 1,28: ver MatchPlayer.getSpeed)
+const WALK = 0.78; // unidades de mapa por segundo de media (corriendo 0,69; esprintando 0,92 mientras dura la estamina: Stamina.js)
 
 const GOAL_LABEL = {
     VIGIA: 'Al Vigía de tormentas', LOOT: 'Looteando', FARM: 'Recolectando', HEAL: 'Curándose', ROTATE: 'Rotando', STORM: 'Saliendo de la tormenta',
@@ -1728,6 +1729,7 @@ function patchCover(match, p, b, now) {
 // (despacio, sin ruido de pasos, más difícil de ver y de acertar si está quieto); y en momentos
 // concretos se desliza (acelerón: entrar con escopeta, esquivar balas a campo abierto, bajar una
 // cuesta). Trepar lo hace MatchPlayer al encontrarse un obstáculo bajo. Todo según sus stats.
+const HURRY = new Set(['STORM', 'DISENGAGE', 'FIGHT', 'THIRD', 'CHASE', 'REVIVE', 'REBOOT']);
 const SPRINT_GOALS = new Set(['ROTATE', 'FARM', 'HOLD', 'IDLE', 'TAG', 'SURGE_POS', 'HIGH', 'RAID', 'WATCH', 'PAIRBOX', 'VIGIA', 'STORM', 'DISENGAGE', 'REGROUP', 'REBOOT', 'REVIVE', 'PICKUP', 'CHASE', 'LOOT', 'FOLLOW', 'COVER', 'PAIR']);
 // (el siguiente paso puede estar cerca, una esquina o una puerta, y el sitio al que va, lejos)
 function goingFar(p, b, g) { const t = g.type === 'ROTATE' && b.rot ? b.rot : g; return typeof t.x === 'number' && hyp(p.x, p.y, t.x, t.y) > 1; }
@@ -1766,6 +1768,8 @@ function moveStyle(match, p, b, now, move) {
         p.sprint = sprint; p.crouch = crouch;
     }
     if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
+    // Sin estamina, corriendo. Si no hay prisa se guarda algo para cuando la haya (el que mejor se mueve, más)
+    if (p.sprint && !Stamina.ready(p, p.inStorm || p._zoneRush || (b.fire && now - b.fire.last < 1800) || !g || HURRY.has(g.type) ? 0 : 15 + mov * 25)) p.sprint = false;
     // Sprintando no se dispara: o corre o dispara (huir y salir del azul: correr; si no, disparar)
     if (p.sprint && p.shootTarget) {
         if (g && (g.type === 'DISENGAGE' || g.type === 'STORM' || (b.fire && !b.fire.counter && now - b.fire.last < 1800))) p.shootTarget = null;
@@ -1774,7 +1778,7 @@ function moveStyle(match, p, b, now, move) {
     // Deslizarse (con su espera entre uno y otro)
     if (p._slide || busy || still || now < (b.slideCd || 0) || !g) return;
     const speed = Math.hypot(p.vx || 0, p.vy || 0) * 20;
-    if (speed < 0.7) return;
+    if (speed < 0.56) return;
     let why = null;
     const tgt = g.target, dT = tgt ? hyp(p.x, p.y, tgt.x, tgt.y) : Infinity;
     const vis = tgt && b.mem.get(tgt.id) && memVisible(b.mem.get(tgt.id), now);

@@ -661,7 +661,7 @@ export class Match {
                                 // de pie encima de un suelo no salta, que antes saltaban sin parar)
                                 if (surfZ > prevZ + 0.3 && prevZ + 1.6 > surfZ && z < surfZ - 0.1) {
                                     z = Math.max(z, surfZ + 0.05);
-                                    p._jumpUntil = now + JUMP_MS;
+                                    p._jumpUntil = now + JUMP_MS; p._jumpK = 1;
                                     break;
                                 }
                             }
@@ -676,8 +676,9 @@ export class Match {
 
                     // Salto táctico en combate (jump-shot de bots): arco vertical realista
                     if (p._jumpUntil && now < p._jumpUntil) {
-                        const f = Math.max(0, Math.min(1, 1 - (p._jumpUntil - now) / JUMP_MS));
-                        p._hop = 4 * f * (1 - f) * 1.2;
+                        const K = p._jumpK || 1;   // (esprintando, más alto y más largo)
+                        const f = Math.max(0, Math.min(1, 1 - (p._jumpUntil - now) / (JUMP_MS * K)));
+                        p._hop = 4 * f * (1 - f) * 1.2 * K * K;
                         p._hop = Math.max(0, Math.min(p._hop, lastZ + 13 * dtSec - z));   // (saltando y subiendo a la vez, tampoco más rápido)
                         z += p._hop;
                         p.airborne = true;
@@ -1146,7 +1147,7 @@ export class Match {
             // Fin de recarga; y fuera de pelea recarga sola (como hace cualquiera entre peleas)
             // (la recarga sale de la reserva de munición: Loot.js)
             const fill = () => { const res = Loot.ammoOf(a), k = Math.min(size - (ammo[t] || 0), res[bag] || 0); if (k > 0) { ammo[t] = (ammo[t] || 0) + k; res[bag] -= k; } };
-            if (ammo[t + '_r'] && now >= ammo[t + '_r']) { fill(); ammo[t + '_r'] = 0; }
+            if (ammo[t + '_r'] && now >= ammo[t + '_r']) LongGun.load(a, w0, now);
             if (ammo[t] == null) ammo[t] = w0.mag != null ? w0.mag : size;
             else if (a.isHuman && !ammo[t + '_r'] && ammo[t] < size && now - (a.lastShotTime || 0) > LongGun.reloadMs(w0)) fill();   // (los bots, recargando de verdad: ai/Mags.js)
         }

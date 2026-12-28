@@ -222,18 +222,18 @@ export const WEAPONS = {
         name: "Pistola Carpetazo",
         type: "PISTOL",
         range: 7,
-        fireRate: 0.4444,       // un tiro cada 2,25 s, como mínimo
+        fireRate: 2.25,         // tiros por segundo
         spread: 0.1,
         recoilH: 0.65,
         ads: 0.15,
-        equip: 0.5,
+        equip: 0.25,            // (como el fusil)
         chest: 0.3,
         stats: {
-            COMUN: { dmg: 48, dps: 21.3, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },
-            ESPECIAL: { dmg: 50, dps: 22.2, hs: 1.85, build: 42, reload: 2.31, recoil: 5.25 },
-            SUPERESPECIAL: { dmg: 53, dps: 23.6, hs: 1.85, build: 44, reload: 2.2, recoil: 5 },
-            EPICO: { dmg: 56, dps: 24.9, hs: 1.85, build: 46, reload: 2.09, recoil: 4.75 },
-            LEGENDARIO: { dmg: 58, dps: 25.8, hs: 1.85, build: 48, reload: 1.98, recoil: 4.5 }
+            COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },
+            ESPECIAL: { dmg: 50, dps: 112.5, hs: 1.85, build: 42, reload: 2.31, recoil: 5.25 },
+            SUPERESPECIAL: { dmg: 53, dps: 119.3, hs: 1.85, build: 44, reload: 2.2, recoil: 5 },
+            EPICO: { dmg: 56, dps: 126, hs: 1.85, build: 46, reload: 2.09, recoil: 4.75 },
+            LEGENDARIO: { dmg: 58, dps: 130.5, hs: 1.85, build: 48, reload: 1.98, recoil: 4.5 }
         }
     }
 };

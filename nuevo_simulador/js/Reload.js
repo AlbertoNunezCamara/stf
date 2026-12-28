@@ -18,6 +18,7 @@ import { World } from './World.js';
 import { getMapChar } from './constants_utils.js';
 import { reloadRules, cutPhaseOf, lootFor } from './reloadRules.js';
 import * as Loot from './Loot.js';
+import * as Stamina from './Stamina.js';
 import { BUS_ALT, FALL } from './play/Human.js';
 import * as Landing from './ai/Landing.js';
 
@@ -233,6 +234,7 @@ export function comeBack(match, p) {
     p.y = p.finalTargetY = p.targetY = at.y;
     p._land = null; p._landChest = null; p._landingSnapped = false;
     giveLoot(match, p);
+    Stamina.reset(p);
     if (p.isHuman) {
         p.held = 'PICKAXE'; p._switchAt = now;
         p._drop = null; p._manualFly = true; p._landingSnapped = true;

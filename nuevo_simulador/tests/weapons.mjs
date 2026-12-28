@@ -16,6 +16,7 @@ const { getPresetConfig } = await js('tournament-presets.js');
 const { Player } = await js('Player.js');
 const Human = await js('play/Human.js');
 const Loot = await js('Loot.js');
+const LongGun = await js('ai/LongGun.js');
 const { WEAPONS } = await js('constants_utils.js');
 const { cooling, shotDone } = await js('ballistics.js');
 const { HostSession, GUEST_ID } = await js('play/net/Host.js');
@@ -88,12 +89,15 @@ console.log('Huecos reservados');
     ok(!m.floorLoot.length, 'sin soltar nada');
     [m, p] = start(['shotgun', 'rifle', 'pistol', 'heal', 'utility']);
     give(m, p, gun('RIFLE')); give(m, p, gun('SHOTGUN')); give(m, p, gun('SHOTGUN', 'EPICO', 3));
-    is(p, 'SHOTGUN:E RIFLE:C - - -', 'los libres son de otras clases: se cambia por la vieja');
-    ok(m.floorLoot.length === 1 && m.floorLoot[0].loot.rarity === 'COMUN' && p.inventory[Human.slotAt(p, 0)].mag === 3, 'y la vieja cae al suelo');
-    give(m, p, item('MINI_SHIELD', 6)); give(m, p, item('MINI_SHIELD', 2)); give(m, p, gun('PISTOL')); give(m, p, item('SHOCKWAVE', 1));
-    const minis = p.inventory[Human.slotAt(p, 3)].count;
-    Human.selectSlot(p, Human.slotAt(p, 1)); give(m, p, gun('SHOTGUN', 'LEGENDARIO'));
-    ok(minis >= 6 && bar(p).startsWith('SHOTGUN:L RIFLE:C PISTOL:C MINI_SHIELD') && p.held === Human.slotAt(p, 1), 'lleno y con el fusil en la mano: cambia la escopeta, no el fusil');
+    is(p, 'SHOTGUN:E RIFLE:C SHOTGUN:C - -', 'los libres son de otras clases: la nueva a su sitio y la vieja donde la ha cogido');
+    ok(!m.floorLoot.length && p.inventory[Human.slotAt(p, 0)].mag === 3, 'sin soltar nada');
+    give(m, p, item('MINI_SHIELD', 6)); give(m, p, item('MEDKIT', 1));
+    is(p, 'SHOTGUN:E RIFLE:C SHOTGUN:C MEDKIT MINI_SHIELD', 'con los consumibles, igual');
+    Human.selectSlot(p, Human.slotAt(p, 4)); give(m, p, gun('SHOTGUN', 'LEGENDARIO'));
+    is(p, 'SHOTGUN:L RIFLE:C SHOTGUN:C MEDKIT SHOTGUN:E', 'lleno: solo se suelta lo de la mano, y la vieja va a ese hueco');
+    ok(m.floorLoot.length === 1 && m.floorLoot[0].loot.name === 'MINI_SHIELD', 'nada más al suelo');
+    Human.selectSlot(p, 'PICKAXE');
+    ok(!give(m, p, gun('SHOTGUN', 'LEGENDARIO')), 'lleno y con la piqueta: no se suelta nada');
     [m, p] = start(['shotgun', 'shotgun', 'shotgun', 'shotgun', 'shotgun']);
     ok(give(m, p, gun('RIFLE')) && bar(p).includes('RIFLE'), 'sin hueco para su clase: ocupa uno mientras esté vacío');
     for (let i = 0; i < 4; i++) give(m, p, gun('SHOTGUN'));
@@ -121,12 +125,12 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     const shot = (d, high = false) => {
         e.x = p.x + d / 8; e.y = p.y; e.z = 0;
         const eye = Human.eyeHeight(p), h = high ? 1.73 : 1.0, v = [d, h - eye, 0], L = Math.hypot(...v);
-        now += 2251; hits = [];
+        now += 460; hits = [];
         Human.primary(m, p, { o: [p.x * 8, eye, p.y * 8], d: v.map(k => k / L) }, now);
         return hits[0];
     };
-    now += 2000; p._equipAt = now + 2251;
-    ok(shot(20) === undefined && (now = p._equipAt + 490 - 2251, shot(20) === undefined) && (now = p._equipAt + 505 - 2251, shot(20) !== undefined), `${r}: 0,5 s en sacarla`);
+    now += 2000; p._equipAt = now + 460;
+    ok(shot(20) === undefined && (now = p._equipAt + 240 - 460, shot(20) === undefined) && (now = p._equipAt + 255 - 460, shot(20) !== undefined), `${r}: se saca como el fusil (0,25 s)`);
     p.inventory.rifle.mag = 5; p._ammo.PISTOL = 5; now += 2000;
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
@@ -138,7 +142,7 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     now += 40; tick(m, p);
     ok(early === 0 && p.inventory.rifle.mag === 5 && p.ammoReserve.RIFLE === 3, `${r}: recarga de ${secs} s con munición de fusil`);
 }
-// Cadencia: con el gatillo apretado, a la velocidad que vaya la pantalla, nunca menos de 2,25 s entre tiro y tiro
+// Cadencia: con el gatillo apretado, a la velocidad que vaya la pantalla, 2,25 tiros por segundo como mucho
 for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
     const m = match(), [p] = m.participants;
     Human.makeHuman(p); p.held = 'rifle'; p.vx = p.vy = 0; m.alivePlayers = [p]; m.applyHit = () => { };
@@ -153,20 +157,42 @@ for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
         if ((p._shotSeq || 0) > n) { n = p._shotSeq; if (p.lastWeaponUsed === 'PISTOL') at.push(now); }
     }
     const gaps = at.slice(1).map((t, k) => t - at[k]), min = Math.min(...gaps), max = Math.max(...gaps);
-    ok(gaps.length > 8 && min >= 2250 && max < 2250 + 700, `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
+    ok(gaps.length > 8 && min >= 444 && max < (swap ? 2600 : 444 + 1500 / fps), `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
 }
 // Los bots miran la partida cada 50 ms; la espera de la pistola no frena a la escopeta, ni al revés
 {
     const p = {}, rate = WEAPONS.PISTOL.fireRate, at = [];
     for (let t = 1000; t < 41000; t += 50) if (!cooling(p, 'PISTOL', rate, t)) { shotDone(p, 'PISTOL', t); p.lastShotTime = t; at.push(t); }
-    ok(at.slice(1).every((t, k) => t - at[k] >= 2250 && t - at[k] <= 2300), `bots: ${at[1] - at[0]} ms`);
+    ok(at.slice(1).every((t, k) => t - at[k] >= 444 && t - at[k] <= 500), `bots: ${at[1] - at[0]} ms`);
     const t = at.at(-1) + 400;
     ok(!cooling(p, 'SHOTGUN', 0.8, t), 'bots: tras la pistola, la escopeta sale ya');
     shotDone(p, 'SHOTGUN', t); p.lastShotTime = t;
-    ok(cooling(p, 'PISTOL', rate, at.at(-1) + 2200) && !cooling(p, 'PISTOL', rate, at.at(-1) + 2300) && cooling(p, 'SHOTGUN', 0.8, t + 500), 'bots: y la pistola sigue contando desde su tiro');
+    ok(cooling(p, 'PISTOL', rate, at.at(-1) + 440) && !cooling(p, 'PISTOL', rate, at.at(-1) + 450) && cooling(p, 'SHOTGUN', 0.8, t + 500), 'bots: y la pistola sigue contando desde su tiro');
 }
 ok([0, 1].every(ads => near(Human.spreadOf({ ads: !!ads, vx: 0, vy: 0 }, gun('PISTOL')), 0.1, 1e-9)), 'dispersión de 0,1 apuntando y sin apuntar');
 ok(Object.values(WEAPONS.PISTOL.stats).every(s => s.build && s.reload), 'daño a construcciones y recarga en cada rareza');
+
+console.log('Escopeta, cartucho a cartucho');
+{
+    const m = match(), [p] = m.participants, sg = () => p.inventory.shotgun;
+    Human.makeHuman(p); m.alivePlayers = [p]; p.vx = p.vy = 0;
+    p.inventory = { rifle: gun('RIFLE'), shotgun: gun('SHOTGUN', 'COMUN', 1), slot3: null, slot4: null, slot5: null };
+    p.ammoReserve = { RIFLE: 0, SHOTGUN: 10 }; Human.selectSlot(p, 'shotgun'); now += 2000;
+    const pull = () => Human.primary(m, p, { o: [p.x * 8, 1.6, p.y * 8], d: [1, 0, 0] }, now), run = (ms) => { for (let k = 0; k < ms; k += 20) { now += 20; tick(m, p); } };
+    pull(); ok(sg().mag === 0 && Human.isReloading(p, 'SHOTGUN'), 'vacía: empieza a recargar');
+    run(900); ok(sg().mag === 2 && p.ammoReserve.SHOTGUN === 8, `a los 0,9 s lleva dos cartuchos (${sg().mag})`);
+    run(300); pull(); ok(sg().mag === 1, 'un clic la corta y dispara con los que lleva');
+    Human.reload(p, now); run(440); Human.selectSlot(p, 'rifle'); run(1000);
+    ok(sg().mag === 2 && p.ammoReserve.SHOTGUN === 7, 'cambiando de arma se queda con los metidos');
+    Human.selectSlot(p, 'shotgun'); Human.reload(p, now); run(1300); ok(sg().mag === 5 && !Human.isReloading(p, 'SHOTGUN'), 'hasta llenarla');
+    // Con el gatillo apretado sin soltar no se corta: la llena antes de volver a disparar
+    sg().mag = 0; p.ammoReserve.SHOTGUN = 10; Human.reload(p, now); let early = 0;
+    for (let k = 0; k < 2000; k += 20) { now += 20; tick(m, p); pull(); if (sg().mag < Math.floor((k + 20) / 420) - 0.5) early++; }
+    ok(!early, 'con el gatillo apretado sigue recargando');
+    const b = { inventory: { shotgun: gun('SHOTGUN') }, _ammo: { SHOTGUN: 0 }, ammoReserve: { RIFLE: 0, SHOTGUN: 3 } };
+    let n = 0; for (b._ammo.SHOTGUN_r = 1; b._ammo.SHOTGUN_r; n++) LongGun.load(b, b.inventory.shotgun, now);
+    ok(n === 3 && b._ammo.SHOTGUN === 3 && b.ammoReserve.SHOTGUN === 0, 'bots: también de uno en uno');
+}
 
 console.log('En red');
 {

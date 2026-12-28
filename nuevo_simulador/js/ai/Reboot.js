@@ -10,7 +10,7 @@ import { st, stormEdgeTime } from './Brain.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-const SPEED = 1.05;      // unidades/s yendo a pie con prisa (algo menos que corriendo: hay rodeos)
+const SPEED = 0.8;       // unidades/s yendo a pie con prisa (algo menos que corriendo: hay rodeos)
 const NEAR_VAN = VAN_R;  // desde aquí se puede reanimar
 const seen = (m, now) => m.seenT && now - m.seenT < 700;
 
