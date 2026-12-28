@@ -124,7 +124,7 @@ for (const duos of [false, true]) for (let k = 0; k < N; k++) {
         now += 50;
         try { m._update(); } catch (e) { if (!errs++) console.log(e.stack.split('\n').slice(0, 4).join('\n')); }
         for (const p of P) if (p.respawnedAt === now && m.reload.off === false) {
-            const z = Reload.zoneIn(m, 14, now);
+            const z = Reload.zoneIn(m, Reload.fallSeconds(m.reload.rules.glider) + 2, now);   // (cuando toque el suelo, como spawnPoint)
             if (Math.hypot(p.x - z.x, p.y - z.y) > z.r + 0.01) ok(false, `vuelve fuera de zona (fase ${m.phaseIndex})`);
         }
     }
