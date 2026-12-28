@@ -72,14 +72,14 @@ export function recentDamage(p, now, ms = 1500) {
 // compostura a veces se asoman igual)
 export function tooHurtToPeek(p, e, now) {
     // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
-    if (now < (p._hideUntil || 0)) return !(e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && Builds.stat(p, 'aggression') > 0.6);
+    if (now < (p._hideUntil || 0)) return !(e && LowHp.guess(p, e) < 50 && Builds.stat(p, 'aggression') > 0.6);
     const burst = recentDamage(p, now, 1200);
     if (burst < 40 || (p._hideFrom || 0) > now - 1200) return false;   // (esta ráfaga ya la valoró)
     const agr = Builds.stat(p, 'aggression'), fp = Builds.stat(p, 'fightPick'), comp = Builds.stat(p, 'composure');
     const limit = 50 + agr * 25 - fp * 15;                             // ~45-75 de daño en poco más de un segundo
     if (burst < limit) return false;
     p._hideFrom = now;
-    if (e && e.hp + (e.shield || 0) + (e.extraShield || 0) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
+    if (e && LowHp.guess(p, e) < 50 && agr > 0.6) return false;   // le tiene casi muerto: va a por él
     if (rnd() < (1 - comp) * 0.2 + Nerves.of(p) * 0.4) return false;                        // poca cabeza: se asoma igual
     p._hideUntil = now + 1500 + fp * 1000 + rnd() * 400;
     return true;
@@ -249,7 +249,7 @@ function aside(match, p, e, foe, now) {
 }
 // Brain.act (al final): los que saben no se mueven del hueco hasta haber disparado
 export function hold(match, p, now, move) {
-    if (p.inStorm || p.isHealing || editSkill(p) < 0.45) return move;
+    if (p.inStorm || p._edgeRun || p.isHealing || editSkill(p) < 0.45) return move;   // (_edgeRun: tiene la tormenta encima; asomarse, luego)
     const e = (p._edits || []).find(x => fresh(p, x, now));
     // (tapado a un lado no le ve, pero sabe a quién va a salir a dispararle)
     const foe = e && match._byId && match._byId.get(e.foe);
@@ -265,6 +265,7 @@ export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
     if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
+    if (p._edgeRun && !(en && en.open) && Math.hypot(e.x - p.x, e.y - p.y) > 1.2) return true;   // (con la tormenta encima no se pone a editar para tirar: sigue andando)
     // Su rampa o su cono de asomarse: no se editan, se coloca él (ai/Nest.js)
     const nest = Nest.of(p, e);
     if (nest && nest.piece === q.id) return true;

@@ -22,6 +22,7 @@ import * as Peek from './ai/Peek.js';
 import * as Prefire from './ai/Prefire.js';
 import * as Control from './ai/Control.js';
 import * as Siege from './ai/Siege.js';
+import * as Mags from './ai/Mags.js';
 import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
@@ -1026,7 +1027,7 @@ export class Match {
     shootBuild(attacker, piece, now) {
         const c = Builds.pieceCenter(piece);
         const dist = Math.hypot(c.x - attacker.x, c.y - attacker.y);
-        const weaponEntry = LongGun.wrecker(attacker, dist < rangeOf('SHOTGUN'));
+        const weaponEntry = LongGun.wrecker(attacker, dist < LongGun.WRECK_NEAR);
         if (!weaponEntry) return;
         const weaponConfig = WEAPONS[weaponEntry.type];
         if (!Hands.armed(attacker, weaponEntry.type, now)) return;
@@ -1100,7 +1101,7 @@ export class Match {
             const fill = () => { const res = Loot.ammoOf(a), k = Math.min(size - (ammo[t] || 0), res[bag] || 0); if (k > 0) { ammo[t] = (ammo[t] || 0) + k; res[bag] -= k; } };
             if (ammo[t + '_r'] && now >= ammo[t + '_r']) { fill(); ammo[t + '_r'] = 0; }
             if (ammo[t] == null) ammo[t] = w0.mag != null ? w0.mag : size;
-            else if (!ammo[t + '_r'] && ammo[t] < size && now - (a.lastShotTime || 0) > LongGun.reloadMs(w0)) fill();
+            else if (a.isHuman && !ammo[t + '_r'] && ammo[t] < size && now - (a.lastShotTime || 0) > LongGun.reloadMs(w0)) fill();   // (los bots, recargando de verdad: ai/Mags.js)
         }
         const usable = (e) => e && !ammo[e.type + '_r'] && ammo[e.type] > 0;
         // (con las reglas del jugador, a más de ~12 m la escopeta ya da poco: mejor el fusil)
@@ -1119,6 +1120,7 @@ export class Match {
         }
 
         if (!w) return; // recargando todo
+        if (Mags.hold(a, b, w, dist)) return;   // (de lejos no tira con la escopeta: ai/Mags.js)
         const cfg = WEAPONS[w.type];
         if (a.weaponSwitchCooldown > now) return;
         if (Hands.drawn(a)) a.lastWeaponUsed = w.type;   // (venía de construir: saca ya la que le toca, sin esperar dos veces)

@@ -152,6 +152,10 @@ export function timing(match, p, b, c, now, o) {
     if (!c.inStorm && o.tCatch > 15000 && !o.inNext && o.visibleN === 0 && c.hpT < c.maxHP - 25) {
         bonus += k * 0.3; why = why || 'Se cura antes de rotar';
     }
+    // Va sin escudo, lleva arma y con qué ponérselo, y no hay nadie: se lo bebe donde está, antes de abrir el siguiente cofre
+    if ((p.inventory.rifle || p.inventory.shotgun) && !c.inStorm && o.visibleN === 0 && o.tCatch > 8000 && c.hpT < 150 && now - (p.lastThreatTime || 0) > 3000) {
+        bonus += (0.3 + k * 0.6) * clamp((165 - c.hpT) / 50); why = why || 'No hay nadie: se pone el escudo antes de seguir';
+    }
     return { bonus, why };
 }
 

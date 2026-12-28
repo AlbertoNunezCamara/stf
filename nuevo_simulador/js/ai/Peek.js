@@ -76,7 +76,7 @@ function prepare(match, p, e, now, K0) {
     const b = p.brain, g = b && b.goal;
     if (!g || now < (p._prepCd || 0) || !bare(match, p) || p._surgePerch || p.inStorm || !World.ready || World.isIndoor(p.x, p.y)) return false;
     const aimed = e.isHuman || e.shootTarget === p;
-    if (b.rushUntil && now < b.rushUntil || LowHp.finishable(e) || total(e) < 45) return false;
+    if (b.rushUntil && now < b.rushUntil || LowHp.finishable(p, e)) return false;
     if (!aimed && (!SETTLE.has(g.type) || FIGHTS.has(g.type))) return false;
     if (g.type === 'ROTATE' && b.ctx && b.ctx.rotUrgency > 0.3) return false;
     p._prepCd = now + 6000;
@@ -92,7 +92,7 @@ function mustHide(p, e, now, hurt) {
     if (hurt) return true;
     const b = p.brain;
     if (b && b.rushUntil && now < b.rushUntil) return false;
-    if (e.isHealing || total(e) < 45 || LowHp.finishable(e)) return false;
+    if (e.isHealing || LowHp.finishable(p, e)) return false;
     return e.isHuman || e.shootTarget === p || p.lastAttacker === e && now - (p.lastAttackerTime || 0) < 2500;
 }
 

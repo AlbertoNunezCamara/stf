@@ -11,6 +11,7 @@
 //  · Compañero del jugador: le sigue, dispara a quien dispara él, le avisa de rivales y obedece
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
+import * as Pulse from './Pulse.js';
 import * as LongGun from './LongGun.js';
 import * as Loot from '../Loot.js';
 import { ITEMS, RARITIES, isWithinSpotArea } from '../constants_utils.js';
@@ -451,7 +452,7 @@ export function followMove(match, p, b, g, now, threat, td) {
     if (d <= near) return null;
     // Rotando detrás del IGL: por donde ha pasado él (sus rampas, su túnel), no por su cuenta
     const tr = mate.brain && mate.brain.trail;
-    if (!mate.isHuman && tr && tr.length > 2 && d < 4 && rnd() < 0.4 + sync(p) * 0.6) {
+    if (!mate.isHuman && tr && tr.length > 2 && d < 4 && Pulse.held(p, 'trail', 0.4 + sync(p) * 0.6, 3000, now)) {
         for (let i = tr.length - 1; i >= 0; i--) {
             const q = tr[i];
             if (hyp(q.x, q.y, mate.x, mate.y) >= 0.7) {
@@ -463,7 +464,7 @@ export function followMove(match, p, b, g, now, threat, td) {
     }
     // Si el IGL va andando: detrás y a un lado (no en fila ni delante de él), del lado en que ya está
     const lv = Math.hypot(mate.vx || 0, mate.vy || 0);
-    if (lv * 20 > 0.1 && rnd() < 0.5 + sync(p) * 0.5) {
+    if (lv * 20 > 0.1 && Pulse.held(p, 'flank', 0.5 + sync(p) * 0.5, 3000, now)) {
         const mx = mate.vx / lv, my = mate.vy / lv;
         const side = (p.x - mate.x) * -my + (p.y - mate.y) * mx >= 0 ? 1 : -1;
         return { x: mate.x - mx * near * 0.6 - my * side * near * 0.6, y: mate.y - my * near * 0.6 + mx * side * near * 0.6 };
@@ -551,7 +552,7 @@ export function tick(match, p, b, now) {
     // Asomarse a la vez: el compañero dispara al mismo → él también (si le ve)
     if (g && (g.type === 'FIGHT' || g.type === 'THIRD') && g.target && !p.shootTarget) {
         const on = mate.isHuman ? humanTarget(match, mate, now) === g.target : mate.shootTarget === g.target;
-        if (on && now - (mate.lastShotTime || 0) < 400 && rnd() < 0.25 + k * 0.6) {
+        if (on && now - (mate.lastShotTime || 0) < 400 && Pulse.held(p, 'peekTwo', 0.25 + k * 0.6, 1500, now)) {
             const m = b.mem.get(g.target.id);
             if (m && H.memVisible(m, now)) { p.shootTarget = g.target; p.shootMode = 'tag'; }
         }

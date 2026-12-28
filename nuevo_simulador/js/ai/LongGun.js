@@ -94,6 +94,7 @@ export function wreck(p, w, now) {
     return dmg;
 }
 // Con qué rompe cosas: de cerca la escopeta, de lejos el arma larga (la pistola sin una sola bala no cuenta)
+export const WRECK_NEAR = 1.4;   // (más lejos, a una pared se le tira con el fusil)
 export function wrecker(p, close) {
     const inv = p.inventory || {}, A = p._ammo || {};
     const dry = inv.rifle && inv.rifle.type === 'PISTOL' && A.PISTOL === 0 && !((p.ammoReserve || {}).RIFLE > 0);

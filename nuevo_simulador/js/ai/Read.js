@@ -10,6 +10,7 @@
 
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import * as Phase from './Phase.js';
 
 const st = Builds.stat;
 const rnd = Math.random;
@@ -23,6 +24,34 @@ function rec(b, id) {
     return R[id] || (R[id] = { L: 0, R: 0, n: 0, box: 0, push: 0, heal: 0, build: 0, dmg: 0, obs: 0, side: 0, mv: 0, gap: 0, ox: null, oy: 0, ot: 0, said: 0, d0: -1, t0: 0, my: -1, z0: 0 });
 }
 const eye = (p) => 0.35 + st(p, 'gameSense') * 0.4 + st(p, 'perception') * 0.25;
+
+// ---------- cuánta vida y cuántos materiales le quedan ----------
+// Nadie ve la barra de vida de otro. De entrada le supone lo normal; mientras le tiene a la vista nota cada
+// golpe y cada cura, y cuando le pierde un rato vuelve a suponer (que se habrá curado, que habrá picado).
+// Los materiales, igual: cuenta lo que le ve poner, y si le dan y no pone nada es que va seco.
+// Estado: m.hpEst, m.hpL (la vida de la última vez), m.matEst, m.bN (piezas que llevaba), m.gT (cuándo)
+const TYP = [130, 300, 400, 420, 360, 290, 230];                 // lo que se suele llevar en cada zona
+export const usual = (match) => TYP[Math.max(0, Math.min(TYP.length - 1, Phase.stage(match)))];
+export function gauge(match, p, m, e, now) {
+    const hp = life(e), bn = e.buildsPlaced || 0, gap = m.gT ? now - m.gT : Infinity, k = eye(p);
+    const off = (m.noise || 0) * (1 - k);                         // (cada uno se equivoca a su manera; el que se fija, poco)
+    const guess = Math.max(110, Math.min(200, 178 + off * 40)), typ = usual(match) * (1 + off * 0.5);
+    if (m.hpEst == null || m.hpL == null) m.hpEst = m.hpEst == null ? guess : m.hpEst;
+    else if (gap < 1500) m.hpEst += hp - m.hpL;                   // (lo ha visto pasar)
+    else if (m.hpEst < guess) m.hpEst += (guess - m.hpEst) * (1 - Math.exp(-gap / 14000));
+    m.hpEst = Math.max(12, Math.min(200, m.hpEst));
+    m.hpL = hp;
+    if (m.matEst == null) m.matEst = typ;
+    else if (gap < 1500) m.matEst = Math.max(20, m.matEst - Math.max(0, bn - (m.bN || 0)) * 10);
+    else m.matEst += (typ - m.matEst) * (1 - Math.exp(-gap / 20000));
+    // (le han dado al descubierto hace un momento y no ha puesto nada: no le queda)
+    const hit = e.lastDamageTime || 0;
+    if (now - hit > 700 && now - hit < 2500 && hit > (e._handsAt || 0) && !e.isHuman && !e.isHealing && (e.isKnocked || Builds.enclosure(match, e).walls < 2)) m.matEst = Math.min(m.matEst, 25);
+    m.bN = bn; m.gT = now;
+}
+const memo = (p, e) => (p.brain && p.brain.mem && p.brain.mem.get(e.id)) || null;
+export function lifeOf(p, e) { const m = memo(p, e); return m && m.hpEst != null ? m.hpEst : 170; }
+export function matsOf(match, p, e) { const m = memo(p, e); return m && m.matEst != null ? m.matEst : usual(match); }
 
 // Brain.remember, al ver a e (m: lo que recordaba, aún sin actualizar)
 export function observe(p, b, e, m, now) {
