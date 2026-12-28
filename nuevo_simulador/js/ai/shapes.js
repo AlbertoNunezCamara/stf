@@ -21,7 +21,7 @@ const PLAYER = `
     shootMode _holdBox _threat _surgePerch sprint crouch _heightCap _dropCheck _moveGoal _nav _navZ _fearSeed
     _blockWall _trap _esc _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
     isHealing _healDmg _healStart _healDecided _slide _splash _healEnd _fall airborne _enter buildsPlaced
-    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _hop _rev _zoneRush _bf _reactAt isCrouching _crouchUntil
+    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _hop _rev _zoneRush _edgeRun _cwV _bf _reactAt isCrouching _crouchUntil
     _nextCrouch _lookNext _edits _farm aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom
     _hideUntil _reactedTo _blockSince _blockLast _centerBox _moveFixT0 _moveFix _moveFixUntil _edWait _buildGoal
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
@@ -39,7 +39,7 @@ const BRAIN = `
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg
     rotCoverAt rotCoverTile rotCoverSaid hideSaid healSaid entry entrySaid duckSaid tagged burstPause raidCd
     sgCutSaid peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read aw skip nudge nudgeCd disBox dryUntil mateTrail mateDo
-    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane hiShot siege siegeSaid gapSeen mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN`.trim().split(/\s+/);
+    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane hiShot siege siegeSaid gapSeen mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN rotU rotAt`.trim().split(/\s+/);
 
 const declare = (o, list) => { for (const k of list) if (!(k in o)) o[k] = undefined; return o; };
 export const shapePlayer = (p) => declare(p, PLAYER);

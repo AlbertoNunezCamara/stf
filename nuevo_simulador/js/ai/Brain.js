@@ -456,6 +456,11 @@ function wantRotation(match, p, b) {
     // El segundo círculo, si ha leído un Vigía (ai/Vigia.js): rota pensando en él
     const F = Vigia.foreseen(match, p), mb = !F && boardOf(match, p), told = !!(mb && mb.rot && mb.rot.key === key && mb.rot.seen && p.teammate && p.teammate.alive);
     if (b.rot && b.rot.key === key && !moving && !!b.rot.seen === (!!F || told)) return b.rot;
+    // Rompiendo la pared de otro para entrar: acaba esa. (Si cambiaba de sitio a cada momento, empezaba con otra pared
+    // sin haber tirado la primera y se quedaba en la tormenta rodeado de paredes a medias)
+    const W = p._blockWall, tn = Date.now();
+    if (b.rot && b.rot.key === key && W && W.hp > 0 && !W.static && !Builds.isMine(W, p) && tn - (p._blockLast || 0) < 400 && tn - (b.rotAt || 0) < 5000) return b.rot;
+    b.rotAt = tn;
     const pos = st(p, 'positioning'), rotS = st(p, 'positioning'), surv = st(p, 'survival');
     // Dúos: el que mejor rota marca la rotación; el otro le sigue
     const board = boardOf(match, p);
@@ -850,7 +855,11 @@ export function think(match, p, now) {
             rotUrgency = clamp(1 - rawSlack / 18000);
         }
     }
-    const c = { phase, hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
+    // Rotando con prisa, no se le pasa de golpe al pisar la raya de la zona (se quedaba ahí mismo picando, le volvía a
+    // entrar la prisa...): sigue hacia dentro unos segundos
+    if (rot && b.goal && b.goal.type === 'ROTATE' && !b.goal.done && b.rotU && b.rotU.key === rot.key) rotUrgency = Math.max(rotUrgency, b.rotU.v * Math.exp(-(now - b.rotU.t) / 5000));
+    b.rotU = rot ? { key: rot.key, v: rotUrgency, t: now } : null;
+    const c = { phase, hpT, maxHP, heals, mats, inStorm, rot, rotUrgency, slack, tCatch, ptsBias: pointsBias(match, p), surge: surgeNeed(match, p) };
     // Dónde está respecto al corte y cuánto arriesga por ello (ai/Surge.js; también lo leen LowHp y Targets)
     const sgSit = Surge.situation(match, p, now);
     c.sgBand = sgSit.band; c.sgRisk = sgSit.risk;
@@ -859,10 +868,10 @@ export function think(match, p, now) {
     b.ctx = c;
 
     // Enemigos que conoce
-    let nearest = null, nd = Infinity, visibleN = 0;
+    let nearest = null, nd = Infinity, visibleN = 0, nearN = 0;   // (nearN: a la vista y como para cambiarle los planes)
     for (const m of b.mem.values()) {
         const d = hyp(p.x, p.y, m.x, m.y);
-        if (memVisible(m, now)) visibleN++;
+        if (memVisible(m, now)) { visibleN++; if (d < 7) nearN++; }
         if (d < nd && m.by !== 'intuición') { nd = d; nearest = m; }
     }
     c.nearest = nearest; c.nearestD = nd;
@@ -889,12 +898,17 @@ export function think(match, p, now) {
     if (inStorm && !(rot && rot.ahead)) {   // (cogiendo sitio donde va a llegar la zona, con vida de sobra: no vuelve)
         const sp = safePoint(match, p);
         add('STORM', 1.3 + (hyp(p.x, p.y, s.x, s.y) - s.radius) * 0.04 + (p.hp < 50 ? 0.3 : 0), { x: sp.x, y: sp.y, why: `Está en la tormenta (−${s.dmgConfig || 1} por segundo)` });
+    } else if (b.goal && b.goal.type === 'STORM' && !b.goal.done && s.radius > 1.5 && hyp(p.x, p.y, s.x, s.y) > s.radius - 0.6) {
+        // (acaba de pisar el borde: se mete del todo antes de ponerse a otra cosa)
+        const sp = safePoint(match, p);
+        add('STORM', 0.95, { x: sp.x, y: sp.y, why: 'Se mete bien dentro de la zona' });
     }
 
     // Rotar
     if (rot) {
         const dRot = hyp(p.x, p.y, rot.x, rot.y);
-        const there = dRot < 1.2;
+        const held = b.goal && b.goal.type === 'HOLD' && !b.goal.done;                   // (ya encajado: no se va por moverse un paso)
+        const there = dRot < (held ? 1.9 : 1.2) && (phase < 4 || rot.ahead || tCatch > (held ? 2500 : 3500));   // (cerca de su sitio pero con la tormenta encima: aún no ha llegado)
         let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
         if (rot.seen && !there && rot.by === p.id) sc += Vigia.pull(match, p, now);   // (sabe dónde será la siguiente: se adelanta)
@@ -910,7 +924,7 @@ export function think(match, p, now) {
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? 3500 : 6000 + (phase >= 5 ? 4000 : 0));
+        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? 3500 : 6000 + (phase >= 5 ? 4000 : 0)) * (held ? 0.65 : 1);
         if (there && rot.ahead) add('HOLD', 0.75, { x: rot.x, y: rot.y, why: 'Ha cogido sitio antes que nadie: espera a que llegue la zona' });
         if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', (rot.lead ? 0.5 : 0.32) + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
@@ -1214,9 +1228,9 @@ export function think(match, p, now) {
     const noise = (0.04 + (1 - gs) * 0.2) * (1 - gsP * 0.8) + b.tilt * 0.15;
     const NZ = b.nz || (b.nz = {}), keep = Math.exp(-Math.min(8000, now - (NZ.t || 0)) / 3000), fresh = Math.sqrt(1 - keep * keep);
     NZ.t = now;
-    const g0 = b.goal, calm0 = g0 && !g0.done && !shotNow && !inStorm && visibleN <= (b.seenN || 0);
-    b.seenN = visibleN;
-    const stick = calm0 ? 0.22 * clamp(1 - (now - g0.since) / 5000) : 0;
+    const g0 = b.goal, calm0 = g0 && !g0.done && !shotNow && !inStorm && nearN <= (b.seenN || 0);
+    b.seenN = nearN;
+    const stick = calm0 ? 0.22 * clamp(1 - (now - g0.since) / 5000) + 0.2 * clamp(1.4 - (now - g0.since) / 1200) : 0;
     let best = null;
     for (const o of opts) {
         if (NZ[o.type + '@'] !== now) { NZ[o.type + '@'] = now; NZ[o.type] = (NZ[o.type] || 0) * keep + gauss() * fresh; }
@@ -1227,6 +1241,7 @@ export function think(match, p, now) {
         if (!best || o.score > best.score) best = o;
     }
     setGoal(match, p, b, best, now);
+    p._edgeRun = phase >= 4 && tCatch < 6000 && (best.type === 'ROTATE' || best.type === 'STORM' || best.type === 'PAIR');   // (la tormenta le pisa los talones)
     maybeShockwave(match, p, b, now);
 }
 
@@ -2008,7 +2023,7 @@ function underFire(match, p, b, now, threat) {
     // La zona se le echa encima (final, cerrándose o moviéndose) y va rotando: encajarse ahí es
     // quedarse en la tormenta; sigue rotando y se tapa sobre la marcha (rotCover / túnel)
     const s0 = match.storm, dE = hyp(p.x, p.y, s0.x, s0.y) - s0.radius;
-    if (Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && dE > -0.9 && b.goal && (b.goal.type === 'ROTATE' || b.goal.type === 'STORM')) {
+    if (Phase.stage(match) >= 4 && match.phaseState === 'CLOSING' && (dE > -0.9 || p._edgeRun) && b.goal && (b.goal.type === 'ROTATE' || b.goal.type === 'STORM')) {
         if (p.isBoxed && !p.isHealing) { p.isBoxed = false; p.boxTimer = 0; b.coverUntil = 0; }
         return null;
     }

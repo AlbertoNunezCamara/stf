@@ -249,7 +249,7 @@ function aside(match, p, e, foe, now) {
 }
 // Brain.act (al final): los que saben no se mueven del hueco hasta haber disparado
 export function hold(match, p, now, move) {
-    if (p.inStorm || p.isHealing || editSkill(p) < 0.45) return move;
+    if (p.inStorm || p._edgeRun || p.isHealing || editSkill(p) < 0.45) return move;   // (_edgeRun: tiene la tormenta encima; asomarse, luego)
     const e = (p._edits || []).find(x => fresh(p, x, now));
     // (tapado a un lado no le ve, pero sabe a quién va a salir a dispararle)
     const foe = e && match._byId && match._byId.get(e.foe);
@@ -265,6 +265,7 @@ export function peek(match, p, q, e, now) {
     if (!Builds.isMine(q, p) || !Builds.editGrid(q)) return false;
     if (!inReach(p, q)) return false; // su pieza le tapa pero está lejos: no la puede editar
     let en = entryOf(p, q);
+    if (p._edgeRun && !(en && en.open) && Math.hypot(e.x - p.x, e.y - p.y) > 1.2) return true;   // (con la tormenta encima no se pone a editar para tirar: sigue andando)
     // Su rampa o su cono de asomarse: no se editan, se coloca él (ai/Nest.js)
     const nest = Nest.of(p, e);
     if (nest && nest.piece === q.id) return true;
