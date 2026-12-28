@@ -36,13 +36,46 @@ export const FNCS = {
             4: { directas: 12, topSemana: 3, heatGF: 5, lcq: 20, lcqGF: 3 },
         },
     },
+    30: {
+        clasificatorios: {
+            1: { r1: 90, r2: 30 },
+            2: { r1aR3: 60, r1aR2: 90, r2: 30, r3: 30 },
+        },
+        semis: {
+            // win: plazas a la Gran Final por victoria (cada partida la gana uno) y games: partidas de esa ronda
+            1: { directas: 5, upper1: [5, 20], lower1Jug: 60, lower1: 10, upper2: [5, 20], lower2: 10, lower2aL3: 10, l2Extra: 5, upper3: [10, 15], lower3: 4, lcq: 30, lcqGF: 1,
+                 win: { U1: [5, 5], U2: [5, 5], U3: [5, 5] } },
+            2: { directas: 6, heats: 3, heatGF: 7, heatRepesca: 10, repescaGF: 3, win: { REP: [3, 3] } },
+            3: { directas: 6, heatGF: 7, entran: 7, lcq: 30, lcqGF: 3, win: { H1: [4, 4], H2: [4, 4], H3: [4, 4] } },
+            4: { directas: 20, topSemana: 3, heatGF: 7, lcq: 30, lcqGF: 3 },
+        },
+    },
 };
 
+// FNCS de Dúos: solo con partidas de 30 jugadores (15 dúos). Los números son dúos.
+export const FNCS_DUOS = {
+    30: {
+        clasificatorios: {
+            1: { r1: 45, r2: 15 },
+            2: { r1aR3: 30, r1aR2: 45, r2: 15, r3: 15 },
+        },
+        semis: {
+            1: { directas: 5, upper1: [1, 11], lower1Jug: 30, lower1: 4, upper2: [1, 11], lower2: 4, lower2aL3: 5, l2Extra: 1, upper3: [5, 7], lower3: 2, lcq: 15, lcqGF: 1 },
+            2: { directas: 2, heats: 3, heatGF: 4, heatRepesca: 5, repescaGF: 1 },
+            3: { directas: 2, heatGF: 4, entran: 4, lcq: 15, lcqGF: 1 },
+            4: { directas: 9, topSemana: 3, heatGF: 4, lcq: 15, lcqGF: 2 },
+        },
+    },
+};
+export const FNCS_DUO_LOBBIES = Object.keys(FNCS_DUOS).map(Number);
+
 export const SOLO_LOBBIES = Object.keys(FNCS).map(Number);   // a elegir al empezar una carrera
-export const DUO_LOBBIES = [16, 20, 24];                     // jugadores (8, 10 y 12 dúos)
+export const DUO_LOBBIES = [16, 20, 24, 30];                 // jugadores (8, 10, 12 y 15 dúos)
 export const DEFAULT_DUO_LOBBY = 24;
 
-const fncsOf = (L) => FNCS[L] || FNCS[20];
+const fncsOf = (L, duos = false) => duos ? FNCS_DUOS[L] : FNCS[L] || FNCS[20];
+// Rondas de dúos: preset DUOS_ y nombre «FNCS Dúos ...»
+const asDuos = (r) => ({ ...r, preset: `DUOS_${r.preset}`, ...(r.name ? { name: r.name.replace('FNCS ', 'FNCS Dúos ') } : {}) });
 
 // Cortes de las copas para n plazas por partida (jugadores en solos, dúos en dúos)
 export function cupCuts(n) {
@@ -94,7 +127,7 @@ const SEMIS = {
             { ...W, id: 'U1', name: 'FNCS Upper 1', preset: 'FNCS_UPPER1', day: VIE, pr: 3, who: { table: [1, L] }, to: [['GF', u1gf], ['U2', u1up], ['L2', L - u1gf - u1up, 'down']] },
             { ...W, id: 'L1', name: 'FNCS Lower 1', preset: 'FNCS_LOWER1', day: VIE, pr: 2, who: { table: [L + 1, L + n.lower1Jug] }, to: [['U2', n.lower1], ['L2', n.lower1Jug - n.lower1, 'down']] },
             { ...W, id: 'U2', name: 'FNCS Upper 2', preset: 'FNCS_UPPER2', day: SAB, pr: 3, to: [['GF', u2gf], ['U3', u2up], ['L3', L - u2gf - u2up, 'down']] },
-            { ...W, id: 'L2', name: 'FNCS Lower 2', preset: 'FNCS_LOWER2', day: SAB, pr: 2, to: [['U3', n.lower2], ...(n.lower2aL3 ? [['L3', n.lower2aL3]] : [])] },
+            { ...W, id: 'L2', name: 'FNCS Lower 2', preset: 'FNCS_LOWER2', day: SAB, pr: 2, ...(n.l2Extra ? { who: { table: [L + n.lower1Jug + 1, L + n.lower1Jug + n.l2Extra] } } : {}), to: [['U3', n.lower2], ...(n.lower2aL3 ? [['L3', n.lower2aL3]] : [])] },
             { ...W, id: 'U3', name: 'FNCS Upper 3', preset: 'FNCS_UPPER3_REBOOT', day: DOM, pr: 3, to: [['GF', u3gf], ['L3', u3low, 'down']] },
             { ...W, id: 'L3', name: 'FNCS Lower 3', preset: 'FNCS_LOWER3', day: DOM, pr: 2, to: [['GF', n.lower3]] },
             ...LCQ(n),
@@ -122,33 +155,41 @@ export const QUALIFIER_NAMES = { 1: 'Opción 1 · 3 rondas', 2: 'Opción 2 · 4 
 export const SEMIS_NAMES = { 1: 'Formato 1 · Upper / Lower', 2: 'Formato 2 · Heats', 3: 'Formato 3 · Heats Reboot', 4: 'Formato 4 · Directo' };
 
 // Clasificatorios de una semana (w = 1, 2...): ids 'W1.R1'...
-export function qualifierRounds(L, option, w, week) {
-    const rs = QUALIFIERS[option](fncsOf(L).clasificatorios[option]);
+export function qualifierRounds(L, option, w, week, duos = false) {
+    const rs = QUALIFIERS[option](fncsOf(L, duos).clasificatorios[option]);
     const key = (id) => `W${w}.${id}`;
-    return rs.map(r => ({ ...r, id: key(r.id), name: `FNCS ${r.id} Semana ${w}`, phase: 'QUALIFIER', fncsWeek: w, week, to: r.to.map(([d, k, dir]) => [key(d), k, dir]) }));
+    return rs.map(r => ({ ...r, id: key(r.id), name: `FNCS ${r.id} Semana ${w}`, phase: 'QUALIFIER', fncsWeek: w, week, to: r.to.map(([d, k, dir]) => [key(d), k, dir]) }))
+        .map(r => duos ? asDuos(r) : r);
 }
 
 // Semifinales y LCQ
-export function semisRounds(L, format) {
-    return SEMIS[format](fncsOf(L).semis[format], L).map(r => ({ phase: 'SEMI', ...r }));
+// (en dúos, L son jugadores y las rondas se cuentan en dúos: L / 2)
+export function semisRounds(L, format, duos = false) {
+    const n = fncsOf(L, duos).semis[format];
+    return SEMIS[format](n, duos ? L / 2 : L).map(r => {
+        const w = n.win?.[r.id];
+        const out = { phase: 'SEMI', ...r, ...(w ? { winSeats: w[0], cfg: { ...(r.cfg || {}), maxGames: w[1] } } : {}) };
+        return duos ? asDuos(out) : out;
+    });
 }
 
 // Plazas directas: { n, weekTop }: los weekTop primeros de la última ronda de cada semana y, hasta n, la tabla
-export function directSeats(L, format) {
-    const n = fncsOf(L).semis[format];
+export function directSeats(L, format, duos = false) {
+    const n = fncsOf(L, duos).semis[format];
     return { n: n.directas, weekTop: n.topSemana || 1 };
 }
 
 // Plazas de la Gran Final por vía: [[nombre, plazas], ...]
-export function seatList(L, format) {
-    return [['Directas', directSeats(L, format).n], ...semisRounds(L, format)
-        .map(r => [r.name.replace('FNCS ', ''), r.to.filter(t => t[0] === 'GF').reduce((s, t) => s + t[1], 0)]).filter(x => x[1])];
+export function seatList(L, format, duos = false) {
+    return [['Directas', directSeats(L, format, duos).n], ...semisRounds(L, format, duos)
+        .map(r => [r.name.replace('FNCS Dúos ', '').replace('FNCS ', ''), r.to.filter(t => t[0] === 'GF').reduce((s, t) => s + t[1], 0)]).filter(x => x[1])];
 }
 
 // Cuentas que no cuadran (vacía = todo bien): jugadores por ronda y plazas de la Gran Final
 export function checkFormats() {
     const bad = [];
-    for (const L of SOLO_LOBBIES) {
+    for (const [L, duos] of [...SOLO_LOBBIES.map(l => [l, false]), ...FNCS_DUO_LOBBIES.map(l => [l, true])]) {
+        const U = duos ? L / 2 : L;
         const size = (rs) => {
             const inn = {};
             rs.forEach(r => { if (r.who?.table) inn[r.id] = Math.floor((r.who.table[1] - r.who.table[0] + (r.who.step || 1)) / (r.who.step || 1)); });
@@ -156,14 +197,14 @@ export function checkFormats() {
             return inn;
         };
         for (const f of Object.keys(SEMIS)) {
-            const seats = seatList(L, f).reduce((s, x) => s + x[1], 0);
-            if (seats !== L) bad.push(`${L} jugadores, formato ${f}: ${seats} plazas en la Gran Final`);
-            const rs = semisRounds(L, f), inn = size(rs);
+            const seats = seatList(L, f, duos).reduce((s, x) => s + x[1], 0);
+            if (seats !== U) bad.push(`${L} jugadores${duos ? ' (dúos)' : ''}, formato ${f}: ${seats} plazas en la Gran Final`);
+            const rs = semisRounds(L, f, duos), inn = size(rs);
             rs.forEach(r => {
                 const out = r.to.reduce((s, t) => s + t[1], 0);
                 if (inn[r.id] && out > inn[r.id]) bad.push(`${L} jugadores, formato ${f}, ${r.name}: salen ${out} y entran ${inn[r.id]}`);
                 // Con partidas limitadas a un lobby, no puede haber más jugadores que sitio
-                if (/UPPER|HEAT|REPESCA|LCQ_FINAL/.test(r.preset) && inn[r.id] > L) bad.push(`${L} jugadores, formato ${f}, ${r.name}: ${inn[r.id]} jugadores`);
+                if (/UPPER|HEAT|REPESCA|LCQ_FINAL/.test(r.preset) && inn[r.id] > U) bad.push(`${L} jugadores, formato ${f}, ${r.name}: ${inn[r.id]} jugadores`);
             });
         }
     }

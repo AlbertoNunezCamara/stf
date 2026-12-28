@@ -1,12 +1,12 @@
 // ===================== CIRCUITO COMPETITIVO DE LA TEMPORADA =====================
 // Lo que se elige al empezar cada temporada:
-//   { qualifiers: 1|2, semis: 1-4, dreamhack: 'SOLO'|'DUOS', weeks: [id de CUPS o null, una por semana 1-8] }
+//   { fncs: 'SOLO'|'DUOS', qualifiers: 1|2, semis: 1-4, dreamhack: 'SOLO'|'DUOS', weeks: [id de CUPS o null, una por semana 1-8] }
 // y el calendario que sale de ahí (seasonRounds): 9 semanas que empiezan en lunes.
 //   Semanas 2, 3, 5, 6 y 7 (fin de semana): FNCS · Semana 8 (fin de semana): DreamHack
 //   Semanas 1-8 (martes, y miércoles si hay final): la copa que se ponga en cada una, o ninguna
 //   Semana 9 (martes): PR Cup
 // Los formatos por jugadores por partida están en careerFormat.js.
-import { cupCuts, qualifierRounds, semisRounds, directSeats, QUALIFIER_WEEKS, PR_WEEK, DH_WEEK, GF_WEEK } from './careerFormat.js';
+import { cupCuts, qualifierRounds, semisRounds, directSeats, QUALIFIER_WEEKS, PR_WEEK, DH_WEEK, GF_WEEK, FNCS_DUO_LOBBIES } from './careerFormat.js';
 
 const MAR = 1, MIE = 2, VIE = 4, SAB = 5, DOM = 6;
 
@@ -68,10 +68,11 @@ export function seasonRounds(circuit, { solo, duos }) {
         cup.rounds(n).forEach(r => out.push({ day: MAR, ...r, id: key(r.id), week, cup: id, name: `${cup.name}${r.name ? ` ${r.name}` : ''} #${k}`, lobby: L, to: r.to.map(([d, q]) => [key(d), q]) }));
     });
     out.push({ id: 'PR', name: 'PR Cup', preset: 'PR_CUP', week: PR_WEEK, day: MAR, pr: 3, who: { prTop: solo }, to: [], lobby: solo });
-    // FNCS
-    QUALIFIER_WEEKS.forEach((week, i) => out.push(...qualifierRounds(solo, circuit.qualifiers, i + 1, week).map(r => ({ ...r, lobby: solo }))));
-    out.push(...semisRounds(solo, circuit.semis).map(r => ({ ...r, lobby: solo })));
-    out.push({ id: 'GF', gf: true, week: GF_WEEK, day: SAB, lobby: solo, direct: directSeats(solo, circuit.semis), to: [] });
+    // FNCS (de solos, o de dúos si se ha elegido y las partidas de dúos son de 30)
+    const fd = circuit.fncs === 'DUOS' && FNCS_DUO_LOBBIES.includes(duos), FL = fd ? duos : solo;
+    QUALIFIER_WEEKS.forEach((week, i) => out.push(...qualifierRounds(FL, circuit.qualifiers, i + 1, week, fd).map(r => ({ ...r, lobby: FL }))));
+    out.push(...semisRounds(FL, circuit.semis, fd).map(r => ({ ...r, lobby: FL })));
+    out.push({ id: 'GF', gf: true, duos: fd, week: GF_WEEK, day: SAB, lobby: FL, direct: directSeats(FL, circuit.semis, fd), to: [] });
     // DreamHack
     const dl = circuit.dreamhack === 'DUOS' ? duos : solo;
     out.push(...dreamhackRounds(circuit.dreamhack, circuit.dreamhack === 'DUOS' ? Math.floor(dl / 2) : dl).map(r => ({ ...r, lobby: dl })));
@@ -81,7 +82,7 @@ export function seasonRounds(circuit, { solo, duos }) {
 export function randomCircuit() {
     const pick = (n) => 1 + Math.floor(Math.random() * n);
     const ids = Object.keys(CUPS).map(id => [Math.random(), id]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-    return { qualifiers: pick(2), semis: pick(4), dreamhack: Math.random() < 0.5 ? 'SOLO' : 'DUOS', weeks: ids.slice(0, CUP_WEEKS) };
+    return { fncs: 'SOLO', qualifiers: pick(2), semis: pick(4), dreamhack: Math.random() < 0.5 ? 'SOLO' : 'DUOS', weeks: ids.slice(0, CUP_WEEKS) };
 }
 
 // Circuito con lo que falte o no exista ya relleno
@@ -89,6 +90,7 @@ export function cleanCircuit(c) {
     const r = randomCircuit();
     if (!c) return r;
     return {
+        fncs: c.fncs === 'DUOS' ? 'DUOS' : 'SOLO',
         qualifiers: [1, 2].includes(c.qualifiers) ? c.qualifiers : r.qualifiers,
         semis: [1, 2, 3, 4].includes(c.semis) ? c.semis : r.semis,
         dreamhack: ['SOLO', 'DUOS'].includes(c.dreamhack) ? c.dreamhack : r.dreamhack,

@@ -585,20 +585,24 @@ const PLACEMENTS = {
     solo: {
         16: row([40, 32, 28, 24, 21, 18, 15, 12, 10, 8, 5, 5, 0, 0, 0, 0]),
         20: row([40, 32, 28, 24, 21, 18, 16, 14, 12, 10, 8, 6, 6, 4, 4, 0, 0, 0, 0, 0]),
+        30: row([60, 50, 45, 40, 35, 30, 27, 24, 21, 18, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1, ...Array(10).fill(0)]),
     },
     dreamhack: {
         16: row([55, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4, 0, 0, 0, 0]),
         20: row([55, 46, 42, 38, 34, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3, 0, 0, 0, 0, 0]),
+        30: row([60, 50, 45, 40, 35, 30, 27, 24, 21, 18, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1, ...Array(10).fill(0)]),
     },
     duos: {      // (por dúos)
         8: row([25, 20, 16, 14, 12, 10, 0, 0]),
         10: row([25, 20, 16, 14, 12, 10, 8, 6, 0, 0]),
         12: row([25, 20, 16, 14, 12, 10, 8, 6, 4, 2, 0, 0]),
+        15: row([60, 49, 42, 36, 30, 24, 20, 16, 12, 9, 6, 3, 0, 0, 0]),
     },
     dreamhackDuos: {
         8: row([55, 44, 40, 36, 32, 28, 16, 4]),
         10: row([55, 44, 40, 36, 32, 28, 24, 20, 12, 4]),
         12: row([55, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4]),
+        15: row([60, 49, 42, 36, 30, 24, 20, 16, 12, 9, 6, 3, 0, 0, 0]),
     },
 };
 const reversePts = (r) => r === 1 ? 0 : r === 2 ? 3 : r <= 10 ? r + 2 : 12 + (r - 10) * 2;   // puntos de cada puesto en la Reverse Cup
@@ -647,6 +651,11 @@ for (const d of ['', 'DUOS_']) {
 derive('SOLO_CASH_CUP_FINAL', 'PR_CUP', { name: 'PR Cup', shortName: 'PR Cup', icon: 'fas fa-chart-line', color: '#fbbf24', lobbyType: 'closed', maxGames: 6, prMultiplier: 3, description: 'Los mejores de la clasificación de PR. 6 partidas.' });
 derive('SOLO_CASH_CUP_OPEN', 'REVERSE_CUP', { name: 'Reverse Cup', shortName: 'Reverse', icon: 'fas fa-rotate', color: '#14b8a6', lobbyType: 'open', maxGames: 6, maxTime: 20, fixedTime: true, cutoff: noCut, prMultiplier: 0.5, points: 'reverse', reverse: true, scoring: { kill: -1 }, description: 'Empiezas con los puntos de quedar último en todas las partidas. Cada partida resta según tu puesto (ganar, lo que más) y cada baja resta 1. Gana quien menos puntos tenga. 6 partidas en 20 minutos.' });
 derive('SOLO_CASH_CUP_OPEN', 'BOUNTY_CUP', { name: 'Bounty Cup', shortName: 'Bounty', icon: 'fas fa-bullseye', color: '#f97316', lobbyType: 'open', cutoff: noCut, prMultiplier: 0.5, bounty: true, description: 'Los puntos por baja dependen de cómo va el rival en el torneo: de 0 a 10. Los puestos puntúan como siempre.' });
+
+// FNCS de Dúos (Carrera con partidas de 30: careerFormat.js FNCS_DUOS): las mismas rondas que en solos, por dúos
+for (const id of Object.keys(P).filter(k => /^FNCS_/.test(k) && k !== 'FNCS_GRAND_FINALS')) {
+    derive(id, `DUOS_${id}`, { name: P[id].name.replace('FNCS ', 'FNCS Dúos '), shortName: P[id].shortName.replace('FNCS', 'FNCS Dúos'), isDuos: true, description: `${P[id].description} En dúos.` });
+}
 
 // Copa Reload: al morir se vuelve a caer (Reload.js, docs/RELOAD.md). No es el modo Reboot de los Heats de FNCS
 // (ahí quien gana una partida deja de jugar). cutLike: los que pasan, como en ese torneo.
@@ -754,22 +763,18 @@ export function getPresetConfig(presetId, lobby = 0) {
     return cfg;
 }
 
-export const PR_BASE_POINTS = {
-    1:1000, 2:900, 3:850, 4:800, 5:750, 6:700, 7:650, 8:600, 9:550, 10:500,
-    11:475, 12:450, 13:425, 14:400, 15:375, 16:350, 17:340, 18:330, 19:320, 20:310,
-    21:300, 22:290, 23:280, 24:270, 25:260, 26:250, 27:240, 28:230, 29:220, 30:210,
-    31:200, 32:190, 33:180, 34:170, 35:160, 36:155, 37:150, 38:145, 39:140, 40:135,
-    41:130, 42:125, 43:120, 44:115, 45:110, 46:105, 47:100, 48:95, 49:90, 50:85,
-    51:80, 52:75, 53:70, 54:65, 55:60, 56:55, 57:50, 58:45, 59:40, 60:35,
-    61:30, 62:30, 63:30, 64:30, 65:30, 66:25, 67:25, 68:25, 69:25, 70:25,
-    71:20, 72:20, 73:20, 74:20, 75:20, 76:15, 77:15, 78:15, 79:15, 80:15,
-    81:10, 82:10, 83:10, 84:10, 85:10, 86:10, 87:10, 88:10, 89:10, 90:10,
-    91:5, 92:5, 93:5, 94:5, 95:5, 96:5, 97:5, 98:5, 99:5, 100:5
+// PR por puesto: estos puestos exactos y, entre ellos, se va bajando poco a poco (del 501 en adelante, 0)
+const PR_ANCHORS = [[1, 1000], [2, 900], [3, 875], [4, 850], [5, 825], [6, 800], [7, 775], [8, 750], [9, 725], [10, 700],
+    [15, 625], [20, 550], [25, 475], [30, 400], [40, 375], [50, 350], [60, 325], [70, 300], [80, 275], [90, 250], [100, 225],
+    [125, 200], [150, 175], [175, 150], [200, 125], [250, 100], [300, 75], [350, 50], [400, 25], [450, 10], [500, 5]];
+export const PR_BASE_POINTS = {};
+for (let k = 1; k < PR_ANCHORS.length; k++) {
+    const [r0, v0] = PR_ANCHORS[k - 1], [r1, v1] = PR_ANCHORS[k];
+    for (let r = r0; r <= r1; r++) PR_BASE_POINTS[r] = Math.round(v0 + (v1 - v0) * (r - r0) / (r1 - r0));
 }
 
 export function calculatePR(rank, totalPlayers, multiplier) {
-    const base = PR_BASE_POINTS[rank] || Math.max(1, Math.round(100 * (1 - (rank - 1) / totalPlayers)));
-    return Math.round(base * multiplier);
+    return Math.round((PR_BASE_POINTS[rank] || 0) * multiplier);
 }
 
 // -----------------------------------------------------------
@@ -825,7 +830,22 @@ const SERIES_20 = (() => {
     return t;
 })();
 
+// Partidas de 30: puntúan 150 jugadores (R3 1-30 · R2 31-90 · R1 91-150). Dúos de 15: puntúan 75 dúos
+// (R3 1-15 · R2 16-45 · R1 46-75), por puesto del dúo. El 1º de la R3 no suma (tiene plaza directa).
+const SERIES_30 = { 1: 0, 2: 600, 3: 585, 4: 570, 5: 555, 6: 540, 7: 530, 8: 520, 9: 510, 10: 500, 11: 490, 12: 480, 13: 470, 14: 460, 15: 450, 16: 440, 17: 430, 18: 420, 19: 410, 20: 400, 21: 395, 22: 390, 23: 385, 24: 380, 25: 375, 26: 370, 27: 365, 28: 360, 29: 355, 30: 350, 31: 325, 32: 320, 33: 315, 34: 310, 35: 305, 36: 300, 37: 295, 38: 290, 39: 285, 40: 280, 41: 275, 42: 270, 43: 265, 44: 260, 45: 255, 46: 250, 47: 245, 48: 240, 49: 235, 50: 230, 51: 225, 52: 220, 53: 215, 54: 210, 55: 205, 56: 200, 57: 200, 58: 200, 59: 200, 60: 200, 61: 190, 62: 190, 63: 190, 64: 190, 65: 190, 66: 180, 67: 180, 68: 180, 69: 180, 70: 180, 71: 170, 72: 170, 73: 170, 74: 170, 75: 170, 76: 160, 77: 160, 78: 160, 79: 160, 80: 160, 81: 155, 82: 155, 83: 155, 84: 155, 85: 155, 86: 150, 87: 150, 88: 150, 89: 150, 90: 150, 91: 125, 92: 125, 93: 125, 94: 125, 95: 125, 96: 125, 97: 125, 98: 125, 99: 125, 100: 125, 101: 100, 102: 100, 103: 100, 104: 100, 105: 100, 106: 100, 107: 100, 108: 100, 109: 100, 110: 100, 111: 75, 112: 75, 113: 75, 114: 75, 115: 75, 116: 75, 117: 75, 118: 75, 119: 75, 120: 75, 121: 50, 122: 50, 123: 50, 124: 50, 125: 50, 126: 50, 127: 50, 128: 50, 129: 50, 130: 50, 131: 50, 132: 50, 133: 50, 134: 50, 135: 50, 136: 25, 137: 25, 138: 25, 139: 25, 140: 25, 141: 25, 142: 25, 143: 25, 144: 25, 145: 25, 146: 25, 147: 25, 148: 25, 149: 25, 150: 25 };
+const SERIES_D30 = { 1: 0, 2: 600, 3: 585, 4: 570, 5: 555, 6: 540, 7: 530, 8: 520, 9: 510, 10: 500, 11: 490, 12: 480, 13: 470, 14: 460, 15: 450, 16: 400, 17: 390, 18: 380, 19: 370, 20: 360, 21: 350, 22: 340, 23: 330, 24: 320, 25: 310, 26: 300, 27: 290, 28: 280, 29: 270, 30: 260, 31: 250, 32: 240, 33: 230, 34: 220, 35: 210, 36: 200, 37: 190, 38: 180, 39: 170, 40: 160, 41: 150, 42: 140, 43: 130, 44: 120, 45: 110, 46: 100, 47: 100, 48: 100, 49: 100, 50: 100, 51: 75, 52: 75, 53: 75, 54: 75, 55: 75, 56: 50, 57: 50, 58: 50, 59: 50, 60: 50, 61: 50, 62: 50, 63: 50, 64: 50, 65: 50, 66: 25, 67: 25, 68: 25, 69: 25, 70: 25, 71: 25, 72: 25, 73: 25, 74: 25, 75: 25 };
+export const SERIES_30_TABLE = SERIES_30;
+
 export function calculateSeriesPoints(series, rank, lobby = 16) {
+    if (lobby === 30 && ['R3', 'R2', 'R1'].includes(series)) {
+        const lo = { R3: 1, R2: 31, R1: 91 }[series], hi = { R3: 30, R2: 90, R1: 150 }[series];
+        return rank >= lo && rank <= hi ? SERIES_30[rank] : 0;
+    }
+    if (lobby === 'D30' && ['R3', 'R2', 'R1'].includes(series)) {   // dúos: puesto del dúo -> puesto de solos
+        const lo = { R3: 1, R2: 16, R1: 46 }[series], hi = { R3: 15, R2: 45, R1: 75 }[series];
+        return rank >= lo && rank <= hi ? SERIES_D30[rank] : 0;
+    }
+    if (lobby === 'D30') return rank >= 46 ? (SERIES_D30[rank] || 0) : rank >= 16 ? SERIES_D30[rank] : 0;   // (R2B y R1B: tabla de dúos)
     if (lobby === 20 && ['R3', 'R2', 'R1'].includes(series)) {
         const lo = { R3: 1, R2: 21, R1: 61 }[series], hi = { R3: 20, R2: 60, R1: 100 }[series];
         return rank >= lo && rank <= hi ? SERIES_20[rank] : 0;

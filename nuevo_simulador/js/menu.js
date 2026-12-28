@@ -927,7 +927,7 @@ async function confirmPresetTournament() {
             });
         }
         // Los dúos del roster son las parejas con las que empieza la carrera
-        startNewCareer(playerDataList, { lobbySize: lobby.solo, lobbyDuos: lobby.duos, circuit, rosterDuos: duosDb.getDuos() });
+        startNewCareer(playerDataList, { lobbySize: lobby.solo, lobbyDuos: lobby.duos, mode: readCareerMode(), circuit, rosterDuos: duosDb.getDuos() });
         return;
     }
     document.getElementById('preset-players-modal').classList.remove('active');
@@ -952,6 +952,12 @@ const CAREER_LOBBY = {
     solo: { key: 'stf_career_lobby', list: SOLO_LOBBIES, def: 16, text: (n) => `${n}` },
     duos: { key: 'stf_career_lobby_duos', list: DUO_LOBBIES, def: DEFAULT_DUO_LOBBY, text: (n) => `${n} (${Math.floor(n / 2)} dúos)` },
 };
+const CAREER_MODE_KEY = 'stf_career_mode';
+function readCareerMode() {
+    let v = document.querySelector('#career-me-block input[name="career-mode"]:checked')?.value;
+    if (!v) try { v = localStorage.getItem(CAREER_MODE_KEY); } catch (e) {}
+    return v === 'RELOAD' ? 'RELOAD' : 'NORMAL';
+}
 function readCareerLobby(kind = 'solo') {
     const c = CAREER_LOBBY[kind];
     let v = Number(document.querySelector(`#career-me-block input[name="career-lobby-${kind}"]:checked`)?.value);
@@ -1071,6 +1077,9 @@ function showCareerMeBlock(show) {
         <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-user-friends"></i> Jugadores por partida en dúos</div>
         <div class="career-me-modes">${lobbyRadios('duos')}</div>
         <div><span class="career-me-hint">Los formatos de los torneos cambian según lo que elijas. Al continuar eliges el circuito de la temporada.</span></div>
+        <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-parachute-box"></i> Modo de la carrera</div>
+        <div class="career-me-modes">${['NORMAL', 'RELOAD'].map(m => `<label><input type="radio" name="career-mode" value="${m}"${m === readCareerMode() ? ' checked' : ''}> ${m === 'NORMAL' ? 'Normal' : 'Reload'}</label>`).join('')}</div>
+        <div><span class="career-me-hint">Todos los torneos se juegan en ese modo, menos las Reload Cups (siempre Reload) y, en una carrera Reload, las Cash Cups (siempre normales).</span></div>
         <div class="career-me-title" style="margin-top:0.4rem;"><i class="fas fa-gamepad"></i> Tu jugador</div>
         <div class="career-me-modes">
             <label><input type="radio" name="career-me-mode" value="none"> Solo ver (no juego)</label>
@@ -1091,6 +1100,7 @@ function showCareerMeBlock(show) {
             <span class="career-me-hint">Los eventos en los que participes puedes jugarlos en 3D o simularlos. Podrás cambiar tu spot (o saltar a mano) cuando quieras desde tu ficha, en la Carrera y en el torneo.</span>
         </div>`;
     // El mínimo de jugadores de la carrera es una partida de solos
+    block.querySelectorAll('input[name="career-mode"]').forEach(r => r.addEventListener('change', () => { try { localStorage.setItem(CAREER_MODE_KEY, r.value); } catch (e) {} }));
     Object.keys(CAREER_LOBBY).forEach(kind => block.querySelectorAll(`input[name="career-lobby-${kind}"]`).forEach(r => r.addEventListener('change', () => {
         try { localStorage.setItem(CAREER_LOBBY[kind].key, r.value); } catch (e) {}
         if (selectedPreset) selectedPreset.playersPerMatch = readCareerLobby();
@@ -1242,7 +1252,7 @@ function setupCareerImportExport() {
 
 function _careerSummaryHtml(info) {
     if (!info) return '';
-    return `<b>${escMenu(info.label)}</b> · ${escMenu(info.date)}<br>${info.players} jugadores · solos de ${info.lobbySize} y dúos de ${info.lobbyDuos}${info.human ? ` · juegas con <b>${escMenu(info.human)}</b>` : ' · solo ver'}`;
+    return `<b>${escMenu(info.label)}</b> · ${escMenu(info.date)}<br>${info.players} jugadores · solos de ${info.lobbySize} y dúos de ${info.lobbyDuos}${info.mode === 'RELOAD' ? ' · modo Reload' : ''}${info.human ? ` · juegas con <b>${escMenu(info.human)}</b>` : ' · solo ver'}`;
 }
 
 function _confirmCareerImport(parsed) {

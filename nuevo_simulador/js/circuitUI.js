@@ -4,7 +4,7 @@
 //   formatTabs()    pestañas de «Formatos», sacadas de los eventos de la temporada
 // No hay textos con números: salen de careerFormat.js, circuit.js y los presets.
 import { TOURNAMENT_PRESETS } from './tournament-presets.js';
-import { qualifierRounds, semisRounds, seatList, directSeats, QUALIFIER_NAMES, SEMIS_NAMES } from './careerFormat.js';
+import { qualifierRounds, semisRounds, seatList, directSeats, QUALIFIER_NAMES, SEMIS_NAMES, FNCS_DUO_LOBBIES } from './careerFormat.js';
 import { CUPS, CUP_WEEKS, hasFinal, cupWeeks, seasonRounds, randomCircuit, cleanCircuit } from './circuit.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -60,9 +60,13 @@ function roundCards(rounds) {
     })).join('');
 }
 
-const seatsText = (L, f) => seatList(L, f).map(([k, n]) => `${k}: ${n}`).join(' · ');
+const seatsText = (L, f, d) => seatList(L, f, d).map(([k, n]) => `${k}: ${n}`).join(' · ');
 const directText = (d) => `${d.n} plazas directas en la Gran Final: ${d.weekTop > 1 ? `los ${d.weekTop} primeros` : 'el ganador'} de cada semana y los mejores de la tabla acumulada.`;
 const DH_NAMES = { SOLO: 'DreamHack en solos', DUOS: 'DreamHack en dúos' };
+const FNCS_NAMES = { SOLO: 'FNCS de Solos', DUOS: 'FNCS de Dúos' };
+// FNCS de Dúos: solo con partidas de dúos de 30 jugadores
+const fncsDuos = (c, lobby) => c.fncs === 'DUOS' && FNCS_DUO_LOBBIES.includes(lobby?.duos);
+const fncsL = (c, lobby) => fncsDuos(c, lobby) ? lobby.duos : lobby.solo;
 
 // ---------------------------------------------------------------- Resumen
 export function circuitHtml(circuit, lobby) {
@@ -70,6 +74,7 @@ export function circuitHtml(circuit, lobby) {
     cupWeeks(circuit).forEach(id => { if (id) count.set(id, (count.get(id) || 0) + 1); });
     const item = (t, v) => `<div class="circuit-line"><span>${t}</span><b>${v}</b></div>`;
     return `<div class="circuit-summary">
+        ${item('FNCS', FNCS_NAMES[lobby && fncsDuos(circuit, lobby) ? 'DUOS' : 'SOLO'])}
         ${item('FNCS · Clasificatorios', QUALIFIER_NAMES[circuit.qualifiers])}
         ${item('FNCS · Semifinales', SEMIS_NAMES[circuit.semis])}
         ${item('DreamHack', DH_NAMES[circuit.dreamhack])}
@@ -120,7 +125,7 @@ export function askCircuit({ title = 'Circuito de la temporada', previous = null
     // (anfitrión online dedicado: no hay nadie delante de esta pantalla; sale uno al azar)
     if (previous && window.__stfDedicatedHost?.()) return Promise.resolve(randomCircuit());
     return new Promise(resolve => {
-        const c = previous ? cleanCircuit(previous) : { qualifiers: 1, semis: 1, dreamhack: 'SOLO', weeks: cupWeeks(null) };
+        const c = previous ? cleanCircuit(previous) : { fncs: 'SOLO', qualifiers: 1, semis: 1, dreamhack: 'SOLO', weeks: cupWeeks(null) };
         let step = 0, sel = null, drag = null;
         const el = document.createElement('div');
         el.className = 'menu-modal-overlay active';
@@ -129,11 +134,17 @@ export function askCircuit({ title = 'Circuito de la temporada', previous = null
 
         const opt = (k, v, name, body, on, color = '') => `<button type="button" class="circuit-opt${on ? ' active' : ''}" data-k="${k}" data-v="${v}">
             <span class="circuit-opt-name"${color ? ` style="color:${color}"` : ''}>${name}</span>${body}</button>`;
+        const canDuos = FNCS_DUO_LOBBIES.includes(lobby?.duos);
+        if (!canDuos) c.fncs = 'SOLO';
+        const fd = () => fncsDuos(c, lobby), FL = () => fncsL(c, lobby), unit = () => fd() ? 'dúos' : 'jugadores';
         const steps = [
+            { t: 'FNCS: solos o dúos', html: () => opt('fncs', 'SOLO', FNCS_NAMES.SOLO, `<small>Partidas de ${lobby.solo} jugadores.</small>`, c.fncs !== 'DUOS')
+                + (canDuos ? opt('fncs', 'DUOS', FNCS_NAMES.DUOS, `<small>Partidas de ${lobby.duos / 2} dúos. Todo el FNCS (clasificatorios, semifinales y Gran Final) se juega en dúos.</small>`, c.fncs === 'DUOS')
+                    : `<div class="circuit-opt" style="opacity:.5;cursor:default"><span class="circuit-opt-name">${FNCS_NAMES.DUOS}</span><small>Solo con partidas de dúos de 30 jugadores (15 dúos).</small></div>`) },
             { t: 'FNCS: clasificatorios (semanas 2 y 3)', html: () => Object.keys(QUALIFIER_NAMES).map(k =>
-                opt('qualifiers', k, QUALIFIER_NAMES[k], roundCards(qualifierRounds(lobby.solo, k, 1, 2)), c.qualifiers === Number(k))).join('') },
+                opt('qualifiers', k, QUALIFIER_NAMES[k], roundCards(qualifierRounds(FL(), k, 1, 2, fd())), c.qualifiers === Number(k))).join('') },
             { t: 'FNCS: semifinales (semana 5)', html: () => Object.keys(SEMIS_NAMES).map(k =>
-                opt('semis', k, SEMIS_NAMES[k], `<small>${directText(directSeats(lobby.solo, k))}<br>Plazas: ${seatsText(lobby.solo, k)}</small>${roundCards(semisRounds(lobby.solo, k))}`, c.semis === Number(k))).join('') },
+                opt('semis', k, SEMIS_NAMES[k], `<small>${directText(directSeats(FL(), k, fd()))} (${unit()})<br>Plazas: ${seatsText(FL(), k, fd())}</small>${roundCards(semisRounds(FL(), k, fd()))}`, c.semis === Number(k))).join('') },
             { t: 'DreamHack (semana 8)', html: () => Object.keys(DH_NAMES).map(k =>
                 opt('dreamhack', k, DH_NAMES[k], `<small>Partidas de ${k === 'DUOS' ? `${Math.floor(lobby.duos / 2)} dúos` : `${lobby.solo} jugadores`}. Open, dos Heats y Final.</small>`, c.dreamhack === k)).join('') },
             { t: 'Torneos entre semana', cups: true, html: () => cupCalendar(c, lobby, start, sel) },
@@ -204,7 +215,7 @@ export function askCircuit({ title = 'Circuito de la temporada', previous = null
             const cell = ev.target.closest('.cup-day.drop'), cup = ev.target.closest('[data-cup]'), del = ev.target.closest('[data-del]');
             if (o) {
                 const { k, v } = o.dataset;
-                c[k] = k === 'dreamhack' ? v : Number(v);
+                c[k] = k === 'dreamhack' || k === 'fncs' ? v : Number(v);
                 redraw();
             } else if (del) {
                 c.weeks[del.dataset.del - 1] = null;

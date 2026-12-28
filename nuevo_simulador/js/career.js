@@ -276,7 +276,7 @@ const TOURNAMENT_IMG = {
 };
 function tournamentImg(presetId) {
     const base = presetId.replace('DUOS_', '');
-    const img = TOURNAMENT_IMG[presetId] || (/^(FNCS|DREAMHACK|KILL_RACE|SPRINT|WINNERS|REVERSE|BOUNTY|PR_CUP)/.test(base) ? base : /FINAL/.test(base) ? 'CASH_CUP_FINAL' : 'CASH_CUP_OPEN');
+    const img = TOURNAMENT_IMG[presetId] || TOURNAMENT_IMG[base] || (/^(FNCS|DREAMHACK|KILL_RACE|SPRINT|WINNERS|REVERSE|BOUNTY|PR_CUP)/.test(base) ? base : /FINAL/.test(base) ? 'CASH_CUP_FINAL' : 'CASH_CUP_OPEN');
     return `img/torneos/${img}.png`;
 }
 const tournamentBg = (presetId) => `img/torneos/${['FNCS', 'DREAMHACK', 'ELIMINATION', 'KILL_RACE', 'SPRINT', 'WINNERS', 'REVERSE', 'BOUNTY', 'PR_CUP'].find(k => presetId.includes(k)) || 'CASH_CUP'}_bg.png`;
@@ -316,7 +316,7 @@ function resultRows(event, results = event?.results || []) {
 // eso. Lo que vale (PR, campeón) es la clasificación global al acabar el Día 2, que además guarda en days
 // las de cada día: [[id, puesto, puntos, kills], ...]. Las carreras antiguas pueden tener una final de un solo
 // evento ya jugada (FNCS_GRAND_FINALS).
-const isGrandFinal = (e) => e?.presetId === 'FNCS_GRAND_FINALS' || e?.presetId === 'FNCS_GRAND_FINALS_D2'; // la que da el título
+const isGrandFinal = (e) => ['FNCS_GRAND_FINALS', 'FNCS_GRAND_FINALS_D2', 'DUOS_FNCS_GRAND_FINALS_D2'].includes(e?.presetId); // la que da el título
 const GF_FIELDS = ['gamesPlayed', 'totalKills', 'totalPoints', 'totalWins', 'sumOfPlacements', 'totalTimeAlive',
     'totalDamageDealt', 'totalDamageTaken', 'totalDistanceTraveled', 'totalTimeInStorm', 'totalHeadshots',
     'totalChestsOpened', 'totalStormSurgeDamageTaken', 'bestWinKills', 'longestKill', 'matsSpent'];
@@ -330,9 +330,10 @@ function gfCompare(a, b) {
 }
 
 function makeGrandFinals(saturday, sunday, opts = {}) {
-    const d1 = new CalendarEvent(saturday, 'FNCS_GRAND_FINALS_D1', 'FNCS Grand Finals · Día 1', 10);
+    const D = opts.duos ? 'DUOS_' : '', N = opts.duos ? 'FNCS Dúos' : 'FNCS';
+    const d1 = new CalendarEvent(saturday, `${D}FNCS_GRAND_FINALS_D1`, `${N} Grand Finals · Día 1`, 10);
     if (opts.id) d1.id = opts.id;
-    const d2 = new CalendarEvent(sunday, 'FNCS_GRAND_FINALS_D2', 'FNCS Grand Finals · Día 2', 10, { qualifiesFrom: d1.id, qualifyTop: opts.size || 16 });
+    const d2 = new CalendarEvent(sunday, `${D}FNCS_GRAND_FINALS_D2`, `${N} Grand Finals · Día 2`, 10, { qualifiesFrom: d1.id, qualifyTop: opts.size || 16 });
     d1.gfDay = 1; d2.gfDay = 2;
     d1.fncsPhase = d2.fncsPhase = 'GRAND_FINALS';
     return [d1, d2];
@@ -373,7 +374,7 @@ function buildSeason(circuit, monday, lobbies) {
     const dateOf = (r) => addDays(monday, (r.week - 1) * 7 + r.day);
     for (const r of rounds) {
         if (r.gf) {
-            const days = makeGrandFinals(dateOf(r), addDays(dateOf(r), 1), { size: r.lobby });
+            const days = makeGrandFinals(dateOf(r), addDays(dateOf(r), 1), { size: r.lobby, duos: r.duos });
             days.forEach(e => { e.lobby = r.lobby; e.direct = r.direct; });
             days[0].rk = 'GF'; days[1].rk = 'GF2';
             events.push(...days);
@@ -381,7 +382,7 @@ function buildSeason(circuit, monday, lobbies) {
         }
         const ev = byId[r.id] = new CalendarEvent(dateOf(r), r.preset, r.name, r.pr);
         ev.rk = r.id;
-        for (const k of ['lobby', 'cfg', 'who', 'series', 'last', 'cup', 'fncsWeek']) if (r[k] !== undefined) ev[k] = r[k];
+        for (const k of ['lobby', 'cfg', 'who', 'series', 'last', 'cup', 'fncsWeek', 'winSeats']) if (r[k] !== undefined) ev[k] = r[k];
         if (r.phase) ev.fncsPhase = r.phase;
         events.push(ev);
     }
@@ -455,6 +456,8 @@ class Career {
     constructor(players, opts = {}) {
         this.lobbySize = SOLO_LOBBIES.includes(opts.lobbySize) ? opts.lobbySize : 16;
         this.lobbyDuos = DUO_LOBBIES.includes(opts.lobbyDuos) ? opts.lobbyDuos : DEFAULT_DUO_LOBBY;
+        // Modo de la carrera: 'RELOAD' = todos los torneos en modo Reload (menos las Cash Cups)
+        this.mode = opts.mode === 'RELOAD' ? 'RELOAD' : 'NORMAL';
         // Identificador de la carrera (para reconocerla al importar un archivo exportado)
         this.careerId = crypto.randomUUID();
         this.absoluteSeason = 1;
@@ -491,7 +494,7 @@ class Career {
         const cfg = getPresetConfig(event.presetId, event.lobby || (TOURNAMENT_PRESETS[event.presetId]?.isDuos ? this.lobbyDuos : this.lobbySize));
         if (!cfg) return null;
         Object.assign(cfg, event.cfg || {});
-        if (isReloadPreset(event.presetId)) cfg.reload = true;
+        if (isReloadPreset(event.presetId) || (this.mode === 'RELOAD' && !/CASH_CUP/.test(event.presetId))) cfg.reload = true;
         if (/^FNCS_LOWER[12]$/.test(event.presetId)) cfg.maxTime = TOURNAMENT_PRESETS.FNCS_OPEN.maxTime;   // (Lower 1 y 2: el tiempo de un open, también en carreras guardadas)   // (Reload Cup: main.js lo pasa a sim.reload)
         const top = this.getEventCutoffInfo(event).top;
         cfg.cutoff = { ...cfg.cutoff, enabled: top > 0, top };
@@ -1090,7 +1093,7 @@ class Career {
         if (event.status === 'COMPLETED' && event.results) ids = event.results.map(r => r.id);
         else if (event.gfDay === 2) ids = (this.calendar.find(e => e.id === event.qualifiesFrom)?.results || []).map(r => r.id);
         else if (event.fncsPhase === 'GRAND_FINALS') ids = this.grandsQualified().map(x => x.id).slice(0, event.lobby);
-        else if (isDuosEvent(event) && !event.from) ids = this._duoPairsFor(event).flat();   // juegan las parejas de la carrera
+        else if (isDuosEvent(event) && !event.from && (!event.who || event.who.all)) ids = this._duoPairsFor(event).flat();   // juegan las parejas de la carrera
         else {
             const w = event.who || {};
             if (w.all || (!event.from && !event.who)) return [...this.players];
@@ -1103,8 +1106,9 @@ class Career {
             if (w.table) {
                 // Puestos de la tabla acumulada, sin contar a los que tienen plaza directa
                 const direct = new Set(this.directQualified().map(x => x.id));
-                ids.push(...this.fncsTable().filter(p => !direct.has(p.id)).slice(w.table[0] - 1, w.table[1])
-                    .filter((_, i) => i % (w.step || 1) === (w.offset || 0)).map(p => p.id));
+                const u = isDuosEvent(event) ? 2 : 1;   // (dúos: puestos de dúo, dos filas cada uno)
+                ids.push(...this.fncsTable().filter(p => !direct.has(p.id)).slice((w.table[0] - 1) * u, w.table[1] * u)
+                    .filter((_, i) => Math.floor(i / u) % (w.step || 1) === (w.offset || 0)).map(p => p.id));
             }
         }
         const inn = new Set(ids);
@@ -1128,9 +1132,10 @@ class Career {
     fncsTable() {
         const weeks = this.qualifierWeeks, map = new Map();
         weeks.forEach((evs, w) => evs.forEach(e => (e.results || []).forEach(r => {
+            if (!this._samePair(e, r.id)) return;   // (dúos: separado de aquella pareja, esos puntos ya no cuentan)
             let p = map.get(r.id);
             if (!p) map.set(r.id, p = { id: r.id, nombre: r.nombre, total: 0, weeks: weeks.map(() => 0), best: weeks.map(() => null) });
-            const pts = calculateSeriesPoints(e.series, r.rank, e.lobby || this.lobbySize);
+            const pts = calculateSeriesPoints(e.series, r.rank, isDuosEvent(e) && e.lobby === 30 ? 'D30' : e.lobby || this.lobbySize);
             // (cada ronda está después de la anterior: quien la juega ha llegado más lejos)
             p.weeks[w] = Math.max(p.weeks[w], pts);
             p.best[w] = { round: e.rk.split('.')[1], rank: r.rank };
@@ -1148,16 +1153,26 @@ class Career {
     // Plazas directas: los primeros de cada semana y, hasta completar, la tabla. [{ id, nombre, via }]
     // La tabla solo cuenta cuando han acabado los clasificatorios (live: antes de acabar,
     // guardando las plazas de las semanas que faltan)
+    // FNCS de dúos: cada plaza son dos jugadores (las filas de resultados y de la tabla van de dos en dos)
+    // ¿Sigue con la pareja con la que jugó el evento de dúos e? (en solos, siempre)
+    _samePair(e, id) {
+        if (!isDuosEvent(e) || !e.duoTeams) return true;
+        const t = e.duoTeams.find(x => x.includes(id)), cur = teamOf(this, id);
+        return !t || (!!cur && t.includes(cur.a) && t.includes(cur.b));
+    }
+
+    get fncsUnit() { return isDuosEvent(this.grandFinal) ? 2 : 1; }
+
     directQualified(live = false) {
-        const d = this.grandFinal?.direct;
+        const d = this.grandFinal?.direct, u = this.fncsUnit;
         if (!d) return [];
         const out = [], inn = new Set();
         const add = (r, via) => { if (!inn.has(r.id)) { inn.add(r.id); out.push({ id: r.id, nombre: r.nombre, via }); } };
         const lasts = this.calendar.filter(e => e.last);
-        lasts.forEach(e => (e.results || []).slice(0, d.weekTop).forEach((r, i) => add(r, `${i ? `${i + 1}º` : 'Ganador'} · Semana ${e.fncsWeek}`)));
+        lasts.forEach(e => (e.results || []).slice(0, d.weekTop * u).forEach((r, i) => this._samePair(e, r.id) && add(r, `${i >= u ? `${Math.floor(i / u) + 1}º` : 'Ganador'} · Semana ${e.fncsWeek}`)));
         const left = lasts.filter(e => e.status !== 'COMPLETED').length;
         if (live || !left) for (const p of this.fncsTable()) {
-            if (out.length >= d.n - left * d.weekTop || !p.total) break;
+            if (out.length >= (d.n - left * d.weekTop) * u || !p.total) break;
             add(p, 'Tabla acumulada');
         }
         return out;
@@ -1166,8 +1181,9 @@ class Career {
     // Todos los que tienen plaza en la Gran Final hasta ahora: [{ id, nombre, via }]
     grandsQualified() {
         const out = this.directQualified(), inn = new Set(out.map(x => x.id));
-        this.calendar.filter(e => e.gf && e.results).forEach(e => e.results.slice(...e.gf).forEach(r => {
-            if (!inn.has(r.id)) { inn.add(r.id); out.push({ id: r.id, nombre: r.nombre, via: e.name.replace('FNCS ', '') }); }
+        const u = this.fncsUnit;
+        this.calendar.filter(e => e.gf && e.results).forEach(e => e.results.slice(e.gf[0] * u, e.gf[1] * u).forEach(r => {
+            if (!inn.has(r.id)) { inn.add(r.id); out.push({ id: r.id, nombre: r.nombre, via: e.name.replace('FNCS Dúos ', '').replace('FNCS ', '') }); }
         }));
         return out;
     }
@@ -1369,7 +1385,7 @@ class Career {
             teams.forEach((t, i) => [t.player1, t.player2].forEach(p => {
                 if (p) results.push({ id: p.id, nombre: p.nombre, rank: i + 1, points: t.totalPoints || 0, kills: t.totalKills || 0 });
             }));
-        } else results = [...sim.allPlayers].sort(comparator).map((p, i) => ({
+        } else results = winSeatsFirst([...sim.allPlayers].sort(comparator), event.winSeats).map((p, i) => ({
             id: p.id,
             nombre: p.nombre,
             rank: i + 1,
@@ -1502,6 +1518,7 @@ class Career {
             spotMeta: this.spotMeta || {},
             lobbySize: this.lobbySize,
             lobbyDuos: this.lobbyDuos,
+            mode: this.mode,
             circuit: this.circuit,
             seasonStart: this.seasonStart
         };
@@ -1546,6 +1563,7 @@ class Career {
         c.bulletin = data.bulletin || [];
         c.lobbySize = data.lobbySize || 16;
         c.lobbyDuos = data.lobbyDuos || DEFAULT_DUO_LOBBY;
+        c.mode = data.mode === 'RELOAD' ? 'RELOAD' : 'NORMAL';
         migrateGrandFinals(c);
         sortEvents(c.calendar);
         if (!c.circuit) convertOldSeason(c);
@@ -1707,6 +1725,7 @@ function describeCareerData(data) {
         players: (data.players || []).length,
         lobbySize: data.lobbySize || 16,
         lobbyDuos: data.lobbyDuos || DEFAULT_DUO_LOBBY,
+        mode: data.mode || 'NORMAL',
         human: human ? human.nombre : null
     };
 }
@@ -1797,6 +1816,14 @@ function importCareerData(parsed, { asCopy = false } = {}) {
 }
 
 // --- FAST SIM OVERLAY ---
+
+// Rondas con plazas por victoria (winSeats): los que han ganado alguna partida van delante (hasta winSeats,
+// por su orden en la clasificación); el resto sigue por puntos. Si hay menos ganadores, las plazas van por puntos.
+function winSeatsFirst(sorted, winSeats) {
+    if (!winSeats) return sorted;
+    const winners = sorted.filter(p => (p.totalWins || 0) > 0).slice(0, winSeats), set = new Set(winners);
+    return [...winners, ...sorted.filter(p => !set.has(p))];
+}
 
 // Clasificación de los dúos: puntos, kills y victorias del equipo
 function duoTeamCompare(a, b) {
