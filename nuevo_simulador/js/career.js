@@ -381,7 +381,7 @@ function buildSeason(circuit, monday, lobbies) {
         }
         const ev = byId[r.id] = new CalendarEvent(dateOf(r), r.preset, r.name, r.pr);
         ev.rk = r.id;
-        for (const k of ['lobby', 'cfg', 'who', 'series', 'last', 'cup', 'fncsWeek']) if (r[k] !== undefined) ev[k] = r[k];
+        for (const k of ['lobby', 'cfg', 'who', 'series', 'last', 'cup', 'fncsWeek', 'winSeats']) if (r[k] !== undefined) ev[k] = r[k];
         if (r.phase) ev.fncsPhase = r.phase;
         events.push(ev);
     }
@@ -1369,7 +1369,7 @@ class Career {
             teams.forEach((t, i) => [t.player1, t.player2].forEach(p => {
                 if (p) results.push({ id: p.id, nombre: p.nombre, rank: i + 1, points: t.totalPoints || 0, kills: t.totalKills || 0 });
             }));
-        } else results = [...sim.allPlayers].sort(comparator).map((p, i) => ({
+        } else results = winSeatsFirst([...sim.allPlayers].sort(comparator), event.winSeats).map((p, i) => ({
             id: p.id,
             nombre: p.nombre,
             rank: i + 1,
@@ -1797,6 +1797,14 @@ function importCareerData(parsed, { asCopy = false } = {}) {
 }
 
 // --- FAST SIM OVERLAY ---
+
+// Rondas con plazas por victoria (winSeats): los que han ganado alguna partida van delante (hasta winSeats,
+// por su orden en la clasificación); el resto sigue por puntos. Si hay menos ganadores, las plazas van por puntos.
+function winSeatsFirst(sorted, winSeats) {
+    if (!winSeats) return sorted;
+    const winners = sorted.filter(p => (p.totalWins || 0) > 0).slice(0, winSeats), set = new Set(winners);
+    return [...winners, ...sorted.filter(p => !set.has(p))];
+}
 
 // Clasificación de los dúos: puntos, kills y victorias del equipo
 function duoTeamCompare(a, b) {

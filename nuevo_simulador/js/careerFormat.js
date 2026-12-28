@@ -36,10 +36,24 @@ export const FNCS = {
             4: { directas: 12, topSemana: 3, heatGF: 5, lcq: 20, lcqGF: 3 },
         },
     },
+    30: {
+        clasificatorios: {
+            1: { r1: 90, r2: 30 },
+            2: { r1aR3: 60, r1aR2: 90, r2: 30, r3: 30 },
+        },
+        semis: {
+            // win: plazas a la Gran Final por victoria (cada partida la gana uno) y games: partidas de esa ronda
+            1: { directas: 5, upper1: [5, 20], lower1Jug: 60, lower1: 10, upper2: [5, 20], lower2: 10, lower2aL3: 10, l2Extra: 5, upper3: [10, 15], lower3: 4, lcq: 30, lcqGF: 1,
+                 win: { U1: [5, 5], U2: [5, 5], U3: [5, 5] } },
+            2: { directas: 6, heats: 3, heatGF: 7, heatRepesca: 10, repescaGF: 3, win: { REP: [3, 3] } },
+            3: { directas: 6, heatGF: 7, entran: 7, lcq: 30, lcqGF: 3, win: { H1: [4, 4], H2: [4, 4], H3: [4, 4] } },
+            4: { directas: 20, topSemana: 3, heatGF: 7, lcq: 30, lcqGF: 3 },
+        },
+    },
 };
 
 export const SOLO_LOBBIES = Object.keys(FNCS).map(Number);   // a elegir al empezar una carrera
-export const DUO_LOBBIES = [16, 20, 24];                     // jugadores (8, 10 y 12 dúos)
+export const DUO_LOBBIES = [16, 20, 24, 30];                 // jugadores (8, 10, 12 y 15 dúos)
 export const DEFAULT_DUO_LOBBY = 24;
 
 const fncsOf = (L) => FNCS[L] || FNCS[20];
@@ -94,7 +108,7 @@ const SEMIS = {
             { ...W, id: 'U1', name: 'FNCS Upper 1', preset: 'FNCS_UPPER1', day: VIE, pr: 3, who: { table: [1, L] }, to: [['GF', u1gf], ['U2', u1up], ['L2', L - u1gf - u1up, 'down']] },
             { ...W, id: 'L1', name: 'FNCS Lower 1', preset: 'FNCS_LOWER1', day: VIE, pr: 2, who: { table: [L + 1, L + n.lower1Jug] }, to: [['U2', n.lower1], ['L2', n.lower1Jug - n.lower1, 'down']] },
             { ...W, id: 'U2', name: 'FNCS Upper 2', preset: 'FNCS_UPPER2', day: SAB, pr: 3, to: [['GF', u2gf], ['U3', u2up], ['L3', L - u2gf - u2up, 'down']] },
-            { ...W, id: 'L2', name: 'FNCS Lower 2', preset: 'FNCS_LOWER2', day: SAB, pr: 2, to: [['U3', n.lower2], ...(n.lower2aL3 ? [['L3', n.lower2aL3]] : [])] },
+            { ...W, id: 'L2', name: 'FNCS Lower 2', preset: 'FNCS_LOWER2', day: SAB, pr: 2, ...(n.l2Extra ? { who: { table: [L + n.lower1Jug + 1, L + n.lower1Jug + n.l2Extra] } } : {}), to: [['U3', n.lower2], ...(n.lower2aL3 ? [['L3', n.lower2aL3]] : [])] },
             { ...W, id: 'U3', name: 'FNCS Upper 3', preset: 'FNCS_UPPER3_REBOOT', day: DOM, pr: 3, to: [['GF', u3gf], ['L3', u3low, 'down']] },
             { ...W, id: 'L3', name: 'FNCS Lower 3', preset: 'FNCS_LOWER3', day: DOM, pr: 2, to: [['GF', n.lower3]] },
             ...LCQ(n),
@@ -130,7 +144,11 @@ export function qualifierRounds(L, option, w, week) {
 
 // Semifinales y LCQ
 export function semisRounds(L, format) {
-    return SEMIS[format](fncsOf(L).semis[format], L).map(r => ({ phase: 'SEMI', ...r }));
+    const n = fncsOf(L).semis[format];
+    return SEMIS[format](n, L).map(r => {
+        const w = n.win?.[r.id];
+        return { phase: 'SEMI', ...r, ...(w ? { winSeats: w[0], cfg: { ...(r.cfg || {}), maxGames: w[1] } } : {}) };
+    });
 }
 
 // Plazas directas: { n, weekTop }: los weekTop primeros de la última ronda de cada semana y, hasta n, la tabla

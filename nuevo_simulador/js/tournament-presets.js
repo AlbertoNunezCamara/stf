@@ -825,7 +825,27 @@ const SERIES_20 = (() => {
     return t;
 })();
 
+// Partidas de 30 (y 15 dúos): puntúan 150 jugadores. Tabla por puesto de la semana:
+//   R3 1-30: el 1º no suma, 600 el 2º y bajando hasta 400 · R2 31-90: de 350 a 155 · R1 91-150: 100, 75, 50 y 25 (de 15 en 15)
+// En dúos el puesto es el del dúo (R3 1-15 · R2 16-45 · R1 46-75): se usa el puesto equivalente de solos (x2).
+const SERIES_30 = (() => {
+    const t = { 1: 0 };
+    for (let r = 2; r <= 30; r++) t[r] = Math.round(600 - (r - 2) * 200 / 28);          // 600 ... 400
+    for (let r = 31; r <= 90; r++) t[r] = Math.round(350 - (r - 31) * 195 / 59);        // 350 ... 155
+    for (let r = 91; r <= 150; r++) t[r] = 100 - Math.floor((r - 91) / 15) * 25;        // 100, 75, 50, 25
+    return t;
+})();
+export const SERIES_30_TABLE = SERIES_30;
+
 export function calculateSeriesPoints(series, rank, lobby = 16) {
+    if (lobby === 30 && ['R3', 'R2', 'R1'].includes(series)) {
+        const lo = { R3: 1, R2: 31, R1: 91 }[series], hi = { R3: 30, R2: 90, R1: 150 }[series];
+        return rank >= lo && rank <= hi ? SERIES_30[rank] : 0;
+    }
+    if (lobby === 'D30' && ['R3', 'R2', 'R1'].includes(series)) {   // dúos: puesto del dúo -> puesto de solos
+        const lo = { R3: 1, R2: 16, R1: 46 }[series], hi = { R3: 15, R2: 45, R1: 75 }[series];
+        return rank >= lo && rank <= hi ? SERIES_30[rank === 1 ? 1 : rank * 2] : 0;
+    }
     if (lobby === 20 && ['R3', 'R2', 'R1'].includes(series)) {
         const lo = { R3: 1, R2: 21, R1: 61 }[series], hi = { R3: 20, R2: 60, R1: 100 }[series];
         return rank >= lo && rank <= hi ? SERIES_20[rank] : 0;
