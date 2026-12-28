@@ -65,9 +65,10 @@ export class KeyedDiff {
         for (const [k, m] of this.sent) c.sent.set(k, new Map(m));
         return c;
     }
-    diff(items, keyOf, fieldsOf = null) {
+    // all: la colección entera, si en items solo van los que hay que mirar
+    diff(items, keyOf, fieldsOf = null, all = null) {
         let ch = null;
-        const seen = new Set();
+        const seen = new Set(all ? all.map(it => String(keyOf(it))) : []);
         for (const it of items) {
             if (!it) continue;
             const key = String(keyOf(it));
@@ -79,12 +80,15 @@ export class KeyedDiff {
             const keys = fieldsOf ? fieldsOf(it) : Object.keys(it);
             for (const f of keys) {
                 if (this.skip.has(f)) continue;
-                const q = this.quant[f];
-                const e = enc(q ? q(it[f]) : it[f], 0);
+                const q = this.quant[f], v = q ? q(it[f]) : it[f], old = prev.get(f);
+                // (casi todo sigue igual: números, textos y sí/no se comparan tal cual, sin pasarlos a texto. Con miles de
+                // construcciones se iba en esto media partida; lo que es objeto o lista se apunta en texto, con un \0 delante)
+                if (v === old && v !== undefined) continue;
+                const e = enc(v, 0);
                 if (e === SKIP) continue;
-                const j = JSON.stringify(e);
-                if (j.length > MAX_FIELD) continue;
-                if (prev.get(f) !== j) { prev.set(f, j); (c || (c = {}))[f] = e; }
+                const j = e !== null && typeof e === 'object' ? '\0' + JSON.stringify(e) : e;
+                if (typeof j === 'string' && j.length > MAX_FIELD) continue;
+                if (old !== j) { prev.set(f, j); (c || (c = {}))[f] = e; }
             }
             for (const f of prev.keys()) {
                 if (it[f] === undefined) { prev.delete(f); c = c || {}; (c.$del || (c.$del = [])).push(f); }
@@ -94,6 +98,24 @@ export class KeyedDiff {
         let gone = null;
         for (const key of this.sent.keys()) if (!seen.has(key)) { (gone || (gone = [])).push(key); this.sent.delete(key); }
         return ch || gone ? { ch: ch || {}, gone: gone || [] } : null;
+    }
+}
+
+// Construcciones: al final hay miles y casi todas llevan rato quietas. Las terminadas en las que no ha cambiado nada de
+// lo que puede cambiar no se miran campo a campo (por si acaso, una de cada LOOK sí en cada paso)
+const LOOK = 20, MOVES = ['hp', 'max', 'hitAt', 'editAt', 'editBy', 'edit', 'rp', 'dir', 'openUntil', 'openFrom', 'phased', 'born', 't0'];
+export class PiecesDiff extends KeyedDiff {
+    constructor() { super(); this.rest = new WeakMap(); this.turn = 0; }
+    diff(items, keyOf) {
+        const look = [], t = this.turn++ % LOOK;
+        for (const q of items) {
+            const r = this.rest.get(q);
+            if (r && q.done && !q._edit && q.id % LOOK !== t && r.hp === q.hp && r.max === q.max && r.hitAt === q.hitAt && r.editAt === q.editAt && r.editBy === q.editBy
+                && r.edit === q.edit && r.rp === q.rp && r.dir === q.dir && r.openUntil === q.openUntil && r.openFrom === q.openFrom && r.phased === q.phased && r.born === q.born && r.t0 === q.t0) continue;
+            look.push(q);
+            if (q.done && !q._edit) { const o = {}; for (const f of MOVES) o[f] = q[f]; this.rest.set(q, o); } else if (r) this.rest.delete(q);
+        }
+        return super.diff(look, keyOf, null, items);
     }
 }
 

@@ -532,6 +532,14 @@ export class Match {
         if (k) this.runPart(Math.ceil(this.participants.length * (t - k.t0 + 12) / 42));
     }
     finishTick() { if (parts.has(this)) this.runPart(Infinity); }
+    // En un hilo (play/localWorker.js): el paso va seguido, de n en n jugadores, para poder atender entre medias lo que
+    // hace el jugador. Devuelve si el paso ya está entero
+    stepOn(n) {
+        const k = parts.get(this);
+        drawn.set(this, performance.now() + 250);
+        if (k) this.runPart(k.i + n);
+        return !parts.has(this);
+    }
     runPart(upTo) {
         const k = parts.get(this), clock = Date.now, cur = World._curMatch, all = this.participants;
         if (k.busy) return;

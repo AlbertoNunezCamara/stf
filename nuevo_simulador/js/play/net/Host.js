@@ -11,7 +11,8 @@
 import * as Human from '../Human.js';
 import { World } from '../../World.js';
 import * as Reload from '../../Reload.js';
-import { KeyedDiff, mapKey } from './Sync.js';
+import * as Duo from '../../ai/Duo.js';
+import { KeyedDiff, PiecesDiff, mapKey } from './Sync.js';
 
 export const GUEST_ID = 999998;
 // Una sala admite hasta 3 invitados, cada uno con su jugador. (999999 es el humano de este ordenador,
@@ -27,6 +28,8 @@ const UNDER_OK = new Set(['_lastHit', '_lastKill', '_lastKnock', '_swingAt', '_v
     '_buildAt', '_mantle', '_lastMuzzle', '_lastFarm', '_healTotal', '_healStart', '_impacts', '_shotSeq', '_slide', '_switchAt',
     '_editTarget', '_interact', '_pickAt', '_bloom', '_bloomAt', '_dryAt', '_edit',
     '_weak', '_critAt']);
+// (partida en un hilo de este mismo ordenador, play/localWorker.js: no hay red que ahorrar y va todo lo que se dibuja)
+export const seeAll = () => { for (const f of ['_airV', '_splash', '_lookAt', '_fall', '_landedAt']) UNDER_OK.add(f); };
 const playerFields = (p) => Object.keys(p).filter(f => f[0] !== '_' || UNDER_OK.has(f));
 const ints = (o) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k in o) r[k] = typeof o[k] === 'number' ? Math.floor(o[k]) : o[k]; return r; };
 
@@ -158,6 +161,7 @@ export class HostSession {
                 case 'dropSlot': Human.dropSlot(m, p, a[0], a[1]); break;
                 case 'dropAmmo': Human.dropAmmo(m, p, a[0], a[1]); break;
                 case 'dropMat': Human.dropMat(m, p, a[0], a[1]); break;
+                case 'order': { const t = Duo.order(m, p, a[0], { target: m.participants.find(q => q.id === a[1]) || null }); if (t) this.feed(t); break; }   // (al compañero bot)
                 case 'finishSelf': if (Reload.canFinishSelf(m, p)) Reload.finishSelf(m, p); break;   // Reload: rematarse derribado
             }
         } catch (e) { console.error('[red] orden del invitado', c.n, e); }
@@ -175,7 +179,7 @@ class Diffs {
         const team = (t) => t && { id: t.id, totalPoints: t.totalPoints, matchId: match.id, matchHistory: t.matchHistory.filter(h => h.matchId === match.id) };
         this.pDiff = new KeyedDiff(PLAYER_SKIP, { materials: ints, teamRef: team });
         this.mDiff = new KeyedDiff();
-        this.bDiff = new KeyedDiff();
+        this.bDiff = new PiecesDiff();
         this.lDiff = new KeyedDiff();
         this.cDiff = new KeyedDiff();
         this.wDiff = new KeyedDiff();

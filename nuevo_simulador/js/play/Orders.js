@@ -9,7 +9,6 @@
 import * as Human from './Human.js';
 import * as Controls from './controls.js';
 import * as Duo from '../ai/Duo.js';
-import { World } from '../World.js';
 
 const OPTIONS = [
     { id: 'come', label: 'Ven conmigo', icon: '⇲' },
@@ -96,6 +95,7 @@ export function install(matchOf, humanOf, view) {
             if (!t) { feed('Apunta a un rival para marcárselo a tu compañero'); return; }
             extra.target = t;
         }
+        if (h.netSend) return h.netSend('order', [o.id, extra.target ? extra.target.id : null]);   // (la partida va en otro sitio)
         const msg = Duo.order(match, h, o.id, extra);
         if (msg) feed(msg);
     }
@@ -163,16 +163,7 @@ export function install(matchOf, humanOf, view) {
     setInterval(() => {
         const match = getMatch(), h = getHuman();
         if (!match || !h || h.team == null) return;
-        const m = h.teammate;
-        // Saltar contigo: si saltas a mano, tu compañero salta a la vez y cae donde caes tú
-        if (m && m.alive && !h.inBus && !h.autoDrop) {
-            if (m.inBus) m.jumpProgress = 0;
-            else if (m.isFlying) {
-                const w = !h.isFlying && World.nearestWalkable ? World.nearestWalkable(h.x + 0.4, h.y + 0.4, 4) : null;
-                m.finalTargetX = w ? w.x : h.x + 0.4; m.finalTargetY = w ? w.y : h.y + 0.4;
-                m.targetX = m.finalTargetX; m.targetY = m.finalTargetY; m._landingSnapped = true;
-            }
-        }
+        if (!h.netSend) Human.dropTogether(h);
         syncRevive();
         const bd = match._boards && match._boards[h.team];
         if (!bd) return;

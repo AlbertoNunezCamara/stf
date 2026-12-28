@@ -13,6 +13,7 @@ import { initOnline } from './net/online.js';
 import { Team } from '../Team.js';
 import { reloadRules } from '../reloadRules.js';
 import { gpuNotice } from '../gpuNotice.js';
+import * as LocalGame from './localGame.js';
 
 const HUMAN_ID = 999999;
 const BOTS = 15;                 // (por defecto: el jugador elige cuántos hay en la partida)
@@ -28,6 +29,7 @@ let match = null, human = null, view = null, loop = null, ended = false;
 // Partida online (js/play/net/): net.host = este navegador ejecuta la partida y la manda (sala de hasta 3 invitados);
 // net.guest = este navegador solo la recibe y dibuja (no llama a match.update)
 const net = { host: null, guest: null };
+let local = null;                // la partida va en otro hilo (localGame.js) y aquí hay una copia
 
 // La partida usa el objeto global del torneo para registrar bajas: aquí basta con un sustituto
 window.sim = {
@@ -59,9 +61,16 @@ async function boot() {
     showMode();   // (ya con las reglas del editor de mundo)
     setStatus('');
     $('play').disabled = false;
+    LocalGame.prepare();   // (el hilo de la partida, mientras estás en el menú)
 }
 
-function startMatch() {
+let entering = false;
+async function startMatch() {
+    if (entering || match) return;
+    entering = true;
+    try { await enter(); } finally { entering = false; }
+}
+async function enter() {
     if (net.guest) return;   // en una sala como invitado, la partida la empieza el anfitrión
     const name = ($('name').value || '').trim().slice(0, 18) || 'Tú';
     try { localStorage.setItem('stf_play_name', name); } catch (e) { /* sin almacenamiento */ }
@@ -91,14 +100,41 @@ function startMatch() {
     }
     const reload = $('mode-reload').checked;   // modo Reload: se muere y se vuelve (js/Reload.js)
     try { localStorage.setItem('stf_play_mode', reload ? 'reload' : ''); } catch (e) { /* nada */ }
+    // (con invitados en la sala, la partida va en la página, como siempre)
+    if (!guestData.length) {
+        setStatus('Preparando la partida…');
+        const ok = await LocalGame.prepare();
+        setStatus('');
+        if (net.guest) return;
+        if (ok) {
+            window.sim.startTime = Date.now();
+            local = LocalGame.begin({
+                records, me: HUMAN_ID, teams, scoring, reload, onLog: (t) => window.sim.logGlobal(t), onStart: enterLocal,
+                sim: { maxGames: 1, maxTime: 0, startTime: window.sim.startTime, isPaused: false, lobbyType: 'open' },
+                onFeed: (t) => view.pushFeed(t), onTakeOver: (playing) => { local = null; if (!playing) startMatch(); },
+            });
+            return;
+        }
+    }
     match = createMatch({ id: 1, players, allPlayers: players, scoring, rebootMode: false, teams, reload });
     human = match.participants.find(p => p.id === HUMAN_ID);
     Human.makeHuman(human);
-    if (net.host && net.host.guest) net.host.begin(match, { hostId: HUMAN_ID, records });
-    // La cámara empieza mirando en la dirección del dirigible
+    if (guestData.length) net.host.begin(match, { hostId: HUMAN_ID, records });
+    lookAhead();
+    beginPlay();
+}
+
+// La cámara empieza mirando en la dirección del dirigible
+function lookAhead() {
     const b = match.bus;
     view.look.yaw = Math.atan2(-(b.endX - b.startX), -(b.endY - b.startY));
     view.look.pitch = -0.35;
+}
+// La partida va en el hilo: aquí, su copia (localGame.js)
+function enterLocal(m, me) {
+    match = m;
+    human = me;
+    lookAhead();
     beginPlay();
 }
 
@@ -115,16 +151,14 @@ function beginPlay() {
 function enterGuestMatch(m, me) {
     match = m;
     human = me;
-    const b = match.bus;
-    view.look.yaw = Math.atan2(-(b.endX - b.startX), -(b.endY - b.startY));
-    view.look.pitch = -0.35;
+    lookAhead();
     $('again').textContent = '↻ Volver al menú';
     beginPlay();
 }
 
 function tick() {
     if (!match) return;
-    if (!net.guest) {
+    if (!net.guest && !local) {
         try { match.update(); } catch (e) { console.error(e); }
         if (net.host) net.host.tick();
     }
@@ -198,7 +232,7 @@ renderKeys();
 Controls.onChange(renderKeys);
 $('controls').addEventListener('click', () => Controls.openControls());
 // Acceso desde la consola (depuración)
-window.__play = { get match() { return match; }, get human() { return human; }, get view() { return view; }, net };
+window.__play = { get match() { return match; }, get human() { return human; }, get view() { return view; }, get local() { return local; }, net };
 initOnline(net, {
     match: () => match,
     name: () => ($('name').value || '').trim().slice(0, 18) || 'Invitado',

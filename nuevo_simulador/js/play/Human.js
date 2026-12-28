@@ -1305,6 +1305,18 @@ export function setReviving(match, p, on) {
     p.isRebooting = !!van;
 }
 
+// Dúo: si saltas a mano, tu compañero bot salta a la vez y cae donde caes tú (Orders.js; localWorker.js)
+export function dropTogether(h) {
+    const m = h.teammate;
+    if (!m || !m.alive || h.inBus || h.autoDrop) return;
+    if (m.inBus) m.jumpProgress = 0;
+    else if (m.isFlying) {
+        const w = !h.isFlying && World.nearestWalkable ? World.nearestWalkable(h.x + 0.4, h.y + 0.4, 4) : null;
+        m.finalTargetX = w ? w.x : h.x + 0.4; m.finalTargetY = w ? w.y : h.y + 0.4;
+        m.targetX = m.finalTargetX; m.targetY = m.finalTargetY; m._landingSnapped = true;
+    }
+}
+
 // Coger a cuestas al derribado que tienes delante (compañero o rival), o soltar al que llevas (Carry.js)
 export const carryTarget = (match, p) => Carry.target(match, p, (x, y, d) => facing(p, x, y, d));
 export function carry(match, p) {

@@ -88,7 +88,7 @@ export class GuestSession {
         if (!this.samples.length) this.off = Date.now() - msg.now;
         const players = msg.roster.map(j => new Player(j));
         if (window.sim) window.sim.allPlayers = players;
-        const match = createMatch({ id: 1, players, allPlayers: players, scoring: msg.scoring, rebootMode: false, teams: null, reload: !!msg.reload });
+        const match = this.copyOf(msg, players);
         // Reload: las reglas del anfitrión, no las del mundo de este ordenador (vidas, esperas y demás llegan por jugador)
         if (msg.reload) match.reload = { rules: msg.reload.rules, cutPhase: msg.reload.cutPhase, off: !!msg.reload.off };
         this.byId = new Map(match.participants.map(p => [String(p.id), p]));
@@ -119,6 +119,7 @@ export class GuestSession {
         this.onStart(match, me);
     }
 
+    copyOf(msg, players) { return createMatch({ id: 1, players, allPlayers: players, scoring: msg.scoring, rebootMode: false, teams: null, reload: !!msg.reload }); }
     ctx() { return { off: this.off, player: (id) => this.byId.get(String(id)) }; }
 
     apply(s) {
@@ -141,7 +142,7 @@ export class GuestSession {
             if (match.phaseIndex === -1) Builds.clearLater(match);   // (en torneo el anfitrión ya no manda más: la limpieza del minuto, aquí también)
         }
         if (s.alive) match.alivePlayers = s.alive.map(id => this.byId.get(String(id))).filter(Boolean);
-        if (s.B) { applyColl(this.builds, s.B, ctx); match.builds = [...this.builds.values()]; }   // array nuevo: Builds reindexa
+        if (s.B) this.applyBuilds(s.B, ctx);
         if (s.L) { applyColl(this.loot, s.L, ctx); match.floorLoot = [...this.loot.values()]; }
         if (s.C) {
             const before = this.chests.size;
@@ -153,6 +154,17 @@ export class GuestSession {
         if (s.O) this.applyObjects(s.O);
         // Se le acabó lo que tenía en la mano (lo decide el anfitrión): a la piqueta
         if (me.held !== 'PICKAXE' && me.inventory && !me.inventory[me.held] && !me.isHealing) me.held = 'PICKAXE';
+    }
+
+    // Construcciones: las que cambian, en su sitio, y las nuevas y las rotas, una a una (al final hay miles: rehacer la
+    // lista y su índice 20 veces por segundo costaba más que dibujarlas)
+    applyBuilds(B, ctx) {
+        const match = this.match, mine = this.builds;
+        const fresh = Object.keys(B.ch).filter(k => !mine.has(k)), gone = B.gone.filter(k => mine.has(k)).map(k => mine.get(k));
+        applyColl(mine, B, ctx);
+        if (!match.builds || fresh.length + gone.length > 60) { match.builds = [...mine.values()]; return; }   // (array nuevo: Builds reindexa)
+        for (const q of gone) Builds.dropPiece(match, q);
+        for (const k of fresh) Builds.addPiece(match, mine.get(k));
     }
 
     // Reload: vuelve a caer del cielo (sitio, altura, vida y botín ya los ha puesto la instantánea). Lo que

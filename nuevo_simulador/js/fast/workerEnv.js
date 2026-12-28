@@ -19,7 +19,7 @@ export function receiveWorld(L, channel) {
     self.postMessage({ t: 'listening' });
 }
 
-function mount(L, c) {
+export function mount(L, c) {
     L.copy.applyTables(L.CU, c.tables);
     Object.assign(L.Loot.MAG_SIZE, c.mag);
     const W = L.restoreWorld(c.world, L.copy.groundFrom(c.ground));

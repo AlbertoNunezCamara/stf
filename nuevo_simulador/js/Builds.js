@@ -93,6 +93,13 @@ function unregister(I, q) {
         if (!arr.length) I.tiles.delete(k);
     }
 }
+// Partida que llega de fuera (net/Guest.js): poner y quitar piezas de la lista sin volver a apuntarlas todas
+export function addPiece(match, q) { const I = ix(match); match.builds.push(q); register(I, q); }
+export function dropPiece(match, q) {
+    const I = ix(match), i = match.builds.indexOf(q);
+    if (i >= 0) match.builds.splice(i, 1);
+    unregister(I, q);
+}
 const NONE = [];
 const piecesIn = (I, gx, gy) => I.tiles.get(tKey(gx, gy)) || NONE;
 export const piecesAt = (match, gx, gy) => piecesIn(ix(match), gx, gy);   // piezas que tocan una casilla
