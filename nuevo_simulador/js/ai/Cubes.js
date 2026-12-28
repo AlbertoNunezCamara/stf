@@ -135,10 +135,13 @@ export function rotate(match, p, b, r, now, edge) {
     // verdad: si entre montar, editar y gente en medio va más lento de lo que pensaba, sale corriendo antes)
     const on = active(p, now), V = on && p._cwV ? p._cwV : (p._cwV = { x: p.x, y: p.y, t: now }), el = now - V.t;
     const pace = el > 2000 ? clamp(hyp(p.x, p.y, V.x, V.y) / el * 1000, 0.08, 0.3 + s * 0.12) : 0.24 + s * 0.08;
-    const spare = on ? 3000 : 5500, at = (k) => edge(p.x + (r.x - p.x) * k, p.y + (r.y - p.y) * k) - d * k / pace * 1000;
+    const roll = Phase.isMoving(match) && match.phaseState === 'CLOSING' ? 2500 : 0;   // (la zona viene detrás y no espera)
+    const spare = (on ? 3000 : 5500) + roll, at = (k) => edge(p.x + (r.x - p.x) * k, p.y + (r.y - p.y) * k) - d * k / pace * 1000;
     if (d < 0.4 || edge(p.x, p.y) < spare || at(0.35) < spare || at(1) < spare) { if (on) { dbg('CUBO deja: no llega'); stop(p, now, 5000); } return null; }
     if (on) return walk(match, p, r.x, r.y, now);
-    if (d > 9 || (p.totalMaterials || 0) < Math.min(260, d / T * 14)) return null;   // (materiales para llegar)
+    // (materiales para llegar así y que le queden para la siguiente: cada casilla son unos 60. Si está lejos, primero
+    // corre, y de cubo en cubo solo lo último)
+    if (d > 9 || (p.totalMaterials || 0) < Math.min(260, d / T * 14) || (Phase.stage(match) <= 5 && (p.totalMaterials || 0) - d / T * 40 < 60 + s * 60)) return null;
     if (heat(p, b, now) < 0.4 || !wants(p, b, now, 0)) return null;
     if (!p._cw) { dbg('CUBO rota'); say(b, now, 'Rota de cubo en cubo: hace la casilla de al lado, pasa y cierra'); }
     return walk(match, p, r.x, r.y, now);

@@ -19,6 +19,7 @@ import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
+import * as Calm from './Calm.js';
 import * as Priority from './Priority.js';
 import * as High from './High.js';
 import * as Control from './Control.js';
@@ -187,6 +188,8 @@ function choose(match, p, b, now, H) {
     const agr = clamp(st(p, 'aggression') + (b.tilt || 0) * 0.3), wit = st(p, 'fightPick') * 0.5 + st(p, 'gameSense') * 0.5;
     const M = mood(match, p, b, now, H.inNext), need = hunger(p), rot = c.rot;
     const go = rot && hyp(p.x, p.y, rot.x, rot.y), urg = clamp(1 - (H.edge(p.x, p.y) - 1000) / 4500);   // (disparar andando no le frena: solo cuenta la tormenta encima)
+    // (mientras quepan todos, abrir el cubo para darle a uno es enseñarse a los demás: se aguanta para lo último)
+    const still = late && Phase.roomy(match) ? Calm.peace(match, p, now) : 0;
     let best = null, bv = 0;
     for (const m of b.mem.values()) {
         const e = m.ref;
@@ -215,6 +218,7 @@ function choose(match, p, b, now, H) {
         // (los que eligen bien miran lo que cuesta tirar esa pared)
         if (!own) v -= clamp((Targets.wallSecs(p, s.piece, d) - 1.2) / 3) * 0.2 * (0.4 + wit);
         if (!late && !(heal || est < 100)) continue;
+        v -= still * (way || est < 60 ? 0.15 : 0.5);
         v += (rnd() - 0.5) * 0.25;
         if (v > bv) { bv = v; best = { m, e, d, heal, est, way, storm, cut, own }; }
     }
@@ -261,7 +265,7 @@ export function goals(match, p, b, c, add, now, H) {
         let near = 0;
         for (const o of b.mem.values()) if (o !== m && o.ref.alive && !o.ref.isKnocked && o.by !== 'intuición' && now - o.t < 3000 && (p.team == null || o.ref.team !== p.team) && hyp(o.x, o.y, e.x, e.y) < 3) near++;
         let v = 0.28 + (on ? 0.35 : 0) + win + need * 0.3 + L * 0.3 + agr * 0.18 + clamp((hp - est) / 200, -0.3, 0.3) * 0.5 + (p.inventory.shotgun ? 0.08 : -0.3)
-            - near * (0.03 + pick * 0.06) - M.calm * 0.35 + M.press * 0.25 - urg * 0.4 - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
+            - near * (0.03 + pick * 0.06) - M.calm * 0.35 + M.press * 0.25 - urg * 0.4 - (Phase.roomy(match) ? Calm.peace(match, p, now) * 0.4 : 0) - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
         if (on && in0 && H.edge(e.x, e.y) > 3500 && d < 2.6) v = Math.max(v, 1.15 + agr * 0.15 + L * 0.1 - clamp((100 - hp) / 60) * 0.3);
         if (v > bv) { bv = v; best = { e, m, heal, rel, dr, est, need, dz }; }
     }

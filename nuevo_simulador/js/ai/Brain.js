@@ -472,6 +472,17 @@ function wantRotation(match, p, b) {
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
     // El segundo círculo, si ha leído un Vigía (ai/Vigia.js): rota pensando en él
     if (b.rot && b.rot.key === key && Priority.taken(match, p, b, b.rot, Date.now())) b.rot = null;   // (le han cogido el sitio: ai/Priority.js)
+    // Llega pronto: no se queda en la entrada, se abre hacia el lado muerto (en dúo lo dice el que marca la rotación)
+    if (b.rot && b.rot.key === key && !b.rot.wide && !b.rot.ahead && b.rot.by === p.id) {
+        const W = Priority.widen(match, p, b, key, Date.now());
+        if (W) {
+            const w = World.nearestWalkable(W.x, W.y, 2) || W;
+            b.rot = { ...b.rot, x: w.x, y: w.y, x0: w.x, y0: w.y, wide: true };
+            const bd = boardOf(match, p);
+            if (bd && bd.rot && bd.rot.key === key) bd.rot = b.rot;
+            return b.rot;
+        }
+    }
     const F = Vigia.foreseen(match, p), mb = !F && boardOf(match, p), told = !!(mb && mb.rot && mb.rot.key === key && mb.rot.seen && p.teammate && p.teammate.alive);
     if (b.rot && b.rot.key === key && !moving && !!b.rot.seen === (!!F || told)) return b.rot;
     // Rompiendo la pared de otro para entrar: acaba esa. (Si cambiaba de sitio a cada momento, empezaba con otra pared
@@ -616,7 +627,7 @@ function freeEntry(match, p, b, now) {
     const w = p._blockWall;
     if (!w || w.static || Builds.isMine(w, p) || now - (p._blockLast || 0) > 400) return b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4 ? b.entry : null;
     const smart = (st(p, 'positioning') + st(p, 'survival')) / 2;
-    if (now - (p._blockSince || now) < 250 + (1 - smart) * 1500) return null;
+    if (now - (p._blockSince || now) < (250 + (1 - smart) * 1500) * (Phase.isMoving(match) && match.phaseState === 'CLOSING' ? 0.5 : 1)) return null;
     if (b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4) return b.entry;
     const s = match.storm;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -939,7 +950,7 @@ export function think(match, p, now) {
     if (rot) {
         const dRot = hyp(p.x, p.y, rot.x, rot.y);
         const held = b.goal && b.goal.type === 'HOLD' && !b.goal.done;                   // (ya encajado: no se va por moverse un paso)
-        const there = dRot < (held ? 1.9 : 1.2) && (phase < 4 || rot.ahead || tCatch > (held ? 2500 : 3500));   // (cerca de su sitio pero con la tormenta encima: aún no ha llegado)
+        const there = dRot < (held ? 1.9 : 1.2) && (phase < 4 || rot.ahead || tCatch > (rot.lead ? Lead.leave(match, p) * (held ? 0.8 : 1) : held ? 2500 : 3500));   // (cerca de su sitio pero con la tormenta encima: aún no ha llegado)
         let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
         if (rot.seen && !there && rot.by === p.id) sc += Vigia.pull(match, p, now);   // (sabe dónde será la siguiente: se adelanta)
@@ -949,15 +960,17 @@ export function think(match, p, now) {
         if (!there && !inStorm && rawSlack > 20000 && (b.goal && (b.goal.type === 'FARM' || b.goal.type === 'LOOT'))) {
             sc *= 0.55;
         }
+        // (zona que se mueve y el borde de atrás a punto de llegarle: se va ya, esté en lo que esté)
+        if (!there && !rot.ahead && Phase.isMoving(match) && match.phaseState === 'CLOSING' && tCatch < 5000) sc += clamp((5000 - tCatch) / 2500) * (0.3 + surv * 0.4);
         const psh = !there ? Priority.push(match, p, rot, now) : 0;
         if (psh) sc += psh * (needyNow(p) ? 0.12 : 0.34);   // (no se queda en la raya: ai/Priority.js)
-        const why = psh > 0.4 ? 'Se mete más adentro: en la raya se pelea todo el mundo' : rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
+        const why = rot.wide && psh ? 'Ha llegado pronto: sigue hasta el lado con menos gente' : psh > 0.4 ? 'Se mete más adentro: en la raya se pelea todo el mundo' : rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
             : rot.ahead ? 'Va bien de vida: se adelanta a la zona para coger sitio'
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? 3500 : 6000 + (phase >= 5 ? 4000 : 0)) * (held ? 0.65 : 1);
+        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? Lead.leave(match, p) : 6000 + (phase >= 5 ? 4000 : 0)) * (held ? 0.65 : 1);
         if (there && rot.ahead) add('HOLD', 0.75, { x: rot.x, y: rot.y, why: 'Ha cogido sitio antes que nadie: espera a que llegue la zona' });
         if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', (rot.lead ? 0.5 : 0.32) + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
@@ -1119,7 +1132,8 @@ export function think(match, p, now) {
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
         const ht = Heal.timing(match, p, b, { inStorm, hpT: hpS, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
         const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpS);
-        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpS)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpS)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpS)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpS)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpS)}/${Math.round(maxHP)})` });
+        const mend = Priority.mend(match, p, c, inNextZone(match, p.x, p.y), nearest && memVisible(nearest, now) ? nd : Infinity, now);
+        add('HEAL', sc + bRot + mend + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpS)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpS)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpS)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpS)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpS)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -1267,7 +1281,8 @@ export function think(match, p, now) {
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
     const av = b.avoid;
-    if (av && now < av.until && av.e.alive && !av.e.isKnocked) {
+    // (en las últimas zonas, apartarse es seguir hacia su sitio, no dar la vuelta)
+    if (av && !(Phase.stage(match) >= 4 && rot && hyp(p.x, p.y, rot.x, rot.y) > 0.8) && now < av.until && av.e.alive && !av.e.isKnocked) {
         const am = b.mem.get(av.e.id);
         if (am && hyp(p.x, p.y, am.x, am.y) < 9) add('DISENGAGE', 0.75 + st(p, 'survival') * 0.25 - st(p, 'aggression') * 0.2 - c.rotUrgency * 0.3, { target: av.e, why: `Se cruza con ${av.e.nombre} de cerca: no le compensa la pelea, se aparta` });
     }
@@ -1853,7 +1868,9 @@ function actInner(match, p, now) {
         const cau = caution(match, p) * (Phase.stage(match) >= 3 ? 1 : 0.7);
         const em = threat && threat.brain && threat.brain.mem.get(p.id);
         const mutual = em && memVisible(em, now) && td < 4.5 * (1 - cau * 0.75);
-        const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
+        // Últimas zonas, mientras quepan todos: de paso solo se tira al que se le echa encima o al que puede rematar
+        const crammed = Phase.stage(match) >= 4 && Phase.roomy(match) && !(((b.ctx && b.ctx.surge) || 0) > 0.3), pass = crammed && (g.type === 'ROTATE' || g.type === 'PAIR') && st(p, 'gameSense') + st(p, 'survival') > 0.7;
+        const close = threat && !(pass && td > 0.7 && threat.shootTarget !== p && !LowHp.finishable(p, threat)) && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
         const moving = g.type === 'ROTATE' || g.type === 'VIGIA' || (g.type === 'PAIR' && p._pairGo) || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(p, att));
         let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
@@ -1862,8 +1879,9 @@ function actInner(match, p, now) {
         if (cand && cand !== att && (Calm.truce(match, p, b, cand, now) || !closeCall(match, p, b, cand, td, now))) cand = null;
         // Rotando se topan los dos a tiro de escopeta y el otro también le ha visto: aquí no hay "sigo a lo
         // mío"; el que dispara primero suele ganar (los que leen bien la pelea lo saben)
-        if (!cand && moving && threat && td < 2.2 && em && memVisible(em, now) && hasGun(p) && !Calm.truce(match, p, b, threat, now)) {
-            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < (0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3) * (1 - Calm.peace(match, p, now) * 0.35) };
+        // (en las últimas zonas, mientras quepan todos, siempre hay alguien a esa distancia: solo si se le echa encima)
+        if (!cand && moving && threat && td < (crammed ? 0.9 : 2.2) && em && memVisible(em, now) && hasGun(p) && !Calm.truce(match, p, b, threat, now)) {
+            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < (0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3) * (1 - Calm.peace(match, p, now) * (Phase.stage(match) >= 3 ? 0.8 : 0.35)) };
             if (b.meetGun.yes) cand = threat;
         }
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
@@ -1895,6 +1913,7 @@ function actInner(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
+            throughHouse(match, p, b, r, now);
             if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             if (Pair.wait(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             { const cw = Cubes.rotate(match, p, b, r, now, (x, y) => stormEdgeTime(match, x, y, now)); if (cw) return cw; }   // de cubo en cubo (ai/Cubes.js)
@@ -2147,6 +2166,16 @@ function underFire(match, p, b, now, threat) {
 // Rotar por coberturas: si un rival conocido (visto hace poco, a tiro) tiene línea de visión con
 // él y va a campo abierto, va a la siguiente cobertura que quede de camino (los que rotan y se
 // posicionan bien casi siempre; con mucha prisa, recto)
+// La zona se mueve, le pilla dentro de una casa y la puerta da a la tormenta: dar la vuelta por ella es salir por detrás.
+// Rompe la pared que mira a donde va (los que leen bien la zona lo ven antes)
+function throughHouse(match, p, b, r, now) {
+    if (!World.ready || !Phase.isMoving(match) || match.phaseState !== 'CLOSING' || !World.isIndoor(p.x, p.y) || (p._forceOut && now < p._forceOut.until)) return;
+    if (!p.inStorm && ((b.ctx && b.ctx.tCatch) || 0) > 3000 + st(p, 'positioning') * 6000) return;
+    const w = World.steer(p, r.x, r.y, now, r.z), dx = r.x - p.x, dy = r.y - p.y;
+    if (!w || (w.x - p.x) * dx + (w.y - p.y) * dy > 0) return;    // (la puerta le pilla de camino)
+    p._forceOut = { until: now + 3000 };
+    p._nav = null; p._enter = null; p._bRoute = null;
+}
 function coverHop(match, p, b, r, now, inZone) {
     if (!World.ready || (b.ctx && b.ctx.rotUrgency > 0.75)) { b.hop = null; return null; }
     const H = b.hop;
@@ -2325,7 +2354,7 @@ function movingAway(e, p) {
 // más, pero tampoco a cualquiera. Fuera de grands o más tarde, como siempre (true)
 function closeCall(match, p, b, e, d, now) {
     const pz = Calm.peace(match, p, now);                         // (también en un abierto: con nivel, no renta)
-    if ((match.lobbyType !== 'closed' && pz < 0.35) || Phase.stage(match) > 4 || e.isKnocked) return true;
+    if ((match.lobbyType !== 'closed' && pz < 0.35) || !Phase.roomy(match) || e.isKnocked) return true;
     const k = b.close;
     if (k && k.id === e.id && now < k.until) return k.yes;
     const pick = st(p, 'fightPick'), agr = st(p, 'aggression');
@@ -2338,7 +2367,7 @@ function closeCall(match, p, b, e, d, now) {
     if (unawareOf(e, p, now)) adv += 0.25;                        // (no le ha visto: primeras balas gratis)
     if (!hasGun(e)) adv += 0.4;
     // Lo que se juega: en grands, morir pronto cuesta muchos puntos (los que leen la partida lo pesan más)
-    const stake = (match.lobbyType === 'closed' ? 0.18 : 0.05) + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1 + pz * 0.14;
+    const stake = (match.lobbyType === 'closed' ? 0.18 : 0.05) + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1 + pz * (Phase.stage(match) >= 4 ? 0.4 : 0.14);   // (en las últimas, pararse con uno es dejar que te den los demás)
     const yes = adv * (0.7 + pick * 0.8) + agr * 0.22 - stake > 0;
     b.close = { id: e.id, until: now + 3000 + rnd() * 2000, yes };
     if (!yes) {
@@ -2365,6 +2394,8 @@ function openOnPasser(match, p, b, e, d, now) {
     // (y más si él mismo está tapado)
     if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0);
     w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1) - (hurt ? 0 : Calm.peace(match, p, now) * 0.25);
+    // (últimas zonas con sitio para todos: abrir a uno que pasa es que te vean los otros diez)
+    if (Phase.stage(match) >= 4 && !LowHp.finishable(p, e)) w -= Calm.peace(match, p, now) * 0.5 * (1 - sg);
     if (Calm.truce(match, p, b, e, now)) w -= 0.8;
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;

@@ -607,7 +607,7 @@ export class MatchPlayer {
                 this.rotation = this.rotation + delta * (tight || spin ? 1 : nearGoal ? 0.5 : 0.1);
                 // (al cofre o a por algo del suelo se llega corriendo, sin ir frenando desde once metros antes)
                 const grab = !!(this.brain && this.brain.goal && (this.brain.goal.type === 'LOOT' || this.brain.goal.type === 'PICKUP')) && !this.isHealing;
-                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= grab ? 0.6 : 0.35;   // giro cerrado: frena
+                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= grab ? 0.6 : this._zoneRush || this.inStorm ? 0.75 : 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
                 moveSpeed *= Gaze.pace(this, angle);   // (encarado y yendo hacia atrás, más despacio: ai/Gaze.js)
@@ -620,7 +620,8 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin || grab ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                // (con la zona encima el punto al que va es solo el siguiente del camino: no se frena en cada uno)
+                const slowRadius = spin || grab ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo || this._zoneRush || this.inStorm ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
