@@ -39,7 +39,7 @@ const BRAIN = `
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg
     rotCoverAt rotCoverTile rotCoverSaid hideSaid healSaid entry entrySaid duckSaid tagged burstPause raidCd
     sgCutSaid peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read aw skip nudge nudgeCd disBox dryUntil mateTrail mateDo
-    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane hiShot siege siegeSaid gapSeen mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN rotU rotAt brk preBox`.trim().split(/\s+/);
+    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane prio hiShot siege siegeSaid gapSeen mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN rotU rotAt brk preBox`.trim().split(/\s+/);
 
 const declare = (o, list) => { for (const k of list) if (!(k in o)) o[k] = undefined; return o; };
 export const shapePlayer = (p) => declare(p, PLAYER);

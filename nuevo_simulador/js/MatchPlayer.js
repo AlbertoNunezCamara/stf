@@ -16,6 +16,7 @@ import * as Landing from './ai/Landing.js';
 import * as Respawn from './ai/Respawn.js';
 import * as Escape from './ai/Escape.js';
 import * as Phase from './ai/Phase.js';
+import * as Priority from './ai/Priority.js';
 import * as Doors from './ai/Doors.js';
 import * as Carry from './Carry.js';
 import * as Loot from './Loot.js';
@@ -604,7 +605,9 @@ export class MatchPlayer {
                 // quedaba orbitando alrededor del punto, dando vueltas sin llegar nunca)
                 const nearGoal = d < 2.5;
                 this.rotation = this.rotation + delta * (tight || spin ? 1 : nearGoal ? 0.5 : 0.1);
-                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= 0.35;   // giro cerrado: frena
+                // (al cofre o a por algo del suelo se llega corriendo, sin ir frenando desde once metros antes)
+                const grab = !!(this.brain && this.brain.goal && (this.brain.goal.type === 'LOOT' || this.brain.goal.type === 'PICKUP')) && !this.isHealing;
+                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= grab ? 0.6 : 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
                 moveSpeed *= Gaze.pace(this, angle);   // (encarado y yendo hacia atrás, más despacio: ai/Gaze.js)
@@ -617,7 +620,7 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                const slowRadius = spin || grab ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -978,7 +981,7 @@ export class MatchPlayer {
         if (Builds.isMine(wall, this)) {
             // Edita una puerta de verdad (ai/Edits.js); si no hay forma, la rodea o la rompe.
             // Si la puerta no le sale (lleva un rato), la quita del todo: editada entera
-            if (blocked > (rush ? 150 + (1 - Builds.stat(this, 'build')) * 350 : 1500) && !wall.static) {
+            if (blocked > (rush ? 150 + (1 - Builds.stat(this, 'build')) * 350 : this.brain && Priority.busy(match, this, this.brain) ? 700 + (1 - Builds.stat(this, 'build')) * 800 : 1500) && !wall.static) {
                 this._exitWall = { ax: wall.ax, ex: wall.ex, ey: wall.ey, until: nowMs + 4000 };   // (que no la reponga al momento: Builds.place)
                 Builds.damage(match, wall, (wall.hp || 0) + 1);
                 this.buildAction = 'Quita su pared (no le salía la puerta)'; this.buildActionAt = nowMs;

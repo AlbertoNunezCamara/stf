@@ -320,6 +320,18 @@ export function bias(b, ch, d, nxt, cur) {
 // ---------- primero el loot ----------
 const OUT = new Set(['SURGE_POS', 'RAID', 'TAG', 'VIGIA']);
 const OUT_MS = 24000, BACK_MS = 45000;
+// Lo que se empieza se acaba: ir y volver entre el cofre, la zona y la torre es lo que más tiempo tira. Con la
+// tormenta quitando 1 por segundo aún se puede apurar; el que se organiza termina la casa y luego se va
+function settle(p, opts, loot, g, K, c) {
+    const plan = 0.4 + st(p, 'preparation') * 0.6, d = hyp(p.x, p.y, loot.x, loot.y), lack = clamp((FULL - K) / (FULL - 0.3));
+    const near = clamp(1 - d / 6);
+    if (g === 'LOOT') loot.score += (0.12 + near * 0.2) * plan;
+    for (const o of opts) {
+        if (o.type === 'ROTATE') o.score -= (g === 'LOOT' ? 0.25 + near * 0.25 : near * 0.25) * lack * plan * clamp(1.3 - c.rotUrgency);
+        else if (o.type === 'FARM') o.score -= g === 'FARM' ? 0 : (lack * 0.25 + near * 0.12) * plan;
+        else if (o.type === 'VIGIA') o.score += g === 'VIGIA' ? 0.15 * plan : g === 'LOOT' ? -(lack * 0.35 + near * 0.15) * plan : 0;
+    }
+}
 // Brain, con todas las opciones puntuadas: sin equipo no se vende el loot por el surge ni por la torre
 export function filter(match, p, b, opts, c, now) {
     if (Phase.stage(match) > 1 || match.phaseIndex < 0 || p.isHuman || c.inStorm) return;
@@ -329,6 +341,7 @@ export function filter(match, p, b, opts, c, now) {
     const g = b.goal && b.goal.type, out = OUT.has(g) && !(g === 'TAG' && !b.goal.approach);
     if (out) E.ms += dt;
     const K = kit(p);
+    if (loot) settle(p, opts, loot, g, K, c);
     if (K >= OK && !(loot && K < 0.75)) { E.ms = 0; E.block = 0; return; }
     if (!loot) return;                                       // (no queda nada que abrir: que haga lo que pueda)
     const done = Surge.dealtOf(match, p) > 0;                // (el mínimo del surge ya está)

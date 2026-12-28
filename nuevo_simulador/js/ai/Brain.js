@@ -69,6 +69,7 @@ import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
 import { shapeBrain } from './shapes.js';
 import * as Early from './Early.js';
+import * as Priority from './Priority.js';
 import * as Calm from './Calm.js';
 import * as Respawn from './Respawn.js';
 import * as Marks from './Marks.js';
@@ -464,11 +465,13 @@ function inNextZone(match, x, y, k = 0.95) {
 }
 // (el sitio que quiere, y dónde puede estar ya sin morir en la tormenta: ai/Ahead.js)
 const planRotation = (match, p, b) => Ahead.settle(match, p, b, wantRotation(match, p, b), Date.now());
+const needyNow = (p) => !hasGun(p) || Early.short(p) > 0.2 || (p.totalMaterials || 0) < 150;
 function wantRotation(match, p, b) {
     const s = match.storm, phase = Phase.stage(match);
     const moving = Phase.isMoving(match);
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
     // El segundo círculo, si ha leído un Vigía (ai/Vigia.js): rota pensando en él
+    if (b.rot && b.rot.key === key && Priority.taken(match, p, b, b.rot, Date.now())) b.rot = null;   // (le han cogido el sitio: ai/Priority.js)
     const F = Vigia.foreseen(match, p), mb = !F && boardOf(match, p), told = !!(mb && mb.rot && mb.rot.key === key && mb.rot.seen && p.teammate && p.teammate.alive);
     if (b.rot && b.rot.key === key && !moving && !!b.rot.seen === (!!F || told)) return b.rot;
     // Rompiendo la pared de otro para entrar: acaba esa. (Si cambiaba de sitio a cada momento, empezaba con otra pared
@@ -515,7 +518,7 @@ function wantRotation(match, p, b) {
         const now = Date.now();
         const foes = [...b.mem.values()].filter(m => Hunch.weight(p, m, now, 15000) > 0);
         const dFoes = Danger.threats(p, b, now);
-        const pzR = phase <= 3 ? Calm.peace(match, p, now) : 0;     // (primeras zonas: cruzarse con gente solo quita)
+        const pzR = phase <= 4 ? Calm.peace(match, p, now) : 0;     // (primeras zonas: cruzarse con gente solo quita)
         const G = phase >= 1 && !moving && (!(p.teammate && p.teammate.alive) || pzR > 0.3) ? Foresee.gather(match, p, b, zx, zy, zr, now) : null;   // (por dónde vendrá la gente y dónde quedará hueco)
         if (foes.length || G) {
             let bestA = ang, bestC = Infinity;
@@ -548,7 +551,7 @@ function wantRotation(match, p, b) {
     // Zonas finales: el sitio que mejor le deja salga donde salga la siguiente (ai/Foresee.js)
     // (y en las primeras, la montaña que ya tenía marcada para ese lado: ai/Marks.js)
     const mk = le ? null : !moving && phase <= 3 ? Marks.pick(match, p, b, zx, zy, zr, Date.now()) : null;
-    const fs = le ? null : F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : mk || Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
+    const fs = le ? null : F ? Vigia.spot(match, p, b, F, zx, zy, zr, Date.now()) : mk || Foresee.spot(match, p, b, zx, zy, zr, tx, ty, Date.now()) || Priority.spot(match, p, b, zx, zy, zr, tx, ty, Date.now());
     if (fs) { tx = fs.x; ty = fs.y; }
     // Buen posicionamiento: busca altura dentro de la zona
     if (!fs && !le && pos > 0.55 && phase >= 2 && World.ready) {
@@ -946,7 +949,9 @@ export function think(match, p, now) {
         if (!there && !inStorm && rawSlack > 20000 && (b.goal && (b.goal.type === 'FARM' || b.goal.type === 'LOOT'))) {
             sc *= 0.55;
         }
-        const why = rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
+        const psh = !there ? Priority.push(match, p, rot, now) : 0;
+        if (psh) sc += psh * (needyNow(p) ? 0.12 : 0.34);   // (no se queda en la raya: ai/Priority.js)
+        const why = psh > 0.4 ? 'Se mete más adentro: en la raya se pelea todo el mundo' : rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
             : rot.ahead ? 'Va bien de vida: se adelanta a la zona para coger sitio'
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
@@ -993,7 +998,9 @@ export function think(match, p, now) {
             // Dúo: repartirse el spot (los del lado del compañero son suyos) y no ir al que ha pedido él
             // (lo que anda de verdad, por puertas y escaleras; el que no se sabe el sitio sube menos)
             const w = Early.travel(p, ch), dz = pz != null && typeof ch.z === 'number' ? Math.abs(ch.z - pz) : 0;
-            const dc = w + (dz > 2.5 && ch !== cur ? (1 - prep) * 1.2 : 0) + Early.bias(b, ch, w, nxt, cur) - (same ? 1 + prep * 2.6 : 0) + (own && ch !== nxt && ch !== cur && !own.has(ch) && Early.mine(p, ch) ? 5 : 0) + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch) + toll * 0.25;   // (y hacia la torre, si va a por ella)
+            // (de camino a la zona: uno que le acerca vale más que otro que le aleja)
+            const way = phase >= 1 && ch !== cur ? (hyp(ch.x, ch.y, s.targetX, s.targetY) - hyp(p.x, p.y, s.targetX, s.targetY)) * (0.15 + prep * 0.2) * clamp(1.4 - s.targetRadius / 45) : 0;
+            const dc = w + way + (dz > 2.5 && ch !== cur ? (1 - prep) * 1.2 : 0) + Early.bias(b, ch, w, nxt, cur) - (same ? 1 + prep * 2.6 : 0) + (own && ch !== nxt && ch !== cur && !own.has(ch) && Early.mine(p, ch) ? 5 : 0) + Duo.chestCost(match, p, ch, now) + Vigia.chestBias(p, b, ch) + toll * 0.25;   // (y hacia la torre, si va a por ella)
             if (dc >= bd) continue;
             best = ch; bd = dc; bestToll = toll;
         }
@@ -1605,6 +1612,7 @@ function actCore(match, p, now) {
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
     healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
+    if (p.shootTarget && p.surgeStatus !== 'BELOW' && Priority.goOn(match, p, b, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (rotando no se para por uno tapado)
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
     if (p.shootTarget && Edits.tooHurtToPeek(p, p.shootTarget, now) && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 1.5) {
@@ -2317,7 +2325,7 @@ function movingAway(e, p) {
 // más, pero tampoco a cualquiera. Fuera de grands o más tarde, como siempre (true)
 function closeCall(match, p, b, e, d, now) {
     const pz = Calm.peace(match, p, now);                         // (también en un abierto: con nivel, no renta)
-    if ((match.lobbyType !== 'closed' && pz < 0.35) || Phase.stage(match) > 3 || e.isKnocked) return true;
+    if ((match.lobbyType !== 'closed' && pz < 0.35) || Phase.stage(match) > 4 || e.isKnocked) return true;
     const k = b.close;
     if (k && k.id === e.id && now < k.until) return k.yes;
     const pick = st(p, 'fightPick'), agr = st(p, 'aggression');

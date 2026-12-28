@@ -8,6 +8,7 @@
 //    lo que tenga menos peligro por el camino sin dar un rodeo absurdo. Lo que pesa el peligro
 //    depende del posicionamiento, de los materiales que lleve para taparse y de la prisa (zona).
 // Cada bot lo calcula de vez en cuando (no cada tick) y solo para el tramo cercano del camino.
+import * as Priority from './Priority.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Hunch from './Hunch.js';
@@ -196,7 +197,7 @@ export function letPass(match, p, b, now, slack) {
     for (const m of b.mem.values()) {
         if (now - m.t > 1500 || m.by === 'intuición' || !m.ref.alive || m.ref.isKnocked || m.ref.isBoxed) continue;
         const d = hyp(p.x, p.y, m.x, m.y), v = Math.hypot(m.ref.vx || 0, m.ref.vy || 0);
-        if (d < ed && d > 1.2 && v > 0.004 && m.ref.shootTarget !== p) { ed = d; e = m; }
+        if (d < ed && d > 1.2 && v > 0.004 && m.ref.shootTarget !== p && !Priority.first(match, p, b, m)) { ed = d; e = m; }
     }
     if (!e) return false;
     const wit = Builds.stat(p, 'positioning') * 0.5 + Builds.stat(p, 'survival') * 0.5;
