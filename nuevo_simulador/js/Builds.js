@@ -9,6 +9,7 @@ import * as Nest from './ai/Nest.js';
 import { hands as lookAtPiece } from './ai/Gaze.js';
 import * as Doors from './ai/Doors.js';
 import * as Control from './ai/Control.js';
+import * as Phase from './ai/Phase.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -1796,11 +1797,19 @@ function knownNear(match, p, maxD) {
 const act = (p, label, now) => { p.buildAction = label; p.buildActionAt = now; };
 const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 
+// El suelo queda a media altura de un piso y la pared que le cubre el cuerpo empezaría en el aire: primero la de
+// debajo, que apoya en el terreno y sostiene a la otra (sin ella no podía poner ninguna)
+function lowWall(match, p, gx, gy, lvl, dir, mat, B, now) {
+    if (B + lvl * LEVEL_H <= zOf(p) || has(match, 'wall', gx, gy, lvl - 1, dir, B)) return null;
+    return place(match, p, 'wall', gx, gy, lvl - 1, dir, mat, B, now);
+}
+
 // Decide una acción de construcción por tick (como mucho). Ajusta p.tactic y p._buildGoal.
 export function think(match, p, now) {
     if (!World.ready || !p.alive || p.isKnocked || p.carrying != null || p.inBus || p.isFlying || p.isShockwaving || p.pendingDeath || !p.materials) return;
     if (p._buildGoal && now > p._buildGoal.until) p._buildGoal = null;
     if (now < (p._buildCd || 0)) return;
+    const phase = Phase.stage(match);   // (etapa de la tormenta, no su número: ai/Phase.js)
     // Lo bueno que es construyendo depende de su sub-stat de construcción (micro); el estilo, de su agresividad
     const skill = stat(p, 'build');
     const agr = stat(p, 'aggression');
@@ -1821,9 +1830,10 @@ export function think(match, p, now) {
     if (p.isBoxed) {
         const danger = knownNear(match, p, p.isHealing ? 9 : 7);
         const shotRecently = p.lastThreat && now - (p.lastThreatTime || 0) < 5000;
-        if (danger || shotRecently || (p.isHealing && match.phaseIndex >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox))) {
+        const want = (p._boxWant || 0) > now;             // (se va a curar con gente por la zona: la caja, antes; Brain.healMove)
+        if (danger || shotRecently || want || (p.isHealing && phase >= 4) || goalType === 'PAIR' || (goalType === 'HOLD' && (phase >= 4 || p._holdBox))) {
                         const lvl = bodyLvl(pz, B);
-            const mat = pickMat(p, 'box', match.phaseIndex);
+            const mat = pickMat(p, 'box', phase);
             if (!mat) return;
             const src = danger || p.lastThreat;
             const first = src ? dirToward(p, src) : 0;
@@ -1832,15 +1842,15 @@ export function think(match, p, now) {
             // Cuántas: según el peligro (le disparan o lo tiene encima: caja entera; si no, las que
             // miran al rival) y lo bien que gestiona los materiales
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
-            const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (match.phaseIndex >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
+            const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (phase >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
             // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
-            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
+            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) || want ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
                 if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
                 if (!has(match, 'wall', gx, gy, lvl, dir, B)) {
                     // Si no cabe (choca con algo), prueba la siguiente en vez de atascarse en esta
-                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
+                    if (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now) || lowWall(match, p, gx, gy, lvl, dir, mat, B, now)) { act(p, 'Pared', now); cooldown(120); return; }
                 }
             }
             if (nWalls < 4) return;
@@ -1849,7 +1859,7 @@ export function think(match, p, now) {
             if (far !== false) return;
             const roofKind = agr > 0.62 && skill > 0.6 ? 'cone' : 'floor';
             if (!has(match, 'floor', gx, gy, lvl + 1, 0, B) && !has(match, 'cone', gx, gy, lvl + 1, 0, B) && !has(match, 'ramp', gx, gy, lvl + 1, 0, B)) {
-                const m2 = pickMat(p, 'box', match.phaseIndex);
+                const m2 = pickMat(p, 'box', phase);
                 if (m2 && place(match, p, roofKind, gx, gy, lvl + 1, 0, m2, B, now)) {
                     act(p, roofKind === 'cone' ? 'Cono de techo' : 'Techo', now);
                     cooldown(150);
@@ -1866,7 +1876,7 @@ export function think(match, p, now) {
             const onRamp = has(match, 'ramp', gx, gy, L - 1, 0, B) || L > A.L;
             if (danger && dD < 4 && skill > 0.48 && sumMats(p) >= 30 && !onRamp && pz - World.heightAt(p.x, p.y) < (p._heightCap ?? Infinity) - LEVEL_H) {
                 if (!has(match, 'ramp', gx, gy, L, 0, B) && !has(match, 'cone', gx, gy, L, 0, B)) {
-                    const m3 = pickMat(p, 'box', match.phaseIndex);
+                    const m3 = pickMat(p, 'box', phase);
                     const rDir = dirToward(p, danger);
                     if (m3 && place(match, p, 'ramp', gx, gy, L, rDir, m3, B, now)) {
                         act(p, 'Rampa defensiva', now);
@@ -1889,8 +1899,8 @@ export function think(match, p, now) {
         if (Math.random() < reactProb) {
             const dir = dirToward(p, att);
             const lvl = bodyLvl(pz, B);
-            const mat = pickMat(p, 'fight', match.phaseIndex);
-            if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
+            const mat = pickMat(p, 'fight', phase);
+            if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && (place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now) || lowWall(match, p, gx, gy, lvl, dir, mat, B, now))) {
                 act(p, 'Pared de reacción', now);
                 cooldown(130);
                 return;
@@ -1905,7 +1915,7 @@ export function think(match, p, now) {
         // 3) CONO DEFENSIVO: el enemigo está encima → techo sobre su casilla
         if (tz > pz + 3 && d < 2.5) {
             const lvl = bodyLvl(pz, B) + 1;
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (mat && !has(match, 'cone', gx, gy, lvl, 0, B) && !has(match, 'floor', gx, gy, lvl, 0, B)) {
                 if (place(match, p, 'cone', gx, gy, lvl, 0, mat, B, now)) { act(p, 'Cono', now); cooldown(180); return; }
             }
@@ -1915,7 +1925,7 @@ export function think(match, p, now) {
         if (tz < pz + 0.5 && tz > pz - 3.5 && d < 3.2 && skill > 0.48) {
             const tgx = tileOf(threat.x), tgy = tileOf(threat.y);
             const tLvl = bodyLvl(tz, B) + 1;
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (mat && !has(match, 'cone', tgx, tgy, tLvl, 0, B) && !has(match, 'floor', tgx, tgy, tLvl, 0, B)) {
                 if (place(match, p, 'cone', tgx, tgy, tLvl, 0, mat, B, now)) {
                     act(p, 'Cono sobre rival', now);
@@ -1929,7 +1939,7 @@ export function think(match, p, now) {
         if (pz > tz + 2.2 && d < 6.5) {
             if (p._push) { p._push = null; p._buildGoal = null; }
             const L = feetLvl(pz, B);
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (mat && !has(match, 'floor', gx, gy, L, 0, B)) {
                 place(match, p, 'floor', gx, gy, L, 0, mat, B, now);
             }
@@ -1962,13 +1972,13 @@ export function think(match, p, now) {
                 p._buildGoal = { x: (nx + 0.5 + dx * 0.4) * TILE, y: (ny + 0.5 + dy * 0.4) * TILE, until: now + 1500 };
                 act(p, 'Rampeando', now);
                 if (!has(match, 'ramp', nx, ny, L, 0, B) && !has(match, 'cone', nx, ny, L, 0, B)) {
-                    const mat = pickMat(p, 'fight', match.phaseIndex);
+                    const mat = pickMat(p, 'fight', phase);
                     if (mat && place(match, p, 'ramp', nx, ny, L, P.dir, mat, P.base, now)) {
                         P.steps++;
                         // Suelo bajo la rampa para que no se caiga tan fácil (si hay materiales)
-                        const m2 = pickMat(p, 'fight', match.phaseIndex);
+                        const m2 = pickMat(p, 'fight', phase);
                         if (m2 && B + L * LEVEL_H > World.heightAt((nx + 0.5) * TILE, (ny + 0.5) * TILE) + 0.5) place(match, p, 'floor', nx, ny, L, 0, m2, P.base, now);
-                        const m3 = skill > 0.55 && pickMat(p, 'fight', match.phaseIndex);
+                        const m3 = skill > 0.55 && pickMat(p, 'fight', phase);
                         if (m3) place(match, p, 'wall', nx, ny, L, P.dir, m3, P.base, now);
                         cooldown(220);
                     } else if (!mat) {
@@ -1992,10 +2002,10 @@ export function think(match, p, now) {
         p.isBoxed = false;
         act(p, label, now);
         if (!has(match, 'ramp', nx, ny, L, 0, B)) {
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (!mat) return false;
             if (place(match, p, 'ramp', nx, ny, L, b.climbDir, mat, B, now)) {
-                const m2 = pickMat(p, 'box', match.phaseIndex);
+                const m2 = pickMat(p, 'box', phase);
                 if (m2 && B + L * LEVEL_H > World.heightAt((nx + 0.5) * TILE, (ny + 0.5) * TILE) + 0.5) place(match, p, 'floor', nx, ny, L, 0, m2, B, now);
                 cooldown(260);
             } else b.climbDir = (b.climbDir + 1) % 4; // no cabe: prueba otro lado
@@ -2023,21 +2033,21 @@ export function think(match, p, now) {
         const T = b.perch.top;
         if (T.gx !== gx || T.gy !== gy) return;
         if (levelsUp > 0 && !has(match, 'floor', gx, gy, T.L, 0, B) && !has(match, 'ramp', gx, gy, T.L - 1, 0, B) && !hill) {
-            const mat = pickMat(p, 'box', match.phaseIndex);
+            const mat = pickMat(p, 'box', phase);
             if (mat && place(match, p, 'floor', gx, gy, T.L, 0, mat, B, now)) { act(p, 'Suelo', now); cooldown(150); }
             return;
         }
         const front = T.front;
         for (const dir of [(front + 2) % 4, (front + 1) % 4, (front + 3) % 4]) {
             if (!has(match, 'wall', gx, gy, T.lvl, dir, B)) {
-                const mat = pickMat(p, 'box', match.phaseIndex);
+                const mat = pickMat(p, 'box', phase);
                 if (mat && place(match, p, 'wall', gx, gy, T.lvl, dir, mat, B, now)) { act(p, hill ? 'Cubo para el surge' : 'Paredes de la torre', now); cooldown(150); }
                 return;
             }
         }
         // En la montaña: rampa dentro del cubo mirando al rival, para disparar desde arriba
         if (hill && !has(match, 'ramp', gx, gy, T.L, 0, B)) {
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (mat && place(match, p, 'ramp', gx, gy, T.L, front, mat, B, now)) { act(p, 'Rampa para asomarse', now); cooldown(200); }
         }
         return;
@@ -2045,7 +2055,7 @@ export function think(match, p, now) {
 
     // 5) FINAL: CAPAS. El que juega alto (agresivo y/o buen posicionamiento) sube 2-3 pisos con
     // rampas y se encaja arriba; el que juega abajo se queda en el suelo dentro de su caja.
-    if (match.phaseIndex >= 4 && goalType === 'HOLD' && !threat && !p.inStorm) {
+    if (phase >= 4 && goalType === 'HOLD' && !threat && !p.inStorm) {
         const b = p.brain;
         if (b.playHigh === undefined) b.playHigh = agr * 0.5 + stat(p, 'positioning') * 0.5 + (Math.random() - 0.5) * 0.3 > 0.52;
         const levelsUp = Math.round((pz - ground) / LEVEL_H);
@@ -2057,7 +2067,7 @@ export function think(match, p, now) {
         // Ya está a su altura: suelo bajo los pies (en lo alto de la rampa) y a encajarse
         p._buildGoal = null;
         if (levelsUp > 0 && !has(match, 'floor', gx, gy, feetLvl(pz, B), 0, B) && !has(match, 'ramp', gx, gy, feetLvl(pz, B) - 1, 0, B)) {
-            const mat = pickMat(p, 'box', match.phaseIndex);
+            const mat = pickMat(p, 'box', phase);
             if (mat && place(match, p, 'floor', gx, gy, feetLvl(pz, B), 0, mat, B, now)) { act(p, 'Suelo', now); cooldown(150); return; }
         }
         p.isBoxed = true;
@@ -2071,7 +2081,7 @@ export function think(match, p, now) {
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             // (muy por encima del tope de altura, p. ej. cruzando un valle: el tarp va bajando en rampa)
             if (mat && L >= 1 && pz - ground > (p._heightCap ?? Infinity) + LEVEL_H) {
                 const d = Math.abs(p.vx) > Math.abs(p.vy) ? (p.vx > 0 ? 1 : 3) : (p.vy > 0 ? 2 : 0);
@@ -2082,7 +2092,7 @@ export function think(match, p, now) {
     }
 
     // 7) TARP al rotar al final: pared hacia el rival más cercano y/o techo si están arriba
-    if (match.phaseIndex >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
+    if (phase >= 4 && !p.inStorm && Math.hypot(p.vx || 0, p.vy || 0) > 0.012) {
         const e = knownNear(match, p, 11);
         const key = tKey(gx, gy);
         // (solo si le están disparando o ese rival le ve de cerca: tapar cada casilla "por si acaso"
@@ -2095,7 +2105,7 @@ export function think(match, p, now) {
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
             const lvl = bodyLvl(pz, B);
             const dir = dirToward(p, e);
-            const mat = pickMat(p, 'fight', match.phaseIndex);
+            const mat = pickMat(p, 'fight', phase);
             if (mat && !has(match, 'wall', gx, gy, lvl, dir, B) && place(match, p, 'wall', gx, gy, lvl, dir, mat, B, now)) {
                 act(p, 'Tarp defensivo', now);
                 cooldown(140);
@@ -2103,7 +2113,7 @@ export function think(match, p, now) {
             }
             // Si el rival está en high ground, colocar suelo/techo encima
             if (zOf(e) > pz + 2.5 && !has(match, 'floor', gx, gy, lvl + 1, 0, B)) {
-                const m2 = pickMat(p, 'box', match.phaseIndex);
+                const m2 = pickMat(p, 'box', phase);
                 if (m2 && place(match, p, 'floor', gx, gy, lvl + 1, 0, m2, B, now)) {
                     act(p, 'Tarp techo', now);
                     cooldown(140);

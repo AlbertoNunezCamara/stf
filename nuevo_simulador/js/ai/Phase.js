@@ -40,6 +40,21 @@ export function stage(match, i = match.phaseIndex) {
     return c.t[Math.min(i, c.t.length - 1)];
 }
 
+// Ms que quedan de loteo tranquilo: hasta que empieza a cerrar la última de las zonas grandes (etapa 1). Con
+// zonas cortas son varias fases; con la de serie, la espera de la fase 1. 0: ya toca rotar
+export function lootLeft(match, now = Date.now()) {
+    const S = match.STORM_CONFIG, i = match.phaseIndex;
+    if (!S || !S.length || i == null || i < 0) return Infinity;
+    if (stage(match) > 1) return 0;
+    let last = i;
+    while (last + 1 < S.length && stage(match, last + 1) <= 1) last++;
+    const el = now - (match.lastPhaseChange || now), closing = match.phaseState === 'CLOSING', C = S[i];
+    if (i === last) return closing || stage(match) < 1 ? 0 : Math.max(0, (C.wait || 0) - el);
+    let ms = closing ? Math.max(0, (C.close || 0) - el) : Math.max(0, (C.wait || 0) - el) + (C.close || 0);
+    for (let k = i + 1; k < last; k++) ms += (S[k].wait || 0) + (S[k].close || 0);
+    return ms + (S[last].wait || 0);
+}
+
 // ¿La zona actual se mueve? (por su tipo, no por su número)
 export function isMoving(match, i = match.phaseIndex) {
     const S = match.STORM_CONFIG;

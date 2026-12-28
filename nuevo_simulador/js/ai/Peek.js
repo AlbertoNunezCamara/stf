@@ -21,6 +21,7 @@ import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Nest from './Nest.js';
 import * as Nerves from './Nerves.js';
+import * as Phase from './Phase.js';
 
 const rnd = Math.random;
 const st = Builds.stat;
@@ -135,7 +136,7 @@ function wall(match, p, e, now, K) {
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
     const B = Builds.gridBase(match, p.x, p.y, pz), L = Math.max(0, Math.round((pz - B) / Builds.LEVEL_H));
     const dx = e.x - p.x, dy = e.y - p.y, dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
-    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), mat = Builds.pickMat(p, 'fight', match.phaseIndex);
+    const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), mat = Builds.pickMat(p, 'fight', Phase.stage(match));
     if (mat && !Builds.has(match, 'wall', gx, gy, L, dir, B) && Builds.place(match, p, 'wall', gx, gy, L, dir, mat, B, now)) {
         p.buildAction = 'Se tapa entre ráfagas'; p.buildActionAt = now;
     }

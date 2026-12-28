@@ -10,6 +10,7 @@
 // Al acabar: B.finish() (deja el localStorage, el reloj y el azar como estaban) y recarga la página.
 // Para comparar con otra versión: copia el árbol a /_base/ y usa /_base/js/ai/Bench.js.
 
+const NPH = 10, zeros = () => new Array(NPH).fill(0);   // (fases que se separan en el informe)
 const S = { on: false };
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
@@ -57,8 +58,8 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
             botSec: 0, deaths: 0, storm: 0, bleed: 0, fight: 0, deathRot: 0, deathRotNoMats: 0,
             killsBetter: 0, killsWorse: 0, upsets30: 0,
             rotSec: 0, dmgRot: 0, exposedRot: 0, circSec: 0,
-            mats: [0, 0, 0, 0, 0, 0, 0, 0], matsN: [0, 0, 0, 0, 0, 0, 0, 0],
-            noMatsSec: 0, noMatsHitSec: 0, finished: 0, winOvr: [], stormPh: [0, 0, 0, 0, 0, 0, 0, 0],
+            mats: zeros(), matsN: zeros(),
+            noMatsSec: 0, noMatsHitSec: 0, finished: 0, winOvr: [], stormPh: zeros(),
             acts: {}, stormGoal: {}, surgeKills: 0, killerGoal: {}, victimGoal: {}, deathPh: [], phAlive: [], phAliveN: [], phPoor: [], phPoorN: [], surgePh: [], surgeN: [],
         },
     });
@@ -68,7 +69,7 @@ export async function start({ lobby = 'pros', preset = 'FNCS_OPEN', seed = 12345
 function classifyDeath(p, T, match) {
     const m = S.m;
     m.deaths++;
-    { const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.deathPh[ph] = (m.deathPh[ph] || 0) + 1; }
+    { const ph = Math.max(0, Math.min(NPH - 1, match.phaseIndex)); m.deathPh[ph] = (m.deathPh[ph] || 0) + 1; }
     const killed = p.lastAttacker && p.lastAttacker !== p && (p.lastAttackerTime || 0) > Date.now() - 5500;
     if (killed) {
         m.fight++;
@@ -81,7 +82,7 @@ function classifyDeath(p, T, match) {
         m.victimGoal[vg] = (m.victimGoal[vg] || 0) + 1;
         if (T && (T.goal === 'ROTATE' || T.goal === 'STORM')) { m.deathRot++; if (T.mats < 100) m.deathRotNoMats++; }
     } else if (Date.now() - (p.lastStormDamageTime || 0) < 2500) {
-        m.storm++; const ph = Math.max(0, Math.min(7, match.phaseIndex)); m.stormPh[ph]++;
+        m.storm++; const ph = Math.max(0, Math.min(NPH - 1, match.phaseIndex)); m.stormPh[ph]++;
         const sg = (T && T.goal) || '?'; m.stormGoal[sg] = (m.stormGoal[sg] || 0) + 1;
         if (match.stormSurge && match.stormSurge.status === 'ACTIVE' && p.surgeStatus === 'BELOW') m.surgeKills++;
     } else m.bleed++;                                   // (derribado que se desangra, etc.)
@@ -105,7 +106,7 @@ function sample(sim) {
         if (match.phaseIndex < 0) continue;
         // Surges: vivos al empezar cada fase y en qué fases se activa
         const B = match._bench || (match._bench = { ph: -2, surge: new Set() });
-        const ph = Math.max(0, Math.min(7, match.phaseIndex));
+        const ph = Math.max(0, Math.min(NPH - 1, match.phaseIndex));
         if (B.ph !== match.phaseIndex) {
             B.ph = match.phaseIndex;
             m.phAlive[ph] = (m.phAlive[ph] || 0) + match.alivePlayers.length; m.phAliveN[ph] = (m.phAliveN[ph] || 0) + 1;
@@ -125,7 +126,7 @@ function sample(sim) {
             T.hp = hpT; T.goal = goal; T.mats = p.totalMaterials || 0;
             // Qué construye (etiqueta de la última pieza: Builds.think y ai/Buildfight.js)
             if (p.buildActionAt && p.buildActionAt !== T.actAt) { T.actAt = p.buildActionAt; m.acts[p.buildAction] = (m.acts[p.buildAction] || 0) + 1; }
-            const ph = Math.max(0, Math.min(7, match.phaseIndex));
+            const ph = Math.max(0, Math.min(NPH - 1, match.phaseIndex));
             m.mats[ph] += T.mats; m.matsN[ph]++;
             const shot = p.lastAttacker && Date.now() - (p.lastAttackerTime || 0) < 300;
             if (T.mats < 40) { m.noMatsSec += dt; if (shot) m.noMatsHitSec += dt; }

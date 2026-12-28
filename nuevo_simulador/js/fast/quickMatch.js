@@ -22,7 +22,7 @@ const SOLO = {
     speed: 0.484,     // unidades de mapa por segundo al rotar
     nearSpot: 3.04,   // distancia a la que se pelea por el spot
     near: 2.1,        // distancia a la que se empieza una pelea
-    spot: 0.0259,     // ganas de pelear por el spot (por segundo y rival cerca)
+    spot: 0.007,      // ganas de pelear por el spot (por segundo y rival cerca; bajó al repartirse los bots los spots)
     start: 0.0218,    // ganas de empezar una pelea después
     late: 0.694,      // más peleas cuanto más pequeña es la zona
     aggr: 1.35,       // cuánto pesa la agresividad
@@ -48,7 +48,7 @@ const SOLO = {
 // En dúos se pelea de otra manera (derribos, apoyo del compañero...): los mismos números, con su propio ajuste
 const DUO = {
     ...SOLO,
-    loot: 0.00738, shield: 4.01, mats: 5.91, speed: 0.934, nearSpot: 1.89, near: 1.96, spot: 0.0416, start: 0.0462, late: 0.489,
+    loot: 0.00738, shield: 4.01, mats: 5.91, speed: 0.934, nearSpot: 1.89, near: 1.96, spot: 0.0416, start: 0.11, late: 0.489,
     aggr: 0.997, pick: 0.847, third: 1.47, dps: 2.26, skill: 2.07, def: 2.63, noise: 0.185, day: 0.0859, quit: 0.126,
     heal: 21.7, rot: 0.267, revive: 9.79, finish: 0.101, bleed: 12.7, credit: 7.47, slip: 0.000281, snow: 0.0704, bold: 0.0715,
     late2: 2.94,

@@ -48,7 +48,7 @@ function choose(match, p, e, mm, d, avoid = null) {
     const inv = p.inventory || {}, hasSG = !!inv.shotgun, hasAR = !!inv.rifle;
     const eSG = !!Loot.gunOf(e, 'SHOTGUN');
     const agr = st(p, 'aggression'), pick = st(p, 'fightPick'), bs = st(p, 'build'), pos = st(p, 'positioning');
-    const my = life(p), his = mm.hpEst != null ? mm.hpEst : life(e);
+    const my = life(p), his = mm.hpEst != null ? mm.hpEst : 170;
     const mats = p.totalMaterials || 0;
     const dz = zOf(e) - zOf(p);
     const edge = (st(p, 'aim') + bs + st(p, 'movement')) / 3 - (e.ovr || 60) / 100;
@@ -72,7 +72,7 @@ function choose(match, p, e, mm, d, avoid = null) {
 }
 
 function setKind(P, kind, p, e, mm, now, why) {
-    P.kind = kind; P.tk = now; P.ref = [life(p), mm.hpEst != null ? mm.hpEst : life(e)];
+    P.kind = kind; P.tk = now; P.ref = [life(p), mm.hpEst != null ? mm.hpEst : 170];
     P.top = kind === 'ALTURA' ? zOf(e) + H * 0.9 + 0.5 : 0;
     dbg('PLAN ' + kind + (why ? ' (' + why + ')' : ''));
 }
@@ -81,7 +81,7 @@ function setKind(P, kind, p, e, mm, now, why) {
 export function update(match, p, b, e, mm, seen, now) {
     let P = b.plan;
     const d = hyp(p.x, p.y, e.x, e.y);
-    const his = mm.hpEst != null ? mm.hpEst : life(e), my = life(p);
+    const his = mm.hpEst != null ? mm.hpEst : 170, my = life(p);
     if (!P || P.id !== e.id || now - P.seenT > 8000) {
         P = b.plan = { id: e.id, kind: null, t0: now, tk: now, hp0: my, ehp0: his, ref: [my, his], dmgT: now, top: 0, said: '', nextAt: 0, seenT: now };
         const go = p.inventory && p.inventory.shotgun && my >= 90 && Choice.allIn(b, e.id, now);
