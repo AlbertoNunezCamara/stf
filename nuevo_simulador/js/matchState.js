@@ -59,7 +59,7 @@ export function matchCheckpointReplacer(key, value) {
 }
 
 // Una partida a texto. Las que se juegan en un hilo (fast/LiveThreads.js) traen el suyo ya hecho (_json)
-export const matchJson = (m) => m._json !== undefined && m._thin ? m._json : JSON.stringify(m, matchCheckpointReplacer);
+export const matchJson = (m) => { if (m.finishTick) m.finishTick(); return m._json !== undefined && m._thin ? m._json : JSON.stringify(m, matchCheckpointReplacer); };
 
 // Serializa las partidas en curso (activeMatches) a texto JSON para que "Volver" + "Continuar
 // Torneo" las reanude tal cual estaban. Se mete tal cual en el JSON del checkpoint (sin el

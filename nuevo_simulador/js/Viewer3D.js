@@ -800,6 +800,7 @@ export class Viewer3D {
             this.atmosphere.render();
             return;
         }
+        if (match.spread) match.spread();   // (el trozo del paso de la partida que toca en esta imagen)
         const now = Date.now();
 
         this.setHour(match);
@@ -944,9 +945,11 @@ export class Viewer3D {
                 if (a.skLast) { a.skLast.copy(target); a.skSpeed = 0; }
             }
             const prev = a.pos.clone();
-            if (ticks > 0 || a.to.distanceToSquared(target) > 1e-8) {
+            // (cada uno, cuando se mueve él: el paso se reparte entre varias imágenes, Match.spread)
+            if (a.to.distanceToSquared(target) > 1e-8) {
                 a.to.copy(target);
-                a.left = this._tickMs || 0.05;
+                // (algo más que un paso: al repartirlo, a cada uno le llega unos ms antes o después y se paraba un instante)
+                a.left = (this._tickMs || 0.05) * 1.3;
                 // (un empujón al poner una pared, subirse a un suelo…: un paso rápido, no un salto)
                 const dd = a.pos.distanceTo(target);
                 if (ticks <= 1 && dd < 3 && !p._fall && !p.isShockwaving && !p.isFlying) a.left = Math.max(a.left, dd / 15);

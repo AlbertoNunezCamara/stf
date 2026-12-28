@@ -42,6 +42,10 @@ function spotsOf(a, b) {
     return s2 && s2 !== s ? { spot: s, spot2: s2 } : { spot: s };
 }
 
+// Pasos a medias (los que se reparten entre imágenes) y hasta cuándo se da por hecho que alguien dibuja la partida.
+// Fuera de la partida: ni se guardan ni se mandan a los invitados
+const parts = new WeakMap(), drawn = new WeakMap();
+
 export class Match {
     constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null, reload = false) {
         this.id = id;
@@ -241,6 +245,7 @@ export class Match {
     // -- fases, tormenta, cooldowns, memoria y temporizadores del cerebro, ruidos, comunicación
     // del dúo, curas, reanimaciones... -- para que la pausa no cuente como tiempo jugado.
     shiftTime(duration) {
+        this.finishTick();
         if (!duration) return;   // (hacia atrás: guardado a cámara rápida, con el reloj adelantado)
         const lo = 1.5e12, hi = Date.now() + 1e9; // cualquier número en este rango es un Date.now()
         const seen = new Set();
@@ -498,6 +503,8 @@ export class Match {
     update() {
         if (this.phaseIndex === -1) return; // END
         if (this.loading > 0) { this.waitLoading(); return; }
+        this.finishTick();   // (lo que quedara del paso anterior)
+        if (this.phaseIndex === -1) return;
         this.tickNo = (this.tickNo || 0) + 1;   // (caché de puntuaciones del surge por tick: ai/Surge.js)
         World._curMatch = this;
         // Si el juego va a tirones, el rato perdido se da en pasos de 50 ms (los normales) y no en uno largo:
@@ -512,10 +519,36 @@ export class Match {
                 this.tickNo++;
             }
             Date.now = clock;
-            if (this.phaseIndex !== -1) this._update();
+            if (this.phaseIndex !== -1) this._update(n === 1 && performance.now() < (drawn.get(this) || 0));
         } finally { Date.now = clock; World._curMatch = null; }
     }
-    _update() {
+
+    // La partida que se ve en 3D reparte cada paso entre las imágenes que se dibujan hasta el siguiente: con 30
+    // jugadores, pensar todos de golpe se comía media imagen 20 veces por segundo. El paso es el mismo (misma
+    // hora, mismo orden), solo que hecho a trozos. Lo llama el visor antes de dibujar (Viewer3D.frame)
+    spread() {
+        const t = performance.now(), k = parts.get(this);
+        drawn.set(this, t + 250);   // (si deja de dibujarse, los pasos vuelven a ser enteros)
+        if (k) this.runPart(Math.ceil(this.participants.length * (t - k.t0 + 12) / 42));
+    }
+    finishTick() { if (parts.has(this)) this.runPart(Infinity); }
+    runPart(upTo) {
+        const k = parts.get(this), clock = Date.now, cur = World._curMatch, all = this.participants;
+        if (k.busy) return;
+        k.busy = true;
+        Date.now = () => k.now;
+        World._curMatch = this;
+        try {
+            for (; k.i < all.length && k.i < upTo; k.i++) this._tickPlayer(all[k.i], k);
+            if (k.i >= all.length) { parts.delete(this); this._endTick(k); }
+        } catch (err) {
+            parts.delete(this);   // (un error suelto de la IA solo pierde ese paso)
+            console.error(err);
+        } finally { k.busy = false; Date.now = clock; World._curMatch = cur; }
+    }
+
+    // split: solo se empieza; los jugadores y el final van en runPart
+    _update(split = false) {
 
         const now = Date.now();
         const dtSec = Math.max(0, (now - this.lastUpdateTime) / 1000);
@@ -567,8 +600,14 @@ export class Match {
         Carry.tick(this);   // derribados a cuestas
         if (this.reload) Reload.tick(this, dtSec);
 
-        // Update positions and Chest interaction
-        this.participants.forEach(p => {
+        const k = { now, dtSec, config, i: 0, t0: performance.now() };
+        if (split) { parts.set(this, k); return; }
+        for (const p of this.participants) this._tickPlayer(p, k);
+        this._endTick(k);
+    }
+
+    // Update positions and Chest interaction
+    _tickPlayer(p, { now, dtSec, config }) {
             if (!p.alive) return;
 
             // Survival time tracking (seconds)
@@ -802,9 +841,9 @@ export class Match {
                 // (antes, lo que construye un pro: reacción con la pieza que toca, 90s y túnel: ai/Buildfight.js)
                 if (!p.isHuman && !Peek.out(p, now) && !Buildfight.tick(this, p, now)) Builds.think(this, p, now);   // (asomado: no se construye delante)
             }
+    }
 
-        });
-
+    _endTick({ now, dtSec }) {
         this.tickRebootCards(dtSec);
         tickVigias(this, now);
 
