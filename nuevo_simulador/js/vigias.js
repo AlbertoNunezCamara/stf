@@ -8,7 +8,7 @@ import { World } from './World.js';
 // Sitio de cada torre (unidades de mapa) y hacia dónde queda su barómetro (radianes; 0 = sur)
 export const VIGIAS = [
     { id: 'lago', name: 'Vigía del Lago', x: 50, y: 30.46, rot: 0 },
-    { id: 'nieve', name: 'Vigía de la Nieve', x: 25.1, y: 58.1, rot: 0 },
+    { id: 'nieve', name: 'Vigía de la Nieve', x: 31, y: 68, rot: 0 },
     { id: 'duna', name: 'Vigía de la Duna', x: 71, y: 65.4, rot: 0 },
 ];
 export const CONSOLE_D = 4.6;       // m del centro de la torre al barómetro
