@@ -1808,7 +1808,10 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
-    if (p.sprint && p.cloakAt && Mist.quiet(p, b, now)) p.sprint = false;   // (invisible, pero se le oye)
+    if (p.cloakAt && !busy && !still && !p._slide) {   // (invisible, pero los pasos se oyen: andando, y agachado al lado de alguien)
+        const q = Mist.quiet(p, b, now);
+        if (q) { p.sprint = false; p.crouch = q === 2; }
+    }
     if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sin estamina, corriendo. Si no hay prisa se guarda algo para cuando la haya (el que mejor se mueve, más)
     if (p.sprint && !Stamina.ready(p, p.inStorm || p._zoneRush || (b.fire && now - b.fire.last < 1800) || !g || HURRY.has(g.type) ? 0 : 15 + mov * 25)) p.sprint = false;

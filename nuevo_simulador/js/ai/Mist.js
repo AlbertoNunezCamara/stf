@@ -190,11 +190,16 @@ export function sneak(match, p, b, g, now) {
     return !World.ready || World.isWalkable(x, y) ? { x, y } : { x: m.x, y: m.y };
 }
 
-// Sin correr al lado de nadie: los pasos se siguen oyendo (Brain.moveStyle)
+// Los pasos se siguen oyendo, y agachado no (Brain.moveStyle): 0 como quiera, 1 sin correr, 2 agachado
 export function quiet(p, b, now) {
-    if (!left(p, now) || p.inStorm || wit(p) < 0.35) return false;
+    const L = left(p, now);
+    if (!L || p.inStorm || wit(p) < 0.35) return 0;
     const E = eyes(p, b, now, 4.2);
-    return E.near != null && (b.mist && b.mist.mode === 'entrar' ? E.nd > 0.8 && E.nd < 2.6 : E.nd < 3.5);
+    if (!E.near) return 0;
+    const M = b.mist, low = wit(p) > 0.5 && !p.surgeStatus?.startsWith?.('BELOW');
+    // (entrando, solo lo último y si le da tiempo: agachado se va a la mitad)
+    if (M && M.mode === 'entrar') return E.nd > 2.6 || E.nd < 0.8 ? 0 : low && E.nd < 1.8 && L > 2500 ? 2 : 1;
+    return E.nd > 3.5 ? 0 : low && E.nd < 1.6 ? 2 : 1;
 }
 
 // Brain.perceive: tenía a e delante y ha dejado de verle de golpe
