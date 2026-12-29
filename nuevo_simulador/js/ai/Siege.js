@@ -31,6 +31,8 @@ import * as Mags from './Mags.js';
 import * as Targets from './Targets.js';
 import * as LowHp from './LowHp.js';
 import * as Situation from './Situation.js';
+import * as Harass from './Harass.js';
+import * as Pulse from './Pulse.js';
 
 const st = (p, k) => Builds.stat(p, k), rnd = Math.random;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -100,7 +102,7 @@ export function tick(match, p, b, now, H) {
         if (!s.visible || !s.piece || s.piece.static || Builds.isMine(s.piece, p)) return;
     }
     // (rotando con la zona encima no se para a esto: ai/Priority.js)
-    if (Priority.busy(match, p, b)) { b.siege = null; return; }
+    if (Priority.busy(match, p, b) && !Harass.careless(match, p, now)) { b.siege = null; return; }
     const K = b.siege;
     if (K && now < K.until && K.id != null) {
         const m = b.mem.get(K.id), e = m && m.ref;
@@ -108,8 +110,10 @@ export function tick(match, p, b, now, H) {
         rest(p, b, now, true);
         return;
     }
-    if (K && K.id != null) { rest(p, b, now, false); return; }      // (acaba la ráfaga: se tapa un momento)
+    if (K && K.id != null) { rest(p, b, now, false); if (K.mode === 'rota') b.harassAt = now + (High.isLate(match) || Harass.prey((b.mem.get(K.id) || {}).ref || {}) ? 150 : 350) + (1 - st(p, 'fightPick')) * 500 + rnd() * 350; return; }      // (acaba la ráfaga: se tapa un momento)
     if (gap(match, p, b, now)) return;
+    const R = Harass.choose(match, p, b, now, H);                  // a los que llegan rotando (ai/Harass.js)
+    if (R) { const m = b.mem.get(R.K.id); b.siege = R.K; say(b, now, R.text); fire(match, p, b, R.K, m, m.ref, now); return; }
     if (K && now < K.until) return;
     b.siege = choose(match, p, b, now, H) || { id: null, until: now + 500 + rnd() * 400 };
 }
@@ -121,8 +125,9 @@ function rest(p, b, now, failed) {
 function fire(match, p, b, K, m, e, now) {
     const s = match.sightBetween(p, e, now);
     if (!s.visible) return false;
+    if (K.mode === 'rota' && !Harass.keep(match, p, K, e, now)) return false;
     if (K.mode === 'gap' && s.piece && !Builds.isMine(s.piece, p)) return false;      // (ya la ha repuesto)
-    if (K.mode === 'cut') {
+    if (K.mode === 'cut' || (K.mode === 'rota' && K.cut)) {
         const q = ahead(match, p, e, now);
         if (q) { p._cut = { q, id: e.id }; p.shootTarget = null; p.shootMode = null; return true; }
     }
@@ -220,8 +225,11 @@ function choose(match, p, b, now, H) {
             - (own ? 0.14 : 0) - (d / 7) * 0.2 - Targets.focusOn(match, e, p, now) * 0.1 - (hp < 110 ? 0.3 : hp < 150 ? 0.08 : 0);
         // (los que eligen bien miran lo que cuesta tirar esa pared)
         if (!own) v -= clamp((Targets.wallSecs(p, s.piece, d) - 1.2) / 3) * 0.2 * (0.4 + wit);
-        if (!late && !(heal || est < 100)) continue;
-        v -= still * (way || est < 60 ? 0.15 : 0.5);
+        // (a un humano encajado se le aprieta también a mitad de partida: ai/Harass.js, prey)
+        const hum = Harass.prey(e);
+        if (!late && !hum && !(heal || est < 100)) continue;
+        if (hum) v += late ? 0.1 : 0.15;
+        v -= still * (hum ? 0.3 : 1) * (way || est < 60 ? 0.15 : 0.5);
         v += (rnd() - 0.5) * 0.25;
         if (v > bv) { bv = v; best = { m, e, d, heal, est, way, storm, cut, own }; }
     }
@@ -237,9 +245,12 @@ function choose(match, p, b, now, H) {
 // ---------- entrarle al cubo ----------
 // Brain.think: la pelea de meterse en su caja, si hay ventana
 export function goals(match, p, b, c, add, now, H) {
-    if (!World.ready || !High.isLate(match) || c.inStorm || !p.inventory || !(p.inventory.shotgun || p.inventory.rifle)) return;
+    const late = High.isLate(match);
+    if (!World.ready || Phase.stage(match) < 2 || c.inStorm || !p.inventory || !(p.inventory.shotgun || p.inventory.rifle)) return;
     const L = Boxfight.level(p), hp = life(p), need = hunger(p);
     if (hp < (b.raid ? 60 : 90) || c.mats < 30 || L + st(p, 'aggression') * 0.3 < 0.2) return;
+    // (antes del final, solo los que saben, enteros y con tiempo; ver abajo: uno solo, cerca y con una ventana clara)
+    if (!late && !b.raid && (L < 0.4 || hp < 140 || c.mats < 120 || H.edge(p.x, p.y) < 14000)) return;
     const urg = hurry(c, c.rot ? hyp(p.x, p.y, c.rot.x, c.rot.y) : 0);
     // (ya pegado a su cubo, solo le saca de ahí la tormenta encima)
     const in0 = b.raid && now - b.raid.t < 1500 && H.edge(p.x, p.y) > 4500;
@@ -265,18 +276,26 @@ export function goals(match, p, b, c, add, now, H) {
         const heal = healing(p, m, e, d, now), rel = reloading(p, m, e, d, now), dr = dry(match, e, now), est = m.hpEst != null ? m.hpEst : 170;
         const open = now - ((e._sp && e._sp.t) || 0) < 1500;           // (le acaban de romper una pared)
         const win = (heal ? 0.32 : 0) + (rel ? 0.24 : 0) + (dr ? 0.3 : 0) + (open ? 0.1 : 0) + (est < 60 ? 0.38 : est < 100 ? 0.26 : est < 150 ? 0.08 : 0);
-        if (win < 0.08 && need < 0.5 && !on) continue;
+        // (el que construye mejor que casi todos no necesita que se despiste: le toma la pared y edita)
+        const hum = Harass.prey(e);
+        if (!hum && !late && !on) continue;                             // (entre bots, solo en el final)
+        const bold = hum && d < 2.5 && hp >= 140 ? clamp((L - 0.45) / 0.55) * (0.5 + agr * 0.5) : 0;
+        if (win < 0.08 && need < 0.5 && bold < 0.2 && !on) continue;
         let near = 0;
         for (const o of b.mem.values()) if (o !== m && o.ref.alive && !o.ref.isKnocked && o.by !== 'intuición' && now - o.t < 3000 && (p.team == null || o.ref.team !== p.team) && hyp(o.x, o.y, e.x, e.y) < 3) near++;
-        let v = 0.28 + (on ? 0.35 : 0) + win + need * 0.3 + L * 0.3 + agr * 0.18 + clamp((hp - est) / 200, -0.3, 0.3) * 0.5 + (p.inventory.shotgun ? 0.08 : -0.3)
-            - near * (0.03 + pick * 0.06) - M.calm * 0.35 + M.press * 0.25 - urg * 0.4 - (Phase.roomy(match) ? Calm.peace(match, p, now) * 0.4 : 0) - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
+        if (!late && !on && (near || (win < 0.24 && bold < 0.45))) continue;
+        const easy = near < 2 ? 1 - bold * (near ? 0.4 : 0.8) : 1;       // (solo en su caja y él construye mejor: guardarse no le da nada)
+        let v = 0.28 + (on ? 0.35 : 0) + win + bold * 0.25 + need * 0.3 + L * 0.3 + agr * 0.18 + clamp((hp - est) / 200, -0.3, 0.3) * 0.5 + (p.inventory.shotgun ? 0.08 : -0.3)
+            - near * (0.03 + pick * 0.06) - M.calm * 0.35 * easy + M.press * 0.25 - urg * 0.4 - (Phase.roomy(match) ? Calm.peace(match, p, now) * 0.4 * easy : 0) - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
+        // (se decide: solo o casi solo en su caja, él entero, con materiales y mejor constructor. Va, no se lo queda pensando)
+        if (hum && !on && near < 2 && hp >= 140 && hp > est - 20 && c.mats >= 100 && H.edge(e.x, e.y) > 9000 && Pulse.held(p, 'raid' + e.id, clamp(L * 0.45 + agr * 0.2 + win * 0.6 - near * 0.2), 5000, now)) v += 0.45;
         if (on && in0 && H.edge(e.x, e.y) > 3500 && d < 2.6) v = Math.max(v, 1.15 + agr * 0.15 + L * 0.1 - clamp((100 - hp) / 60) * 0.3);
         if (v > bv) { bv = v; best = { e, m, heal, rel, dr, est, need, dz }; }
     }
     if (!best) return;
     const { e } = best;
     const why = best.heal ? `${e.nombre} se está curando: se le mete en el cubo` : best.rel ? `${e.nombre} está recargando: le entra al cubo` : best.dr ? `${e.nombre} no tiene con qué taparse: le entra`
-        : best.need > 0.5 && best.est >= 100 ? `Le faltan materiales o curas: va a por los de ${e.nombre}` : `${e.nombre} va tocado en su cubo: le entra`;
+        : best.est >= 100 && best.need <= 0.5 ? `Le toma la pared a ${e.nombre} y le entra` : best.need > 0.5 && best.est >= 100 ? `Le faltan materiales o curas: va a por los de ${e.nombre}` : `${e.nombre} va tocado en su cubo: le entra`;
     add('FIGHT', bv, { target: e, x: e.x, y: e.y, siege: true, why });
 }
 
