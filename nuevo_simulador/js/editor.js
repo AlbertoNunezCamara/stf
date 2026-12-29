@@ -15,7 +15,7 @@ import { shootMap, mapHeightAt } from './MapShot3D.js';
 import { MAP_LIFT, drawMap, encodeHeights, mapImageReady } from './mapImage.js';
 import { ICON } from './editorIcons.js';
 import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
-import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
+import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm, coastCircle } from './stormConfig.js';
 import { DEFAULT_RELOAD, RELOAD_LIMITS, reloadRules, cutPhaseOf, cutTime } from './reloadRules.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
@@ -996,12 +996,14 @@ async function photoThen(draw) {
 }
 const drawPhoto = (g, x, y, w) => { g.fillStyle = '#0b1220'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); drawMap(g, x, y, w, w, photo || undefined); };
 const PHASE_COLORS = ['#f8fafc', '#7dd3fc', '#38bdf8', '#a78bfa', '#c084fc', '#f472b6', '#fb7185'];
+const dryLand = (x, y) => x > 0 && x < 100 && y > 0 && y < 100 && groundAt(x, y) > 0.3;
+const randomStorm = () => simulateStorm(stormNow(), dryLand, coastCircle(dryLand));   // (con la costa tal como está ahora)
 function drawStormMap(reroll) {
     reroll = reroll === true;
     const cv = $('storm-map');
     if (!cv) return;
-    if (!stormRun || reroll) stormRun = simulateStorm(stormNow());
-    else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => z.r !== stormNow()[i].radius)) stormRun = simulateStorm(stormNow());
+    if (!stormRun || reroll) stormRun = randomStorm();
+    else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => i > 0 && z.r !== stormNow()[i].radius)) stormRun = randomStorm();
     const g = cv.getContext('2d'), k = cv.width / 100;
     drawPhoto(g, 0, 0, cv.width);
     // Fuera de la última zona con espacio, oscuro (la tormenta al final)

@@ -12,7 +12,7 @@ Comunes
 - El ala se abre sola a 30 m (también al salir del dirigible). En el modo normal sigue en 60 m.
 - Botín al volver: fases 0-1, 100 madera y fusil común; 2-3, 150/50 y fusil y escopeta especiales (poco común) y 3 minis;
   4 en adelante, 150/100/50, fusil y escopeta superespeciales (raro), 3 minis y 3 salpicones. 80 y 20 balas, contando el cargador.
-- Corte (`cutPhase` y `cutClosing`, en el editor): en el mundo actual, cuando la zona de la Fase 6 empieza a cerrarse (4:25)
+- Corte (`cutPhase` y `cutClosing`, en el editor): en el mundo actual, cuando la zona de la Fase 6 empieza a cerrarse (4:40)
   ya no se reaparece. De serie, al empezar la fase 50/50. Quien pregunta es `cutReached`; lo que falta, `cutLeftMs`.
 - Misma tormenta que el modo normal. El surge funciona igual; quien espera no cuenta como vivo y puede activarlo al volver,
   y también quita vida a quien está cayendo (la tormenta, no).

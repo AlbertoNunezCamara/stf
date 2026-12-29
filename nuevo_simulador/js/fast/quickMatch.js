@@ -118,7 +118,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
     U.forEach(u => { u.crowd = U.filter(o => o !== u && o !== u.mate && o.spot === u.spot).length + (u.spot2 ? U.filter(o => o !== u.mate && o.spot === u.spot2).length * 0.5 : 0); });
 
     let alive = [...U], t = 0, ph = 0, closing = false, left = phases[0].wait / 1000, surgeOn = Infinity;
-    let cx = 50, cy = 50, r = 100, px = 50, py = 50, pr = 100;      // zona actual y la de la que viene
+    let { x: cx, y: cy, r } = zones[0], px = cx, py = cy, pr = r;      // zona actual y la de la que viene
     const events = [];
     let waiting = [];      // (Reload) los que esperan para volver: siguen en la partida
     const units = () => { const all = waiting.length ? alive.concat(waiting) : alive; if (!teams) return all.length; const s = new Set(); all.forEach(u => s.add(u.team)); return s.size; };
@@ -183,7 +183,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
 
     // (Reload) vuelve a caer: dentro de la zona que habrá, lejos de donde murió (en dúos, cerca del compañero), con el botín de la fase
     const comeBack = (u) => {
-        const z = zones[ph], rr = phases[ph].radius, m = u.mate;
+        const z = zones[ph], rr = ph ? phases[ph].radius : z.r * 0.7, m = u.mate;
         let x, y;
         if (m && m.alive) { const a = R() * 6.283; x = m.x + Math.cos(a) * RL.duo.mateDist / 8 * R(); y = m.y + Math.sin(a) * RL.duo.mateDist / 8 * R(); }
         else for (let k = 0; k < 12; k++) {
@@ -215,7 +215,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
         if (--left <= 0) {
             if (!closing && phases[ph].close > 0) { closing = true; left = phases[ph].close / 1000; px = cx; py = cy; pr = r; }
             else {
-                cx = zones[ph].x; cy = zones[ph].y; r = phases[ph].radius; closing = false;
+                if (ph) { cx = zones[ph].x; cy = zones[ph].y; r = phases[ph].radius; } closing = false;   // (la salida no cierra)
                 if (ph < phases.length - 1) { ph++; left = phases[ph].wait / 1000; } else left = Infinity;
             }
         }
