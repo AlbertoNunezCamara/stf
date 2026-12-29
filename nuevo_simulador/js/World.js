@@ -16,6 +16,8 @@ const HALF = 50 * S;
 const ICE_STEEP = 1.3;      // pendiente (52°) desde la que la pared de un bloque de hielo no se sube andando
 const STEP_UP_MAX = 2.4;    // subida máxima entre celdas vecinas (m); más es un acantilado
 const PATH_BUDGET = 6;      // búsquedas A* por tick de partida
+const ICE_REACH = 4.2, ICE_GRAB = [0.12, 0.2, 0.28, 0.36, 0.44];   // agarrarse al canto del hielo: hasta qué altura (m) y desde dónde
+const iceMasks = new WeakMap();   // World.ice -> pasos cortados por el hielo (iceMask); fuera de World: no se copia a los hilos
 const MAX_EXPANSIONS = 30000;
 const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1];   // vecinas de una celda (las cuatro últimas, en diagonal)
 
@@ -61,6 +63,48 @@ export const World = {
         const g1 = this._groundAt(x1, y1), d = Math.hypot(x1 - x0, y1 - y0) * S;
         if (g1 < z + 0.05 || d < 1e-6) return false;
         return (g1 - Math.min(z, this._groundAt(x0, y0))) / d > ICE_STEEP * 0.6 && !!this.iceSlope(x1, y1);
+    },
+    // ¿Corta el paso una pared de hielo yendo recto de A a B? (a pasos de andar)
+    iceCut(ax, ay, bx, by) {
+        const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 0.022) || 1;   // (fino: una pared de un palmo también para)
+        let x = ax, y = ay;
+        for (let s = 1; s <= n; s++) {
+            const nx = ax + (bx - ax) * s / n, ny = ay + (by - ay) * s / n;
+            if (this.iceStep(x, y, nx, ny, this._groundAt(x, y))) return true;
+            x = nx; y = ny;
+        }
+        return false;
+    },
+    // ¿Se sube de una celda a otra agarrándose al canto del hielo? (con las medidas del jugador: Human.js, findIceEdge)
+    iceGrab(i, j, ni, nj) {
+        if (ni < 2 || nj < 2 || ni >= N - 2 || nj >= N - 2 || this.blocked[nj * N + ni] || this.water[nj * N + ni] === 2) return false;
+        const x = centerOf(i), y = centerOf(j), L = Math.hypot(ni - i, nj - j) * CELL, ux = (centerOf(ni) - x) / L, uy = (centerOf(nj) - y) / L, z = this._groundAt(x, y);
+        for (const d of ICE_GRAB) {
+            const a = x + ux * d, b = y + uy * d, top = this._groundAt(a, b);
+            if (top > z + ICE_REACH) return false;
+            if (idxOf(a, b) !== nj * N + ni || top < z + 0.6 || this.iceSlope(a, b) || !this.iceSlope(x + ux * d / 2, y + uy * d / 2)) continue;
+            return !this.iceCut(a, b, centerOf(ni), centerOf(nj));
+        }
+        return false;
+    },
+    // Para los caminos de los bots, desde la celda k: a cuáles de sus 8 vecinas no se pasa por el hielo (bits 0-7) y a
+    // cuáles se sube agarrándose al canto (8-15; 16-19, dos celdas más allá). Se calcula la primera vez que se pide
+    iceMask(k) {
+        let M = iceMasks.get(this.ice);
+        if (!M) iceMasks.set(this.ice, M = new Int32Array(N * N).fill(-1));
+        if (M[k] >= 0) return M[k];
+        const i = k % N, j = (k / N) | 0;
+        let m = 0;
+        for (let d = 0; d < 8; d++) {
+            const ni = i + DI[d], nj = j + DJ[d];
+            if (ni >= 0 && nj >= 0 && ni < N && nj < N && (this.ice[k] || this.ice[nj * N + ni]) && this.iceCut(centerOf(i), centerOf(j), centerOf(ni), centerOf(nj))) m |= 1 << d;
+        }
+        if (m & 255) for (let d = 0; d < 8; d++) {
+            if (!(m & 1 << d)) continue;
+            if (this.iceGrab(i, j, i + DI[d], j + DJ[d])) m |= 256 << d;
+            else if (d < 4 && this.iceGrab(i, j, i + 2 * DI[d], j + 2 * DJ[d])) m |= 65536 << d;
+        }
+        return M[k] = m;
     },
 
     // Piezas de contenedor que tocan (mx, my) con un margen r (unidades de mapa, hasta 0,05)
@@ -262,20 +306,31 @@ export const World = {
     },
 
     // ¿Se puede ir andando en línea recta de A a B? (sin muros, mar ni acantilados hacia arriba)
-    walkLine(ax, ay, bx, by) {
+    // safe: tampoco vale tirarse por un sitio que haga daño (Match.fallDamage, desde 12 m)
+    walkLine(ax, ay, bx, by, safe = false) {
         const dist = Math.hypot(bx - ax, by - ay);
         const steps = Math.ceil(dist / (CELL * 0.5));
-        const blocked = this.blocked, water = this.water, ground = this.ground;
-        let prev = idxOf(ax, ay);
+        const blocked = this.blocked, water = this.water, ground = this.ground, ice = this.ice;
+        let prev = idxOf(ax, ay), top = ground[prev], iceAt = ice && ice[prev] ? 0 : -1;   // (iceAt: desde dónde lleva pisando hielo)
         for (let s = 1; s <= steps; s++) {
             const t = s / steps;
             const k = idxOf(ax + (bx - ax) * t, ay + (by - ay) * t);
             if (k === prev) continue;
             if (blocked[k] || water[k] === 2) return false;
             if (ground[k] - ground[prev] > STEP_UP_MAX) return false;
+            if (ground[prev] - ground[k] < 1.4) top = ground[k];             // (bajando a pie; si no, va cayendo)
+            else if (safe && top - ground[k] >= 11.5) return false;
+            if (ice) {
+                const on = ice[k] || ice[prev];
+                if (on && iceAt < 0) iceAt = s - 1;
+                if (iceAt >= 0 && (!on || s === steps)) {
+                    if (this.iceCut(ax + (bx - ax) * iceAt / steps, ay + (by - ay) * iceAt / steps, ax + (bx - ax) * t, ay + (by - ay) * t)) return false;
+                    iceAt = -1;
+                }
+            }
             prev = k;
         }
-        return true;
+        return !(iceAt >= 0 && this.iceCut(ax + (bx - ax) * iceAt / steps, ay + (by - ay) * iceAt / steps, bx, by));
     },
 
     nearestWalkable(mx, my, maxR = 4, accept = null) {
@@ -768,11 +823,13 @@ export const World = {
         const stuck = now - nav.stuckAt > 1500;
         if (moved || now >= nav.checkAt || stuck) {
             nav.checkAt = now + 300;
-            nav.direct = !stuck && this.walkLine(agent.x, agent.y, tx, ty);
+            // (con la tormenta encima se tira por donde haga falta; si no, un barranco que haga daño se rodea)
+            const safe = !(agent.inStorm || agent._edgeRun || agent._zoneRush);
+            nav.direct = !stuck && this.walkLine(agent.x, agent.y, tx, ty, safe);
             if (nav.direct) nav.path = null;
             else if ((moved || stuck || !nav.path) && this.budget > 0) {
                 this.budget--;
-                nav.path = this.findPath(agent.x, agent.y, tx, ty);
+                nav.path = this.findPath(agent.x, agent.y, tx, ty, safe);
                 nav.idx = 0;
                 nav.tx = tx; nav.ty = ty;
                 if (stuck) { nav.stuckAt = now; nav.lastX = agent.x; nav.lastY = agent.y; }
@@ -781,24 +838,25 @@ export const World = {
             // Atajo: si ya se ve el siguiente punto del camino, saltarse el actual
             if (nav.path && nav.idx < nav.path.length - 1) {
                 const nx = nav.path[nav.idx + 1];
-                if (this.walkLine(agent.x, agent.y, nx.x, nx.y)) nav.idx++;
+                if (this.walkLine(agent.x, agent.y, nx.x, nx.y, safe)) nav.idx++;
             }
         }
         if (nav.direct || !nav.path) return { x: tx, y: ty };
         let wp = nav.path[nav.idx];
-        while (nav.idx < nav.path.length - 1 && Math.hypot(wp.x - agent.x, wp.y - agent.y) < 0.35) wp = nav.path[++nav.idx];
+        while (nav.idx < nav.path.length - 1 && Math.hypot(wp.x - agent.x, wp.y - agent.y) < (this.ice && this.ice[idxOf(wp.x, wp.y)] && !this.iceSlope(wp.x, wp.y) ? 0.12 : 0.35)) wp = nav.path[++nav.idx];
         return wp;
     },
 
     // A* sobre la rejilla (8 vecinos, sin cortar esquinas). Devuelve puntos de paso ya suavizados.
-    findPath(sx, sy, tx, ty) {
+    // safe: los barrancos que hacen daño cuentan como un rodeo (se tira solo si le ahorra mucho camino)
+    findPath(sx, sy, tx, ty, safe = false) {
         const start = idxOf(sx, sy), goal = idxOf(tx, ty);
         if (start === goal) return [{ x: tx, y: ty }];
         const g = this._g, came = this._came, stamp = this._stamp, closed = this._closed;
         const run = ++this._run;
         const gi = goal % N, gj = (goal / N) | 0;
         const h = (i, j) => { const dx = Math.abs(i - gi), dy = Math.abs(j - gj); return (dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy)) * 1.15; };
-        const { blocked, water, ground, canopy } = this;
+        const { blocked, water, ground, canopy, ice } = this;
         const heap = this._heap; heap.clear();
         stamp[start] = run; g[start] = 0; came[start] = -1;
         heap.push(start, h(start % N, (start / N) | 0));
@@ -811,6 +869,7 @@ export const World = {
             const ki = k % N, kj = (k / N) | 0, hk = h(ki, kj), gk = g[k], zk = ground[k];
             if (hk < bestH) { bestH = hk; bestK = k; }
             if (++expanded > MAX_EXPANSIONS) break;
+            const cut = ice ? this.iceMask(k) : 0;
             for (let d = 0; d < 8; d++) {
                 const di = DI[d], dj = DJ[d], ni = ki + di, nj = kj + dj;
                 if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
@@ -818,10 +877,21 @@ export const World = {
                 if (blocked[nk] || closed[nk] === run || water[nk] === 2) continue;
                 if (di && dj && (blocked[kj * N + ni] || blocked[nj * N + ki])) continue;
                 const dh = ground[nk] - zk;
-                if (dh > STEP_UP_MAX) continue;
+                if (dh > STEP_UP_MAX || cut & 1 << d) continue;
                 let cost = (d < 4 ? 1 : Math.SQRT2) * (water[nk] ? 1.15 : 1) + Math.abs(dh) * 0.35;
+                if (safe && dh < -4) cost += (-dh - 4) * 1.6;
                 if (canopy[nk] > 0.4) cost += 0.15; // el bosque cerrado se evita un poco
                 const ng = gk + cost;
+                if (stamp[nk] === run && ng >= g[nk]) continue;
+                stamp[nk] = run; g[nk] = ng; came[nk] = k;
+                heap.push(nk, ng + h(ni, nj));
+            }
+            // Agarrándose al canto de un bloque de hielo (más o menos un segundo)
+            if (cut > 255) for (let b = 8; b < 20; b++) {
+                if (!(cut & 1 << b)) continue;
+                const d = b & 7, r = b < 16 ? 1 : 2, ni = ki + DI[d] * r, nj = kj + DJ[d] * r, nk = nj * N + ni;
+                if (closed[nk] === run) continue;
+                const ng = gk + r + 7;
                 if (stamp[nk] === run && ng >= g[nk]) continue;
                 stamp[nk] = run; g[nk] = ng; came[nk] = k;
                 heap.push(nk, ng + h(ni, nj));
@@ -837,7 +907,9 @@ export const World = {
         let a = { x: sx, y: sy }, i = 0;
         while (i < pts.length - 1) {
             let j = Math.min(pts.length - 1, i + 40);
-            while (j > i + 1 && !this.walkLine(a.x, a.y, pts[j].x, pts[j].y)) j--;
+            while (j > i + 1 && !this.walkLine(a.x, a.y, pts[j].x, pts[j].y, safe)) j--;
+            // (junto al hielo: primero al centro de su celda, que desde ahí sí se pasa)
+            if (ice && j === i + 1 && (a.x !== pts[i].x || a.y !== pts[i].y) && (ice[raw[i]] || ice[raw[j]]) && !this.iceSlope(pts[i].x, pts[i].y) && this.iceCut(a.x, a.y, pts[j].x, pts[j].y)) out.push(pts[i]);
             a = pts[j]; out.push(a); i = j;
         }
         if (!out.length) out.push(pts[pts.length - 1]);

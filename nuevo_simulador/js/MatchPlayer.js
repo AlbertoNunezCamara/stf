@@ -556,6 +556,12 @@ export class MatchPlayer {
             // (haciendo 90s: a tope hasta la esquina de cada rampa, sin frenar ni desviarse; frenando en
             // cada una tardaba 2 s por piso)
             const spin = !!(this._ninety && this._buildGoal && goal === this._buildGoal);
+            // En la pared de un bloque de hielo no se aguanta: resbala hasta abajo, como el jugador (play/Human.js)
+            const slip = World.ready && !onBuild && !indoor && !this.isHuman && !this._fall && !Escape.active(this) && (typeof this.z !== 'number' || this.z <= World.heightAt(this.x, this.y) + 0.1) ? World.iceSlope(this.x, this.y) : null;
+            if (slip) {
+                const nx = this.x + slip.x * 0.0175, ny = this.y + slip.y * 0.0175, mt = tournamentInfo.match;   // (0,35 u/s)
+                if (World.isWalkable(nx, ny) && World.heightAt(nx, ny) < World.heightAt(this.x, this.y) - 0.05 && !(mt && this._buildBlocks(mt, nx, ny, nowMs))) { this.vx = nx - this.x; this.vy = ny - this.y; this.x = nx; this.y = ny; if (this._nav) this._nav.checkAt = 0; return; }
+            }
             // Encerrado en un sitio sin salida (callejón entre casas, hueco entre contenedores...): se abre camino
             const esc = World.ready && !onBuild && !this.isHuman ? Escape.step(this, goal, nowMs) : null;
             if (this._mantle) return;
@@ -739,6 +745,9 @@ export class MatchPlayer {
                 Math.sqrt((this.targetX - storm.x) ** 2 + (this.targetY - storm.y) ** 2) <= storm.radius;
 
             if (blockedByBarrier && !blockedByStorm && World.ready && !onBuild && this._tryMantle(this.x + this.vx * 20, this.y + this.vy * 20, nowMs)) return;
+            // El canto de un bloque de hielo: se agarra y sube, como el jugador (cuenta con ello World.findPath)
+            if (blockedByBarrier && !blockedByStorm && World.ice && !onBuild && !indoor && World.iceStep(this.x, this.y, nextX, nextY, this.z ?? World.heightAt(this.x, this.y))
+                && this._tryClimb(tournamentInfo.match, steerTo.x - this.x, steerTo.y - this.y, nowMs)) return;
             if (blockedByBarrier || blockedByStorm) {
                 // Try sliding on X only
                 if (!isBarrier(this.x + this.vx, this.y) && (!blockedByStorm || Math.sqrt((this.x + this.vx - storm.x) ** 2 + (this.y - storm.y) ** 2) <= storm.radius)) {

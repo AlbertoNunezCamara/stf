@@ -104,7 +104,7 @@ export function tick(match, p, b, now, move) {
             // (una caída que no hace daño, sin nadie encima: se tira y se ahorra los materiales)
             // (el que tiene el high en el final no lo regala: si tiene que moverse, suelo delante y sigue arriba)
             const keep = p._keepHigh && mats >= 40 && !p.inStorm;
-            const freeDrop = drop <= 9 && !(near && nd < 5) && !keep;
+            const freeDrop = drop < 11.5 && !(near && nd < 5) && !keep;
             if (drop <= 3.5 || freeDrop) p._edgeSince = 0;
             else {
                 const dir = dirOf(dx, dy), [sx, sy] = Builds.DIRS[dir];
@@ -123,18 +123,18 @@ export function tick(match, p, b, now, move) {
                 }
                 // Mientras no haya dónde pisar, no da el paso (salvo que la caída le salga barata o la
                 // tormenta apriete)
-                const dmg = Math.max(0, drop - 9) * 6;
+                const dmg = drop < 11.5 ? 0 : 5 + Math.max(0, drop - 12) * 3;   // (Match.fallDamage: solo quita vida, no escudo, y nunca mata)
                 if (keep && dmg <= 0 && pz - surfaceAhead(match, ax, ay, pz) > 3.5) {   // (no regala la altura: espera a poner el suelo)
                     if (!p._edgeSince) p._edgeSince = now;
                     if (now - p._edgeSince < 1500) return null;
                 }
                 if (pz - surfaceAhead(match, ax, ay, pz) > 3.5 && dmg > 0) {
-                    const life = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
+                    const life = p.hp || 0;
                     if (!p._edgeSince) p._edgeSince = now;
                     const stuck = now - p._edgeSince > (mats < 10 ? 5000 : 8000);   // atascado arriba (no hay forma de bajar)
                     // (en la tormenta no se puede esperar: se tira si la caída no le mata, o si lleva
                     // un momento atascado, porque quedarse es morir igual)
-                    const go = (p.inStorm && (dmg < life - 5 || now - p._edgeSince > 2500)) || (stuck && dmg < life - 25);
+                    const go = (p.inStorm && (dmg < life - 5 || now - p._edgeSince > 2500)) || (stuck && (dmg < life - 25 || (now - p._edgeSince > 14000 && !(near && nd < 6))));
                     if (!go) {
                         if (mats < 10) { p.buildAction = 'No se tira (caída alta)'; p.buildActionAt = now; }
                         return null;

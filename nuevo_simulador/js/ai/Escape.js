@@ -23,6 +23,10 @@ const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const cellAt = (x, y) => Math.max(0, Math.min(N - 1, Math.floor(y * C))) * N + Math.max(0, Math.min(N - 1, Math.floor(x * C)));
 const cx = (k) => (k % N + 0.5) / C, cy = (k) => (((k / N) | 0) + 0.5) / C;
 const open = (k) => !World.blocked[k] && World.water[k] !== 2;
+// Pared de hielo entre la celda k y su vecina D4[d] (bits de World.iceMask, mismo orden) / celda en plena pared de hielo
+const iceCut = (k, d) => !!World.ice && (World.iceMask(k) >> d & 1) === 1;
+const icy = (k) => !!World.ice && !!World.iceSlope(cx(k), cy(k));
+const ICE_CLIMB = 5.2;                // de una grieta del hielo se sale trepando hasta aquí (m)
 const inside = (k) => !!(World.indoor && World.indoor[k]);
 
 // Celdas a las que llega andando desde k; null si son muchas (no está encerrado)
@@ -32,11 +36,11 @@ function pocket(k) {
     const q = [k]; seen.add(k);
     while (q.length) {
         const a = q.pop(), i = a % N, j = (a / N) | 0;
-        for (const [di, dj] of D4) {
-            const x = i + di, y = j + dj;
+        for (let d = 0; d < 4; d++) {
+            const x = i + D4[d][0], y = j + D4[d][1];
             if (x < 0 || y < 0 || x >= N || y >= N) continue;
             const n = y * N + x;
-            if (seen.has(n) || !open(n) || World.ground[n] - World.ground[a] > STEP) continue;
+            if (seen.has(n) || !open(n) || World.ground[n] - World.ground[a] > STEP || iceCut(a, d)) continue;
             seen.add(n); q.push(n);
             if (seen.size > CAP) return null;
         }
@@ -70,8 +74,8 @@ function route(k0, bag, gx, gy) {
             return pts.reverse();
         }
         const i = k % N, j = (k / N) | 0;
-        for (const [di, dj] of D4) {
-            const x = i + di, y = j + dj;
+        for (let s = 0; s < 4; s++) {
+            const x = i + D4[s][0], y = j + D4[s][1];
             if (x < 0 || y < 0 || x >= N || y >= N || Math.abs(x - i0) > REACH || Math.abs(y - j0) > REACH) continue;
             const n = y * N + x;
             if (done.has(n) || World.water[n] === 2) continue;
@@ -84,6 +88,11 @@ function route(k0, bag, gx, gy) {
                 if (kin || h > CLIMB_MAX) continue;
                 c = h > CLIMB ? 45 : 5;
             } else if (World.blocked[k] && !kin && hin) continue;   // (de encima de un objeto no se mete en una casa)
+            else if (!hin && iceCut(k, s)) {
+                const h = World.ground[n] - World.ground[k0];
+                if (h > ICE_CLIMB) continue;
+                c = 25 + Math.max(0, h) * 8;
+            }
             else if (!hin && World.ground[n] - World.ground[k] > STEP) c = 45;
             // (a igualdad, por el lado al que quiere ir)
             const d = dist.get(k) + c + (Math.hypot(cx(n) - gx, cy(n) - gy) - Math.hypot(cx(k) - gx, cy(k) - gy)) * 0.6 + 0.2;
@@ -102,11 +111,11 @@ function walk(k0, k1) {
         const next = [];
         for (const k of q) {
             const i = k % N, j = (k / N) | 0;
-            for (const [di, dj] of D4) {
-                const x = i + di, y = j + dj;
+            for (let d = 0; d < 4; d++) {
+                const x = i + D4[d][0], y = j + D4[d][1];
                 if (x < 0 || y < 0 || x >= N || y >= N || Math.abs(x - i0) > REACH + 2 || Math.abs(y - j0) > REACH + 2) continue;
                 const n = y * N + x;
-                if (prev.has(n) || !open(n) || World.ground[n] - World.ground[k] > STEP) continue;
+                if (prev.has(n) || !open(n) || World.ground[n] - World.ground[k] > STEP || iceCut(k, d)) continue;
                 prev.set(n, k); next.push(n);
             }
         }
@@ -162,7 +171,8 @@ export function step(p, goal, now) {
 // Lo siguiente del camino es un objeto (valla, contenedor...): lo trepa y cae en la primera celda libre
 function climb(p, E, now) {
     const blockedAt = (q) => { const k = cellAt(q[0], q[1]); return !inside(k) && (World.blocked[k] || World.ground[k] - World.heightAt(p.x, p.y) > STEP); };
-    if (p._mantle || !blockedAt(E.pts[E.i])) return;
+    if (p._mantle) return;
+    if (iceClimb(p, E, now) || !blockedAt(E.pts[E.i])) return;
     let n = E.i, top = -Infinity;
     while (n < E.pts.length - 1 && blockedAt(E.pts[n])) { const k = cellAt(E.pts[n][0], E.pts[n][1]); top = Math.max(top, World.blocked[k] ? World.solidHi[k] : World.ground[k]); n++; }
     const z0 = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -172,6 +182,27 @@ function climb(p, E, now) {
     p._slide = null; p.crouch = false;
     p.buildAction = 'Trepando'; p.buildActionAt = now;
     E.i = n; E.until = now + 6000;
+}
+
+// Una grieta entre bloques de hielo: trepa hasta el primer sitio donde se aguanta de pie, o hasta el filo si detrás baja
+function iceClimb(p, E, now) {
+    const q = E.pts[E.i], z0 = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), z = World.heightAt(q[0], q[1]);
+    if (!World.ice || z < z0 + 0.6 || !icy(cellAt(q[0], q[1])) && !World.iceCut(p.x, p.y, q[0], q[1])) return false;
+    let n = E.i, top = z;
+    while (n < E.pts.length - 1 && icy(cellAt(E.pts[n][0], E.pts[n][1]))) {
+        const h = World.heightAt(E.pts[n + 1][0], E.pts[n + 1][1]);
+        n++;
+        if (h < top - 0.3) break;
+        top = Math.max(top, h);
+    }
+    const h = top - z0, [x, y] = E.pts[n], z1 = World.heightAt(x, y);
+    if (h > ICE_CLIMB + 0.5) return false;
+    // (al otro lado del filo cae él solo: se le deja a la altura del filo y Match le baja)
+    p._mantle = { t0: now, dur: 500 + h * 200, x0: p.x, y0: p.y, x1: x, y1: y, z0, z1: Math.max(z1, top - 2), peak: top + 0.15 };
+    p._swZ = z0; p._slide = null; p.crouch = false;
+    p.buildAction = 'Trepando'; p.buildActionAt = now;
+    E.i = n; E.until = now + 6000;
+    return true;
 }
 
 export const active = (p) => !!(p._esc && p._esc.pts);
