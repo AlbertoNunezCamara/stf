@@ -5589,7 +5589,7 @@ const RECIPES = {
     },
     // Cruce de carretera en un claro verde entre la nieve: glorieta con la churrería delante, gasolinera,
     // tienda, casas con jardín, frontón y el silo de la harina
-    'Cruce Crujiente': (T) => {
+    'Caserío Colesterol': (T) => {
         const RW = 7.5, SW = 1.4, Z = 3, X = -1, CREAM = '#fff4dc';
         // Claro de hierba de borde irregular (más grande que el pueblo) con calvas de tierra
         T.disc(0, 0, T.hx * 2 + 18, T.hz * 2 + 12, GC.lawn, 1);
@@ -5789,9 +5789,9 @@ export function layoutTowns(env) {
         const c = SPOT_COORDS[name];
         const recipe = RECIPES[name];
         if (!c || !recipe) continue;
-        // Cada pueblo con su propio azar (sembrado con su nombre): cambiar uno no descoloca los demás
+        // Cada pueblo con su propio azar (sembrado con su nombre, o con el primero que tuvo): cambiar uno no descoloca los demás
         let seed = 2024;
-        for (const ch of name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
+        for (const ch of area.seed || name) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
         const T = makeTown({ kit, rng: mulberry32(seed), S, c, area, groundAt, roadAt, isWaterAt, baseY, isFree, mark });
         const n0 = kit.count();
         elTown = name;

@@ -175,8 +175,9 @@ export const CITY_AREAS = {
     "Silla Madera": { w: 2, h: 3, chests: 4 },
     "Pico Polar": { w: 2, h: 2, chests: 8 },
     // (added: pueblo añadido con el mapa ya hecho: no recoloca las colinas ni la rejilla de los demás;
-    //  blend: ancho, en u., de la transición de su explanada)
-    "Cruce Crujiente": { w: 7, h: 5, chests: 18, added: true, blend: 2.2 }
+    //  blend: ancho, en u., de la transición de su explanada;
+    //  seed: su primer nombre, del que sale su azar: sin él, el pueblo cambiaría de forma y no cuadraría con mapa.webp)
+    "Caserío Colesterol": { w: 7, h: 5, chests: 18, added: true, blend: 2.2, seed: 'Cruce Crujiente' }
 };
 
 // --- LOOT DATA ---
@@ -372,7 +373,7 @@ export const SPOT_COORDS = {
     "Discoteca": { x: 42, y: 83 },
     "Silla Madera": { x: 33, y: 75 },
     "Pico Polar": { x: 19, y: 72 },
-    "Cruce Crujiente": { x: 21, y: 61.5 }
+    "Caserío Colesterol": { x: 21, y: 61.5 }
 };
 
 // Helper function to check if a position is within a spot's area
@@ -559,7 +560,7 @@ export const SPOTS = {
     "Pueblo Tomate": { types: [{ type: "Epico", pct: 40 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 30 }] },
     "Socavón Soterrado": { types: [{ type: "Epico", pct: 60 }, { type: "Especial", pct: 30 }, { type: "Legendario", pct: 10 }] },
     "Aeródromo Ártico": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 10 }] },
-    "Cruce Crujiente": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 15 }] }
+    "Caserío Colesterol": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 15 }] }
 };
 
 
