@@ -68,6 +68,24 @@ function box(w, h, d, x, y, z, mat) {
     m.castShadow = true;
     return m;
 }
+// Bruma de bolsillo, como img/items/bruma.png: frasco redondo con la niebla dentro, cuello y boquilla dorados, y el tubo con
+// la pera granate. +Z es hacia arriba y el origen, el cuello (por donde lo agarra la mano: gripItem). Un molde para todos
+let MIST = null;
+const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+function makeMist() {
+    const g = new THREE.Group(), V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const add = (geo, m, x = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, 0, z); g.add(o); return o; };
+    const gold = itemMat('#c8902c', { metalness: 0.55, roughness: 0.3, emissive: '#5a3a08', emissiveIntensity: 0.5 });
+    const turned = (pts) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 20).rotateX(Math.PI / 2);   // (torneado sobre +Z)
+    add(new THREE.TorusKnotGeometry(0.075, 0.026, 40, 6, 2, 3).scale(1, 1, 0.9), itemMat('#e9d5ff', { emissive: '#c084fc', emissiveIntensity: 0.8 }), 0, -0.27);   // niebla
+    add(new THREE.SphereGeometry(0.19, 24, 16), itemMat('#6d28d9', { emissive: '#5b21b6', emissiveIntensity: 0.35, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.62 }), 0, -0.255);   // cristal
+    add(turned([[0, -0.1], [0.095, -0.1], [0.1, -0.085], [0.1, 0.03], [0.09, 0.045], [0.062, 0.05], [0.055, 0.065], [0.055, 0.14], [0.046, 0.15], [0.026, 0.15], [0.024, 0.12], [0, 0.12]]), gold);
+    const hose = new THREE.CatmullRomCurve3([V(0.04, 0, 0.115), V(0.12, 0, 0.135), V(0.19, 0, 0.1), V(0.235, 0, 0.03)]);
+    add(new THREE.TubeGeometry(hose, 14, 0.02, 8), itemMat('#8b7aa8', { metalness: 0.5, roughness: 0.3 }));
+    add(new THREE.CylinderGeometry(0.042, 0.042, 0.045, 14), gold, 0.245, 0.015).rotation.set(Math.PI / 2, 0, 0);
+    add(new THREE.SphereGeometry(0.085, 16, 12).scale(1, 1, 1.3), itemMat('#7a2331', { roughness: 0.75 }), 0.26, -0.095);   // pera
+    return g;
+}
 function makeHeldItems() {
     const items = {};
     const dark = itemMat('#1f2937'), metal = itemMat('#4b5563', { metalness: 0.6, roughness: 0.4 }), wood = itemMat('#7c4a24');
@@ -117,12 +135,7 @@ function makeHeldItems() {
     items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.BIG_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
-    // Bruma de bolsillo: frasco redondo con pera de perfume
-    const mist = new THREE.Group(), ball = (r, x, y, z, m) => { const b = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), m); b.position.set(x, y, z); return b; };
-    const brass = itemMat('#f59e0b', { metalness: 0.5, roughness: 0.35 });
-    mist.add(ball(0.15, 0, 0, 0.14, itemMat('#7c3aed', { emissive: '#7c3aed', emissiveIntensity: 0.5, transparent: true, opacity: 0.85 })),
-        box(0.08, 0.08, 0.12, 0, 0, 0.32, brass), ball(0.075, 0.17, 0, 0.36, brass));
-    items.CLOAK = mist;
+    items.CLOAK = (MIST || (MIST = makeMist())).clone();
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
     plan.add(box(0.6, 0.6, 0.04, 0, 0, 0.3, itemMat('#56c8ff', { transparent: true, opacity: 0.7, emissive: '#1e90ff', emissiveIntensity: 0.5 })));
@@ -1252,6 +1265,8 @@ export class Viewer3D {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
             item.position.copy(item.parent.worldToLocal(palm('l')));
+            // El frasco de la bruma cuelga siempre derecho, con la pera hacia fuera
+            if (kind === 'CLOAK') item.quaternion.copy(item.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).multiply(a.group.getWorldQuaternion(new THREE.Quaternion())).multiply(UPRIGHT);
             item.updateMatrixWorld(true);
         }
     }

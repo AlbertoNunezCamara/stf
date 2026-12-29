@@ -931,7 +931,6 @@ export class PlayView extends Viewer3D {
                 <div class="ph-fin" data-el="fin"></div>
                 <div class="ph-lives" data-el="lives"></div>
                 <div class="ph-bars">
-                    <div class="ph-bar cl" data-el="cl" style="display:none"><div data-el="clb"></div><span data-el="cltxt"></span></div>
                     <div class="ph-bar st" data-el="st" style="display:none"><div data-el="stb"></div></div>
                     <div class="ph-bar xs" data-el="xs" style="display:none"><div data-el="xsb"></div><span data-el="xstxt"></span></div>
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
@@ -960,7 +959,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['cl', 'clb', 'cltxt', 'st', 'stb', 'pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
+        for (const n of ['st', 'stb', 'pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1495,10 +1494,6 @@ export class PlayView extends Viewer3D {
             this._wantAt = now;
             if (String(p.slotWant || ',,,,') !== String(Controls.slotWants())) Human.setSlotWant(p, Controls.slotWants());
         }
-        // Invisible: lo que le queda
-        const veil = Cloak.left(p, now);
-        this.el.cl.style.display = veil ? '' : 'none';
-        if (veil) { this.el.clb.style.width = (veil / ITEMS.CLOAK.duration * 100).toFixed(1) + '%'; this.el.cltxt.textContent = `Invisible · ${Math.ceil(veil / 1000)} s`; }
         // Estamina: solo mientras se gasta o se rellena
         const en = Stamina.left(p), tired = en < Stamina.MAX && p.alive && p.isHuman;
         this.el.st.style.display = tired ? '' : 'none';
@@ -1524,11 +1519,21 @@ export class PlayView extends Viewer3D {
         const K = Controls.keyOf;
         const slots = [['PICKAXE', K('pickaxe')], ...POS_ACTS.map((a, i) => [Human.slotAt(p, i), K(a)])];
         const mat = Human.buildMat(p) || p.buildMat;
-        if (this.buildKind) this.setHtml('hotbar', BUILD_ORDER.map(k => {
+        // Invisible: cuenta atrás sobre la imagen de la bruma, en su hueco. Si era el último uso, en el hueco vacío que deja; y si
+        // no hay hueco donde ponerla (construyendo, o ya lleva otra cosa), al lado de la barra
+        const veil = Cloak.left(p, now), ring = '<i class="ph-veil"><u></u></i>';
+        if (!veil) this._veilSlot = null;
+        else {
+            const at = (s) => p.inventory[s], old = this._veilSlot;
+            if (!old) this._veilSlot = p.held !== 'PICKAXE' && (!at(p.held) || at(p.held).key === 'CLOAK') ? p.held : Cloak.slotOf(p);
+            else if (at(old) && at(old).key !== 'CLOAK') this._veilSlot = Cloak.slotOf(p);
+        }
+        const alone = veil && (this.buildKind || !this._veilSlot) ? `<div class="ph-veil-alone"><span class="ic">${itemIconHtml('CLOAK')}${ring}</span></div>` : '';
+        if (this.buildKind) this.setHtml('hotbar', alone + BUILD_ORDER.map(k => {
             const sub = k === 'ramp' && p.rampRot ? `girada ${p.rampRot * 90}°` : `10 ${itemIconHtml(mat, 'cost-img')}`;
             return `<div class="ph-slot build ${this.buildKind === k ? 'on' : ''}"><b>${esc(K(k))}</b><span class="ic">${BUILD_ICONS[k]}</span><span class="nm">${BUILD_NAMES[k]}</span><span class="sb">${sub}</span></div>`;
         }).join('') + `<div class="ph-buildhint">${esc(K('build'))} salir · ${esc(K('fire'))} colocar · ${esc(K('reload'))} girar · ${esc(K('aim'))} material</div>`);
-        else this.setHtml('hotbar', slots.map(([s, key]) => {
+        else this.setHtml('hotbar', alone + slots.map(([s, key]) => {
             let icon = '', name = '', sub = '', col = '#475569';
             if (s === 'PICKAXE') { icon = ITEM_ICONS.PICKAXE; name = ITEM_NAMES.PICKAXE; }
             else {
@@ -1543,9 +1548,16 @@ export class PlayView extends Viewer3D {
                     } else { col = itemRarity(k).color; sub = `×${it.count}`; }
                 }
             }
+            if (veil && s === this._veilSlot) icon = itemIconHtml('CLOAK') + ring;
             return `<div class="ph-slot ${p.held === s ? 'on' : ''}" style="border-color:${col};${col !== '#475569' ? `background:linear-gradient(180deg, ${col}33, rgba(15,23,42,0.85))` : ''}">
                 <b>${esc(key)}</b><span class="ic">${icon}</span><span class="sb">${sub}</span></div>`;
         }).join(''));
+        const dial = veil && this.el.hotbar.querySelector('.ph-veil');
+        if (dial) {   // (aparte del HTML de la barra, que así no se rehace en cada imagen)
+            dial.style.setProperty('--k', (veil / ITEMS.CLOAK.duration * 360).toFixed(1) + 'deg');
+            const t = String(Math.ceil(veil / 1000)), n = dial.firstChild;
+            if (n.textContent !== t) n.textContent = t;
+        }
 
         // Aviso contextual
         let prompt = '', carry = null;

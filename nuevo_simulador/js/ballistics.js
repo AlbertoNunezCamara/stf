@@ -2,6 +2,8 @@
 // Las mismas reglas para el jugador (play/Human.js, que lanza cada bala) y para los bots (Match.worldShot, que
 // deciden si aciertan con su puntería y aquí se cuenta lo que da ese tiro).
 
+import { WEAPONS } from './constants_utils.js';
+
 // Cargadores: balas y lo que se tarda en recargar (ms). shell: cartucho a cartucho (reload es lo de cada uno) y se
 // puede cortar con los que lleve metidos
 export const MAGS = { RIFLE: { size: 30, reload: 2300 }, SHOTGUN: { size: 5, reload: 420, shell: true }, PISTOL: { size: 5, reload: 2200 } };
@@ -24,8 +26,18 @@ export const lastShot = (p, type) => {
     const at = p._shotAt || {};
     return (p.isHuman || type === 'PISTOL' || (at.PISTOL && at.PISTOL === p.lastShotTime) ? at[type] : p.lastShotTime) || 0;
 };
-export const cooling = (p, type, rate, now) => now - lastShot(p, type) < 1000 / rate;
-export const shotDone = (p, type, now) => { (p._shotAt || (p._shotAt = {}))[type] = now; };
+// En ráfaga, lo que un tiro del fusil sale tarde (los bots miran cada 50 ms; el jugador, en cada imagen) se le descuenta al
+// siguiente: así jugador y bots disparan igual de rápido de media. La pistola no: su espera es un mínimo
+const late = (p, type, last) => type === 'RIFLE' && p._shotAt && p._shotAt.RIFLE === last ? p._late || 0 : 0;
+export const cooling = (p, type, rate, now) => { const last = lastShot(p, type); return now - last < 1000 / rate - late(p, type, last); };
+export const shotDone = (p, type, now) => {
+    const at = p._shotAt || (p._shotAt = {});
+    if (type === 'RIFLE') {
+        const over = now - (at.RIFLE || 0) - 1000 / WEAPONS.RIFLE.fireRate + (p._late || 0);
+        p._late = over > 0 && over <= 50 ? over : 0;
+    }
+    at[type] = now;
+};
 // Grados del cono de la pistola: quieto, el suyo (WEAPONS.PISTOL.spread), apuntando o sin apuntar
 export const pistolSpread = (base, { moving, air, crouch }) => (crouch && !air ? 0.75 : 1) * (base + (moving ? 0.2 : 0) + (air ? 1 : 0));
 

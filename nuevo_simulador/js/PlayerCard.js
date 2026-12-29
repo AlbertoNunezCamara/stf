@@ -13,7 +13,7 @@ const weaponImg = (w) => {
     if (!f) return null;
     return encodeURI(w.type === 'RIFLE' ? `img/armas/AR ${f[0]}.jpg` : `img/armas/Escopeta ${f[1]}.jpg`);
 };
-const itemImg = (key) => key === 'CLOAK' ? 'img/items/bruma.svg' : ITEM_FILE[key] ? encodeURI(`img/Consumibles/${ITEM_FILE[key]}.jpg`) : null;
+const itemImg = (key) => key === 'CLOAK' ? 'img/items/bruma.png' : ITEM_FILE[key] ? encodeURI(`img/Consumibles/${ITEM_FILE[key]}.jpg`) : null;
 
 const CSS = `
 .pc-card{position:absolute;top:56px;right:12px;z-index:80;width:300px;max-width:calc(100% - 24px);max-height:calc(100% - 68px);overflow-y:auto;

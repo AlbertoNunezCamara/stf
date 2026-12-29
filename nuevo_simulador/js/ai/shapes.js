@@ -27,7 +27,7 @@ const PLAYER = `
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _shotAt _handsAt _toolAt _handsN _line foresight vigia
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _shotAt _late _handsAt _toolAt _handsN _line foresight vigia
     _door _inB _thru lives lifeGain extraShield respawn respawnedAt reloadDeaths reloadCut gliderAt _fin _grab _grabAt _openedAt _nest _nestCd _nestW _prepCd _pre _nv _step _lk _pc _buildTry _pl _hopAt cloakAt cloaksUsed _jumpK stamina _stWait _spent _saving _fast _stand yaw _lookAt _gz _sp _cut _dropIn _cw _cwCd _climbCd _duckCd _duckUntil _swingT`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots

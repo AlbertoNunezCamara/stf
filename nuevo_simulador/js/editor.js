@@ -860,7 +860,7 @@ function resetItems(prefix) {
     if (JSON.stringify(before) === JSON.stringify(itemEd)) return;
     applyItemEdits(itemEd); pushUndo({ items: before }); saveSoon(); renderPage();
 }
-const ITEM_IMG = (key) => key === 'PISTOL' ? 'img/items/pistola.webp' : key === 'CLOAK' ? 'img/items/bruma.svg' : `img/items/${key.toLowerCase()}.png`;
+const ITEM_IMG = (key) => key === 'PISTOL' ? 'img/items/pistola.webp' : key === 'CLOAK' ? 'img/items/bruma.png' : `img/items/${key.toLowerCase()}.png`;
 const RARITY_KEYS = Object.keys(RARITIES);
 // Campo numérico (o de texto) de una ruta; marcado si no es el original
 function field(path, label, o = {}) {

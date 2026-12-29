@@ -23,7 +23,7 @@ export const ITEM_ICONS = {
 // Dibujos propios de armas y consumibles (img/items); el pico sigue con su emoji
 const ITEM_IMG = {
     RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistola.webp', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
-    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave', CLOAK: 'bruma.svg',
+    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave', CLOAK: 'bruma.png',
     // Munición (fusil / escopeta) y materiales
     AMMO_RIFLE: 'municion_mediana', AMMO_SHOTGUN: 'cartuchos', wood: 'madera', stone: 'piedra', metal: 'metal',
 };
