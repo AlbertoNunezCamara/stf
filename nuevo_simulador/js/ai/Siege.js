@@ -110,7 +110,7 @@ export function tick(match, p, b, now, H) {
         rest(p, b, now, true);
         return;
     }
-    if (K && K.id != null) { rest(p, b, now, false); if (K.mode === 'rota') b.harassAt = now + (High.isLate(match) ? 150 : 350) + (1 - st(p, 'fightPick')) * 500 + rnd() * 350; return; }      // (acaba la ráfaga: se tapa un momento)
+    if (K && K.id != null) { rest(p, b, now, false); if (K.mode === 'rota') b.harassAt = now + (High.isLate(match) || Harass.prey((b.mem.get(K.id) || {}).ref || {}) ? 150 : 350) + (1 - st(p, 'fightPick')) * 500 + rnd() * 350; return; }      // (acaba la ráfaga: se tapa un momento)
     if (gap(match, p, b, now)) return;
     const R = Harass.choose(match, p, b, now, H);                  // a los que llegan rotando (ai/Harass.js)
     if (R) { const m = b.mem.get(R.K.id); b.siege = R.K; say(b, now, R.text); fire(match, p, b, R.K, m, m.ref, now); return; }
@@ -228,7 +228,7 @@ function choose(match, p, b, now, H) {
         // (a un humano encajado se le aprieta también a mitad de partida: ai/Harass.js, prey)
         const hum = Harass.prey(e);
         if (!late && !hum && !(heal || est < 100)) continue;
-        if (hum) v += late ? 0.2 : 0.45;
+        if (hum) v += late ? 0.1 : 0.15;
         v -= still * (hum ? 0.3 : 1) * (way || est < 60 ? 0.15 : 0.5);
         v += (rnd() - 0.5) * 0.25;
         if (v > bv) { bv = v; best = { m, e, d, heal, est, way, storm, cut, own }; }

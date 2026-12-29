@@ -2425,10 +2425,12 @@ function openOnPasser(match, p, b, e, d, now) {
     if (myHp < 110) w -= hurt ? 0.05 : 0.5;
     // Al descubierto (sin construir ni cobertura): daño gratis, nadie le deja pasar tranquilo
     // (y más si él mismo está tapado)
-    if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0);
-    w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1) - (hurt ? 0 : Calm.peace(match, p, now) * 0.25);
+    // (a un humano sin cubrir, sobre todo pasado el principio: ai/Harass.js)
+    const bare = exp && Phase.stage(match) >= 1;
+    if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0) + (bare ? 0.2 + (back ? 0 : 0.2) : 0);
+    w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1) - (hurt || bare ? 0 : Calm.peace(match, p, now) * 0.25);
     // (últimas zonas con sitio para todos: abrir a uno que pasa es que te vean los otros diez)
-    if (Phase.stage(match) >= 4 && !LowHp.finishable(p, e)) w -= Calm.peace(match, p, now) * 0.5 * (1 - sg);
+    if (Phase.stage(match) >= 4 && !LowHp.finishable(p, e)) w -= Calm.peace(match, p, now) * (bare ? 0.15 : 0.5) * (1 - sg);
     if (Calm.truce(match, p, b, e, now)) w -= 0.8;
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;
