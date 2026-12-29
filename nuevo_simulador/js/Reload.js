@@ -148,11 +148,13 @@ export function zoneIn(match, sec, now = Date.now()) {
     return { x: mix(st.prevX, st.targetX), y: mix(st.prevY, st.targetY), r: mix(st.prevRadius, st.targetRadius) };
 }
 
-// Punto del cielo por el que cae: sobre tierra y dentro de la zona que habrá cuando toque el suelo
+// Punto del cielo por el que cae: sobre tierra y dentro de la zona, tanto la de ahora como la que habrá cuando toque el
+// suelo (la tormenta también quita vida en el aire, y con la zona moviéndose las dos no son la misma)
 export function spawnPoint(match, p) {
     const r = match.reload.rules, z = zoneIn(match, fallSeconds(r.glider) + 2), edge = r.solo.edge / S;
     const inside = Math.max(0, z.r - edge / 2), D = { x: p.respawn?.x ?? p.x, y: p.respawn?.y ?? p.y };
-    const inZone = (x, y) => Math.hypot(x - z.x, y - z.y) <= inside;
+    const z0 = zoneIn(match, 0), inside0 = Math.max(0, z0.r - edge / 2);
+    const inZone = (x, y) => Math.hypot(x - z.x, y - z.y) <= inside && Math.hypot(x - z0.x, y - z0.y) <= inside0;
     if (p.team && p.teammate) {
         // Cerca del compañero; si él está fuera de la zona, en la parte de dentro que le quede más a mano
         const m = p.teammate, d = Math.hypot(m.x - z.x, m.y - z.y), k = d > inside ? inside / d : 1;
@@ -161,29 +163,30 @@ export function spawnPoint(match, p) {
             const a = Math.random() * Math.PI * 2, q = R * Math.sqrt(Math.random()), x = cx + Math.cos(a) * q, y = cy + Math.sin(a) * q;
             if (inZone(x, y) && land(x, y)) return { x, y };
         }
-        return nearestLand(cx, cy, z, inside);
+        return nearestLand(cx, cy, z, inside, inZone);
     }
     const min = r.solo.minDist / S;
     for (let i = 0; i < 120; i++) {
         const a = Math.random() * Math.PI * 2, q = inside * Math.sqrt(Math.random()), x = z.x + Math.cos(a) * q, y = z.y + Math.sin(a) * q;
-        if (Math.hypot(x - D.x, y - D.y) >= min && land(x, y)) return { x, y };
+        if (inZone(x, y) && Math.hypot(x - D.x, y - D.y) >= min && land(x, y)) return { x, y };
     }
-    // La zona no da para tanto: el borde de dentro, en el lado más lejos de donde murió
-    const away = Math.hypot(z.x - D.x, z.y - D.y) > 0.01 ? Math.atan2(z.y - D.y, z.x - D.x) : Math.random() * Math.PI * 2;
-    for (let i = 0; i <= 36; i++) {
-        const a = away + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 18, x = z.x + Math.cos(a) * inside, y = z.y + Math.sin(a) * inside;
-        if (land(x, y)) return { x, y };
+    // La zona no da para tanto: lo más lejos que se pueda de donde murió, sin salirse
+    let far = null, fd = -1;
+    for (let i = 0; i <= 12; i++) for (let k = 0; k < 36; k++) {
+        const a = k * Math.PI / 18, q = inside * i / 12, x = z.x + Math.cos(a) * q, y = z.y + Math.sin(a) * q, d = Math.hypot(x - D.x, y - D.y);
+        if (d > fd && inZone(x, y) && land(x, y)) { fd = d; far = { x, y }; }
     }
-    return nearestLand(z.x + Math.cos(away) * inside, z.y + Math.sin(away) * inside, z, inside);
+    return far || nearestLand(z0.x, z0.y, z, inside, inZone);
 }
-// La tierra de dentro de la zona más cercana a un punto
-function nearestLand(x, y, z, inside) {
+// La tierra de dentro de la zona más cercana a un punto (si no hay en las dos zonas, la de cuando llegue al suelo)
+function nearestLand(x, y, z, inside, ok = null) {
     let best = null, bd = Infinity;
     for (let i = 0; i <= 12; i++) for (let k = 0; k < 24; k++) {
         const a = k * Math.PI / 12, q = inside * i / 12, nx = z.x + Math.cos(a) * q, ny = z.y + Math.sin(a) * q, d = Math.hypot(nx - x, ny - y);
-        if (d < bd && land(nx, ny)) { bd = d; best = { x: nx, y: ny }; }
+        if (d < bd && (!ok || ok(nx, ny)) && land(nx, ny)) { bd = d; best = { x: nx, y: ny }; }
     }
     if (best) return best;
+    if (ok) return nearestLand(x, y, z, inside);
     const w = World.ready && World.nearestWalkable(z.x, z.y, 12);
     return w ? { x: w.x, y: w.y } : { x: z.x, y: z.y };
 }
