@@ -287,6 +287,7 @@ vec2 splatUv = (vTerrainUv * (uSplatRes - 1.0) + 0.5) / uSplatRes; // texel i <-
 vec2 splatUv = vTerrainUv;
 #endif
 vec2 wp = vTerrainPos.xz;
+float ice = 0.0;   // cuánto hielo hay aquí (bloques de la zona de nieve)
 vec3 tN = normalize(vTerrainNormal);
 float slope = 1.0 - tN.y;
 // Ruido fractal a tres escalas (~300 m, ~40 m, ~8 m)
@@ -342,7 +343,7 @@ if (ov.a < 0.995) {
     vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0), c4 = vec4(0.0);
     if (sw.x > 0.003) c0 = splatLayer(tGrass, wp * uTileScale.x, far);
     if (sw.y > 0.003) c1 = slope > 0.22 ? mix(triplanar(tRock, vTerrainPos, tN, uTileScale.y), triplanar(tRock, vTerrainPos.zyx * vec3(1.0, 0.8, 1.0) + 3.7, tN.zyx, uTileScale.y * 0.31), 0.45 + 0.35 * far) : splatLayer(tRock, wp * uTileScale.y, far);
-    float ice = 0.0;
+    ice = 0.0;
 #ifdef USE_SPLAT_AO
     // En las zonas de nieve la roca es hielo: más oscuro y azul al pie, más claro arriba
     if (sw.y > 0.003) ice = smoothstep(0.25, 0.6, texture(tTerrainAO, splatUv).g + (nMid.b - 0.5) * 0.3) * (1.0 - painted * (1.0 - manual));   // (el suelo de los pueblos, no)
@@ -413,6 +414,11 @@ const NORMAL_MAIN = /* glsl */`
 {
     float bumpH = splatHeight + nFine.a * 0.6;
     float fade = 1.0 - smoothstep(40.0, 220.0, distance(cameraPosition, vTerrainPos));
+    // Bloques de hielo: caras planas y cantos marcados (la luz de la cara, no la suavizada entre vértices)
+    if (ice > 0.01) {
+        vec3 fN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        normal = normalize(mix(normal, fN * (dot(fN, normal) < 0.0 ? -1.0 : 1.0), ice * 0.65));
+    }
     normal = splatPerturb(-vViewPosition, normal, vec2(dFdx(bumpH), dFdy(bumpH)) * uBump * fade, faceDirection);
 }
 `;

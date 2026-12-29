@@ -717,7 +717,7 @@ export class MatchPlayer {
                     const z = typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y);
                     return !(Builds.mapSurfaceAt(tx, ty, z) > z - 1.5);
                 }
-                return !World.isWalkable(tx, ty) || !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty);
+                return !World.isWalkable(tx, ty) || !!Builds.mapMoveBlocked(this, this.x, this.y, tx, ty) || World.iceStep(this.x, this.y, tx, ty, typeof this.z === 'number' ? this.z : World.heightAt(this.x, this.y));   // (ni por una pared de hielo)
             };
 
             // Construcciones en medio: ninguna pared se atraviesa (las propias se editan, las del rival se rompen o se rodean)

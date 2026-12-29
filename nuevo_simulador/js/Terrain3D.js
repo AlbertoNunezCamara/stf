@@ -1226,6 +1226,53 @@ function buildContact(towns, vegetation) {
     }
     return out;
 }
+// Zona de nieve (0..1) en la rejilla de biomas: nieve frente a bosque, arena..., sin contar el agua, la hierba suelta
+// ni el asfalto, para que los acantilados de la costa nevada también cuenten
+let coldCache = null;
+function coldField() {
+    if (coldCache) return coldCache;
+    const cold = new Float32Array(BRES * BRES), warm = new Float32Array(BRES * BRES);
+    for (let k = 0; k < cold.length; k++) { const b = biomes[k]; cold[k] = b === BIOME.SNOW ? 1 : 0; warm[k] = b === BIOME.WATER ? 0 : b === BIOME.SNOW ? 1 : b === BIOME.PAVED || b === BIOME.GRASS ? 0.45 : 1; }
+    const coldW = boxBlur(boxBlur(cold, BRES, 5), BRES, 5), warmW = boxBlur(boxBlur(warm, BRES, 5), BRES, 5);
+    for (let k = 0; k < coldW.length; k++) coldW[k] = coldW[k] > 0.004 ? Math.min(1, coldW[k] / warmW[k]) : 0;
+    return (coldCache = coldW);
+}
+// Bloques de hielo: las paredes casi verticales de la zona de nieve (están talladas en el relieve de data/mundo.json).
+// Las laderas más suaves y los montículos sueltos (paredes de menos de ICE_MIN vértices seguidos) se quedan de roca.
+// iceCells: los vértices que son pared de hielo; iceMask: 0..1 con su borde
+const ICE_SLOPE = 1.5, ICE_MIN = 320;
+let iceNow = null;
+function iceWall(i, j) {
+    if (i < 1 || j < 1 || i >= RES || j >= RES) return false;
+    const k = j * NV + i, c = 2 * 100 * S / RES;
+    if (Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / c < ICE_SLOPE) return false;
+    return coldField()[Math.min(BRES - 1, Math.floor(j / NV * BRES)) * BRES + Math.min(BRES - 1, Math.floor(i / NV * BRES))] > 0.5;
+}
+function iceCells() {
+    const on = new Uint8Array(NV * NV), seen = new Uint8Array(NV * NV);
+    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (iceWall(i, j)) on[j * NV + i] = 1;
+    for (let k = 0; k < on.length; k++) {
+        if (!on[k] || seen[k]) continue;
+        const run = [k];
+        seen[k] = 1;
+        for (let n = 0; n < run.length; n++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+            const q = run[n] + b * NV + a;
+            if (on[q] && !seen[q]) { seen[q] = 1; run.push(q); }
+        }
+        if (run.length < ICE_MIN) for (const q of run) on[q] = 0;
+    }
+    return (iceNow = on);
+}
+function iceMask() {
+    const m = new Float32Array(NV * NV), out = new Float32Array(NV * NV), on = iceCells();
+    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
+    const w = boxBlur(m, NV, 1);
+    for (let k = 0; k < out.length; k++) out[k] = Math.min(1, w[k] * 1.3);
+    return out;
+}
+// ¿Pared de hielo ahí? (por ella no se sube andando: World.iceStep)
+export const iceAt = (mx, my) => !!(iceNow || iceCells())[Math.max(0, Math.min(RES, Math.round(my * K))) * NV + Math.max(0, Math.min(RES, Math.round(mx * K)))];
+
 function buildTerrainAO() {
     const ao = new Float32Array(NV * NV).fill(1);
     for (const [r, k] of [[2, 0.06], [6, 0.035], [16, 0.02]]) {
@@ -1233,16 +1280,10 @@ function buildTerrainAO() {
         for (let i = 0; i < NV * NV; i++) if (heights[i] > SEA_LEVEL - 0.1) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
     }
     if (contact) for (let i = 0; i < NV * NV; i++) ao[i] *= 1 - 0.55 * Math.min(1, contact[i] * 1.3);
-    const out = new Uint8Array(NV * NV * 4), cold = new Float32Array(BRES * BRES), warm = new Float32Array(BRES * BRES);
-    // (R: sombra; G: zona de nieve, donde la roca es hielo: nieve frente a bosque, arena..., sin contar el agua, la
-    //  hierba suelta ni el asfalto, para que los acantilados de la costa nevada también sean de hielo)
-    for (let k = 0; k < cold.length; k++) { const b = biomes[k]; cold[k] = b === BIOME.SNOW ? 1 : 0; warm[k] = b === BIOME.WATER ? 0 : b === BIOME.SNOW ? 1 : b === BIOME.PAVED || b === BIOME.GRASS ? 0.45 : 1; }
-    const coldW = boxBlur(boxBlur(cold, BRES, 5), BRES, 5), warmW = boxBlur(boxBlur(warm, BRES, 5), BRES, 5);
-    for (let k = 0; k < coldW.length; k++) coldW[k] = coldW[k] > 0.004 ? Math.min(1, coldW[k] / warmW[k]) : 0;
+    const out = new Uint8Array(NV * NV * 4), ice = iceMask();   // (R: sombra; G: bloques de hielo, donde la roca es hielo)
     for (let y = 0; y < NV; y++) for (let x = 0; x < NV; x++) {
         const o = ((NV - 1 - y) * NV + x) * 4, v = Math.round(ao[y * NV + x] * 255);
-        const bk = Math.min(BRES - 1, Math.floor(y / NV * BRES)) * BRES + Math.min(BRES - 1, Math.floor(x / NV * BRES));
-        out[o] = out[o + 2] = v; out[o + 1] = Math.round(coldW[bk] * 255); out[o + 3] = 255;
+        out[o] = out[o + 2] = v; out[o + 1] = Math.round(ice[y * NV + x] * 255); out[o + 3] = 255;
     }
     if (aoTexture) { aoTexture.image.data.set(out); aoTexture.needsUpdate = true; return aoTexture; }
     return (aoTexture = dataTexture(out, NV, false));
@@ -1704,10 +1745,11 @@ let worldData = null;
 // Paredes de las montañas sin estrías ni dientes: se alisan un poco (medio metro como mucho) las laderas
 // fuertes que no son de ningún pueblo. Cambia `heights`, así que lo ven igual los jugadores, los bots y las balas.
 function softenCliffs(isOccupied) {
-    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), sm = (t) => t * t * (3 - 2 * t);
+    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(), sm = (t) => t * t * (3 - 2 * t);
     for (let j = 2; j < RES - 1; j++) for (let i = 2; i < RES - 1; i++) {
         const k = j * NV + i, s = Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / (2 * cell);
         if (s < 0.6 || heights[k] < SEA_LEVEL + 1) continue;
+        if (ice[k]) continue;   // (los bloques de hielo, con sus cantos)
         const mx = i / K, my = j / K;
         if (isOccupied(mx, my) || roadAt(mx, my) || waterSurf[k] === waterSurf[k]) continue;
         w[k] = sm(Math.min(1, (s - 0.6) / 0.5));
@@ -1772,7 +1814,7 @@ export function generateWorldData() {
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
             if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
-            return { gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            return { gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, iceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }
