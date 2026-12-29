@@ -4632,6 +4632,98 @@ const A = {
         })();
         return 10;
     },
+    // Churrería de carretera: obrador y barra en una planta, soportal con toldo a rayas, y en la azotea una
+    // rosca de churro gigante de pie junto a una taza de chocolate (se ven desde lejos)
+    churreria(b, rng) {
+        const W = 20, D = 12, H = WALL_H, CREAM = '#fff4dc', CHOC = '#5b3220', TEAL = '#1d7f86';
+        b.fit(W, D);
+        b.g('rect', 0, 2, W + 8, D + 12, GC.paving, { tex: 8 });
+        const { r, hollow, doorX = 0, roofUnder } = body(b, rng, W, D, 1, CREAM, { mat: 'stone', furn: 'snack', winP: 0.95, frame: TEAL, doorColor: CHOC, backDoor: true });
+        if (!hollow) b('box', 0, 0.4, D / 2 + 0.05, W * 0.7, 2.6, 0.12, PAL.glass, { mat: 'glass' });
+        ring(r, W, D, 0, 0.7, TEAL, 0.1);
+        ring(r, W, D, H - 0.5, 0.5, CHOC, 0.2);
+        r('box', 0, H, 0, W, 0.2, D, '#8a5a3c');
+        parapet(r, W, D, H, CREAM, 0.8);
+        // Toldo a rayas alrededor de la fachada, abierto sobre la puerta
+        for (let i = 0; i < 10; i++) r('box', -W / 2 + (i + 0.5) * W / 10, 3.15, D / 2 + 1.1, W / 10, 0.14, 2.3, i % 2 ? '#fdf6e6' : TEAL, { rx: -0.26 });
+        // Rótulo: tres churros de neón en fila sobre la puerta
+        r('box', doorX, H + 0.15, D / 2 + 0.2, 6.4, 1.5, 0.25, CHOC);
+        for (let k = 0; k < 3; k++) r('box', doorX - 1.9 + k * 1.9, H + 0.6, D / 2 + 0.36, 1.5, 0.55, 0.08, '#ffc46b', { mat: 'neon' });
+        // Azotea: la rosca (corona de tramos estriados con azúcar) y la taza humeante
+        PROP_ON = roofUnder ? roofUnder(-8, -4, 0, 2) : null;
+        try {
+            asProp('bigChurro', () => {
+                const x = -4, y = H + 6.1, R = 3.9, n = 22, o = { piece: null };
+                r('box', x, H + 0.2, -1, 5, 0.9, 2.6, CHOC, o);
+                for (const sx of [-1.7, 1.7]) r('box', x + sx, H + 1, -1, 0.35, 2.2, 0.35, '#9ca3af', { ...o, mat: 'metal' });
+                for (let k = 0; k < n; k++) {
+                    const a = k / n * PI * 2, px = x + Math.sin(a) * R, py = y + Math.cos(a) * R, L = 2 * PI * R / n * 1.12;
+                    // (cada tramo, dos prismas girados 45°: sección de estrella, como la masa al salir de la churrera)
+                    for (const q of [0, 1]) {
+                        const s = q ? 1.02 : 1.42, dy = -Math.cos(-a) * s / 2, dx = -Math.sin(a) * s / 2;
+                        r('box', px + dx, py + dy, -1, L, s, q ? 1.75 : 1.2, k % 2 ? '#d98a35' : '#e39a45', { ...o, rz: -a });
+                    }
+                    if (k % 2) r('box', x + Math.sin(a) * (R + 0.68), y + Math.cos(a) * (R + 0.68), -1 + (k % 4 ? 0.25 : -0.25), 0.5, 0.12, 0.5, '#fffaf0', { ...o, rz: -a });
+                }
+            })();
+            PROP_ON = roofUnder ? roofUnder(2, -4, 8, 2) : null;
+            asProp('bigChurro', () => {
+                const x = 4.6, z = -1, o = { piece: null };
+                r('cyl', x, H + 0.2, z, 5.6, 0.35, 5.6, '#fdf6e6', o);
+                r('cyl', x, H + 0.55, z, 2.6, 0.5, 2.6, TEAL, o);
+                r('cyl', x, H + 1.05, z, 4.0, 2.7, 4.0, '#fdf6e6', o);
+                r('cyl', x, H + 2.0, z, 4.06, 0.5, 4.06, TEAL, o);
+                r('cyl', x, H + 3.76, z, 3.5, 0.05, 3.5, CHOC, o);
+                r('box', x + 2.5, H + 1.7, z, 1.1, 0.35, 0.4, '#fdf6e6', o); r('box', x + 2.5, H + 2.9, z, 1.1, 0.35, 0.4, '#fdf6e6', o); r('box', x + 2.95, H + 1.7, z, 0.35, 1.55, 0.4, '#fdf6e6', o);
+                r('cyl', x - 0.5, H + 3.0, z, 0.7, 3.6, 0.7, '#d98a35', { ...o, rz: 0.38 });   // (el churro mojado)
+            })();
+        } finally { PROP_ON = null; }
+        // Terraza: mesas con sombrilla a los lados de la puerta
+        for (const x of [-8, -4, 5, 9]) if (Math.abs(x - doorX) > 2.4) asProp('parasol', () => {
+            const z = D / 2 + 5;
+            b('cyl', x, 0, z, 0.12, 0.75, 0.12, '#9ca3af', { mat: 'metal' });
+            b('cyl', x, 0.75, z, 1.5, 0.08, 1.5, '#fdf6e6');
+            b('cyl', x, 0.8, z, 0.08, 1.8, 0.08, '#e5e7eb');
+            b('cone', x, 2.4, z, 3.0, 0.7, 3.0, x < 0 ? TEAL : '#e39a45');
+            for (const a of [0, PI / 2, PI, 1.5 * PI]) b('box', x + Math.sin(a) * 1.25, 0, z + Math.cos(a) * 1.25, 0.5, 0.45, 0.5, CHOC);
+        })();
+        return 12;
+    },
+    // Poste de caminos de madera con flechas de colores
+    guidepost(b) {
+        b('cyl', 0, 0, 0, 0.7, 0.4, 0.7, '#a8a29e');
+        b('cyl', 0, 0.3, 0, 0.22, 3.4, 0.22, '#6b4423');
+        b('pyr', 0, 3.7, 0, 0.4, 0.35, 0.4, '#5b3220');
+        for (const [y, ry, c] of [[3.0, 0.3, '#1d7f86'], [2.45, 2.0, '#e39a45'], [1.9, -1.2, '#b9694a']]) {
+            const s = sub(b, 0, 0, ry, 0);
+            s('box', 0.75, y, 0, 1.5, 0.4, 0.1, c); s('box', 1.42, y + 0.06, 0, 0.28, 0.28, 0.1, c, { rz: PI / 4 });
+        }
+        return 0.6;
+    },
+    // Frontón de pueblo: cancha con muro delantero y lateral, chapa abajo, rayas y un banco (cada tramo de muro se rompe)
+    fronton(b, rng, o = {}) {
+        const w = o.w || 12, d = o.d || 18, G = '#2f7d5b', L = 3;
+        b.g('rect', 0, 0, w + 2, d + 2, GC.sidewalk);
+        b.g('rect', 0, 0, w, d, '#b9694a');
+        for (const z of [-d * 0.18, d * 0.12]) b.g('rect', 0, z, w, 0.14, GC.white, DECAL);
+        for (const x of [-w / 2 + 0.1, w / 2 - 0.1]) b.g('rect', x, 0, 0.14, d, GC.white, DECAL);
+        b.g('rect', 0, d / 2 - 0.1, w, 0.14, GC.white, DECAL);
+        for (let k = 0; k < w / L; k++) asProp('brickWall', () => {
+            const x = -w / 2 + (k + 0.5) * L;
+            b('box', x, 0, -d / 2 - 0.3, L + 0.02, 6.2, 0.6, G);
+            b('box', x, 0, -d / 2 + 0.02, L + 0.02, 0.8, 0.08, '#c0c7cf', { mat: 'metal' });
+            b('box', x, 5.2, -d / 2 + 0.01, L + 0.02, 0.12, 0.06, GC.white);
+            b('box', x, 6.2, -d / 2 - 0.3, L + 0.06, 0.25, 0.8, '#d8d2c4');
+        })();
+        for (let k = 0; k < d / L; k++) asProp('brickWall', () => {
+            const z = -d / 2 + (k + 0.5) * L, h = Math.max(2.6, 6.2 - Math.max(0, k - 1) * 0.9);
+            b('box', -w / 2 - 0.3, 0, z, 0.6, h, L + 0.02, G);
+            b('box', -w / 2 - 0.3, h, z, 0.8, 0.25, L + 0.06, '#d8d2c4');
+        })();
+        A.bench(sub(b, w / 2 + 0.2, 2, -PI / 2), rng);
+        A.bench(sub(b, w / 2 + 0.2, 6, -PI / 2), rng);
+        return Math.max(w, d) / 2 + 1;
+    },
     // Torre de farolillos (pagoda de jardín) en el jardín de la colina
     lanternTower(b, rng) {
         let y = 0;
@@ -5495,6 +5587,61 @@ const RECIPES = {
         T.disc(0, 0, 40, 40, '#e0f2fe');
         T.put(0, 0, A.iceCastle, {}, 0, true);
     },
+    // Cruce de carretera en un claro verde entre la nieve: glorieta con la churrería delante, gasolinera,
+    // tienda, casas con jardín, frontón y el silo de la harina
+    'Cruce Crujiente': (T) => {
+        const RW = 7.5, SW = 1.4, Z = 3, X = -1, CREAM = '#fff4dc';
+        // Claro de hierba de borde irregular (más grande que el pueblo) con calvas de tierra
+        T.disc(0, 0, T.hx * 2 + 18, T.hz * 2 + 12, GC.lawn, 1);
+        for (const [x, z, w, d] of [[-32, -20, 26, 22], [32, -18, 28, 24], [-31, 20, 28, 22], [33, 19, 26, 24], [2, 27, 40, 16], [4, -27, 44, 14]]) T.disc(x, z, w, d, GC.lawn, 1);
+        for (const [x, z, w, d] of [[-40, 8, 6, 4], [38, -8, 7, 5], [14, -30, 8, 4], [-12, 31, 7, 4]]) T.disc(x, z, w, d, GC.dirt, 5);
+        // Carretera este-oeste (fuera del pueblo sigue como camino de tierra), calle al sur y glorieta
+        for (const sx of [-1, 1]) T.paintLocal(sx * (T.hx + 11), Z, 18, 5, GC.dirt, 0, 5);
+        const L = T.hx * 2 + 6, S0 = T.hz + 3 - Z;
+        T.paintLocal(0, Z, L, RW + SW * 2, GC.sidewalk);
+        T.paintLocal(X, Z + S0 / 2, RW + SW * 2, S0, GC.sidewalk);
+        T.disc(X, Z, 23, 23, GC.sidewalk);
+        T.paintLocal(0, Z, L, RW, GC.asphalt);
+        T.paintLocal(X, Z + S0 / 2, RW, S0, GC.asphalt);
+        T.disc(X, Z, 20.2, 20.2, GC.asphalt);
+        T.disc(X, Z, 8, 8, GC.curb); T.disc(X, Z, 7.4, 7.4, GC.lawnDark, 1);
+        T.put(0, 0, (b) => {   // (rayas, como pintura en 3D: nítidas)
+            for (let x = 13; x < T.hx - 2; x += 7) for (const s of [-1, 1]) b.g('rect', X + s * x, Z, 3, 0.25, GC.dash, DECAL);
+            for (let z = Z + 13; z < T.hz; z += 7) b.g('rect', X, z, 0.25, 3, GC.dash, DECAL);
+            for (let k = 0; k <= 4; k++) b.g('rect', 20.9, -14.4 + k * 2.7, 5, 0.12, GC.dash, DECAL);
+            return 0;
+        }, {}, 0, true);
+        // Glorieta: mojón de caminos entre flores
+        T.put(X, Z, A.guidepost, {}, 0, true);
+        for (let k = 0; k < 4; k++) { const a = k * PI / 2 + PI / 4; T.put(X + Math.sin(a) * 2.6, Z + Math.cos(a) * 2.6, A.planter, {}, a, true); }
+        // Al norte: churrería con su silo, gasolinera al oeste y tienda al este, con aparcamiento en medio
+        T.put(X, -15.5, A.churreria, {}, 0, true);
+        T.paintLocal(X, -4.5, 9, 6, GC.paving, 0, 8);
+        T.put(X - 7.5, -26, A.silo, { r: 4, h: 10 }, 0, true);
+        T.put(X + 6, -25.5, A.crates, {}, 0.2, true);
+        T.put(-26, -9.5, A.gasStation, {}, 0, true);
+        T.paintLocal(18.5, -9, 10, 13, GC.asphaltDark);
+        T.put(21, -13, A.car, { color: '#2f8f9d' }, PI / 2, true);
+        T.put(21, -7.6, A.car, { color: '#d9a441' }, -PI / 2, true);
+        T.put(32, -12, A.shop, { w: 12, d: 10, wall: CREAM }, 0, true);
+        // Al sur: casas mirando a la carretera y a la calle, y el frontón
+        T.put(-27, 18, A.house, { w: 13, d: 14, lw: 15, ld: 16, floors: 2, wall: '#e9e4d8', roof: '#8b5a3c', fence: true }, PI, true);
+        T.put(-12.8, 18.5, A.house, { w: 12, d: 13, lw: 13, ld: 16, floors: 1, wall: '#c9d3dc', roof: '#4b5563' }, PI, true);
+        T.put(12.5, 18.5, A.house, { w: 13, d: 14, lw: 14, ld: 16, floors: 2, wall: '#f0dcc0', roof: '#9a4a2c', fence: true }, PI, true);
+        T.put(30, 18.5, A.fronton, { w: 12, d: 15 }, PI, true);
+        // Calle: farolas, parada, coches, bancos y postes de la luz por detrás
+        for (const [x, z, r] of [[-34, 8.4, PI / 2], [-15, 8.4, PI / 2], [13, 8.4, PI / 2], [23, 8.4, PI / 2], [-13.5, -2.4, -PI / 2], [12, -2.4, -PI / 2], [37, -2.4, -PI / 2]]) T.put(x, z, A.lamp, {}, r, true);
+        T.put(18, 9.2, A.busStop, {}, PI, true);
+        T.put(-20, 4.9, A.car, {}, PI / 2, true);
+        T.put(29, 1.1, A.truck, {}, -PI / 2, true);
+        T.put(-9.5, -4.2, A.bench, {}, 0, true);
+        T.put(7.5, -4.2, A.bench, {}, 0, true);
+        T.put(22.5, 27, A.dumpster, {}, 0, true);
+        T.powerLine([[-T.hx - 14, -4.2], [-T.hx + 0.5, -4.2]], { step: 14 });
+        // Árboles redondos en los jardines y abetos nevados donde vuelve la nieve
+        for (const [x, z, s] of [[-37, 13, 1.2], [-20, 27, 1.1], [-5.8, 26, 0.9], [21.5, 12, 1], [21, 23, 1.2], [38, 27, 1.1], [38, -20, 1.2], [13, -21, 1.1], [24.5, -21, 1], [-15, -21, 1.1], [-38, -21, 1.2]]) T.put(x, z, A.tree, { size: s }, 0, true);
+        for (const [x, z] of [[-52, -14], [-50, 14], [-44, 27], [-30, 36], [-8, 37], [12, 36], [30, 36], [47, 24], [52, -12], [46, -27], [20, -37], [-18, -36]]) T.put(x, z, A.pine, { snow: true }, 0, true);
+    },
 };
 
 // ---------- Objetos rompibles ----------
@@ -5524,7 +5671,7 @@ function paintSeg(T, a, c, wd, col, tex) {
 }
 
 const BREAKABLE = [
-    'vigia', 'vigiaConsola',
+    'vigia', 'vigiaConsola', 'guidepost',
     'dumpster', 'pallets', 'planter', 'kiosk', 'bench', 'streetTree', 'busStop', 'newsBox', 'bikeRack', 'phoneBooth',
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
@@ -5694,7 +5841,7 @@ export function layoutTowns(env) {
     };
     const drop = new Set();
     for (const g of PROPS) {
-        if (['roof', 'villaTop', 'portico', 'bigTomato', 'terrace', 'deck', 'roofDome', 'controlTop', 'bellTower', 'roofLantern', 'mineRock', 'lightString'].includes(g.name)) continue;   // (en lo alto, o dejan paso a la puerta: no estorban)
+        if (['roof', 'villaTop', 'portico', 'bigTomato', 'bigChurro', 'terrace', 'deck', 'roofDome', 'controlTop', 'bellTower', 'roofLantern', 'mineRock', 'lightString'].includes(g.name)) continue;   // (en lo alto, o dejan paso a la puerta: no estorban)
         // (lo que queda en alto —brazo de una grúa, una pantalla sobre postes— no estorba el paso)
         const gy = Math.min(...g.items.map(it => it[1]));
         const hit = g.items.some(it => it[1] < gy + 3 && doorSegs.some(dd => rectD(it, dd.in, dd.out) < 0.2));

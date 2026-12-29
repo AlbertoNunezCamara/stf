@@ -805,7 +805,7 @@ function poiDistance(mx, my) {
     let best = Infinity;
     for (const [name, area] of Object.entries(CITY_AREAS)) {
         const c = SPOT_COORDS[name];
-        if (!c) continue;
+        if (!c || area.added) continue;   // (los añadidos después no recolocan las colinas)
         const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
         const d = area.radius ? Math.max(0, Math.hypot(mx - c.x, my - c.y) - rx)
             : Math.hypot(Math.max(0, Math.abs(mx - c.x) - rx), Math.max(0, Math.abs(my - c.y) - ry));
@@ -959,7 +959,7 @@ function fitToGame(h) {
         if (!c) continue;
         const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE;
         const crater = name === 'Socavón Soterrado';
-        const M = crater ? CRATER.out : FLAT_PAD + BLEND;
+        const M = crater ? CRATER.out : FLAT_PAD + (area.blend || BLEND);
         const i0 = Math.max(0, Math.floor((c.x - rx - M) * K)), i1 = Math.min(RES, Math.ceil((c.x + rx + M) * K));
         const j0 = Math.max(0, Math.floor((c.y - ry - (crater ? CRATER.shelf[1] + 1.2 : M)) * K)), j1 = Math.min(RES, Math.ceil((c.y + ry + M) * K));
         let sum = 0, n = 0;
@@ -972,7 +972,7 @@ function fitToGame(h) {
     const onGrid = (v, y0) => { let t = y0 + Math.round((v - y0) / LEVEL_M) * LEVEL_M; if (t < 2) t += LEVEL_M; return t; };
     let bestCost = Infinity;
     for (const y0 of [0, LEVEL_M / 2]) {
-        const cost = towns.reduce((a, t) => a + Math.abs(onGrid(t.avg, y0) - t.avg), 0);
+        const cost = towns.reduce((a, t) => t.area.added ? a : a + Math.abs(onGrid(t.avg, y0) - t.avg), 0);
         if (cost < bestCost) { bestCost = cost; GRID_Y0 = y0; }
     }
     for (const { c, rx, ry, crater, M, i0, i1, j0, j1, avg } of towns) {
@@ -1233,10 +1233,16 @@ function buildTerrainAO() {
         for (let i = 0; i < NV * NV; i++) if (heights[i] > SEA_LEVEL - 0.1) ao[i] *= 1 - Math.min(0.5, Math.max(0, avg[i] - heights[i]) * k);
     }
     if (contact) for (let i = 0; i < NV * NV; i++) ao[i] *= 1 - 0.55 * Math.min(1, contact[i] * 1.3);
-    const out = new Uint8Array(NV * NV * 4);
+    const out = new Uint8Array(NV * NV * 4), cold = new Float32Array(BRES * BRES), warm = new Float32Array(BRES * BRES);
+    // (R: sombra; G: zona de nieve, donde la roca es hielo: nieve frente a bosque, arena..., sin contar el agua, la
+    //  hierba suelta ni el asfalto, para que los acantilados de la costa nevada también sean de hielo)
+    for (let k = 0; k < cold.length; k++) { const b = biomes[k]; cold[k] = b === BIOME.SNOW ? 1 : 0; warm[k] = b === BIOME.WATER ? 0 : b === BIOME.SNOW ? 1 : b === BIOME.PAVED || b === BIOME.GRASS ? 0.45 : 1; }
+    const coldW = boxBlur(boxBlur(cold, BRES, 5), BRES, 5), warmW = boxBlur(boxBlur(warm, BRES, 5), BRES, 5);
+    for (let k = 0; k < coldW.length; k++) coldW[k] = coldW[k] > 0.004 ? Math.min(1, coldW[k] / warmW[k]) : 0;
     for (let y = 0; y < NV; y++) for (let x = 0; x < NV; x++) {
         const o = ((NV - 1 - y) * NV + x) * 4, v = Math.round(ao[y * NV + x] * 255);
-        out[o] = out[o + 1] = out[o + 2] = v; out[o + 3] = 255;
+        const bk = Math.min(BRES - 1, Math.floor(y / NV * BRES)) * BRES + Math.min(BRES - 1, Math.floor(x / NV * BRES));
+        out[o] = out[o + 2] = v; out[o + 1] = Math.round(coldW[bk] * 255); out[o + 3] = 255;
     }
     if (aoTexture) { aoTexture.image.data.set(out); aoTexture.needsUpdate = true; return aoTexture; }
     return (aoTexture = dataTexture(out, NV, false));

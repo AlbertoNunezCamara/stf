@@ -77,6 +77,26 @@ const PAINT = {
         g.putImageData(im, 0, 0);
         strokes(g, r, 70, 60, 7, ['#c6c2b8', '#918d86'], 0.16, 0.2, 0.7);
     },
+    // Hielo de glaciar: capas onduladas de turquesa a añil, placas translúcidas alargadas y grietas finas claras
+    ice(g, r) {
+        g.fillStyle = '#7fbfdc'; g.fillRect(0, 0, N, N);
+        const im = g.getImageData(0, 0, N, N), d = im.data, q = rng(41), nx = 5, ny = 3;
+        const P = Array.from({ length: nx * ny }, () => [q(), q(), q(), q()]), lo = hex('#4f95c4'), hi = hex('#b5e6ee');
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const u = x / N * nx, v = y / N * ny, i = Math.floor(u), j = Math.floor(v);
+            let f1 = 9, f2 = 9, c = null, ex1 = 0;
+            for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+                const p = P[((j + b + ny) % ny) * nx + (i + a + nx) % nx], ex = i + a + p[0] - u, ey = j + b + p[1] - v, e = Math.abs(ex) + Math.abs(ey) * 0.8;
+                if (e < f1) { f2 = f1; f1 = e; c = p; ex1 = ex; } else if (e < f2) f2 = e;
+            }
+            const T = Math.PI * 2, wave = Math.sin(y / N * T * 5 + Math.sin(x / N * T * 2) * 1.3 + c[3] * 2.5) * 0.5 + 0.5;
+            const edge = Math.max(0, 1 - (f2 - f1) / 0.07), t = Math.max(0, Math.min(1, 0.2 + c[2] * 0.45 + wave * 0.22 + ex1 * 0.35)), o = (y * N + x) * 4;
+            for (let h = 0; h < 3; h++) d[o + h] = Math.min(255, lo[h] + (hi[h] - lo[h]) * t + edge * 42);
+        }
+        g.putImageData(im, 0, 0);
+        strokes(g, r, 26, 120, 5, ['#dff6fa', '#3f82b4'], 0.4, 1.2, 1.2);
+        blotches(g, r, 14, 90, ['#c9f0f4', '#5aa3cf'], 0.28);
+    },
     snow(g, r) {
         g.fillStyle = '#eef6ff'; g.fillRect(0, 0, N, N);
         blotches(g, r, 24, 130, ['#ffffff', '#d6e8fa'], 0.6);

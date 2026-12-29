@@ -22,10 +22,11 @@ export const SPLAT_LAYERS = ['grass', 'rock', 'snow', 'sand']; // orden = canale
 export const TEXTURE_LAYERS = [...SPLAT_LAYERS, 'dirt'];       // la tierra sale de la hierba (ruido + pendiente)
 // Capas que solo salen pintadas (editor) o puestas solas (fondos del agua, calles y plazas de los pueblos).
 // Van con la tierra en una textura de varias capas (una sola unidad de textura en la GPU).
-export const EXTRA_LAYERS = ['gravel', 'ground', 'paving', 'asphalt', 'bricks'];
+// (el hielo no se pinta: es la roca de las zonas de nieve, según el canal G de la textura de AO)
+export const EXTRA_LAYERS = ['gravel', 'ground', 'paving', 'asphalt', 'bricks', 'ice'];
 const ARRAY_LAYERS = ['dirt', ...EXTRA_LAYERS];
 const ARRAY_RES = 1024;
-const EXTRA_TILE = [4, 6, 7, 9, 5];   // metros por repetición: grava, fondo, adoquines, asfalto, ladrillos
+const EXTRA_TILE = [4, 6, 7, 9, 5, 13];   // metros por repetición: grava, fondo, adoquines, asfalto, ladrillos, hielo
 
 // ---------- Texturas repetibles procedurales ----------
 const TILE_RES = 512;
@@ -72,6 +73,7 @@ const LAYER_GEN = {
     paving: { color: new THREE.Color(0.55, 0.52, 0.48), range: [0.3, 0.8], lum: (u, v) => 0.5 + tileFbm(u, v, 6) * 0.1 - ((u * 16 % 1) < 0.06 || (v * 16 % 1) < 0.06 ? 0.2 : 0) },
     asphalt: { color: new THREE.Color(0.3, 0.3, 0.3), range: [0.3, 0.6], lum: (u, v, x, y) => 0.4 + tileFbm(u, v, 32, 2) * 0.12 + (hash(x, y) > 0.97 ? 0.08 : 0) },
     bricks: { color: new THREE.Color(0.6, 0.5, 0.42), range: [0.3, 0.8], lum: (u, v) => 0.5 + tileFbm(u, v, 6) * 0.1 - ((v * 16 % 1) < 0.08 || ((u * 8 + (Math.floor(v * 16) % 2) * 0.5) % 1) < 0.04 ? 0.22 : 0) },
+    ice: { color: new THREE.Color(0.5, 0.78, 0.92), range: [0.4, 0.9], lum: (u, v) => 0.6 + tileFbm(u, v, 5) * 0.25 },
     // Tierra: grumos y piedrecillas
     dirt: {
         color: new THREE.Color(0.62, 0.43, 0.27), range: [0.3, 0.7],
@@ -140,7 +142,7 @@ export function createNormalTexture(res = 256, base = 4, strength = 2.5) {
 // Las fotos (JPG sin alfa) se ajustan al tono de la capa generada (la hierba del todo: el tono por bioma
 // la recolorea respecto a GRASS_REF; el resto a medias, conservando algo de su color) y el relieve para
 // la mezcla sale de su luminosidad.
-const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5, gravel: 0, ground: 0, paving: 0, asphalt: 0, bricks: 0 };
+const MATCH_TONE = { grass: 1, rock: 0.6, snow: 0.8, sand: 0.6, dirt: 0.5, gravel: 0, ground: 0, paving: 0, asphalt: 0, bricks: 0, ice: 0 };
 export async function loadSplatLayers(urls = {}) {
     const loader = new THREE.ImageLoader(), layers = createProceduralLayers();
     for (const n of [...TEXTURE_LAYERS, ...EXTRA_LAYERS]) if (!urls[n]) { layers[n].dispose(); layers[n] = layerTexture(paintedLayer(n), PAINT_N); }   // (sin foto: pintada)
@@ -211,8 +213,8 @@ vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
 const FRAG_PARS = /* glsl */`
 uniform sampler2D tSplat, tGrass, tRock, tSnow, tSand, tNoise;
-uniform highp sampler2DArray tExtra;   // 0 tierra, 1 grava, 2 fondo, 3 adoquines, 4 asfalto, 5 ladrillos
-uniform float uExtraScale[6];
+uniform highp sampler2DArray tExtra;   // 0 tierra, 1 grava, 2 fondo, 3 adoquines, 4 asfalto, 5 ladrillos, 6 hielo
+uniform float uExtraScale[7];
 uniform vec4 uTileScale;   // repeticiones por metro de cada capa (hierba, roca, nieve, arena)
 uniform float uDirtScale;
 uniform float uBlendDepth; // anchura de la transición en la mezcla por altura
@@ -259,6 +261,11 @@ vec4 triplanar(sampler2D t, vec3 p, vec3 n, float scale) {
     vec3 w = pow(abs(n), vec3(4.0));
     w /= dot(w, vec3(1.0));
     return texture(t, p.zy * scale) * w.x + texture(t, p.xz * scale) * w.y + texture(t, p.xy * scale) * w.z;
+}
+vec4 triplanarA(float layer, vec3 p, vec3 n, float scale) {
+    vec3 w = pow(abs(n), vec3(4.0));
+    w /= dot(w, vec3(1.0));
+    return texture(tExtra, vec3(p.zy * scale, layer)) * w.x + texture(tExtra, vec3(p.xz * scale, layer)) * w.y + texture(tExtra, vec3(p.xy * scale, layer)) * w.z;
 }
 // Normal perturbada por una altura (derivadas en pantalla), como el bump map de Three.js
 vec3 splatPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
@@ -335,6 +342,16 @@ if (ov.a < 0.995) {
     vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0), c4 = vec4(0.0);
     if (sw.x > 0.003) c0 = splatLayer(tGrass, wp * uTileScale.x, far);
     if (sw.y > 0.003) c1 = slope > 0.22 ? mix(triplanar(tRock, vTerrainPos, tN, uTileScale.y), triplanar(tRock, vTerrainPos.zyx * vec3(1.0, 0.8, 1.0) + 3.7, tN.zyx, uTileScale.y * 0.31), 0.45 + 0.35 * far) : splatLayer(tRock, wp * uTileScale.y, far);
+    float ice = 0.0;
+#ifdef USE_SPLAT_AO
+    // En las zonas de nieve la roca es hielo: más oscuro y azul al pie, más claro arriba
+    if (sw.y > 0.003) ice = smoothstep(0.25, 0.6, texture(tTerrainAO, splatUv).g + (nMid.b - 0.5) * 0.3) * (1.0 - painted * (1.0 - manual));   // (el suelo de los pueblos, no)
+    if (ice > 0.003) {
+        vec4 ci = mix(triplanarA(6.0, vTerrainPos, tN, uExtraScale[6]), triplanarA(6.0, vTerrainPos * vec3(1.0, 0.7, 1.0) + 5.3, tN, uExtraScale[6] * 0.37), 0.4 + 0.3 * far);
+        ci.rgb *= mix(vec3(0.50, 0.70, 0.88), vec3(0.88, 0.94, 0.97), smoothstep(2.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 12.0));
+        c1 = mix(c1, ci, ice);
+    }
+#endif
     if (sw.z > 0.003) c2 = splatLayer(tSnow, wp * uTileScale.z, far);
     if (sw.w > 0.003) c3 = splatLayer(tSand, wp * uTileScale.w, far);
     if (wDirt > 0.003) c4 = splatLayerA(0.0, wp * uDirtScale, far);
@@ -371,7 +388,7 @@ if (ov.a < 0.995) {
     ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD
         + e0.rgb * bX.x + e1.rgb * bX.y + e2.rgb * bX.z + e3.rgb * bX.w + e4.rgb * bB) / bSum;
     splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD + e0.a * bX.x + e1.a * bX.y + e2.a * bX.z + e3.a * bX.w + e4.a * bB) / bSum;
-    splatRough = (uRoughness.x * b.x + uRoughness.y * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
+    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, 0.34, ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
     // Variación sutil de brillo, saturación y tono a gran escala (sin zonas uniformes)
     float lum = dot(ground, vec3(0.2126, 0.7152, 0.0722));
     ground = mix(vec3(lum), ground, 1.0 + (nMacro.b - 0.5) * 0.5 * uVariation);
