@@ -173,7 +173,10 @@ export const CITY_AREAS = {
     "Pueblo Vikingo": { w: 3, h: 3, chests: 12 },
     "Discoteca": { w: 3, h: 4, chests: 12 },
     "Silla Madera": { w: 2, h: 3, chests: 4 },
-    "Pico Polar": { w: 2, h: 2, chests: 8 }
+    "Pico Polar": { w: 2, h: 2, chests: 8 },
+    // (added: pueblo añadido con el mapa ya hecho: no recoloca las colinas ni la rejilla de los demás;
+    //  blend: ancho, en u., de la transición de su explanada)
+    "Cruce Crujiente": { w: 7, h: 5, chests: 18, added: true, blend: 2.2 }
 };
 
 // --- LOOT DATA ---
@@ -368,7 +371,8 @@ export const SPOT_COORDS = {
     "Pueblo Vikingo": { x: 11, y: 52 },
     "Discoteca": { x: 42, y: 83 },
     "Silla Madera": { x: 33, y: 75 },
-    "Pico Polar": { x: 19, y: 72 }
+    "Pico Polar": { x: 19, y: 72 },
+    "Cruce Crujiente": { x: 21, y: 61.5 }
 };
 
 // Helper function to check if a position is within a spot's area
@@ -554,7 +558,8 @@ export const SPOTS = {
     "Balsa Botín": { types: [{ type: "Legendario", pct: 45 }, { type: "Epico", pct: 35 }, { type: "Especial", pct: 20 }] },
     "Pueblo Tomate": { types: [{ type: "Epico", pct: 40 }, { type: "Especial", pct: 30 }, { type: "Comun", pct: 30 }] },
     "Socavón Soterrado": { types: [{ type: "Epico", pct: 60 }, { type: "Especial", pct: 30 }, { type: "Legendario", pct: 10 }] },
-    "Aeródromo Ártico": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 10 }] }
+    "Aeródromo Ártico": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 40 }, { type: "Comun", pct: 10 }] },
+    "Cruce Crujiente": { types: [{ type: "Epico", pct: 50 }, { type: "Especial", pct: 35 }, { type: "Comun", pct: 15 }] }
 };
 
 
