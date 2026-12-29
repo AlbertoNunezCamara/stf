@@ -299,6 +299,10 @@ float splatHeight = 0.0;
 float splatRough = uRoughness.x;
 vec3 ground = vec3(0.0);
 vec4 pw = vec4(0.0);
+float iceCut = 0.0;   // paredes de hielo: el fondo del mar y la arena no suben por ellas
+#ifdef USE_SPLAT_AO
+iceCut = smoothstep(0.2, 0.5, texture(tTerrainAO, splatUv).g) * smoothstep(0.2, 0.4, slope);
+#endif
 float pd = 0.0, pb = 0.0, painted = 0.0, manual = 0.0;
 vec4 px = vec4(0.0);   // grava, fondo, adoquines, asfalto (pb: ladrillos)
 #ifdef USE_SPLAT_PAINT
@@ -306,6 +310,8 @@ pw = texture(tPaint, splatUv);
 vec3 pdb = texture(tPaintDirt, splatUv).rgb;
 pd = pdb.r; pb = pdb.g; manual = pdb.b;
 px = texture(tPaint2, splatUv);
+iceCut *= 1.0 - manual;
+pw *= 1.0 - iceCut; px *= 1.0 - iceCut; pd *= 1.0 - iceCut; pb *= 1.0 - iceCut;
 painted = clamp(dot(pw, vec4(1.0)) + pd + dot(px, vec4(1.0)) + pb, 0.0, 1.0);
 #endif
 #ifdef USE_SPLAT_OVERLAY
@@ -318,6 +324,7 @@ if (ov.a > 0.01 && ov.a < 0.985) {
     ov.rgb = mix(uDirtColor * (0.8 + 0.4 * nFine.g), ov.rgb, smoothstep(0.45, 0.95, e + (nFine.a - 0.5) * 0.3));
     ov.a = smoothstep(0.12, 0.7, e + (nFine.a - 0.5) * 0.45);
 }
+ov.a *= 1.0 - iceCut;
 ov.a *= 1.0 - manual;   // lo pintado a mano tapa carreteras y suelo de los pueblos (el automático va debajo)
 if (ov.a < 0.995) {
 #endif
