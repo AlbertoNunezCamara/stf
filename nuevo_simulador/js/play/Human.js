@@ -25,7 +25,7 @@ export const HUMAN_ID = 999999;          // id del jugador humano en partidas y 
 export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
 // Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
 export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
-const FIRE_RATE = { RIFLE: 4, SHOTGUN: 0.9 };         // disparos por segundo (la pistola: WEAPONS.PISTOL.fireRate)
+const FIRE_RATE = { SHOTGUN: 0.9 };   // disparos por segundo (fusil y pistola, los de los bots: WEAPONS[…].fireRate)
 const rateOf = (t) => FIRE_RATE[t] || WEAPONS[t].fireRate;
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
 export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];

@@ -316,16 +316,16 @@ export const CHEST_CHANCES = [
     { type: "ITEM", chance: 0.40 }
 ];
 
-// El consumible de un cofre sale por rareza: épico 15 %, superespecial 30 %, especial 35 % y común 20 % (legendarios no hay).
+// El consumible de un cofre sale por rareza: épico 20 %, superespecial 30 %, especial 35 % y común 15 % (legendarios no hay).
 // Dentro de cada rareza se lo reparten los que hay
 export const ITEM_POOL = [
     { name: "MINI_SHIELD", chance: 0.25 },
     { name: "MEDKIT", chance: 0.10 },
-    { name: "BANDAGE", chance: 0.20 },
+    { name: "BANDAGE", chance: 0.15 },
     { name: "BIG_SHIELD", chance: 0.17 },
     { name: "CHUG_SPLASH", chance: 0.13 },
     { name: "CLOAK", chance: 0.10 },
-    { name: "SHOCKWAVE", chance: 0.05 }
+    { name: "SHOCKWAVE", chance: 0.10 }
 ];
 
 // Duos: nombres de los spots que tienen una Reboot Van en su centro (para reanimar a un

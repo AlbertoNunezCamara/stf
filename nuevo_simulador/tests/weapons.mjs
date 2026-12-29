@@ -160,6 +160,12 @@ for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
     const gaps = at.slice(1).map((t, k) => t - at[k]), min = Math.min(...gaps), max = Math.max(...gaps);
     ok(gaps.length > 8 && min >= 666 && max < (swap ? 2600 : 667 + 1500 / fps), `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
 }
+// El fusil, igual de rápido para el jugador (a la velocidad que vaya la pantalla) y para los bots (cada 50 ms)
+for (const [who, step, isHuman] of [['jugador a 144', 1000 / 144, true], ['jugador a 60', 1000 / 60, true], ['jugador a 30', 1000 / 30, true], ['bot', 50, false]]) {
+    const p = { isHuman }; let n = 0;
+    for (let k = 0; k * step < 60000; k++) { const t = Math.round(1e6 + k * step); if (!cooling(p, 'RIFLE', WEAPONS.RIFLE.fireRate, t)) { shotDone(p, 'RIFLE', t); p.lastShotTime = t; n++; } }
+    ok(Math.abs(n / 60 - 3.6) < 0.06, `fusil, ${who}: ${(n / 60).toFixed(2)} tiros por segundo`);
+}
 // Los bots miran la partida cada 50 ms; la espera de la pistola no frena a la escopeta, ni al revés
 {
     const p = {}, rate = WEAPONS.PISTOL.fireRate, at = [];

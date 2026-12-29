@@ -35,7 +35,7 @@ put(p);
 console.log('Cofres');
 const N = 60000, seen = {};
 for (let i = 0; i < N; i++) { const r = ITEMS[Loot.rollItem()].rarity; seen[r] = (seen[r] || 0) + 1; }
-for (const [r, want] of Object.entries({ LEGENDARIO: 0, EPICO: 15, SUPERESPECIAL: 30, ESPECIAL: 35, COMUN: 20 }))
+for (const [r, want] of Object.entries({ LEGENDARIO: 0, EPICO: 20, SUPERESPECIAL: 30, ESPECIAL: 35, COMUN: 15 }))
     ok(Math.abs((seen[r] || 0) / N * 100 - want) < 1, `${r}: ${((seen[r] || 0) / N * 100).toFixed(1)} %`);
 
 World.hasLineOfSight = () => true;
