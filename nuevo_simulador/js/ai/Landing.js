@@ -14,6 +14,7 @@
 // con sus mismas velocidades: aquí solo se decide.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as LongGun from './LongGun.js';
 import { World } from '../World.js';
 import * as Early from './Early.js';
@@ -230,7 +231,7 @@ function ownLoot(match, p, d) {
 function spotted(match, p, s) {
     const out = [];
     for (const q of match.alivePlayers) {
-        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isFlying) continue;
+        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isFlying || Cloak.hides(q, p, Date.now())) continue;
         const d = hyp(q.x, q.y, p.x, p.y);
         if (d > 22 || Math.random() > (0.6 + s * 0.5) * (World.isIndoor(q.x, q.y) ? 0.25 : 1)) continue;
         out.push(q);
@@ -328,7 +329,7 @@ function go(match, p, s, list, L, errors, from) {
 function rivals(match, p, s) {
     const out = [], g = (x, y) => World.heightAt(x, y);
     for (const q of match.alivePlayers) {
-        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isKnocked) continue;
+        if (q === p || (p.team != null && q.team === p.team) || q.inBus || q.isKnocked || Cloak.hides(q, p, Date.now())) continue;
         const d0 = hyp(q.x, q.y, p.x, p.y);
         if (d0 > 45 || Math.random() > (0.65 + s * 0.4) * (q.isFlying ? 1 : World.isIndoor(q.x, q.y) ? 0.25 : 1 - d0 / 90)) continue;
         const v = q._airV, h = q.isFlying ? q.airZ - g(q.x, q.y) : 0;

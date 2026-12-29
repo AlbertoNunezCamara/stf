@@ -15,6 +15,7 @@
 // Los malos casi nunca lo intentan; los pros lo hacen rápido, casi siempre y variando.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Phase from './Phase.js';
@@ -96,7 +97,7 @@ export function tick(match, p, b, now) {
     const e = g && IN_FIGHT[g.type] ? g.target : null;
     const label = (t) => { p.buildAction = t; p.buildActionAt = now; };
     const stop = (wait = 0) => { p._bf = null; if (wait) p._bfCheck = now + wait; return null; };
-    if (!e || !e.alive || e.isKnocked || e.pendingDeath || p.isKnocked || p.isShockwaving || p._mantle) return stop();
+    if (!e || !e.alive || e.isKnocked || e.pendingDeath || p.isKnocked || p.isShockwaving || p._mantle || Cloak.hides(e, p, now)) return stop();
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     const pz = zOf(p), ez = zOf(e);
     if (d > (p._bf ? REACH + 0.8 : REACH) || Math.abs(pz - ez) > 2.5 || p.inStorm) return stop();

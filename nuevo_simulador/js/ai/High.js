@@ -297,7 +297,7 @@ export function watch(match, p, b, now) {
     let best = null, bs = 0;
     for (const m of b.mem.values()) {
         const e = m.ref;
-        if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 1500) continue;
+        if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 1500 || Cloak.hides(e, p, now)) continue;
         const d = hyp(e.x, e.y, p.x, p.y);
         if (d > DENY_R) continue;
         const ez = zOf(e), below = pz - ez;

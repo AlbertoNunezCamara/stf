@@ -1457,6 +1457,7 @@ export function act(match, p, now) {
     Lessons.sweep(match, now);
     Mags.tick(p, b, now);           // recargar cuando toca (ai/Mags.js)
     Nerves.update(match, p, now);   // los de poca compostura, en el final o tocados (ai/Nerves.js)
+    if (Mist.lost(p, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (se ha hecho invisible)
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
@@ -1469,6 +1470,7 @@ export function act(match, p, now) {
     Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
+    if (Mist.lost(p, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (pase lo que pase, a uno invisible no le apunta)
     return watchdog(match, p, b, now, move);
 }
 
@@ -2637,7 +2639,7 @@ function healMove(match, p, b, threat, td, now, inZone) {
         }
     }
     // Le acaban de dar desde lejos (un tag a 100 m): ese también cuenta, no se cura al descubierto
-    const shotBy = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 3000 ? p.lastThreat : null;
+    const shotBy = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 3000 && !Mist.lost(p, p.lastThreat, now) ? p.lastThreat : null;
     if (shotBy && shotBy !== threat) { const ds = hyp(p.x, p.y, shotBy.x, shotBy.y); if (!threat || td >= 10 || ds < td) { threat = shotBy; td = ds; } }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
@@ -2777,6 +2779,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const m = visibleFoe(e);
     const mm = b.mem.get(e.id);
     if (!mm) { g.done = true; return null; }
+    if (Mist.lost(p, e, now)) return Mist.hunt(p, b, g, mm, now);   // (no le ve: solo sabe dónde le vio o le oyó)
     const d = hyp(p.x, p.y, e.x, e.y) || 0.01;
     const agr = clamp(st(p, 'aggression') + b.tilt * 0.3);
     const mv = st(p, 'movement'), pos = st(p, 'positioning');

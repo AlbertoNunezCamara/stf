@@ -202,6 +202,15 @@ export function quiet(p, b, now) {
     return E.nd > 3.5 ? 0 : low && E.nd < 1.6 ? 2 : 1;
 }
 
+// Brain.act (pelea) contra uno que se ha hecho invisible: a donde le vio u oyó por última vez, y si no está, se acabó.
+// El que sabe ni va (se cubre: vanish)
+export function hunt(p, b, g, m, now) {
+    p._bf = null; g.siege = null;
+    if (p.isBoxed && now < (b.coverUntil || 0)) return null;
+    if (now - m.t > 2500 + (1 - wit(p)) * 2500 || hyp(p.x, p.y, m.x, m.y) < 0.4 || (wit(p) > 0.6 && now - m.t > 700)) { g.done = true; return null; }
+    return { x: m.x, y: m.y };
+}
+
 // Brain.perceive: tenía a e delante y ha dejado de verle de golpe
 export function vanish(match, p, b, m, now) {
     if (now - (m.seenT || 0) > 1200 || (m.goneT || 0) >= m.ref.cloakAt) return;

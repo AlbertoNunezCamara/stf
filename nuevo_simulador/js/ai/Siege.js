@@ -15,6 +15,7 @@
 
 import { unitsLeft } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as Loot from '../Loot.js';
 import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
@@ -168,7 +169,7 @@ function gap(match, p, b, now) {
         if (hyp(G.x, G.y, p.x, p.y) > rangeOf('RIFLE') * 0.8) continue;
         for (const m of b.mem.values()) {
             const e = m.ref;
-            if (!e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 4000 || hyp(e.x, e.y, G.x, G.y) > 0.7 || Math.abs(zOf(e) - G.z) > 4) continue;
+            if (!e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 4000 || Cloak.hides(e, p, now) || hyp(e.x, e.y, G.x, G.y) > 0.7 || Math.abs(zOf(e) - G.z) > 4) continue;
             if (rnd() > 0.2 + wit * 0.65 + st(p, 'aggression') * 0.15 - LowHp.care(p) * 0.6) return false;
             const s = match.sightBetween(p, e, now);
             if (!s.visible || (s.piece && !(Builds.isMine(s.piece, p) && st(p, 'build') > 0.55))) return false;
@@ -195,7 +196,7 @@ function choose(match, p, b, now, H) {
     let best = null, bv = 0;
     for (const m of b.mem.values()) {
         const e = m.ref;
-        if (!e || !e.alive || e.isKnocked || e.pendingDeath || e.inBus || e.isFlying || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 2500) continue;
+        if (!e || !e.alive || e.isKnocked || e.pendingDeath || e.inBus || e.isFlying || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 2500 || Cloak.hides(e, p, now)) continue;
         const d = hyp(p.x, p.y, e.x, e.y);
         if (d > (late ? 7 : 4) || (bullets < 25 && !(inv.shotgun && d < 2.5))) continue;
         const s = match.sightBetween(p, e, now);
@@ -254,6 +255,7 @@ export function goals(match, p, b, c, add, now, H) {
     for (const m of b.mem.values()) {
         const e = m.ref;
         if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición') continue;
+        if (Cloak.hides(e, p, now)) continue;                       // (se ha hecho invisible: no sabe dónde está)
         const on = !!(R && R.id === e.id);
         if (now - m.t > (on ? 5000 : 3000)) continue;
         if (b.raidCd && b.raidCd.id === e.id && now < b.raidCd.until) continue;
@@ -287,7 +289,7 @@ export function raiding(b, g, now) {
 // Brain.act (pelea): el rival está en su cubo justo encima o debajo. Le rompe el techo y cae dentro, o el suelo
 export function vertical(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match))) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || Cloak.hides(e, p, now) || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match))) return null;
     const dz = zOf(e) - zOf(p), d = hyp(p.x, p.y, e.x, e.y);
     if (Math.abs(dz) <= 2.5 || Math.abs(dz) > 7 || d > 2) return null;
     const m = b.mem.get(e.id);
@@ -300,7 +302,7 @@ export function vertical(match, p, b, g, now) {
 // A su altura: pegarse a su casilla (desde ahí, el boxfight: ai/Boxfight.js)
 export function approach(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._bf || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match)) || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || Cloak.hides(e, p, now) || p._bf || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match)) || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
     const d = hyp(p.x, p.y, e.x, e.y), m = b.mem.get(e.id);
     if (d > 6 || !m || now - m.t > 3000) return null;
     const s = match.sightBetween(p, e, now);
