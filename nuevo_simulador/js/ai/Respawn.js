@@ -12,6 +12,7 @@
 // Lo bien que echa la cuenta depende de gameSense y fightPick. A dónde cae al volver: Landing.comeBack.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as Reload from '../Reload.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -150,7 +151,7 @@ export function knocked(match, p, now) {
     const d = hyp(m.x, m.y, p.x, p.y), g = m.brain && m.brain.goal, bleed = Math.max(0, p.knockedHp) / (match.KNOCK_BLEED_RATE || 3);
     // Con un rival encima (y el compañero lejos) no le van a levantar
     let hot = false;
-    for (const q of match.alivePlayers) if (q.team !== p.team && up(q) && !q.isFlying && hyp(q.x, q.y, p.x, p.y) < 3.5 && d > 3) { hot = true; break; }
+    for (const q of match.alivePlayers) if (q.team !== p.team && up(q) && !q.isFlying && hyp(q.x, q.y, p.x, p.y) < 3.5 && d > 3 && !Cloak.hides(q, p, now)) { hot = true; break; }
     const coming = m.isHuman ? d < 9 : !!g && g.type === 'REVIVE' && d < 12;
     const eta = (m.isFlying ? 99 : d * 1.25) + match.REVIVE_DURATION_MS / 1000, secs = (now - F.at) / 1000;
     // Que le levanten es mejor si es pronto (quedarse solo casi medio minuto es como más cae el otro):

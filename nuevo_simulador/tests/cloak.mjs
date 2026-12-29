@@ -60,5 +60,29 @@ for (const [q, foe, name] of [[p, bot, 'jugador'], [bot, p, 'bot']]) {
     use(); now += 100; m.applyHit(q, foe, 5, 3, 'x', now); ok(see(), 'pegando con el pico también');
     use(); ok(!q.inventory.slot3, 'cinco usos y se acaba'); q.team = foe.team = 7; ok(see(), 'su compañero sí le ve'); q.team = foe.team = null;
 }
+// Un bot muy bueno al lado de un invisible, muchas veces: solo se entera por los pasos, y agachado ni eso
+console.log('Lo que detecta un bot');
+{
+    const Brain = await js('ai/Brain.js');
+    p.isHuman = true; put(p); put(bot); bot.isHuman = false; bot.x = p.x + 1.2; bot.y = p.y; bot.yaw = Math.PI;
+    for (const k in bot.stats) if (typeof bot.stats[k] === 'number') bot.stats[k] = 99;
+    m.alivePlayers = [p, bot]; m.noises = []; p.lastShotTime = p.lastAttackerTime = 0; p.airborne = p.isHealing = p.isFarming = false; p._swingAt = 0;
+    const by = (o) => {
+        const got = new Set();
+        for (let i = 0; i < 300; i++) {
+            now += 200; bot.brain = null; bot.lastThreat = null;
+            Object.assign(p, { crouched: false, crouch: false, vx: 0, vy: 0, cloakAt: 0 }, o, o.cloaked ? { cloakAt: now - 100 } : {});
+            Brain.perceive(m, bot, now);
+            const r = bot.brain && bot.brain.mem.get(p.id); if (r) got.add(r.by);
+        }
+        return [...got].join(', ');
+    };
+    let r;
+    ok(by({}).includes('vista'), 'a quien no es invisible, le ve');
+    ok((r = by({ cloaked: true })) === '', `invisible y quieto: nada (${r})`);
+    ok((r = by({ cloaked: true, vx: 0.04 })) === 'pasos', `invisible y andando: solo los pasos (${r})`);
+    ok((r = by({ cloaked: true, vx: 0.02, crouched: true })) === '', `invisible y agachado: nada (${r})`);
+    ok((r = by({ cloaked: true, vx: 0.02, crouch: true })) === '', `lo mismo si el invisible es un bot (${r})`);
+}
 console.log(bad ? `BRUMA MAL: ${bad}` : 'BRUMA OK');
 process.exit(bad ? 1 : 0);

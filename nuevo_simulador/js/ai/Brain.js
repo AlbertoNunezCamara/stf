@@ -18,6 +18,7 @@
 import { unitsLeft } from '../reloadRules.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as LongGun from './LongGun.js';
 import * as Mags from './Mags.js';
 import * as Pulse from './Pulse.js';
@@ -222,12 +223,12 @@ export function perceive(match, p, now) {
         if (d > range) continue;
         const m0 = b.mem.get(e.id);
         // Oído (igual para bots y jugador; mejor cuanta más percepción): pasos si se mueve (sprintando
-        // o deslizándose se oyen lejos, agachado casi nada), picar materiales y curarse
+        // o deslizándose se oyen lejos, agachado nada; también los de quien va invisible), picar materiales y curarse
         if (!memVisible(m0 || {}, now)) {
             const spd = Math.hypot(e.vx || 0, e.vy || 0) * 20;
             const hm = 0.75 + per * 0.45 + perP * 0.2;
             let hr = 0, what = 'pasos';
-            if (spd > 0.15 && !e.airborne) hr = 2.6 * hm * (e.crouch ? 0.3 : e._slide ? 1.3 : e.sprint || spd > 0.88 ? 1.5 : 1);
+            if (spd > 0.15 && !e.airborne) hr = 2.6 * hm * (e._slide || e.sliding ? 1.3 : e.crouch || e.crouched ? 0 : e.sprint || spd > 0.88 ? 1.5 : 1);
             const farming = e.isFarming || now - (e._swingAt || 0) < 700;
             if (farming && 5.5 * hm > hr) { hr = 5.5 * hm; what = 'ruido de picar'; }
             if (e.isHealing && 2.4 * hm > hr) { hr = 2.4 * hm; what = 'ruido de curarse'; }
@@ -242,7 +243,7 @@ export function perceive(match, p, now) {
         // Editando su rampa o su cono: ve a través (solo él; Builds.seeThrough)
         if (s.piece && Builds.seeThrough(s.piece, p)) {
             const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
-            const h2 = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + (e.crouch ? BODY.chestLow : BODY.chest), now, Builds.sightSkip(p));
+            const h2 = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + (e.crouch || e.crouched ? BODY.chestLow : BODY.chest), now, Builds.sightSkip(p));
             s = { visible: true, piece: h2 ? h2.piece : null, through: true };
         }
         if (s.piece) {
@@ -260,7 +261,7 @@ export function perceive(match, p, now) {
         }
         const loud = now - (e.lastShotTime || 0) < 1200;
         const moving = Math.hypot(e.vx || 0, e.vy || 0) > 0.01;
-        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * (e.crouch && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
+        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * ((e.crouch || e.crouched) && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
         if (s.through) pr = Math.max(pr, 0.9);              // (está mirando a propósito)
         if (rnd() < pr) {
@@ -316,7 +317,7 @@ export function perceive(match, p, now) {
         const g = (per + st(p, 'fightPick')) / 2;
         b.nextHunch = now + 1200 + (1 - g) * 3000 + rnd() * 1500;
         for (const e of match.alivePlayers) {
-            if (!isFoe(p, e) || b.mem.has(e.id)) continue;
+            if (!isFoe(p, e) || b.mem.has(e.id) || Cloak.hides(e, p, now)) continue;   // (de un invisible, solo lo que se oiga)
             const d = hyp(p.x, p.y, e.x, e.y);
             if (d > 24 || rnd() > 0.1 + g * 0.4) continue;
             const err = 2.5 + (1 - g) * 6;
