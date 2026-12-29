@@ -579,6 +579,7 @@ export class Match {
                     this.phaseState = 'CLOSING';
                     this.lastPhaseChange = now;
                     this.log(`Tormenta cerrándose - ${this.getPhaseName()}`, "system");
+                    if (this.reload) Reload.onPhase(this);
                 } else {
                     this.goToNextPhase();
                 }
