@@ -38,6 +38,7 @@ import * as Nerves from './Nerves.js';
 import * as Look from './Look.js';
 import * as Ambush from './Ambush.js';
 import * as Siege from './Siege.js';
+import * as Harass from './Harass.js';
 import * as Cubes from './Cubes.js';
 import * as Endgame from './Endgame.js';
 import * as Mist from './Mist.js';
@@ -1647,7 +1648,7 @@ function actCore(match, p, now) {
     healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
     Mist.hold(match, p, b, now);   // invisible no se dispara; y a uno invisible, tampoco (ai/Mist.js)
-    if (p.shootTarget && p.surgeStatus !== 'BELOW' && Priority.goOn(match, p, b, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (rotando no se para por uno tapado)
+    if (p.shootTarget && p.surgeStatus !== 'BELOW' && !Harass.on(p, now) && Priority.goOn(match, p, b, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (rotando no se para por uno tapado)
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
     if (p.shootTarget && Edits.tooHurtToPeek(p, p.shootTarget, now) && hyp(p.x, p.y, p.shootTarget.x, p.shootTarget.y) > 1.5) {
