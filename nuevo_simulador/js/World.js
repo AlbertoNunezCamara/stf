@@ -13,6 +13,7 @@ const N = 400;              // celdas por lado
 const CELL = 100 / N;       // 0.25 unidades de mapa = 2 m
 const S = 8;                // metros por unidad de mapa (igual que Terrain3D)
 const HALF = 50 * S;
+const ICE_STEEP = 1.3;      // pendiente (52°) desde la que la pared de un bloque de hielo no se sube andando
 const STEP_UP_MAX = 2.4;    // subida máxima entre celdas vecinas (m); más es un acantilado
 const PATH_BUDGET = 6;      // búsquedas A* por tick de partida
 const MAX_EXPANSIONS = 30000;
@@ -47,6 +48,19 @@ export const World = {
         if (mx < 0 || my < 0 || mx > 100 || my > 100) return false;
         const k = idxOf(mx, my);
         return !this.blocked[k] && this.water[k] !== 2;
+    },
+
+    // Paredes de los bloques de hielo: por ellas no se sube andando (bajar, sí). z: altura de los pies
+    iceSlope(mx, my) {   // hacia dónde cae el suelo y cuánto (0 = no es pared): { x, y, s }
+        if (!this.ice || mx < 0.1 || my < 0.1 || mx > 99.9 || my > 99.9 || !this.ice[idxOf(mx, my)]) return null;
+        const e = 0.06, x = (this._groundAt(mx - e, my) - this._groundAt(mx + e, my)) / (2 * e * S), y = (this._groundAt(mx, my - e) - this._groundAt(mx, my + e)) / (2 * e * S), s = Math.hypot(x, y);
+        return s > ICE_STEEP ? { x: x / s, y: y / s, s } : null;
+    },
+    iceStep(x0, y0, x1, y1, z) {
+        if (!this.ice || !(this.ice[idxOf(x1, y1)] || this.ice[idxOf(x0, y0)])) return false;
+        const g1 = this._groundAt(x1, y1), d = Math.hypot(x1 - x0, y1 - y0) * S;
+        if (g1 < z + 0.05 || d < 1e-6) return false;
+        return (g1 - Math.min(z, this._groundAt(x0, y0))) / d > ICE_STEEP * 0.6 && !!this.iceSlope(x1, y1);
     },
 
     // Piezas de contenedor que tocan (mx, my) con un margen r (unidades de mapa, hasta 0,05)
@@ -1147,6 +1161,7 @@ export function initWorld() {
         const NN = N * N;
         W.ground = new Float32Array(NN);
         W.water = new Uint8Array(NN);
+        W.ice = new Uint8Array(NN);   // 1 = pared de un bloque de hielo (iceStep)
         W.sea = new Uint8Array(NN);   // 1 = mar (los ríos y lagos, no)
         W.blocked = new Uint8Array(NN);
         W.solidLo = new Float32Array(NN).fill(1e9);
@@ -1161,6 +1176,7 @@ export function initWorld() {
             const k = j * N + i, mx = centerOf(i), my = centerOf(j);
             W.ground[k] = data.groundAt(mx, my);
             const t = data.terrainAt(mx, my);
+            for (const [a, b] of [[0, 0], [-0.1, -0.1], [0.1, -0.1], [-0.1, 0.1], [0.1, 0.1]]) if (data.iceAt(mx + a, my + b)) W.ice[k] = 1;
             const sea = data.seaLevel ?? -0.4;
             const inland = Number.isFinite(data.waterSurfaceAt(mx, my));
             W.water[k] = t < sea - 2.4 && !inland ? 2 : t < sea - 0.1 ? 1 : 0;

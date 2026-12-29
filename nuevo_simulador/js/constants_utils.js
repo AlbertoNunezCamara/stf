@@ -338,7 +338,8 @@ export const REBOOT_VAN_SPOTS = [
     "Pisos Picados", "Ciudad Comercio", "Parque Placentero", "Señorío de la Sal",
     "Oasis Ostentoso", "Sociedad Sibarita", "Soto Solitario", "Ribera Repipi",
     "Chiringuito Chatarra", "Aterrizaje Afortunado", "Aldehuela Alegre", "Aeródromo Ártico",
-    "Túneles Tortuosos", "Latifundio Letal", "Carretes Comprometidos"
+    "Túneles Tortuosos", "Latifundio Letal", "Carretes Comprometidos",
+    "Caserío Colesterol"
 ];
 
 export const SPOT_COORDS = {

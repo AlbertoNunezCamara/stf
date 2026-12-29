@@ -43,6 +43,7 @@ const SLIDE_MIN = RUN * 0.7;                              // velocidad mínima p
 const SLIDE_START = 1.25, SLIDE_MAX = 1.7;                // u/s al empezar (10 m/s) y tope cuesta abajo
 const SLIDE_FRICTION = 0.85, SLIDE_SLOPE = 3.4;           // u/s² en llano / por unidad de pendiente
 const SLIDE_TURN = 1.4;                                   // rad/s que se puede girar deslizándose
+const ICE_SLIP = 0.35;                                    // u/s (en planta) con que se resbala por una pared de hielo
 export const MANTLE_REACH = 4.3;                                 // m por encima de los pies a los que se trepa (una pared entera: 4 m)
 const MANTLE_GROUND_MIN = 1.5;                            // desde el suelo, lo más bajo se salta (no se trepa)
 const CROUCH_BUFFER = 400;                                // ms: agacharse en el aire vale al aterrizar
@@ -596,6 +597,13 @@ function vertical(p, match, inp, dt, now) {
         else z = support;                                         // pegado al suelo (sube rampas y escalones)
         // Saltar junto a un borde a mano (hasta 4 m): trepa en vez de saltar
         if (wantClimb && tryMantle(p, match, inp, z, now, MANTLE_GROUND_MIN)) { inp.jump = false; inp.jumpAt = 0; p.z = z; return; }
+        // En la pared de un bloque de hielo no se aguanta: resbala hasta abajo (y no se salta desde ella)
+        const ice = support <= g + 0.05 ? World.iceSlope(p.x, p.y) : null;
+        if (ice) {
+            const nx = p.x + ice.x * ICE_SLIP * dt, ny = p.y + ice.y * ICE_SLIP * dt;
+            if (!Builds.moveBlocked(match, p, p.x, p.y, nx, ny)) { p.x = nx; p.y = ny; }
+            inp.jump = false; inp.jumpAt = 0; p.z = z; return;
+        }
         if (wantJump && p._low !== 2) {   // (metido en un hueco no se salta: no puede ponerse de pie)
             p.airborne = true; jumpNow(p, inp);
             // Salta con el borde de un suelo justo encima (se daría con la cabeza): sale de debajo
@@ -710,7 +718,7 @@ function stepMove(p, match, v, dt) {
     const lip = (x, y) => rise > 0 && lowRoof(x, y);
     const tall = bodyH(p) + 0.13;   // (agachado o deslizándose cabe por huecos más bajos)
     const free = (x, y) => x > 0.2 && y > 0.2 && x < 99.8 && y < 99.8 && (World.isWalkable(x, y) || World.shapeOnly(x, y) || World.isIndoor(x, y) || World.thinAt(x, y) || supported(x, y) || onObject(x, y)) && !lip(x, y) && !(inRoof(x, y, z) && !inRoof(p.x, p.y, z))
-        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z, tall) && !World.vegBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z, tall);
+        && !Builds.moveBlocked(match, p, p.x, p.y, x, y) && !Builds.mapMoveBlocked(p, p.x, p.y, x, y) && !World.thinBlocked(p.x, p.y, x, y, z, tall) && !World.vegBlocked(p.x, p.y, x, y, z) && !World.furnBlocked(p.x, p.y, x, y, z, tall) && !World.iceStep(p.x, p.y, x, y, z);
     if (free(p.x + sx, p.y + sy)) { p.x += sx; p.y += sy; return 2; }
     // Deslizarse a lo largo de la pared / el obstáculo
     if (free(p.x + sx, p.y)) { p.x += sx; v[1] *= 0.3; return 1; }
@@ -817,7 +825,22 @@ function findMantle(p, match, inp, z, minRise) {
         if (Builds.moveBlocked(match, up, sx, sy, x, y) || Builds.mapMoveBlocked(up, sx, sy, x, y)) continue;
         return { sx, sy, x, y, top };
     }
-    return findVault(p, match, dirs, z, minRise);
+    return findIceEdge(p, match, dirs, z, minRise) || findVault(p, match, dirs, z, minRise);
+}
+// Canto de un bloque de hielo a mano: se trepa hasta el llano de arriba
+function findIceEdge(p, match, dirs, z, minRise) {
+    if (!World.ice) return null;
+    for (const [dx, dy] of dirs) for (const d of [0.12, 0.2, 0.28, 0.36, 0.44]) {
+        const x = p.x + dx * d, y = p.y + dy * d;
+        if (x < 0.5 || y < 0.5 || x > 99.5 || y > 99.5) break;
+        const top = World.heightAt(x, y);
+        if (top > z + MANTLE_REACH) break;
+        if (top <= z + minRise || !World.isWalkable(x, y) || World.iceSlope(x, y) || !World.iceSlope(p.x + dx * d / 2, p.y + dy * d / 2)) continue;
+        const up = { z: top };
+        if (Math.min(Builds.ceilingAt(match, x, y, top), Builds.ceilingAt(match, p.x, p.y, z)) < top + HEAD_H || Builds.moveBlocked(match, up, p.x, p.y, x, y)) return null;
+        return { sx: p.x, sy: p.y, x, y, top };
+    }
+    return null;
 }
 // Pared construida sin nada donde subirse detrás: se trepa y se pasa al otro lado, donde se cae. La
 // cruza en perpendicular, por donde quepa el cuerpo entero (lo alto de la pared, o de la media pared
