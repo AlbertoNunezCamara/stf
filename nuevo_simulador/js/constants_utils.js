@@ -292,7 +292,7 @@ export const ITEMS = {
     },
     SHOCKWAVE: {
         key: "SHOCKWAVE",
-        rarity: "LEGENDARIO",
+        rarity: "EPICO",
         name: "Granada de Choque",
         type: "UTILITY",
         radius: 5,                    // m: también impulsa a todo el que esté dentro
@@ -316,15 +316,15 @@ export const CHEST_CHANCES = [
     { type: "ITEM", chance: 0.40 }
 ];
 
-// El consumible de un cofre sale por rareza: legendario 5 %, épico 15 %, superespecial 25 %, especial 30 % y común 25 %.
+// El consumible de un cofre sale por rareza: épico 15 %, superespecial 30 %, especial 35 % y común 20 % (legendarios no hay).
 // Dentro de cada rareza se lo reparten los que hay
 export const ITEM_POOL = [
-    { name: "MINI_SHIELD", chance: 0.22 },
-    { name: "MEDKIT", chance: 0.08 },
-    { name: "BANDAGE", chance: 0.25 },
-    { name: "BIG_SHIELD", chance: 0.14 },
-    { name: "CHUG_SPLASH", chance: 0.11 },
-    { name: "CLOAK", chance: 0.15 },
+    { name: "MINI_SHIELD", chance: 0.25 },
+    { name: "MEDKIT", chance: 0.10 },
+    { name: "BANDAGE", chance: 0.20 },
+    { name: "BIG_SHIELD", chance: 0.17 },
+    { name: "CHUG_SPLASH", chance: 0.13 },
+    { name: "CLOAK", chance: 0.10 },
     { name: "SHOCKWAVE", chance: 0.05 }
 ];
 
