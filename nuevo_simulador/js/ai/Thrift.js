@@ -9,6 +9,7 @@
 // Estado: p._ht = { at, v } (se recalcula cada poco)
 
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 
 const st = (p, k) => Builds.stat(p, k);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -20,6 +21,7 @@ export function heat(match, p, now) {
     const H = p._ht || (p._ht = { at: 0, v: 0 });
     if (now - H.at < 200) return H.v;
     H.at = now;
+    if (p.cloakAt && Cloak.left(p, now) > 0) return (H.v = 0.1);   // (invisible: nadie le apunta, ai/Mist.js)
     const shot = p.lastThreat && p.lastThreat.alive && !p.lastThreat.isKnocked ? now - (p.lastThreatTime || 0) : Infinity;
     if (shot < 2500) return (H.v = 1);
     let v = shot < 5000 ? 0.55 : 0;

@@ -18,6 +18,7 @@
 import { unitsLeft } from '../reloadRules.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as LongGun from './LongGun.js';
 import * as Mags from './Mags.js';
 import * as Pulse from './Pulse.js';
@@ -39,6 +40,7 @@ import * as Ambush from './Ambush.js';
 import * as Siege from './Siege.js';
 import * as Cubes from './Cubes.js';
 import * as Endgame from './Endgame.js';
+import * as Mist from './Mist.js';
 import * as Lead from './Lead.js';
 import * as Gaps from './Gaps.js';
 import * as ThirdParty from './ThirdParty.js';
@@ -178,14 +180,14 @@ function predictPos(p, m, now) {
 }
 // Posición estimada y lo seguro que está (crece la duda con el tiempo)
 const memErr = (m, now) => (m.err || 0) + (now - m.t) / 1000 * 0.6;
-const memVisible = (m, now) => m.seenT && now - m.seenT < 700;
+const memVisible = (m, now) => m.seenT && now - m.seenT < 700 && !(m.ref.cloakAt && Cloak.left(m.ref, now) > 0);   // (la bruma le borra al momento: Cloak.js)
 
 // ---------- percepción ----------
 export function perceive(match, p, now) {
     const b = brainOf(p);
     const per = st(p, 'perception');
     // Quien te dispara se delata siempre (ves de dónde vienen los tiros)
-    if (p.lastThreat && now - (p.lastThreatTime || 0) < 400 && isFoe(p, p.lastThreat)) {
+    if (p.lastThreat && now - (p.lastThreatTime || 0) < 400 && isFoe(p, p.lastThreat) && !Mist.lost(p, p.lastThreat, now)) {
         const e = p.lastThreat;
         const fresh = !b.mem.has(e.id) || now - b.mem.get(e.id).t > 2500;
         remember(b, e, e.x, e.y, now, 'disparo', 0.3, hyp(p.x, p.y, e.x, e.y) < 14, p, match);
@@ -239,6 +241,7 @@ export function perceive(match, p, now) {
         }
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
         let s = match.sightBetween(p, e, now);
+        if (!s.visible && m0 && Mist.lost(p, e, now)) Mist.vanish(match, p, b, m0, now);   // (se le acaba de esfumar: ai/Mist.js)
         if (!s.visible) continue;
         // Editando su rampa o su cono: ve a través (solo él; Builds.seeThrough)
         if (s.piece && Builds.seeThrough(s.piece, p)) {
@@ -1161,7 +1164,7 @@ export function think(match, p, now) {
             let val = LongGun.isGun(l.type) ? (p.inventory[LongGun.slotOf(l.type)] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
                 : (hpS < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
-            if (l.name === 'SHOCKWAVE') val += 0.1 + res * 0.15 + (phase >= 3 ? 0.1 : 0);   // (la movilidad decide las rotaciones del final)
+            if (l.name === 'SHOCKWAVE' || l.name === 'CLOAK') val += 0.1 + res * 0.15 + (phase >= 3 ? 0.1 : 0);   // (la movilidad decide las rotaciones del final)
             if (visibleN && (l.type === 'AMMO' || l.type === 'ITEM' || d > 2.5)) continue;
             val -= d * 0.05;
             if (d < 1) val += bare && l.type !== 'ITEM' && l.type !== 'AMMO' ? 0.8 : now - it.at < 6000 && l.type !== 'AMMO' ? 0.35 : 0;   // (lo que tiene a los pies, antes de irse a otro cofre)
@@ -1310,6 +1313,7 @@ export function think(match, p, now) {
         const k = clamp((90 - mats) / 70) * (0.25 + NoMats.sense(p) * 0.4);
         for (const o of opts) if (o.type === 'RAID' || o.type === 'STALK' || o.type === 'AMBUSH' || o.type === 'SURGE_POS' || o.type === 'CHASE') o.score -= k;
     }
+    Mist.filter(match, p, b, opts, now);
     Endgame.filter(match, p, b, opts, c, now, Siege.mood(match, p, b, now, siegeEyes(match, now).inNext));   // guardar para el final y jugar por el puesto
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1333,6 +1337,7 @@ export function think(match, p, now) {
     }
     setGoal(match, p, b, best, now);
     p._edgeRun = phase >= 4 && tCatch < 6000 && (best.type === 'ROTATE' || best.type === 'STORM' || best.type === 'PAIR');   // (la tormenta le pisa los talones)
+    if (Mist.think(match, p, b, now)) b.swCd = Math.max(b.swCd || 0, now + 1500);   // bruma de bolsillo (ai/Mist.js)
     maybeShockwave(match, p, b, now);
 }
 
@@ -1459,6 +1464,7 @@ export function act(match, p, now) {
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    Mist.hold(match, p, b, now);
     Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
     Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
@@ -1638,6 +1644,7 @@ function actCore(match, p, now) {
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
     healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
+    Mist.hold(match, p, b, now);   // invisible no se dispara; y a uno invisible, tampoco (ai/Mist.js)
     if (p.shootTarget && p.surgeStatus !== 'BELOW' && Priority.goOn(match, p, b, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (rotando no se para por uno tapado)
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -1801,6 +1808,7 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
+    if (p.sprint && p.cloakAt && Mist.quiet(p, b, now)) p.sprint = false;   // (invisible, pero se le oye)
     if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sin estamina, corriendo. Si no hay prisa se guarda algo para cuando la haya (el que mejor se mueve, más)
     if (p.sprint && !Stamina.ready(p, p.inStorm || p._zoneRush || (b.fire && now - b.fire.last < 1800) || !g || HURRY.has(g.type) ? 0 : 15 + mov * 25)) p.sprint = false;
@@ -1925,7 +1933,7 @@ function actInner(match, p, now) {
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
             throughHouse(match, p, b, r, now);
-            if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
+            if (!Mist.passing(p, now) && Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             if (Pair.wait(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             { const cw = Cubes.rotate(match, p, b, r, now, (x, y) => stormEdgeTime(match, x, y, now)); if (cw) return cw; }   // de cubo en cubo (ai/Cubes.js)
             rotCover(match, p, b, now);
@@ -2043,6 +2051,8 @@ function actInner(match, p, now) {
             return waitAtEdge(toZone(m.x, m.y));
         }
         case 'FIGHT': case 'THIRD': {
+            const sn = p.cloakAt && Mist.sneak(match, p, b, g, now);   // invisible: hasta tenerle encima
+            if (sn) return sn;
             const fl = Duo.flank(match, p, b, g, now, visibleFoe);   // dúo: uno rodea (ai/Duo.js)
             if (fl) return fl;
             Siege.raiding(b, g, now);
@@ -2065,6 +2075,7 @@ function actInner(match, p, now) {
 //  · Sin materiales: devuelve el fuego si le ve y corre a la cobertura natural más cercana.
 //  · Picando, abriendo cofres o curándose a pelo: lo deja.
 function underFire(match, p, b, now, threat) {
+    if (p.cloakAt && Mist.passing(p, now)) { b.fire = null; return null; }   // (no le ven: que siga)
     const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0);
     if (b.fireHp == null) b.fireHp = hpT;
     const att0 = p.lastThreat && isFoe(p, p.lastThreat) ? p.lastThreat : null;

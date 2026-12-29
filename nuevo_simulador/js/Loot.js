@@ -133,8 +133,8 @@ export function botWants(p, l) {
         if (!info) return false;
         // (con la pila llena no abre otra ranura, igual que manageConsumableSlot: si no, lo cogería y soltaría sin parar)
         const has = ITEM_SLOTS.find(s => inv[s] && inv[s].key === l.name);
-        // (sin movilidad y con dos huecos de curas, cambia lo que menos vale por las granadas: MatchPlayer.manageConsumableSlot)
-        if (!has && l.name === 'SHOCKWAVE' && ITEM_SLOTS.every(s => inv[s] && inv[s].key !== 'SHOCKWAVE')) return ITEM_SLOTS.some(s => inv[s].key === 'BANDAGE' || inv[s].key === 'MEDKIT');
+        // (sin movilidad y con dos huecos de curas, cambia lo que menos vale por las granadas o la bruma: MatchPlayer.manageConsumableSlot)
+        if (!has && !isHeal(l.name) && ITEM_SLOTS.every(s => inv[s] && isHeal(inv[s].key))) return ITEM_SLOTS.some(s => inv[s].key === 'BANDAGE' || inv[s].key === 'MEDKIT');
         return has ? inv[has].count < info.maxStack : ITEM_SLOTS.some(s => !inv[s]);
     }
     return false;

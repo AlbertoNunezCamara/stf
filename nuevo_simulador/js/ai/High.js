@@ -18,6 +18,7 @@
 // Estado: b.high = { on, role, top, foe (id), x, y, heldAt, tries, block, said } (solo datos sueltos)
 
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
 import * as Plan from './Plan.js';
@@ -97,6 +98,7 @@ export function claim(p) {
 
 // ¿Se ha enterado el que lo tiene de que va a por él? (le mira de frente o le acaba de disparar)
 function aware(p, e, m, now) {
+    if (p.cloakAt && Cloak.hides(p, e, now)) return false;
     if (e.shootTarget === p || (p.lastThreat === e && now - (p.lastThreatTime || 0) < 2500)) return true;
     if (now - (m.seenT || 0) > 1500) return false;
     const face = typeof e.yaw === 'number' ? e.yaw : typeof e.lookYaw === 'number' ? Math.atan2(-Math.cos(e.lookYaw), -Math.sin(e.lookYaw)) : null;

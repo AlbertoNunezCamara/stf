@@ -11,6 +11,7 @@
 import * as Priority from './Priority.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as Hunch from './Hunch.js';
 import * as NoMats from './NoMats.js';
 import { rangeOf } from './Range.js';
@@ -22,14 +23,14 @@ const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
 // Rivales que cuentan como amenaza para p ahora (posición estimada y peso)
 export function threats(p, b, now) {
-    const out = [];
+    const out = [], mist = p.cloakAt && Cloak.left(p, now) > 0 ? 0.25 : 1;   // (invisible, recto: ai/Mist.js)
     for (const m of b.mem.values()) {
         const w = Hunch.weight(p, m, now, 9000);
         if (w < 0.2 || !m.ref.alive || m.ref.isKnocked) continue;
         const z = typeof m.ref.z === 'number' && now - m.t < 3000 ? m.ref.z : World.heightAt(m.x, m.y);
         // (busy: está a lo suyo, peleando con otro o curándose: es el momento de pasar)
         const busy = (m.fighting && m.fighting !== p) || (m.heardFight && now - m.heardFight.t < 2500) || (now - m.seenT < 800 && m.ref.isHealing);
-        out.push({ x: m.x, y: m.y, z, w, busy: !!busy });
+        out.push({ x: m.x, y: m.y, z, w: w * mist, busy: !!busy });
     }
     return out;
 }
