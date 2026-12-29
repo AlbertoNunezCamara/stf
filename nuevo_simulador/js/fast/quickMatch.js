@@ -13,7 +13,7 @@ import { simulateStorm } from '../stormConfig.js';
 import { matchStorm, matchSurgeLimits } from '../matchRules.js';
 import { CITY_AREAS, SPOT_COORDS } from '../constants_utils.js';
 import { spotFamiliarity } from '../spotMoves.js';
-import { reloadRules, cutPhaseOf, lootFor } from '../reloadRules.js';
+import { reloadRules, cutPhaseOf, cutReached, lootFor } from '../reloadRules.js';
 
 const SOLO = {
     land: 24,         // s: autobús y vuelo hasta el suelo
@@ -87,7 +87,8 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
     const K = teams ? DUO : SOLO;
     const phases = matchStorm(world?.storm);
     const RL = reload ? reloadRules(world?.reload) : null, RK = teams ? RELOAD.DUO : RELOAD.SOLO;
-    const cut = RL ? cutPhaseOf(RL, phases) : Infinity;
+    const cut = { rules: RL, cutPhase: RL ? cutPhaseOf(RL, phases) : Infinity };
+    const isCut = () => cutReached(cut, ph, closing);   // (Reload) ¿ya no se reaparece?
     const zones = simulateStorm(phases);
     const caps = matchSurgeLimits(scoring, players.length, !!teams, phases.length, world?.surge);
     const teamOf = new Map();
@@ -117,12 +118,12 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
     U.forEach(u => { u.crowd = U.filter(o => o !== u && o !== u.mate && o.spot === u.spot).length + (u.spot2 ? U.filter(o => o !== u.mate && o.spot === u.spot2).length * 0.5 : 0); });
 
     let alive = [...U], t = 0, ph = 0, closing = false, left = phases[0].wait / 1000, surgeOn = Infinity;
-    let cx = 50, cy = 50, r = 100, px = 50, py = 50, pr = 100;      // zona actual y la de la que viene
+    let { x: cx, y: cy, r } = zones[0], px = cx, py = cy, pr = r;      // zona actual y la de la que viene
     const events = [];
     let waiting = [];      // (Reload) los que esperan para volver: siguen en la partida
     const units = () => { const all = waiting.length ? alive.concat(waiting) : alive; if (!teams) return all.length; const s = new Set(); all.forEach(u => s.add(u.team)); return s.size; };
     // (Reload) ¿vuelve si muere ahora? En solos con vidas; en dúos con el compañero en pie
-    const canReturn = (u) => RL && ph < cut && (u.mate ? u.mate.alive && !u.mate.down : u.lives > 0);
+    const canReturn = (u) => RL && !isCut() && (u.mate ? u.mate.alive && !u.mate.down : u.lives > 0);
     const cutSec = (u, s) => { const w = u.mate; if (RL && w && w.wait) w.back -= s; };
 
     // out: eliminado sí o sí (Reload: cuando caen los dos del dúo)
@@ -145,7 +146,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
         if (!killer) return;
         cutSec(killer, RL ? RL.duo.kill : 0);
         if (RL && killer.mate && u.mate && !back && !u.mate.alive) cutSec(killer, RL.duo.wipe);
-        if (RL && !killer.mate && ph < cut) killer.lives = Math.min(RL.solo.lives, killer.lives + RL.solo.killLives);   // (cada baja, una vida)
+        if (RL && !killer.mate && !isCut()) killer.lives = Math.min(RL.solo.lives, killer.lives + RL.solo.killLives);   // (cada baja, una vida)
         killer.kills++; killer.atk += K.snow; killer.def += K.snow;
         if (loot && killer.alive && !killer.down) {    // siphon (+50) y lo que llevaba encima
             const need = Math.min(50, 100 - killer.hp);
@@ -182,7 +183,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
 
     // (Reload) vuelve a caer: dentro de la zona que habrá, lejos de donde murió (en dúos, cerca del compañero), con el botín de la fase
     const comeBack = (u) => {
-        const z = zones[ph], rr = phases[ph].radius, m = u.mate;
+        const z = zones[ph], rr = ph ? phases[ph].radius : z.r * 0.7, m = u.mate;
         let x, y;
         if (m && m.alive) { const a = R() * 6.283; x = m.x + Math.cos(a) * RL.duo.mateDist / 8 * R(); y = m.y + Math.sin(a) * RL.duo.mateDist / 8 * R(); }
         else for (let k = 0; k < 12; k++) {
@@ -204,7 +205,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
     while (units() > 1 && t < 900) {
         t++;
         // (Reload) corte: ya no se vuelve; en solos las vidas que quedan son escudo, en dúos quien espera queda fuera
-        if (!cutDone && ph >= cut) {
+        if (!cutDone && isCut()) {
             cutDone = true;
             for (const u of alive) if (!u.mate && u.lives > 0) { u.esh = Math.min(100, u.lives * RL.solo.shield); u.lives = 0; }
             for (const u of waiting.slice()) if (u.mate) { u.wait = 0; u.alive = false; u.deadAt = t; waiting = waiting.filter(x => x !== u); events.push({ t, victim: u.id, killer: null, x: u.x, y: u.y, phase: ph }); }
@@ -214,7 +215,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
         if (--left <= 0) {
             if (!closing && phases[ph].close > 0) { closing = true; left = phases[ph].close / 1000; px = cx; py = cy; pr = r; }
             else {
-                cx = zones[ph].x; cy = zones[ph].y; r = phases[ph].radius; closing = false;
+                if (ph) { cx = zones[ph].x; cy = zones[ph].y; r = phases[ph].radius; } closing = false;   // (la salida no cierra)
                 if (ph < phases.length - 1) { ph++; left = phases[ph].wait / 1000; } else left = Infinity;
             }
         }
@@ -293,7 +294,7 @@ export function playMatch(players, teams, scoring, world = null, reload = false)
                     if (dx > lim || dx < -lim || dy > lim || dy < -lim) continue;
                     const busy = o.foe && o.foe !== u;
                     const edge = strength(u) - strength(o) + gauss() * 0.5 * (1.2 - u.pick) + (busy ? 0.3 : 0);
-                    let v = (RL && ph < cut ? RK.fight : 1) * base * (0.5 + 0.8 * u.see) * Math.exp(K.aggr * (u.aggr - 0.5) + K.pick * (0.3 + u.pick) * clamp(edge, -1.2, 0.8));
+                    let v = (RL && !isCut() ? RK.fight : 1) * base * (0.5 + 0.8 * u.see) * Math.exp(K.aggr * (u.aggr - 0.5) + K.pick * (0.3 + u.pick) * clamp(edge, -1.2, 0.8));
                     if (busy) v *= K.third;
                     if (u.mate && u.mate.foe === o) v += 0.5;       // ayudar al compañero
                     if (R() < v && v > bv) { best = o; bv = v; }

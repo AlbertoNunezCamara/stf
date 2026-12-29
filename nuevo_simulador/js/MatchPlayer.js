@@ -607,7 +607,7 @@ export class MatchPlayer {
                 this.rotation = this.rotation + delta * (tight || spin ? 1 : nearGoal ? 0.5 : 0.1);
                 // (al cofre o a por algo del suelo se llega corriendo, sin ir frenando desde once metros antes)
                 const grab = !!(this.brain && this.brain.goal && (this.brain.goal.type === 'LOOT' || this.brain.goal.type === 'PICKUP')) && !this.isHealing;
-                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= grab ? 0.6 : 0.35;   // giro cerrado: frena
+                if (!tight && !spin && nearGoal && Math.abs(delta) > 1.0) moveSpeed *= grab ? 0.6 : this._zoneRush || this.inStorm ? 0.75 : 0.35;   // giro cerrado: frena
 
                 const angle = this.rotation;
                 moveSpeed *= Gaze.pace(this, angle);   // (encarado y yendo hacia atrás, más despacio: ai/Gaze.js)
@@ -620,7 +620,8 @@ export class MatchPlayer {
                 if (this.waitTime > 0 && !this.isHealing && this.intent !== 'Run to Zone') moveSpeed *= 0.3;
 
                 // Ease-in near target (prevents jittery perfect stops)
-                const slowRadius = spin || grab ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
+                // (con la zona encima el punto al que va es solo el siguiente del camino: no se frena en cada uno)
+                const slowRadius = spin || grab ? 0.2 : this._nest ? 0.12 : tight ? 0.3 : this._pairGo || this._zoneRush || this.inStorm ? 0.25 : this.intent === 'Run to Zone' ? 0.6 : 1.4;
                 const slowFactor = d < slowRadius ? Math.max(0.25, d / slowRadius) : 1.0;
 
                 const step = Math.min(moveSpeed * slowFactor, d);
@@ -1055,10 +1056,7 @@ export class MatchPlayer {
         // 2. Try empty slot
         for (let s of slots) {
             if (!this.inventory[s]) {
-                let initialCount = 1;
-                if (itemKey === 'BANDAGE') initialCount = 4;
-                else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
-                else if (itemKey === 'SHOCKWAVE') initialCount = 2;
+                const initialCount = Loot.startCount(itemKey);
 
                 this.inventory[s] = { key: itemKey, count: initialCount };
                 return;
@@ -1071,7 +1069,7 @@ export class MatchPlayer {
             let score = 0;
             const bases = {
                 'BIG_SHIELD': 80, 'CHUG_SPLASH': 85, 'MINI_SHIELD': 75,
-                'SHOCKWAVE': 70, 'MEDKIT': 60, 'BANDAGE': 25 // Bandages are very low priority
+                'SHOCKWAVE': 70, 'CLOAK': 75, 'MEDKIT': 60, 'BANDAGE': 25 // Bandages are very low priority
             };
             score = bases[key] || 50;
 
@@ -1087,7 +1085,7 @@ export class MatchPlayer {
                 if (i.type === "UTILITY") hasMobility = true;
             });
 
-            if (key === 'SHOCKWAVE' && !hasMobility) score += 60;
+            if ((key === 'SHOCKWAVE' || key === 'CLOAK') && !hasMobility) score += 60;
             if (key === 'MEDKIT' && !hasHP) score += 30; // Moderated bonus
             if (key === 'BANDAGE' && !hasHP) score += 10; // Very small bonus for bandages
             if (info.type === "HEAL_SHIELD" && !hasShield) score += 40;
@@ -1108,10 +1106,7 @@ export class MatchPlayer {
         }
 
         if (worstSlot) {
-            let initialCount = 1;
-            if (itemKey === 'BANDAGE') initialCount = 4;
-            else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
-            else if (itemKey === 'SHOCKWAVE') initialCount = 2;
+            const initialCount = Loot.startCount(itemKey);
 
             this.inventory[worstSlot] = { key: itemKey, count: initialCount };
         }
@@ -1153,6 +1148,7 @@ export class MatchPlayer {
                 case 'MEDKIT': return clamp01(count / 3) * 70;
                 case 'BANDAGE': return clamp01(count / 4) * 40;
                 case 'SHOCKWAVE': return clamp01(count / 6) * 90;
+                case 'CLOAK': return clamp01(count / 5) * 90;
                 default: return 0;
             }
         };

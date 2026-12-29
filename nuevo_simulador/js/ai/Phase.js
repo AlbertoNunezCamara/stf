@@ -56,6 +56,9 @@ export function lootLeft(match, now = Date.now()) {
 }
 
 // ¿La zona actual se mueve? (por su tipo, no por su número)
+// ¿Queda sitio para todos? Mientras la zona aún no es de un puñado de casillas, cruzarse con alguien es para pasar de
+// largo; desde ahí ya solo hay sitio peleando
+export const roomy = (match) => { const k = stage(match); return k <= 4 || (k === 5 && match.storm.radius > 2.6); };
 export function isMoving(match, i = match.phaseIndex) {
     const S = match.STORM_CONFIG;
     if (!S || i == null || i < 0 || i >= S.length) return false;

@@ -6,6 +6,9 @@
 //  · COGERLO: nadie por encima cerca → sube 2-3 pisos con 90s y se encaja arriba.
 //  · PELEARLO: un rival lo tiene → se acerca por un lado y sube en espiral hasta pasarle.
 //  · RETAKE: lo tenía él y se lo han quitado (o le han tirado) → a por él enseguida, y con más ganas.
+//  · Cuanto antes, mejor: al empezar las zonas finales hay menos gente arriba y le sobra tiempo para asegurarlo.
+//  · QUITARLO SIN MATAR: no hace falta tumbar al que lo tiene. Si le está mirando, primero un tiro (se tapa, se cura
+//    o se descoloca) y entonces sube; si no se ha enterado, sube callado por la espalda sin dispararle.
 //  · AGUANTARLO: arriba y sin nadie por encima → caja y balas a los de abajo; si uno sube a su altura,
 //    un piso más. Si la zona se mueve, se mueve sin bajar mientras le den los materiales.
 //
@@ -15,6 +18,7 @@
 // Estado: b.high = { on, role, top, foe (id), x, y, heldAt, tries, block, said } (solo datos sueltos)
 
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
 import * as Plan from './Plan.js';
@@ -86,6 +90,41 @@ function approach(p, T, now) {
     return { x: m.x + Math.cos(a) * D, y: m.y + Math.sin(a) * D, busy };
 }
 
+// Los que tienen motivo: manos, vida y materiales a la vez (0..1). A los demás no les renta subir
+export function claim(p) {
+    const hp = p.hp + (p.shield || 0) + (p.extraShield || 0), m = p.totalMaterials || 0;
+    return clamp((nerve(p) - 0.45) / 0.25) * clamp((hp - 90) / 80) * clamp((m - 220) / 300);
+}
+
+// ¿Se ha enterado el que lo tiene de que va a por él? (le mira de frente o le acaba de disparar)
+function aware(p, e, m, now) {
+    if (p.cloakAt && Cloak.hides(p, e, now)) return false;
+    if (e.shootTarget === p || (p.lastThreat === e && now - (p.lastThreatTime || 0) < 2500)) return true;
+    if (now - (m.seenT || 0) > 1500) return false;
+    const face = typeof e.yaw === 'number' ? e.yaw : typeof e.lookYaw === 'number' ? Math.atan2(-Math.cos(e.lookYaw), -Math.sin(e.lookYaw)) : null;
+    return face != null && Math.cos(face - Math.atan2(p.y - e.y, p.x - e.x)) > 0.6;
+}
+const hitHim = (h, e, now) => !!(h.tag && h.tag.id === e.id && h.tag.hit && now - h.tag.hit < 6000);
+
+// Brain.act, de camino a quitarle el high a otro: a quién dispara (o null). Si no se ha enterado, a nadie: un tiro es
+// avisarle. Si le espera, le mete uno antes de subir; en cuanto le da (o se tapa), arriba
+export function harass(match, p, b, now, visible) {
+    const h = b.high, e = h && h.on && h.foe != null && (h.role === 'fight' || h.role === 'retake') && match._byId ? match._byId.get(h.foe) : null;
+    if (!e || !e.alive || e.isKnocked || p._ninety) { if (h) h.tag = null; return null; }
+    const m = b.mem.get(e.id), wit = st(p, 'fightPick') * 0.6 + st(p, 'gameSense') * 0.4;
+    if (!m) return null;
+    let G = h.tag;
+    if (!G || G.id !== e.id) G = h.tag = { id: e.id, t0: now, hp: m.hpEst ?? 170, hit: 0, mode: aware(p, e, m, now) || !(p.inventory && p.inventory.rifle) ? 'tiro' : 'callado' };
+    if (G.mode === 'callado' && aware(p, e, m, now)) { G.mode = 'tiro'; G.t0 = now; G.hp = m.hpEst ?? 170; }
+    if (m.hpEst != null && m.hpEst < G.hp - 12 && !G.hit) { G.hit = now; dbg('HIGH le ha dado: sube'); said(b, now, `Le ha dado a ${e.nombre}: ahora le quita la altura`); }
+    if (m.hpEst != null && m.hpEst > G.hp) G.hp = m.hpEst;
+    if (G.hit && now - G.hit > 9000) { G.hit = 0; G.t0 = now; G.hp = m.hpEst ?? 170; }
+    if (G.mode === 'callado') { if (wit > 0.35) { if (p.shootTarget === e) { p.shootTarget = null; p.shootMode = null; } dbg('HIGH sube callado'); } return null; }
+    return !G.hit && now - G.t0 < 2200 + wit * 1200 && visible(m) && p.inventory && p.inventory.rifle ? e : null;
+}
+// ¿Aún le está tirando antes de subir?
+const softening = (h, now) => !!(h && h.tag && h.tag.mode === 'tiro' && !h.tag.hit && now - h.tag.t0 < 1800 && (h.role === 'fight' || h.role === 'retake'));
+
 // Brain.think: añade los objetivos del high. true = se encarga él (no hace falta el plan de altura de siempre)
 //  safe(x, y): ese sitio vale para la zona que viene; edge(x, y): ms hasta que le pille la tormenta
 export function goals(match, p, b, c, add, now, safe, edge, mood) {
@@ -107,7 +146,7 @@ export function goals(match, p, b, c, add, now, safe, edge, mood) {
     // (y en la zona 5, sin dejar la última sin materiales)
     const stg = Phase.stage(match), R = p._matReserve || 0;
     // (los que saben sacarle partido se la juegan con menos: arriba se gastan menos materiales que tapándose abajo)
-    const ace = clamp((will - 0.5) / 0.35);
+    const ace = Math.max(clamp((will - 0.5) / 0.35), claim(p) * 0.9);
     const floorM = stg <= 4 ? R + 100 - ace * 90 : stg === 5 ? (retake ? R * 0.6 : (R + 40) * (1 - ace * 0.4)) : 110 - ace * 20;
     const go = f > (h.on ? 0.38 : 0.5) - (retake ? 0.1 : 0) && will > 0.42 && c.mats >= (h.on ? Math.min(floorM, 110) : floorM);
     // Con un jugador de compañero manda él: solo se sube si él está arriba
@@ -134,21 +173,23 @@ export function goals(match, p, b, c, add, now, safe, edge, mood) {
         return true;
     }
     // (con prisa por rotar no se pelea el high de nadie, salvo recuperar el suyo; el suyo lo coge donde va)
-    const rush = c.rotUrgency > 0.65;
-    if (!go || now < h.block || (rush && above && !retake) || c.rotUrgency > 0.9) { h.on = false; return false; }
+    // (cuenta el tiempo que le queda de verdad: en el final el plan de rotación va siempre con prisa)
+    const left = Math.min(c.slack ?? Infinity, c.tCatch ?? Infinity), rush = c.rotUrgency > 0.65 && left < 9000 - ace * 3000;
+    if (!go || now < h.block || (rush && above && !retake) || (c.rotUrgency > 0.9 && left < 5000)) { h.on = false; return false; }
 
     // Dónde y hasta dónde subir
     let x = p.x, y = p.y, role = 'take', busy = 0;
     let top = ground + (2 + (st(p, 'positioning') > 0.7 ? 1 : 0)) * H;
     if (above) {
         role = retake ? 'retake' : 'fight';
+        const sees = now - (T.m.seenT || 0) < 1500, weak = hitHim(h, T.e, now) || (sees && (T.e.isHealing || !aware(p, T.e, T.m, now)));   // (tocado, curándose o sin enterarse: ahora sale barato)
         // (pelear un high ajeno cuesta 200-300 de materiales: antes de la zona en movimiento, solo con reservas)
-        if (!retake && !h.on && c.mats < (stg <= 4 ? 650 - ace * 230 : stg === 5 ? (R + 120) * (1 - ace * 0.4) : 180 - ace * 60)) { h.on = false; return false; }
+        if (!retake && !h.on && c.mats < (stg <= 4 ? 650 - ace * 230 : stg === 5 ? (R + 120) * (1 - ace * 0.4) : 180 - ace * 60) * (weak ? 0.75 : 1)) { h.on = false; return false; }
         // (uno mucho más entero que él y sin haberlo tenido: no se mete)
-        if (!retake && (T.m.hpEst ?? 150) > p.hp + (p.shield || 0) + (p.extraShield || 0) + 60 + st(p, 'aggression') * 60) { h.on = false; return false; }
+        if (!retake && !weak && (T.m.hpEst ?? 150) > p.hp + (p.shield || 0) + (p.extraShield || 0) + 60 + st(p, 'aggression') * 60) { h.on = false; return false; }
         top = Math.max(top, T.z + 3);
         const A = approach(p, T, now);
-        x = A.x; y = A.y; busy = A.busy;
+        x = A.x; y = A.y; busy = A.busy + (weak ? 0.12 + ace * 0.1 : 0);
     } else {
         // Sin nadie arriba no hay prisa: antes de la zona en movimiento, solo si le sobran materiales (lo
         // que se deja en una torre que abandona le falta luego). En dúo suben los dos: cuesta el doble
@@ -156,7 +197,7 @@ export function goals(match, p, b, c, add, now, safe, edge, mood) {
         // (lo tenía hace nada y se ha caído o se lo han tirado: vuelve a subir antes de que lo coja otro)
         const lost = h.heldAt && now - h.heldAt < 12000 && c.mats >= 130;
         if (lost && !h.on) dbg('HIGH lo pierde y vuelve a subir');
-        if (!h.on && !lost && c.mats < (early ? 750 - ace * 250 : stg === 5 ? (R + 160) * (1 - ace * 0.35) : 240 - ace * 80) + (mate ? 60 : 0)) return false;
+        if (!h.on && !lost && c.mats < (early ? 700 - ace * 330 : stg === 5 ? (R + 160) * (1 - ace * 0.35) : 240 - ace * 80) + (mate ? 60 : 0)) return false;
         // Un alto del terreno al lado: se sube desde ahí (menos materiales)
         if (rush) {
             if (!c.rot || hyp(p.x, p.y, c.rot.x, c.rot.y) > 9) { h.on = false; return false; }
@@ -169,14 +210,14 @@ export function goals(match, p, b, c, add, now, safe, edge, mood) {
         if (!rush && edge(x, y) < 22000 && c.rot && safe(c.rot.x, c.rot.y) && edge(c.rot.x, c.rot.y) > edge(x, y) + 3000) {
             x = c.rot.x; y = c.rot.y; top = Math.max(World.heightAt(x, y) + 2 * H, T ? T.z + 3 : 0);
         }
-        if (edge(x, y) < (early ? 24000 : 14000) + hyp(p.x, p.y, x, y) * 1000) { h.on = false; return false; }
+        if (edge(x, y) < (early ? 24000 - ace * 8000 : 14000 - ace * 4000) + hyp(p.x, p.y, x, y) * 1000) { h.on = false; return false; }
     }
     if (World.ready && (x !== p.x || y !== p.y)) { const w = World.nearestWalkable(x, y, 1.5); if (w) { x = w.x; y = w.y; } }
     const need = 9000 + hyp(p.x, p.y, x, y) * 1000;
     if (!safe(x, y) || edge(x, y) < need) { h.on = false; return false; }
     Object.assign(h, { on: true, role, top, foe: T ? T.e.id : null, x, y });
     const why = role === 'retake' ? `${T.e.nombre} le ha quitado el high: retake` : role === 'fight' ? `Va bien y ${T.e.nombre} tiene el high: se lo pelea` : 'Va bien: a por el high';
-    add('HIGH', 0.72 + will * 0.35 + f * 0.2 + (role === 'retake' ? 0.25 : role === 'fight' ? 0.05 : 0) + busy - (rush ? 0 : c.rotUrgency * 0.4), { x, y, target: above ? T.e : undefined, why });
+    add('HIGH', 0.72 + will * 0.35 + f * 0.2 + ace * 0.15 + (role === 'retake' ? 0.25 : role === 'fight' ? 0.05 : 0) + busy - (rush ? 0 : c.rotUrgency * 0.4 * clamp((16000 - left) / 10000)), { x, y, target: above ? T.e : undefined, why });
     return true;
 }
 
@@ -187,7 +228,7 @@ export function climb(match, p, now) {
     if (PC) return PC;
     if (!h || !h.on || !g || !CLIMB.has(g.type) || p.inStorm || now < h.block) return null;
     if (g.type === 'HIGH' && hyp(p.x, p.y, h.x, h.y) > 0.9) return null;      // (aún no ha llegado)
-    if (zOf(p) >= h.top - 0.8) return null;
+    if (zOf(p) >= h.top - 0.8 || softening(h, now)) return null;   // (primero el tiro)
     const foe = h.foe != null && match._byId ? match._byId.get(h.foe) : null;
     return { top: h.top, foe: foe && foe.alive && !foe.isKnocked ? foe : null, role: h.role };
 }
@@ -256,7 +297,7 @@ export function watch(match, p, b, now) {
     let best = null, bs = 0;
     for (const m of b.mem.values()) {
         const e = m.ref;
-        if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 1500) continue;
+        if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 1500 || Cloak.hides(e, p, now)) continue;
         const d = hyp(e.x, e.y, p.x, p.y);
         if (d > DENY_R) continue;
         const ez = zOf(e), below = pz - ez;

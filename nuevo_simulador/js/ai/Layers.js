@@ -12,6 +12,7 @@
 
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
+import * as High from './High.js';
 
 const st = (p, k) => Builds.stat(p, k);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -50,6 +51,8 @@ export function pick(match, p, b, c, now, mood, retake) {
         high: 0.1 + rich * 0.3 + clamp((hp - 100) / 100) * 0.14 + bs * 0.18 + st(p, 'aggression') * 0.1 + mood.press * 0.15 - Math.max(0, n[3] - 0.5) * 0.12 - poor * 0.5 - hurt * 0.25 + (retake ? 0.2 : 0),
     };
     const at = up >= 3 ? 'high' : up >= 1 ? 'mid' : 'low';
+    // (el que va sobrado de todo no se conforma: cuanto antes lo coja, menos se lo disputan)
+    V.high += High.claim(p) * (0.32 - Math.min(0.15, n[3] * 0.06));
     V[at] += 0.07;                                                  // (moverse de capa cuesta)
     if (at === 'high' && m >= 80) V.high += 0.08;
     if (L) V[L.k] += 0.08;

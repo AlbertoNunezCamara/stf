@@ -11,6 +11,7 @@
 //  · Compañero del jugador: le sigue, dispara a quien dispara él, le avisa de rivales y obedece
 //    las órdenes rápidas (play/Orders.js): ven conmigo, aguanta aquí, ataca a ese, pásame mats.
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as Pulse from './Pulse.js';
 import * as LongGun from './LongGun.js';
 import * as Loot from '../Loot.js';
@@ -116,7 +117,7 @@ export function aimed(match, h, maxAng = 0.3) {
     const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
     let best = null, bs = Infinity;
     for (const e of match.alivePlayers) {
-        if (!isFoe(h, e) || e.isKnocked) continue;
+        if (!isFoe(h, e) || e.isKnocked || Cloak.hides(e, h, Date.now())) continue;
         const d = hyp(h.x, h.y, e.x, e.y);
         if (d > rangeOf('RIFLE') || d < 0.05) continue;
         const ang = Math.acos(clamp(((e.x - h.x) * fx + (e.y - h.y) * fy) / d, -1, 1));
@@ -206,7 +207,7 @@ export function goals(match, p, b, c, add, now) {
     // Le están dando al compañero: a por el que le da
     const att = mate.lastAttacker || mate.lastThreat;
     const attT = Math.max(mate.lastAttackerTime || 0, mate.lastThreatTime || 0);
-    if (att && att !== p && isFoe(p, att) && !att.isKnocked && now - attT < 3000) {
+    if (att && att !== p && isFoe(p, att) && !att.isKnocked && now - attT < 3000 && !Cloak.hides(att, p, now)) {
         const d = hyp(p.x, p.y, att.x, att.y);
         if (d < 18) {
             const m = b.mem.get(att.id);

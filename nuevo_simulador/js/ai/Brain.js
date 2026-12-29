@@ -18,6 +18,7 @@
 import { unitsLeft } from '../reloadRules.js';
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as LongGun from './LongGun.js';
 import * as Mags from './Mags.js';
 import * as Pulse from './Pulse.js';
@@ -39,6 +40,7 @@ import * as Ambush from './Ambush.js';
 import * as Siege from './Siege.js';
 import * as Cubes from './Cubes.js';
 import * as Endgame from './Endgame.js';
+import * as Mist from './Mist.js';
 import * as Lead from './Lead.js';
 import * as Gaps from './Gaps.js';
 import * as ThirdParty from './ThirdParty.js';
@@ -67,6 +69,7 @@ import { inZone } from '../spotPairs.js';
 import { STYLES } from '../Stats.js';
 import { TOURNAMENT_PRESETS } from '../tournament-presets.js';
 import * as Phase from './Phase.js';
+import * as Thrift from './Thrift.js';
 import { shapeBrain } from './shapes.js';
 import * as Early from './Early.js';
 import * as Priority from './Priority.js';
@@ -177,14 +180,14 @@ function predictPos(p, m, now) {
 }
 // Posición estimada y lo seguro que está (crece la duda con el tiempo)
 const memErr = (m, now) => (m.err || 0) + (now - m.t) / 1000 * 0.6;
-const memVisible = (m, now) => m.seenT && now - m.seenT < 700;
+const memVisible = (m, now) => m.seenT && now - m.seenT < 700 && !(m.ref.cloakAt && Cloak.left(m.ref, now) > 0);   // (la bruma le borra al momento: Cloak.js)
 
 // ---------- percepción ----------
 export function perceive(match, p, now) {
     const b = brainOf(p);
     const per = st(p, 'perception');
     // Quien te dispara se delata siempre (ves de dónde vienen los tiros)
-    if (p.lastThreat && now - (p.lastThreatTime || 0) < 400 && isFoe(p, p.lastThreat)) {
+    if (p.lastThreat && now - (p.lastThreatTime || 0) < 400 && isFoe(p, p.lastThreat) && !Mist.lost(p, p.lastThreat, now)) {
         const e = p.lastThreat;
         const fresh = !b.mem.has(e.id) || now - b.mem.get(e.id).t > 2500;
         remember(b, e, e.x, e.y, now, 'disparo', 0.3, hyp(p.x, p.y, e.x, e.y) < 14, p, match);
@@ -222,12 +225,12 @@ export function perceive(match, p, now) {
         if (d > range) continue;
         const m0 = b.mem.get(e.id);
         // Oído (igual para bots y jugador; mejor cuanta más percepción): pasos si se mueve (sprintando
-        // o deslizándose se oyen lejos, agachado casi nada), picar materiales y curarse
+        // o deslizándose se oyen lejos, agachado nada; también los de quien va invisible), picar materiales y curarse
         if (!memVisible(m0 || {}, now)) {
             const spd = Math.hypot(e.vx || 0, e.vy || 0) * 20;
             const hm = 0.75 + per * 0.45 + perP * 0.2;
             let hr = 0, what = 'pasos';
-            if (spd > 0.15 && !e.airborne) hr = 2.6 * hm * (e.crouch ? 0.3 : e._slide ? 1.3 : e.sprint || spd > 0.88 ? 1.5 : 1);
+            if (spd > 0.15 && !e.airborne) hr = 2.6 * hm * (e._slide || e.sliding ? 1.3 : e.crouch || e.crouched ? 0 : e.sprint || spd > 0.88 ? 1.5 : 1);
             const farming = e.isFarming || now - (e._swingAt || 0) < 700;
             if (farming && 5.5 * hm > hr) { hr = 5.5 * hm; what = 'ruido de picar'; }
             if (e.isHealing && 2.4 * hm > hr) { hr = 2.4 * hm; what = 'ruido de curarse'; }
@@ -238,11 +241,12 @@ export function perceive(match, p, now) {
         }
         if (d > 2 && angDiff(Math.atan2(e.y - p.y, e.x - p.x), facing) > half) continue;
         let s = match.sightBetween(p, e, now);
+        if (!s.visible && m0 && Mist.lost(p, e, now)) Mist.vanish(match, p, b, m0, now);   // (se le acaba de esfumar: ai/Mist.js)
         if (!s.visible) continue;
         // Editando su rampa o su cono: ve a través (solo él; Builds.seeThrough)
         if (s.piece && Builds.seeThrough(s.piece, p)) {
             const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y), ez = typeof e.z === 'number' ? e.z : World.heightAt(e.x, e.y);
-            const h2 = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + (e.crouch ? BODY.chestLow : BODY.chest), now, Builds.sightSkip(p));
+            const h2 = Builds.segmentHit(match, p.x, p.y, pz + BODY.eye, e.x, e.y, ez + (e.crouch || e.crouched ? BODY.chestLow : BODY.chest), now, Builds.sightSkip(p));
             s = { visible: true, piece: h2 ? h2.piece : null, through: true };
         }
         if (s.piece) {
@@ -260,7 +264,7 @@ export function perceive(match, p, now) {
         }
         const loud = now - (e.lastShotTime || 0) < 1200;
         const moving = Math.hypot(e.vx || 0, e.vy || 0) > 0.01;
-        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * (e.crouch && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
+        let pr = (1 - d / range) * (0.5 + per * 0.65 + perP * 0.35) * ((e.crouch || e.crouched) && !moving ? 0.7 : 1) + (loud ? 0.5 : 0) + (moving ? 0.12 : 0) + (e.z > World.heightAt(e.x, e.y) + 3 ? 0.15 : 0);
         if (m0 && m0.seenT && now - m0.seenT < 2000) pr = 1; // ya le está siguiendo con la mira
         if (s.through) pr = Math.max(pr, 0.9);              // (está mirando a propósito)
         if (rnd() < pr) {
@@ -316,7 +320,7 @@ export function perceive(match, p, now) {
         const g = (per + st(p, 'fightPick')) / 2;
         b.nextHunch = now + 1200 + (1 - g) * 3000 + rnd() * 1500;
         for (const e of match.alivePlayers) {
-            if (!isFoe(p, e) || b.mem.has(e.id)) continue;
+            if (!isFoe(p, e) || b.mem.has(e.id) || Cloak.hides(e, p, now)) continue;   // (de un invisible, solo lo que se oiga)
             const d = hyp(p.x, p.y, e.x, e.y);
             if (d > 24 || rnd() > 0.1 + g * 0.4) continue;
             const err = 2.5 + (1 - g) * 6;
@@ -442,7 +446,7 @@ function surgeNeed0(match, p) {
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);
 }
 
-const healCount = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && p.inventory[s].key !== 'SHOCKWAVE' ? p.inventory[s].count || 0 : 0), 0);
+const healCount = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && Loot.isHeal(p.inventory[s].key) ? p.inventory[s].count || 0 : 0), 0);
 const hasGun = (p) => !!(p.inventory.rifle || p.inventory.shotgun);
 const weaponQ = (p) => typeof p.calculateLootQuality === 'function' ? p.calculateLootQuality() : 0.4;
 
@@ -472,6 +476,17 @@ function wantRotation(match, p, b) {
     const key = phase + ':' + s.targetX.toFixed(2) + ':' + s.targetY.toFixed(2);
     // El segundo círculo, si ha leído un Vigía (ai/Vigia.js): rota pensando en él
     if (b.rot && b.rot.key === key && Priority.taken(match, p, b, b.rot, Date.now())) b.rot = null;   // (le han cogido el sitio: ai/Priority.js)
+    // Llega pronto: no se queda en la entrada, se abre hacia el lado muerto (en dúo lo dice el que marca la rotación)
+    if (b.rot && b.rot.key === key && !b.rot.wide && !b.rot.ahead && b.rot.by === p.id) {
+        const W = Priority.widen(match, p, b, key, Date.now());
+        if (W) {
+            const w = World.nearestWalkable(W.x, W.y, 2) || W;
+            b.rot = { ...b.rot, x: w.x, y: w.y, x0: w.x, y0: w.y, wide: true };
+            const bd = boardOf(match, p);
+            if (bd && bd.rot && bd.rot.key === key) bd.rot = b.rot;
+            return b.rot;
+        }
+    }
     const F = Vigia.foreseen(match, p), mb = !F && boardOf(match, p), told = !!(mb && mb.rot && mb.rot.key === key && mb.rot.seen && p.teammate && p.teammate.alive);
     if (b.rot && b.rot.key === key && !moving && !!b.rot.seen === (!!F || told)) return b.rot;
     // Rompiendo la pared de otro para entrar: acaba esa. (Si cambiaba de sitio a cada momento, empezaba con otra pared
@@ -616,7 +631,7 @@ function freeEntry(match, p, b, now) {
     const w = p._blockWall;
     if (!w || w.static || Builds.isMine(w, p) || now - (p._blockLast || 0) > 400) return b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4 ? b.entry : null;
     const smart = (st(p, 'positioning') + st(p, 'survival')) / 2;
-    if (now - (p._blockSince || now) < 250 + (1 - smart) * 1500) return null;
+    if (now - (p._blockSince || now) < (250 + (1 - smart) * 1500) * (Phase.isMoving(match) && match.phaseState === 'CLOSING' ? 0.5 : 1)) return null;
     if (b.entry && now < b.entry.until && hyp(p.x, p.y, b.entry.x, b.entry.y) > 0.4) return b.entry;
     const s = match.storm;
     const pz = typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
@@ -939,7 +954,7 @@ export function think(match, p, now) {
     if (rot) {
         const dRot = hyp(p.x, p.y, rot.x, rot.y);
         const held = b.goal && b.goal.type === 'HOLD' && !b.goal.done;                   // (ya encajado: no se va por moverse un paso)
-        const there = dRot < (held ? 1.9 : 1.2) && (phase < 4 || rot.ahead || tCatch > (held ? 2500 : 3500));   // (cerca de su sitio pero con la tormenta encima: aún no ha llegado)
+        const there = dRot < (held ? 1.9 : 1.2) && (phase < 4 || rot.ahead || tCatch > (rot.lead ? Lead.leave(match, p) * (held ? 0.8 : 1) : held ? 2500 : 3500));   // (cerca de su sitio pero con la tormenta encima: aún no ha llegado)
         let sc = there ? 0.05 : 0.08 + rotUrgency * 1.15 + (phase >= 3 ? 0.15 : 0) * (0.5 + pos);
         if (p.style === 'rotator' && !there) sc += 0.15;
         if (rot.seen && !there && rot.by === p.id) sc += Vigia.pull(match, p, now);   // (sabe dónde será la siguiente: se adelanta)
@@ -949,15 +964,17 @@ export function think(match, p, now) {
         if (!there && !inStorm && rawSlack > 20000 && (b.goal && (b.goal.type === 'FARM' || b.goal.type === 'LOOT'))) {
             sc *= 0.55;
         }
+        // (zona que se mueve y el borde de atrás a punto de llegarle: se va ya, esté en lo que esté)
+        if (!there && !rot.ahead && Phase.isMoving(match) && match.phaseState === 'CLOSING' && tCatch < 5000) sc += clamp((5000 - tCatch) / 2500) * (0.3 + surv * 0.4);
         const psh = !there ? Priority.push(match, p, rot, now) : 0;
         if (psh) sc += psh * (needyNow(p) ? 0.12 : 0.34);   // (no se queda en la raya: ai/Priority.js)
-        const why = psh > 0.4 ? 'Se mete más adentro: en la raya se pelea todo el mundo' : rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
+        const why = rot.wide && psh ? 'Ha llegado pronto: sigue hasta el lado con menos gente' : psh > 0.4 ? 'Se mete más adentro: en la raya se pelea todo el mundo' : rotUrgency > 0.7 ? `La zona cierra pronto: ${Math.max(0, Math.round(slack / 1000))} s de margen`
             : rot.ahead ? 'Va bien de vida: se adelanta a la zona para coger sitio'
             : `Quiere posicionarse ${(p.style === 'rotator' || pos > 0.65) ? 'pronto y por dentro' : 'en su lado de la zona'}`;
         add('ROTATE', sc, { x: rot.x, y: rot.y, why });
         // Ya en su sitio: aguantar (encerrado y vigilando), nunca quedarse plantado al aire
         const closed = b.mind.type === 'closed';
-        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? 3500 : 6000 + (phase >= 5 ? 4000 : 0)) * (held ? 0.65 : 1);
+        const holdSafe = !rot.ahead && stormEdgeTime(match, rot.x, rot.y, now) > (rot.lead ? Lead.leave(match, p) : 6000 + (phase >= 5 ? 4000 : 0)) * (held ? 0.65 : 1);
         if (there && rot.ahead) add('HOLD', 0.75, { x: rot.x, y: rot.y, why: 'Ha cogido sitio antes que nadie: espera a que llegue la zona' });
         if (there && holdSafe && phase >= (closed ? 1 : 2)) add('HOLD', (rot.lead ? 0.5 : 0.32) + pos * 0.15 + (closed ? 0.1 : 0) - (!closed && phase < 3 ? 0.1 : 0) + caution(match, p) * 0.15, { x: rot.x, y: rot.y, why: 'Ya está en su posición: se encierra y vigila' });
     }
@@ -1032,6 +1049,10 @@ export function think(match, p, now) {
         // (máximo 500 de cada: 1.500. En early se ponen casi a full; luego se rellenan siempre que pueden)
         const target = Math.min(1480, [1050, 1250, 1350, 1400, 1450, 1450, 1450][Math.max(0, Math.min(6, phase))] * (0.75 + res * 0.35) * (1 + Lessons.amount(b, 'mats')));
         c.matTarget = target;
+        // Ya está dentro de la zona que viene, con tiempo y sin nadie encima: es el momento de llenarse, no de seguir dando
+        // vueltas ni de encerrarse a mirar. Los que gestionan bien lo aprovechan más
+        const settled = phase >= 2 && phase <= 5 && !inStorm && mats < target * 0.75 && tCatch > 16000 && inNextZone(match, p.x, p.y, 0.92) && Thrift.heat(match, p, now) < 0.6;
+        c.stock = settled ? clamp((target * 0.75 - mats) / 500) * (0.45 + res * 0.55) : 0;
         // Reserva para el final: desde la zona 4 no gasta por debajo de esto salvo que le disparen
         // (tarps, túneles, capas y apoyos "por si acaso" le dejaban sin caja cuando de verdad la
         // necesitaba). En un torneo importante, más
@@ -1045,6 +1066,8 @@ export function think(match, p, now) {
             // (yendo escaso, también rotando si la tormenta no aprieta)
             const lowM = mats < target * 0.6;
             if (World.ready && rotUrgency < (lowM ? 0.55 : 0.35) && World.nearestResource(p.x, p.y, lowM ? 1.6 : 1.2)) need += 0.18 + res * 0.12;
+            // (de camino, con margen y sin nadie encima, no pasa de largo de lo que tiene a mano: tres golpes son 80 de material)
+            if (phase >= 2 && phase <= 5 && lowM && slack > 9000 && tCatch > 14000 && Thrift.heat(match, p, now) < 0.5 && World.nearestResource(p.x, p.y, 1.6)) need += 0.15 + res * 0.25;
             // Al final se pica menos, pero se pica: con poco material no se juega una zona final (y
             // nada si la tormenta está al llegar)
             let lateFarm = phase >= 5 ? (mats < 400 ? 0 : 0.1) : phase >= 4 ? (mats < 400 ? 0 : 0.04) : 0;
@@ -1089,7 +1112,8 @@ export function think(match, p, now) {
             }
             // Vacío, lo primero es rellenar algo, también de camino: rotar o ir a por nadie con 10 materiales es ir vendido
             if (mats < 70 && phase <= 3 && tCatch > 15000 && slack > 5000) need += clamp((70 - mats) / 55) * (0.25 + res * 0.2 + surv * 0.15);
-            add('FARM', need - rotUrgency * (lowM ? (phase >= 2 && phase <= 3 ? 0.5 : 0.6) : 0.85) - lateFarm - stormSoon - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
+            if (c.stock) { need += c.stock * 0.3; nearPen *= 1 - c.stock * 0.6; }
+            add('FARM', need - rotUrgency * (lowM ? (phase >= 2 && phase <= 3 ? 0.5 : 0.6) : 0.85) * (1 - c.stock * 0.7) - lateFarm - stormSoon * (tCatch > 16000 ? 1 - c.stock * 0.6 : 1) - nearPen, { why: `Le faltan materiales (${Math.round(mats)} de ${Math.round(target)})`, want: wantMat });
         }
     }
 
@@ -1119,7 +1143,8 @@ export function think(match, p, now) {
         // Momento justo: tras bajar a alguien, antes de una rotación larga (ai/Heal.js)
         const ht = Heal.timing(match, p, b, { inStorm, hpT: hpS, maxHP }, now, { visibleN, tCatch, inNext: phase < 0 || inNextZone(match, p.x, p.y) });
         const bRot = inStorm ? 0 : Heal.beforeRotating(p, slack, rotUrgency, hpS);
-        add('HEAL', sc + bRot + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpS)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpS)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpS)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpS)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpS)}/${Math.round(maxHP)})` });
+        const mend = Priority.mend(match, p, c, inNextZone(match, p.x, p.y), nearest && memVisible(nearest, now) ? nd : Infinity, now);
+        add('HEAL', sc + bRot + mend + reset + chain + ht.bonus - stormK + LowHp.care(p) * 0.55 - (now < (b.healBlock || 0) ? 0.8 * (1 - LowHp.care(p) * 0.6) : 0), { why: bRot > 0.3 ? `Va tocado y le da tiempo: se cura antes de rotar (${Math.round(hpS)}/${Math.round(maxHP)})` : ht.why && !reset ? `${ht.why} (${Math.round(hpS)}/${Math.round(maxHP)})` : reset && b.tradeHeal ? `Intercambio de balas: se cura mientras el rival se tapa (${Math.round(hpS)}/${Math.round(maxHP)})` : reset ? `Pelea acabada: se cura antes de que llegue nadie (${Math.round(hpS)}/${Math.round(maxHP)})` : `Le falta vida (${Math.round(hpS)}/${Math.round(maxHP)})` });
     }
 
     // Botín del suelo (lo que suelta un eliminado o sobra de un cofre): ir a por lo que le sirve
@@ -1139,6 +1164,7 @@ export function think(match, p, now) {
             let val = LongGun.isGun(l.type) ? (p.inventory[LongGun.slotOf(l.type)] ? 0.5 : 0.8)
                 : l.type === 'AMMO' ? ((res2[l.ammo] || 0) < (l.ammo === 'RIFLE' ? 90 : 15) ? 0.55 : 0.18)
                 : (hpS < maxHP - 30 || heals < 2 ? 0.5 : 0.3) + (l.type === 'ITEM' ? Heal.wantBonus(p, match, l) : 0);
+            if (l.name === 'SHOCKWAVE' || l.name === 'CLOAK') val += 0.1 + res * 0.15 + (phase >= 3 ? 0.1 : 0);   // (la movilidad decide las rotaciones del final)
             if (visibleN && (l.type === 'AMMO' || l.type === 'ITEM' || d > 2.5)) continue;
             val -= d * 0.05;
             if (d < 1) val += bare && l.type !== 'ITEM' && l.type !== 'AMMO' ? 0.8 : now - it.at < 6000 && l.type !== 'AMMO' ? 0.35 : 0;   // (lo que tiene a los pies, antes de irse a otro cofre)
@@ -1267,7 +1293,8 @@ export function think(match, p, now) {
     add('IDLE', 0.02, { why: 'Nada mejor que hacer' });
     // Encuentro de cerca que ha decidido no pelear (closeCall): se aparta de cobertura en cobertura
     const av = b.avoid;
-    if (av && now < av.until && av.e.alive && !av.e.isKnocked) {
+    // (en las últimas zonas, apartarse es seguir hacia su sitio, no dar la vuelta)
+    if (av && !(Phase.stage(match) >= 4 && rot && hyp(p.x, p.y, rot.x, rot.y) > 0.8) && now < av.until && av.e.alive && !av.e.isKnocked) {
         const am = b.mem.get(av.e.id);
         if (am && hyp(p.x, p.y, am.x, am.y) < 9) add('DISENGAGE', 0.75 + st(p, 'survival') * 0.25 - st(p, 'aggression') * 0.2 - c.rotUrgency * 0.3, { target: av.e, why: `Se cruza con ${av.e.nombre} de cerca: no le compensa la pelea, se aparta` });
     }
@@ -1279,12 +1306,14 @@ export function think(match, p, now) {
     if (match.reload) Respawn.filter(match, p, b, opts, c, now);   // (compañero esperando para volver)
     Ambush.filter(b, opts, (m) => memVisible(m, now));
     Choice.after(p, opts, c, now, visibleN);
+    if (c.stock) for (const o of opts) if (o.type === 'ROTATE') o.score -= c.stock * 0.4;   // (ya está dentro: el sitio perfecto puede esperar a que lleve con qué defenderlo)
     if (c.linger) for (const o of opts) if (o.type === 'ROTATE' || o.type === 'STORM') o.score -= c.linger * (o.type === 'STORM' ? 0.35 : 0.65);
     // Sin con qué taparse no se va a buscar a nadie (salvo que el surge le esté quitando vida)
     if (mats < 90 && phase <= 3 && !(c.surge > 0.5 && p.surgeStatus === 'BELOW')) {
         const k = clamp((90 - mats) / 70) * (0.25 + NoMats.sense(p) * 0.4);
         for (const o of opts) if (o.type === 'RAID' || o.type === 'STALK' || o.type === 'AMBUSH' || o.type === 'SURGE_POS' || o.type === 'CHASE') o.score -= k;
     }
+    Mist.filter(match, p, b, opts, now);
     Endgame.filter(match, p, b, opts, c, now, Siege.mood(match, p, b, now, siegeEyes(match, now).inNext));   // guardar para el final y jugar por el puesto
     Heal.filter(match, p, b, opts, c, now, { visibleN, nd, sync: p.teammate ? Duo.sync(p) : 0 });
 
@@ -1308,6 +1337,7 @@ export function think(match, p, now) {
     }
     setGoal(match, p, b, best, now);
     p._edgeRun = phase >= 4 && tCatch < 6000 && (best.type === 'ROTATE' || best.type === 'STORM' || best.type === 'PAIR');   // (la tormenta le pisa los talones)
+    if (Mist.think(match, p, b, now)) b.swCd = Math.max(b.swCd || 0, now + 1500);   // bruma de bolsillo (ai/Mist.js)
     maybeShockwave(match, p, b, now);
 }
 
@@ -1327,13 +1357,14 @@ function maybeShockwave(match, p, b, now) {
     let to = null, why = '', check = null, mode = 'escape', spread = 40;
     // Casos de dúo y de pelea con cabeza (ai/Shock.js): seguir al compañero, sacar al derribado,
     // separar a un rival de su compañero, romper una caja
-    const sp = Shock.special(match, p, b, c, now, enemyNear, inSafe);
+    const eyes = { enemyNear, edge: (x, y) => stormEdgeTime(match, x, y, now), inNext: (x, y) => inNextZone(match, x, y, 0.95) };
+    const sp = Shock.special(match, p, b, c, now, enemyNear, inSafe) || Shock.toHigh(match, p, b, c, now, eyes) || (g.type === 'ROTATE' && Shock.travel(match, p, b, c, now, count, eyes));
     if (sp) ({ to, why, check, mode, spread } = sp);
     else if (g.type === 'STORM') {
         // ¿Llega andando? daño por segundo × segundos hasta el borde seguro
         const dEdge = hyp(p.x, p.y, s.x, s.y) - s.radius;
         const dmgWalking = dEdge / WALK * (s.dmgConfig || 1);
-        if (dEdge > 2 && (p.hp - dmgWalking < 35 || dEdge > 5)) {
+        if (dEdge > (Phase.stage(match) >= 5 ? 1.3 : 2) && (p.hp - dmgWalking < 35 || dEdge > 5)) {
             const d = hyp(p.x, p.y, s.x, s.y) || 1;
             to = { x: s.x + (p.x - s.x) / d * Math.max(0, s.radius - 1.5), y: s.y + (p.y - s.y) / d * Math.max(0, s.radius - 1.5) };
             why = 'salir de la tormenta';
@@ -1342,23 +1373,22 @@ function maybeShockwave(match, p, b, now) {
     } else if (g.type === 'ROTATE' && c.rot) {
         const dRot = hyp(p.x, p.y, c.rot.x, c.rot.y);
         // Con prisa y lejos; si solo le queda una, se la guarda salvo que vaya muy justo
-        // En zonas tardías que se mueven (moving zones, fase 5+), la onda de choque es la rotación pro
         const wasteful = rnd() < (1 - rotS) * 0.01;
-        const movingZone = Phase.isMoving(match) && dRot > 4.5 && rotS > 0.48;
         const late = c.slack < (count >= 2 ? 2500 : -1500) || (res < 0.4 && c.slack < 5000);
-        if ((dRot > 7 && (late || wasteful) && !(c.slack > -3000 && Endgame.keepShock(match, p, count))) || movingZone) {
-            to = c.rot; why = movingZone ? 'rotar con onda en zona que se mueve' : 'llegar a tiempo a la zona';
+        if (dRot > 7 && (late || wasteful) && !(c.slack > -3000 && Endgame.keepShock(match, p, count)) && !Shock.save(match, p, c, count)) {   // (en las zonas finales: Shock.travel)
+            to = c.rot; why = 'llegar a tiempo a la zona';
             check = (l) => !enemyNear(l.x, l.y, 4) && (inSafe(l.x, l.y) || match.phaseState === 'WAITING');
         }
     } else if (g.type === 'DISENGAGE') {
         const e = g.target;
-        if (e && hyp(p.x, p.y, e.x, e.y) < 5 && c.hpT < 130 && rnd() < 0.5 + st(p, 'survival') * 0.5) {
+        if (e && hyp(p.x, p.y, e.x, e.y) < 5 && c.hpT < 130 && Thrift.heat(match, p, now) >= 0.5 && rnd() < 0.5 + st(p, 'survival') * 0.5) {
             const d = hyp(p.x, p.y, e.x, e.y) || 1;
             const ax = (p.x - e.x) / d, ay = (p.y - e.y) / d;
             const zx = s.x - p.x, zy = s.y - p.y, zd = Math.hypot(zx, zy) || 1;
             to = { x: p.x + (ax * 0.7 + zx / zd * 0.3) * 6, y: p.y + (ay * 0.7 + zy / zd * 0.3) * 6 };
             why = 'escapar de una pelea perdida';
-            check = (l) => inSafe(l.x, l.y) && !enemyNear(l.x, l.y, 4);
+            const far = Phase.stage(match) >= 4 ? 1.5 : 4;   // (al final hay gente en todas partes: que no caiga encima de nadie)
+            check = (l) => inSafe(l.x, l.y) && !enemyNear(l.x, l.y, far);
         }
     } else if ((g.type === 'THIRD' || g.type === 'FIGHT') && g.target && agr > 0.6 && c.hpT >= 140 && (count >= 2 || g.type === 'THIRD')) {
         const e = g.target, d = hyp(p.x, p.y, e.x, e.y);
@@ -1370,7 +1400,7 @@ function maybeShockwave(match, p, b, now) {
     }
     if (!to) { b.swCd = now + (b.swPos ? 200 : 1200); return; }
     // Aterrizaje con el camino libre (pasado el tramo que rompe, una pared le para)
-    const land = mode === 'escape' ? Shock.aimWithMate(match, p, to, check, spread) : Shock.aim(match, p, to, check, spread);
+    const land = mode === 'escape' ? Shock.aimWithMate(match, p, to, check, spread) : Shock.aim(match, p, to, check, spread, mode === 'high');
     if (!land) { b.swCd = now + 1500; return; }
     // ¿A quién se lleva? compañero delante, ningún rival delante si huye... (puede esperar)
     const verdict = Shock.gate(match, p, b, land, mode, now, (t) => say(match, p, 'swwait', t, now, 6000));
@@ -1427,6 +1457,7 @@ export function act(match, p, now) {
     Lessons.sweep(match, now);
     Mags.tick(p, b, now);           // recargar cuando toca (ai/Mags.js)
     Nerves.update(match, p, now);   // los de poca compostura, en el final o tocados (ai/Nerves.js)
+    if (Mist.lost(p, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (se ha hecho invisible)
     if (b.unstuck && now < b.unstuck.until && hyp(p.x, p.y, b.unstuck.x, b.unstuck.y) > 0.3 && !p.inBus && !p.isFlying) return b.unstuck;
     b.unstuck = null;
     let move = Height.tick(match, p, b, now, lowCover(match, p, b, now, actCore(match, p, now)));
@@ -1434,10 +1465,12 @@ export function act(match, p, now) {
     move = Peek.act(match, p, b, now, move);   // el ritmo de los asomos (ai/Peek.js)
     move = Edits.hold(match, p, now, move);   // (en su ventana: no se mueve hasta disparar)
     move = NoMats.notSittingDuck(match, p, b, now, move);
+    Mist.hold(match, p, b, now);
     Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
     Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
+    if (Mist.lost(p, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (pase lo que pase, a uno invisible no le apunta)
     return watchdog(match, p, b, now, move);
 }
 
@@ -1607,11 +1640,13 @@ function actCore(match, p, now) {
     // (colocarse para salir con la onda del compañero, o detrás del compañero derribado: ai/Shock.js)
     const move = Shock.joinMove(match, p, brainOf(p), now) || actInner(match, p, now);
     const b = brainOf(p);
+    Shock.landed(match, p, b, now);
     opportunity(match, p, b, now);
     Siege.tick(match, p, b, now, siegeEyes(match, now));   // al que va tapado: spam, cortarle el túnel, huecos (ai/Siege.js)
     Duo.tick(match, p, b, now);   // dúo: compartir y avisos
     healTick(match, p, b, now);    // curas: vigilar la caja, salpicones (ai/Heal.js)
     fireDiscipline(match, p, b, now);
+    Mist.hold(match, p, b, now);   // invisible no se dispara; y a uno invisible, tampoco (ai/Mist.js)
     if (p.shootTarget && p.surgeStatus !== 'BELOW' && Priority.goOn(match, p, b, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (rotando no se para por uno tapado)
     // Le acaban de meter una ráfaga fuerte: no intenta darle (saldría perdiendo); se tapa y espera,
     // salvo que le tenga encima (ahí no hay más remedio que pelear)
@@ -1775,6 +1810,10 @@ function moveStyle(match, p, b, now, move) {
         }
         p.sprint = sprint; p.crouch = crouch;
     }
+    if (p.cloakAt && !busy && !still && !p._slide) {   // (invisible, pero los pasos se oyen: andando, y agachado al lado de alguien)
+        const q = Mist.quiet(p, b, now);
+        if (q) { p.sprint = false; p.crouch = q === 2; }
+    }
     if (now < (b.crouchHold || 0) && !p._slide) { p.crouch = true; p.sprint = false; }
     // Sin estamina, corriendo. Si no hay prisa se guarda algo para cuando la haya (el que mejor se mueve, más)
     if (p.sprint && !Stamina.ready(p, p.inStorm || p._zoneRush || (b.fire && now - b.fire.last < 1800) || !g || HURRY.has(g.type) ? 0 : 15 + mov * 25)) p.sprint = false;
@@ -1853,7 +1892,9 @@ function actInner(match, p, now) {
         const cau = caution(match, p) * (Phase.stage(match) >= 3 ? 1 : 0.7);
         const em = threat && threat.brain && threat.brain.mem.get(p.id);
         const mutual = em && memVisible(em, now) && td < 4.5 * (1 - cau * 0.75);
-        const close = threat && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
+        // Últimas zonas, mientras quepan todos: de paso solo se tira al que se le echa encima o al que puede rematar
+        const crammed = Phase.stage(match) >= 4 && Phase.roomy(match) && !(((b.ctx && b.ctx.surge) || 0) > 0.3), pass = crammed && (g.type === 'ROTATE' || g.type === 'PAIR') && st(p, 'gameSense') + st(p, 'survival') > 0.7;
+        const close = threat && !(pass && td > 0.7 && threat.shootTarget !== p && !LowHp.finishable(p, threat)) && (td < (0.9 + st(p, 'aggression') * 0.9) * (1 - cau * 0.4) || (threat.shootTarget === p && td < 3 * (1 - cau * 0.5)) || mutual) ? threat : null;
         const moving = g.type === 'ROTATE' || g.type === 'VIGIA' || (g.type === 'PAIR' && p._pairGo) || g.type === 'STORM' || g.type === 'FARM' || g.type === 'LOOT';
         const answer = att && (!cau || !moving || hyp(p.x, p.y, att.x, att.y) < 1.5 + (1 - cau) * 7.5 || ((b.ctx && b.ctx.surge) || 0) > 0.35 || LowHp.finishable(p, att));
         let cand = att && now - (p.lastThreatTime || 0) < 2000 && visibleFoe(att) && answer ? att : close;
@@ -1862,8 +1903,9 @@ function actInner(match, p, now) {
         if (cand && cand !== att && (Calm.truce(match, p, b, cand, now) || !closeCall(match, p, b, cand, td, now))) cand = null;
         // Rotando se topan los dos a tiro de escopeta y el otro también le ha visto: aquí no hay "sigo a lo
         // mío"; el que dispara primero suele ganar (los que leen bien la pelea lo saben)
-        if (!cand && moving && threat && td < 2.2 && em && memVisible(em, now) && hasGun(p) && !Calm.truce(match, p, b, threat, now)) {
-            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < (0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3) * (1 - Calm.peace(match, p, now) * 0.35) };
+        // (en las últimas zonas, mientras quepan todos, siempre hay alguien a esa distancia: solo si se le echa encima)
+        if (!cand && moving && threat && td < (crammed ? 0.9 : 2.2) && em && memVisible(em, now) && hasGun(p) && !Calm.truce(match, p, b, threat, now)) {
+            if (!b.meetGun || b.meetGun.id !== threat.id || now > b.meetGun.until) b.meetGun = { id: threat.id, until: now + 3000, yes: rnd() < (0.25 + st(p, 'fightPick') * 0.45 + st(p, 'aggression') * 0.3) * (1 - Calm.peace(match, p, now) * (Phase.stage(match) >= 3 ? 0.8 : 0.35)) };
             if (b.meetGun.yes) cand = threat;
         }
         if (cand && !p.isHealing) { p.shootTarget = cand; p.shootMode = 'defend'; }
@@ -1895,7 +1937,8 @@ function actInner(match, p, now) {
             selfDefense();
             const r = b.rot || g;
             if (Phase.isMoving(match)) planRotation(match, p, b); // zonas que se mueven: va siguiéndolas
-            if (Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
+            throughHouse(match, p, b, r, now);
+            if (!Mist.passing(p, now) && Danger.letPass(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             if (Pair.wait(match, p, b, now, (b.ctx && b.ctx.slack) || 0)) return null;
             { const cw = Cubes.rotate(match, p, b, r, now, (x, y) => stormEdgeTime(match, x, y, now)); if (cw) return cw; }   // de cubo en cubo (ai/Cubes.js)
             rotCover(match, p, b, now);
@@ -1963,7 +2006,12 @@ function actInner(match, p, now) {
             return null;
         }
         case 'REBOOT': return Reboot.move(match, p, b, g, now, threat, td, selfDefense);
-        case 'HIGH': selfDefense(); return High.move(p, b, now);
+        case 'HIGH': {
+            selfDefense();
+            const e = High.harass(match, p, b, now, (m) => memVisible(m, now));   // (un tiro antes de subir, o callado: ai/High.js)
+            if (e && !p.shootTarget && !p.isHealing) { p.shootTarget = e; p.shootMode = 'tag'; }
+            return High.move(p, b, now);
+        }
         case 'HOLD': return holdMove(match, p, b, threat, td, now, selfDefense);
         case 'TAG': return tagMove(match, p, b, g, now, inZone, visibleFoe);
         case 'RAID': return Surge.raidMove(match, p, b, g, now, visibleFoe, selfDefense);
@@ -2008,6 +2056,8 @@ function actInner(match, p, now) {
             return waitAtEdge(toZone(m.x, m.y));
         }
         case 'FIGHT': case 'THIRD': {
+            const sn = p.cloakAt && Mist.sneak(match, p, b, g, now);   // invisible: hasta tenerle encima
+            if (sn) return sn;
             const fl = Duo.flank(match, p, b, g, now, visibleFoe);   // dúo: uno rodea (ai/Duo.js)
             if (fl) return fl;
             Siege.raiding(b, g, now);
@@ -2030,6 +2080,7 @@ function actInner(match, p, now) {
 //  · Sin materiales: devuelve el fuego si le ve y corre a la cobertura natural más cercana.
 //  · Picando, abriendo cofres o curándose a pelo: lo deja.
 function underFire(match, p, b, now, threat) {
+    if (p.cloakAt && Mist.passing(p, now)) { b.fire = null; return null; }   // (no le ven: que siga)
     const hpT = p.hp + (p.shield || 0) + (p.extraShield || 0);
     if (b.fireHp == null) b.fireHp = hpT;
     const att0 = p.lastThreat && isFoe(p, p.lastThreat) ? p.lastThreat : null;
@@ -2147,6 +2198,16 @@ function underFire(match, p, b, now, threat) {
 // Rotar por coberturas: si un rival conocido (visto hace poco, a tiro) tiene línea de visión con
 // él y va a campo abierto, va a la siguiente cobertura que quede de camino (los que rotan y se
 // posicionan bien casi siempre; con mucha prisa, recto)
+// La zona se mueve, le pilla dentro de una casa y la puerta da a la tormenta: dar la vuelta por ella es salir por detrás.
+// Rompe la pared que mira a donde va (los que leen bien la zona lo ven antes)
+function throughHouse(match, p, b, r, now) {
+    if (!World.ready || !Phase.isMoving(match) || match.phaseState !== 'CLOSING' || !World.isIndoor(p.x, p.y) || (p._forceOut && now < p._forceOut.until)) return;
+    if (!p.inStorm && ((b.ctx && b.ctx.tCatch) || 0) > 3000 + st(p, 'positioning') * 6000) return;
+    const w = World.steer(p, r.x, r.y, now, r.z), dx = r.x - p.x, dy = r.y - p.y;
+    if (!w || (w.x - p.x) * dx + (w.y - p.y) * dy > 0) return;    // (la puerta le pilla de camino)
+    p._forceOut = { until: now + 3000 };
+    p._nav = null; p._enter = null; p._bRoute = null;
+}
 function coverHop(match, p, b, r, now, inZone) {
     if (!World.ready || (b.ctx && b.ctx.rotUrgency > 0.75)) { b.hop = null; return null; }
     const H = b.hop;
@@ -2325,7 +2386,7 @@ function movingAway(e, p) {
 // más, pero tampoco a cualquiera. Fuera de grands o más tarde, como siempre (true)
 function closeCall(match, p, b, e, d, now) {
     const pz = Calm.peace(match, p, now);                         // (también en un abierto: con nivel, no renta)
-    if ((match.lobbyType !== 'closed' && pz < 0.35) || Phase.stage(match) > 4 || e.isKnocked) return true;
+    if ((match.lobbyType !== 'closed' && pz < 0.35) || !Phase.roomy(match) || e.isKnocked) return true;
     const k = b.close;
     if (k && k.id === e.id && now < k.until) return k.yes;
     const pick = st(p, 'fightPick'), agr = st(p, 'aggression');
@@ -2338,7 +2399,7 @@ function closeCall(match, p, b, e, d, now) {
     if (unawareOf(e, p, now)) adv += 0.25;                        // (no le ha visto: primeras balas gratis)
     if (!hasGun(e)) adv += 0.4;
     // Lo que se juega: en grands, morir pronto cuesta muchos puntos (los que leen la partida lo pesan más)
-    const stake = (match.lobbyType === 'closed' ? 0.18 : 0.05) + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1 + pz * 0.14;
+    const stake = (match.lobbyType === 'closed' ? 0.18 : 0.05) + st(p, 'gameSense') * 0.12 + st(p, 'survival') * 0.1 + pz * (Phase.stage(match) >= 4 ? 0.4 : 0.14);   // (en las últimas, pararse con uno es dejar que te den los demás)
     const yes = adv * (0.7 + pick * 0.8) + agr * 0.22 - stake > 0;
     b.close = { id: e.id, until: now + 3000 + rnd() * 2000, yes };
     if (!yes) {
@@ -2365,6 +2426,8 @@ function openOnPasser(match, p, b, e, d, now) {
     // (y más si él mismo está tapado)
     if (exp) w += 0.5 + (p.isBoxed || World.bodyCovered(p, e) ? 0.15 : 0);
     w += sg * 0.6 - cau * 0.2 * (1 - sg) * (exp ? 0.4 : 1) - (hurt ? 0 : Calm.peace(match, p, now) * 0.25);
+    // (últimas zonas con sitio para todos: abrir a uno que pasa es que te vean los otros diez)
+    if (Phase.stage(match) >= 4 && !LowHp.finishable(p, e)) w -= Calm.peace(match, p, now) * 0.5 * (1 - sg);
     if (Calm.truce(match, p, b, e, now)) w -= 0.8;
     w -= clamp((d - 2.5) / 6) * 0.3;
     if (e.isBoxed) w -= 0.5;
@@ -2436,7 +2499,7 @@ function farmCover(match, p, b, now) {
         if (d < nd && World.hasLineOfSight(m.x, m.y, p.x, p.y)) { nd = d; near = m; }
     }
     const phase = Phase.stage(match) || 0;
-    if (!near) return;
+    if (!near || !Thrift.may(match, p, now, 0.6)) return;
     const tx = near.x, ty = near.y;
     const posS = st(p, 'positioning'), bs = st(p, 'build');
     if (rnd() > 0.25 + posS * 0.45 + bs * 0.25) return;
@@ -2478,7 +2541,7 @@ function rotThreat(match, p, b, now) {
 function rotCover(match, p, b, now) {
     if (now < (b.rotCoverAt || 0) || (p.totalMaterials || 0) < 20 || p.isBoxed || p.inStorm || !World.ready || p._duoRide) return;
     const att = p.lastThreat && now - (p.lastThreatTime || 0) < 1200 ? p.lastThreat : Choice.shy(p, b, now) || rotThreat(match, p, b, now);
-    if (!att) return;
+    if (!att || !Thrift.may(match, p, now)) return;   // (ai/Thrift.js)
     b.rotCoverAt = now + 250;
     const gx = Builds.tileOf(p.x), gy = Builds.tileOf(p.y), key = gx + ',' + gy;
     if (b.rotCoverTile === key) return;
@@ -2576,7 +2639,7 @@ function healMove(match, p, b, threat, td, now, inZone) {
         }
     }
     // Le acaban de dar desde lejos (un tag a 100 m): ese también cuenta, no se cura al descubierto
-    const shotBy = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 3000 ? p.lastThreat : null;
+    const shotBy = p.lastThreat && p.lastThreat.alive && now - (p.lastThreatTime || 0) < 3000 && !Mist.lost(p, p.lastThreat, now) ? p.lastThreat : null;
     if (shotBy && shotBy !== threat) { const ds = hyp(p.x, p.y, shotBy.x, shotBy.y); if (!threat || td >= 10 || ds < td) { threat = shotBy; td = ds; } }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
@@ -2677,9 +2740,15 @@ function disengageMove(match, p, b, g, threat, td, now, inZone, selfDefense) {
     selfDefense();
     const mats = p.totalMaterials;
     // Encima de él y con materiales: caja y a curarse
-    if (td < 3.5 && mats >= 50) {
+    if (td < 3.5 && mats >= 50 && Thrift.may(match, p, now, 0.9)) {   // (si no le está buscando, se va andando: encajarse es regalarle el material y quedarse a su lado)
         if (Awake.boxedAway(match, p, b, now)) return null;   // (ya se ha tapado: a decidir otra cosa)
         p.isBoxed = true; p.boxTimer = 2500; return null;
+    }
+    // En las zonas finales, con todos cerca y sin que nadie vaya a por él, apartarse es seguir hacia su sitio si no pasa por el otro
+    const r = b.rot;
+    if (r && Phase.stage(match) >= 4 && hyp(p.x, p.y, r.x, r.y) > 0.8 && !Thrift.may(match, p, now, 0.9)) {
+        const dr = hyp(p.x, p.y, r.x, r.y), de = hyp(p.x, p.y, e.x, e.y) || 1;
+        if (((r.x - p.x) * (e.x - p.x) + (r.y - p.y) * (e.y - p.y)) / (dr * de) < 0.6) return { x: r.x, y: r.y };
     }
     // Huye de todos los que tiene a la vista, no solo de uno (el más cercano pesa más)
     let fx = 0, fy = 0, wsum = 0;
@@ -2710,6 +2779,7 @@ function fightMove(match, p, b, g, now, inZone, visibleFoe, toZone) {
     const m = visibleFoe(e);
     const mm = b.mem.get(e.id);
     if (!mm) { g.done = true; return null; }
+    if (Mist.lost(p, e, now)) return Mist.hunt(p, b, g, mm, now);   // (no le ve: solo sabe dónde le vio o le oyó)
     const d = hyp(p.x, p.y, e.x, e.y) || 0.01;
     const agr = clamp(st(p, 'aggression') + b.tilt * 0.3);
     const mv = st(p, 'movement'), pos = st(p, 'positioning');

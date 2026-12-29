@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { FxView } from './Fx3D.js';
 import { ShotsView } from './Shots3D.js';
 import { RebootVansView } from './RebootVans3D.js';
+import * as Cloak from './Cloak.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
@@ -67,6 +68,24 @@ function box(w, h, d, x, y, z, mat) {
     m.castShadow = true;
     return m;
 }
+// Bruma de bolsillo, como img/items/bruma.png: frasco redondo con la niebla dentro, cuello y boquilla dorados, y el tubo con
+// la pera granate. +Z es hacia arriba y el origen, el cuello (por donde lo agarra la mano: gripItem). Un molde para todos
+let MIST = null;
+const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+function makeMist() {
+    const g = new THREE.Group(), V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const add = (geo, m, x = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, 0, z); g.add(o); return o; };
+    const gold = itemMat('#c8902c', { metalness: 0.55, roughness: 0.3, emissive: '#5a3a08', emissiveIntensity: 0.5 });
+    const turned = (pts) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 20).rotateX(Math.PI / 2);   // (torneado sobre +Z)
+    add(new THREE.TorusKnotGeometry(0.075, 0.026, 40, 6, 2, 3).scale(1, 1, 0.9), itemMat('#e9d5ff', { emissive: '#c084fc', emissiveIntensity: 0.8 }), 0, -0.27);   // niebla
+    add(new THREE.SphereGeometry(0.19, 24, 16), itemMat('#6d28d9', { emissive: '#5b21b6', emissiveIntensity: 0.35, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.62 }), 0, -0.255);   // cristal
+    add(turned([[0, -0.1], [0.095, -0.1], [0.1, -0.085], [0.1, 0.03], [0.09, 0.045], [0.062, 0.05], [0.055, 0.065], [0.055, 0.14], [0.046, 0.15], [0.026, 0.15], [0.024, 0.12], [0, 0.12]]), gold);
+    const hose = new THREE.CatmullRomCurve3([V(0.04, 0, 0.115), V(0.12, 0, 0.135), V(0.19, 0, 0.1), V(0.235, 0, 0.03)]);
+    add(new THREE.TubeGeometry(hose, 14, 0.02, 8), itemMat('#8b7aa8', { metalness: 0.5, roughness: 0.3 }));
+    add(new THREE.CylinderGeometry(0.042, 0.042, 0.045, 14), gold, 0.245, 0.015).rotation.set(Math.PI / 2, 0, 0);
+    add(new THREE.SphereGeometry(0.085, 16, 12).scale(1, 1, 1.3), itemMat('#7a2331', { roughness: 0.75 }), 0.26, -0.095);   // pera
+    return g;
+}
 function makeHeldItems() {
     const items = {};
     const dark = itemMat('#1f2937'), metal = itemMat('#4b5563', { metalness: 0.6, roughness: 0.4 }), wood = itemMat('#7c4a24');
@@ -116,6 +135,7 @@ function makeHeldItems() {
     items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.BIG_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
+    items.CLOAK = (MIST || (MIST = makeMist())).clone();
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
     plan.add(box(0.6, 0.6, 0.04, 0, 0, 0.3, itemMat('#56c8ff', { transparent: true, opacity: 0.7, emissive: '#1e90ff', emissiveIntensity: 0.5 })));
@@ -132,10 +152,24 @@ function makeHeldItems() {
 
 // El arma de ese tipo que lleva, esté en el hueco que esté (la pistola puede ir donde el fusil o en cualquier otro)
 const gunOf = (inv, kind) => Object.values(inv || {}).find(e => e && e.type === kind) || null;
+// Personaje transparente mientras es invisible: se le cambian los materiales y luego se le devuelven los suyos
+const GHOST = new THREE.MeshStandardMaterial({ color: '#c4b5fd', emissive: '#7c3aed', emissiveIntensity: 0.25, transparent: true, opacity: 0.28, depthWrite: false });
+const isGhost = (m) => m === GHOST || (Array.isArray(m) && m[0] === GHOST);
+function ghost(group) {
+    group.traverse(o => {
+        if (!o.isMesh || isGhost(o.material) || o.material.visible === false) return;   // (el muñeco de cajas, ya oculto, sigue oculto)
+        o.userData.solid = o.material;
+        o.material = Array.isArray(o.material) ? o.material.map(() => GHOST) : GHOST;
+    });
+}
+function unghost(group) {
+    group.traverse(o => { if (o.isMesh && isGhost(o.material) && o.userData.solid) o.material = o.userData.solid; });
+}
 // ¿Qué tiene en la mano ahora mismo? (lo deduce del estado de la simulación)
 function heldItemOf(p, now) {
     if (p.isKnocked || p.carrying != null || p.isFlying || p.inBus) return null;
     if (p.isHealing && p.activeHealItem) return p.activeHealItem.info?.key || 'MEDKIT';
+    if (p.cloakAt && now - p.cloakAt < 500) return 'CLOAK';
     const inv = p.inventory || {};
     const recent = (t, ms) => t && now - t < ms;
     const shotgun = gunOf(inv, 'SHOTGUN'), long = gunOf(inv, 'RIFLE') ? 'RIFLE' : gunOf(inv, 'PISTOL') ? 'PISTOL' : null;
@@ -901,6 +935,7 @@ export class Viewer3D {
         for (const a of this.actors.values()) {
             const p = a.p;
             const visible = p.alive && !p.inBus;
+            const veil = this.veil(a, visible ? this.veilOf(p, now) : 0);   // 1: transparente · 2: no se le ve
             // Vuelve a la partida (Reload: cae del cielo en otro sitio): aparece allí, sin deslizarse desde donde murió
             const again = (a.backAt || 0) !== (p.respawnedAt || 0);
             if (a.placed && a.wasAlive && (!p.alive || again) && !(!p.alive && this.startDeath(a, match))) this.spawnDeathEffect(a.pos);
@@ -924,10 +959,10 @@ export class Viewer3D {
                 continue;
             }
             if (!a.still) resetArms(a, p.isKnocked);
-            a.group.visible = visible;
+            a.group.visible = visible && veil < 2;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
             a.box.visible = visible && !!p.isBoxed && !World.ready;
-            a.healRing.visible = visible && !!p.isHealing;
+            a.healRing.visible = a.group.visible && !!p.isHealing;
             if (!visible) continue;
             const heldKey = a.heldKey;
             this.updateHeldItem(a, p, now);   // antes de animar: la postura depende de lo que lleva
@@ -1058,6 +1093,18 @@ export class Viewer3D {
 
             drawLabel(a.label, p, p.id === this.followId, !!(match.stormSurge && match.stormSurge.status && match.stormSurge.status !== 'INACTIVE'));
         }
+    }
+
+    // Invisible (Cloak.js): los espectadores lo ven transparente; jugando, solo él y su equipo (PlayView.veilOf)
+    veilOf(p, now) { return p.cloakAt && Cloak.left(p, now) > 0 ? 1 : 0; }
+    veil(a, v) {
+        if (v !== (a.veiled || 0)) {
+            if (a.placed && !a.dying) this.spawnPuff(a.pos);   // (al desvanecerse y al volver se ve una nubecilla)
+            if (!v || v === 2) unghost(a.group);
+            a.veiled = v;
+        }
+        if (v === 1) ghost(a.group);   // (en cada fotograma: puede cambiar de arma o de skin)
+        return v;
     }
 
     updateHeldItem(a, p, now) {
@@ -1218,6 +1265,8 @@ export class Viewer3D {
             reachPalm('l', end(a.armR));
             curlFingers(sk, 'l');
             item.position.copy(item.parent.worldToLocal(palm('l')));
+            // El frasco de la bruma cuelga siempre derecho, con la pera hacia fuera
+            if (kind === 'CLOAK') item.quaternion.copy(item.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).multiply(a.group.getWorldQuaternion(new THREE.Quaternion())).multiply(UPRIGHT);
             item.updateMatrixWorld(true);
         }
     }
@@ -1401,6 +1450,14 @@ export class Viewer3D {
         mesh.position.set(pos.x, pos.y + 0.3, pos.z);
         const beam = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false }));
         beam.position.set(pos.x, pos.y + 1, pos.z);
+        this.scene.add(mesh, beam);
+        this.effects.push({ mesh, beam, t: 0, grow: true });
+    }
+
+    spawnPuff(pos) {
+        const mat = () => new THREE.MeshBasicMaterial({ color: '#c4b5fd', transparent: true, opacity: 0.4, depthWrite: false });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), mat()), beam = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), mat());
+        mesh.position.set(pos.x, pos.y + 0.5, pos.z); beam.position.set(pos.x, pos.y + 1.2, pos.z);
         this.scene.add(mesh, beam);
         this.effects.push({ mesh, beam, t: 0, grow: true });
     }

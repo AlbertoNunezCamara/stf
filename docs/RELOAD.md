@@ -8,11 +8,12 @@ Prueba: `node nuevo_simulador/tests/reload.mjs`. El modo normal no puede cambiar
 
 Comunes
 - Al morir se suelta todo. Se vuelve cayendo desde la altura del dirigible, sobre tierra y dentro de la zona que
-  habrá al aterrizar. El punto lo elige el juego; la caída la controla cada uno.
+  hay al salir y la que habrá al aterrizar (en el aire la tormenta también quita vida). El punto lo elige el juego; la caída la controla cada uno.
 - El ala se abre sola a 30 m (también al salir del dirigible). En el modo normal sigue en 60 m.
 - Botín al volver: fases 0-1, 100 madera y fusil común; 2-3, 150/50 y fusil y escopeta especiales (poco común) y 3 minis;
   4 en adelante, 150/100/50, fusil y escopeta superespeciales (raro), 3 minis y 3 salpicones. 80 y 20 balas, contando el cargador.
-- Corte: al empezar la fase 50/50 (índice 5 en el mundo actual, 4:15) ya no se reaparece.
+- Corte (`cutPhase` y `cutClosing`, en el editor): en el mundo actual, cuando la zona de la Fase 6 empieza a cerrarse (4:40)
+  ya no se reaparece. De serie, al empezar la fase 50/50. Quien pregunta es `cutReached`; lo que falta, `cutLeftMs`.
 - Misma tormenta que el modo normal. El surge funciona igual; quien espera no cuenta como vivo y puede activarlo al volver,
   y también quita vida a quien está cayendo (la tormenta, no).
 - El puesto se gana cuando alguien cae del todo: quien espera sigue contando (`unitsLeft` en `reloadRules.js`).

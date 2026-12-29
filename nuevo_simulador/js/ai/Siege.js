@@ -15,10 +15,14 @@
 
 import { unitsLeft } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
+import * as Loot from '../Loot.js';
 import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
+import * as Endgame from './Endgame.js';
+import * as Calm from './Calm.js';
 import * as Priority from './Priority.js';
 import * as High from './High.js';
 import * as Control from './Control.js';
@@ -35,7 +39,7 @@ const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const dbg = (k) => { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; };
 const GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'SURGE_POS', 'FARM', 'REGROUP', 'PAIR', 'PAIRBOX', 'WATCH']);
-const healsOf = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && p.inventory[s].key !== 'SHOCKWAVE' ? p.inventory[s].count || 0 : 0), 0);
+const healsOf = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && Loot.isHeal(p.inventory[s].key) ? p.inventory[s].count || 0 : 0), 0);
 
 function say(b, now, text) {
     if (b.siegeSaid && now - b.siegeSaid < 5000) return;
@@ -165,7 +169,7 @@ function gap(match, p, b, now) {
         if (hyp(G.x, G.y, p.x, p.y) > rangeOf('RIFLE') * 0.8) continue;
         for (const m of b.mem.values()) {
             const e = m.ref;
-            if (!e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 4000 || hyp(e.x, e.y, G.x, G.y) > 0.7 || Math.abs(zOf(e) - G.z) > 4) continue;
+            if (!e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 4000 || Cloak.hides(e, p, now) || hyp(e.x, e.y, G.x, G.y) > 0.7 || Math.abs(zOf(e) - G.z) > 4) continue;
             if (rnd() > 0.2 + wit * 0.65 + st(p, 'aggression') * 0.15 - LowHp.care(p) * 0.6) return false;
             const s = match.sightBetween(p, e, now);
             if (!s.visible || (s.piece && !(Builds.isMine(s.piece, p) && st(p, 'build') > 0.55))) return false;
@@ -187,10 +191,12 @@ function choose(match, p, b, now, H) {
     const agr = clamp(st(p, 'aggression') + (b.tilt || 0) * 0.3), wit = st(p, 'fightPick') * 0.5 + st(p, 'gameSense') * 0.5;
     const M = mood(match, p, b, now, H.inNext), need = hunger(p), rot = c.rot;
     const go = rot && hyp(p.x, p.y, rot.x, rot.y), urg = clamp(1 - (H.edge(p.x, p.y) - 1000) / 4500);   // (disparar andando no le frena: solo cuenta la tormenta encima)
+    // (mientras quepan todos, abrir el cubo para darle a uno es enseñarse a los demás: se aguanta para lo último)
+    const still = late && Phase.roomy(match) ? Calm.peace(match, p, now) : 0;
     let best = null, bv = 0;
     for (const m of b.mem.values()) {
         const e = m.ref;
-        if (!e || !e.alive || e.isKnocked || e.pendingDeath || e.inBus || e.isFlying || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 2500) continue;
+        if (!e || !e.alive || e.isKnocked || e.pendingDeath || e.inBus || e.isFlying || (p.team != null && e.team === p.team) || m.by === 'intuición' || now - m.t > 2500 || Cloak.hides(e, p, now)) continue;
         const d = hyp(p.x, p.y, e.x, e.y);
         if (d > (late ? 7 : 4) || (bullets < 25 && !(inv.shotgun && d < 2.5))) continue;
         const s = match.sightBetween(p, e, now);
@@ -215,6 +221,7 @@ function choose(match, p, b, now, H) {
         // (los que eligen bien miran lo que cuesta tirar esa pared)
         if (!own) v -= clamp((Targets.wallSecs(p, s.piece, d) - 1.2) / 3) * 0.2 * (0.4 + wit);
         if (!late && !(heal || est < 100)) continue;
+        v -= still * (way || est < 60 ? 0.15 : 0.5);
         v += (rnd() - 0.5) * 0.25;
         if (v > bv) { bv = v; best = { m, e, d, heal, est, way, storm, cut, own }; }
     }
@@ -248,6 +255,7 @@ export function goals(match, p, b, c, add, now, H) {
     for (const m of b.mem.values()) {
         const e = m.ref;
         if (!e || !e.alive || e.isKnocked || (p.team != null && e.team === p.team) || m.by === 'intuición') continue;
+        if (Cloak.hides(e, p, now)) continue;                       // (se ha hecho invisible: no sabe dónde está)
         const on = !!(R && R.id === e.id);
         if (now - m.t > (on ? 5000 : 3000)) continue;
         if (b.raidCd && b.raidCd.id === e.id && now < b.raidCd.until) continue;
@@ -261,7 +269,7 @@ export function goals(match, p, b, c, add, now, H) {
         let near = 0;
         for (const o of b.mem.values()) if (o !== m && o.ref.alive && !o.ref.isKnocked && o.by !== 'intuición' && now - o.t < 3000 && (p.team == null || o.ref.team !== p.team) && hyp(o.x, o.y, e.x, e.y) < 3) near++;
         let v = 0.28 + (on ? 0.35 : 0) + win + need * 0.3 + L * 0.3 + agr * 0.18 + clamp((hp - est) / 200, -0.3, 0.3) * 0.5 + (p.inventory.shotgun ? 0.08 : -0.3)
-            - near * (0.03 + pick * 0.06) - M.calm * 0.35 + M.press * 0.25 - urg * 0.4 - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
+            - near * (0.03 + pick * 0.06) - M.calm * 0.35 + M.press * 0.25 - urg * 0.4 - (Phase.roomy(match) ? Calm.peace(match, p, now) * 0.4 : 0) - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
         if (on && in0 && H.edge(e.x, e.y) > 3500 && d < 2.6) v = Math.max(v, 1.15 + agr * 0.15 + L * 0.1 - clamp((100 - hp) / 60) * 0.3);
         if (v > bv) { bv = v; best = { e, m, heal, rel, dr, est, need, dz }; }
     }
@@ -281,7 +289,7 @@ export function raiding(b, g, now) {
 // Brain.act (pelea): el rival está en su cubo justo encima o debajo. Le rompe el techo y cae dentro, o el suelo
 export function vertical(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._ninety || p._mantle || p.inStorm) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || Cloak.hides(e, p, now) || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match))) return null;
     const dz = zOf(e) - zOf(p), d = hyp(p.x, p.y, e.x, e.y);
     if (Math.abs(dz) <= 2.5 || Math.abs(dz) > 7 || d > 2) return null;
     const m = b.mem.get(e.id);
@@ -294,7 +302,7 @@ export function vertical(match, p, b, g, now) {
 // A su altura: pegarse a su casilla (desde ahí, el boxfight: ai/Boxfight.js)
 export function approach(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._bf || p._ninety || p._mantle || p.inStorm || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || Cloak.hides(e, p, now) || p._bf || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match)) || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
     const d = hyp(p.x, p.y, e.x, e.y), m = b.mem.get(e.id);
     if (d > 6 || !m || now - m.t > 3000) return null;
     const s = match.sightBetween(p, e, now);

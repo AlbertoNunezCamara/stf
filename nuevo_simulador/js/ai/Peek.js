@@ -17,6 +17,7 @@
 // datos sueltos, nada de referencias: va en el punto de guardado de la partida)
 
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import { World } from '../World.js';
 import * as LowHp from './LowHp.js';
 import * as Nest from './Nest.js';
@@ -118,7 +119,7 @@ export function gate(match, p, e, dist, now) {
     return true;
 }
 // Match: la línea la corta su propia pieza. true = aún no toca abrirla
-export function wait(p, e, now) { return hiding(p, now, e.id); }
+export function wait(p, e, now) { return now >= (p._allIn || 0) && hiding(p, now, e.id); }
 
 // Se tapa con una pared si no tiene edición que cerrar ni cobertura al lado (con materiales de sobra
 // y si construye bien; lo que tarda va con su construcción)
@@ -160,7 +161,7 @@ export function act(match, p, b, now, move) {
     }
     if (!K || !g || p.isHealing || p.isKnocked || p.inStorm) return move;
     const e = match._byId && match._byId.get(K.id);
-    if (!e || !e.alive || e.isKnocked) { p._pk = null; return move; }
+    if (!e || !e.alive || e.isKnocked || Cloak.hides(e, p, now)) { p._pk = null; return move; }
     const m = b.mem.get(e.id);
     if (!m) return move;
     const d = hyp(p.x, p.y, e.x, e.y);

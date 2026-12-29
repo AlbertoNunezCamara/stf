@@ -36,6 +36,13 @@ const wait = (m, s) => Reload.tick(m, s);
 const toPhase = (m, i) => { while (m.phaseIndex < i) m.goToNextPhase(); };
 
 const CUT = World.worldConfig.reload?.cutPhase ?? 5;   // (la que tenga puesta el mapa)
+// Llega el corte: al empezar la fase o, si el mapa lo pide así, cuando su zona empieza a cerrarse
+const toCut = (m) => {
+    m.goToNextPhase();
+    if (!m.reload.rules.cutClosing) return;
+    ok(!m.reload.off, 'durante la espera de esa fase aún se reaparece');
+    m.phaseState = 'CLOSING'; Reload.onPhase(m);
+};
 console.log('Reglas en solos');
 {
     const { m, P } = make(false), [a, b, c, d] = P;
@@ -65,7 +72,7 @@ console.log('Reglas en solos');
     ok(unitsLeft(m) === 15, 'eliminado del todo: ahora sí, top 15');
     toPhase(m, CUT - 1);
     m.processKill(a, c, 'x');
-    m.goToNextPhase();
+    toCut(m);
     ok(m.reload.off && a.extraShield === 100 && a.lives === 0 && c.extraShield === 50 && !b.extraShield, 'corte: vidas a escudo extra');
     wait(m, 5); ok(c.alive && c.extraShield === 50 && c.inventory.slot4?.key === 'CHUG_SPLASH' && c.inventory.rifle.rarity === 'SUPERESPECIAL', 'quien esperaba en el corte vuelve, con su escudo');
     a.shield = 50; a.takeDamage(20, true);
@@ -95,7 +102,7 @@ console.log('Reglas en dúos');
     ok(!c.respawn && m.deadPlayers.includes(c) && m.deadPlayers.includes(c2) && c.globalPlayer.gamesPlayed === 1 && c2.teamRef.matchHistory[0].rank === 8 && unitsLeft(m) === 7, 'caen los dos: eliminados, top 7');
     wait(m, 0.05); ok(a.alive, 'vuelve antes');
     toPhase(m, CUT - 1); m.processKill(b, a, 'x'); ok(a.respawn, 'espera antes del corte');
-    m.goToNextPhase(); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
+    toCut(m); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
     ok(!m.rebootVans.length, 'sin Reboot Vans');
 }
 
@@ -113,6 +120,36 @@ console.log('Surge volando');
     b.hp = 20; hit(); hit(); ok(!b.alive, 'y volando también mata');
 }
 
+// Volver con la zona moviéndose: ni al salir, ni cayendo, ni al llegar al suelo se está en la tormenta
+console.log('Dónde se vuelve');
+for (const duos of [false, true]) {
+    let n = 0, out = 0, near = 0;
+    for (let k = 0; k < 40; k++) {
+        const { m, P } = make(duos), T = Reload.fallSeconds(m.reload.rules.glider) + 2;
+        for (let i = 1; i <= CUT; i++) {
+            m.goToNextPhase();
+            const C = m.STORM_CONFIG[i], s = m.storm;
+            for (const f of [0, 0.3, 0.7, 1]) {   // (parte de la espera y del cierre que ha pasado)
+                for (const closing of [false, true]) {
+                    if (closing && i === CUT && f > 0.15) continue;   // (después del corte ya solo vuelven los que esperaban)
+                    m.phaseState = closing ? 'CLOSING' : 'WAITING'; m.lastPhaseChange = now - f * (closing ? C.close : C.wait);
+                    const z0 = Reload.zoneIn(m, 0, now), p = P[(k * 7 + i) % P.length], a = Math.random() * 6.283, q = z0.r * Math.sqrt(Math.random());
+                    p.respawn = { x: z0.x + Math.cos(a) * q, y: z0.y + Math.sin(a) * q };
+                    if (duos) { p.teammate.x = p.respawn.x; p.teammate.y = p.respawn.y; }
+                    const at = Reload.spawnPoint(m, p);
+                    n++;
+                    for (let t = 0; t <= T; t += T / 8) { const z = Reload.zoneIn(m, t, now); if (Math.hypot(at.x - z.x, at.y - z.y) > z.r + 0.01) { out++; break; } }
+                    if (!duos && i < 5 && Math.hypot(at.x - p.respawn.x, at.y - p.respawn.y) * 8 < m.reload.rules.solo.minDist) near++;
+                    p.respawn = null;
+                }
+            }
+            Object.assign(s, { x: s.targetX, y: s.targetY, radius: s.targetRadius });
+        }
+    }
+    console.log(`  ${duos ? 'dúos' : 'solos'}: ${n} puntos, ${out} con tormenta en algún momento de la caída, ${near} demasiado cerca de la muerte`);
+    ok(!out, 'se vuelve a la tormenta'); ok(near <= n * 0.02, 'se vuelve demasiado cerca');
+}
+
 console.log('Partidas enteras');
 const N = Number(process.argv[2] || 6);
 for (const duos of [false, true]) for (let k = 0; k < N; k++) {
@@ -126,6 +163,7 @@ for (const duos of [false, true]) for (let k = 0; k < N; k++) {
         for (const p of P) if (p.respawnedAt === now && m.reload.off === false) {
             const z = Reload.zoneIn(m, Reload.fallSeconds(m.reload.rules.glider) + 2, now);   // (cuando toque el suelo, como spawnPoint)
             if (Math.hypot(p.x - z.x, p.y - z.y) > z.r + 0.01) ok(false, `vuelve fuera de zona (fase ${m.phaseIndex})`);
+            if (Math.hypot(p.x - m.storm.x, p.y - m.storm.y) > m.storm.radius + 0.01) ok(false, `vuelve dentro de la tormenta (fase ${m.phaseIndex})`);
         }
     }
     console.error = err;

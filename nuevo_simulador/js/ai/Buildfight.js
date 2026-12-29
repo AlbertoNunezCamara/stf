@@ -15,6 +15,7 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Danger from './Danger.js';
 import * as Phase from './Phase.js';
+import * as Thrift from './Thrift.js';
 import * as High from './High.js';
 import * as Control from './Control.js';
 import * as Cubes from './Cubes.js';
@@ -260,7 +261,7 @@ function tunnel(match, p, now, S) {
     p._tunTile = key;
     // (cada pieza son 10 de material: solo con materiales de sobra para el final y cuando de
     // verdad le pueden dar, no "por si acaso")
-    if (sumMats(p) < Math.max(200, (p._matReserve || 0) + 80)) return false;
+    if (sumMats(p) < Math.max(200, (p._matReserve || 0) + 80) || !Thrift.may(match, p, now, 1.1)) return false;
     if (rnd() > 0.05 + pro(p, 'positioning') * 0.5 + pro(p, 'build') * 0.45) return false;
     const foes = Danger.threats(p, p.brain, now);
     if (!foes.length) return false;

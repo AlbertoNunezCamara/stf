@@ -17,6 +17,7 @@
 // Los caminos cuentan por dónde se anda de verdad (puertas y escaleras), no en línea recta.
 // Estado: b.lr = { k, kind, at, list, alt, side, said }, b.exc = { ms, last, block }
 import * as Builds from '../Builds.js';
+import * as Loot from '../Loot.js';
 import { World } from '../World.js';
 import { inZone } from '../spotPairs.js';
 import * as Foresee from './Foresee.js';
@@ -102,7 +103,7 @@ const FULL = 0.85, OK = 0.62;
 export function kit(p) {
     const inv = p.inventory || {};
     let heals = 0;
-    for (const k of ['slot3', 'slot4', 'slot5']) if (inv[k] && inv[k].count > 0 && inv[k].key !== 'SHOCKWAVE') heals++;
+    for (const k of ['slot3', 'slot4', 'slot5']) if (inv[k] && inv[k].count > 0 && Loot.isHeal(inv[k].key)) heals++;
     return (inv.rifle ? 0.27 : 0) + (inv.shotgun ? 0.23 : 0) + Math.min(2, heals) * 0.12
         + clamp(((p.hp || 0) + (p.shield || 0) - 100) / 80) * 0.13 + clamp((p.totalMaterials || 0) / 250) * 0.13;
 }
@@ -229,7 +230,7 @@ function threat(match, p, b, x, y, now) {
 // Rival de su spot que le saca ventaja clara: le ve con arma mientras él va sin ella (o tocado y sin curas)
 function lost(match, p, b, now) {
     const hpT = (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0), inv = p.inventory || {};
-    const heals = ['slot3', 'slot4', 'slot5'].some(k => inv[k] && inv[k].count > 0 && inv[k].key !== 'SHOCKWAVE');
+    const heals = ['slot3', 'slot4', 'slot5'].some(k => inv[k] && inv[k].count > 0 && Loot.isHeal(inv[k].key));
     if (D.hasGun(p) && (hpT > 85 || heals)) return null;
     for (const m of b.mem.values()) {
         const e = m.ref;

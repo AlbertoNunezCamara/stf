@@ -21,14 +21,14 @@ const PLAYER = `
     shootMode _holdBox _threat _surgePerch sprint crouch _heightCap _dropCheck _moveGoal _nav _navZ _fearSeed
     _blockWall _trap _esc _outProg _interact ammoReserve _healIqAt _healIq _mantleCheck _buildCd _healCtx activeHealItem
     isHealing _healDmg _healStart _healDecided _slide _splash _healEnd _fall airborne _enter buildsPlaced
-    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _hop _rev _zoneRush _edgeRun _cwV _pz _shr _boxWant _boxWant _bf _reactAt isCrouching _crouchUntil
+    _lastBuildNoise buildAction buildActionAt _boxAnchor _jumpUntil _hop _rev _zoneRush _edgeRun _ht _allIn _cwV _pz _shr _boxWant _boxWant _bf _reactAt isCrouching _crouchUntil
     _nextCrouch _lookNext _edits _farm aimAngle aimUntil lastThreat lastThreatTime _dmgLog _hideFrom
     _hideUntil _reactedTo _blockSince _blockLast _centerBox _moveFixT0 _moveFix _moveFixUntil _edWait _buildGoal
     _exitWall _ammo _edgeSince _descAt sw _push _mantle sliding crouched _swZ shockwavesUsed vz _fallFrom
     _swLandedAt _wallSlide _mantleCd _nextJump _rampBreak _tagPick _spray _hSafeAt _deathSnapshot _lootDropped
     headshots targetSwitches _ninetyCd _ninety _pushCd _coverShot _bfCheck buildsDestroyed _forceOut _oppSg _press
-    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _shotAt _handsAt _toolAt _handsN _line foresight vigia
-    _door _inB _thru lives lifeGain extraShield respawn respawnedAt reloadDeaths reloadCut gliderAt _fin _grab _grabAt _openedAt _nest _nestCd _nestW _prepCd _pre _nv _step _lk _pc _buildTry _pl _hopAt _jumpK stamina _stWait _spent _saving _fast _stand yaw _lookAt _gz _sp _cut _dropIn _cw _cwCd _climbCd _duckCd _duckUntil _swingT`.trim().split(/\s+/);
+    _healCancelWhy _tarpTile _tunTile _tagSide _bRoute _aim _pk _keepHigh _deny _land wantGlider _sit _shotAt _late _handsAt _toolAt _handsN _line foresight vigia
+    _door _inB _thru lives lifeGain extraShield respawn respawnedAt reloadDeaths reloadCut gliderAt _fin _grab _grabAt _openedAt _nest _nestCd _nestW _prepCd _pre _nv _step _lk _pc _buildTry _pl _hopAt cloakAt cloaksUsed _jumpK stamina _stWait _spent _saving _fast _stand yaw _lookAt _gz _sp _cut _dropIn _cw _cwCd _climbCd _duckCd _duckUntil _swingT`.trim().split(/\s+/);
 const BRAIN = `
     mem nextPerceive nextThink nextHunch heardUpTo goal thought why tilt lastHpT lastShotSeen rot tagShots
     tagUntil tagCd seedA seedB seedC saidAt history lessons scan nextReason sgPlanner sgPlan _lastSeenPhase
@@ -39,7 +39,7 @@ const BRAIN = `
     dSaid burst kills bfSaid rushUntil sprintRush nmCover farmBlock hopSaid lastBf badCover farmCoverSaid hgAt hg
     rotCoverAt rotCoverTile rotCoverSaid hideSaid healSaid entry entrySaid duckSaid tagged burstPause raidCd
     sgCutSaid peek peekSaid lowBoxOff playHigh ambush firstShot idleCover high plan read aw skip nudge nudgeCd disBox dryUntil mateTrail mateDo
-    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane prio hiShot siege siegeSaid gapSeen mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN rotU rotAt brk preBox`.trim().split(/\s+/);
+    lr exc quick marks healGo healGoAt healWit2 nvSaid scanS amb ambCd ambTry tp gap lane prio wide wideAt hiShot siege siegeSaid gapSeen mist mistCd mood layer cwOk cwTo cwSaid shutAt raid raidCd lead nz seenN rotU rotAt brk preBox`.trim().split(/\s+/);
 
 const declare = (o, list) => { for (const k of list) if (!(k in o)) o[k] = undefined; return o; };
 export const shapePlayer = (p) => declare(p, PLAYER);

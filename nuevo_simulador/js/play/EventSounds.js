@@ -13,7 +13,7 @@ const hyp = Math.hypot;
 // Alcances en unidades de mapa (1 = 8 m)
 // (obras, ediciones y pico, cortos: que no tapen los pasos, que se oyen a 38 m; ver steps)
 const R = { build: 4, edit: 1.4, heal: 2.4, reload: 2.4, pick: 3, shock: 11, whiz: 0.55 };
-const STEP_M = 38, CROUCH_M = 9;   // metros a los que se oyen los pasos de un rival, y agachado
+const STEP_M = 38;   // metros a los que se oyen los pasos de un rival (agachado no se oyen, como para los bots: Brain.perceive)
 const LOW_HP = 40;
 
 const healKind = (i) => { const t = i && i.type; return t === 'HEAL_HP' ? 'hp' : t === 'HEAL_BOTH' ? 'both' : 'shield'; };
@@ -113,17 +113,17 @@ export class EventSounds {
                 f.acc = step < 6 ? f.acc + step : 0;
                 f.x = e.x; f.y = e.y; f.z = z; f.t = now;
             } else if (now - f.t > 250) { f.v = 0; f.acc = 0; }
-            const D = hyp(e.x - p.x, e.y - p.y) * S, dz = z - pz, m = hyp(D, dz), low = !!(e.crouched || e.crouch);
-            if (m > (low ? CROUCH_M : STEP_M) || e.airborne || e.sliding || e._slide || e._mantle || e.isKnocked) { f.acc = Math.min(f.acc, 1); continue; }
-            due.push({ e, f, D, dz, m, low });
+            const D = hyp(e.x - p.x, e.y - p.y) * S, dz = z - pz, m = hyp(D, dz);
+            if (m > STEP_M || e.crouched || e.crouch || e.airborne || e.sliding || e._slide || e._mantle || e.isKnocked) { f.acc = Math.min(f.acc, 1); continue; }
+            due.push({ e, f, D, dz, m });
         }
         if (this.first || !hear) return;
         due.sort((a, b) => a.m - b.m);
-        for (const { e, f, D, dz, m, low } of due.slice(0, 5)) {
+        for (const { e, f, D, dz, m } of due.slice(0, 5)) {
             if (f.acc < Math.max(1.5, Math.min(2.3, f.v * 0.33))) continue;   // (zancada)
             f.acc = 0;
             const mate = p.team != null && e.team === p.team, back = D > 2 && (-Math.sin(yaw) * (e.x - p.x) - Math.cos(yaw) * (e.y - p.y)) * S < -D * 0.4;
-            const vol = 0.95 * Math.pow(1 - m / ((low ? CROUCH_M : STEP_M) + 2), 1.25) * (low ? 0.45 : 1) * (mate ? 0.3 : 1);
+            const vol = 0.95 * Math.pow(1 - m / (STEP_M + 2), 1.25) * (mate ? 0.3 : 1);
             Sound.foeStep(vol, pan(e.x, e.y), this.surface ? this.surface(e) : 'grass', Math.abs(dz) > 2.8 ? 1300 : back ? 2600 : 0);
             if (this.seen) this.seen('step', e, e.x, e.y, vol);
         }
@@ -136,7 +136,7 @@ export class EventSounds {
             if (e === p) continue;
             const a = e._ammo || {}, r = e._reloadUntil || {};
             const s = { heal: !!e.isHealing, rl: ['RIFLE', 'SHOTGUN', 'PISTOL'].map(t => [t, a[t + '_r'] || r[t] || 0]).filter(k => k[1] > now).map(k => k[0] === 'SHOTGUN' ? k[0] + k[1] : k[0])[0] || null,   // (la escopeta suena con cada cartucho)
-                sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
+                sw: !!e.isShockwaving, veil: e.cloakAt || 0, ko: !!e.isKnocked, swing: e._swingAt || 0 };
             const o = this.st.get(e.id);
             this.st.set(e.id, s);
             if (!o) continue;
@@ -146,6 +146,7 @@ export class EventSounds {
             if (!hear || e.inBus || e.isFlying) continue;
             const d = hyp(e.x - p.x, e.y - p.y);
             if (s.sw && !o.sw && d < R.shock) { Sound.shockFar(0.7 / (1 + d * 0.45), pan(e.x, e.y)); if (this.seen) this.seen('shock', e, e.x, e.y, 0.7 / (1 + d * 0.45)); }
+            if (s.veil > o.veil && d < 2.5) { const v = 0.4 / (1 + d); Sound.cloak(true, v, pan(e.x, e.y)); if (this.seen) this.seen('shock', e, e.x, e.y, v); }
             if (d > R.pick || n >= 4) continue;
             const swing = e.isHuman ? s.swing > o.swing : e.isFarming && !e.isKnocked && this.can('pick' + e.id, now, 620);
             if (swing) {

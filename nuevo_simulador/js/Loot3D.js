@@ -1,15 +1,16 @@
 // Dibujo 3D de los cofres y del loot del suelo (Loot.js). Lo usa Viewer3D (y por tanto PlayView).
 //  · Cofres: madera de tablones con herrajes dorados, tapa curva y cerradura (Objects3D.chestModel).
-//  · Suelo: cada objeto flota girando sobre el suelo con su icono, y un haz de luz del color de
-//    su rareza (armas) para verlo de lejos; la munición y los materiales, su dibujo del HUD, más pequeño.
+//  · Suelo: cada objeto flota girando sobre el suelo con su icono, y un aro del color de su
+//    rareza (las armas, además, un haz de luz) para verlo de lejos; la munición y los materiales, su dibujo del HUD, más pequeño.
 import * as THREE from 'three';
 import { groundAt, toWorldX, toWorldZ } from './Terrain3D.js';
 import { chestModel } from './Objects3D.js';
+import { ITEMS } from './constants_utils.js';
 
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
     RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistola.webp', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
-    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave',
+    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave', CLOAK: 'bruma.png',
 };
 // Munición y materiales: [dibujo, ancho / alto de la imagen]
 const PILE_IMG = {
@@ -160,7 +161,7 @@ export class FloorLootView {
             const item = l.type === 'ITEM';
             v.kind = 'icon:' + ITEM_IMG[item ? l.name : l.type];
             v.w = v.h = item ? 0.75 : 1.1; v.up = 0.6;
-            v.ring = item ? '#e2e8f0' : (RARITY_COL[l.rarity] || RARITY_COL.COMUN);
+            v.ring = RARITY_COL[item ? ITEMS[l.name]?.rarity : l.rarity] || RARITY_COL.COMUN;
             if (!item) v.beam = v.ring;   // haz de luz de la rareza (se ve de lejos)
         }
         return v;

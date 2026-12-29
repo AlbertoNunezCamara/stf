@@ -16,6 +16,7 @@ const { getPresetConfig } = await js('tournament-presets.js');
 const { Player } = await js('Player.js');
 const Human = await js('play/Human.js');
 const Loot = await js('Loot.js');
+const Cloak = await js('Cloak.js');
 const LongGun = await js('ai/LongGun.js');
 const { WEAPONS } = await js('constants_utils.js');
 const { cooling, shotDone } = await js('ballistics.js');
@@ -125,12 +126,12 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     const shot = (d, high = false) => {
         e.x = p.x + d / 8; e.y = p.y; e.z = 0;
         const eye = Human.eyeHeight(p), h = high ? 1.73 : 1.0, v = [d, h - eye, 0], L = Math.hypot(...v);
-        now += 460; hits = [];
+        now += 680; hits = [];
         Human.primary(m, p, { o: [p.x * 8, eye, p.y * 8], d: v.map(k => k / L) }, now);
         return hits[0];
     };
-    now += 2000; p._equipAt = now + 460;
-    ok(shot(20) === undefined && (now = p._equipAt + 240 - 460, shot(20) === undefined) && (now = p._equipAt + 255 - 460, shot(20) !== undefined), `${r}: se saca como el fusil (0,25 s)`);
+    now += 2000; p._equipAt = now + 680;
+    ok(shot(20) === undefined && (now = p._equipAt + 240 - 680, shot(20) === undefined) && (now = p._equipAt + 255 - 680, shot(20) !== undefined), `${r}: se saca como el fusil (0,25 s)`);
     p.inventory.rifle.mag = 5; p._ammo.PISTOL = 5; now += 2000;
     ok(near(shot(20), dmg), `${r}: ${dmg} al cuerpo`);
     ok(near(shot(20, true), head), `${r}: ${head} a la cabeza`);
@@ -142,7 +143,7 @@ for (const [r, dmg, head, secs] of [['COMUN', 48, 88.8, 2.42], ['LEGENDARIO', 58
     now += 40; tick(m, p);
     ok(early === 0 && p.inventory.rifle.mag === 5 && p.ammoReserve.RIFLE === 3, `${r}: recarga de ${secs} s con munición de fusil`);
 }
-// Cadencia: con el gatillo apretado, a la velocidad que vaya la pantalla, 2,25 tiros por segundo como mucho
+// Cadencia: con el gatillo apretado, a la velocidad que vaya la pantalla, 1,5 tiros por segundo como mucho
 for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
     const m = match(), [p] = m.participants;
     Human.makeHuman(p); p.held = 'rifle'; p.vx = p.vy = 0; m.alivePlayers = [p]; m.applyHit = () => { };
@@ -157,17 +158,23 @@ for (const fps of [144, 60, 30, 16]) for (const swap of [false, true]) {
         if ((p._shotSeq || 0) > n) { n = p._shotSeq; if (p.lastWeaponUsed === 'PISTOL') at.push(now); }
     }
     const gaps = at.slice(1).map((t, k) => t - at[k]), min = Math.min(...gaps), max = Math.max(...gaps);
-    ok(gaps.length > 8 && min >= 444 && max < (swap ? 2600 : 444 + 1500 / fps), `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
+    ok(gaps.length > 8 && min >= 666 && max < (swap ? 2600 : 667 + 1500 / fps), `a ${fps} imágenes por segundo${swap ? ', alternando con la escopeta' : ''}: entre ${min} y ${max} ms`);
+}
+// El fusil, igual de rápido para el jugador (a la velocidad que vaya la pantalla) y para los bots (cada 50 ms)
+for (const [who, step, isHuman] of [['jugador a 144', 1000 / 144, true], ['jugador a 60', 1000 / 60, true], ['jugador a 30', 1000 / 30, true], ['bot', 50, false]]) {
+    const p = { isHuman }; let n = 0;
+    for (let k = 0; k * step < 60000; k++) { const t = Math.round(1e6 + k * step); if (!cooling(p, 'RIFLE', WEAPONS.RIFLE.fireRate, t)) { shotDone(p, 'RIFLE', t); p.lastShotTime = t; n++; } }
+    ok(Math.abs(n / 60 - 3.6) < 0.06, `fusil, ${who}: ${(n / 60).toFixed(2)} tiros por segundo`);
 }
 // Los bots miran la partida cada 50 ms; la espera de la pistola no frena a la escopeta, ni al revés
 {
     const p = {}, rate = WEAPONS.PISTOL.fireRate, at = [];
     for (let t = 1000; t < 41000; t += 50) if (!cooling(p, 'PISTOL', rate, t)) { shotDone(p, 'PISTOL', t); p.lastShotTime = t; at.push(t); }
-    ok(at.slice(1).every((t, k) => t - at[k] >= 444 && t - at[k] <= 500), `bots: ${at[1] - at[0]} ms`);
+    ok(at.slice(1).every((t, k) => t - at[k] >= 666 && t - at[k] <= 720), `bots: ${at[1] - at[0]} ms`);
     const t = at.at(-1) + 400;
     ok(!cooling(p, 'SHOTGUN', 0.8, t), 'bots: tras la pistola, la escopeta sale ya');
     shotDone(p, 'SHOTGUN', t); p.lastShotTime = t;
-    ok(cooling(p, 'PISTOL', rate, at.at(-1) + 440) && !cooling(p, 'PISTOL', rate, at.at(-1) + 450) && cooling(p, 'SHOTGUN', 0.8, t + 500), 'bots: y la pistola sigue contando desde su tiro');
+    ok(cooling(p, 'PISTOL', rate, at.at(-1) + 660) && !cooling(p, 'PISTOL', rate, at.at(-1) + 670) && cooling(p, 'SHOTGUN', 0.8, t + 500), 'bots: y la pistola sigue contando desde su tiro');
 }
 ok([0, 1].every(ads => near(Human.spreadOf({ ads: !!ads, vx: 0, vy: 0 }, gun('PISTOL')), 0.1, 1e-9)), 'dispersión de 0,1 apuntando y sin apuntar');
 ok(Object.values(WEAPONS.PISTOL.stats).every(s => s.build && s.reload), 'daño a construcciones y recarga en cada rareza');
@@ -209,6 +216,13 @@ console.log('En red');
     ok(me().inventory.rifle.mag === 7 && me().inventory.shotgun.mag === 21 && me().inventory.slot4.type === 'PISTOL', 'el invitado ve sus huecos y las balas de cada arma');
     Human.setSlotWant(me(), ['pistol', '', '', '', 'heal']); host.tick(true);
     ok([p, me()].every(q => q.inventory[Human.slotAt(q, 0)]?.type === 'PISTOL' && q.inventory[Human.slotAt(q, 4)]?.key === 'MEDKIT') && String(me().slotWant) === 'pistol,,,,heal', 'el invitado reserva huecos y se colocan en los dos lados');
+    // Bruma de bolsillo: la usa el invitado, la gasta el anfitrión y a los dos lados les queda lo mismo
+    p.inventory.slot5 = { key: 'CLOAK', count: 5 }; host.tick(true);
+    Human.selectSlot(p, 'slot5'); me().held = 'slot5'; now += 1000;
+    Human.primary(guest.match, me(), { o: [p.x * 8, 1.6, p.y * 8], d: [1, 0, 0] }, now); host.tick(true);
+    ok(me().inventory.slot5?.count === 4 && Cloak.left(p) > 9000 && Math.abs(Cloak.left(me()) - Cloak.left(p)) < 200, 'el invitado se hace invisible');
+    p.lastShotTime = now += 100; host.tick(true); ok(!Cloak.left(me()), 'y al disparar se le ve en los dos lados');
+    p.inventory.slot5 = null;
     const before = m.floorLoot.length;
     Human.toBot(m, p);
     ok(!p.isHuman && p.inventory.rifle.rarity === 'EPICO' && p._ammo.RIFLE === 21 && !p.inventory.shotgun && p.inventory.slot3.key === 'MEDKIT', 'si se va, la IA recibe cada cosa en su hueco');

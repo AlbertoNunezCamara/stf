@@ -19,7 +19,7 @@ import * as Early from './Early.js';
 
 const st = Builds.stat, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-const STAGE = [1, 1, 1, 0.95, 0.8, 0.15, 0, 0];        // (por zona: rotando no se para a pelear con el que se cruza; al final se pelea por el sitio)
+const STAGE = [1, 1, 1, 0.95, 0.95, 0.95, 0, 0];        // (por zona: rotando no se para a pelear con el que se cruza; al final se pelea por el sitio)
 const EACH = 5;                                              // cofres por cabeza para que merezca la pena repartirse
 
 // ---------- la cuenta ----------
@@ -37,9 +37,14 @@ export function peace(match, p, now = Date.now()) {
     const sc = match.scoring, best = sc && sc.placements ? sc.placements[1] || 0 : 0;
     const worth = best ? clamp(1.15 - (sc.kill || 0) / best * 2.5, 0.5, 1) : 1;   // (si las bajas valen mucho, algo menos)
     const c = p.brain && p.brain.ctx, need = clamp(Situation.bias(Situation.read(match, p, now)));
-    let v = lvl * full * sees * worth * STAGE[Math.max(0, Math.min(7, Phase.stage(match)))];
+    const late = Phase.stage(match) >= 4, few = late ? clamp((left - 4) / 6) : full;    // (en las últimas cuenta la gente que queda, no la que ha caído)
+    let v = lvl * few * sees * worth * (Phase.roomy(match) ? STAGE[Math.max(0, Math.min(7, Phase.stage(match)))] : 0);
     v *= 1 - clamp((st(p, 'aggression') - 0.55) / 0.45) * 0.4;
     v *= (1 - need * 0.6) * (1 - clamp((c && c.surge) || 0) * 0.7) * Respawn.calm(match, p);
+    // (el surge le está quitando vida, o se la va a quitar ya: necesita daño y no pelear es morirse)
+    const S = match.stormSurge, on = S && S.status !== 'INACTIVE';
+    if (on && p.surgeStatus === 'BELOW') v = 0;
+    else v *= 1 - clamp((((c && c.surge) || 0) - 0.15) / 0.35) * 0.8;
     p._pz = { at: now, v: clamp(v) };
     return p._pz.v;
 }

@@ -616,6 +616,13 @@ export function livesToShield(lives) {
     noise(d, e + 0.05, 0.4, 2400, 1.2, 0.3);
     tone(d, e + 0.3, 0.7, 1046, 1046, 'sine', 0.3);
 }
+// Bruma de bolsillo: soplo que sube al desaparecer y que baja al volver a verse (vol y pan: la de otro)
+export function cloak(on, vol = 0.5, pan = 0) {
+    if (!ready() || vol <= 0.02) return;
+    const t = ctx.currentTime, d = out(vol, pan);
+    noise(d, t, 0.45, on ? 1800 : 900, 0.8, 0.35);
+    tone(d, t, 0.45, on ? 330 : 660, on ? 880 : 247, 'sine', 0.22);
+}
 export function shockwave() {
     if (!ready()) return;
     explosion(0.6, 0);

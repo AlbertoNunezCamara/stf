@@ -22,6 +22,7 @@ export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5, PISTOL: 5 };
 // Los bots siguen con su arma larga en rifle, la escopeta en shotgun y lo demás en slot3-5.
 export const SLOTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 export const isWeapon = (t) => !!WEAPONS[t];
+export const isHeal = (key) => !!ITEMS[key] && ITEMS[key].type !== 'UTILITY';
 // Munición de reserva que gasta cada arma (la pistola, la del fusil)
 export const ammoType = LongGun.ammoOf;
 // Un arma de ese tipo que lleve, esté en el hueco que esté
@@ -62,6 +63,7 @@ export function startCount(key) {
     if (key === 'BANDAGE') return 4;
     if (key === 'MINI_SHIELD' || key === 'CHUG_SPLASH') return 3;
     if (key === 'SHOCKWAVE') return 2;
+    if (key === 'CLOAK') return 5;
     return 1;
 }
 
@@ -131,6 +133,8 @@ export function botWants(p, l) {
         if (!info) return false;
         // (con la pila llena no abre otra ranura, igual que manageConsumableSlot: si no, lo cogería y soltaría sin parar)
         const has = ITEM_SLOTS.find(s => inv[s] && inv[s].key === l.name);
+        // (sin movilidad y con dos huecos de curas, cambia lo que menos vale por las granadas o la bruma: MatchPlayer.manageConsumableSlot)
+        if (!has && !isHeal(l.name) && ITEM_SLOTS.every(s => inv[s] && isHeal(inv[s].key))) return ITEM_SLOTS.some(s => inv[s].key === 'BANDAGE' || inv[s].key === 'MEDKIT');
         return has ? inv[has].count < info.maxStack : ITEM_SLOTS.some(s => !inv[s]);
     }
     return false;

@@ -11,7 +11,9 @@
 //  · Derribado: rematarse uno mismo si nadie le va a levantar a tiempo y le da tiempo a volver.
 // Lo bien que echa la cuenta depende de gameSense y fightPick. A dónde cae al volver: Landing.comeBack.
 // =============================================================================
+import { cutLeftMs } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
+import * as Cloak from '../Cloak.js';
 import * as Reload from '../Reload.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -25,10 +27,7 @@ export function toCut(match, now = Date.now()) {
     const R = match.reload, S = match.STORM_CONFIG, i = match.phaseIndex;
     if (!R || R.off) return 0;
     if (i < 0) return Infinity;
-    const el = now - (match.lastPhaseChange || now), ph = S[i];
-    let ms = match.phaseState === 'CLOSING' ? (ph.close || 0) - el : (ph.wait || 0) - el + (ph.close || 0);
-    for (let k = i + 1; k < R.cutPhase; k++) ms += (S[k].wait || 0) + (S[k].close || 0);
-    return Math.max(0, ms / 1000);
+    return cutLeftMs(R, S, i, match.phaseState === 'CLOSING', now - (match.lastPhaseChange || now)) / 1000;
 }
 
 // Solos: cuánto le sobra la vida que se juega (0: nada, o ya sin vidas · 1: mucho), y lo que perdería
@@ -150,7 +149,7 @@ export function knocked(match, p, now) {
     const d = hyp(m.x, m.y, p.x, p.y), g = m.brain && m.brain.goal, bleed = Math.max(0, p.knockedHp) / (match.KNOCK_BLEED_RATE || 3);
     // Con un rival encima (y el compañero lejos) no le van a levantar
     let hot = false;
-    for (const q of match.alivePlayers) if (q.team !== p.team && up(q) && !q.isFlying && hyp(q.x, q.y, p.x, p.y) < 3.5 && d > 3) { hot = true; break; }
+    for (const q of match.alivePlayers) if (q.team !== p.team && up(q) && !q.isFlying && hyp(q.x, q.y, p.x, p.y) < 3.5 && d > 3 && !Cloak.hides(q, p, now)) { hot = true; break; }
     const coming = m.isHuman ? d < 9 : !!g && g.type === 'REVIVE' && d < 12;
     const eta = (m.isFlying ? 99 : d * 1.25) + match.REVIVE_DURATION_MS / 1000, secs = (now - F.at) / 1000;
     // Que le levanten es mejor si es pronto (quedarse solo casi medio minuto es como más cae el otro):
