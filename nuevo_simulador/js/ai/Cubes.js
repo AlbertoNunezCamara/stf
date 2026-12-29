@@ -10,6 +10,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
+import * as Thrift from './Thrift.js';
 import * as High from './High.js';
 import * as Danger from './Danger.js';
 
@@ -79,7 +80,7 @@ function walk(match, p, x, y, now) {
 // Piezas que le faltan a la casilla de al lado
 function list(match, p, C, now) {
     const pz = zOf(p), out = [], has = (k, l, d = 0) => Builds.has(match, k, C.tx, C.ty, l, d, C.base), x = mid(C.tx), y = mid(C.ty);
-    const m = p.totalMaterials || 0, rich = m > (p._matReserve || 0) + 170 || (Phase.stage(match) >= 6 && m > 130);
+    const m = p.totalMaterials || 0, rich = Thrift.may(match, p, now, 1.3) && (m > (p._matReserve || 0) + 170 || (Phase.stage(match) >= 6 && m > 130));
     const w = [0, 0, 0, 0];
     let above = 0;
     for (const f of Danger.threats(p, p.brain, now)) {
@@ -142,7 +143,7 @@ export function rotate(match, p, b, r, now, edge) {
     // (materiales para llegar así y que le queden para la siguiente: cada casilla son unos 60. Si está lejos, primero
     // corre, y de cubo en cubo solo lo último)
     if (d > 9 || (p.totalMaterials || 0) < Math.min(260, d / T * 14) || (Phase.stage(match) <= 5 && (p.totalMaterials || 0) - d / T * 40 < 60 + s * 60)) return null;
-    if (heat(p, b, now) < 0.4 || !wants(p, b, now, 0)) return null;
+    if (heat(p, b, now) < 0.4 || !Thrift.may(match, p, now, 1.35) || !wants(p, b, now, 0)) return null;
     if (!p._cw) { dbg('CUBO rota'); say(b, now, 'Rota de cubo en cubo: hace la casilla de al lado, pasa y cierra'); }
     return walk(match, p, r.x, r.y, now);
 }

@@ -118,7 +118,7 @@ export function gate(match, p, e, dist, now) {
     return true;
 }
 // Match: la línea la corta su propia pieza. true = aún no toca abrirla
-export function wait(p, e, now) { return hiding(p, now, e.id); }
+export function wait(p, e, now) { return now >= (p._allIn || 0) && hiding(p, now, e.id); }
 
 // Se tapa con una pared si no tiene edición que cerrar ni cobertura al lado (con materiales de sobra
 // y si construye bien; lo que tarda va con su construcción)

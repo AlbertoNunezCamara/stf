@@ -26,7 +26,7 @@ export function finishable(p, e) {
 // ¿Arriesga esta jugada (asomarse, abrir la caja, entrar a por él)? Con poca vida casi nunca,
 // salvo para rematar a uno que está casi muerto
 export function risky(p, e, now = Date.now()) {
-    if (finishable(p, e)) return false;
+    if (finishable(p, e) || now < (p._allIn || 0)) return false;   // (última zona cerrándose: ai/Endgame.js)
     const c = care(p);
     // (por debajo del surge, o rozándolo con prisa, quedarse tapado también mata: arriesga más; ai/Surge.js)
     return c > 0.3 && Pulse.held(p, 'risky', (0.3 + c * 0.8) * (1 - (p._sgRisk || 0) * 0.8), 1500, now);

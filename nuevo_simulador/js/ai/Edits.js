@@ -71,6 +71,7 @@ export function recentDamage(p, now, ms = 1500) {
 // los que eligen bien las peleas se esconden antes; los agresivos aguantan algo más, y con poca
 // compostura a veces se asoman igual)
 export function tooHurtToPeek(p, e, now) {
+    if (now < (p._allIn || 0)) return false;
     // Una vez decide esconderse, se queda tapado un rato (no lo vuelve a sortear cada tick)
     if (now < (p._hideUntil || 0)) return !(e && LowHp.guess(p, e) < 50 && Builds.stat(p, 'aggression') > 0.6);
     const burst = recentDamage(p, now, 1200);
@@ -288,7 +289,7 @@ export function peek(match, p, q, e, now) {
     const dist = Math.hypot(e.x - p.x, e.y - p.y);
     const prefireDanger = aimed && dist < 3.5 && !!Loot.gunOf(e, 'SHOTGUN');
     const gs = (Builds.stat(p, 'fightPick') + Builds.stat(p, 'perception') + Builds.stat(p, 'composure')) / 3;
-    if ((aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) || (prefireDanger && gs > 0.45 && rnd() < gs * 0.85)) {
+    if (now >= (p._allIn || 0) && ((aimed && hpT < 90 && agr < 0.65 && rnd() > agr * 0.4) || (prefireDanger && gs > 0.45 && rnd() < gs * 0.85))) {
         p._edWait = now + 350 + rnd() * 400;
         return true;
     }

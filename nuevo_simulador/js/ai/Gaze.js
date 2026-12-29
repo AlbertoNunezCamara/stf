@@ -89,12 +89,14 @@ export function onFoe(p, e) {
     if (p.isHuman) return true;
     const G = p._gz;
     if (G && (G.mode === 'run' || G.t - (G.snap || 0) < lag(p) + 200)) return false;   // (tras girarse a taparse, tiene que buscarle y sacar el arma)
+    if (Math.hypot(e.x - p.x, e.y - p.y) < 0.12 && Math.abs((e.z || 0) - (p.z || 0)) > 2) return true;   // (justo encima o debajo)
     return off(p, e.x, e.y) < 0.12 + Math.atan2(0.05, Math.hypot(e.x - p.x, e.y - p.y));
 }
 // ¿Puede disparar a ese sitio (una pared, la cobertura)? Si no lo mira, se gira hacia él y ya disparará
 export function at(p, x, y, now) {
     if (p.isHuman || off(p, x, y) < 0.3) return true;
     if (p._gz && p._gz.mode === 'run') return false;
+    if (Math.hypot(x - p.x, y - p.y) < 0.2) return true;   // (lo tiene justo encima o debajo: no hay lado hacia el que girarse)
     const v = speedOf(p);
     if (v > 0.6 && Math.abs(wrap(Math.atan2(y - p.y, x - p.x) - Math.atan2(p.vy, p.vx))) > BACK) return false;   // (corriendo hacia el otro lado: no)
     if (!p._lookAt || now >= p._lookAt.until || p._lookAt.shot) p._lookAt = { x, y, until: now + 250, shot: true };

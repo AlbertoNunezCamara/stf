@@ -16,6 +16,10 @@ import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import { ITEMS } from '../constants_utils.js';
 import * as Duo from './Duo.js';
+import * as Phase from './Phase.js';
+import * as Danger from './Danger.js';
+import * as Thrift from './Thrift.js';
+import * as Pulse from './Pulse.js';
 
 const rnd = Math.random;
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -59,7 +63,7 @@ export function pathOk(match, p, land) {
 }
 
 // Buscar un aterrizaje hacia "to" que cumpla check y con el camino libre (probando a girar un poco)
-export function aim(match, p, to, check, spread = 40) {
+export function aim(match, p, to, check, spread = 40, blind = false) {
     const d = hyp(to.x, to.y, p.x, p.y) || 1;
     const look = S(p, 'gameSense') * 0.6 + S(p, 'movement') * 0.4;   // los buenos miran el camino
     for (const deg of [0, 20, -20, spread, -spread]) {
@@ -69,7 +73,7 @@ export function aim(match, p, to, check, spread = 40) {
         const t = { x: p.x + (dx * c - dy * s) * d, y: p.y + (dx * s + dy * c) * d };
         const land = p.shockwaveLanding(t.x, t.y);
         if (!land || (check && !check(land))) continue;
-        if (rnd() < 0.25 + look * 0.75 && !pathOk(match, p, land)) continue;
+        if (!blind && rnd() < 0.25 + look * 0.75 && !pathOk(match, p, land)) continue;
         return land;
     }
     return null;
@@ -153,6 +157,80 @@ export function special(match, p, b, c, now, enemyNear, inSafe) {
     return null;
 }
 
+// ---------- rotar con cabeza ----------
+const wit = (p) => S(p, 'gameSense') * 0.4 + S(p, 'positioning') * 0.35 + S(p, 'resources') * 0.25;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+
+// Primeras zonas: la tormenta quita poco y las granadas valen oro al final. El que lo sabe corre y se come unos
+// puntos; solo la tira si llegar andando le iba a costar de verdad. true = se la guarda
+export function save(match, p, c, count) {
+    const st = Phase.stage(match);
+    if (st >= 4 || wit(p) < 0.4) return false;
+    const cost = Math.max(0, -c.slack / 1000) * Math.max(1, (match.storm && match.storm.dmgConfig) || 1);
+    return cost < (count > 3 ? 12 : 22 + wit(p) * 18) && (p.hp || 0) - cost > 45;
+}
+
+// Zonas finales: cruzar volando en vez de andando entre paredes ajenas. Cada casilla tapada cuesta 20-60 de material y
+// tiempo; una granada son 45 metros. Compensa si hay gente o construcciones en medio, si la zona le pisa los talones,
+// si va sin materiales o si le están tirando. { to, why, check, mode, spread } o null
+export function travel(match, p, b, c, now, count, H) {
+    const st = Phase.stage(match), r = c.rot;
+    if (st < 4 || !r || !World.ready || World.isIndoor(p.x, p.y)) return null;
+    const d = hyp(p.x, p.y, r.x, r.y);
+    if (d < 2.4) return null;
+    const w = wit(p);
+    if (!Pulse.held(p, 'swLate', 0.15 + w * 0.95, 5000, now)) return null;
+    const ux = (r.x - p.x) / d, uy = (r.y - p.y) / d, L = Math.min(d, 6);
+    let way = 0;
+    for (const f of Danger.threats(p, b, now)) {                  // (los que le quedan de camino)
+        const t = (f.x - p.x) * ux + (f.y - p.y) * uy;
+        if (t < 0.2 || t > L) continue;
+        const off = Math.abs((f.x - p.x) * uy - (f.y - p.y) * ux);
+        if (off < 1.6) way += f.w * (1 - off / 2.2) * (f.busy ? 0.6 : 1);
+    }
+    const z = zOf(p) + 1.2, hit = Builds.segmentHit(match, p.x, p.y, z, p.x + ux * L, p.y + uy * L, World.heightAt(p.x + ux * L, p.y + uy * L) + 1.2, now);
+    const late = clamp((6000 - Math.min(c.slack, c.tCatch ?? Infinity)) / 6000);
+    const v = Math.min(0.5, way * 0.28) + (hit ? 0.18 : 0) + late * 0.45 + Thrift.heat(match, p, now) * 0.22 + clamp((200 - c.mats) / 160) * 0.25
+        + (Phase.isMoving(match) ? 0.12 : 0) + clamp((d - 3) / 6) * 0.15;
+    // (con varias, se gastan antes; en la última zona no sirve de nada llevársela puesta)
+    // (y la última que le queda, para cuando la zona se mueva)
+    if (v < 0.66 - Math.min(2, count - 1) * 0.1 - (st >= 6 ? 0.15 : 0) + (st === 4 && count <= 1 ? w * 0.22 : 0)) return null;
+    return { to: r, why: way > 0.5 || hit ? 'pasar por encima de los que tiene en medio' : late > 0.5 ? 'que no le coja la zona' : 'llegar a su sitio sin gastar materiales', mode: 'escape', spread: 40,
+        check: (l) => H.edge(l.x, l.y) > 4500 && hyp(l.x, l.y, r.x, r.y) < d - 1.2 && !H.enemyNear(l.x, l.y, st >= 5 ? 0.9 : 1.4) };
+}
+
+// Subir de un salto: por una granada se planta arriba sin gastar 200 de material ni avisar con los 90s. Cae en lo alto de
+// una construcción que ya está hecha (la que ha dejado otro, o la del que tiene el high, pegado a él)
+export function toHigh(match, p, b, c, now, H) {
+    const g = b.goal, h = b.high;
+    if (!g || g.type !== 'HIGH' || !h || !h.on || h.role === 'mid' || h.role === 'hold' || !World.ready || !match.builds || World.isIndoor(p.x, p.y)) return null;
+    const mine = zOf(p), e = h.foe != null && match._byId ? match._byId.get(h.foe) : null, m = e && b.mem.get(e.id);
+    if (h.role !== 'take' && (!m || now - m.t > 4000 || c.hpT < 110)) return null;
+    if (!Pulse.held(p, 'swHigh', 0.1 + S(p, 'build') * 0.3 + wit(p) * 0.6, 4000, now)) return null;
+    let best = null, bv = 0;
+    for (const q of match.builds) {
+        if ((q.kind !== 'floor' && q.kind !== 'cone') || q.hp <= 0 || q.done === false) continue;
+        const x = (q.gx + 0.5) * Builds.TILE, y = (q.gy + 0.5) * Builds.TILE, d = hyp(x, y, p.x, p.y);
+        if (d < 1.4 || d > 4.6) continue;
+        const z = Builds.bottomOf(q) + (q.kind === 'cone' ? 1.5 : 0.2);
+        if (z < mine + 5 || z > mine + 14 || z < (h.role === 'take' ? World.heightAt(x, y) + 6 : zOf(e) - 1.2)) continue;
+        if (Builds.surfaceAt(match, x, y, z + 6) > z + 0.6) continue;                       // (hay algo encima: ahí no cae)
+        if (h.role !== 'take') { const de = hyp(x, y, m.x, m.y); if (de < 0.35 || de > 2) continue; }
+        else if (H.enemyNear(x, y, 1.2)) continue;
+        if (!H.inNext(x, y) || H.edge(x, y) < 9000) continue;
+        const v = 1 + (z - mine) * 0.05 - d * 0.08 - (q.kind === 'cone' ? 0.3 : 0);
+        if (v > bv) { bv = v; best = { x, y, z, d }; }
+    }
+    if (!best) return null;
+    // La parábola pasa por esa altura antes de su punto final: se apunta más allá para que la cruce bajando justo ahí
+    let D = best.d;
+    for (let i = 0; i < 4; i++) D = best.d * 2 / (1 + Math.sqrt(Math.max(0, 1 - (best.z - mine) / (11 + D * 1.3))));
+    if (D > 5.7) return null;
+    const k = D / best.d, to = { x: p.x + (best.x - p.x) * k, y: p.y + (best.y - p.y) * k };
+    return { to, why: h.role === 'take' ? 'coger la altura de un salto' : `caerle encima a ${e.nombre} y quitarle el high`, mode: 'high', spread: 0,
+        check: (l) => hyp(l.x, l.y, to.x, to.y) < 0.5 };
+}
+
 // ---------- ¿la tira ya, espera o no? ----------
 // 'go' | 'wait' | 'no'
 export function gate(match, p, b, land, mode, now, say) {
@@ -194,6 +272,15 @@ export function gate(match, p, b, land, mode, now, say) {
     }
     b.swWait = null;
     return 'go';
+}
+
+// Recién caído es cuando más vendido está: si hay alguien que le pueda dar, se encaja nada más tocar el suelo
+export function landed(match, p, b, now) {
+    if (!p._swLandedAt || now - p._swLandedAt > 1400 || p.inStorm || p.isBoxed || (p.totalMaterials || 0) < 40) return;
+    const g = b.goal;
+    if (g && (g.type === 'FIGHT' || g.type === 'THIRD' || g.type === 'STORM')) return;
+    if (!Thrift.may(match, p, now, 0.7) || !Pulse.held(p, 'swLand', 0.25 + S(p, 'build') * 0.7, 1500, now)) return;
+    p.isBoxed = true; p.boxTimer = Math.max(p.boxTimer || 0, 1400); b.coverUntil = Math.max(b.coverUntil || 0, now + 1200);
 }
 
 // El compañero le ha pedido ponerse delante para salir juntos con la onda (o él mismo se coloca

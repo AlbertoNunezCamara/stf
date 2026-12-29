@@ -9,6 +9,7 @@
 // Solo usa lo que se ve en el mapa: la zona de ahora y a dónde va.
 // =============================================================================
 import * as Builds from '../Builds.js';
+import * as Endgame from './Endgame.js';
 import * as Foresee from './Foresee.js';
 import { ITEMS } from '../constants_utils.js';
 
@@ -61,8 +62,9 @@ export function settle(match, p, b, R, now) {
     const s = match.storm, far = (x, y) => hyp(x, y, s.x, s.y) - s.radius;
     let C = b.claim;
     if (C && (C.phase !== match.phaseIndex || far(C.x, C.y) <= -0.15)) C = b.claim = null;   // (la zona ya ha llegado)
+    if (C && Endgame.closing(match) > 0.2) C = b.claim = null;   // (la zona se cierra a cero: esperar fuera no lleva a nada)
     if (C && !worth(match, p, C.x, C.y, now, far(p.x, p.y) > 0)) { C = b.claim = null; b.claimCd = now + 6000; }
-    if (!C && far(R.x0, R.y0) > 0 && now >= (b.claimCd || 0) && far(p.x, p.y) <= 0 && Foresee.wit(p) >= 0.45
+    if (!C && !Endgame.closing(match) && far(R.x0, R.y0) > 0 && now >= (b.claimCd || 0) && far(p.x, p.y) <= 0 && Foresee.wit(p) >= 0.45
         && worth(match, p, R.x0, R.y0, now, false)) C = b.claim = { phase: match.phaseIndex, x: R.x0, y: R.y0 };
     R.ahead = !!C;
     if (C) { R.x = C.x; R.y = C.y; return R; }

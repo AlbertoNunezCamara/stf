@@ -11,6 +11,7 @@
 import * as Builds from '../Builds.js';
 import { World } from '../World.js';
 import * as Phase from './Phase.js';
+import * as Thrift from './Thrift.js';
 import * as Siege from './Siege.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -71,7 +72,7 @@ export function tick(match, p, b, now, move) {
         if (d < nd) { nd = d; near = m.ref; }
     }
     const shotH = p.lastThreat && now - (p.lastThreatTime || 0) < 2000;
-    if (up > 5 && mats >= 30 && (shotH || mats > (p._matReserve || 0)) && (near || Phase.stage(match) >= 4) && now >= (p._hSafeAt || 0) && !p.isHealing) {
+    if (up > 5 && mats >= 30 && (shotH || (mats > (p._matReserve || 0) && Thrift.may(match, p, now, b.high && now - b.high.heldAt < 3000 ? 0.4 : 1))) && now >= (p._hSafeAt || 0) && !p.isHealing) {
         p._hSafeAt = now + 250 + (1 - bs) * 900 + rnd() * 200;
         if (rnd() < 0.35 + bs * 0.6) {
             const L = Builds.feetLvl(pz, B);

@@ -19,6 +19,7 @@ import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import { rangeOf } from './Range.js';
 import * as Phase from './Phase.js';
+import * as Endgame from './Endgame.js';
 import * as Calm from './Calm.js';
 import * as Priority from './Priority.js';
 import * as High from './High.js';
@@ -285,7 +286,7 @@ export function raiding(b, g, now) {
 // Brain.act (pelea): el rival está en su cubo justo encima o debajo. Le rompe el techo y cae dentro, o el suelo
 export function vertical(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._ninety || p._mantle || p.inStorm) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match))) return null;
     const dz = zOf(e) - zOf(p), d = hyp(p.x, p.y, e.x, e.y);
     if (Math.abs(dz) <= 2.5 || Math.abs(dz) > 7 || d > 2) return null;
     const m = b.mem.get(e.id);
@@ -298,7 +299,7 @@ export function vertical(match, p, b, g, now) {
 // A su altura: pegarse a su casilla (desde ahí, el boxfight: ai/Boxfight.js)
 export function approach(match, p, b, g, now) {
     const e = g.target;
-    if (!g.siege || !e || !e.alive || e.isKnocked || p._bf || p._ninety || p._mantle || p.inStorm || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
+    if (!g.siege || !e || !e.alive || e.isKnocked || p._bf || p._ninety || p._mantle || (p.inStorm && !Endgame.closing(match)) || Math.abs(zOf(e) - zOf(p)) > 2.5) return null;
     const d = hyp(p.x, p.y, e.x, e.y), m = b.mem.get(e.id);
     if (d > 6 || !m || now - m.t > 3000) return null;
     const s = match.sightBetween(p, e, now);

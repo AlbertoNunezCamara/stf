@@ -10,6 +10,7 @@ import { hands as lookAtPiece } from './ai/Gaze.js';
 import * as Doors from './ai/Doors.js';
 import * as Control from './ai/Control.js';
 import * as Phase from './ai/Phase.js';
+import * as Thrift from './ai/Thrift.js';
 
 export const TILE = 0.5;        // lado de una casilla en unidades de mapa (= 4 m)
 export const LEVEL_H = 4;       // altura de un piso (m)
@@ -1768,7 +1769,7 @@ const sumMats = (p) => (p.materials.wood || 0) + (p.materials.stone || 0) + (p.m
 // Madera para lo rápido (peleas, tarp); ladrillo/metal para cajas de curación y al final de la partida
 export function pickMat(p, purpose, phaseIndex = 0) {
     const m = p.materials || {};
-    const order = purpose === 'box' || (purpose === 'fight' && phaseIndex >= 5)
+    const order = (purpose === 'box' || (purpose === 'fight' && phaseIndex >= 5)) && !Thrift.cool(p)   // (sin nadie que le amenace, madera: ai/Thrift.js)
         ? ['metal', 'stone', 'wood']
         : ['wood', 'stone', 'metal'];
     for (const k of order) if ((m[k] || 0) >= BUILD_COST) return k;
@@ -1855,7 +1856,7 @@ export function think(match, p, now) {
             const dD = danger ? Math.hypot(danger.x - p.x, danger.y - p.y) : 99;
             const holding = goalType === 'PAIR' || (goalType === 'HOLD' && (phase >= 4 || p._holdBox));   // (PAIR: el cubo a medias con su compañero, ai/Pair.js)
             // (aguantando sin nadie cerca, la caja entera solo por encima de su reserva para el final)
-            let nWalls = shotRecently || dD < 3.5 || (holding && (danger || sumMats(p) > (p._matReserve || 0))) || want ? 4 : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
+            let nWalls = shotRecently || (dD < 3.5 && (goalType !== 'DISENGAGE' || dD < 1 || p.isHealing)) || (holding && (danger || sumMats(p) > (p._matReserve || 0))) || want ? (holding && phase <= 4 && !want && !shotRecently && !Thrift.may(match, p, now, 0.5) ? 2 : 4) : dD < 6 ? 2 + (stat(p, 'resources') < 0.5 ? 1 : 0) : 1;
             if (sumMats(p) < 40) nWalls = 1; else if (sumMats(p) < 70) nWalls = Math.min(nWalls, 3);
             for (const dir of order.slice(0, nWalls)) {
                 if (dir === p._duoDir) continue;   // caja doble del dúo: sin pared hacia el compañero (ai/Duo.js)
@@ -1865,6 +1866,7 @@ export function think(match, p, now) {
                 }
             }
             if (nWalls < 4) return;
+            if (holding && phase <= 4 && !p.isHealing && !Thrift.may(match, p, now, 0.5)) return;   // (aguantando sin que nadie le moleste, sin techo)
             // (los flojos, con uno a media distancia: una rampa dentro para asomarse por encima, en vez de techo; ai/Nest.js)
             const far = danger && danger.ref && dD > Nest.FAR && !p.isHealing && Nest.level(p) === 0 ? Nest.build(match, p, danger.ref, now, 'ramp') : false;
             if (far !== false) return;
@@ -1924,7 +1926,7 @@ export function think(match, p, now) {
         const d = Math.hypot(threat.x - p.x, threat.y - p.y);
 
         // 3) CONO DEFENSIVO: el enemigo está encima → techo sobre su casilla
-        if (tz > pz + 3 && d < 2.5) {
+        if (tz > pz + 3 && d < 2.5 && Thrift.may(match, p, now, 0.9)) {
             const lvl = bodyLvl(pz, B) + 1;
             const mat = pickMat(p, 'fight', phase);
             if (mat && !has(match, 'cone', gx, gy, lvl, 0, B) && !has(match, 'floor', gx, gy, lvl, 0, B)) {
@@ -1933,7 +1935,7 @@ export function think(match, p, now) {
         }
 
         // 3b) CONE CAP / PIECE CONTROL: el rival intenta subir por debajo -> cono sobre su cabeza para cortar su subida
-        if (tz < pz + 0.5 && tz > pz - 3.5 && d < 3.2 && skill > 0.48) {
+        if (tz < pz + 0.5 && tz > pz - 3.5 && d < 3.2 && skill > 0.48 && (goalType === 'FIGHT' || goalType === 'THIRD' || Thrift.may(match, p, now, 1.2))) {
             const tgx = tileOf(threat.x), tgy = tileOf(threat.y);
             const tLvl = bodyLvl(tz, B) + 1;
             const mat = pickMat(p, 'fight', phase);
@@ -2088,7 +2090,7 @@ export function think(match, p, now) {
     // 6) TARP ALTO: si va por encima de construcciones, suelo delante para no caerse
     const vmag = Math.hypot(p.vx || 0, p.vy || 0);
     // (si caer no le hace daño y no hay nadie cerca, se deja caer: no gasta materiales por gastar)
-    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && (pz - ground > 9 && (sumMats(p) > (p._matReserve || 0) || knownNear(match, p, 7) || (p.lastThreat && now - (p.lastThreatTime || 0) < 3000)) || (knownNear(match, p, 5) && sumMats(p) > (p._matReserve || 0)))) {   // (muy alto, por debajo de su reserva: solo con alguien cerca; si no, baja con rampas: ai/Height.js)   // (no en los pisos de arriba de una casa)
+    if (pz > ground + 2.5 && vmag > 0.01 && !World.isIndoor(p.x, p.y) && Thrift.may(match, p, now, pz - ground > 9 ? 0.5 : 1)) {   // (muy alto, por debajo de su reserva: solo con alguien cerca; si no, baja con rampas: ai/Height.js)   // (no en los pisos de arriba de una casa)
         const ax = p.x + (p.vx / vmag) * TILE * 0.8, ay = p.y + (p.vy / vmag) * TILE * 0.8;
         const ngx = tileOf(ax), ngy = tileOf(ay), L = feetLvl(pz, B);
         if ((ngx !== gx || ngy !== gy) && !has(match, 'floor', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L, 0, B) && !has(match, 'ramp', ngx, ngy, L - 1, 0, B)) {
@@ -2110,7 +2112,7 @@ export function think(match, p, now) {
         // le vaciaba los materiales para el final)
         const shotAt = p.lastThreat && now - (p.lastThreatTime || 0) < 1500;
         // (sin que le disparen, solo por encima de su reserva para el final)
-        if (e && p._tarpTile !== key && (shotAt || (Math.hypot(e.x - p.x, e.y - p.y) < 4.5 && sumMats(p) > (p._matReserve || 0))) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
+        if (e && p._tarpTile !== key && (shotAt || (Math.hypot(e.x - p.x, e.y - p.y) < 4.5 && Thrift.may(match, p, now))) && World.hasLineOfSight(e.x, e.y, p.x, p.y)) {
             p._tarpTile = key;
             const rotS = stat(p, 'positioning');
             if (Math.random() > 0.30 + skill * 0.45 + rotS * 0.20) return;
