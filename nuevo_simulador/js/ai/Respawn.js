@@ -11,6 +11,7 @@
 //  · Derribado: rematarse uno mismo si nadie le va a levantar a tiempo y le da tiempo a volver.
 // Lo bien que echa la cuenta depende de gameSense y fightPick. A dónde cae al volver: Landing.comeBack.
 // =============================================================================
+import { cutLeftMs } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
 import * as Cloak from '../Cloak.js';
 import * as Reload from '../Reload.js';
@@ -26,10 +27,7 @@ export function toCut(match, now = Date.now()) {
     const R = match.reload, S = match.STORM_CONFIG, i = match.phaseIndex;
     if (!R || R.off) return 0;
     if (i < 0) return Infinity;
-    const el = now - (match.lastPhaseChange || now), ph = S[i];
-    let ms = match.phaseState === 'CLOSING' ? (ph.close || 0) - el : (ph.wait || 0) - el + (ph.close || 0);
-    for (let k = i + 1; k < R.cutPhase; k++) ms += (S[k].wait || 0) + (S[k].close || 0);
-    return Math.max(0, ms / 1000);
+    return cutLeftMs(R, S, i, match.phaseState === 'CLOSING', now - (match.lastPhaseChange || now)) / 1000;
 }
 
 // Solos: cuánto le sobra la vida que se juega (0: nada, o ya sin vidas · 1: mucho), y lo que perdería

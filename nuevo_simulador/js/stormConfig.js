@@ -6,7 +6,7 @@
 //     (los mismos porcentajes para cualquier tamaño de lobby; los mundos antiguos traían { caps, lobby })
 // Match.js usa estas fases en vez de las suyas (buildStorm) y los límites con surgeCaps.
 
-import { getMapType, getMapChar } from './constants_utils.js';
+import { getMapChar } from './constants_utils.js';
 
 // Radio de la tormenta cerrada del todo: menor que 0, para que ni el centro exacto quede a salvo
 export const CLOSED_R = -0.01;
@@ -78,47 +78,79 @@ export function balanceSurge(storm) {
     });
 }
 
-// Una partida al azar con estas fases (misma lógica que Match.updateStormTargets): centro y radio en que
-// acaba cada fase, en unidades de mapa. Para verla en el editor.
-export function simulateStorm(storm, margin = 12) {
-    const land = (x, y) => getMapType(x, y) !== 'WATER' && getMapChar(x, y) !== '0';
-    const nearEdge = (x, y) => x < 10 || x > 90 || y < 10 || y > 90;
-    const out = [];
-    let px = 50, py = 50, pr = 0;
-    storm.forEach((ph, i) => {
-        const R = ph.radius;
-        let tx, ty;
-        if (i === 0) {
-            const minC = Math.max(margin, R), maxC = Math.min(100 - margin, 100 - R);
-            tx = minC + Math.random() * Math.max(0, maxC - minC);
-            ty = minC + Math.random() * Math.max(0, maxC - minC);
-        } else {
-            const kind = phaseKind(ph, i);
-            if (kind === 'inside') {
-                const ang = Math.random() * Math.PI * 2, dist = Math.random() * Math.max(0, pr - R);
-                tx = px + Math.cos(ang) * dist; ty = py + Math.sin(ang) * dist;
-            } else if (kind === 'edge') {
-                const ang = Math.random() * Math.PI * 2;
-                tx = px + Math.cos(ang) * pr; ty = py + Math.sin(ang) * pr;
-            } else {
-                const dist = ph.moveDist || 4, a0 = Math.random() * Math.PI * 2;
-                for (let k = 0; k < 24; k++) {
-                    const ang = a0 + k * Math.PI * 2 / 24;
-                    tx = px + Math.cos(ang) * dist; ty = py + Math.sin(ang) * dist;
-                    if (land(tx, ty) && !nearEdge(tx, ty)) break;
-                }
-            }
-            tx = Math.max(R + 5, Math.min(100 - (R + 5), tx));
-            ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
-            if (kind !== 'moving' && (!land(tx, ty) || nearEdge(tx, ty))) {
-                search: for (let r = 2; r < 25; r += 2) for (let a = 0; a < 12; a++) {
-                    const ang = a / 12 * Math.PI * 2, nx = tx + Math.cos(ang) * r, ny = ty + Math.sin(ang) * r;
-                    if (land(nx, ny) && nx > R && nx < 100 - R && ny > R && ny < 100 - R) { tx = nx; ty = ny; break search; }
-                }
-            }
+// ---------- Dónde caen las zonas ----------
+// land(x, y): ¿es tierra? La del mundo 3D si está listo (Match, editor); si no, la del mapa de letras.
+const charLand = (x, y) => x > 0 && x < 100 && y > 0 && y < 100 && getMapChar(x, y) !== '0';
+
+// El círculo más pequeño en el que cabe la isla: así empieza la tormenta, casi pegada a la costa
+export function coastCircle(land = charLand) {
+    const N = 96, far = Array.from({ length: N }, () => ({ v: -Infinity })), pts = [];
+    for (let y = 0.5; y < 100; y++) for (let x = 0.5; x < 100; x++) if (land(x, y)) pts.push([x, y]);
+    if (pts.length < 50) return { x: 50, y: 50, r: 60 };
+    // (basta con las puntas: la casilla de tierra más lejana en cada dirección)
+    for (let k = 0; k < N; k++) {
+        const c = Math.cos(k * 2 * Math.PI / N), d = Math.sin(k * 2 * Math.PI / N);
+        for (const p of pts) { const v = p[0] * c + p[1] * d; if (v > far[k].v) far[k] = { v, p }; }
+    }
+    let x = 50, y = 50;
+    const last = () => far.reduce((b, q) => Math.hypot(q.p[0] - x, q.p[1] - y) > Math.hypot(b.p[0] - x, b.p[1] - y) ? q : b).p;
+    for (let k = 1; k < 1500; k++) { const p = last(); x += (p[0] - x) / (k + 1); y += (p[1] - y) / (k + 1); }
+    const p = last();
+    return { x, y, r: Math.hypot(p[0] - x, p[1] - y) + 1 };
+}
+let charCoast = null;
+export const startCircle = () => charCoast || (charCoast = coastCircle());
+
+// Hacia dónde va la partida: un punto cualquiera de la isla, sorteado al empezar y que no se enseña a nadie (tampoco
+// a los bots). Las zonas «dentro» caen al azar pero siempre lo contienen: sin esto cada fase tira para un lado, se
+// compensan y casi todas las partidas acaban en medio del mapa.
+export function stormEnd(land = charLand, c = startCircle()) {
+    for (let t = 0; t < 500; t++) {
+        const a = Math.random() * Math.PI * 2, d = c.r * Math.sqrt(Math.random()), x = c.x + Math.cos(a) * d, y = c.y + Math.sin(a) * d;
+        if (land(x, y)) return { x, y };
+    }
+    return { x: c.x, y: c.y };
+}
+
+// Centro de la fase i (>= 1) si la anterior acaba en (px, py) con radio pr. El centro cae en tierra (y cerca del
+// final, con tierra alrededor), pero el círculo puede salirse del mapa: así hay partidas que acaban en la costa.
+export function pickZone(storm, i, px, py, pr, end = null, land = charLand) {
+    const ph = storm[i], R = ph.radius, kind = phaseKind(ph, i), inside = kind === 'inside', room = Math.max(1, Math.min(4, R));
+    const good = (x, y) => {
+        if (!land(x, y)) return false;
+        for (let k = 0; k < 8; k++) if (!land(x + Math.cos(k * Math.PI / 4) * room, y + Math.sin(k * Math.PI / 4) * room)) return false;
+        return true;
+    };
+    const most = inside ? Math.max(0, pr - R) : kind === 'edge' ? pr : ph.moveDist || 4;
+    if (inside && end) for (let t = 0; t < 300; t++) {
+        const a = Math.random() * Math.PI * 2, d = most * Math.sqrt(Math.random()), x = px + Math.cos(a) * d, y = py + Math.sin(a) * d;
+        if (Math.hypot(x - end.x, y - end.y) <= R && good(x, y)) return { x, y };
+    }
+    // (queda muy al borde y al azar no sale: derecho hacia allí, abriendo el ángulo hasta dar con tierra)
+    if (inside && end) {
+        const L = Math.hypot(end.x - px, end.y - py), to = Math.atan2(end.y - py, end.x - px), min = Math.min(most, Math.max(0, L - R));
+        for (let t = 0; t < 200; t++) {
+            const a = to + (Math.random() - 0.5) * t * 0.012, d = min + Math.random() * (most - min), x = px + Math.cos(a) * d, y = py + Math.sin(a) * d;
+            if (good(x, y)) return { x, y };
         }
-        out.push({ x: tx, y: ty, r: R });
-        px = tx; py = ty; pr = R;
-    });
+    }
+    for (let cut = 1; cut > 0.05; cut *= 0.7) {   // (si no hay sitio a esa distancia, algo más cerca)
+        for (let t = 0; t < 40; t++) {
+            const a = Math.random() * Math.PI * 2, d = most * cut * (inside ? Math.sqrt(Math.random()) : 1);
+            const x = px + Math.cos(a) * d, y = py + Math.sin(a) * d;
+            if (good(x, y)) return { x, y };
+        }
+    }
+    return { x: px, y: py };
+}
+
+// Una partida al azar con estas fases: centro y radio en que acaba cada una, en unidades de mapa (la salida, el
+// círculo de la costa). Para verla en el editor y para la simulación rápida.
+export function simulateStorm(storm, land = charLand, coast = startCircle()) {
+    const out = [{ ...coast }], end = stormEnd(land, coast);
+    for (let i = 1; i < storm.length; i++) {
+        const p = out[i - 1];
+        out.push({ ...pickZone(storm, i, p.x, p.y, p.r, end, land), r: storm[i].radius });
+    }
     return out;
 }

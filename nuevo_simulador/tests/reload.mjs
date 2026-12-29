@@ -36,6 +36,13 @@ const wait = (m, s) => Reload.tick(m, s);
 const toPhase = (m, i) => { while (m.phaseIndex < i) m.goToNextPhase(); };
 
 const CUT = World.worldConfig.reload?.cutPhase ?? 5;   // (la que tenga puesta el mapa)
+// Llega el corte: al empezar la fase o, si el mapa lo pide así, cuando su zona empieza a cerrarse
+const toCut = (m) => {
+    m.goToNextPhase();
+    if (!m.reload.rules.cutClosing) return;
+    ok(!m.reload.off, 'durante la espera de esa fase aún se reaparece');
+    m.phaseState = 'CLOSING'; Reload.onPhase(m);
+};
 console.log('Reglas en solos');
 {
     const { m, P } = make(false), [a, b, c, d] = P;
@@ -65,7 +72,7 @@ console.log('Reglas en solos');
     ok(unitsLeft(m) === 15, 'eliminado del todo: ahora sí, top 15');
     toPhase(m, CUT - 1);
     m.processKill(a, c, 'x');
-    m.goToNextPhase();
+    toCut(m);
     ok(m.reload.off && a.extraShield === 100 && a.lives === 0 && c.extraShield === 50 && !b.extraShield, 'corte: vidas a escudo extra');
     wait(m, 5); ok(c.alive && c.extraShield === 50 && c.inventory.slot4?.key === 'CHUG_SPLASH' && c.inventory.rifle.rarity === 'SUPERESPECIAL', 'quien esperaba en el corte vuelve, con su escudo');
     a.shield = 50; a.takeDamage(20, true);
@@ -95,7 +102,7 @@ console.log('Reglas en dúos');
     ok(!c.respawn && m.deadPlayers.includes(c) && m.deadPlayers.includes(c2) && c.globalPlayer.gamesPlayed === 1 && c2.teamRef.matchHistory[0].rank === 8 && unitsLeft(m) === 7, 'caen los dos: eliminados, top 7');
     wait(m, 0.05); ok(a.alive, 'vuelve antes');
     toPhase(m, CUT - 1); m.processKill(b, a, 'x'); ok(a.respawn, 'espera antes del corte');
-    m.goToNextPhase(); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
+    toCut(m); ok(!a.respawn && m.deadPlayers.includes(a) && a2.alive && !a2.extraShield, 'corte: quien espera, fuera; sin escudo extra');
     ok(!m.rebootVans.length, 'sin Reboot Vans');
 }
 

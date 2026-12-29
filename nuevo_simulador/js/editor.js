@@ -15,7 +15,7 @@ import { shootMap, mapHeightAt } from './MapShot3D.js';
 import { MAP_LIFT, drawMap, encodeHeights, mapImageReady } from './mapImage.js';
 import { ICON } from './editorIcons.js';
 import { defaultArea, areaOf, applyAreaEdits, inPoly } from './townAreas.js';
-import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm } from './stormConfig.js';
+import { DEFAULT_STORM, DEFAULT_SURGE, KINDS, phaseKind, surgePct, surgeCaps, balanceSurge, simulateStorm, coastCircle } from './stormConfig.js';
 import { DEFAULT_RELOAD, RELOAD_LIMITS, reloadRules, cutPhaseOf, cutTime } from './reloadRules.js';
 import { applyItemEdits, itemValue, originalValue } from './itemEdits.js';
 import { WEAPONS, ITEMS, RARITIES, ITEM_POOL } from './constants_utils.js';
@@ -996,12 +996,14 @@ async function photoThen(draw) {
 }
 const drawPhoto = (g, x, y, w) => { g.fillStyle = '#0b1220'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); drawMap(g, x, y, w, w, photo || undefined); };
 const PHASE_COLORS = ['#f8fafc', '#7dd3fc', '#38bdf8', '#a78bfa', '#c084fc', '#f472b6', '#fb7185'];
+const dryLand = (x, y) => x > 0 && x < 100 && y > 0 && y < 100 && groundAt(x, y) > 0.3;
+const randomStorm = () => simulateStorm(stormNow(), dryLand, coastCircle(dryLand));   // (con la costa tal como está ahora)
 function drawStormMap(reroll) {
     reroll = reroll === true;
     const cv = $('storm-map');
     if (!cv) return;
-    if (!stormRun || reroll) stormRun = simulateStorm(stormNow());
-    else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => z.r !== stormNow()[i].radius)) stormRun = simulateStorm(stormNow());
+    if (!stormRun || reroll) stormRun = randomStorm();
+    else if (stormRun.length !== stormNow().length || stormRun.some((z, i) => i > 0 && z.r !== stormNow()[i].radius)) stormRun = randomStorm();
     const g = cv.getContext('2d'), k = cv.width / 100;
     drawPhoto(g, 0, 0, cv.width);
     // Fuera de la última zona con espacio, oscuro (la tormenta al final)
@@ -1044,7 +1046,7 @@ const reloadNow = () => reloadRules(cfg.reload);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function reloadDiff(r) {
     const d = reloadRules(null), out = {};
-    for (const k of ['cutPhase', 'glider', 'loot']) if (!same(r[k], d[k])) out[k] = r[k];
+    for (const k of ['cutPhase', 'cutClosing', 'glider', 'loot']) if (!same(r[k], d[k])) out[k] = r[k];
     for (const g of ['solo', 'duo']) for (const f in d[g]) if (r[g][f] !== d[g][f]) (out[g] ||= {})[f] = r[g][f];
     return Object.keys(out).length ? out : null;
 }
@@ -1058,7 +1060,7 @@ function editReload(fn) {
 const at = (o, path) => path.split('.').reduce((q, k) => q?.[k], o);
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 function reloadPage() {
-    const r = reloadNow(), d = reloadRules(null), st = stormNow(), auto = cutPhaseOf({ cutPhase: null }, st), L = RELOAD_LIMITS;
+    const r = reloadNow(), d = reloadRules(null), st = stormNow(), auto = cutPhaseOf({ cutPhase: null }, st), when = { cutClosing: r.cutClosing }, L = RELOAD_LIMITS;
     const orig = (path) => { const v = at(d, path); return v === undefined || v !== null && typeof v === 'object' ? null : v; };
     const cls = (path) => at(r, path) !== (at(d, path) ?? undefined) && !(at(r, path) == null && at(d, path) == null) ? ' changed' : '';
     const tip = (path, extra = '') => { const v = orig(path); return `title="${extra}${cls(path) && v !== null ? `${extra ? ' · ' : ''}De serie: ${esc(v)}` : ''}"`; };
@@ -1066,7 +1068,8 @@ function reloadPage() {
         <input type="number" min="${min}" max="${max}" step="1" data-reload="${path}" value="${at(r, path)}">${unit ? `<em>${unit}</em>` : ''}</label>`;
     const opts = (list, v) => list.map(([k, t]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
     const sel = (path, label, list, v) => `<label class="fld${cls(path)}"><span>${label}</span><select data-reload="${path}">${opts(list, v)}</select></label>`;
-    const phases = st.map((p, i) => [i, `${phaseName(i, st.length)} · ${mmss(cutTime({ cutPhase: i }, st))}`]);
+    const phases = st.map((p, i) => [i, `${phaseName(i, st.length)} · ${mmss(cutTime({ ...when, cutPhase: i }, st))}`]);
+    const starts = st.map((p, i) => [i, `${phaseName(i, st.length)} · ${mmss(cutTime({ cutPhase: i }, st))}`]);   // (el botín, desde que empieza la fase)
     const cut = cutPhaseOf(r, st);
     // (una fase elegida que la tormenta ya no tiene se sigue viendo, para poder cambiarla)
     const withPhase = (list, v) => v == null || v < st.length ? list : [...list, [v, `Fase ${v} (no existe)`]];
@@ -1081,9 +1084,10 @@ function reloadPage() {
             ${it ? n(p + '.count', '', [1, ITEMS[it.key].maxStack || 99], 'uds.') : ''}</div>`;
     };
     return `<div class="el-page items-page reload-page">${NOTE('Reglas del modo Reload: al morir se vuelve a caer del cielo hasta que llega el corte. Los valores de serie se ven al pasar el ratón por un campo cambiado.')}
-        <section class="item-card wide"><header><b>Corte y regreso</b><small>Se deja de reaparecer al empezar «${phaseName(cut, st.length)}», a los ${mmss(cutTime(r, st))}</small>
+        <section class="item-card wide"><header><b>Corte y regreso</b><small>Se deja de reaparecer al empezar ${r.cutClosing ? 'a cerrarse ' : ''}«${phaseName(cut, st.length)}», a los ${mmss(cutTime(r, st))}</small>
             <button class="btn sm ghost" id="reload-reset" ${cfg.reload ? '' : 'disabled'} title="Volver a todas las reglas de serie">${ICON('reset')}Restablecer</button></header>
-            <div class="fields">${sel('cutPhase', 'Fase del corte', withPhase([['', `Automática: la 50/50 (${phaseName(auto, st.length)} · ${mmss(cutTime({ cutPhase: null }, st))})`], ...phases.slice(1)], r.cutPhase), r.cutPhase)}
+            <div class="fields">${sel('cutPhase', 'Fase del corte', withPhase([['', `Automática: la 50/50 (${phaseName(auto, st.length)} · ${mmss(cutTime({ ...when, cutPhase: null }, st))})`], ...phases.slice(1)], r.cutPhase), r.cutPhase)}
+            ${sel('cutClosing', 'Se corta', [['', 'Al empezar la fase'], ['1', 'Al empezar a cerrarse']], r.cutClosing ? '1' : '')}
             ${n('glider', 'El ala se abre sola a', L.glider, 'm', 'Metros sobre el suelo')}</div></section>
         <section class="item-card"><header><b>Solos</b></header><div class="fields">
             ${n('solo.lives', 'Vidas', L.solo.lives, '', 'Veces que se puede reaparecer. También es el máximo que se puede tener')}${n('solo.killLives', 'Vidas por eliminación', L.solo.killLives, '', 'Las que se recuperan con cada baja, sin pasar del máximo')}${n('solo.wait', 'Espera', L.solo.wait, 's')}
@@ -1096,7 +1100,7 @@ function reloadPage() {
             ${n('duo.knock', 'Derribar', L.duo.knock, 's')}${n('duo.kill', 'Eliminar', L.duo.kill, 's')}${n('duo.wipe', 'Dúo entero', L.duo.wipe, 's', 'Además de lo de la baja')}${n('duo.chest', 'Cofre', L.duo.chest, 's')}</div></section>
         <h4 class="wide">Botín al volver <small>vale el último tramo cuya fase ya ha empezado</small>
             <button class="btn sm" id="reload-loot-add" ${r.loot.length > st.length - 1 ? 'disabled' : ''}>${ICON('plus')}Añadir tramo</button></h4>
-        ${r.loot.map((l, i) => `<section class="item-card loot-card"><header>${i ? sel(`loot.${i}.from`, 'Desde', withPhase(phases.filter(([k]) => k > 0 && (k === l.from || !r.loot.some(q => q.from === k))), l.from), l.from) : '<b>Desde el principio</b>'}
+        ${r.loot.map((l, i) => `<section class="item-card loot-card"><header>${i ? sel(`loot.${i}.from`, 'Desde', withPhase(starts.filter(([k]) => k > 0 && (k === l.from || !r.loot.some(q => q.from === k))), l.from), l.from) : '<b>Desde el principio</b>'}
             ${i ? `<span class="row-btns"><button class="ib" data-loot-del="${i}" title="Quitar este tramo">${ICON('trash')}</button></span>` : ''}</header>
             <div class="fields">${[['wood', 'madera'], ['stone', 'piedra'], ['metal', 'metal']].map(([k, img]) => n(`loot.${i}.${k}`, `<img src="img/items/${img}.png" alt="${img}">`, L.loot.mat, '', img[0].toUpperCase() + img.slice(1))).join('')}</div>
             ${gunRow(i, 'rifle', 'RIFLE', 'Fusil')}${gunRow(i, 'shotgun', 'SHOTGUN', 'Escopeta')}
@@ -1105,6 +1109,7 @@ function reloadPage() {
 function setReload(path, value) {
     editReload(r => {
         const ks = path.split('.'), k = ks.pop();
+        if (path === 'cutClosing') { r.cutClosing = value === '1'; return; }
         if (path === 'cutPhase') { r.cutPhase = value === '' ? null : +value; return; }
         if (k === 'rarity') {   // (elegir «Ninguno» quita el arma)
             const slot = ks.pop(), l = at(r, ks.join('.'));

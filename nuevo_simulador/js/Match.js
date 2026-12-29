@@ -30,7 +30,7 @@ import * as Cloak from './Cloak.js';
 import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
-import { phaseKind, CLOSED_R } from './stormConfig.js';
+import { phaseKind, CLOSED_R, coastCircle, startCircle, stormEnd, pickZone } from './stormConfig.js';
 import { matchStorm, matchSurgeLimits } from './matchRules.js';
 import { landedAt } from './spotPairs.js';
 import { placeMapBuilds } from './mapBuilds.js';
@@ -46,6 +46,11 @@ function spotsOf(a, b) {
 // Pasos a medias (los que se reparten entre imágenes) y hasta cuándo se da por hecho que alguien dibuja la partida.
 // Fuera de la partida: ni se guardan ni se mandan a los invitados
 const parts = new WeakMap(), drawn = new WeakMap();
+
+const worldLand = (x, y) => x > 0 && x < 100 && y > 0 && y < 100 && !World.isWater(x, y) && World.heightAt(x, y) > 0.3;
+// (el círculo de la costa se calcula una vez por mapa)
+let coastOf = null, coastNow = null;
+const worldCoast = (land) => { if (coastOf !== World.water) { coastNow = coastCircle(land); coastOf = World.water; } return coastNow; };
 
 export class Match {
     constructor(id, globalPlayers, allTournamentPlayers, scoring, returnToQueueCallback, rebootMode = false, teams = null, reload = false) {
@@ -140,19 +145,21 @@ export class Match {
         if (reload) Reload.setup(this);   // modo Reload: se muere y se vuelve (Reload.js)
 
         this.zoneHistory = [{ x: 50, y: 50 }]; // Track all centers for DeadZone calculation
-        this.MAP_MARGIN = 12; // Adjusted margin
 
         // Battle Bus State
         this.bus = makeBus();                       // recorrido y dónde se puede saltar (bus.js)
 
         // Storm State
+        // Empieza casi pegada a la costa. Hacia dónde va la partida no va en storm: eso se manda a los demás en línea
+        const land = this._land(), coast = land ? worldCoast(land) : startCircle();
+        this._stormEnd = stormEnd(land, coast);
         this.storm = {
-            prevX: 50, prevY: 50,
-            x: 50, y: 50,
-            targetX: 50, targetY: 50,
-            prevRadius: 100,
-            radius: 100,
-            targetRadius: 100
+            prevX: coast.x, prevY: coast.y,
+            x: coast.x, y: coast.y,
+            targetX: coast.x, targetY: coast.y,
+            prevRadius: coast.r,
+            radius: coast.r,
+            targetRadius: coast.r
         };
 
         // Init Logic
@@ -316,11 +323,9 @@ export class Match {
         this.storm.targetRadius = config.radius;
 
         if (this.phaseIndex === 0) {
-            // First circle must be fully inside Map Bounds (0-100)
-            const R = config.radius, minC = Math.max(this.MAP_MARGIN, R);
-            const maxC = Math.min(100 - this.MAP_MARGIN, 100 - R);
-            this.storm.targetX = minC + Math.random() * (maxC - minC);
-            this.storm.targetY = minC + Math.random() * (maxC - minC);
+            // (la salida no cierra: el círculo de la costa se queda donde está)
+            this.storm.targetX = this.storm.x;
+            this.storm.targetY = this.storm.y;
         } else {
             // (el que ya estaba decidido desde la fase anterior: es lo que enseñan los Vigías, vigias.js)
             const a = this.storm.after, t = a && a.phase === this.phaseIndex ? a : this.pickZone(this.phaseIndex, this.storm.prevX, this.storm.prevY, this.storm.prevRadius);
@@ -333,62 +338,10 @@ export class Match {
         st.after = nx ? { phase: this.phaseIndex + 1, radius: nx.radius, ...this.pickZone(this.phaseIndex + 1, stays ? st.prevX : st.targetX, stays ? st.prevY : st.targetY, stays ? st.prevRadius : st.targetRadius) } : null;
     }
 
-    // Centro de la zona de la fase i (>= 1) si la anterior acaba en (px, py) con radio pr
-    pickZone(i, px, py, pr) {
-        const config = this.STORM_CONFIG[i], R = config.radius;
-        let tx, ty;
-        const kind = config.kind || phaseKind(config, i);
-        if (kind === 'inside') {
-            // Phases 1-3: Safe zones (center inside previous circle)
-            const maxOffset = Math.max(0, pr - R);
-            const ang = Math.random() * Math.PI * 2;
-            const dist = Math.random() * maxOffset;
-            tx = px + Math.cos(ang) * dist;
-            ty = py + Math.sin(ang) * dist;
-        } else if (kind === 'edge') {
-            // Phase 4: 50/50 Zone (center is exactly on the edge of current safe zone)
-            const ang = Math.random() * Math.PI * 2;
-            const dist = pr; // Center on the edge
-            tx = px + Math.cos(ang) * dist;
-            ty = py + Math.sin(ang) * dist;
-        } else {
-            // Phases 5+: Moving Zones: el centro se desplaza siempre la misma distancia (moveDist);
-            // se prueba en varias direcciones hasta caer en tierra lejos del borde del mapa
-            const dist = config.moveDist || 4, a0 = Math.random() * Math.PI * 2;
-            for (let i = 0; i < 24; i++) {
-                const ang = a0 + i * Math.PI * 2 / 24;
-                tx = px + Math.cos(ang) * dist;
-                ty = py + Math.sin(ang) * dist;
-                if (getMapType(tx, ty) !== 'WATER' && getMapChar(tx, ty) !== '0' && !this.isNearMapEdge(tx, ty)) break;
-            }
-        }
-
-        // STricter Water Clamp: We REALLY don't want water centers
-        tx = Math.max(R + 5, Math.min(100 - (R + 5), tx));
-        ty = Math.max(R + 5, Math.min(100 - (R + 5), ty));
-
-        // Intensive land finding
-        if (kind !== 'moving' && (getMapType(tx, ty) === 'WATER' || this.isNearMapEdge(tx, ty))) {
-            for (let r = 2; r < 25; r += 2) {
-                let found = false;
-                for (let a = 0; a < 12; a++) {
-                    let ang = (a / 12) * Math.PI * 2;
-                    let nx = tx + Math.cos(ang) * r;
-                    let ny = ty + Math.sin(ang) * r;
-                    // USER REQUEST: Storm center cannot be '0' (Deep Water)
-                    if (getMapType(nx, ny) !== 'WATER' && getMapChar(nx, ny) !== '0' && nx > R && nx < 100 - R && ny > R && ny < 100 - R) {
-                        tx = nx; ty = ny; found = true; break;
-                    }
-                }
-                if (found) break;
-            }
-        }
-        return { x: tx, y: ty };
-    }
-
-    isNearMapEdge(x, y) {
-        return x < 10 || x > 90 || y < 10 || y > 90;
-    }
+    // Centro de la zona de la fase i (>= 1) si la anterior acaba en (px, py) con radio pr (stormConfig.js)
+    pickZone(i, px, py, pr) { return pickZone(this.STORM_CONFIG, i, px, py, pr, this._stormEnd, this._land()); }
+    // Tierra firme del mundo 3D; sin él (undefined), la del mapa de letras
+    _land() { return World.ready && World.water ? worldLand : undefined; }
 
     // Duos: "unidades" vivas = equipos con al menos un miembro vivo (no jugadores sueltos).
     // Fuera de Duos equivale exactamente a alivePlayers.length (comportamiento Solo intacto).
@@ -580,6 +533,7 @@ export class Match {
                     this.phaseState = 'CLOSING';
                     this.lastPhaseChange = now;
                     this.log(`Tormenta cerrándose - ${this.getPhaseName()}`, "system");
+                    if (this.reload) Reload.onPhase(this);
                 } else {
                     this.goToNextPhase();
                 }

@@ -21,7 +21,7 @@ import * as Reload from '../Reload.js';
 import { badgeHtml, paintBadge } from './pointsBadge.js';
 import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
-import { unitsLeft } from '../reloadRules.js';
+import { unitsLeft, cutReached, cutLeftMs } from '../reloadRules.js';
 import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml, itemRarity } from './names.js';
 import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
@@ -1132,12 +1132,9 @@ export class PlayView extends Viewer3D {
 
     // Segundos hasta el corte de Reload (null: ya pasó o aún no hay fase)
     cutLeft(match) {
-        const R = match.reload, st = match.STORM_CONFIG, i = match.phaseIndex;
-        if (!R || R.off || i < 0 || i >= R.cutPhase || !st[i]) return null;
-        const el = Date.now() - match.lastPhaseChange;
-        let t = match.phaseState === 'WAITING' ? st[i].wait - el + st[i].close : st[i].close - el;
-        for (let k = i + 1; k < R.cutPhase; k++) t += st[k].wait + st[k].close;
-        return Math.max(0, t / 1000);
+        const R = match.reload, st = match.STORM_CONFIG, i = match.phaseIndex, closing = match.phaseState === 'CLOSING';
+        if (!R || R.off || i < 0 || !st[i] || cutReached(R, i, closing)) return null;
+        return cutLeftMs(R, st, i, closing, Date.now() - match.lastPhaseChange) / 1000;
     }
 
     // Modo Reload (match.reload): vidas en solos, escudo extra tras el corte, espera para reaparecer,

@@ -7,6 +7,7 @@ const gun = (rarity, ammo) => ({ rarity, ammo });   // ammo: balas en total, con
 
 export const DEFAULT_RELOAD = {
     cutPhase: null,          // fase en la que se acaban las reapariciones; null: la primera 50/50 de la tormenta
+    cutClosing: false,       // false: al empezar esa fase · true: cuando su zona empieza a cerrarse (tras la espera)
     glider: 30,              // m del suelo a los que el ala se abre sola
     solo: {
         lives: 2,            // veces que se puede reaparecer
@@ -54,6 +55,7 @@ const tier = (l) => ({
 export function reloadRules(ed) {
     const r = {
         cutPhase: ed?.cutPhase == null ? null : num(ed.cutPhase, null, ...LIMITS.cutPhase),
+        cutClosing: ed?.cutClosing === true,
         glider: num(ed?.glider, DEFAULT_RELOAD.glider, ...LIMITS.glider),
         solo: group('solo', ed?.solo),
         duo: group('duo', ed?.duo),
@@ -76,7 +78,23 @@ export function cutPhaseOf(rules, storm) {
 export const lootFor = (rules, phase) => rules.loot.filter(l => l.from <= phase).pop() || rules.loot[0];
 
 // Segundos hasta el corte desde que empieza la partida (para textos)
-export const cutTime = (rules, storm) => storm.slice(0, cutPhaseOf(rules, storm)).reduce((s, ph) => s + ph.wait + ph.close, 0) / 1000;
+export const cutTime = (rules, storm) => {
+    const c = cutPhaseOf(rules, storm);
+    return (storm.slice(0, c).reduce((s, ph) => s + ph.wait + ph.close, 0) + (rules.cutClosing ? storm[c].wait : 0)) / 1000;
+};
+
+// En la partida (R = match.reload): ¿ha llegado ya el corte?, y ms que faltan (el: ms que lleva en este estado)
+export const cutReached = (R, i, closing) => i > R.cutPhase || (i === R.cutPhase && (!R.rules.cutClosing || closing));
+export function cutLeftMs(R, storm, i, closing, el) {
+    if (cutReached(R, i, closing)) return 0;
+    const ph = storm[i];
+    let ms = (closing ? ph.close || 0 : ph.wait || 0) - el;
+    if (i === R.cutPhase) return Math.max(0, ms);   // (solo falta que empiece a cerrarse)
+    if (!closing) ms += ph.close || 0;
+    for (let k = i + 1; k < R.cutPhase; k++) ms += (storm[k].wait || 0) + (storm[k].close || 0);
+    if (R.rules.cutClosing) ms += storm[R.cutPhase].wait || 0;
+    return Math.max(0, ms);
+}
 
 // Puestos que quedan por repartir: jugadores (en dúos, equipos) que siguen en la partida. Quien espera para volver
 // (p.respawn) también cuenta: su muerte no le sube el puesto a nadie. Vale para la copia del invitado online

@@ -16,7 +16,7 @@
 // =============================================================================
 import { World } from './World.js';
 import { getMapChar } from './constants_utils.js';
-import { reloadRules, cutPhaseOf, lootFor } from './reloadRules.js';
+import { reloadRules, cutPhaseOf, cutReached, lootFor } from './reloadRules.js';
 import * as Loot from './Loot.js';
 import * as Stamina from './Stamina.js';
 import { BUS_ALT, FALL } from './play/Human.js';
@@ -112,10 +112,10 @@ export function tick(match, dtSec) {
     }
 }
 
-// Empieza una fase: ¿se acaban las reapariciones?
+// Empieza una fase, o su zona empieza a cerrarse: ¿se acaban las reapariciones?
 export function onPhase(match) {
     const R = match.reload;
-    if (R.off || match.phaseIndex < R.cutPhase) return;
+    if (R.off || !cutReached(R, match.phaseIndex, match.phaseState === 'CLOSING')) return;
     R.off = true;
     match.log('Se acabaron las reapariciones', 'system');
     for (const p of match.participants) {
