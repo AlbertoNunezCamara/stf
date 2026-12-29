@@ -191,7 +191,7 @@ export const WEAPONS = {
         name: "Fusil de Asalto",
         type: "RIFLE",
         range: 7,
-        fireRate: 3,
+        fireRate: 3.6,
         chest: 0.3,
         stats: {
             COMUN: { dmg: 18, dps: 120, hs: 1.5 },
@@ -222,18 +222,18 @@ export const WEAPONS = {
         name: "Pistola Carpetazo",
         type: "PISTOL",
         range: 7,
-        fireRate: 2.25,         // tiros por segundo
+        fireRate: 1.5,          // tiros por segundo
         spread: 0.1,
         recoilH: 0.65,
         ads: 0.15,
         equip: 0.25,            // (como el fusil)
         chest: 0.3,
         stats: {
-            COMUN: { dmg: 48, dps: 108, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },
-            ESPECIAL: { dmg: 50, dps: 112.5, hs: 1.85, build: 42, reload: 2.31, recoil: 5.25 },
-            SUPERESPECIAL: { dmg: 53, dps: 119.3, hs: 1.85, build: 44, reload: 2.2, recoil: 5 },
-            EPICO: { dmg: 56, dps: 126, hs: 1.85, build: 46, reload: 2.09, recoil: 4.75 },
-            LEGENDARIO: { dmg: 58, dps: 130.5, hs: 1.85, build: 48, reload: 1.98, recoil: 4.5 }
+            COMUN: { dmg: 48, dps: 72, hs: 1.85, build: 40, reload: 2.42, recoil: 5.5 },
+            ESPECIAL: { dmg: 50, dps: 75, hs: 1.85, build: 42, reload: 2.31, recoil: 5.25 },
+            SUPERESPECIAL: { dmg: 53, dps: 79.5, hs: 1.85, build: 44, reload: 2.2, recoil: 5 },
+            EPICO: { dmg: 56, dps: 84, hs: 1.85, build: 46, reload: 2.09, recoil: 4.75 },
+            LEGENDARIO: { dmg: 58, dps: 87, hs: 1.85, build: 48, reload: 1.98, recoil: 4.5 }
         }
     }
 };
@@ -241,6 +241,7 @@ export const WEAPONS = {
 export const ITEMS = {
     MINI_SHIELD: {
         key: "MINI_SHIELD",
+        rarity: "ESPECIAL",
         name: "Mini Escudo",
         type: "HEAL_SHIELD",
         healAmount: 20,
@@ -250,6 +251,7 @@ export const ITEMS = {
     },
     BIG_SHIELD: {
         key: "BIG_SHIELD",
+        rarity: "SUPERESPECIAL",
         name: "Escudo Grande",
         type: "HEAL_SHIELD",
         healAmount: 60,
@@ -259,6 +261,7 @@ export const ITEMS = {
     },
     MEDKIT: {
         key: "MEDKIT",
+        rarity: "ESPECIAL",
         name: "Botiquín",
         type: "HEAL_HP",
         healAmount: 100,
@@ -268,6 +271,7 @@ export const ITEMS = {
     },
     BANDAGE: {
         key: "BANDAGE",
+        rarity: "COMUN",
         name: "Vendaje",
         type: "HEAL_HP",
         healAmount: 30,
@@ -277,6 +281,7 @@ export const ITEMS = {
     },
     CHUG_SPLASH: {
         key: "CHUG_SPLASH",
+        rarity: "SUPERESPECIAL",
         name: "Salpicón Saludable",
         type: "HEAL_BOTH",            // 20 en total: primero vida y lo que sobre, escudo
         radius: 5,                    // m: cura igual a todo el que esté dentro, sea del equipo que sea
@@ -287,12 +292,22 @@ export const ITEMS = {
     },
     SHOCKWAVE: {
         key: "SHOCKWAVE",
+        rarity: "LEGENDARIO",
         name: "Granada de Choque",
         type: "UTILITY",
         radius: 5,                    // m: también impulsa a todo el que esté dentro
         breakDist: 7,                 // m de vuelo en los que rompe lo que cruza; después choca
         maxStack: 6,
         timeToUse: 200
+    },
+    CLOAK: {                          // (Cloak.js)
+        key: "CLOAK",
+        rarity: "EPICO",
+        name: "Bruma de Bolsillo",
+        type: "UTILITY",
+        duration: 10000,              // ms invisible, si no dispara ni le dan
+        maxStack: 5,
+        timeToUse: 0
     }
 };
 
@@ -301,13 +316,16 @@ export const CHEST_CHANCES = [
     { type: "ITEM", chance: 0.40 }
 ];
 
+// El consumible de un cofre sale por rareza: legendario 5 %, épico 15 %, superespecial 25 %, especial 30 % y común 25 %.
+// Dentro de cada rareza se lo reparten los que hay
 export const ITEM_POOL = [
-    { name: "MINI_SHIELD", chance: 0.35 },
-    { name: "BIG_SHIELD", chance: 0.20 },
-    { name: "CHUG_SPLASH", chance: 0.15 },
-    { name: "SHOCKWAVE", chance: 0.10 },
-    { name: "MEDKIT", chance: 0.10 },
-    { name: "BANDAGE", chance: 0.10 }
+    { name: "MINI_SHIELD", chance: 0.22 },
+    { name: "MEDKIT", chance: 0.08 },
+    { name: "BANDAGE", chance: 0.25 },
+    { name: "BIG_SHIELD", chance: 0.14 },
+    { name: "CHUG_SPLASH", chance: 0.11 },
+    { name: "CLOAK", chance: 0.15 },
+    { name: "SHOCKWAVE", chance: 0.05 }
 ];
 
 // Duos: nombres de los spots que tienen una Reboot Van en su centro (para reanimar a un

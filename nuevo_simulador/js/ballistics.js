@@ -18,7 +18,7 @@ export function rifleFalloff(m) {
 export const PISTOL_M = 275;
 export const pistolFalloff = (m) => 1 - 0.1 * Math.max(0, Math.min(1, (m - 75) / (PISTOL_M - 75)));
 // Cuándo disparó p por última vez, para la espera entre tiros. Cada arma lleva la suya (p._shotAt), así que ir a otra y
-// volver no acorta la de la pistola (2,25 tiros por segundo). Los bots usan para fusil y escopeta la del último tiro, sea de lo que
+// volver no acorta la de la pistola (1,5 tiros por segundo). Los bots usan para fusil y escopeta la del último tiro, sea de lo que
 // sea (lastShotTime), salvo que fuera de pistola: su espera no tiene por qué frenar a las demás
 export const lastShot = (p, type) => {
     const at = p._shotAt || {};

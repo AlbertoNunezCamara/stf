@@ -93,6 +93,9 @@
 .ph-bars { position: absolute; left: 18px; bottom: 44px; width: 280px; display: flex; flex-direction: column; gap: 5px; }
 .ph-bar { position: relative; height: 20px; background: rgba(0,0,0,0.55); border-radius: 4px; overflow: hidden; }
 .ph-bar div { height: 100%; transition: width 0.15s; }
+.ph-bar.cl { height: 18px; }
+.ph-bar.cl span { line-height: 18px; font-size: 0.72rem; }
+.ph-bar.cl div { background: linear-gradient(90deg, #7c3aed, #a78bfa); transition: none; }
 .ph-bar.st { height: 10px; }
 .ph-bar.st div { background: linear-gradient(90deg, #eab308, #fde047); transition: none; }
 .ph-bar.st.spent div { background: #f97316; }

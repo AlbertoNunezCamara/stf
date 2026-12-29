@@ -136,7 +136,7 @@ export class EventSounds {
             if (e === p) continue;
             const a = e._ammo || {}, r = e._reloadUntil || {};
             const s = { heal: !!e.isHealing, rl: ['RIFLE', 'SHOTGUN', 'PISTOL'].map(t => [t, a[t + '_r'] || r[t] || 0]).filter(k => k[1] > now).map(k => k[0] === 'SHOTGUN' ? k[0] + k[1] : k[0])[0] || null,   // (la escopeta suena con cada cartucho)
-                sw: !!e.isShockwaving, ko: !!e.isKnocked, swing: e._swingAt || 0 };
+                sw: !!e.isShockwaving, veil: e.cloakAt || 0, ko: !!e.isKnocked, swing: e._swingAt || 0 };
             const o = this.st.get(e.id);
             this.st.set(e.id, s);
             if (!o) continue;
@@ -146,6 +146,7 @@ export class EventSounds {
             if (!hear || e.inBus || e.isFlying) continue;
             const d = hyp(e.x - p.x, e.y - p.y);
             if (s.sw && !o.sw && d < R.shock) { Sound.shockFar(0.7 / (1 + d * 0.45), pan(e.x, e.y)); if (this.seen) this.seen('shock', e, e.x, e.y, 0.7 / (1 + d * 0.45)); }
+            if (s.veil > o.veil && d < 2.5) { const v = 0.4 / (1 + d); Sound.cloak(true, v, pan(e.x, e.y)); if (this.seen) this.seen('shock', e, e.x, e.y, v); }
             if (d > R.pick || n >= 4) continue;
             const swing = e.isHuman ? s.swing > o.swing : e.isFarming && !e.isKnocked && this.can('pick' + e.id, now, 620);
             if (swing) {

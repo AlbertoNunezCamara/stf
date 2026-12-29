@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { FxView } from './Fx3D.js';
 import { ShotsView } from './Shots3D.js';
 import { RebootVansView } from './RebootVans3D.js';
+import * as Cloak from './Cloak.js';
 import { ChestsView, FloorLootView, lootWarmGroup } from './Loot3D.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D.js';
@@ -116,6 +117,12 @@ function makeHeldItems() {
     items.MINI_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.BIG_SHIELD = potion(0.1, 0.28, '#38bdf8');
     items.CHUG_SPLASH = potion(0.15, 0.3, '#22d3ee');
+    // Bruma de bolsillo: frasco redondo con pera de perfume
+    const mist = new THREE.Group(), ball = (r, x, y, z, m) => { const b = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), m); b.position.set(x, y, z); return b; };
+    const brass = itemMat('#f59e0b', { metalness: 0.5, roughness: 0.35 });
+    mist.add(ball(0.15, 0, 0, 0.14, itemMat('#7c3aed', { emissive: '#7c3aed', emissiveIntensity: 0.5, transparent: true, opacity: 0.85 })),
+        box(0.08, 0.08, 0.12, 0, 0, 0.32, brass), ball(0.075, 0.17, 0, 0.36, brass));
+    items.CLOAK = mist;
     // Modo construcción: plano azul translúcido
     const plan = new THREE.Group();
     plan.add(box(0.6, 0.6, 0.04, 0, 0, 0.3, itemMat('#56c8ff', { transparent: true, opacity: 0.7, emissive: '#1e90ff', emissiveIntensity: 0.5 })));
@@ -132,10 +139,24 @@ function makeHeldItems() {
 
 // El arma de ese tipo que lleva, esté en el hueco que esté (la pistola puede ir donde el fusil o en cualquier otro)
 const gunOf = (inv, kind) => Object.values(inv || {}).find(e => e && e.type === kind) || null;
+// Personaje transparente mientras es invisible: se le cambian los materiales y luego se le devuelven los suyos
+const GHOST = new THREE.MeshStandardMaterial({ color: '#c4b5fd', emissive: '#7c3aed', emissiveIntensity: 0.25, transparent: true, opacity: 0.28, depthWrite: false });
+const isGhost = (m) => m === GHOST || (Array.isArray(m) && m[0] === GHOST);
+function ghost(group) {
+    group.traverse(o => {
+        if (!o.isMesh || isGhost(o.material) || o.material.visible === false) return;   // (el muñeco de cajas, ya oculto, sigue oculto)
+        o.userData.solid = o.material;
+        o.material = Array.isArray(o.material) ? o.material.map(() => GHOST) : GHOST;
+    });
+}
+function unghost(group) {
+    group.traverse(o => { if (o.isMesh && isGhost(o.material) && o.userData.solid) o.material = o.userData.solid; });
+}
 // ¿Qué tiene en la mano ahora mismo? (lo deduce del estado de la simulación)
 function heldItemOf(p, now) {
     if (p.isKnocked || p.carrying != null || p.isFlying || p.inBus) return null;
     if (p.isHealing && p.activeHealItem) return p.activeHealItem.info?.key || 'MEDKIT';
+    if (p.cloakAt && now - p.cloakAt < 500) return 'CLOAK';
     const inv = p.inventory || {};
     const recent = (t, ms) => t && now - t < ms;
     const shotgun = gunOf(inv, 'SHOTGUN'), long = gunOf(inv, 'RIFLE') ? 'RIFLE' : gunOf(inv, 'PISTOL') ? 'PISTOL' : null;
@@ -901,6 +922,7 @@ export class Viewer3D {
         for (const a of this.actors.values()) {
             const p = a.p;
             const visible = p.alive && !p.inBus;
+            const veil = this.veil(a, visible ? this.veilOf(p, now) : 0);   // 1: transparente · 2: no se le ve
             // Vuelve a la partida (Reload: cae del cielo en otro sitio): aparece allí, sin deslizarse desde donde murió
             const again = (a.backAt || 0) !== (p.respawnedAt || 0);
             if (a.placed && a.wasAlive && (!p.alive || again) && !(!p.alive && this.startDeath(a, match))) this.spawnDeathEffect(a.pos);
@@ -924,10 +946,10 @@ export class Viewer3D {
                 continue;
             }
             if (!a.still) resetArms(a, p.isKnocked);
-            a.group.visible = visible;
+            a.group.visible = visible && veil < 2;
             // La "caja" abstracta solo sin el mundo 3D de la IA (con él, la caja son piezas reales)
             a.box.visible = visible && !!p.isBoxed && !World.ready;
-            a.healRing.visible = visible && !!p.isHealing;
+            a.healRing.visible = a.group.visible && !!p.isHealing;
             if (!visible) continue;
             const heldKey = a.heldKey;
             this.updateHeldItem(a, p, now);   // antes de animar: la postura depende de lo que lleva
@@ -1058,6 +1080,18 @@ export class Viewer3D {
 
             drawLabel(a.label, p, p.id === this.followId, !!(match.stormSurge && match.stormSurge.status && match.stormSurge.status !== 'INACTIVE'));
         }
+    }
+
+    // Invisible (Cloak.js): los espectadores lo ven transparente; jugando, solo él y su equipo (PlayView.veilOf)
+    veilOf(p, now) { return p.cloakAt && Cloak.left(p, now) > 0 ? 1 : 0; }
+    veil(a, v) {
+        if (v !== (a.veiled || 0)) {
+            if (a.placed && !a.dying) this.spawnPuff(a.pos);   // (al desvanecerse y al volver se ve una nubecilla)
+            if (!v || v === 2) unghost(a.group);
+            a.veiled = v;
+        }
+        if (v === 1) ghost(a.group);   // (en cada fotograma: puede cambiar de arma o de skin)
+        return v;
     }
 
     updateHeldItem(a, p, now) {
@@ -1401,6 +1435,14 @@ export class Viewer3D {
         mesh.position.set(pos.x, pos.y + 0.3, pos.z);
         const beam = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false }));
         beam.position.set(pos.x, pos.y + 1, pos.z);
+        this.scene.add(mesh, beam);
+        this.effects.push({ mesh, beam, t: 0, grow: true });
+    }
+
+    spawnPuff(pos) {
+        const mat = () => new THREE.MeshBasicMaterial({ color: '#c4b5fd', transparent: true, opacity: 0.4, depthWrite: false });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), mat()), beam = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), mat());
+        mesh.position.set(pos.x, pos.y + 0.5, pos.z); beam.position.set(pos.x, pos.y + 1.2, pos.z);
         this.scene.add(mesh, beam);
         this.effects.push({ mesh, beam, t: 0, grow: true });
     }

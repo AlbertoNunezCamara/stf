@@ -61,9 +61,10 @@ const taste = (p) => { const x = Math.sin((Number(p.id) || 1) * 78.233) * 43758.
 export function value(p, w) {
     const st = (k) => stat(p, k), late = ((p.brain && p.brain.ctx && p.brain.ctx.phase) || 0) >= 5;
     let v = Math.log(output(w, 0.5 + st('build') + (late ? 0.5 : 0)));   // (el que más construye, más veces la saca; y al final, todos)
+    v += Math.log(1 + (0.1 + st('aim') * 0.2) * (WEAPONS[w.type].stats[w.rarity].hs - 1));   // (a la cabeza, la pistola hace bastante más)
     if (w.type !== 'PISTOL') return v + Math.log(SPRAY);
-    v += (st('aim') - 0.6) * 0.45 + (st('composure') - 0.5) * 0.2 + taste(p);
-    v += Object.values(p.inventory || {}).some(e => e && e.type === 'SHOTGUN') ? 0.08 : -0.3;
+    v += (st('aim') - 0.6) * 0.15 + (st('composure') - 0.5) * 0.1 + taste(p);
+    v += Object.values(p.inventory || {}).some(e => e && e.type === 'SHOTGUN') ? 0.02 : -0.3;
     if (((p.ammoReserve || {}).RIFLE || 0) < 40) v += 0.12;
     const m = p.teammate;
     if (m && m.alive && held(m)) v += typeOf(m) === 'PISTOL' ? -0.15 : 0.15;
@@ -115,5 +116,5 @@ export const shotNoise = (p, w) => ({ weapon: w.type, last: w.type === 'PISTOL' 
 // Con la pistola, los que saben esperan a tener la mira encima (on: Aim.onTarget) en vez de tirar una de sus cinco balas
 export function holdShot(p, on, since) {
     const care = stat(p, 'composure') * 0.5 + stat(p, 'aim') * 0.5;
-    return since < 250 + care * 250 && on < 0.15 + care * 0.45;
+    return since < 600 + care * 350 && on < 0.15 + care * 0.45;
 }

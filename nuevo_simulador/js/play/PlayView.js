@@ -9,7 +9,7 @@ import { Viewer3D, poseUpper, SWING_MS } from '../Viewer3D.js';
 import { GUNS, isGun, poseWeapon, reloadProgress, aimedMuzzle } from '../Weapons3D.js';
 import { S, HALF, groundAt, terrainAt, biomeAt, roadAt, BIOME, POI_VISUAL_SCALE, toWorldX, toWorldZ, waterSurfaceAt, SEA_LEVEL } from '../Terrain3D.js';
 import { MAP_LIFT, MAP_TOP, mapPhoto } from '../mapImage.js';
-import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS } from '../constants_utils.js';
+import { SPOT_COORDS, SPOTS, CITY_AREAS, WEAPONS, ITEMS } from '../constants_utils.js';
 import { World } from '../World.js';
 import { stormClosed } from '../stormConfig.js';
 import { DEATH_MS } from '../DeathDrone3D.js';
@@ -22,11 +22,12 @@ import { badgeHtml, paintBadge } from './pointsBadge.js';
 import { toastQueue } from './pointsToast.js';
 import * as Sound from './Sound.js';
 import { unitsLeft } from '../reloadRules.js';
-import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml } from './names.js';
+import { ITEM_NAMES, ITEM_ICONS, RARITY, MAT_NAMES, itemIconHtml, itemRarity } from './names.js';
 import { openLook } from '../lookPicker.js';
 import * as Controls from './controls.js';
 import * as Loot from '../Loot.js';
 import * as Stamina from '../Stamina.js';
+import * as Cloak from '../Cloak.js';
 import { LoadingScreen } from './LoadingScreen.js';
 import { canDrop } from '../bus.js';
 
@@ -135,6 +136,12 @@ export class PlayView extends Viewer3D {
     }
 
     // Tu muñeco (de pie y en el suelo) lo anima updateActors de aquí, no el visor
+    // Los rivales invisibles no se dibujan mientras juegas (tampoco cuando miras a tu compañero o esperas a reaparecer)
+    veilOf(p, now) {
+        const v = super.veilOf(p, now), me = this.human();
+        if (!v || !me || (this.spectating && !this.mateCam && !this.waitCam)) return v;
+        return Cloak.hides(p, me, now) ? 2 : v;
+    }
     posedByView(p) { return !this.spectating && p === this.human(); }
 
     ownActor() { const p = !this.spectating && this.human(); return p ? this.actors.get(p.id) : null; }
@@ -924,6 +931,7 @@ export class PlayView extends Viewer3D {
                 <div class="ph-fin" data-el="fin"></div>
                 <div class="ph-lives" data-el="lives"></div>
                 <div class="ph-bars">
+                    <div class="ph-bar cl" data-el="cl" style="display:none"><div data-el="clb"></div><span data-el="cltxt"></span></div>
                     <div class="ph-bar st" data-el="st" style="display:none"><div data-el="stb"></div></div>
                     <div class="ph-bar xs" data-el="xs" style="display:none"><div data-el="xsb"></div><span data-el="xstxt"></span></div>
                     <div class="ph-bar sh"><div data-el="sh"></div><span data-el="shtxt"></span></div>
@@ -952,7 +960,7 @@ export class PlayView extends Viewer3D {
         this.hudInfo = q('info');
         this.hudPlay = q('play');
         this.el = {};
-        for (const n of ['st', 'stb', 'pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
+        for (const n of ['cl', 'clb', 'cltxt', 'st', 'stb', 'pick', 'nums', 'block', 'hx', 'reload', 'ammo', 'vig', 'dmg', 'info', 'surge', 'cross', 'hit', 'prompt', 'heal', 'healbar', 'healtxt', 'note', 'feed', 'map', 'sh', 'shtxt', 'hp', 'hptxt', 'mats', 'hotbar', 'lock', 'pts', 'ptsfeed', 'pinmk', 'bigmap', 'bigcv', 'bmhint', 'bmtop', 'mapzone', 'stormwarn', 'mate', 'watch', 'reboot', 'farm', 'elim', 'elimbig', 'death', 'sounds', 'wait', 'rnote', 'fin', 'lives', 'xs', 'xsb', 'xstxt']) this.el[n] = q(n);
         this.mapCtx = this.el.map.getContext('2d');
         this.bigCtx = this.el.bigcv.getContext('2d');
         // Mapa grande: clic pone el marcador (o lo quita si pinchas encima); clic derecho lo quita;
@@ -1292,7 +1300,7 @@ export class PlayView extends Viewer3D {
             return `Pulsa ${k} para coger ${what} (sueltas ${esc(ITEM_NAMES[h.type || h.key] || h.key)}${h.rarity ? ' ' + esc((RARITY[h.rarity] || RARITY.COMUN).name.toLowerCase()) : ''})`;
         };
         if (l.type === 'ITEM') {
-            return swap(`${esc(ITEM_NAMES[l.name] || l.name)} ×${l.count}`);
+            return swap(`<span style="color:${itemRarity(l.name).color}">${esc(ITEM_NAMES[l.name] || l.name)}</span> ×${l.count}`);
         }
         const r = RARITY[l.rarity] || RARITY.COMUN;
         return swap(`<span style="color:${r.color}">${esc(ITEM_NAMES[l.type])} ${esc(r.name.toLowerCase())}</span>`);
@@ -1396,9 +1404,9 @@ export class PlayView extends Viewer3D {
             if (it && (it.type || it.key)) {
                 const k = it.type || it.key;
                 const r = it.rarity && (RARITY[it.rarity] || RARITY.COMUN);
-                col = r ? r.color : '#94a3b8';
+                col = (r || itemRarity(k)).color;
                 body = `<span class="ic">${itemIconHtml(k)}</span><span class="nm">${esc(ITEM_NAMES[k] || k)}</span>`
-                    + `<span class="sb">${r ? esc(r.name) : 'Consumible'}</span>`
+                    + `<span class="sb">${esc((r || itemRarity(k)).name)}</span>`
                     + `<span class="qty">${r ? `${Loot.magOf(p, it)}<small>/${res[Loot.ammoType(k)] || 0}</small>` : '×' + it.count}</span>`;
                 full = true;
             }
@@ -1487,6 +1495,10 @@ export class PlayView extends Viewer3D {
             this._wantAt = now;
             if (String(p.slotWant || ',,,,') !== String(Controls.slotWants())) Human.setSlotWant(p, Controls.slotWants());
         }
+        // Invisible: lo que le queda
+        const veil = Cloak.left(p, now);
+        this.el.cl.style.display = veil ? '' : 'none';
+        if (veil) { this.el.clb.style.width = (veil / ITEMS.CLOAK.duration * 100).toFixed(1) + '%'; this.el.cltxt.textContent = `Invisible · ${Math.ceil(veil / 1000)} s`; }
         // Estamina: solo mientras se gasta o se rellena
         const en = Stamina.left(p), tired = en < Stamina.MAX && p.alive && p.isHuman;
         this.el.st.style.display = tired ? '' : 'none';
@@ -1528,7 +1540,7 @@ export class PlayView extends Viewer3D {
                     if (it.rarity) {
                         col = (RARITY[it.rarity] || RARITY.COMUN).color;
                         sub = p.held === s && Human.isReloading(p, k) && !Human.MAGS[k].shell ? '⟳ recargando' : `${Loot.magOf(p, it)} · ${Loot.ammoOf(p)[Loot.ammoType(k)] || 0}`;
-                    } else sub = `×${it.count}`;
+                    } else { col = itemRarity(k).color; sub = `×${it.count}`; }
                 }
             }
             return `<div class="ph-slot ${p.held === s ? 'on' : ''}" style="border-color:${col};${col !== '#475569' ? `background:linear-gradient(180deg, ${col}33, rgba(15,23,42,0.85))` : ''}">
@@ -1803,6 +1815,8 @@ export class PlayView extends Viewer3D {
             if (p.inStorm) Sound.stormEnter(); else Sound.stormExit();
         }
         ev.storm = !!p.inStorm;
+        if (Cloak.left(p) > 0 !== !!ev.veil && p.alive) Sound.cloak(Cloak.left(p) > 0);
+        ev.veil = Cloak.left(p) > 0;
         if (p.isShockwaving && !ev.shock) Sound.shockwave();
         ev.shock = !!p.isShockwaving;
         // Final de la partida

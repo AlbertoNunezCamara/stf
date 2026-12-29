@@ -1056,10 +1056,7 @@ export class MatchPlayer {
         // 2. Try empty slot
         for (let s of slots) {
             if (!this.inventory[s]) {
-                let initialCount = 1;
-                if (itemKey === 'BANDAGE') initialCount = 4;
-                else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
-                else if (itemKey === 'SHOCKWAVE') initialCount = 2;
+                const initialCount = Loot.startCount(itemKey);
 
                 this.inventory[s] = { key: itemKey, count: initialCount };
                 return;
@@ -1072,7 +1069,7 @@ export class MatchPlayer {
             let score = 0;
             const bases = {
                 'BIG_SHIELD': 80, 'CHUG_SPLASH': 85, 'MINI_SHIELD': 75,
-                'SHOCKWAVE': 70, 'MEDKIT': 60, 'BANDAGE': 25 // Bandages are very low priority
+                'SHOCKWAVE': 70, 'CLOAK': 75, 'MEDKIT': 60, 'BANDAGE': 25 // Bandages are very low priority
             };
             score = bases[key] || 50;
 
@@ -1088,7 +1085,7 @@ export class MatchPlayer {
                 if (i.type === "UTILITY") hasMobility = true;
             });
 
-            if (key === 'SHOCKWAVE' && !hasMobility) score += 60;
+            if ((key === 'SHOCKWAVE' || key === 'CLOAK') && !hasMobility) score += 60;
             if (key === 'MEDKIT' && !hasHP) score += 30; // Moderated bonus
             if (key === 'BANDAGE' && !hasHP) score += 10; // Very small bonus for bandages
             if (info.type === "HEAL_SHIELD" && !hasShield) score += 40;
@@ -1109,10 +1106,7 @@ export class MatchPlayer {
         }
 
         if (worstSlot) {
-            let initialCount = 1;
-            if (itemKey === 'BANDAGE') initialCount = 4;
-            else if (itemKey === 'MINI_SHIELD' || itemKey === 'CHUG_SPLASH') initialCount = 3;
-            else if (itemKey === 'SHOCKWAVE') initialCount = 2;
+            const initialCount = Loot.startCount(itemKey);
 
             this.inventory[worstSlot] = { key: itemKey, count: initialCount };
         }
@@ -1154,6 +1148,7 @@ export class MatchPlayer {
                 case 'MEDKIT': return clamp01(count / 3) * 70;
                 case 'BANDAGE': return clamp01(count / 4) * 40;
                 case 'SHOCKWAVE': return clamp01(count / 6) * 90;
+                case 'CLOAK': return clamp01(count / 5) * 90;
                 default: return 0;
             }
         };

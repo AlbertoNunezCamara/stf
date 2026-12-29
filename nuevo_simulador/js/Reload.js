@@ -234,7 +234,7 @@ export function comeBack(match, p) {
     p.y = p.finalTargetY = p.targetY = at.y;
     p._land = null; p._landChest = null; p._landingSnapped = false;
     giveLoot(match, p);
-    Stamina.reset(p);
+    Stamina.reset(p); p.cloakAt = 0;
     if (p.isHuman) {
         p.held = 'PICKAXE'; p._switchAt = now;
         p._drop = null; p._manualFly = true; p._landingSnapped = true;

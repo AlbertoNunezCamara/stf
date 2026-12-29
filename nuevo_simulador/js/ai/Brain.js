@@ -443,7 +443,7 @@ function surgeNeed0(match, p) {
     return clamp((0.35 - margin / 150) * (0.4 + soon * 0.6), -0.3, 0.6) * (0.6 + st(p, 'survival') * 0.6);
 }
 
-const healCount = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && p.inventory[s].key !== 'SHOCKWAVE' ? p.inventory[s].count || 0 : 0), 0);
+const healCount = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && Loot.isHeal(p.inventory[s].key) ? p.inventory[s].count || 0 : 0), 0);
 const hasGun = (p) => !!(p.inventory.rifle || p.inventory.shotgun);
 const weaponQ = (p) => typeof p.calculateLootQuality === 'function' ? p.calculateLootQuality() : 0.4;
 
