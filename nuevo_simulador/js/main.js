@@ -456,7 +456,7 @@ const _HEAL_IMG = {
     'BANDAGE': _getImg('img/Consumibles/Vendaje.jpg'),
     'CHUG_SPLASH': _getImg('img/Consumibles/Salpicón Saludable.jpg'),
     'SHOCKWAVE': _getImg('img/Consumibles/Granada de Choque.jpg'),
-    'CLOAK': _getImg('img/items/bruma.svg'),
+    'CLOAK': _getImg('img/items/bruma.png'),
 };
 // Rarity border colors
 const _RARITY_COLOR = {
@@ -603,7 +603,7 @@ LOOT_IMAGES.ITEMS.MEDKIT.src = 'img/Consumibles/Botiquín.jpg';
 LOOT_IMAGES.ITEMS.BANDAGE.src = 'img/Consumibles/Vendaje.jpg';
 LOOT_IMAGES.ITEMS.CHUG_SPLASH.src = 'img/Consumibles/Salpicón Saludable.jpg';
 LOOT_IMAGES.ITEMS.SHOCKWAVE.src = 'img/Consumibles/Granada de Choque.jpg';
-LOOT_IMAGES.ITEMS.CLOAK.src = 'img/items/bruma.svg';
+LOOT_IMAGES.ITEMS.CLOAK.src = 'img/items/bruma.png';
 
 const miniShieldImage = LOOT_IMAGES.ITEMS.MINI_SHIELD;
 

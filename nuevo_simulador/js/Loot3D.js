@@ -10,7 +10,7 @@ import { ITEMS } from './constants_utils.js';
 const RARITY_COL = { COMUN: '#cbd5e1', ESPECIAL: '#22c55e', SUPERESPECIAL: '#3b82f6', EPICO: '#a855f7', LEGENDARIO: '#f59e0b' };
 const ITEM_IMG = {
     RIFLE: 'rifle', SHOTGUN: 'shotgun', PISTOL: 'pistola.webp', MINI_SHIELD: 'mini_shield', BIG_SHIELD: 'big_shield',
-    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave', CLOAK: 'bruma.svg',
+    MEDKIT: 'medkit', BANDAGE: 'bandage', CHUG_SPLASH: 'chug_splash', SHOCKWAVE: 'shockwave', CLOAK: 'bruma.png',
 };
 // Munición y materiales: [dibujo, ancho / alto de la imagen]
 const PILE_IMG = {
