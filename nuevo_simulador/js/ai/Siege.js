@@ -225,8 +225,11 @@ function choose(match, p, b, now, H) {
             - (own ? 0.14 : 0) - (d / 7) * 0.2 - Targets.focusOn(match, e, p, now) * 0.1 - (hp < 110 ? 0.3 : hp < 150 ? 0.08 : 0);
         // (los que eligen bien miran lo que cuesta tirar esa pared)
         if (!own) v -= clamp((Targets.wallSecs(p, s.piece, d) - 1.2) / 3) * 0.2 * (0.4 + wit);
-        if (!late && !(heal || est < 100)) continue;
-        v -= still * (way || est < 60 ? 0.15 : 0.5);
+        // (a un humano encajado se le aprieta también a mitad de partida: ai/Harass.js, prey)
+        const hum = Harass.prey(e);
+        if (!late && !hum && !(heal || est < 100)) continue;
+        if (hum) v += late ? 0.2 : 0.45;
+        v -= still * (hum ? 0.3 : 1) * (way || est < 60 ? 0.15 : 0.5);
         v += (rnd() - 0.5) * 0.25;
         if (v > bv) { bv = v; best = { m, e, d, heal, est, way, storm, cut, own }; }
     }
@@ -274,7 +277,9 @@ export function goals(match, p, b, c, add, now, H) {
         const open = now - ((e._sp && e._sp.t) || 0) < 1500;           // (le acaban de romper una pared)
         const win = (heal ? 0.32 : 0) + (rel ? 0.24 : 0) + (dr ? 0.3 : 0) + (open ? 0.1 : 0) + (est < 60 ? 0.38 : est < 100 ? 0.26 : est < 150 ? 0.08 : 0);
         // (el que construye mejor que casi todos no necesita que se despiste: le toma la pared y edita)
-        const bold = d < 2 && hp >= 150 ? clamp((L - 0.45) / 0.55) * (0.5 + agr * 0.5) : 0;
+        const hum = Harass.prey(e);
+        if (!hum && !late && !on) continue;                             // (entre bots, solo en el final)
+        const bold = hum && d < 2.5 && hp >= 140 ? clamp((L - 0.45) / 0.55) * (0.5 + agr * 0.5) : 0;
         if (win < 0.08 && need < 0.5 && bold < 0.2 && !on) continue;
         let near = 0;
         for (const o of b.mem.values()) if (o !== m && o.ref.alive && !o.ref.isKnocked && o.by !== 'intuición' && now - o.t < 3000 && (p.team == null || o.ref.team !== p.team) && hyp(o.x, o.y, e.x, e.y) < 3) near++;
@@ -283,7 +288,7 @@ export function goals(match, p, b, c, add, now, H) {
         let v = 0.28 + (on ? 0.35 : 0) + win + bold * 0.25 + need * 0.3 + L * 0.3 + agr * 0.18 + clamp((hp - est) / 200, -0.3, 0.3) * 0.5 + (p.inventory.shotgun ? 0.08 : -0.3)
             - near * (0.03 + pick * 0.06) - M.calm * 0.35 * easy + M.press * 0.25 - urg * 0.4 - (Phase.roomy(match) ? Calm.peace(match, p, now) * 0.4 * easy : 0) - (d / 5) * 0.15 - (H.edge(e.x, e.y) < 7000 ? 0.3 : 0);
         // (se decide: solo o casi solo en su caja, él entero, con materiales y mejor constructor. Va, no se lo queda pensando)
-        if (!on && near < 2 && hp >= 140 && hp > est - 20 && c.mats >= 100 && H.edge(e.x, e.y) > 9000 && Pulse.held(p, 'raid' + e.id, clamp(L * 0.45 + agr * 0.2 + win * 0.6 - near * 0.2 - 0.12), 5000, now)) v += 0.45;
+        if (hum && !on && near < 2 && hp >= 140 && hp > est - 20 && c.mats >= 100 && H.edge(e.x, e.y) > 9000 && Pulse.held(p, 'raid' + e.id, clamp(L * 0.45 + agr * 0.2 + win * 0.6 - near * 0.2), 5000, now)) v += 0.45;
         if (on && in0 && H.edge(e.x, e.y) > 3500 && d < 2.6) v = Math.max(v, 1.15 + agr * 0.15 + L * 0.1 - clamp((100 - hp) / 60) * 0.3);
         if (v > bv) { bv = v; best = { e, m, heal, rel, dr, est, need, dz }; }
     }

@@ -5,7 +5,9 @@
 //  · Bien puesto: cuanto mejor coloca y elige las peleas, más lo hace y mejor escoge a quién.
 //  · Mal puesto y bueno: nada, su sitio es lo primero (ai/Priority.js).
 //  · Mal puesto y de poca media: se pone a disparar igual cuando tendría que estar rotando. Es un error suyo.
-// Trata igual a un bot que al jugador, solo cuenta con el que está viendo, y no se juntan más de tres con el mismo.
+// Aprieta más a los humanos que a los bots (`prey`; decisión del usuario): entre bots, todo esto adelantaba muertes y
+// dejaba menos gente viva en las últimas zonas. Solo cambia a quién elige y cuánto insiste: ni puntería, ni daño, ni
+// ver más. Solo cuenta con el que está viendo, y no se juntan más de tres con el mismo (con un bot, uno).
 // La ráfaga la lleva ai/Siege.js: b.siege = { id, mode: 'rota', cut, until }.
 // =============================================================================
 import * as Builds from '../Builds.js';
@@ -22,6 +24,8 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const hyp = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const dbg = (k) => { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; };
 const CROWD = 3;                                                     // a la vez con el mismo, como mucho
+// ¿Es de los que hay que apretar? (el jugador y los invitados de una sala)
+export const prey = (e) => !!e.isHuman;
 const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const skill = (p) => clamp(st(p, 'positioning') * 0.35 + st(p, 'gameSense') * 0.25 + st(p, 'fightPick') * 0.25 + st(p, 'aggression') * 0.15);
 
@@ -49,7 +53,7 @@ export function choose(match, p, b, now, H) {
     if (!well && !bad) return null;
     const k = skill(p), reach = 8 + (bad ? 1 : k * 5), moving = Phase.isMoving(match), z = match.storm;
     // (con media partida por delante, con cabeza; en el final, dejar pasar a uno es quedarse sin sitio)
-    const push = bad ? 0 : stg < 3 ? -0.3 : stg < 4 ? -0.12 : 0.12;
+    const push = bad ? 0 : stg < 3 ? -0.3 : stg < 4 ? -0.12 : 0.12, pushH = 0.2 + (stg < 3 ? 0 : 0.12);
     // (los demás que le tienen a tiro: ponerse a disparar es enseñarse a ellos; el que elige bien lo mira)
     let eyes = 0;
     for (const m of b.mem.values()) { const o = m.ref; if (o && o.alive && !o.isKnocked && m.by !== 'intuición' && now - m.t < 4000 && (p.team == null || o.team !== p.team) && hyp(m.x, m.y, p.x, p.y) < 5) eyes++; }
@@ -60,18 +64,19 @@ export function choose(match, p, b, now, H) {
         if (!e || !e.alive || e.isKnocked || e.pendingDeath || e.inBus || e.isFlying || (p.team != null && e.team === p.team) || !m.seenT || now - m.seenT > 700 || Cloak.hides(e, p, now)) continue;
         // (rotando: se mueve y aún no está donde tiene que estar)
         const v = Math.hypot(e.vx || 0, e.vy || 0) * 20, d = hyp(p.x, p.y, e.x, e.y);
-        if (v < 0.25 || d < 1 || d > reach || (!moving && hyp(e.x, e.y, z.targetX, z.targetY) < z.targetRadius * 0.7)) continue;   // (o está entrando por la raya)
+        if (v < 0.25 || d < 1 || d > reach + (prey(e) ? 2 : 0) || (!moving && hyp(e.x, e.y, z.targetX, z.targetY) < z.targetRadius * 0.7)) continue;   // (o está entrando por la raya)
         const s = match.sightBetween(p, e, now);
         if (!s.visible || (s.piece && s.piece.static)) continue;
         const own = s.piece && Builds.isMine(s.piece, p);
         if (own && st(p, 'build') < 0.35) continue;                    // (no sabe abrir su pared para asomarse)
-        if (Targets.focusOn(match, e, p, now) >= CROWD) continue;
+        const hum = prey(e), max = hum ? CROWD : 1;
+        if (Targets.focusOn(match, e, p, now) >= max) continue;
         let n = 0;
-        for (const q of match.alivePlayers) if (q !== p && at(q, now) === e.id && ++n >= CROWD) break;
-        if (n >= CROWD) continue;
+        for (const q of match.alivePlayers) if (q !== p && at(q, now) === e.id && ++n >= max) break;
+        if (n >= max) continue;
         const est = m.hpEst != null ? m.hpEst : 170, late = H.edge(e.x, e.y) < 8000 ? 1 : 0;
-        const w = (bad ? 0.5 : 0.3 + k * 0.5) + push + (b.harassed === e.id ? 0.2 : 0) + late * 0.15 + (est < 120 ? 0.15 : 0) + (s.piece ? 0 : 0.12) + (e.shootTarget && e.shootTarget !== p ? 0.08 : 0)
-            - (d / 10) * 0.25 - n * 0.12 - (own ? 0.08 : 0) - (hp < 130 ? 0.15 : 0) - Math.min(0.35, shown) - Calm.peace(match, p, now) * (bad ? 0 : 0.15) + (rnd() - 0.5) * 0.15;
+        const w = (bad ? 0.5 : 0.3 + k * 0.5) + (hum ? pushH : push - 0.35) + (b.harassed === e.id ? 0.2 : 0) + late * 0.15 + (est < 120 ? 0.15 : 0) + (s.piece ? 0 : 0.12) + (e.shootTarget && e.shootTarget !== p ? 0.08 : 0)
+            - (d / 10) * 0.25 - n * 0.12 - (own ? 0.08 : 0) - (hp < 130 ? 0.15 : 0) - Math.min(0.35, shown) * (hum ? 0.5 : 1) - Calm.peace(match, p, now) * (bad || hum ? 0 : 0.15) + (rnd() - 0.5) * 0.15;
         if (w > bv) { bv = w; best = { e, s, late }; }
     }
     if (!best || rnd() > bv) return null;
@@ -91,6 +96,6 @@ export function keep(match, p, K, e, now) {
         if (K.hp - life(p) > 75 - k * 35) return false;
     }
     const v = Math.hypot(e.vx || 0, e.vy || 0) * 20, passing = v > 0.2 && (Phase.isMoving(match) || hyp(e.x, e.y, z.targetX, z.targetY) > z.targetRadius * 0.65);
-    if (passing && K.until - now < 400 && now - K.t0 < 2500 + k * 3500) K.until = now + 400;
+    if (passing && K.until - now < 400 && now - K.t0 < (prey(e) ? 3500 + k * 4500 : 1500 + k * 1500)) K.until = now + 400;
     return true;
 }
