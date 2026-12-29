@@ -15,6 +15,7 @@
 
 import { unitsLeft } from '../reloadRules.js';
 import * as Builds from '../Builds.js';
+import * as Loot from '../Loot.js';
 import { World } from '../World.js';
 import { BODY } from '../ballistics.js';
 import { rangeOf } from './Range.js';
@@ -35,7 +36,7 @@ const zOf = (p) => typeof p.z === 'number' ? p.z : World.heightAt(p.x, p.y);
 const life = (p) => (p.hp || 0) + (p.shield || 0) + (p.extraShield || 0);
 const dbg = (k) => { const D = globalThis.__bfDbg; if (D) D[k] = (D[k] || 0) + 1; };
 const GOALS = new Set(['ROTATE', 'HOLD', 'IDLE', 'SURGE_POS', 'FARM', 'REGROUP', 'PAIR', 'PAIRBOX', 'WATCH']);
-const healsOf = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && p.inventory[s].key !== 'SHOCKWAVE' ? p.inventory[s].count || 0 : 0), 0);
+const healsOf = (p) => ['slot3', 'slot4', 'slot5'].reduce((n, s) => n + (p.inventory[s] && Loot.isHeal(p.inventory[s].key) ? p.inventory[s].count || 0 : 0), 0);
 
 function say(b, now, text) {
     if (b.siegeSaid && now - b.siegeSaid < 5000) return;

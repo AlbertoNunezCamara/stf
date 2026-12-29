@@ -860,7 +860,7 @@ function resetItems(prefix) {
     if (JSON.stringify(before) === JSON.stringify(itemEd)) return;
     applyItemEdits(itemEd); pushUndo({ items: before }); saveSoon(); renderPage();
 }
-const ITEM_IMG = (key) => key === 'PISTOL' ? 'img/items/pistola.webp' : `img/items/${key.toLowerCase()}.png`;
+const ITEM_IMG = (key) => key === 'PISTOL' ? 'img/items/pistola.webp' : key === 'CLOAK' ? 'img/items/bruma.svg' : `img/items/${key.toLowerCase()}.png`;
 const RARITY_KEYS = Object.keys(RARITIES);
 // Campo numérico (o de texto) de una ruta; marcado si no es el original
 function field(path, label, o = {}) {
@@ -881,7 +881,7 @@ function weaponsPage() {
                 <td>${field(`weapons.${k}.stats.${r}.dmg`, '')}</td><td>${field(`weapons.${k}.stats.${r}.dps`, '', { unit: '/s' })}</td><td>${field(`weapons.${k}.stats.${r}.hs`, '', { step: 0.05 })}</td></tr>`).join('')}
             </tbody></table></section>`).join('')}</div>`;
 }
-const HEAL_FIELDS = [['healAmount', 'Cura', { unit: 'pts' }], ['maxCap', 'Tope', { unit: 'pts' }], ['maxStack', 'Máx. en la ranura'], ['timeToUse', 'Tiempo de uso', { unit: 'ms', step: 50 }], ['radius', 'Radio', { unit: 'm', step: 0.5 }], ['breakDist', 'Rompe en', { unit: 'm', step: 0.5 }]];
+const HEAL_FIELDS = [['healAmount', 'Cura', { unit: 'pts' }], ['maxCap', 'Tope', { unit: 'pts' }], ['maxStack', 'Máx. en la ranura'], ['timeToUse', 'Tiempo de uso', { unit: 'ms', step: 50 }], ['radius', 'Radio', { unit: 'm', step: 0.5 }], ['breakDist', 'Rompe en', { unit: 'm', step: 0.5 }], ['duration', 'Dura', { unit: 'ms', step: 500 }]];
 const HEAL_TYPES = { HEAL_SHIELD: 'Escudo', HEAL_HP: 'Vida', HEAL_BOTH: 'Vida y escudo', UTILITY: 'Utilidad' };
 function healsPage() {
     return `<div class="el-page items-page">${NOTE('Cuánto cura cada objeto, cuánto tarda y cuántos caben en una ranura.')}

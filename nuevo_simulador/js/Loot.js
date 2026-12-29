@@ -22,6 +22,7 @@ export const MAG_SIZE = { RIFLE: 30, SHOTGUN: 5, PISTOL: 5 };
 // Los bots siguen con su arma larga en rifle, la escopeta en shotgun y lo demás en slot3-5.
 export const SLOTS = ['rifle', 'shotgun', 'slot3', 'slot4', 'slot5'];
 export const isWeapon = (t) => !!WEAPONS[t];
+export const isHeal = (key) => !!ITEMS[key] && ITEMS[key].type !== 'UTILITY';
 // Munición de reserva que gasta cada arma (la pistola, la del fusil)
 export const ammoType = LongGun.ammoOf;
 // Un arma de ese tipo que lleve, esté en el hueco que esté
@@ -62,6 +63,7 @@ export function startCount(key) {
     if (key === 'BANDAGE') return 4;
     if (key === 'MINI_SHIELD' || key === 'CHUG_SPLASH') return 3;
     if (key === 'SHOCKWAVE') return 2;
+    if (key === 'CLOAK') return 5;
     return 1;
 }
 

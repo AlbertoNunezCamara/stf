@@ -11,6 +11,7 @@ import { canDrop, mustDrop } from '../bus.js';
 import * as Builds from '../Builds.js';
 import * as Loot from '../Loot.js';
 import * as Stamina from '../Stamina.js';
+import * as Cloak from '../Cloak.js';
 import * as Carry from '../Carry.js';
 import * as Reload from '../Reload.js';
 import * as LongGun from '../ai/LongGun.js';
@@ -24,7 +25,7 @@ export const HUMAN_ID = 999999;          // id del jugador humano en partidas y 
 export { MAGS };                         // cargadores (ballistics.js: también los de los bots)
 // Lo que tarda en recargarse un arma (ms): la pistola, según su rareza
 export const reloadMs = (w) => { const s = WEAPONS[w.type].stats[w.rarity]; return s && s.reload ? s.reload * 1000 : MAGS[w.type].reload; };
-const FIRE_RATE = { RIFLE: 3.5, SHOTGUN: 0.9 };         // disparos por segundo (la pistola: WEAPONS.PISTOL.fireRate)
+const FIRE_RATE = { RIFLE: 4, SHOTGUN: 0.9 };         // disparos por segundo (la pistola: WEAPONS.PISTOL.fireRate)
 const rateOf = (t) => FIRE_RATE[t] || WEAPONS[t].fireRate;
 const EQUIP_MS = { RIFLE: 250, SHOTGUN: 350 };               // al sacar el arma, lo que tarda en poder disparar (la pistola: WEAPONS.PISTOL.equip)
 export const equipMs = (t) => WEAPONS[t].equip ? WEAPONS[t].equip * 1000 : EQUIP_MS[t];
@@ -1271,6 +1272,11 @@ function useItem(match, p, slot, ray, now) {
     if (!it || p.isHealing) return;
     const info = ITEMS[it.key];
     if (!info) return;
+    if (it.key === 'CLOAK') {
+        if (Cloak.left(p, now)) return note(p, 'Ya eres invisible');
+        Cloak.use(p, now);
+        return;
+    }
     if (it.key === 'SHOCKWAVE') {
         const { dir } = aimFrom(match, p, ray, now);
         const L = Math.hypot(dir[0], dir[2]) || 1;

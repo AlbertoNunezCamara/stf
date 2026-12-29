@@ -26,6 +26,7 @@ import * as Mags from './ai/Mags.js';
 import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
+import * as Cloak from './Cloak.js';
 import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
@@ -1062,6 +1063,7 @@ export class Match {
     // ¿Se ven a y b? Relieve real con la altura de cada uno (pueden estar sobre construcciones),
     // y la primera construcción que haya en medio (que no oculta, pero para las balas).
     sightBetween(a, b, now) {
+        if (b.cloakAt && Cloak.hides(b, a, now)) return { visible: false, piece: null };   // (invisible)
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
         const hb = b.isKnocked ? BODY.chestDown : b.crouch ? BODY.chestLow : BODY.chest; // agachado (bots) o derribado: apunta más bajo
@@ -1699,6 +1701,7 @@ export class Match {
             return;
         }
         if (finalDamage > 0) {
+            Cloak.reveal(attacker);   // (pegar con el pico también descubre)
             defender.lastAttacker = attacker;
             defender._shot = { by: attacker.id, dist: dist * 8, head, dmg: finalDamage, w: attacker.isHuman && attacker.held === 'PICKAXE' ? 'PICKAXE' : attacker.lastWeaponUsed, at: now };   // (m; para las estadísticas de la baja y su aviso)
             defender.lastDamageTime = now;
