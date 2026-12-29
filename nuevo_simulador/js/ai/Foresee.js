@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // Nadie sabe dónde saldrá la próxima zona, pero el que juega mucho conoce las reglas: después de la
 // pequeña viene la del borde (50/50), después se mueve siempre la misma distancia, y nunca acaba
-// en el agua ni pegada al final del mapa. Con eso no se adivina: se coloca donde le venga bien salga
+// en el agua (en la costa sí: stormConfig.pickZone). Con eso no se adivina: se coloca donde le venga bien salga
 // lo que salga (ni le pille al otro lado, ni tenga que cruzar con todos), con poca gente al lado
 // y mejor en alto. Y como ya sabe que habrá que moverse, sale antes que los demás.
 // Solo usa reglas y mapa (nunca la zona futura). Depende de gameSense, positioning y preparation.
@@ -31,13 +31,15 @@ function nextZones(match, x, y, R) {
     const i = match.phaseIndex + 1, C = match.STORM_CONFIG[i];
     if (!C) return null;
     const kind = phaseKind(C, i), r = Math.max(0, C.radius || 0);
-    const dist = kind === 'moving' ? C.moveDist || 4 : kind === 'edge' ? R : Math.max(0, R - r) * 0.5;
+    // (las de «dentro» caen en cualquier punto que quepa: más veces lejos del centro que cerca)
+    const most = Math.max(0, R - r), rings = kind === 'moving' ? [C.moveDist || 4] : kind === 'edge' ? [R] : [most * 0.45, most * 0.85];
     // (el agua, la del mundo 3D: getMapType solo se rellena en el simulador; en Jugar y en la simulación
     // rápida decía que todo era agua y nadie elegía sitio)
-    const at = [];
-    for (let k = 0; k < N; k++) {
+    const land = (u, v) => u > 0 && u < 100 && v > 0 && v < 100 && !World.isWater(u, v) && getMapChar(u, v) !== '0';
+    const at = [], room = Math.max(1, Math.min(4, r));   // (y con tierra alrededor)
+    for (const dist of rings) for (let k = 0; k < N; k++) {
         const a = k * Math.PI * 2 / N, cx = x + Math.cos(a) * dist, cy = y + Math.sin(a) * dist;
-        if (cx < 10 || cx > 90 || cy < 10 || cy > 90 || World.isWater(cx, cy) || getMapChar(cx, cy) === '0') continue;
+        if (!land(cx, cy) || !land(cx + room, cy) || !land(cx - room, cy) || !land(cx, cy + room) || !land(cx, cy - room)) continue;
         at.push({ x: cx, y: cy });
     }
     return at.length ? { r, at } : null;

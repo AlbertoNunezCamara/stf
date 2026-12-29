@@ -245,10 +245,21 @@ function choose(match, p, s, died, alt) {
     const need = ph <= 1 ? 1 : ph <= 3 ? 0.6 : 0.12;               // (al final, el botín ya viene puesto)
     const sg = Surge.situation(match, p), hunt = sg.band === 'below' || (sg.on && sg.band === 'near');   // (le hace falta dar balas)
     const st = match.storm, eyeZ = 0.4 + s * 0.7;
+    const T0 = air(from.x, from.y), path = [0, 1, 2, 3, 4].map(i => Reload.zoneIn(match, T0 * i / 4));   // (la zona, mientras baja)
     // Lo que tiene de malo un sitio (s de más)
     const cost = (x, y) => {
         const t = air(x, y), z = Reload.zoneIn(match, t + 25), out = hyp(x, y, z.x, z.y) - (z.r - 1);
         let v = out > 0 ? 4 + out * (2.5 + (st.dmgConfig || 1) * 0.5) : 0;
+        // Y la vida que se deja antes: bajando por la tormenta y saliendo de ella a pie si cae fuera (con la zona
+        // desplazándose, un sitio que luego queda dentro puede estar en plena tormenta al llegar)
+        if (ph >= 3) {
+            let secs = 0;
+            for (let i = 1; i <= 4; i++) {
+                const q = path[i], o = hyp(from.x + (x - from.x) * i / 4, from.y + (y - from.y) * i / 4, q.x, q.y) - q.r;
+                if (o > -0.3) secs += t / 4 + (i === 4 ? 2 + Math.max(0, o) * 2 : 0);
+            }
+            v += Math.min(120, secs * (st.dmgConfig || 1)) * 0.3 * eyeZ;
+        }
         v += Math.max(0, hyp(x, y, st.targetX, st.targetY) - st.targetRadius) * (ph >= 3 ? 0.5 : 0.12) * eyeZ;
         let near = 0;
         for (const q of foes) {
