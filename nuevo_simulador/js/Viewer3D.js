@@ -47,6 +47,7 @@ import { BuildsView } from './Builds3D.js';
 import { stormClosed } from './stormConfig.js';
 import { DeathDrones } from './DeathDrone3D.js';   // eliminación: el farol que se lleva al personaje
 import { ActorCull } from './ActorCull.js';
+import { ContactShadows } from './ContactShadows3D.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
 const GLIDE_MAX_ALT = 110;
@@ -866,6 +867,8 @@ export class Viewer3D {
         this.atmosphere.update(dt, this.controls.target);
 
         if (this.cameraMode !== 'free') this.controls.update();
+        (this.contact || (this.contact = new ContactShadows(this.scene))).update(this.actors.values(), this.camera.position,
+            (x, z, y) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, y), p => this.veilOf(p, now) > 0);
         const cull = this.actorCull || (this.actorCull = new ActorCull(this.scene));
         cull.before(this.actors.values(), this.camera, this.atmosphere.sun, this.renderer.shadowMap);   // (personajes que no se ven o están lejos)
         this.atmosphere.render();

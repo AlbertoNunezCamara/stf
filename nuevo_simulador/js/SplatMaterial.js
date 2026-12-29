@@ -356,11 +356,19 @@ if (ov.a < 0.995) {
     if (sw.y > 0.003) ice = smoothstep(0.25, 0.6, texture(tTerrainAO, splatUv).g + (nMid.b - 0.5) * 0.3) * (1.0 - painted * (1.0 - manual));   // (el suelo de los pueblos, no)
     if (ice > 0.003) {
         vec4 ci = mix(triplanarA(6.0, vTerrainPos, tN, uExtraScale[6]), triplanarA(6.0, vTerrainPos * vec3(1.0, 0.7, 1.0) + 5.3, tN, uExtraScale[6] * 0.37), 0.4 + 0.3 * far);
-        ci.rgb *= mix(vec3(0.50, 0.70, 0.88), vec3(0.88, 0.94, 0.97), smoothstep(2.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 12.0));
+        ci.rgb *= mix(vec3(0.42, 0.63, 0.84), vec3(0.72, 0.85, 0.94), smoothstep(2.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 12.0));
         c1 = mix(c1, ci, ice);
     }
 #endif
-    if (sw.z > 0.003) c2 = splatLayer(tSnow, wp * uTileScale.z, far);
+    if (sw.z > 0.003) {
+        c2 = splatLayer(tSnow, wp * uTileScale.z, far);
+        // Volumen de la nieve: ondas de ventisca alargadas, hondonadas y laderas azuladas, y crestas claras sin llegar al blanco puro
+        vec2 sq = vec2(wp.x * 0.8 + wp.y * 0.6, wp.y * 0.8 - wp.x * 0.6) + (nMid.rg - 0.5) * 14.0;
+        float drift = texture(tNoise, sq * vec2(0.011, 0.034)).g * 0.65 + nMid.b * 0.35;
+        float crest = smoothstep(0.36, 0.64, drift) * (1.0 - 0.75 * smoothstep(0.015, 0.22, slope));
+        c2.rgb *= mix(vec3(0.60, 0.75, 0.92), vec3(0.90, 0.93, 0.95), crest);
+        c2.a = c2.a * 0.6 + drift * 0.7;
+    }
     if (sw.w > 0.003) c3 = splatLayer(tSand, wp * uTileScale.w, far);
     if (wDirt > 0.003) c4 = splatLayerA(0.0, wp * uDirtScale, far);
     vec4 e0 = vec4(0.0), e1 = vec4(0.0), e2 = vec4(0.0), e3 = vec4(0.0), e4 = vec4(0.0);
@@ -396,7 +404,7 @@ if (ov.a < 0.995) {
     ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD
         + e0.rgb * bX.x + e1.rgb * bX.y + e2.rgb * bX.z + e3.rgb * bX.w + e4.rgb * bB) / bSum;
     splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD + e0.a * bX.x + e1.a * bX.y + e2.a * bX.z + e3.a * bX.w + e4.a * bB) / bSum;
-    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, 0.34, ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
+    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, 0.34 + 0.3 * c1.a, ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
     // Variación sutil de brillo, saturación y tono a gran escala (sin zonas uniformes)
     float lum = dot(ground, vec3(0.2126, 0.7152, 0.0722));
     ground = mix(vec3(lum), ground, 1.0 + (nMacro.b - 0.5) * 0.5 * uVariation);

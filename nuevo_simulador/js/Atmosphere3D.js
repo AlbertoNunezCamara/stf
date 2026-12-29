@@ -453,6 +453,7 @@ export class Atmosphere {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         geo.setIndex(tris);
+        geo.computeVertexNormals();   // (sin normales, el AO de Alta y Ultra salía inválido y el agua se veía negra)
         geo.computeBoundingSphere();
         // Mismos uniformes que el mar (el tiempo de las olas avanza a la vez) salvo la profundidad
         const mat = new THREE.ShaderMaterial({
@@ -480,6 +481,14 @@ export class Atmosphere {
         const aoSetSize = ao.setSize.bind(ao);
         ao.setSize = (w, h) => aoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
         ao.setSize(width, height);
+        // Las hojas (recortadas por su textura) y lo transparente no cuentan: entraban como tarjetas enteras y dejaban flecos
+        // y manchas oscuras alrededor de los árboles, incluso sobre el cielo
+        const aoHide = ao.overrideVisibility.bind(ao), cut = (m) => m && (m.transparent || m.alphaTest > 0);
+        ao.overrideVisibility = () => {
+            aoHide();   // (apunta lo que se ve; restoreVisibility lo devuelve)
+            this.scene.traverseVisible(o => { if (o.isSprite || o.isMesh && (Array.isArray(o.material) ? o.material.every(cut) : cut(o.material))) (this.aoCut || (this.aoCut = [])).push(o); });
+            if (this.aoCut) { for (const o of this.aoCut) o.visible = false; this.aoCut.length = 0; }
+        };
         composer.addPass(ao);
         const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.2, 0.5, 0.96);
         // Un solo píxel inválido (NaN, de una derivada nula con MSAA) se extendía por todo el desenfoque y dejaba la pantalla en
