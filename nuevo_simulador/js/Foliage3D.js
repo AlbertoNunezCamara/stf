@@ -130,15 +130,15 @@ class Builder {
         this.solid(g, (p, n) => this.bark[0].clone().lerp(this.bark[1], Math.min(1, Math.max(0, p.y / 4)) * 0.6 + 0.4 * Math.max(0, n.x * 0.5 + 0.5)));
     }
     // Tronco: tubo por varios puntos, con corteza (surcos) y, abajo, raíces que se abren
-    trunkOf(pts, radii, { roots = 5, flare = 0.7, seg = 15, rings = 11, bark = 0.09 } = {}) {
+    trunkOf(pts, radii, { roots = 5, flare = 0.7, seg = 15, rings = 11, bark = 0.09, twist = 0, ribs = 0 } = {}) {
         const line = new THREE.CatmullRomCurve3(pts), pos = [], idx = [], ph = this.r() * 6, y0 = pts[0].y, groove = [];
         for (let j = 0; j <= rings; j++) {
             const t = Math.pow(j / rings, 1.35), p = line.getPoint(t), f = t * (radii.length - 1), i0 = Math.min(radii.length - 2, Math.floor(f)), r0 = radii[i0] + (radii[i0 + 1] - radii[i0]) * (f - i0);
             const low = Math.exp(-Math.max(0, p.y - y0 - 0.3) * 2.4);
             for (let i = 0; i < seg; i++) {
-                const a = i / seg * Math.PI * 2, lobe = Math.pow(0.5 + 0.5 * Math.cos(a * roots + ph + Math.sin(a * 2 + ph) * 0.6), 1.6);
-                const cut = i % 2 ? -1 : 1, r = r0 * (1 + bark * cut * (0.7 + 0.5 * Math.sin(p.y * 3.1 + i * 2.3 + ph)) + low * flare * (0.25 + lobe));
-                pos.push(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r); groove.push(cut);
+                const a = i / seg * Math.PI * 2, b = a - twist * (p.y - y0), lobe = Math.pow(0.5 + 0.5 * Math.cos(b * roots + ph + Math.sin(b * 2 + ph) * 0.6), 1.6);   // (twist: vueltas por metro, en radianes)
+                const cut = i % 2 ? -1 : 1, r = r0 * (1 + bark * cut * (0.7 + 0.5 * Math.sin(p.y * 3.1 + i * 2.3 + ph)) + low * flare * (0.25 + lobe) + ribs * (lobe - 0.4));
+                pos.push(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r); groove.push(ribs ? (lobe > 0.62 ? 1.5 : lobe < 0.2 ? -2.4 : -0.3) + cut * 0.25 : cut);
                 if (j < rings) { const u = j * seg + i, v = j * seg + (i + 1) % seg; idx.push(u, u + seg, v, v, u + seg, v + seg); }
             }
         }
@@ -196,7 +196,7 @@ function crown(B, blobs, ramp, { per = 1.75, leaf = 0.74, core = 0.45, hollow = 
             }
         };
         const area = 4 * Math.PI * r * r;
-        if (core) shell(Math.max(5, Math.round(area * per * 0.3)), 0.4, 0.15, core, core + 0.12, 0.8);
+        if (core) shell(Math.max(5, Math.round(area * per * 0.22)), 0.4, 0.15, core, core + 0.12, 0.8);
         shell(Math.max(6, Math.round(area * per)), 0.74, 0.3, 0.84, 1.14, 1.5);
     }
 }
@@ -209,19 +209,23 @@ const ROUND = [   // (copa a escala 1: unos 7,5 m de alto)
     { bark: ['#b9b2a4', '#f1ece0'], ramp: ['#4a932f', '#83cc3f', '#cdee66'], blobs: [[0, 4.2, 0, 1.3], [0.25, 5.8, 0.1, 1.2], [-0.1, 7.2, 0, 0.9], [0.95, 3.9, 0.8, 0.8], [-0.9, 5.0, -0.5, 0.8]] },
     // Ancho y bajo, de copa aplanada
     { bark: ['#6a452b', '#a2744a'], ramp: ['#2b7538', '#4dab40', '#93d64c'], blobs: [[0, 5.0, 0, 1.45], [2.2, 4.7, 0.3, 1.2], [-2.1, 4.9, 0.4, 1.25], [0.5, 4.6, 2.0, 1.1], [-0.3, 4.8, -2.0, 1.15]] },
+    // Viejos: copa ancha de cúpulas escalonadas y tronco grueso que se retuerce, con costillas y raíces abiertas
+    { old: 1, bark: ['#4f3323', '#8f6240'], ramp: ['#1f5f2c', '#46993a', '#a9cf4a'], blobs: [[0.35, 7.3, -0.2, 2.3], [2.5, 5.7, 0.8, 1.75], [-2.3, 6.1, 0.6, 1.9], [0.1, 5.5, 2.4, 1.6], [-0.5, 5.8, -2.3, 1.7]] },
+    { old: -1, bark: ['#553a2a', '#96704e'], ramp: ['#2a6a2a', '#5aa838', '#c0d852'], blobs: [[-0.7, 6.9, 0.3, 2.15], [1.8, 6.4, -0.8, 1.9], [-2.6, 5.3, -0.7, 1.65], [0.7, 5.2, 2.2, 1.65], [3.0, 5.0, 1.2, 1.25]] },
 ];
 function roundTree(d, seed) {
     const B = new Builder('round', seed);
     B.bark = d.bark.map(c => new THREE.Color(c));
     const top = V(0.12, 3.4, 0.05);
-    B.trunkOf([V(0, -0.4, 0), V(0.07, 1.2, 0.03), V(0.02, 2.4, -0.03), V(top.x, 4.3, top.z)], [0.4, 0.31, 0.26, 0.16], { roots: 5, flare: 0.85 });
+    if (d.old) B.trunkOf([V(0, -0.4, 0), V(0.16 * d.old, 1.1, 0.06), V(-0.12 * d.old, 2.4, -0.1), V(top.x, 5.4, top.z)], [0.52, 0.42, 0.4, 0.36], { roots: 4, flare: 1.0, seg: 24, rings: 18, bark: 0.03, twist: 0.95 * d.old, ribs: 0.24 });
+    else B.trunkOf([V(0, -0.4, 0), V(0.07, 1.2, 0.03), V(0.02, 2.4, -0.03), V(top.x, 4.3, top.z)], [0.4, 0.31, 0.26, 0.16], { roots: 5, flare: 0.85 });
     // Ramas: cada una sale del tronco hacia arriba y se curva hacia su bola de hojas
-    d.blobs.slice(1).forEach(([x, y, z], i) => B.limb(V(0.03, 1.8 + (i % 3) * 0.28, 0), V(x * 0.8, y - 0.35, z * 0.8)));
+    d.blobs.slice(1).forEach(([x, y, z], i) => B.limb(V(0.03, (d.old ? 2.9 : 1.8) + (i % 3) * 0.28, 0), V(x * 0.8, y - 0.35, z * 0.8), d.old ? 0.27 : 0.17));
     B.trunk = B.pos.length / 3;
-    crown(B, d.blobs, d.ramp);
+    crown(B, d.blobs, d.ramp, d.old ? { per: 1.9, leaf: 0.8 } : {});
     const F = new Builder('round', seed);
     F.bark = B.bark;
-    F.tube(V(0, -0.4, 0), top, 0.5, 0.3, 4);
+    F.tube(V(0, -0.4, 0), top, d.old ? 0.68 : 0.5, d.old ? 0.45 : 0.3, 4);
     crown(F, d.blobs, d.ramp, { per: 0.36, leaf: 1.35, core: 0 });
     return { near: B.build(), far: F.build() };
 }
