@@ -256,6 +256,21 @@ vec4 splatLayerA(float layer, vec2 p, float far) {
     vec4 b = texture(tExtra, vec3(mat2(0.8, -0.6, 0.6, 0.8) * p * 0.21 + vec2(0.37, 0.71), layer));
     return mix(a, b, 0.35 + 0.65 * far);
 }
+// Desgaste del asfalto: remiendos rectangulares más oscuros con su junta, grietas finas a trozos y manchas del uso.
+// m: ruido a ~40 m, f: ruido a ~8 m. Devuelve cuánto se multiplica el color
+float asphaltWear(vec2 p, vec4 m, vec4 f, float far) {
+    float k = 1.0 + (m.r - 0.5) * 0.55 + (f.g - 0.5) * 0.3;
+    vec2 q = p / vec2(9.0, 7.0), id = floor(q), u = fract(q) - 0.5;
+    vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 43758.5453);
+    if (h.x > 0.72) {
+        vec2 half2 = vec2(0.10 + 0.16 * h.y, 0.08 + 0.14 * h.z), d = (half2 - abs(u - (h.yz - 0.5) * 0.4)) * vec2(9.0, 7.0);
+        float in1 = min(d.x, d.y) + (f.b - 0.5) * 0.12, aa = fwidth(in1) + 0.02;
+        k *= mix(1.0, 0.76, smoothstep(0.0, aa, in1)) * (1.0 - 0.25 * (1.0 - smoothstep(0.05, 0.05 + aa, abs(in1))));
+    }
+    float n = texture(tNoise, p * 0.055 + 0.13).b + (texture(tNoise, p * 0.31).a - 0.5) * 0.10;
+    float w = fwidth(n) * 0.8 + 0.0045, crack = (1.0 - smoothstep(w * 0.4, w, abs(n - 0.5))) * smoothstep(0.50, 0.60, m.a) * (1.0 - far);
+    return k * (1.0 - 0.38 * crack);
+}
 // Proyección triplanar (para la roca de las laderas: desde arriba se estiraría)
 vec4 triplanar(sampler2D t, vec3 p, vec3 n, float scale) {
     vec3 w = pow(abs(n), vec3(4.0));
@@ -287,6 +302,7 @@ vec2 splatUv = (vTerrainUv * (uSplatRes - 1.0) + 0.5) / uSplatRes; // texel i <-
 vec2 splatUv = vTerrainUv;
 #endif
 vec2 wp = vTerrainPos.xz;
+float frost = 0.0;
 float ice = 0.0;   // cuánto hielo hay aquí (bloques de la zona de nieve)
 vec3 tN = normalize(vTerrainNormal);
 float slope = 1.0 - tN.y;
@@ -357,6 +373,12 @@ if (ov.a < 0.995) {
     if (ice > 0.003) {
         vec4 ci = mix(triplanarA(6.0, vTerrainPos, tN, uExtraScale[6]), triplanarA(6.0, vTerrainPos * vec3(1.0, 0.7, 1.0) + 5.3, tN, uExtraScale[6] * 0.37), 0.4 + 0.3 * far);
         ci.rgb *= mix(vec3(0.42, 0.63, 0.84), vec3(0.72, 0.85, 0.94), smoothstep(2.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 12.0));
+        // Vetas de hielo viejo por capas, finas, mates y rotas a trozos; y escarcha con borde de pincel (menos cristal, más glaciar)
+        float bend = nMid.g * 5.0 + nFine.a * 1.6, lay = abs(fract(vTerrainPos.y * 0.19 + bend * 0.5) - 0.5);
+        float vein = (1.0 - smoothstep(0.045, 0.085, lay)) * smoothstep(0.44, 0.50, nMid.r) * (1.0 - 0.6 * far);
+        float rime = smoothstep(0.58, 0.70, texture(tNoise, vec2(wp.x + wp.y, vTerrainPos.y * 1.7) * 0.05).b + (nFine.a - 0.47) * 0.35);
+        frost = max(vein * 0.65, rime * mix(0.28, 0.5, far));
+        ci.rgb = mix(ci.rgb, mix(vec3(0.24, 0.47, 0.66), vec3(0.52, 0.70, 0.80), rime), frost);
         c1 = mix(c1, ci, ice);
     }
 #endif
@@ -375,8 +397,11 @@ if (ov.a < 0.995) {
     if (px.x > 0.003) e0 = splatLayerA(1.0, wp * uExtraScale[1], far);
     if (px.y > 0.003) e1 = splatLayerA(2.0, wp * uExtraScale[2], far);
     if (px.z > 0.003) e2 = splatLayerA(3.0, wp * uExtraScale[3], far);
-    if (px.w > 0.003) e3 = splatLayerA(4.0, wp * uExtraScale[4], far);
+    if (px.w > 0.003) { e3 = splatLayerA(4.0, wp * uExtraScale[4], far); e3.rgb *= asphaltWear(wp, nMid, nFine, far); }
     if (pb > 0.003) e4 = splatLayerA(5.0, wp * uExtraScale[5], far);
+    // Aceras y plazas: losas con roña a trozos y zonas gastadas más claras
+    float grime = 1.0 + (nMid.g - 0.5) * 0.45 - 0.16 * smoothstep(0.52, 0.72, nFine.r);
+    e2.rgb *= mix(vec3(0.94, 0.90, 0.82), vec3(1.0), smoothstep(0.8, 1.05, grime)) * grime; e4.rgb *= grime;
     // Mezcla por altura: peso + relieve de la capa; solo cuentan las capas a menos de uBlendDepth de la
     // más alta (transición suave, sin el "fundido" borroso de una mezcla lineal)
     vec4 present = step(vec4(0.003), sw);
@@ -400,11 +425,20 @@ if (ov.a < 0.995) {
     col1 *= mix(vec3(1.0), uDesertRock, tn.a);        // roca rojiza en el desierto
 #endif
     col0 *= mix(vec3(1.0), uDarkGrass, darkT);        // hierba clara / oscura
+    // Corros de hierba más oscura y fresca, claros secos y amarillentos (con borde de pincel), y las laderas algo más apagadas
+    // (cada corro mezcla dos escalas giradas que no casan entre sí: con una sola se veía la repetición desde el aire)
+    float brush = (nFine.a - 0.47) * 0.30 + (texture(tNoise, wp * 0.43).b - 0.45) * 0.16, calm = 1.0 - 0.5 * far;
+    vec2 r1 = mat2(0.80, -0.60, 0.60, 0.80) * wp, r2 = mat2(0.39, 0.92, -0.92, 0.39) * wp;
+    float dk = (texture(tNoise, r1 * 0.0317 + 0.2).g - 0.5) * 0.75 + (texture(tNoise, r2 * 0.0113 + 0.7).g - 0.5) * 0.75;
+    float dr = (texture(tNoise, r2 * 0.0229 + 0.6).g - 0.5) * 0.75 + (texture(tNoise, r1 * 0.0083 + 0.4).b - 0.45) * 0.65;
+    col0 *= mix(vec3(1.0), vec3(0.42, 0.62, 0.72), 0.8 * calm * smoothstep(0.03, 0.10, dk + brush));
+    col0 *= mix(vec3(1.0), vec3(2.1, 0.94, 0.9), 0.75 * calm * smoothstep(0.05, 0.13, dr + brush));
+    col0 *= 1.0 - 0.22 * smoothstep(0.04, 0.25, slope);
     vec3 col4 = c4.rgb * mix(vec3(1.0), vec3(1.08, 0.95, 0.85), nMid.r);
     ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD
         + e0.rgb * bX.x + e1.rgb * bX.y + e2.rgb * bX.z + e3.rgb * bX.w + e4.rgb * bB) / bSum;
     splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD + e0.a * bX.x + e1.a * bX.y + e2.a * bX.z + e3.a * bX.w + e4.a * bB) / bSum;
-    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, 0.34 + 0.3 * c1.a, ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
+    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, mix(0.34 + 0.3 * c1.a, 0.85, frost), ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
     // Variación sutil de brillo, saturación y tono a gran escala (sin zonas uniformes)
     float lum = dot(ground, vec3(0.2126, 0.7152, 0.0722));
     ground = mix(vec3(lum), ground, 1.0 + (nMacro.b - 0.5) * 0.5 * uVariation);

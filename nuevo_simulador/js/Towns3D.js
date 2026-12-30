@@ -286,7 +286,11 @@ function surfaceDetail(mat, kind) {
                         v *= mix(0.66 + 0.1 * fine, 1.0, foot);
                         // churretes: vetas verticales suaves que bajan desde arriba
                         float streak = stfNoise(vec2((n.x > n.z ? vStfW.z : vStfW.x) * 3.0, vStfW.y * 0.15));
-                        v *= 1.0 - 0.07 * smoothstep(0.55, 0.9, streak);
+                        v *= 1.0 - 0.13 * smoothstep(0.52, 0.85, streak);
+                        // brochazos: paños de pintura algo más clara o más apagada, y rodales gastados donde asoma el revoco
+                        float coat = stfNoise(uv * vec2(0.55, 0.9) + 17.3), worn = stfNoise(uv * 0.8 + 41.0) * 0.6 + stfNoise(uv * 5.0) * 0.4;
+                        v *= 0.93 + 0.13 * smoothstep(0.42, 0.58, coat);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), vec3(0.62, 0.58, 0.50), 0.45), 0.42 * smoothstep(0.66, 0.70, worn));
                     }`}
                     ${kind === 'room' ? `
                     if (vStfN.y > 0.6 && diffuseColor.r > diffuseColor.b * 1.35 && diffuseColor.r > diffuseColor.g) {   // suelo de madera: tablas anchas

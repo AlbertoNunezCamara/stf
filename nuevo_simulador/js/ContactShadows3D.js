@@ -49,7 +49,7 @@ export class ContactShadows {
             _n.copy(c.n);
             _m.compose(_p.set(g.x, c.h, g.z).addScaledVector(_n, 0.035), _q.setFromUnitVectors(UP, _n), _s.set(size, 1, size));
             this.mesh.setMatrixAt(n, _m);
-            this.dark.array[n++] = DARK * k * k * Math.min(1, (FAR - Math.sqrt(g.distanceToSquared(camera))) / 10);
+            this.dark.array[n++] = DARK * k * k * c.n.y * c.n.y * Math.min(1, (FAR - Math.sqrt(g.distanceToSquared(camera))) / 10);
         }
         this.mesh.count = n;
         if (n) this.mesh.instanceMatrix.needsUpdate = this.dark.needsUpdate = true;
