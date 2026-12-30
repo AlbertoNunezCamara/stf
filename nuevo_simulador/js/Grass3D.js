@@ -136,14 +136,18 @@ export class GrassField {
         let mat = null; terrain.traverse(o => { if (!mat && o.isMesh) mat = o.material; });
         const T = mat.uniforms, flat = (data, n, fmt, type) => { const t = new THREE.DataTexture(data, n, n, fmt, type); t.magFilter = t.minFilter = THREE.NearestFilter; t.needsUpdate = true; return t; };
         const H = flat(heights, NV, THREE.RedFormat, THREE.FloatType);
-        // Sitios sin hierba: edificios, calles y agua (filas de sur a norte, como el resto de mapas del suelo)
-        const open = new Uint8Array(MASK * MASK), sp = T.tSplat.value.image, k = sp.width / MASK;
+        // Sitios sin hierba: edificios, calles y agua; en los pueblos, solo en lo pintado de césped (filas de sur a norte, como el resto de mapas del suelo)
+        const open = new Uint8Array(MASK * MASK), sp = T.tSplat.value.image, k = sp.width / MASK, pt = T.tPaint.value.image, kp = pt.width / MASK;
         for (let y = 0; y < MASK; y++) for (let x = 0; x < MASK; x++) {
             const o = y * MASK + x, q = (Math.floor(y * k) * sp.width + Math.floor(x * k)) * 4;
+            const lawn = pt.data[(Math.floor(y * kp) * pt.width + Math.floor(x * kp)) * 4] > 127;
+            if (lawn) { open[o] = 255; continue; }
             if (sp.data[q] < 40) continue;   // (nieve, arena o roca)
             const mx = (x + 0.5) * 100 / MASK, my = 100 - (y + 0.5) * 100 / MASK;
             if (!towns.isOccupied(mx, my) && !roadAt(mx, my) && !isWaterAt(mx, my)) open[o] = 255;
         }
+        const px = (v) => Math.max(0, Math.min(MASK - 1, Math.round(v)));
+        for (const r of towns.indoor || []) for (let y = px((100 - r.y1) / 100 * MASK - 0.5); y <= px((100 - r.y0) / 100 * MASK - 0.5); y++) open.fill(0, y * MASK + px(r.x0 / 100 * MASK - 0.5), y * MASK + px(r.x1 / 100 * MASK - 0.5) + 1);
         const M = flat(open, MASK, THREE.RedFormat, THREE.UnsignedByteType);
         M.magFilter = THREE.LinearFilter;
         this.pieces = flat(new Uint8Array(PIECES * PIECES), PIECES, THREE.RedFormat, THREE.UnsignedByteType);

@@ -95,7 +95,7 @@ float stfNoise(vec2 p) {
 // casa con el dibujo de color del shader: revoco con grano y desconchones, ladrillos con llaga
 // hundida, tablas con junta y veta, y tejas con su escalón.
 const RELIEF_PERIOD = { ashlar: [2.0, 1.0], wall: [2, 2], brick: [1.2, 1.0], wood: [2.0, 1.1], roof: [0.42, 0.64] };
-const RELIEF_STRENGTH = { ashlar: 0.3, wall: 0.05, brick: 0.35, wood: 0.28, roof: 0.6 };
+const RELIEF_STRENGTH = { ashlar: 0.5, wall: 0.07, brick: 0.55, wood: 0.4, roof: 0.6 };
 const reliefCache = {};
 function rHash(x, y, s = 0) { const h = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return h - Math.floor(h); }
 // Ruido de valor repetible con periodo p (enteros) en cada eje
@@ -164,6 +164,38 @@ function reliefTexture(kind) {
     return (reliefCache[kind] = t);
 }
 
+// Acabado de las fachadas (las placas exteriores de shell, de 15 cm): cada casa el suyo, según su color. 0 tablas solapadas,
+// 1 ladrillo pintado, 2 tablas de pie con listones, 3 revoco. Devuelve la inclinación (xy) y la luz (z) del relieve
+const FACADE = /* glsl */`
+int stfFacade(vec3 c, vec3 s) {
+    float thin = min(s.x, s.z);
+    if (thin < 0.14 || thin > 0.16 || s.y < 0.25) return -1;
+    float h = stfHash(floor(c.rg * 90.0) + floor(c.b * 90.0) * 7.0), sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    if (sat < 0.06) return h < 0.5 ? 1 : 3;   // (grises de ciudad: sin tablas)
+    return h < 0.42 ? 0 : h < 0.68 ? 1 : h < 0.84 ? 2 : 3;
+}
+vec3 stfFacadeRelief(int k, vec2 p) {
+    vec2 fw = max(fwidth(p), vec2(1e-4));
+    if (k == 0) {
+        float f = fract(p.y / 0.26), w = fw.y / 0.26, fade = 1.0 - smoothstep(0.25, 0.6, w);
+        float lap = 1.0 - smoothstep(0.0, 0.07 + w, 1.0 - f), lip = 1.0 - smoothstep(0.0, 0.08 + w, f), t = stfHash(vec2(floor(p.y / 0.26), 3.0));
+        return vec3(0.0, (-0.16 - 0.9 * lip) * fade, mix(1.0, (0.95 + 0.08 * t) * (1.0 - 0.42 * lap) * (1.0 + 0.10 * lip), fade));
+    }
+    if (k == 1) {
+        float row = p.y / 0.2, col = p.x / 0.5 + mod(floor(row), 2.0) * 0.5; vec2 f = vec2(fract(col), fract(row)), w = fw / vec2(0.5, 0.2);
+        float fade = 1.0 - smoothstep(0.25, 0.55, max(w.x, w.y)), t = stfHash(vec2(floor(row), floor(col)));
+        vec2 e = vec2(0.045, 0.11) + w, a = 1.0 - smoothstep(vec2(0.0), e, f), b = 1.0 - smoothstep(vec2(0.0), e, 1.0 - f);
+        float gap = max(max(a.x, b.x), max(a.y, b.y));
+        return vec3((b.x - a.x) * 0.7 * fade, (b.y - a.y) * 0.7 * fade, mix(1.0, (0.88 + 0.17 * t) * (1.0 - 0.26 * gap), fade));
+    }
+    if (k == 2) {
+        float f = fract(p.x / 0.5) * 0.5, w = fw.x, fade = 1.0 - smoothstep(0.12, 0.3, w);
+        float l = 1.0 - smoothstep(0.0, 0.016 + w, abs(f - 0.02)), r = 1.0 - smoothstep(0.0, 0.016 + w, abs(f - 0.10)), sh = smoothstep(0.10, 0.11 + w, f) * (1.0 - smoothstep(0.11, 0.16 + w, f));
+        return vec3((r - l) * 0.8 * fade, 0.0, mix(1.0, (1.0 - 0.3 * sh) * (f > 0.02 && f < 0.10 ? 1.05 : 0.98), fade));
+    }
+    return vec3(stfNoise(p * 2.6) - 0.5, stfNoise(p * 2.6 + 9.0) - 0.5, 1.0) * vec3(0.3, 0.3, 1.0);
+}
+`;
 function surfaceDetail(mat, kind) {
     const rk = kind === 'room' ? 'wall' : kind, relief = reliefTexture(rk), period = RELIEF_PERIOD[rk];
     mat.userData.bevel = true;
@@ -191,7 +223,7 @@ function surfaceDetail(mat, kind) {
                     vStfAx = normalize(stfM[0].xyz); vStfAy = normalize(stfM[1].xyz); vStfAz = normalize(stfM[2].xyz);
                 }`);
         sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;\nuniform sampler2D tStfRelief; uniform vec2 uStfPeriod;' + SURF_GLSL)
+            .replace('#include <common>', '#include <common>\nvarying vec3 vStfW; varying vec3 vStfN; varying float vStfH; varying float vStfSize; varying vec3 vStfL; varying vec3 vStfS; varying vec3 vStfAx; varying vec3 vStfAy; varying vec3 vStfAz; varying float vStfBox;\nuniform sampler2D tStfRelief; uniform vec2 uStfPeriod;' + SURF_GLSL + (kind === 'wall' ? FACADE + 'int stfK = -1; vec3 stfRel = vec3(0.0, 0.0, 1.0);\n' : ''))
             // Aristas biseladas (de 6 cm en el mundo, aunque la caja esté escalada): cerca de una arista
             // la normal se inclina hacia la cara de al lado, y la luz dibuja el canto redondeado
             .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
@@ -208,6 +240,7 @@ function surfaceDetail(mat, kind) {
                     vec3 tn = texture2D(tStfRelief, ruv / uStfPeriod).xyz * 2.0 - 1.0;
                     ${kind === 'roof' ? '' : 'if (an.y > 0.6) tn.xy *= 0.4;'}
                     tn.xy *= smoothstep(0.3, 1.2, vStfSize);   // (marcos, barandillas…: casi lisos)
+                    ${kind === 'wall' ? `if (stfK >= 0) tn.xy += stfRel.xy;` : ''}
                     normal = normalize(mat3(viewMatrix) * normalize(T * tn.x + Bt * tn.y + Nw * tn.z));
                 }
                 if (vStfBox > 0.5) {
@@ -280,6 +313,10 @@ function surfaceDetail(mat, kind) {
                     float tv = stfHash(vec2(floor(row), floor(tile)));
                     float gap = smoothstep(0.0, 0.12, fract(row)) * (0.82 + 0.18 * smoothstep(0.0, 0.06, min(fract(tile), 1.0 - fract(tile))));
                     v *= (0.86 + 0.16 * tv) * (0.72 + 0.28 * gap);` : `
+                    ${kind === 'wall' ? `#if defined(USE_INSTANCING_COLOR) || defined(USE_COLOR)
+                    if (n.y < 0.5) stfK = stfFacade(vColor.rgb, vStfS);
+                    #endif
+                    if (stfK >= 0) { stfRel = stfFacadeRelief(stfK, vec2(n.x > n.z ? vStfW.z : vStfW.x, vStfW.y)); v *= stfRel.z; }` : ''}
                     // Pie de las piezas grandes y verticales: sombra de contacto y suciedad
                     if (vStfSize > 0.9 && n.y < 0.5) {
                         float foot = smoothstep(0.0, 1.1, vStfH + 0.25 * (stfNoise(uv * vec2(2.0, 0.5)) - 0.5));
@@ -290,7 +327,7 @@ function surfaceDetail(mat, kind) {
                         // brochazos: paños de pintura algo más clara o más apagada, y rodales gastados donde asoma el revoco
                         float coat = stfNoise(uv * vec2(0.55, 0.9) + 17.3), worn = stfNoise(uv * 0.8 + 41.0) * 0.6 + stfNoise(uv * 5.0) * 0.4;
                         v *= 0.93 + 0.13 * smoothstep(0.42, 0.58, coat);
-                        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), vec3(0.62, 0.58, 0.50), 0.45), 0.42 * smoothstep(0.66, 0.70, worn));
+                        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), vec3(0.62, 0.58, 0.50), 0.45), 0.42 * smoothstep(0.66, 0.70, worn) * smoothstep(0.03, 0.22, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))));
                     }`}
                     ${kind === 'room' ? `
                     if (vStfN.y > 0.6 && diffuseColor.r > diffuseColor.b * 1.35 && diffuseColor.r > diffuseColor.g) {   // suelo de madera: tablas anchas
