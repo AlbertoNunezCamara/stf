@@ -1242,7 +1242,8 @@ function coldField() {
 }
 // Bloques de hielo: las paredes casi verticales de la zona de nieve (están talladas en el relieve de data/mundo.json).
 // Las laderas más suaves y los montículos sueltos (paredes de menos de ICE_MIN vértices seguidos) se quedan de roca.
-// iceCells: los vértices que son pared de hielo; iceMask: 0..1 con su borde
+// Solo se ven de hielo las del macizo de Pico Polar (2); las demás paredes son de piedra (1), igual de rectas y sin poder treparse.
+// iceCells: los vértices que son pared; iceMask: 0..1 con su borde (all: también las de piedra)
 const ICE_SLOPE = 1.5, ICE_MIN = 320;
 let iceNow = null;
 function iceWall(i, j) {
@@ -1262,13 +1263,14 @@ function iceCells() {
             const q = run[n] + b * NV + a;
             if (on[q] && !seen[q]) { seen[q] = 1; run.push(q); }
         }
-        if (run.length < ICE_MIN) for (const q of run) on[q] = 0;
+        const P = SPOT_COORDS['Pico Polar'], polar = P && run.some(q => Math.hypot((q % NV) / K - P.x, Math.floor(q / NV) / K - P.y) < 6);
+        if (run.length < ICE_MIN || polar) for (const q of run) on[q] = polar && run.length >= ICE_MIN ? 2 : 0;
     }
     return (iceNow = on);
 }
-function iceMask() {
+function iceMask(all = false) {
     const m = new Float32Array(NV * NV), out = new Float32Array(NV * NV), on = iceCells();
-    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
+    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i] > (all ? 0 : 1)) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
     const w = boxBlur(m, NV, 1);
     for (let k = 0; k < out.length; k++) out[k] = Math.min(1, w[k] * 1.3);
     return out;
@@ -1773,7 +1775,7 @@ let worldData = null;
 // Paredes de las montañas sin estrías ni dientes: se alisan un poco (medio metro como mucho) las laderas
 // fuertes que no son de ningún pueblo. Cambia `heights`, así que lo ven igual los jugadores, los bots y las balas.
 function softenCliffs(isOccupied) {
-    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(), sm = (t) => t * t * (3 - 2 * t);
+    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(true), sm = (t) => t * t * (3 - 2 * t);
     for (let j = 2; j < RES - 1; j++) for (let i = 2; i < RES - 1; i++) {
         const k = j * NV + i, s = Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / (2 * cell);
         if (s < 0.6 || heights[k] < SEA_LEVEL + 1) continue;

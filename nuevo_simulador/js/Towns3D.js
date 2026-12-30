@@ -659,6 +659,40 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
     for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
 }
 
+// Viga de p a q ([x, y, z]), en el plano x-y o en el y-z
+function beam(b, p, q, w, t, color, o = {}) {
+    const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], L = Math.hypot(dx, dy, dz);
+    b('box', p[0], p[1], p[2], w, L + 0.06, t, color, { nr: true, ...o, ...(Math.abs(dx) > Math.abs(dz) ? { rz: Math.atan2(-dx, dy) } : { rx: Math.atan2(dz, dy) }) });
+}
+// Remate tallado que se enrosca en espiral hacia delante (sg: hacia +z o -z). Es la marca de la aldea: proa, piñones y piedras
+function curl(b, x, y, z, sg, s, w, color, o = {}) {
+    let p = [x, y, z];
+    for (let k = 1; k <= 13; k++) {
+        const a = -0.35 + k * 0.5, r = s * (1 - k * 0.062), q = [x, y + s * 0.35 + Math.sin(a) * r, z + sg * (s * 0.95 - Math.cos(a) * r)];
+        beam(b, p, q, w, w * (1.15 - k * 0.045), color, o);
+        p = q;
+    }
+}
+// Tejado de paja gruesa: tongadas solapadas de largo desigual, cumbrera de haces atados y nieve a trozos (cumbrera en z)
+function thatchRoof(b, y, W, H, D, color, lr) {
+    gableRoof(b, 0, y, 0, W, H, D, color, { ridge: 'z', tiles: false, trim: shade(color, 0.5) });
+    const a = Math.atan2(H, W / 2), L = Math.hypot(W / 2, H), n = Math.max(4, Math.round(L / 1.15)), p = L / n, m = Math.max(5, Math.round(D / 0.62)), ca = Math.cos(a), sa = Math.sin(a), cw = (D + 0.5) / m;
+    for (const sd of [-1, 1]) {
+        const o = { ry: sd < 0 ? PI : 0, rz: -a + 0.08, nr: true, mat: 'flat' };
+        const at = (t, up, z, len, th, wd, c, tilt = 0) => b('box', sd * (t * ca + up * sa), y + H - t * sa + up * ca, z, len, th, wd, c, { ...o, rz: o.rz + tilt });
+        for (let k = 0; k < n; k++) for (let i = 0; i < m; i++) at((k + 0.62) * p + (lr() - 0.5) * 0.3, 0.05 + (n - k) * 0.015, ((i + 0.5) / m - 0.5) * (D + 0.5), p * 1.5, 0.24 + lr() * 0.05, cw + 0.02, shade(color, 0.94 + lr() * 0.1 - (k % 2 ? 0.05 : 0) - (k === n - 1 ? 0.08 : 0)));
+        // Nieve cuajada desde la cumbrera, con el borde a goterones, y alguna placa suelta más abajo
+        let len = L * 0.4;
+        for (let i = 0; i < m; i++) {
+            const z = ((i + 0.5) / m - 0.5) * (D + 0.5);
+            len = Math.max(L * 0.16, Math.min(L * 0.62, len + (lr() - 0.5) * L * 0.2));
+            at(len / 2, 0.36, z, len, 0.26, cw + 0.03, '#f3f8fd', -0.08);
+        }
+    }
+    b('cylc', 0, y + H + 0.18, 0, 0.8, D + 0.9, 0.8, shade(color, 0.78), { rx: PI / 2, nr: true, mat: 'flat' });
+    for (let z = -D / 2 + 0.5; z < D / 2; z += 2.1) b('cylc', 0, y + H + 0.18, z, 0.92, 0.16, 0.92, '#4a2f1d', { rx: PI / 2, nr: true });
+}
+
 // Tejas de un faldón (solo se ven de cerca; las hiladas de debajo, siempre). (cx, y, cz): la cumbrera; ry: hacia dónde
 // baja el faldón (+x local); a: pendiente; L: largo; lenAt(t): ancho de la hilada a t metros de la cumbrera
 function tileRows(b, cx, y, cz, ry, a, L, lenAt, color, from = 0) {
@@ -2774,23 +2808,98 @@ const A = {
         return L / 2;
     },
     // Casa larga del norte: zócalo de piedra, paredes de tablones oscuros, gran tejado de paja con nieve,
-    // cabezas talladas cruzadas en los piñones, escudos en los costados y antorchas en la puerta
+    // remates en espiral en los piñones, escudos en los costados y antorchas en la puerta
     vikingHall(b, rng, o = {}) {
         const lr = localRng(b, 43);
         const [w, d] = b.fit(o.w || 8, o.d || 12);
-        const wood = pick(lr, ['#4a2f1d', '#5b3a1e', '#3f2a1d']), thatch = pick(lr, ['#c9a24a', '#b8913f', '#d1ab55']);
+        const wood = pick(lr, ['#4a2f1d', '#5b3a1e', '#3f2a1d']), thatch = pick(lr, ['#a98a55', '#9c7c48', '#b29461']);
         const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'hall', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, wood);
         ring(r, w, d, 0, 0.9, '#6b6862', 0.25);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0, z, 0.6, WALL_H, 0.6, '#2b1c12');
-        gableRoof(r, 0, WALL_H, 0, w + 1.6, 5.4, d + 1.2, thatch, { ridge: 'z', snow: o.snow === false ? null : '#f1f5f9', tiles: false });
+        const H = 3.2 + w * 0.27;
+        thatchRoof(r, WALL_H, w + 1.8, H, d + 1.4, thatch, lr);
         for (const sz of [-1, 1]) {
-            r('box', -1.3, WALL_H + 4.9, sz * (d / 2 + 0.6), 0.35, 2.6, 0.35, '#2b1c12', { rz: 0.5 });
-            r('box', 1.3, WALL_H + 4.9, sz * (d / 2 + 0.6), 0.35, 2.6, 0.35, '#2b1c12', { rz: -0.5 });
+            curl(r, 0, WALL_H + H - 0.3, sz * (d / 2 + 0.75), sz, 0.85, 0.32, '#3a2417', { mat: 'wood' });
+            r('box', 0, WALL_H + H * 0.42, sz * (d / 2 + 0.62), w * 0.62, 0.26, 0.2, '#2b1c12', { nr: true });
+            r('box', 0, WALL_H, sz * (d / 2 + 0.62), 0.28, H - 0.5, 0.2, '#2b1c12', { nr: true });
         }
-        for (const sx of [-1, 1]) for (const z of [-d / 4, d / 4]) r('cyl', sx * (w / 2 + 0.2), 1.7, z, 1.3, 0.14, 1.3, pick(lr, ['#b91c1c', '#facc15', '#1d4ed8', '#f8fafc']), { rz: PI / 2 });
+        // Pies derechos en los costados, que sostienen el alero
+        for (const sx of [-1, 1]) for (let z = -d / 2 + 2; z < d / 2 - 1; z += 4) r('box', sx * (w / 2 + 0.24), 0.9, z, 0.24, WALL_H - 0.9, 0.3, '#2b1c12', { nr: true });
+        for (const sx of [-1, 1]) for (const z of [-d / 4, d / 4]) r('cyl', sx * (w / 2 + 0.2), 1.7, z, 1.3, 0.14, 1.3, pick(lr, ['#1f6f78', '#d99a2b', '#8f2f22', '#ece3cf']), { rz: PI / 2 });
         for (const x of [-1.6, 1.6]) { r('box', x, 1.8, d / 2 + 0.25, 0.12, 1.0, 0.12, '#2b1c12'); r('sphere', x, 2.8, d / 2 + 0.25, 0.3, 0.45, 0.3, '#f59e0b', { mat: 'lamp' }); }
         return Math.max(w, d) / 2 + 1;
+    },
+    // Barco a medio hacer en su grada: casco de tablas solapadas, popa todavía en cuadernas, cubierta que se pisa (se sube por los
+    // escalones de estribor), proa en espiral y vela verde azulada con un sol ocre
+    slipShip(b, rng) {
+        const lr = localRng(b, 61), W1 = '#8a5a34', W2 = '#6d4526', DK = '#3a2417', N = 14, len = 24, wd = { mat: 'wood' };
+        const half = (t) => 2.6 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 2.6)), 0.7), rise = (t) => 1.5 * Math.pow(Math.abs(t), 3.2), zOf = (t) => t * len / 2;
+        // Grada: durmientes, puntales y quilla
+        for (let z = -9; z <= 9; z += 4.5) {
+            b('box', 0, 0, z, 6.4, 0.5, 0.7, DK, wd);
+            for (const s of [-1, 1]) beam(b, [s * 3.1, 0.3, z], [s * 2.0, 1.9, z], 0.3, 0.3, W2, wd);
+        }
+        b('box', 0, 0.5, 0, 0.6, 0.6, len - 1.5, DK, wd);
+        for (let i = 0; i < N; i++) {
+            const t0 = -1 + 2 * i / N, t1 = t0 + 2 / N, tm = (t0 + t1) / 2, raw = tm < -0.42;   // (popa: sin forrar)
+            for (const s of [-1, 1]) for (const [k, y, q] of [[0, 0.95, 0.62], [1, 1.65, 0.86], [2, 2.35, 1]]) {
+                if (raw && k > 0 || k === 2 && i === 9 && s > 0) continue;   // (hueco en la borda, donde los escalones)
+                const x0 = s * half(t0) * q, x1 = s * half(t1) * q, dz = zOf(t1) - zOf(t0), lift = 0.55 + k * 0.45, dy = (rise(t1) - rise(t0)) * lift, l = Math.hypot(x1 - x0, dy, dz);
+                b('box', (x0 + x1) / 2, y + (rise(t0) + rise(t1)) / 2 * lift, zOf(tm), 0.2, 0.92 + rise(tm) * 0.45, l + 0.08, k === 2 ? W2 : shade(W1, 0.95 + lr() * 0.1), { ...wd, ry: Math.asin((x1 - x0) / l), rx: -Math.atan2(dy, dz) });
+            }
+            const w = i === N - 1 ? 0.7 : Math.min(half(t0), half(t1)) * 1.74;
+            if (w > 0.9) b('box', 0, 2.2 + rise(tm) * 0.7, zOf(tm), w, 0.2, len / N * 0.98, shade('#a8743f', 0.9 + lr() * 0.2), wd);
+            if (raw) for (const s of [-1, 1]) {   // cuadernas al aire
+                const x = half(tm); let p = [0, 0.9, zOf(tm)];
+                for (const [u, y] of [[0.6, 1.15], [0.9, 1.9], [1, 2.9], [0.96, 3.7]]) { const e = [s * x * u, y + rise(tm) * 0.8, zOf(tm)]; beam(b, p, e, 0.22, 0.26, '#b07a45', wd); p = e; }
+            }
+            if (!raw && i % 2 && w > 2.4) for (const s of i === 9 ? [-1] : [-1, 1]) b('cylc', s * (half(tm) + 0.16), 2.75 + rise(tm), zOf(tm), 1.05, 0.14, 1.05, (i + (s > 0 ? 1 : 0)) % 4 < 2 ? '#1f6f78' : '#d99a2b', { rz: PI / 2 });
+        }
+        // Roda y proa enroscada; codaste a medio poner
+        beam(b, [0, 0.6, 10.9], [0, 3.6, 12.2], 0.5, 0.6, DK, wd); beam(b, [0, 3.4, 12.1], [0, 5.6, 12.5], 0.46, 0.56, DK, wd);
+        curl(b, 0, 5.4, 12.5, 1, 1.35, 0.46, DK, wd);
+        beam(b, [0, 0.6, -10.9], [0, 4.2, -12.3], 0.45, 0.55, '#b07a45', wd);
+        // Palo, verga y vela hinchada, con el sol
+        b('cyl', 0, 2.3, 1, 0.5, 9.6, 0.5, DK, wd);
+        b('cylc', 0, 11, 1.3, 0.3, 8.6, 0.3, DK, { ...wd, rz: PI / 2 });
+        const bow = (f) => 1.45 + Math.sin(PI * f) * 1.15;
+        for (let k = 0; k < 7; k++) {
+            const f0 = k / 7, f1 = (k + 1) / 7, y0 = 10.9 - f0 * 5.9, y1 = 10.9 - f1 * 5.9;
+            for (let i = -3; i <= 3; i++) beam(b, [i * 1.12, y1, bow(f1) - Math.abs(i) * 0.09], [i * 1.12, y0, bow(f0) - Math.abs(i) * 0.09], 1.15, 0.07, k === 6 ? '#ece3cf' : (i + 4) % 2 ? '#1f6f78' : '#28858c', { mat: 'flat' });
+        }
+        b('cylc', 0, 8.1, 2.66, 2.3, 0.1, 2.3, '#e0a83a', { rx: PI / 2, mat: 'flat', nr: true });
+        for (let k = 0; k < 10; k++) { const a = k * PI / 5; b('box', Math.sin(a) * 1.35, 8.1 + Math.cos(a) * 1.35, 2.6, 0.26, 0.62, 0.1, '#e0a83a', { rz: -a, mat: 'flat', nr: true }); }
+        for (const s of [-1, 1]) { beam(b, [s * 2.3, 3, 1], [0, 11.6, 1], 0.06, 0.06, '#cbb891'); beam(b, [0, s > 0 ? 4 : 3, s * 9.5], [0, 11.7, 1], 0.06, 0.06, '#cbb891'); }
+        // Escalones y andamio
+        for (let k = 0; k < 5; k++) b('box', 6.9 - k * 0.92, 0, 4.3, 0.96, 0.46 * (k + 1), 2.2, shade('#a8743f', 0.88 + k * 0.05), wd);
+        b('box', 2.55, 2.24, 4.3, 1.5, 0.2, 1.6, '#a8743f', wd);
+        for (const z of [-9, -5.5]) { b('box', 4.3, 0, z, 0.24, 4.6, 0.24, W2, wd); b('box', 3.2, 0, z, 0.24, 2.4, 0.24, W2, wd); }
+        b('box', 3.8, 2.3, -7.2, 1.5, 0.16, 4.6, '#a8743f', wd); b('box', 4.3, 3.5, -7.2, 0.14, 0.14, 4.4, W2, wd);
+        for (let k = 0; k < 4; k++) b('box', -5.2, 0.12 + k * 0.22, -7 + (k % 2) * 0.3, 1.5, 0.18, 6, shade('#b07a45', 0.9 + lr() * 0.2), { ...wd, ry: 0.04 * (k - 1) });   // tablones
+        return 11;
+    },
+    // Secadero de pescado: dos caballetes con varas y piezas colgando
+    fishRack(b, rng) {
+        const lr = localRng(b, 62), W = '#6d4526';
+        for (const z of [-2, 2]) for (const s of [-1, 1]) beam(b, [s * 1.1, 0, z], [0, 2.7, z], 0.16, 0.16, W, { mat: 'wood', nr: false });
+        for (const z of [-2, 2]) b('box', 0, 0, z, 0.2, 2.7, 0.2, W, { mat: 'wood' });
+        for (const [x, y] of [[0, 2.6], [-0.42, 1.8], [0.42, 1.8]]) {
+            b('box', x, y, 0, 0.12, 0.2, 4.8, W, { mat: 'wood' });
+            for (let z = -1.7; z <= 1.8; z += 0.55) { const h = 0.55 + lr() * 0.2; b('sphere', x, y - h * 0.5, z, 0.1, h, 0.24, pick(lr, ['#9db4bf', '#c9b79a', '#87a0ad']), { mat: 'flat', nr: true }); }
+        }
+        return 2.5;
+    },
+    // Poza helada con su agujero de pesca, banqueta, cubo y caña, y piedras alrededor
+    icePool(b, rng) {
+        const lr = localRng(b, 63);
+        b.g('circle', 0, 0, 13, 10.5, '#7fb0cc'); b.g('circle', 0, 0, 11, 8.6, '#a4cbe0');
+        b('cyl', 1, 0.05, 0.4, 1.6, 0.2, 1.6, '#17506e', { mat: 'flat', nr: true });
+        for (let k = 0; k < 9; k++) { const a = k * PI / 4.5; b('box', 1 + Math.sin(a) * 0.85, 0.05, 0.4 + Math.cos(a) * 0.85, 0.5, 0.32, 0.3, '#dff0fa', { ry: a, mat: 'flat', nr: true }); }
+        b('cylc', -0.6, 0.4, 0.6, 0.7, 0.8, 0.7, '#6d4526', { mat: 'wood' }); b('cyl', -0.7, 0, -0.6, 0.5, 0.55, 0.5, '#8a8f97', { mat: 'metal' });
+        beam(b, [-0.2, 0.7, 0.5], [1.0, 1.7, 0.5], 0.05, 0.05, '#3a2417');
+        for (let k = 0; k < 11; k++) { const a = k / 11 * PI * 2 + lr() * 0.4, s = 0.9 + lr() * 1.1; b('rock', Math.sin(a) * 7, -0.1, Math.cos(a) * 5.8, s, s * 0.8, s, pick(lr, ['#8d8a83', '#a09b91', '#77746e']), { ry: lr() * 6, mat: 'flat', nr: s < 1.4 }); }
+        return 7;
     },
     // Armazón de vigas rojas (andamio de obra) de dos plantas con plataformas, escalera y lona
     scaffoldTower(b, rng) {
@@ -4294,8 +4403,9 @@ const A = {
         return 9;
     },
     runeStone(b, rng) {
-        b('box', 0, 0, 0, 1.4, 3.2, 0.6, '#78716c', { rz: 0.05 });
-        b('box', 0, 1.2, 0.31, 0.9, 1.4, 0.02, '#dc2626');
+        b('box', 0, 0, 0, 1.5, 2.7, 0.6, '#7d7a74', { rz: 0.04, mat: 'flat' }); b('pyr', -0.1, 2.65, 0, 1.5, 0.8, 0.6, '#7d7a74', { rz: 0.04, mat: 'flat' });
+        for (let k = 0, p = null; k < 12; k++) { const a = k * 0.62, r = 0.5 - k * 0.036, q = [Math.cos(a) * r, 1.75 + Math.sin(a) * r, 0.33]; if (p) beam(b, p, q, 0.08, 0.04, '#e0a83a', { mat: 'flat' }); p = q; }   // espiral grabada
+        for (let k = 0; k < 4; k++) b('box', -0.42 + k * 0.28, 0.6, 0.32, 0.07, 0.45, 0.04, '#e0a83a', { rz: k % 2 ? 0.45 : -0.25, mat: 'flat', nr: true });
         return 1;
     },
     disco(b, rng) {
@@ -5587,27 +5697,35 @@ const RECIPES = {
         T.paintLocal(T.hx + 16, -T.hz, 14, 22, GC.asphaltDark);
         for (let k = 0; k < 4; k++) T.put(T.hx + 13 + (k % 2) * 6, -T.hz - 6 + Math.floor(k / 2) * 8, A.car, {}, 0, true);
     },
-    // Aldea vikinga: empalizada, casas largas en corro, hoguera, atalaya, piedras rúnicas y barco
+    // Aldea de astilleros en lo alto de una peña: el barco a medio hacer en su grada, en medio, y alrededor casas largas de paja
+    // de varios tamaños, una poza helada para pescar, secaderos, leña, piedras talladas y serbales rojos
     'Pueblo Vikingo': (T) => {
-        // Aldea del norte en la nieve: un brazo de agua helada la cruza de norte a sur con un barco largo
-        // varado en el hielo y embarcaderos; casas largas de tejado de paja nevado a los dos lados,
-        // hogueras, piedras talladas, atalaya, leña y pinos nevados
         T.base(GC.snowPacked, 3);
-        T.paintLocal(0, 0, 9, T.hz * 2 + 20, '#7fb0cc');
-        T.paintLocal(0, 0, 7, T.hz * 2 + 20, '#a4cbe0');
-        for (const sx of [-1, 1]) T.paintLocal(sx * 7.5, 0, 4, T.hz * 2 + 4, GC.snowPath);
-        T.put(0, 4, A.ship, {}, 0, true);
-        for (const [sx, z] of [[-1, -8], [1, -8], [-1, 14], [1, 14]]) T.put(sx * 5.6, z, (b) => { b('box', 0, 0.15, 0, 3.2, 0.25, 2.4, '#7a4b2a'); for (const x of [-1.4, 1.4]) b('cyl', x, 0, 1.1, 0.3, 1.2, 0.3, '#4a2f1d'); return 0; }, {}, 0, true);
-        for (const sx of [-1, 1]) for (const z of [-19.5, -6.5, 6.5, 19.5]) {
-            if (Math.abs(z) > T.hz + 8) continue;
-            T.put(sx * 15.5, z, A.vikingHall, { w: 8, d: 12 }, sx < 0 ? PI / 2 : -PI / 2, true);
+        const dirt = (x, z, w, d) => T.disc(x, z, w, d, GC.dirt, 5);
+        // Suelo pisado: la era del astillero y sendas de una casa a otra
+        dirt(1, 4, 15, 27); dirt(6, -6, 12, 9); dirt(-8, 9, 9, 7);
+        for (const [a, c] of [[[-13, -7], [0, -8]], [[-13, 8], [-4, 6]], [[0, -13], [2, -4]], [[14, -10], [4, -6]], [[14, 6], [5, 8]], [[-3, 19], [0, 12]]]) paintSeg(T, a, c, 3, GC.dirt, 5);
+        T.put(1, 4, A.slipShip, {}, 0.3, true);
+        T.put(0, -20, A.vikingHall, { w: 12, d: 12 }, 0, true);              // la casa grande, mirando al astillero
+        T.put(-18, -8, A.vikingHall, { w: 8, d: 12 }, PI / 2, true);
+        T.put(-18, 7, A.vikingHall, { w: 12, d: 12 }, PI / 2, true);
+        T.put(19, -11, A.vikingHall, { w: 8, d: 12 }, -PI / 2, true);
+        T.put(19, 4, A.vikingHall, { w: 12, d: 8 }, -PI / 2, true);
+        T.put(-7, 23, A.vikingHall, { w: 8, d: 8 }, PI, true);
+        T.put(17, 19, A.icePool, {}, 0.3, true);
+        for (const [x, z, r] of [[8, 21, 0.2], [10.5, 14.5, 1.3]]) T.put(x, z, A.fishRack, {}, r, true);
+        for (const [x, z] of [[-8.5, 0], [10, -5]]) T.put(x, z, A.campfire, {}, 0, true);
+        for (const [x, z, r] of [[-7.5, -13, 0.4], [8.5, -14.5, -0.3], [-10, 15.5, 0.9]]) T.put(x, z, A.runeStone, {}, r, true);
+        T.put(21, -22, A.watchtower, { roof: '#9c7c48' }, 0.4, true);
+        for (const [x, z, r] of [[-9.5, -19, 0], [11, 9.5, 0.3]]) T.put(x, z, A.logPile, {}, r, true);
+        for (const [x, z, s] of [[-25, 0, 1.1], [11.5, -21, 1.0], [5, 28, 0.95], [-17, 18, 1.05]]) if (T.reliefL(x, z, 3) <= 3) T.put(x, z, A.tree, { kind: 'serbal', color: '#d2492b', size: s }, 0, true);
+        // Peñas en el borde de la meseta
+        const lr = T.rng;
+        for (let k = 0; k < 18; k++) {
+            const a = k / 18 * PI * 2 + lr() * 0.2, x = Math.sin(a) * 28, z = Math.cos(a) * 27, s = 1.4 + lr() * 1.6;
+            if (T.reliefL(x, z, 2) <= 4 && Math.hypot(x - 17, z - 19) > 11) T.put(x, z, (b) => { asProp('stoneLantern', () => { b('rock', 0, -0.4, 0, s * 1.3, s, s, '#8d8a83', { mat: 'flat', ry: s * 9 }); b('rock', s * 0.8, -0.4, 0.4, s * 0.7, s * 0.6, s * 0.7, '#a09b91', { mat: 'flat', ry: s * 5 }); })(); return 0; }, {}, 0, true);
         }
-        T.put(0, -T.hz - 9, A.vikingHall, { w: 12, d: 8 }, 0, true);
-        for (const [x, z] of [[-8.5, -13], [8.5, 0], [-8.5, 13]]) T.put(x, z, A.campfire, {}, 0, true);
-        for (const [x, z] of [[-4, -T.hz - 2], [4, -T.hz - 2], [9.5, -13], [-9.5, 0]]) T.put(x, z, A.runeStone, {}, 0, true);
-        T.put(22, -T.hz - 6, A.watchtower, {}, 0.4, true);
-        for (const [x, z] of [[9, 13], [9, -26]]) T.put(x, z, A.logPile, {}, PI / 2, true);
-        T.scatterRing(10, T.hz + 16, A.pine, { snow: true });
+        T.scatterRing(9, T.hz + 16, A.pine, { snow: true });
     },
     'Discoteca': (T) => {
         T.base(GC.asphaltDark);
@@ -5712,7 +5830,7 @@ function paintSeg(T, a, c, wd, col, tex) {
 }
 
 const BREAKABLE = [
-    'vigia', 'vigiaConsola', 'guidepost',
+    'vigia', 'vigiaConsola', 'guidepost', 'slipShip', 'fishRack', 'icePool', 'watchtower',
     'dumpster', 'pallets', 'planter', 'kiosk', 'bench', 'streetTree', 'busStop', 'newsBox', 'bikeRack', 'phoneBooth',
     'hydrant', 'bin', 'deadTree', 'tractor', 'hayBales', 'car', 'truck', 'plane', 'boat', 'tree', 'poplar', 'pine', 'palm',
     'picnic', 'campfire', 'forklift', 'junkPile', 'carStack', 'tires', 'crates', 'logPile', 'grave', 'festiveTree',
@@ -5820,11 +5938,6 @@ export function layoutTowns(env) {
         return Math.floor(rng() * 4) * PI / 2;
     };
 
-    const inArea = (name, mx, my, pad = 0) => {
-        const c = SPOT_COORDS[name], area = CITY_AREAS[name];
-        const rx = (area.radius || area.w / 2) * POI_VISUAL_SCALE + pad, ry = (area.radius || area.h / 2) * POI_VISUAL_SCALE + pad;
-        return area.radius ? Math.hypot(mx - c.x, my - c.y) <= rx : Math.abs(mx - c.x) <= rx && Math.abs(my - c.y) <= ry;
-    };
 
     for (const [name, area] of Object.entries(CITY_AREAS)) {
         const c = SPOT_COORDS[name];
@@ -5855,10 +5968,13 @@ export function layoutTowns(env) {
     const poiNames = Object.keys(CITY_AREAS).filter(n => SPOT_COORDS[n] && RECIPES[n]);
 
     // La vegetación no crece dentro de los pueblos ni encima de lo construido
+    const zones = poiNames.map(n => { const c = SPOT_COORDS[n], a = CITY_AREAS[n]; return { x: c.x, y: c.y, rx: (a.radius || a.w / 2) * POI_VISUAL_SCALE + 0.4, ry: (a.radius || a.h / 2) * POI_VISUAL_SCALE + 0.4, round: !!a.radius }; });
     const isOccupied = (mx, my) => {
         const [i, j] = cellOf(mx, my);
         if (i >= 0 && j >= 0 && i < OCC && j < OCC && occ[j * OCC + i]) return true;
-        return poiNames.some(n => inArea(n, mx, my, 0.4));
+        // (los pueblos, ya medidos: la hierba pregunta por cientos de miles de puntos)
+        for (const z of zones) { const dx = Math.abs(mx - z.x), dy = Math.abs(my - z.y); if (dx <= z.rx && dy <= z.ry && (!z.round || Math.hypot(dx, dy) <= z.rx)) return true; }
+        return false;
     };
     // Nada rompible (árboles, bancos, coches, vallas...) en el paso de una puerta: no se podría entrar
     const X0 = toWorldX(0), Z0 = toWorldZ(0), doorSegs = [];

@@ -9,7 +9,7 @@ function rng(seed) { let s = seed * 7919 + 13; return () => { s = (s * 1664525 +
 
 // Racimo de hojas (redondeadas) o rama de pino, en gris claro: el color lo pone el vértice
 function leafTexture(kind) {
-    const N = kind === 'pine' ? 128 : 256, c = document.createElement('canvas'); c.width = c.height = N;
+    const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
     const g = c.getContext('2d'), r = rng(kind === 'pine' ? 5 : 3);
     const leaf = (x, y, a, l, w, v) => {
         g.save(); g.translate(x, y); g.rotate(a);
@@ -18,12 +18,21 @@ function leafTexture(kind) {
         g.restore();
     };
     if (kind === 'pine') {   // punta hacia abajo del lienzo (v = 0)
-        for (let k = 0; k < 19; k++) for (const s of [-1, 1]) {
-            const y = 2 + k * 5.6 + r() * 2, l = (60 - Math.abs(k - 4) * 1.2) * (1 - k / 23);
-            leaf(N / 2, y, Math.PI / 2 - s * (0.98 - k * 0.025 + (r() - 0.5) * 0.16), l, 6, 172 + r() * 80);
+        // Rama ancha: manojos de agujas en punta, solapados y echados hacia la punta, cada uno con su mitad en sombra
+        const tuft = (x, y, a, l, w, v) => {
+            g.save(); g.translate(x, y); g.rotate(a);
+            for (const s of [1, -1]) {
+                const q = Math.round(v * (s < 0 ? 0.78 : 1)); g.fillStyle = `rgb(${q},${q},${q})`;
+                g.beginPath(); g.moveTo(-4, 0); g.quadraticCurveTo(l * 0.3, s * w, l * 0.62, s * w * 0.62); g.lineTo(l * 0.66, s * w * 0.3); g.lineTo(l, 0); g.lineTo(-4, 0); g.fill();
+            }
+            g.restore();
+        };
+        g.fillStyle = '#9a9a9a'; g.beginPath(); g.moveTo(N * 0.3, 0); g.lineTo(N * 0.7, 0); g.lineTo(N * 0.5, N * 0.72); g.fill();
+        for (let k = 0; k < 11; k++) for (const s of k % 2 ? [-1, 1] : [1, -1]) {
+            const t = k / 10, y = 4 + t * 150 + r() * 6;
+            tuft(N / 2 - s * 5, y, Math.PI / 2 - s * (1.02 - t * 0.55 + (r() - 0.5) * 0.16), (122 - t * 34) * (0.9 + r() * 0.16), 21 - t * 5, 168 + t * 40 + r() * 44);
         }
-        leaf(N / 2, 66, Math.PI / 2, 60, 7, 245);
-        g.fillStyle = '#d2d2d2'; g.beginPath(); g.moveTo(N * 0.36, 0); g.lineTo(N * 0.64, 0); g.lineTo(N * 0.5, 80); g.fill();
+        tuft(N / 2, 128, Math.PI / 2, 124, 19, 250);
     } else {
         // Ramitas que salen del centro, con hojas en punta a los dos lados, cada una con su nervio y su mitad en sombra
         const blade = (x, y, a, l, w, v) => {
@@ -229,46 +238,56 @@ function roundTree(d, seed) {
     crown(F, d.blobs, d.ramp, { per: 0.36, leaf: 1.35, core: 0 });
     return { near: B.build(), far: F.build() };
 }
-// Pino: pisos de ramas que caen, cada uno con dos vueltas de ramas (las de fuera y otras más cortas encima)
-// form: base (altura de la primera rama, m), pow (panza: < 1 afilado, > 1 lleno), wild (pisos desiguales), droop (lo que caen las puntas)
-function pineTree(seed, snow, H = 9.4, tiers = 7, W = 2.5, { base = 1.45, pow = 1, wild = 0.12, droop = 0, ramp = PINE } = {}) {
+// Pino: pisos de ramas anchas que caen, separados para que se lean uno a uno, con la punta clara y el interior oscuro
+// form: base (altura de la primera rama, m), pow (panza: < 1 afilado, > 1 lleno), wild (pisos desiguales), droop (lo que caen las puntas), girth (tronco)
+function pineTree(seed, snow, H = 9.4, tiers = 7, W = 2.5, { base = 1.45, pow = 1, wild = 0.12, droop = 0.3, girth = 0.34, ramp = PINE } = {}) {
     const B = new Builder('pine', seed), F = new Builder('pine', seed);
-    B.bark = F.bark = [new THREE.Color('#5d3c29'), new THREE.Color('#9a6b48')];
-    B.trunkOf([V(0, -0.4, 0), V(0.03, 1.2, 0), V(0, base + 1.75, 0.02)], [0.36, 0.3, 0.24], { roots: 5, flare: 0.8 }); F.tube(V(0, -0.4, 0), V(0, base + 1, 0), 0.42, 0.3, 4);
+    B.bark = F.bark = [new THREE.Color('#5e3422'), new THREE.Color('#b06a43')];
+    B.trunkOf([V(0, -0.4, 0), V(0.05, base * 0.5, 0.02), V(0, base + 0.6, 0), V(0, base + (H - base) * 0.5, 0.02)], [girth, girth * 0.82, girth * 0.7, girth * 0.4], { roots: 5, flare: 0.7, rings: base > 4 ? 14 : 11 });
+    F.tube(V(0, -0.4, 0), V(0, base + 1, 0), girth * 1.2, girth * 0.8, 5);
     B.trunk = B.pos.length / 3;
-    const near = B, [lo, mid, hi] = ramp.map(c => new THREE.Color(c)), white = new THREE.Color('#f4faff'), ice = new THREE.Color('#b8dcf2');
+    const [lo, mid, hi] = ramp.map(c => new THREE.Color(c)), white = new THREE.Color('#f4faff'), ice = new THREE.Color('#b8dcf2');
     for (let k = 0; k < tiers; k++) {
-        const t = k / (tiers - 1), y0 = base + (H - 1.85 - base) * Math.pow(t, 0.94), r = W * (1 - Math.pow(t, pow) * 0.74) * (1 - wild / 2 + B.r() * wild), h = Math.max(2.5 - t * 0.6, (H - base) / tiers * 1.55), turn = B.r() * 6;
+        const t = k / (tiers - 1), gap = (H - base) / tiers, y0 = base + (H - 1.5 - base) * Math.pow(t, 0.95), r = W * (1 - Math.pow(t, pow) * 0.8) * (1 - wild / 2 + B.r() * wild), h = gap * 1.25 + 0.2, turn = k * 2.4 + B.r();
         // out: 0 en el tronco, 1 en la punta de la rama
-        const shade = (bright, up = 0) => (p) => {
-            const out = Math.min(1, Math.hypot(p.x, p.z) / r), c = lo.clone().lerp(mid, 0.15 + 0.85 * out).lerp(hi, Math.min(1, Math.max(0, out - 0.4) * 1.0 + t * 0.15 + up));
-            if (snow) c.lerp(out > 0.86 ? ice : white, Math.max(0, Math.min(1, 0.15 + out * 0.95 + up * 1.4)));
+        const shade = (bright, up) => (p) => {
+            const out = Math.min(1, Math.hypot(p.x, p.z) / r), c = lo.clone().lerp(mid, 0.1 + 0.9 * out).lerp(hi, Math.min(1, Math.max(0, out - 0.45) * 1.25 + t * 0.12 + up));
+            if (snow) c.lerp(out > 0.86 ? ice : white, Math.max(0, Math.min(1, 0.1 + out * 0.95 + up * 1.4)));
             return c.multiplyScalar(bright);
         };
         const nrm = (p) => V(p.x, 0.75 * r, p.z).normalize();
-        const ring = (n, len, drop, wide, bright, up, B = near) => {
+        const ring = (B, n, len, drop, wide, bright, up) => {
             for (let i = 0; i < n; i++) {
-                const a = turn + (i + (B.r() - 0.5) * 0.5) / n * Math.PI * 2, dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a)), L = r * len * (0.9 + B.r() * 0.22);
-                const root = V(0, y0 + h * 0.84, 0).addScaledVector(dir, 0.05), tip = V(0, y0 + drop - droop * (1 - t) + (B.r() - 0.5) * 0.24, 0).addScaledVector(dir, L);
-                side.y = (B.r() - 0.5) * 0.45;   // (algo ladeadas)
+                const a = turn + (i + (B.r() - 0.5) * 0.4) / n * Math.PI * 2, dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-Math.sin(a), 0, Math.cos(a)), L = r * len * (0.88 + B.r() * 0.24);
+                const root = V(0, y0 + h * 0.8, 0).addScaledVector(dir, 0.04), tip = V(0, y0 - drop * gap - droop * (1 - t * 0.6) + (B.r() - 0.5) * 0.2, 0).addScaledVector(dir, L);
+                side.y = (B.r() - 0.5) * 0.4;   // (algo ladeadas)
                 B.card(root.clone().add(tip).multiplyScalar(0.5), side.multiplyScalar(r * wide), root.clone().sub(tip).multiplyScalar(0.5), nrm, shade(bright + B.r() * 0.16, up));   // (v = 1 en el tronco)
             }
         };
-        // De dentro afuera: relleno oscuro, dos vueltas largas a distinta altura (la de abajo, verde aunque esté nevado) y otra corta encima
-        ring(9, 0.62, 0.1, 0.42, 0.42, -0.3);
-        ring(Math.round(16 - t * 6), 1.0, -0.42, 0.3, 0.7, -0.42);
-        ring(Math.round(18 - t * 8), 1.06, -0.1, 0.31, 0.86, 0);
-        ring(Math.round(12 - t * 5), 0.74, 0.34, 0.26, 0.98, 0.12);
-        ring(Math.round(7 - t * 2), 1.08, -0.2, 0.62, 0.86, 0, F); if (k % 2 === 0) ring(5, 0.7, 0.2, 0.6, 0.8, 0, F);
+        ring(B, 6, 0.62, -0.1, 0.5, 0.4, -0.3);                                       // relleno oscuro
+        ring(B, Math.round(10 - t * 4), 0.98, 0.42, 0.42, 0.66, -0.34);                // vuelta de abajo (verde aunque esté nevado)
+        ring(B, Math.round(10 - t * 4), 1.05, 0.02, 0.38, 0.9, 0);
+        if (t < 0.9) ring(B, Math.round(7 - t * 3), 0.68, -0.42, 0.34, 1.0, 0.1);
+        ring(F, Math.round(6 - t * 2), 1.06, 0.1, 0.64, 0.84, 0); if (k % 2 === 0) ring(F, 4, 0.7, -0.2, 0.6, 0.7, 0);
     }
-    return { near: B.build(), far: F.build() };
+    // Guía: la punta del árbol
+    for (const [q, n] of [[B, 3], [F, 2]]) for (let i = 0; i < n; i++) {
+        const a = i / n * Math.PI + 0.4;
+        q.card(V(0, H - 0.25, 0), V(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42), V(0, -1.05, 0), (p) => V(p.x, 0.5, p.z).normalize(), () => snow ? white.clone() : hi.clone().lerp(mid, 0.4));
+    }
+    const near = B.build(), far = F.build();
+    near.userData.leaves = [base - droop - 0.3, H];   // (de dónde a dónde tapa la vista: World)
+    return { near, far };
 }
+const OLIVE = ['#31521b', '#5e8a28', '#a9c23c'], TEAL = ['#12473a', '#1f7a5a', '#58b47c'], MOSS = ['#263f1b', '#4c6d27', '#86a03e'];
 const PINES = [   // (alto, pisos, ancho, forma)
-    [9.4, 7, 2.5],
-    [11.6, 9, 1.75, { base: 1.2, pow: 0.9, wild: 0.2 }],                                                  // alto y estrecho
-    [8.0, 5, 3.0, { base: 1.3, pow: 1.25, droop: 0.35 }],                                                 // bajo y ancho, de ramas caídas
-    [10.6, 6, 2.35, { base: 3.1, pow: 1.5, wild: 0.42, ramp: ['#1d5a35', '#3a944a', '#86c95c'] }],        // viejo: tronco a la vista y pisos desiguales
-    [6.6, 5, 2.0, { base: 0.75, pow: 0.85, ramp: ['#1a6044', '#33a05c', '#84d673'] }],                    // joven
+    // Altos: tronco grueso y desnudo hasta casi la mitad
+    [15.5, 8, 2.9, { base: 6.3, pow: 1.1, wild: 0.2, droop: 0.4, girth: 0.52, ramp: OLIVE }],
+    [13.2, 7, 2.55, { base: 5.0, pow: 1.15, wild: 0.26, droop: 0.4, girth: 0.46, ramp: OLIVE }],
+    // Normales
+    [9.4, 7, 2.45, { base: 1.9, wild: 0.16, ramp: TEAL }],
+    [7.8, 6, 2.3, { base: 1.5, pow: 1.05, wild: 0.2, ramp: MOSS }],
+    [10.6, 8, 2.35, { base: 2.3, pow: 0.95, wild: 0.24, ramp: TEAL }],
 ];
 // Arbustos grandes, huecos por dentro: cabe una persona de pie y desde fuera no se la ve (World.bushOf)
 const BIG_BUSH = [
@@ -413,6 +432,8 @@ export function foliageVariants() {
         }),
         round: ROUND.map((d, i) => mk(roundTree(d, 11 + i), 'round', g)),
         cerezo: ROUND.slice(0, 2).map((d, i) => mk(roundTree({ ...d, bark: ['#4a2f2a', '#7a5148'], ramp: ['#d8628f', '#f59cc0', '#ffd9e6'] }, 51 + i), 'round', ['#ffffff', '#fff0f5'])),
+        // (serbal: de hoja roja y naranja, en Pueblo Vikingo)
+        serbal: ROUND.slice(2, 4).map((d, i) => mk(roundTree({ ...d, bark: ['#6d5a4c', '#b7a591'], ramp: ['#8a2420', '#d2492b', '#f39a45'] }, 61 + i), 'round', ['#ffffff', '#fff1dc'])),
         pine: PINES.map((q, i) => mk(pineTree(21 + i, false, ...q), 'pine', p)),
         snowPine: PINES.slice(0, 4).map((q, i) => mk(pineTree(31 + i, true, ...q), 'pine', s)),
     };

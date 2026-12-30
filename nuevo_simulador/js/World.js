@@ -1301,9 +1301,11 @@ export function initWorld() {
         W.thinGrid = new Map();
         W.thinCells = new Uint8Array(NN);   // casillas de la rejilla de 2 m con algún contenedor
         for (const ob of propObj.values()) {
-            if (!/^shipContainer|^brickWall$/.test(ob.name || '')) continue;
+            const own = /^(slipShip|fishRack)$/.test(ob.name || '');   // (barco en su grada y secadero: solo sus piezas derechas)
+            if (!own && !/^shipContainer|^brickWall$/.test(ob.name || '')) continue;
             ob.thin = true;
             for (const it of ob.items) {
+                if (own && (it[11] || Math.abs(it[7]) > 0.25 || Math.abs(it[9]) > 0.25)) continue;
                 const a = it[8] || 0, t = { ob, x: (it[0] + HALF) / S, y: (it[2] + HALF) / S, hx: it[3] / 2 / S, hy: it[5] / 2 / S, c: Math.cos(a), s: Math.sin(a), lo: it[1], hi: it[1] + it[4] };
                 const r = Math.hypot(t.hx, t.hy) + 0.06;
                 for (let j = Math.floor(t.y - r); j <= Math.floor(t.y + r); j++) for (let i = Math.floor(t.x - r); i <= Math.floor(t.x + r); i++) {
@@ -1387,7 +1389,8 @@ export function initWorld() {
             const ob = newObject({ kind: 'tree', mat: 'wood', items: [it], x, y, g, top, r: 0.75 * s, hp: Math.round(hp * s) });
             it._ob = ob;
             ob.maxHp = ob.hp;
-            addCanopy(ob, x, y, dens, lo, top);
+            const leaves = shapeOf.get(it)?.geos[0].userData.leaves;   // (los pinos altos tienen el tronco desnudo: por ahí se ve)
+            addCanopy(ob, x, y, dens, leaves ? g + leaves[0] * s : lo, leaves ? g + leaves[1] * s : top);
             const T = trunkField(shapeOf.get(it), x, y, g, s);
             addVeg({ ob, x: T.x, y: T.y, r: T.r, lo: g, hi: trunk ? top : lo + (top - lo) * 0.9 });
             if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });

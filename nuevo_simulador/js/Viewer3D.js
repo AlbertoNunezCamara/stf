@@ -872,6 +872,7 @@ export class Viewer3D {
         if (this.cameraMode !== 'free') this.controls.update();
         const mine = this.human ? this.human() : null, bush = mine && mine.alive && World.bushOf ? World.bushOf(mine.x, mine.y, mine.z) : null;
         if (bush) bushSeen.value.set(toWorldX(bush.x), bush.g, toWorldZ(bush.y), 1); else bushSeen.value.w = 0;
+        this.scene.userData.treeFar = { low: 60, medium: 75, high: 130 }[this.atmosphere.quality] || 170;   // (m: desde ahí, el árbol simple; InstanceCull)
         if (this.grass) this.grass.update(this.camera, match, this.atmosphere.quality);
         (this.contact || (this.contact = new ContactShadows(this.scene))).update(this.actors.values(), this.camera.position,
             (x, z, y) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, y), p => this.veilOf(p, now) > 0);

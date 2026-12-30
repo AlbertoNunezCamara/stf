@@ -20,7 +20,7 @@ import { bevelMaterial } from './KitShapes.js';
 export const HIDDEN = 30;     // capa de las mallas fuente: ninguna cámara la mira; para tocarlas con un rayo, Raycaster.layers.enable
 const MIN_PX = 4;             // diámetro mínimo en pantalla (a 1080 de alto) para dibujar una pieza
 const FURN_FAR = 170;         // m: los muebles (dentro de las casas), hasta aquí como mucho
-const TREE_FAR = 215;         // m: desde aquí, el árbol simple
+const TREE_FAR = 215;         // m: desde aquí, el árbol simple (es la marca: la distancia de cada calidad la da scene.userData.treeFar, Viewer3D)
 const FURN_SHADOW = 60;       // m: sombra de los muebles (casi siempre a cubierto), desde el centro del cuadro de sombras
 const RUN = 32;               // piezas seguidas que se descartan de una vez
 const PRE_TRIS = 60;          // triángulos de una pieza que entra en la pasada previa de profundidad
@@ -151,7 +151,7 @@ export class InstanceCull {
         // Tramos de piezas seguidas (vienen por zonas del mapa) con la esfera que las rodea: [x, y, z, radio, radio de la mayor]
         const runs = [], step = mat.transparent ? n : RUN;
         for (let s = 0; s < src.length; s++) for (let i = 0; i < src[s].count; i += step) runs.push(off[s] + i, off[s] + Math.min(src[s].count, i + step), s);
-        return { pre, runs: new Int32Array(runs), rsph: new Float32Array(runs.length / 3 * 5), side, split, src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
+        return { pre, runs: new Int32Array(runs), rsph: new Float32Array(runs.length / 3 * 5), side, split, src, n, geo, cast, pxK: (MIN_PX / px) ** 2, near2: band[0] ** 2, far2: band[1] ** 2, treeN: band[0] === TREE_FAR, treeF: band[1] === TREE_FAR, mesh: p, ids: new Int32Array(n).fill(-1), count: 0, mats: new Float32Array(n * 16), cols, sph: new Float32Array(n * 4), ver: src.map(() => -1), off };
     }
 
     // Copia lo que haya cambiado en las fuentes (roturas, puertas) y la esfera de cada pieza
@@ -250,9 +250,11 @@ export class InstanceCull {
         let redo = all || box[0] !== half || box[1] !== tx || box[2] !== ty || box[3] !== _z.x || box[4] !== _z.y;
         for (const b of this.todo) b.dirty = this.refresh(b);
         if (redo) { box[0] = all ? NaN : half; box[1] = tx; box[2] = ty; box[3] = _z.x; box[4] = _z.y; this.castVer++; }
+        const tree2 = (this.scene.userData.treeFar || TREE_FAR) ** 2;
         const near = half < 110;   // (visto desde lejos, la sombra de los muebles no se distingue)
         for (const b of this.batches) {
             if (b.cast && !redo && !b.dirty) { shadow += b.count; continue; }
+            if (b.treeN) b.near2 = tree2; else if (b.treeF) b.far2 = tree2;
             const dirty = b.dirty, S = b.sph, R = b.runs, Q = b.rsph, n = b.n, near2 = b.near2 * Z2, far2 = b.far2 * Z2;
             if (!this.ids || this.ids.length < n) this.ids = new Int32Array(n);
             const ids = this.ids;
