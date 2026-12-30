@@ -6,7 +6,7 @@
 // que Terrain3D pinta en la textura del terreno (ver getGroundPlan).
 import { VIGIAS, CONSOLE_D } from './vigias.js';
 import * as THREE from 'three';
-import { fineShapes, newShapes, BEVEL, bevelMaterial, TRIM } from './KitShapes.js';
+import { fineShapes, newShapes, BEVEL, bevelMaterial, TRIM, ROOF_TILES } from './KitShapes.js';
 import { foliageMaterial } from './Foliage3D.js';
 import { attachTownModels, attachModelsNow } from './Models3D.js';
 import { FURN_SETS, FURN_DIMS, FURN_COLORS, FURN_ROOMS, FURN_STYLE, FURN_CENTER } from './furnitureSets.js';
@@ -389,7 +389,7 @@ class Kit {
     // nr: la pieza no cuenta para la rejilla física de World (interiores: su física son las piezas de MAP)
     // piece: pieza física (de MAP) a la que pertenece; si se rompe, se oculta (ver setPieceVisible)
     add(type, mat, x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, tone = 0, nr = false, piece = null) {
-        if (mat === 'std' && (type === 'box' || type === 'caja')) {   // (fachadas de ladrillo y de madera: con hileras / tablas)
+        if (mat === 'std' && (type === 'box' || type === 'caja' || type === 'cuna')) {   // (fachadas de ladrillo y de madera: con hileras / tablas)
             if (BRICK_COLORS.has(color)) mat = 'brick';
             else if (ASHLAR_COLORS.has(color)) mat = 'ashlar';
             else if (WOOD_COLORS.has(color)) mat = 'wood';
@@ -579,6 +579,7 @@ function localRng(b, salt = 0) {
     let seed = (Math.abs(Math.floor(mx * 7919 + my * 104729 + salt * 31337)) % 2147483646) + 1;
     return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
+const OPP = { E: 'O', O: 'E', S: 'N', N: 'S' };   // (lados de un tejado en rampa: ver shell)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------- Paletas ----------
@@ -659,6 +660,13 @@ function gableRoof(b, x, y, z, W, H, D, color, o = {}) {
     for (const e of [-1, 1]) for (const sd of [-1, 1]) put('box', sd * span / 4, y + H / 2 - 0.12, e * (len / 2 + 0.04), L + 0.12, 0.18, 0.09, trim, -sd * a, true);
 }
 
+// Chimenea en el tejado: desde el suelo del desván hasta pasar de la cumbrera (attic: lo que sube el tejado; sin desván, alto)
+function chimney(b, x, y, z, w, attic, alto, color) {
+    const H = attic ? Math.max(attic + 1, 3.4) : alto;
+    b('box', x, y + 0.2, z, w, H - 0.2, w, color);
+    b('box', x, y + H, z, w + 0.24, 0.24, w + 0.24, shade(color, 1.12));
+    for (const s of [-1, 1]) b('cyl', x + s * w * 0.22, y + H + 0.2, z, w * 0.32, 0.4, w * 0.32, '#8a5a44');
+}
 // Viga de p a q ([x, y, z]), en el plano x-y o en el y-z
 function beam(b, p, q, w, t, color, o = {}) {
     const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], L = Math.hypot(dx, dy, dz);
@@ -928,6 +936,7 @@ function ring(b, w, d, y, hgt, color, out = 0.12) {
 //         (via = puntos [x, y, z] del pie y lo alto de la rampa)
 //  doors: { node, in: [x, y], out: [x, y] } puertas de la planta baja y el punto de fuera
 //  slots: { x, y, z, rot } sitio para un cofre: pegado a una pared, sin muebles, escalera ni paso
+const f0walls = (n) => (n ? [...n.walls.filter(w => !w[3]), ...n.fences].map(w => w[0] + ',' + w[1] + ',' + w[2]) : []);
 function indoorNav(b, s) {
     const { nx, nz, floors, F, L, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, aside } = s;
     const key = (i, j) => i + ',' + j;
@@ -935,24 +944,25 @@ function indoorNav(b, s) {
     const rampAt = new Set(ramps.map(r => key(r.i, r.j) + ',' + r.lvl));
     const id = new Map(), nodes = [];
     const pt = (lx, lz) => b.toMap(lx, lz);
-    for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const nf = floors + (s.attic ? 1 : 0);   // (el desván, una planta más; aside aparta el paso del alero)
+    for (let f = 0; f < nf; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const k = key(i, j) + ',' + f;
-        if (hole.has(k) || rampAt.has(k)) continue;   // hueco de la escalera o la propia rampa
-        const [tx, tz] = tileC(i, j), sh = aside.get(k) || [0, 0];   // (con un mueble hondo, por el lado libre)
+        if (hole.has(k) || rampAt.has(k) || s.nave?.full(i, j, f)) continue;   // hueco de la escalera o la propia rampa
+        const [tx, tz] = tileC(i, j), sh = s.nave?.aside(i, j, f) || aside.get(k) || [0, 0];   // (con un mueble hondo, por el lado libre)
         const [mx, my] = pt(tx + sh[0], tz + sh[1]);
         id.set(k, nodes.length);
         nodes.push({ x: mx, y: my, z: zOf(f), f });
     }
     const N = (i, j, f) => id.get(key(i, j) + ',' + f);
-    const edges = [];
-    for (let f = 0; f < floors; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const edges = [], shut = new Set(f0walls(s.nave));   // (tabiques y vallas de una nave que no se cruzan)
+    for (let f = 0; f < nf; f++) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const a = N(i, j, f);
         if (a === undefined) continue;
         const r = N(i + 1, j, f);
         // Tabique entre las columnas partI-1 y partI (filas 1..nz-1), con su puerta en la fila partJd[f]
-        if (r !== undefined && !(partI > 0 && i + 1 === partI && j >= 1 && j !== partJd[f])) edges.push([a, r, null]);
+        if (r !== undefined && !(f < floors && partI > 0 && i + 1 === partI && j >= 1 && j !== partJd[f]) && !(f === 0 && shut.has(key(i, j) + ',x'))) edges.push([a, r, null]);
         const u = N(i, j + 1, f);
-        if (u !== undefined) edges.push([a, u, null]);
+        if (u !== undefined && !(f === 0 && shut.has(key(i, j) + ',z'))) edges.push([a, u, null]);
     }
     // Escaleras: del rellano de entrada (planta f, al lado del arranque) al de salida (planta f + 1).
     // Puntos: en el rellano a la altura del arranque, el arranque y lo alto del tramo
@@ -1012,6 +1022,21 @@ function indoorNav(b, s) {
             const [mx, my] = pt(tx + ox, tz + oz);
             // Mirando hacia dentro de la sala (Loot3D: el frente del cofre es +z local)
             slots.push({ x: mx, y: my, z: zOf(f), rot: Math.atan2(cx - mx, cy - my) });
+        }
+    }
+    // Desván: en medio del paso libre de cada casilla, a 1,7 m del alero (bajo el faldón cabe justo) o contra el piñón
+    if (s.attic) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const k = key(i, j) + ',' + floors, r = s.roofAt(i, j), [tx, tz] = tileC(i, j);
+        if (!id.has(k) || !reach.has(id.get(k)) || stairT.has(k)) continue;
+        const V = { E: [1, 0], O: [-1, 0], S: [0, 1], N: [0, -1] }, at = [];
+        if (r.n === 0 && r.dirs.length === 1) { const v = V[r.dirs[0]]; at.push([-0.2 * v[0], -0.2 * v[1], v]); }
+        else if (r.n > 0) {
+            if (i === 0) at.push([-1.4, 0, [1, 0]]); else if (i === nx - 1) at.push([1.4, 0, [-1, 0]]);
+            else if (j === 0) at.push([0, -1.4, [0, 1]]); else if (j === nz - 1) at.push([0, 1.4, [0, -1]]);
+        }
+        for (const [ox, oz, v] of at) {
+            const [mx, my] = pt(tx + ox, tz + oz), [fx, fy] = pt(tx + ox + v[0], tz + oz + v[1]);
+            slots.push({ x: mx, y: my, z: zOf(floors), rot: Math.atan2(fx - mx, fy - my) });
         }
     }
     return { nav: { nodes, edges, doors }, slots };
@@ -1109,7 +1134,15 @@ function shell(b, rng, w, d, floors, o = {}) {
     const ramps = [], hole = new Set(), stairT = new Set();
     const key = (i, j) => i + ',' + j;
     const partOn = o.partition !== false && nx >= 3 && nz >= 3, partCol = Math.floor(nx / 2);
-    if (floors > 1) {
+    // Nave alta (o.nave, ver pitch): sin forjado en medio salvo donde diga, tabiques a medida y escalera en su sitio
+    const nave = o.nave || null;
+    if (nave) {
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) for (let l = 1; l <= floors; l++) if (l === floors || !nave.slab(i, j, l)) hole.add(key(i, j) + ',' + l);
+        const [S, E] = nave.stair, dx = S[0] - E[0], dz = S[1] - E[1], [cx, cz] = tileC(...S);
+        ramps.push({ i: S[0], j: S[1], lvl: 0, dx, dz, u: true, mouth: E, P: (t, sd) => [cx + dx * (t - 0.5) * CELL - dz * (sd - 0.5) * CELL, cz + dz * (t - 0.5) * CELL + dx * (sd - 0.5) * CELL] });
+        hole.add(key(...S) + ',1');
+        stairT.add(key(...S) + ',0'); stairT.add(key(...E) + ',0'); stairT.add(key(...E) + ',1');
+    } else if (floors > 1) {
         const cands = [0, nx - 2].filter((i0, k, a) => a.indexOf(i0) === k && !(partOn && partCol === i0 + 1));
         const i0 = cands.length ? cands[Math.floor(rng() * cands.length)] : 0;
         const side = rng() < 0.5 ? 1 : -1;
@@ -1137,12 +1170,66 @@ function shell(b, rng, w, d, floors, o = {}) {
         for (let i = 0; i < nx; i++) if (!stairT.has(key(i, 0) + ',0')) opts.push(i);
         if (opts.length) backI = pick(rng, opts);
     }
+    if (nave) backI = nave.back;
+    // Desván (o.attic = { ridge: 'x' | 'z' | 'hip', color, … }): tejado de rampas de la cuadrícula, hueco por dentro.
+    // Se sube por una escalera de una casilla: el hueco queda junto al alero y se sale hacia el centro
+    const attic = o.attic ? { ...o.attic } : null, atticT = new Set();
+    // Casilla (i, j) del tejado: n = filas que le quedan por fuera (cada una sube 4 m) y desde qué lados sube
+    const roofAt = (i, j) => {
+        const l = attic.ridge === 'x' ? [[j, 'S'], [nz - 1 - j, 'N']] : attic.ridge === 'z' ? [[i, 'E'], [nx - 1 - i, 'O']]
+            : [[j, 'S'], [nz - 1 - j, 'N'], [i, 'E'], [nx - 1 - i, 'O']];
+        const n = Math.min(...l.map(e => e[0]));
+        return { n, dirs: l.filter(e => e[0] === n).map(e => e[1]) };
+    };
+    const edgeOf = (i, j, dx, dz) => i + dx < 0 || i + dx >= nx || j + dz < 0 || j + dz >= nz;
+    let atticUp = false;
+    if (attic) {
+        const f = floors - 1;
+        let c = [];
+        const add = (i, j, dx, dz) => {   // (i, j): casilla del hueco; (dx, dz): hacia dónde está la boca
+            const E = [i + dx, j + dz], ks = key(i, j) + ',' + f, ke = key(...E) + ',' + f;
+            if (edgeOf(i, j, dx, dz) || hole.has(ks) || hole.has(ke) || stairT.has(ks)) return;
+            // (desde donde se llega a la planta: que se alcance la boca y no queden casillas encerradas)
+            const from = f ? ramps[ramps.length - 1].mouth : [doorI, nz - 1], seen = new Set(), st = [from];
+            while (st.length) {
+                const [x, z] = st.pop(), k = key(x, z);
+                if (x < 0 || z < 0 || x >= nx || z >= nz || seen.has(k) || (x === i && z === j) || hole.has(k + ',' + f)) continue;
+                seen.add(k); st.push([x, z + 1], [x, z - 1]);
+                if (!(partOn && x + 1 === partCol && z)) st.push([x + 1, z]);
+                if (!(partOn && x === partCol && z)) st.push([x - 1, z]);
+            }
+            if (!seen.has(key(...E))) return;
+            if (f === 0 && ((j === nz - 1 && (i === doorI || o.mouths?.includes(i))) || (j === 0 && i === backI))) return;
+            if (partOn && dx && Math.max(i, E[0]) === partCol && j >= 1) return;       // (el tabique, por medio)
+            // (a cuatro aguas, el tramo por el que se sale no puede ir pegado al otro alero: no cabe la cabeza)
+            const low = attic.ridge === 'hip' && edgeOf(i, j, dz, -dx);
+            c.push([i, j, dx, dz, (low ? 50 : 0) + (nx * nz - seen.size) * 3 + (partOn && dz && Math.min(j, E[1]) >= 1 ? 1 : 0) + (j === nz - 1 ? 2 : 0) + (E[1] === nz - 1 && E[0] === doorI ? 1 : 0)]);
+        };
+        const all = () => {
+            c = [];
+            if (attic.ridge !== 'z') for (let i = 0; i < nx; i++) { add(i, 0, 0, 1); add(i, nz - 1, 0, -1); }
+            if (attic.ridge !== 'x') for (let j = 0; j < nz; j++) { add(0, j, 1, 0); add(nx - 1, j, -1, 0); }
+            c.sort((p, q) => p[4] - q[4]);
+        };
+        all();
+        if (attic.ridge === 'hip' && !(c[0]?.[4] < 50)) { attic.ridge = w >= d ? 'x' : 'z'; all(); }   // (sin sitio: a dos aguas)
+        const s = attic.stairs === false ? null : c[0];
+        if (s) {
+            const S = [s[0], s[1]], E = [s[0] + s[2], s[1] + s[3]], dx = -s[2], dz = -s[3], [cx, cz] = tileC(...S);
+            const Pt = (t, sd) => [cx + dx * (t - 0.5) * CELL - dz * (sd - 0.5) * CELL, cz + dz * (t - 0.5) * CELL + dx * (sd - 0.5) * CELL];
+            ramps.push({ i: S[0], j: S[1], lvl: f, dx, dz, u: true, mouth: E, P: Pt, attic: true });
+            hole.add(key(...S) + ',' + floors); stairT.add(key(...S) + ',' + floors); stairT.add(key(...E) + ',' + floors);
+            atticT.add(key(...S) + ',' + f); atticT.add(key(...E) + ',' + f);
+            atticUp = true;
+        }
+    }
     const winP = o.winP ?? 0.75;
     const big = o.bigDoor ? { w: Math.min(3.6, o.bigDoor), z0: -1, z1: 3.5 } : null;
     const holeAt = (face, k, f) => {
         if (f === 0 && face === 0 && o.mouths?.includes(k)) return MOUTH_HOLE;   // (bocas de mina: sin hoja)
         if (f === 0 && face === 0 && k === doorI) return big || DOOR_HOLE;
         if (f === 0 && face === 1 && k === backI) return DOOR_HOLE;
+        if (nave) return nave.window(face, k, f);
         if (o.frontOnly && face !== 0) return null;
         if (o.noSides && face >= 2) return null;
         if (o.open) return o.open;   // (aparcamiento: hueco ancho sin cristal en cada casilla)
@@ -1169,7 +1256,7 @@ function shell(b, rng, w, d, floors, o = {}) {
             for (let k = 0; k < n; k++) {
                 const a = -along / 2 + (k + 0.5) * CELL;
                 const hl = holeAt(face, k, f);
-                if (hl && hl !== WIN_HOLE && !hl.open) doors.push({ face, a, w: hl.w, top: hl.z1 });
+                if (hl && hl !== WIN_HOLE && !hl.open && !hl.win) doors.push({ face, a, w: hl.w, top: hl.z1 });
                 const a0 = a - CELL / 2, a1 = a + CELL / 2;
                 const q = face < 2 ? wallP(a0, sgn[face] * d / 2, a1, sgn[face] * d / 2, f, hl)
                     : wallP(sgn[face] * w / 2, a0, sgn[face] * w / 2, a1, f, hl);
@@ -1213,13 +1300,18 @@ function shell(b, rng, w, d, floors, o = {}) {
                 if (!hl || hl.open) continue;
                 const h0 = a - hl.w / 2, h1 = a + hl.w / 2;
                 const z0 = Math.max(0.2, hl.z0), z1 = hl.z1;
-                if (hl === WIN_HOLE) shaped('marco', face, a, h1 - h0 + 0.26, yb + z0 - 0.1, yb + z1 + 0.12, 0.17, 0.2, frame, T);
+                const isWin = hl === WIN_HOLE || hl.win;
+                if (isWin) shaped('marco', face, a, h1 - h0 + 0.26, yb + z0 - 0.1, yb + z1 + 0.12, 0.17, 0.2, frame, T);
                 else {
                     faceBox(face, h0 - 0.17, h1 + 0.17, yb + z1, yb + z1 + 0.2, 0.2, 0.17, frame, T);
                     faceBox(face, h0 - 0.13, h0, yb + z0, yb + z1, 0.18, 0.14, frame, T);
                     faceBox(face, h1, h1 + 0.13, yb + z0, yb + z1, 0.18, 0.14, frame, T);
                 }
-                if (hl === WIN_HOLE) {
+                if (isWin) {
+                    if (hl.win) {   // (ventanal de nave: cuarterones)
+                        for (let k = 1; k < hl.nx; k++) faceBox(face, h0 + (h1 - h0) * k / hl.nx - 0.04, h0 + (h1 - h0) * k / hl.nx + 0.04, yb + z0, yb + z1, 0, 0.14, frame, T);
+                        for (let k = 1; k < hl.ny; k++) faceBox(face, h0, h1, yb + z0 + (z1 - z0) * k / hl.ny - 0.04, yb + z0 + (z1 - z0) * k / hl.ny + 0.04, 0, 0.13, frame, T);
+                    }
                     faceBox(face, h0 - 0.2, h1 + 0.2, yb + z0 - 0.12, yb + z0, 0.2, 0.3, frame, T);
                     if (o.shutters) {   // postigos de lamas a los lados
                         shaped('lamas', face, h0 - 0.41, 0.54, yb + z0 - 0.05, yb + z1 + 0.05, 0.2, 0.09, o.shutters, T);
@@ -1295,8 +1387,8 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (lv === floors) roofMap.set(i + ',' + j, T.piece);
             floorMap.set(key(i, j) + ',' + lv, T.piece);
             const [x, z] = tileC(i, j);
-            if (lv) b('box', x, y - (lv === floors ? 0.02 : 0), z, CELL, lv === floors ? 0.2 : 0.18, CELL, inner, { ...T, mat: 'room' });
-            if (lv < floors) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, floorC, { ...T, mat: 'room' });
+            if (lv) b('box', x, y - (lv === floors ? 0.02 : 0), z, CELL, lv === floors && !attic ? 0.2 : 0.18, CELL, inner, { ...T, mat: 'room' });
+            if (lv < floors || attic) b('box', x, y + (lv ? 0.18 : 0), z, CELL, lv ? 0.02 : 0.2, CELL, nave?.floor(i, j, lv) || floorC, { ...T, mat: nave?.floor(i, j, lv) ? 'flat' : 'room' });
         }
     }
     // --- Escaleras en U (una casilla): 2 tramos de 6 peldaños macizos, descansillo, muro central,
@@ -1344,9 +1436,9 @@ function shell(b, rng, w, d, floors, o = {}) {
         if (far) rail(-edge, edge, aOf(1) - 0.08, yb + H2, yb + H2), 0;
         // Arriba: lados y fondo del hueco, y la mitad de la boca que da al tramo A
         const yu = yb + WALL_H + 0.18;
-        if (lat(-1)) rail(aOf(0) + 0.1, aOf(1) - 0.1, -edge, yu, yu);
-        if (lat(1)) rail(aOf(0.75), aOf(1) - 0.1, edge, yu, yu);
-        if (far) { const a = aOf(1) - 0.08; for (let k = 0; k <= 6; k++) at(a, yu, -edge + k * 2 * edge / 6, 0.06, 0.95, 0.06, railC, { nr: true }); at(a, yu + 0.92, 0, 0.09, 0.07, CELL - 0.2, railC, { nr: true }); }
+        if (lat(-1)) rail(aOf(0) + 0.1, r.attic ? aOf(0.62) : aOf(1) - 0.1, -edge, yu, yu);   // (en el desván, hasta donde deja el tejado)
+        if (lat(1) && !r.attic) rail(aOf(0.75), aOf(1) - 0.1, edge, yu, yu);
+        if (far && !r.attic) { const a = aOf(1) - 0.08; for (let k = 0; k <= 6; k++) at(a, yu, -edge + k * 2 * edge / 6, 0.06, 0.95, 0.06, railC, { nr: true }); at(a, yu + 0.92, 0, 0.09, 0.07, CELL - 0.2, railC, { nr: true }); }
         { const a = aOf(0) + 0.08; for (let k = 0; k <= 3; k++) at(a, yu, -edge + k * (CELL / 2 - 0.1) / 3, 0.06, 0.95, 0.06, railC, { nr: true }); at(a, yu + 0.92, -CELL / 4, 0.09, 0.07, CELL / 2, railC, { nr: true }); }
     }
 
@@ -1368,6 +1460,17 @@ function shell(b, rng, w, d, floors, o = {}) {
                 } else b('box', x, yb, (z0 + z1) / 2, 0.2, WALL_H, CELL, inner, T);
             }
         }
+    }
+
+    if (nave) for (const [i, j, ax, hl] of nave.walls) {   // tabiques: ax 'x', al lado +x de la casilla; 'z', al lado +z
+        const [cx, cz] = tileC(i, j), v = ax === 'x', yb = L, T = { nr: true, piece: v ? wallP(cx + 2, cz - 2, cx + 2, cz + 2, 0, hl ? DOOR_HOLE : null) : wallP(cx - 2, cz + 2, cx + 2, cz + 2, 0, hl ? DOOR_HOLE : null), mat: 'room' };
+        const put = (a, y, len, hh, color = inner, th = 0.2) => (v ? b('box', cx + 2, y, cz + a, th, hh, len, color, T) : b('box', cx + a, y, cz + 2, len, hh, th, color, T));
+        if (hl) {
+            const e = DOOR_HOLE.w / 2, s = 2 - e;
+            put(-e - s / 2, yb, s, WALL_H); put(e + s / 2, yb, s, WALL_H); put(0, yb + DOOR_HOLE.z1, DOOR_HOLE.w, WALL_H - DOOR_HOLE.z1);
+            for (const sg of [-1, 1]) put(sg * (e + 0.07), yb + 0.2, 0.14, DOOR_HOLE.z1 - 0.1, hl, 0.3);
+            put(0, yb + DOOR_HOLE.z1, DOOR_HOLE.w + 0.28, 0.16, hl, 0.3);
+        } else put(0, yb, CELL, WALL_H);
     }
 
     // --- Lámparas y mobiliario (solo decorado) ---
@@ -1501,8 +1604,9 @@ function shell(b, rng, w, d, floors, o = {}) {
             if (stairT.has(key(i, j) + ',' + f) || hole.has(key(i, j) + ',' + f)) continue;
             if (f === 0 && j === nz - 1 && (i === doorI || o.mouths?.includes(i))) continue;     // entradas despejadas
             if (f === 0 && j === 0 && i === backI) continue;
+            if (nave && !nave.furn(i, j, f)) continue;
             const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
-            if (rng() > (o.furnP ?? (plan ? (edge ? 0.85 : 0.5) : 0.55))) { decorate(i, j, f, yb); continue; }
+            if (rng() > (o.furnP ?? (plan ? (edge ? 0.85 : 0.5) : 0.55))) { if (!atticT.has(key(i, j) + ',' + f)) decorate(i, j, f, yb); continue; }
             let kind;
             if (plan) {   // (en el centro solo lo que no estorba: el siguiente de la lista que valga, sin gastarlo)
                 if (!edge) {
@@ -1511,13 +1615,14 @@ function shell(b, rng, w, d, floors, o = {}) {
                     else if ((o.furn === 'office' && rng() < 0.4) || ((o.furn === 'store' || o.furn === 'junk') && rng() < 0.6)) kind = 'cajas';
                     else if (o.furn === 'barn' && rng() < 0.7) kind = rng() < 0.6 ? 'heno' : 'cajas';
                     else if (['shop', 'gas', 'greenhouse'].includes(o.furn) && fr() < 0.7) kind = 'shop';
-                    else { decorate(i, j, f, yb); continue; }
+                    else { if (!atticT.has(key(i, j) + ',' + f)) decorate(i, j, f, yb); continue; }
                 }
                 else { kind = plan[pk % plan.length]; pk++; }
             } else {
                 if (!SETS.length) continue;
                 kind = pick(rng, SETS);
             }
+            if (atticT.has(key(i, j) + ',' + f)) continue;   // (escalera del desván; el azar, gastado igual)
             // Contra la pared más cercana; en el centro, solo lo que no estorba
             const W = edge ? wallOf(i, j, f) : null;
             if (!edge && !FURN_CENTER[kind]) continue;
@@ -1535,16 +1640,229 @@ function shell(b, rng, w, d, floors, o = {}) {
         }
     }
 
+    // --- Tejado en rampa y desván ---
+    // El tejado son piezas de la cuadrícula (una por casilla, como las rampas de los jugadores: 4 m de lado y 4 de
+    // subida) y por dentro queda hueco: q.tj = lados desde los que sube (Builds.surfaceHeight). Los piñones son paredes
+    // de casilla recortadas (q.poly). Cada pieza se rompe sola y lo que se queda sin apoyo cae.
+    let roofH = 0;
+    if (attic) {
+        const lr = localRng(b, 61), R = attic, Y = L + floors * WALL_H, R2 = Math.SQRT2, M = R.mat || 'roof';
+        const dark = shade(R.color, 0.8), trim = R.trim || shade(R.color, 0.58), beamC = R.beam || '#6b4a2f', wallC = (o.wallF && o.wallF[floors - 1]) || wall;
+        const V = { E: [1, 0], O: [-1, 0], S: [0, 1], N: [0, -1] };   // (hacia dónde sube: +x, -x, +z, -z)
+        const all = [];
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) all.push([i, j]);
+        const maxN = Math.max(...all.map(([i, j]) => roofAt(i, j).n));
+        roofH = Math.max(...all.map(([i, j]) => { const r = roofAt(i, j); return (r.n + (r.dirs.length === 1 || (r.dirs.length === 2 && r.dirs[0] !== OPP[r.dirs[1]]) ? 1 : 0.5)) * WALL_H; }));
+        const quad = (a, k) => a.map(([x, z]) => { for (let q = 0; q < k; q++) [x, z] = [z, -x]; return x + ',' + z; }).sort().join('|');
+        for (const [i, j] of all) {
+            const { n, dirs } = roofAt(i, j), [cx, cz] = tileC(i, j), [gx, gyy] = tileOfL(cx, cz), y0 = Y + n * WALL_H;
+            const vs = dirs.map(k => V[k]), md = vs.map(v => dirOfL(...v));
+            const q = P({ kind: 'ramp', gx, gy: gyy, lvl: floors + n, dir: md[0], tj: md });
+            const T = { nr: true, piece: q };
+            roofMap.set(key(i, j), q);
+            // La losa de la casilla
+            const want = quad(vs, 0);
+            for (const [name, set] of Object.entries(ROOF_TILES)) {
+                if (set.length !== vs.length) continue;
+                const k = [0, 1, 2, 3].find(k => quad(set, k) === want);
+                if (k === undefined) continue;
+                b(name, cx, y0, cz, CELL, WALL_H, CELL, R.color, { ...T, mat: M, ry: k * PI / 2 });
+                break;
+            }
+            // Cada faldón de la casilla. on(t, s): t = altura (0..1), s = a lo ancho; up = separación del faldón
+            for (const v of vs) {
+                const a = [-v[1], v[0]], has = (x, z) => vs.some(e => e[0] === x && e[1] === z);
+                const opp = has(-v[0], -v[1]), pa = has(a[0], a[1]), pb = has(-a[0], -a[1]), tMax = opp || (pa && pb) ? 0.5 : 1;
+                const span = (t) => [pa ? t : 0, pb ? 1 - t : 1], ry = Math.atan2(v[1], -v[0]);
+                const on = (type, t, s, up, len, th, wd, color, opts = {}) => {
+                    const m = (t - 0.5) * CELL, c = (s - 0.5) * CELL, h = up / R2;
+                    b(type, cx + v[0] * m + a[0] * c - v[0] * h, y0 + t * WALL_H + h, cz + v[1] * m + a[1] * c - v[1] * h, len, th, wd, color, { ...T, mat: 'flat', ...opts, ry, rz: -PI / 4 });
+                };
+                const row = 1 / 8, len = CELL * R2;
+                if (R.thatch) {
+                    for (let k = 0; k < 5; k++) for (let m = 0; m < 6; m++) {
+                        const t = 1 - (k + 0.5) / 5, s = (m + 0.5) / 6, [s0, s1] = span(t);
+                        if (t > tMax + 0.02 || s < s0 || s > s1) continue;
+                        on('box', t, s, 0.02 + lr() * 0.05, len / 5 * 1.4, 0.24, CELL / 6 + 0.03, shade(R.color, 0.9 + lr() * 0.16 - (k % 2 ? 0.05 : 0)));
+                    }
+                } else if (M === 'metal') {   // chapa: nervios a favor de la pendiente
+                    for (let m = 0; m < 5; m++) on('box', tMax / 2, (m + 0.5) / 5, 0, len * tMax, 0.09, 0.12, dark, { mat: 'metal' });
+                } else for (let k = 0; k < 8 * tMax + (n ? 0 : 1); k++) {   // (la última, sobre el alero)
+                    const t = tMax - (k + 0.55) * row, [s0, s1] = span(Math.max(0, t)), wd = (s1 - s0) * CELL;
+                    if (wd < 0.3) continue;
+                    on('box', t - row * 0.2, (s0 + s1) / 2, 0, 0.14, 0.06, wd, dark);
+                    const m = Math.max(1, Math.round(wd / 2.2));
+                    for (let e = 0; e < m; e++) {
+                        const h = Math.abs(Math.sin((gx * 7 + k) * 12.9 + (gyy * 3 + e) * 78.2) * 43758.5) % 1;
+                        on('tejas', t, s0 + (e + 0.5) / m * (s1 - s0), 0.02, len * row * 1.12, 0.1, wd / m, shade(R.color, 0.93 + h * 0.17), { mat: 'leaf' });
+                    }
+                }
+                // Nieve cuajada desde la cumbrera, con el borde irregular
+                if (R.snow) {
+                    const top = (roofH - n * WALL_H) / WALL_H - (tMax === 1 ? 1 : 0.5);   // casillas de faldón que quedan por encima
+                    for (let m = 0; m < 5; m++) {
+                        const s = (m + 0.5) / 5, h = Math.abs(Math.sin((gx + gyy) * 5.3 + m * 1.7 + (gx - gyy) * 0.9) * 971.3) % 1;
+                        const Ls = roofH / WALL_H * (0.38 + 0.3 * h) - top, l = Math.min(tMax, Ls);
+                        if (l < 0.08) continue;
+                        const t = tMax - l / 2, [s0, s1] = span(t);
+                        if (s < s0 || s > s1) continue;
+                        on('box', t, s, 0.1, len * l, 0.24, CELL / 5 + 0.03, R.snow, { nr: true });
+                    }
+                }
+                // Alero, tabla y canalón (solo en la fila de abajo)
+                if (!n) {
+                    const e = R.eave ?? 0.6, w0 = CELL, oo = { mat: M === 'metal' ? 'metal' : 'flat' };
+                    on('box', -e / CELL / 2, 0.5, -0.1, e * R2 + 0.12, 0.2, w0, R.color, oo);
+                    on('box', -e / CELL, 0.5, -0.2, 0.12, 0.28, w0, trim, oo);
+                    if (!R.thatch) b('canalon', cx - v[0] * (CELL / 2 + e + 0.1), y0 - e - 0.05, cz - v[1] * (CELL / 2 + e + 0.1), CELL, 0.2, 0.2, trim, { ...T, mat: 'metal', ry: v[0] ? PI / 2 : 0 });
+                }
+                // Por dentro: dos pares de madera
+                for (const s of [0.25, 0.75]) {
+                    const t1 = Math.min(tMax, pa ? s : 1, pb ? 1 - s : 1);
+                    if (t1 > 0.2) on('box', t1 / 2, s, -0.36, len * t1 + 0.12, 0.18, 0.14, beamC, { mat: 'room' });
+                }
+                // Remate de cada piñón: el faldón sale un poco y lleva su tabla
+                if (R.ridge !== 'hip') for (const [e, end] of [[1, edgeOf(i, j, a[0], a[1])], [0, edgeOf(i, j, -a[0], -a[1])]]) {
+                    if (!end) continue;
+                    const s = e ? 1 : 0, sg = e ? 1 : -1, l = tMax + (n ? 0 : 0.12), t = tMax - l / 2, w = R.verge ?? 0.4;
+                    on('box', t, s + sg * w / CELL / 2, -0.17, len * l, 0.18, w, R.color, { mat: M === 'metal' ? 'metal' : 'flat' });
+                    on('box', t, s + sg * w / CELL, -0.26, len * l, 0.34, 0.1, trim);
+                }
+            }
+            // Cumbrera y limatesas
+            const opp2 = dirs.some(k => dirs.includes(OPP[k])), rx = dirs.includes('S') && dirs.includes('N');
+            if (dirs.length === 2 && opp2) b('box', cx, y0 + 2 - 0.12, cz, rx ? CELL : 0.42, 0.24, rx ? 0.42 : CELL, trim, { ...T, mat: 'flat' });
+            if (dirs.length === 1 && n === maxN) {   // (casa de casillas pares: la cumbrera cae entre dos; la lleva la primera)
+                const v = vs[0];
+                if (v[0] > 0 || v[1] > 0) b('box', cx + v[0] * 2, y0 + WALL_H - 0.12, cz + v[1] * 2, v[0] ? 0.42 : CELL, 0.24, v[0] ? CELL : 0.42, trim, { ...T, mat: 'flat' });
+            }
+            if (dirs.length === 2 && !opp2) {
+                const vx = vs[0][0] + vs[1][0], vz = vs[0][1] + vs[1][1];
+                b('box', cx, y0 + 2 - 0.05, cz, 0.36, 0.16, CELL * Math.sqrt(3), trim, { ...T, mat: 'flat', ry: Math.atan2(vx, vz), rx: -Math.atan(1 / R2) });
+            }
+        }
+        // Piñones: paredes de casilla hasta el tejado
+        if (R.ridge !== 'hip') {
+            const alongX = R.ridge === 'x', N = alongX ? nz : nx;
+            for (const e of [-1, 1]) for (let k = 0; k < N; k++) {
+                const n = Math.min(k, N - 1 - k), mid = N % 2 && k === (N - 1) / 2, face = alongX ? (e > 0 ? 2 : 3) : (e > 0 ? 0 : 1);
+                const c = -N * 2 + (k + 0.5) * CELL, e0 = e * (alongX ? w : d) / 2;
+                const put = (type, u, y, off, su, sy, th, color, T, ry = 0) => alongX
+                    ? b(type, e0 + e * off, y, c + u, su, sy, th, color, { ...T, ry: ry - PI / 2 }) : b(type, c + u, y, e0 + e * off, su, sy, th, color, { ...T, ry });
+                const wl = (lv, hl) => alongX ? wallP(e0, c - 2, e0, c + 2, lv, hl) : wallP(c - 2, e0, c + 2, e0, lv, hl);
+                for (let f = 0; f <= n; f++) {
+                    const y = Y + f * WALL_H, full = f < n, win = full && f === 0 && R.window !== false && (N % 2 ? mid : N < 6 || k % 2 === 1);
+                    const q = wl(floors + f, win ? WIN_HOLE : null), T = { nr: true, piece: q };
+                    wallMap.set(face + ',' + k + ',' + (floors + f), q);
+                    if (!full) {
+                        // (u de la pieza: a lo largo de +x o +y del mapa; la pendiente, hacia el centro)
+                        const p = (u) => alongX ? b.toMap(e0, c + u) : b.toMap(c + u, e0), A = p(-2), B = p(2), fwd = q.ax === 'h' ? B[0] > A[0] : B[1] > A[1];
+                        const up = (k < N / 2) === fwd;
+                        q.poly = mid ? [[0, 0], [1, 0], [0.5, 0.5]] : up ? [[0, 0], [1, 0], [1, 1]] : [[0, 0], [1, 0], [0, 1]];
+                    }
+                    for (const [off, color, m] of [[0.075, wallC], [-0.075, inner, 'room']]) {
+                        const O = m ? { ...T, mat: m } : T;
+                        if (win) {
+                            const h0 = WIN_HOLE.w / 2, z0 = Math.max(0.2, WIN_HOLE.z0), z1 = WIN_HOLE.z1, side = (CELL - WIN_HOLE.w) / 2;
+                            for (const s of [-1, 1]) put('box', s * (h0 + side / 2), y, off, side, WALL_H, 0.15, color, O);
+                            put('box', 0, y, off, WIN_HOLE.w, z0, 0.15, color, O); put('box', 0, y + z1, off, WIN_HOLE.w, WALL_H - z1, 0.15, color, O);
+                        } else if (full) put('box', 0, y, off, CELL, WALL_H, 0.15, color, O);
+                        else if (mid) for (const s of [-1, 1]) put('cuna', s * 1, y - 0.1, off, 2, 2, 0.15, color, O, s > 0 ? PI : 0);
+                        else put('cuna', 0, y - 0.1, off, CELL, WALL_H, 0.15, color, O, k < N / 2 ? 0 : PI);
+                    }
+                    if (win) {
+                        const z0 = Math.max(0.2, WIN_HOLE.z0), z1 = WIN_HOLE.z1, W = WIN_HOLE.w;
+                        put('marco', 0, y + z0 - 0.1, 0.17, W + 0.26, z1 - z0 + 0.22, 0.2, frame, T, alongX ? (e > 0 ? PI : 0) : (e > 0 ? 0 : PI));
+                        put('box', 0, y + z0 - 0.12, 0.2, W + 0.4, 0.12, 0.3, frame, T);
+                        put('box', 0, y + z0, 0, W, z1 - z0, 0.04, o.glass || '#bfe3f2', { ...T, mat: 'pane' });
+                    }
+                }
+                // Respiradero redondo en el piñón (sin ventana)
+                if (N === 2 && k === 0) { const q = wallMap.get(face + ',0,' + floors); for (const [r, off, col] of [[1.3, 0.17, frame], [0.96, 0.2, '#2b2f36']]) alongX ? b('cylc', e0 + e * off, Y + 1.7, 0, r, 0.08, r, col, { nr: true, piece: q, rz: PI / 2 }) : b('cylc', 0, Y + 1.7, e0 + e * off, r, 0.08, r, col, { nr: true, piece: q, rx: PI / 2 }); }
+            }
+        }
+        // Dentro: una bombilla colgada cada dos casillas y trastos bajos junto al alero (los cofres, en los sitios libres)
+        const SH = 1.2;   // cuánto se aparta el paso del alero
+        for (const [i, j] of all) {
+            const k = key(i, j) + ',' + floors, { n, dirs } = roofAt(i, j), [cx, cz] = tileC(i, j);
+            if (!n) aside.set(k, dirs.reduce((s, e) => [s[0] + V[e][0] * SH * (dirs.includes(OPP[e]) ? 0 : 1), s[1] + V[e][1] * SH * (dirs.includes(OPP[e]) ? 0 : 1)], [0, 0]));
+            if (hole.has(k) || stairT.has(k)) continue;
+            const slab = floorMap.get(k);
+            if (n === maxN && (i + j) % 2 === 0) {
+                const v = dirs.length === 1 ? V[dirs[0]] : [0, 0], top = y1(i, j), q = roofMap.get(key(i, j));
+                b('box', cx + v[0] * 1.7, top - 1.1, cz + v[1] * 1.7, 0.05, 0.7, 0.05, '#3f3f46', { nr: true, piece: q });
+                b('sphere', cx + v[0] * 1.7, top - 1.2, cz + v[1] * 1.7, 0.3, 0.34, 0.3, '#fff1c1', { nr: true, piece: q, mat: 'lamp' });
+            }
+            if (n || dirs.length !== 1) continue;
+            const v = V[dirs[0]], a = [-v[1], v[0]];
+            if (lr() < 0.5) {
+                const m = ['cajon', 'barril', 'juguetes', 'cajon', 'herramientas'][Math.floor(lr() * 5)], D = FURN_DIMS[m], g = 0.62, side = lr() < 0.5 ? -1 : 1;
+                PROP_ON = [slab]; CUR_MDL = m + ':0'; CUR_MDLK = g;
+                try { asProp('mueble', () => b('box', cx + v[0] * 0.05 + a[0] * side * 1.1, Y + 0.2, cz + v[1] * 0.05 + a[1] * side * 1.1, D[0] * g, D[1] * g, D[2] * g, '#a8a29e', { ry: Math.atan2(v[0], v[1]) }))(); } finally { PROP_ON = null; CUR_MDL = null; CUR_MDLK = 1; }
+            }
+        }
+        function y1(i, j) { const r = roofAt(i, j); return Y + (r.n + (r.dirs.length === 1 ? 0.92 : 0.5)) * WALL_H - 0.3; }
+    }
+
+    // --- Cubierta curva de una nave (o.arch = { rise, color, truss }): chapa por casillas sobre cerchas de celosía ---
+    if (o.arch) {
+        const R = o.arch, Y = L + floors * WALL_H, H = (x) => R.rise * (1 - (2 * x / w) ** 2), lc = shade(R.color, 1.18);
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+            const [cx, cz] = tileC(i, j), [gx, gyy] = tileOfL(cx, cz), a = H(cx - 2), c = H(cx + 2), up = c > a ? 1 : -1;
+            const q = P({ kind: 'ramp', gx, gy: gyy, lvl: floors, dir: dirOfL(up, 0), tj: [dirOfL(up, 0)], arc: [Math.min(a, c), Math.max(a, c)] });
+            roofMap.set(key(i, j), q);
+            const T = { nr: true, piece: q, mat: 'metal' }, rz = Math.atan2(c - a, CELL), len = Math.hypot(CELL, c - a);
+            const ez = j === 0 ? -0.4 : j === nz - 1 ? 0.4 : 0, dz = CELL + Math.abs(ez);
+            b('box', cx, Y + (a + c) / 2 - 0.1, cz + ez / 2, len + 0.06, 0.12, dz, R.color, { ...T, rz });
+            b('box', cx, Y + (a + c) / 2 - 0.15, cz, len + 0.04, 0.04, CELL, '#a9b1b8', { ...T, mat: 'room', rz });   // (por dentro, más clara)
+            for (let k = 0; k < 4; k++) b('box', cx, Y + (a + c) / 2 - 0.16, cz - 1.5 + k, len + 0.04, 0.26, 0.2, lc, { ...T, rz });
+            if (i === 0 || i === nx - 1) {   // alero y canalón
+                const s = i ? 1 : -1;
+                b('box', s * (w / 2 + 0.3), Y - 0.24, cz + ez / 2, 0.7, 0.12, dz, R.color, { ...T, rz: -s * 0.3 });
+                b('box', s * (w / 2 + 0.66), Y - 0.42, cz + ez / 2, 0.2, 0.22, dz, R.trim, T);
+            }
+            if (ez) b('box', cx, Y + (a + c) / 2 - 0.34, cz + ez * 6, len + 0.06, 0.4, 0.12, R.trim, { ...T, rz });
+            // Correas a lo largo y, cada dos casillas, la cercha: cordón de arriba, cordón de abajo, montante y diagonal
+            if (i % 2) b('box', cx - 2, Y + a - 0.46, cz, 0.16, 0.22, CELL, R.truss, T);
+            if (j % 2 === 0 && j) {
+                const z = cz - 2, y0 = Y - 0.55, low = (x) => y0 + H(x) * 0.42, top = (x) => Y + H(x) - 0.42;
+                const bar = (x0, ya, x1, yb, t) => beam(b, [x0, ya, z], [x1, yb, z], t, t, R.truss, T);
+                bar(cx - 2, top(cx - 2), cx + 2, top(cx + 2), 0.24); bar(cx - 2, low(cx - 2), cx + 2, low(cx + 2), 0.24);
+                if (i) bar(cx - 2, low(cx - 2), cx - 2 + 0.001, top(cx - 2), 0.16);
+                bar(cx - 2, low(cx - 2), cx, top(cx), 0.13); bar(cx, top(cx), cx + 2, low(cx + 2), 0.13);
+                if (i % 3 === 1 && R.lamp) {
+                    b('box', cx, low(cx) - 0.5, z, 1.6, 0.22, 0.7, '#3f4650', T);
+                    b('box', cx, low(cx) - 0.56, z, 1.4, 0.08, 0.55, '#fff7d6', { ...T, mat: 'lamp' });
+                }
+            }
+        }
+        // Testeros: paredes de casilla cortadas con la curva
+        for (const e of [-1, 1]) for (let i = 0; i < nx; i++) {
+            const [cx] = tileC(i, 0), z = e * d / 2, a = H(cx - 2), c = H(cx + 2), q = wallP(cx - 2, z, cx + 2, z, floors, null);
+            const flip = b.toMap(cx + 2, z), or = b.toMap(cx - 2, z), fwd = q.ax === 'h' ? flip[0] > or[0] : flip[1] > or[1];
+            const [u0, u1] = (fwd ? [a, c] : [c, a]).map(v => v / WALL_H);
+            q.poly = [[0, 0], [1, 0], [1, u1], [0, u0]].filter((p, k, l) => !k || p[0] !== l[k - 1][0] || p[1] !== l[k - 1][1]);
+            wallMap.set((e > 0 ? 0 : 1) + ',' + i + ',' + floors, q);
+            const lo = Math.min(a, c) - 0.05;
+            for (const [off, col, m] of [[0.075, wall], [-0.075, inner, 'room']]) {
+                const T = { nr: true, piece: q, ...(m ? { mat: m } : {}) };
+                if (lo > 0) b('box', cx, Y, z + e * off, CELL, lo, 0.15, col, T);
+                b('cuna', cx, Y + Math.max(0, lo) - 0.05, z + e * off, CELL, Math.abs(c - a), 0.15, col, { ...T, ry: c > a ? 0 : PI });
+            }
+        }
+    }
+
+    for (const k of atticT) stairT.add(k);
     // --- Registro para la física ---
     for (const q of pieces) MAP.pieces.push(q);
     MAP.indoor.push({
         x0: Math.min(ax, cx), y0: Math.min(ay, cy), x1: Math.max(ax, cx), y1: Math.max(ay, cy),
-        lo: F, top: F + floors * WALL_H + 0.2, res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
-        ...indoorNav(b, { nx, nz, floors, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, aside, mouths: o.mouths }),
+        lo: F, top: F + floors * WALL_H + 0.2 + (o.arch ? o.arch.rise : 0), res: mat === 'wood' ? 1 : mat === 'metal' ? 3 : 2,
+        ...indoorNav(b, { nx, nz, floors, attic: atticUp, F, L: LF, LB, tileC, hole, ramps, stairT, doorI, backI, partI, partJd, furnished, aside, roofAt, nave, mouths: o.mouths }),
     });
     const s = L ? sub(b, 0, 0, 0, L) : b;
     s.doors = doors;
-    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0], walls: wallMap, roof: roofMap, floors: floorMap };
+    return { L, s, h: L + floors * WALL_H, doorX: tileC(doorI, 0)[0], walls: wallMap, roof: roofMap, floors: floorMap, attic: roofH };
 }
 
 // Cuerpo principal de un edificio: hueco y con interior si cae en la cuadrícula; si no, macizo.
@@ -1617,7 +1935,8 @@ function body(b, rng, w, d, floors, color, o = {}) {
 }
 function body2(sh, w, d, floors) {
     return {
-        r: sh.s, hollow: true, doorX: sh.doorX, wallAt: wallFinder(sh.walls, w, d, floors),
+        r: sh.s, hollow: true, doorX: sh.doorX, attic: sh.attic,   // (attic: lo que sube el tejado en rampa, m)
+        wallAt: wallFinder(sh.walls, w, d, floors),
         floorAt: (lx, lz, lv) => sh.floors.get(clamp(Math.floor((lx + w / 2) / CELL), 0, Math.round(w / CELL) - 1) + ',' + clamp(Math.floor((lz + d / 2) / CELL), 0, Math.round(d / CELL) - 1) + ',' + lv) || null,
         // Casillas de la azotea bajo un rectángulo local (para lo que se apoya en ella)
         roofUnder: (x0, z0, x1, z1) => {
@@ -2382,35 +2701,36 @@ const A = {
         const brick = PAL.brick.includes(wall);
         const lr = localRng(b, 1);   // (detalles: aleatorio propio)
         const shut = lr() < 0.45 ? pick(lr, ['#14532d', '#1e3a8a', '#7f1d1d', '#f8f5ee', '#475569', '#0f766e']) : null;
-        const { r: s, hollow, doorX } = body(sub(b, hx, 0), rng, w, d, floors, wall, { mat: brick ? 'stone' : 'wood', furn: 'home', shutters: shut, flowers: 0.3 });
+        const { r: s, hollow, doorX, attic } = body(sub(b, hx, 0), rng, w, d, floors, wall, { mat: brick ? 'stone' : 'wood', furn: 'home', shutters: shut, flowers: 0.3, attic: { ridge: Math.min(w, d) > CELL && lr() < 0.35 ? 'hip' : w >= d ? 'x' : 'z', color: roof } });
         if (hollow) ring(s, w, d, 0, 0.5, '#8f8a80', 0.06);
         else s('box', 0, 0, 0, w + 0.2, 0.5, d + 0.2, '#8f8a80');
         const rh = 2.3 + rng() * 0.8;
         if (rng() < 0.55) {
-            gableRoof(s, 0, h, 0, w + 1.1, rh, d + 1.1, roof);
+            if (!attic) gableRoof(s, 0, h, 0, w + 1.1, rh, d + 1.1, roof);
             // Buhardilla en el faldón delantero
-            if (w >= 8 && rng() < 0.5) {
+            if (w >= 8 && rng() < 0.5 && !attic) {
                 // (caja y tejadillo llegan hasta la cumbrera: no queda una cuña suelta en el faldón)
                 const zf = d / 4 + 0.8;
                 s('box', -w / 4, h, zf / 2, 1.8, 1.7, zf, wall);
                 s('gable', -w / 4, h + 1.7, (zf + 0.15) / 2, 2.2, 0.9, zf + 0.15, roof, { mat: 'flat' });
                 s('box', -w / 4, h + 0.4, d / 4 + 0.82, 1.0, 0.9, 0.05, PAL.glass, { mat: 'glass' });
             }
-        } else hipRoof(s, 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof);
+        } else if (!attic) hipRoof(s, 0, h, 0, w + 1.3, rh + 0.1, d + 1.3, roof);
         // Canalón y bajante
-        s('box', 0, h - 0.25, d / 2 + 0.55, w + 1.0, 0.18, 0.18, '#d4d4d8', { mat: 'metal' });
+        if (!attic) s('box', 0, h - 0.25, d / 2 + 0.55, w + 1.0, 0.18, 0.18, '#d4d4d8', { mat: 'metal' });
         s('box', -w / 2 - 0.3, 0, d / 2 + 0.45, 0.12, h - 0.2, 0.12, '#d4d4d8', { mat: 'metal' });
         if (rng() < 0.3) {
             s('box', w / 2 - 0.2, h - 1.2, 0, 0.1, 0.6, 0.1, '#52525b', { mat: 'metal' });
             s('dome', w / 2 + 0.2, h - 0.5, 0, 1.0, 1.0, 0.4, '#e5e7eb', { rx: -1.2, ry: PI / 2 });
         }
-        s('box', 0, h + 0.02, 0, w + 0.6, 0.18, d + 0.6, '#f5f1e8');   // (por encima del techo de dentro)
+        if (attic) ring(s, w, d, h - 0.3, 0.3, '#f5f1e8', 0.12);
+        else s('box', 0, h + 0.02, 0, w + 0.6, 0.18, d + 0.6, '#f5f1e8');   // (por encima del techo de dentro)
         if (!hollow) {
             s('box', 0.8, 0, d / 2 + 0.05, 1.2, 2.3, 0.15, pick(rng, ['#5b3a1e', '#1e3a8a', '#7f1d1d', '#14532d']));
             windowGrid(s, w, d, floors, WALL_H, 0, { spacing: 3.4, ww: 1.4, wh: 1.2, frame: '#f8f5ee', skipDoor: true, shutters: rng() < 0.35 ? pick(rng, ['#14532d', '#1e3a8a', '#7f1d1d', '#f8f5ee', '#475569']) : null, flowers: 0.25 });
         }
         const px = hollow ? doorX : 0.8;
-        if (rng() < 0.6) s('box', w / 4, h, -d / 5, 0.9, 3.0, 0.9, '#7f1d1d');
+        if (rng() < 0.6) chimney(s, w / 4, h, -d / 5, 0.9, attic, 3.0, '#7f1d1d');
         // Porche
         if (rng() < 0.55) {
             s('box', px, 0, d / 2 + 1.2, 3.6, 0.3, 2.4, '#a8a29e');
@@ -2484,7 +2804,8 @@ const A = {
         const [w, d] = b.fit(Math.min(o.w || 9, 8), Math.min(o.d || 12, 10)), floors = 3, h = floors * WALL_H;
         const wall = o.wall || pick(rng, ['#e0f2fe', '#fef9c3', '#fce7f3', '#dcfce7', '#f5f5f4', '#ede9fe']);
         const door = pick(rng, ['#1e3a8a', '#14532d', '#111827', '#7f1d1d']);
-        const { r, hollow, doorX } = body(b, rng, w, d, floors, wall, { mat: 'stone', furn: 'home', noSides: true, frame: '#ffffff', doorColor: door });
+        const slate = pick(localRng(b, 73), ['#334155', '#475569', '#1f2937']);
+        const { r, hollow, doorX, attic } = body(b, rng, w, d, floors, wall, { mat: 'stone', furn: 'home', noSides: true, frame: '#ffffff', doorColor: door, attic: { ridge: 'x', color: slate, eave: 0.5, verge: 0.06 } });
         if (hollow) {
             ring(r, w, d, 0, 1.0, '#e7e5e4', 0.06);
             for (let f = 1; f < floors; f++) ring(r, w, d, f * WALL_H - 0.12, 0.22, '#ffffff', 0.08);
@@ -2500,8 +2821,9 @@ const A = {
         b('box', doorX, 0, d / 2 + 0.8, 2.4, 0.4, 1.6, '#e7e5e4');
         b('box', 0, WALL_H, d / 2 + 0.6, w - 1, 0.15, 1.1, '#ffffff');
         b('box', 0, WALL_H + 0.15, d / 2 + 1.12, w - 1, 0.9, 0.05, '#1f2937', { mat: 'metal' });
-        gableRoof(b, 0, h, 0, w + 0.6, 2.6, d + 0.6, pick(rng, ['#334155', '#475569', '#1f2937']), { ridge: 'z' });
-        b('box', w / 3, h, -d / 4, 0.8, 2.6, 0.8, '#a8a29e');
+        rng();   // (el color sale ahora de slate: el reparto del pueblo, igual)
+        if (!attic) gableRoof(b, 0, h, 0, w + 0.6, 2.6, d + 0.6, slate, { ridge: 'z' });
+        chimney(b, w / 3, h, -d / 4, 0.8, attic, 2.6, '#a8a29e');
         return Math.max(w, d) / 2;
     },
     // Chalet alpino: piedra abajo, madera arriba, tejado empinado nevado, balcón y chimenea
@@ -2509,11 +2831,11 @@ const A = {
         const [w, d] = b.fit(Math.min(o.w || 12, 9 + rng() * 2.5), Math.min(o.d || 11, 8 + rng() * 2)), h1 = WALL_H, h2 = WALL_H;
         const wood = pick(rng, PAL.wood), roofC = pick(rng, ['#7f1d1d', '#3f3f46', '#14532d', '#1e3a8a']);
         const stone = pick(rng, ['#a8a29e', '#d6d3d1', '#e7e5e4']);
-        const { r, hollow } = body(b, rng, w, d, 2, stone, { wallF: [stone, wood], mat: 'wood', furn: 'home', frame: wood, backDoor: false });
+        const { r, hollow, attic } = body(b, rng, w, d, 2, stone, { wallF: [stone, wood], mat: 'wood', furn: 'home', frame: wood, backDoor: false, attic: { ridge: 'x', color: roofC, snow: '#f1f5f9', eave: 0.8, verge: 0.7 } });
         if (hollow) b = r;
         else b('box', 0, h1, 0, w, h2, d, wood);
         const rh = 4.6;
-        gableRoof(b, 0, h1 + h2, 0, w + 1.6, rh, d + 1.4, roofC, { snow: '#f1f5f9' });
+        if (!attic) gableRoof(b, 0, h1 + h2, 0, w + 1.6, rh, d + 1.4, roofC, { snow: '#f1f5f9' });
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.06, 1.3, 2.3, 0.14, '#3f2a1d');
             windowGrid(b, w, d, 1, h1, 0, { spacing: 3.2, ww: 1.2, wh: 1.2, frame: '#f8f5ee', skipDoor: true, shutters: pick(rng, ['#7f1d1d', '#14532d', '#78350f']) });
@@ -2523,8 +2845,9 @@ const A = {
         b('box', 0, h1, d / 2 + 0.8, w - 0.6, 0.2, 1.6, wood);
         b('box', 0, h1 + 0.2, d / 2 + 1.55, w - 0.6, 1.0, 0.1, wood);
         for (let i = 0; i < 6; i++) b('box', -w / 2 + 0.6 + i * (w - 1.2) / 5, h1 + 0.2, d / 2 + 1.55, 0.12, 1.0, 0.14, '#f8f5ee');
-        b('box', w / 3, h1 + h2 + 1, -d / 5, 1.0, 4.2, 1.0, '#78716c');
-        b('box', w / 3, h1 + h2 + 5.2, -d / 5, 1.2, 0.25, 1.2, '#f8fafc');
+        const ct = Math.max(5.2, (attic || 0) + 1);
+        b('box', w / 3, h1 + h2 + 0.3, -d / 5, 1.0, ct - 0.3, 1.0, '#78716c');
+        b('box', w / 3, h1 + h2 + ct, -d / 5, 1.2, 0.25, 1.2, '#f8fafc');
         // Leña apilada
         if (rng() < 0.7) for (let r = 0; r < 3; r++) b('box', -w / 2 - 0.7, r * 0.4, -d / 4, 1.0, 0.4, 3, '#7a4b2a');
         if (rng() < 0.4) b('box', w / 2 + 1.2, 0, 1, 0.9, 0.3, 2.2, '#b91c1c'); // trineo
@@ -2540,7 +2863,7 @@ const A = {
         const h = 2 * WALL_H;
         const stone = pick(lr, ['#6b6862', '#5f5c57', '#77736b']), dark = '#3a3835', light = '#8c877e', slate = '#2b2d33';
         const ruined = o.ruined ?? lr() < 0.65;
-        const { r, hollow } = body(b, rng, w, d, 2, stone, { mat: 'stone', furn: 'home', frame: '#7646b8', glass: '#a855f7', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', lintel: light, winP: 0.7 });
+        const { r, hollow, attic } = body(b, rng, w, d, 2, stone, { mat: 'stone', furn: 'home', frame: '#7646b8', glass: '#a855f7', inner: '#8c877e', floor: '#4a4540', doorColor: '#3b2a20', lintel: light, winP: 0.7, attic: ruined ? null : { ridge: 'x', color: slate, beam: '#3b2f2a' } });
         if (!hollow) b('box', 0, 0, 0, w, h, d, stone);
         ring(r, w, d, 0, 0.9, dark, 0.12);
         ring(r, w, d, WALL_H - 0.2, 0.3, light, 0.15);
@@ -2561,8 +2884,8 @@ const A = {
         r('cylc', 0, h - 2.3, d / 2 + 0.2, 1.4, 0.06, 1.4, '#a855f7', { rx: PI / 2, mat: 'neon' });
         for (let k = 0; k < 4; k++) r('box', 0, h - 2.3 - 0.7, d / 2 + 0.24, 0.08, 1.4, 0.04, dark, { rz: k * PI / 4 });
         if (!ruined) {
-            gableRoof(r, 0, h, 0, w + 0.8, 5.5, d + 0.8, slate);
-            r('box', -w / 4, h + 2.5, -d / 4, 0.8, 3.5, 0.8, stone);
+            if (!attic) gableRoof(r, 0, h, 0, w + 0.8, 5.5, d + 0.8, slate);
+            chimney(r, -w / 4, h, -d / 4, 0.8, attic, 6, stone);
         } else {
             // Medio tejado; la otra mitad, vigas al aire y almenas rotas
             gableRoof(r, -w / 4 - 0.2, h, 0, w / 2 + 0.4, 5.5, d + 0.8, slate);
@@ -2646,12 +2969,12 @@ const A = {
         for (const x of [-2.4, 2.4]) asProp('gatePost', () => { b('box', x, 0, D / 2, 0.9, 2.8, 0.9, '#d6d3d1'); b('pyr', x, 2.8, D / 2, 1.1, 0.6, 1.1, '#57534e'); })();
         const hb = sub(b, 0, -1);
         const [hw, hd] = hb.fit(12, 8);
-        const { r, hollow } = body(hb, rng, hw, hd, 2, stone, { mat: 'stone', furn: 'home', frame: '#f8fafc', doorColor: '#374151', shutters: lr() < 0.5 ? '#374151' : null, lintel: '#e7e5e4' });
+        const { r, hollow, attic } = body(hb, rng, hw, hd, 2, stone, { mat: 'stone', furn: 'home', frame: '#f8fafc', doorColor: '#374151', shutters: lr() < 0.5 ? '#374151' : null, lintel: '#e7e5e4', attic: { ridge: 'hip', color: roof } });
         if (!hollow) { hb('box', 0, 0, 0, hw, 8, hd, stone); windowGrid(hb, hw, hd, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 1.5, frame: '#f8fafc', skipDoor: true, shutters: '#4b5563' }); hb('box', 0, 0, hd / 2 + 0.06, 1.3, 2.5, 0.14, '#374151'); }
         ring(r, hw, hd, 0, 0.6, '#78716c', 0.08);
         ring(r, hw, hd, 8 - 0.35, 0.35, '#e7e5e4', 0.25);
-        hipRoof(r, 0, 8, 0, hw + 1.2, 3.2, hd + 1.2, roof);
-        r('box', hw / 4, 9.5, -hd / 4, 0.9, 3.4, 0.9, stone);
+        if (!attic) hipRoof(r, 0, 8, 0, hw + 1.2, 3.2, hd + 1.2, roof);
+        chimney(r, hw / 4, 8, -hd / 4, 0.9, attic, 4.9, stone);
         // Patio trasero: piscina o jardín, árbol y cobertizo
         const bz = -D / 2 + 4;
         if (lr() < 0.5) {
@@ -2685,7 +3008,7 @@ const A = {
         const lr = localRng(b, 41);
         const [w, d] = b.fit(o.w || 8, o.d || 8), floors = o.floors || 2, h = floors * WALL_H;
         const wall = '#f3ede2', wood = '#7c2d12', tile = o.roof || pick(lr, ['#b4532a', '#a8432a', '#9a3d22']), stone = '#9c968c';
-        const { r, hollow } = body(b, rng, w, d, floors, wall, { mat: 'wood', furn: 'home', frame: wood, inner: '#f3ede2', floor: '#8a5a32', doorColor: wood, glass: '#fde7c2', winP: 0.6, partition: false });
+        const { r, hollow, attic } = body(b, rng, w, d, floors, wall, { mat: 'wood', furn: 'home', attic: { ridge: 'hip', color: tile, eave: 1.1 }, frame: wood, inner: '#f3ede2', floor: '#8a5a32', doorColor: wood, glass: '#fde7c2', winP: 0.6, partition: false });
         if (!hollow) { b('box', 0, 0, 0, w, h, d, wall); windowGrid(b, w, d, floors, WALL_H, 0, { spacing: 4, ww: 1.3, wh: 1.4, frame: wood, glass: '#fde7c2', skipDoor: true }); }
         ring(r, w, d, 0, 0.7, stone, 0.12);
         for (let f = 1; f <= floors; f++) ring(r, w, d, f * WALL_H - 0.35, 0.35, wood, 0.1);
@@ -2699,12 +3022,12 @@ const A = {
                 r('box', sg * (w / 2 + 0.75), y, 0, 1.5, 0.22, d + 2.6, tile, { rz: -sg * 0.35 });
             }
         }
-        hipRoof(r, 0, h, 0, w + 2.4, 2.8, d + 2.4, tile);
+        if (!attic) hipRoof(r, 0, h, 0, w + 2.4, 2.8, d + 2.4, tile);
         // Esquinas levantadas y remate de la cumbrera
         for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-            r('box', sx * (w / 2 + 1.25), h - 0.05, sz * (d / 2 + 1.25), 1.1, 0.28, 0.4, shade(tile, 0.75), { ry: sx * sz > 0 ? -PI / 4 : PI / 4, rz: sx * 0.5 });
+            r('box', sx * (w / 2 + 1.25), h - (attic ? 1.05 : 0.05), sz * (d / 2 + 1.25), 1.1, 0.28, 0.4, shade(tile, 0.75), { ry: sx * sz > 0 ? -PI / 4 : PI / 4, rz: sx * 0.5 });
         }
-        r('box', 0, h + 2.65, 0, Math.max(0.6, Math.abs(w - d) + 0.6), 0.35, 0.5, shade(tile, 0.7));
+        r('box', 0, h + (attic || 2.65), 0, w >= d ? w - d + 0.6 : 0.5, 0.35, w >= d ? 0.5 : d - w + 0.6, shade(tile, 0.7));
         // Farolillos de papel a los lados de la puerta
         for (const x of [-1.6, 1.6]) {
             r('box', x, 3.0, d / 2 + 0.35, 0.05, 0.4, 0.05, '#3f2a1d');
@@ -2754,10 +3077,10 @@ const A = {
     // Granero de piedra (o almacén): una planta alta, tejado a dos aguas de pizarra
     stoneBarn(b, rng, o = {}) {
         const [w, d] = b.fit(o.w || 8, o.d || 12), stone = '#7c776f';
-        const { r, hollow } = body(b, rng, w, d, 1, stone, { mat: 'stone', furn: 'barn', frame: '#3f3f46', inner: '#a8a29e', floor: '#6b6258', doorColor: '#57534e', winP: 0.25, bigDoor: 3.2, partition: false });
+        const { r, hollow, attic } = body(b, rng, w, d, 1, stone, { mat: 'stone', furn: 'barn', frame: '#3f3f46', inner: '#a8a29e', floor: '#6b6258', doorColor: '#57534e', winP: 0.25, bigDoor: 3.2, partition: false, attic: { ridge: 'z', color: '#57606b' } });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, stone);
         ring(r, w, d, 0, 0.6, '#57534e', 0.08);
-        gableRoof(r, 0, WALL_H, 0, w + 0.8, 3.2, d + 0.8, '#57606b', { ridge: 'z' });
+        if (!attic) gableRoof(r, 0, WALL_H, 0, w + 0.8, 3.2, d + 0.8, '#57606b', { ridge: 'z' });
         return Math.max(w, d) / 2 + 1;
     },
     // Cartel del autocine: dos postes, panel de letras (tablas) y una flecha curva con bombillas
@@ -2813,12 +3136,12 @@ const A = {
         const lr = localRng(b, 43);
         const [w, d] = b.fit(o.w || 8, o.d || 12);
         const wood = pick(lr, ['#4a2f1d', '#5b3a1e', '#3f2a1d']), thatch = pick(lr, ['#a98a55', '#9c7c48', '#b29461']);
-        const { r, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'hall', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24' });
+        const { r, hollow, attic } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'hall', frame: '#2b1c12', inner: '#8b5a2b', floor: '#5b3a1e', winP: 0.2, doorColor: '#2b1c12', partition: false, glass: '#fbbf24', attic: { ridge: 'z', color: thatch, thatch: true, snow: '#f3f8fd', trim: '#4a2f1d', eave: 0.9, verge: 0.7, beam: '#3a2417' } });
         if (!hollow) b('box', 0, 0, 0, w, WALL_H, d, wood);
         ring(r, w, d, 0, 0.9, '#6b6862', 0.25);
         for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) r('box', x, 0, z, 0.6, WALL_H, 0.6, '#2b1c12');
-        const H = 3.2 + w * 0.27;
-        thatchRoof(r, WALL_H, w + 1.8, H, d + 1.4, thatch, lr);
+        const H = attic || 3.2 + w * 0.27;
+        if (!attic) thatchRoof(r, WALL_H, w + 1.8, H, d + 1.4, thatch, lr);
         for (const sz of [-1, 1]) {
             curl(r, 0, WALL_H + H - 0.3, sz * (d / 2 + 0.75), sz, 0.85, 0.32, '#3a2417', { mat: 'wood' });
             r('box', 0, WALL_H + H * 0.42, sz * (d / 2 + 0.62), w * 0.62, 0.26, 0.2, '#2b1c12', { nr: true });
@@ -2996,7 +3319,7 @@ const A = {
     // jardineras a los lados de una escalinata
     stoneMansion(b, rng) {
         const [w, d] = b.fit(20, 12), h = 3 * WALL_H, st = '#9a8c78', lt = '#cfc6b4', dk = '#5f554a';
-        const { r, hollow } = body(b, rng, w, d, 3, st, { mat: 'stone', furn: 'home', frame: lt, glass: '#cbd5e1', inner: '#d6cfc0', floor: '#5b4a3a', doorColor: '#3f2a1d', lintel: lt, winP: 0.8 });
+        const { r, hollow, attic } = body(b, rng, w, d, 3, st, { mat: 'stone', furn: 'home', attic: { ridge: 'hip', color: '#5f5a55' }, frame: lt, glass: '#cbd5e1', inner: '#d6cfc0', floor: '#5b4a3a', doorColor: '#3f2a1d', lintel: lt, winP: 0.8 });
         if (!hollow) { b('box', 0, 0, 0, w, h, d, st); windowGrid(b, w, d, 3, WALL_H, 0, { spacing: 3.3, ww: 1.3, wh: 1.7, frame: lt, skipDoor: true }); }
         ring(r, w, d, 0, 0.9, dk, 0.15);
         for (const y of [WALL_H, 2 * WALL_H]) ring(r, w, d, y - 0.25, 0.3, lt, 0.14);
@@ -3005,11 +3328,12 @@ const A = {
         for (const x of [-4.2, 4.2]) r('box', x, 0, d / 2 + 0.45, 0.7, h, 0.5, lt);
         r('gable', 0, h, d / 2 + 0.3, 0.9, 2.2, 9.2, shade(st, 0.95), { ry: PI / 2 });
         r('box', 0, h - 0.1, d / 2 + 0.6, 9.4, 0.3, 0.6, lt);
-        hipRoof(r, 0, h, 0, w + 1.2, 4.2, d + 1.2, '#5f5a55');
+        if (!attic) hipRoof(r, 0, h, 0, w + 1.2, 4.2, d + 1.2, '#5f5a55');
+        const dy = attic ? attic - 3.9 : 0;
         asProp('roofDome', () => {
-            r('box', 0, h + 3.7, 0, 3.2, 0.6, 3.2, lt);
-            r('dome', 0, h + 4.3, 0, 2.8, 1.6, 2.8, '#cbd5e1', { mat: 'glass' });
-            for (let k = 0; k < 4; k++) r('box', 0, h + 4.3, 0, 0.12, 1.5, 2.9, '#e5e7eb', { ry: k * PI / 4 });
+            r('box', 0, h + 3.7 + dy, 0, 3.2, 0.6, 3.2, lt);
+            r('dome', 0, h + 4.3 + dy, 0, 2.8, 1.6, 2.8, '#cbd5e1', { mat: 'glass' });
+            for (let k = 0; k < 4; k++) r('box', 0, h + 4.3 + dy, 0, 0.12, 1.5, 2.9, '#e5e7eb', { ry: k * PI / 4 });
         })();
         for (const x of [-w / 2 + 2, w / 2 - 2]) r('box', x, h + 1.5, -1, 1.2, 3.6, 1.2, st);
         // Terrazas con jardineras y escalinata
@@ -3028,13 +3352,15 @@ const A = {
     // porche corrido con barandilla y canoas apoyadas
     logLodge(b, rng) {
         const [w, d] = b.fit(16, 12), wood = '#7a4b2a', dk = '#4a2f1d', roof = '#8b5a3c';
-        const { r, hollow } = body(b, rng, w, d, 2, wood, { mat: 'wood', furn: 'home', frame: dk, inner: '#c8a27a', floor: '#6b4226', doorColor: dk, winP: 0.55 });
+        const { r, hollow, attic } = body(b, rng, w, d, 2, wood, { mat: 'wood', furn: 'home', attic: { ridge: 'x', color: roof, eave: 0.8, verge: 0.7 }, frame: dk, inner: '#c8a27a', floor: '#6b4226', doorColor: dk, winP: 0.55 });
         if (!hollow) b('box', 0, 0, 0, w, 2 * WALL_H, d, wood);
         for (let y = 0.4; y < 2 * WALL_H; y += 0.55) ring(r, w, d, y, 0.12, dk, 0.04);
         ring(r, w, d, 0, 0.6, '#6b6862', 0.1);
-        gableRoof(r, 0, 2 * WALL_H, 0, w + 1.6, 4.4, d + 1.4, roof);
-        gableRoof(r, 0, 2 * WALL_H - 1.2, d / 4, 7, 4.4, d / 2 + 1.4, roof, { ridge: 'z' });
-        r('box', w / 2 - 3, 2 * WALL_H, -1.5, 1.6, 5.2, 1.6, '#6b6862');
+        if (!attic) {
+            gableRoof(r, 0, 2 * WALL_H, 0, w + 1.6, 4.4, d + 1.4, roof);
+            gableRoof(r, 0, 2 * WALL_H - 1.2, d / 4, 7, 4.4, d / 2 + 1.4, roof, { ridge: 'z' });
+        }
+        chimney(r, w / 2 - 3, 2 * WALL_H, -1.5, 1.6, attic, 5.2, '#6b6862');
         // Porche corrido delante y a un lado
         asProp('deck', () => {
             b('box', 0, 0, d / 2 + 1.6, w + 3.2, 0.5, 3.2, '#8b5a2b');
@@ -3070,18 +3396,20 @@ const A = {
     lakeHouse(b, rng, o = {}) {
         const lr = localRng(b, 47);
         const [w, d] = b.fit(o.w || 8, o.d || 12), wall = pick(lr, ['#3f3f46', '#44403c', '#374151', '#3b3a36']), roof = o.roof || '#1f2328';
-        const { r, hollow, roofUnder } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', frame: '#e5e7eb', glass: '#fde68a', inner: '#a8a29e', floor: '#57534e', doorColor: '#1f2937', winP: 0.7 });
+        const { r, hollow, roofUnder, attic } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', attic: { ridge: 'z', color: roof }, frame: '#e5e7eb', glass: '#fde68a', inner: '#a8a29e', floor: '#57534e', doorColor: '#1f2937', winP: 0.7 });
         if (!hollow) b('box', 0, 0, 0, w, 2 * WALL_H, d, wall);
         ring(r, w, d, 0, 0.6, '#57534e', 0.1);
         ring(r, w, d, WALL_H - 0.2, 0.25, '#1f2328', 0.12);
-        gableRoof(r, 0, 2 * WALL_H, 0, w + 0.8, 5.2, d + 0.8, roof, { ridge: 'z' });
-        r('box', w / 2 - 0.2, 2 * WALL_H + 1.2, 0, 1.6, 1.8, 2.2, wall);
-        r('pyr', w / 2 - 0.2, 2 * WALL_H + 3, 0, 1.9, 1.0, 2.6, roof, { mat: 'flat' });
-        r('box', -w / 4, 2 * WALL_H + 2.5, -d / 4, 0.9, 3.6, 0.9, '#57534e');
+        if (!attic) {
+            gableRoof(r, 0, 2 * WALL_H, 0, w + 0.8, 5.2, d + 0.8, roof, { ridge: 'z' });
+            r('box', w / 2 - 0.2, 2 * WALL_H + 1.2, 0, 1.6, 1.8, 2.2, wall);
+            r('pyr', w / 2 - 0.2, 2 * WALL_H + 3, 0, 1.9, 1.0, 2.6, roof, { mat: 'flat' });
+        }
+        chimney(r, -w / 4, 2 * WALL_H, -d / 4, 0.9, attic, 6.1, '#57534e');
         if (o.lantern) {   // farol de barco en lo alto del tejado: guía desde la orilla
             PROP_ON = roofUnder ? roofUnder(-0.5, -0.5, 0.5, 0.5) : null;
             try { asProp('roofLantern', () => {
-                const y = 2 * WALL_H + 4.6, N = { piece: null };
+                const y = 2 * WALL_H + (attic ? attic - 0.4 : 4.6), N = { piece: null };
                 r('box', 0, y, 0, 1.6, 1.6, 1.6, '#e8e2d4', N); r('box', 0, y + 1.6, 0, 2.6, 0.3, 2.6, '#2b3036', N);
                 r('cyl', 0, y + 1.9, 0, 1.5, 1.8, 1.5, '#ffdf8a', { ...N, mat: 'neon' });
                 for (const [x, z] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) r('box', x, y + 1.9, z, 0.16, 1.8, 0.16, '#2b3036', N);
@@ -3233,7 +3561,7 @@ const A = {
         const timber = pick(lr, ['#5b3a22', '#6b4226', '#4a2f1d']), stone = pick(lr, ['#b8b0a2', '#a8a091', '#c4bcae']);
         const roofC = pick(lr, ['#8f2e2e', '#7f1d1d', '#9a3a2a', '#6b4f3a']);
         const shop = lr() < 0.35;
-        const { r, hollow } = body(b, rng, w, d, floors, plaster, { wallF: [stone], mat: 'stone', furn: shop ? 'shop' : 'home', frame: timber, doorColor: timber,
+        const { r, hollow, attic } = body(b, rng, w, d, floors, plaster, { attic: { ridge: 'x', color: roofC, snow: '#f4f7fb', beam: timber }, wallF: [stone], mat: 'stone', furn: shop ? 'shop' : 'home', frame: timber, doorColor: timber,
             shutters: lr() < 0.5 ? pick(lr, ['#7f1d1d', '#14532d', '#1e3a8a']) : null, flowers: 0.2 });
         if (!hollow) b('box', 0, 0, 0, w, h, d, plaster);
         ring(r, w, d, 0, 0.6, '#7d776c', 0.08);
@@ -3262,14 +3590,13 @@ const A = {
             }
         }
         // Tejado empinado con nieve, buhardilla y chimenea
-        gableRoof(r, 0, h, 0, w + 1.2, Math.min(5.5, d * 0.55), d + 1.2, roofC, { snow: '#f4f7fb' });
-        if (w >= 10) {
+        if (!attic) gableRoof(r, 0, h, 0, w + 1.2, Math.min(5.5, d * 0.55), d + 1.2, roofC, { snow: '#f4f7fb' });
+        if (w >= 10 && !attic) {
             r('box', w / 4, h + 0.4, d / 2 - 1.3, 1.8, 1.8, 1.6, plaster);
             r('gable', w / 4, h + 2.2, d / 2 - 1.3, 2.3, 1.1, 2.0, roofC, { mat: 'flat' });
             r('box', w / 4, h + 0.8, d / 2 - 0.48, 0.9, 1.0, 0.08, '#2b2f36', { mat: 'glass' });
         }
-        r('box', -w / 4, h + 1.4, -d / 4, 0.9, 4.2, 0.9, stone);
-        r('box', -w / 4, h + 5.6, -d / 4, 1.1, 0.2, 1.1, '#57534e');
+        chimney(r, -w / 4, h, -d / 4, 0.9, attic, 5.6, stone);
         if (shop) {   // toldo de rayas y letrero
             for (let i = 0; i < 6; i++) r('box', -w * 0.3 + (i + 0.5) * w * 0.6 / 6, 2.9, d / 2 + 0.9, w * 0.1, 0.1, 1.7, i % 2 ? '#f8fafc' : pick(lr, ['#15803d', '#b91c1c', '#1d4ed8']), { rx: -0.3 });
             r('box', 0, 3.4, d / 2 + 0.12, Math.min(w - 2, 4), 0.55, 0.08, '#fef3c7');
@@ -3453,14 +3780,16 @@ const A = {
     spookyHouse(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 12, 8.5 + rng() * 2.5), Math.min(o.d || 12, 8.5 + rng() * 2)), floors = 2 + (rng() < 0.4 ? 1 : 0), fh = WALL_H, h = floors * fh;
         const wall = pick(rng, PAL.spooky), roof = '#1c1917';
-        const { r, hollow } = body(b, rng, w, d, floors, wall, { mat: 'wood', furn: 'home', frame: '#57534e', glass: '#3f3f46', inner: '#a8a29e', floor: '#57534e', doorColor: '#1c1917' });
+        const { r, hollow, attic } = body(b, rng, w, d, floors, wall, { mat: 'wood', furn: 'home', frame: '#57534e', glass: '#3f3f46', inner: '#a8a29e', floor: '#57534e', doorColor: '#1c1917', attic: { ridge: 'x', color: roof, beam: '#3f3a36' } });
         const g0 = b; b = r;
         if (hollow) ring(b, w, d, 0, 0.8, '#3f3f46', 0.08);
         else b('box', 0, 0, 0, w + 0.3, 0.8, d + 0.3, '#3f3f46');
-        gableRoof(b, 0, h, 0, w + 1, 4.8, d + 1, roof);
-        // Hastial delantero: un tejadillo con la cumbrera hacia la fachada que entra en el tejado
-        gableRoof(b, w / 4, h - 1.2, d / 4 + 0.4, 3.8, 3.4, d / 2 + 0.8, roof, { ridge: 'z' });
-        b('gable', w / 4, h - 1.2, d / 2 + 0.75, 3.4, 3.1, 0.1, wall, { mat: 'flat' });
+        if (!attic) {
+            gableRoof(b, 0, h, 0, w + 1, 4.8, d + 1, roof);
+            // Hastial delantero: un tejadillo con la cumbrera hacia la fachada que entra en el tejado
+            gableRoof(b, w / 4, h - 1.2, d / 4 + 0.4, 3.8, 3.4, d / 2 + 0.8, roof, { ridge: 'z' });
+            b('gable', w / 4, h - 1.2, d / 2 + 0.75, 3.4, 3.1, 0.1, wall, { mat: 'flat' });
+        }
         if (!hollow) {
             windowGrid(b, w, d, floors, fh, 0, { spacing: 3.2, ww: 1.1, wh: 1.7, frame: '#57534e', glass: '#1f2937', skipDoor: true });
             for (let k = 0; k < 3; k++) b('box', -w / 4 + k * w / 4, fh + 1.3 + (k % 2) * fh, d / 2 + 0.12, 1.1, 1.5, 0.05, '#fde047', { mat: 'lamp' });
@@ -3476,7 +3805,7 @@ const A = {
         b('box', 0.8, 2.7, d / 2 + 1.3, 5, 0.2, 2.6, roof, { rz: 0.06 });
         for (const x of [-1.3, 2.9]) b('box', x, 0, d / 2 + 2.4, 0.22, 2.7, 0.22, '#57534e');
         if (!hollow) b('box', 0.8, 0, d / 2 + 0.06, 1.3, 2.4, 0.15, '#1c1917');
-        b('box', w / 3, h + 1, -d / 5, 0.9, 4, 0.9, '#3f3f46');
+        chimney(b, w / 3, h, -d / 5, 0.9, attic, 5, '#3f3f46');
         b = g0;
         // Valla de hierro rota y árbol muerto
         if (o.fence !== false) {
@@ -3500,19 +3829,21 @@ const A = {
     cabin(b, rng, o = {}) {
         const [w, d] = b.fit(Math.min(o.w || 10, 7 + rng() * 2), Math.min(o.d || 10, 6 + rng() * 2)), h = WALL_H;
         const wood = pick(rng, PAL.wood);
-        const { r: rr, hollow } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'home', frame: '#6b4226', inner: '#c8a27a', floor: '#7a4b2a', doorColor: '#3f2a1d' });
+        const cr = localRng(b, 67), roofC = o.roof || pick(cr, ['#f1f5f9', '#3f3f46', '#57534e', '#14532d']);
+        const { r: rr, hollow, attic } = body(b, rng, w, d, 1, wood, { mat: 'wood', furn: 'home', frame: '#6b4226', inner: '#c8a27a', floor: '#7a4b2a', doorColor: '#3f2a1d', attic: { ridge: w >= d ? 'x' : 'z', color: roofC } });
         b = rr;
         if (hollow) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b('box', sx * (w / 2 + 0.05), 0, sz * (d / 2 + 0.05), 0.5, h, 0.5, '#6b4226', { nr: true }); // troncos en las esquinas
         else {
             for (let r = 0; r < 5; r++) b('box', 0, 0.3 + r * 0.62, 0, w + 0.5, 0.3, d + 0.5, '#6b4226');
             b('box', 0, 0, 0, w - 0.1, h, d - 0.1, wood);
         }
-        gableRoof(b, 0, h, 0, w + 1.2, 2.8, d + 1.2, o.roof || pick(rng, ['#f1f5f9', '#3f3f46', '#57534e', '#14532d']));
+        if (!o.roof) rng();   // (el color sale ahora de cr: el reparto del pueblo, igual)
+        if (!attic) gableRoof(b, 0, h, 0, w + 1.2, 2.8, d + 1.2, roofC);
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.05, 1.2, 2.2, 0.15, '#3f2a1d');
             b('box', -w / 3.2, 1.3, d / 2 + 0.05, 1.3, 1.1, 0.12, '#fcd34d', { mat: 'glass' });
         }
-        b('box', w / 3, h, 0, 0.9, 2.8, 0.9, '#57534e');
+        chimney(b, w / 3, h, -d / 5, 0.9, attic, 2.8, '#57534e');
         b('box', 0, 0, d / 2 + 1.1, w, 0.25, 2, '#7a4b2a'); // porche
         b('box', 0, 2.6, d / 2 + 1.1, w + 0.4, 0.15, 2.2, '#6b4226', { rx: -0.12 });
         for (const x of [-w / 2 + 0.3, w / 2 - 0.3]) b('box', x, 0, d / 2 + 2, 0.22, 2.6, 0.22, '#6b4226');
@@ -3521,9 +3852,9 @@ const A = {
     // Casa de campo con porche corrido
     farmhouse(b, rng, o = {}) {
         const [w, d] = b.fit(12, 8), h = 2 * WALL_H, wall = o.wall || '#fef3c7';
-        const { r, hollow } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', doorColor: '#5b3a1e' });
+        const { r, hollow, attic } = body(b, rng, w, d, 2, wall, { mat: 'wood', furn: 'home', doorColor: '#5b3a1e', attic: { ridge: 'x', color: '#7f1d1d' } });
         b = r;
-        gableRoof(b, 0, h, 0, w + 1, 3.4, d + 1, '#7f1d1d');
+        if (!attic) gableRoof(b, 0, h, 0, w + 1, 3.4, d + 1, '#7f1d1d');
         b('box', 0, 0, d / 2 + 1.4, w + 1, 0.4, 2.8, '#a8a29e');
         b('box', 0, 3.3, d / 2 + 1.4, w + 1.4, 0.2, 3, '#7f1d1d', { rx: -0.1 });
         for (let i = 0; i < 5; i++) b('box', -w / 2 + i * w / 4, 0, d / 2 + 2.7, 0.22, 3.3, 0.22, '#f8f5ee');
@@ -3531,18 +3862,19 @@ const A = {
             windowGrid(b, w, d, 2, WALL_H, 0, { spacing: 3, ww: 1.2, wh: 1.4, frame: '#f8f5ee', skipDoor: true, shutters: '#14532d' });
             b('box', 0, 0, d / 2 + 0.05, 1.3, 2.3, 0.15, '#5b3a1e');
         }
-        b('box', -w / 3, h, 0, 1, 3.2, 1, '#7f1d1d');
+        chimney(b, -w / 3, h, -d / 5, 1, attic, 3.2, '#8a4b38');
         return 8;
     },
 
     // ===== Campo e industria =====
     barn(b, rng) {
         const [w, d] = b.fit(12, 16), h = 2 * WALL_H;
-        const { r, hollow } = body(b, rng, w, d, 2, '#b91c1c', { mat: 'wood', furn: 'barn', bigDoor: 3.4, winP: 0.35, frame: '#f5f5f4', inner: '#a16207', floor: '#a16207', doorColor: '#7f1d1d', partition: false });
+        const { r, hollow, attic } = body(b, rng, w, d, 2, '#b91c1c', { mat: 'wood', furn: 'barn', bigDoor: 3.4, winP: 0.35, frame: '#f5f5f4', inner: '#a16207', floor: '#a16207', doorColor: '#7f1d1d', partition: false, attic: { ridge: 'z', color: '#3f3f46', trim: '#f5f5f4' } });   // (piñón en la fachada del portón)
         b = r;
-        b('box', 0, h, 0, w + 0.4, 0.3, d + 0.4, '#f5f5f4');
-        gableRoof(b, 0, h, 0, w + 1.2, 4.6, d + 1, '#3f3f46', { ridge: 'z' });   // (piñón en la fachada del portón)
-        b('gable', 0, h, d / 2 + 0.15, w + 1.2, 4.6, 0.3, '#b91c1c', { mat: 'flat' });
+        if (attic) ring(b, w, d, h - 0.15, 0.3, '#f5f5f4', 0.1);
+        else b('box', 0, h, 0, w + 0.4, 0.3, d + 0.4, '#f5f5f4');
+        if (!attic) gableRoof(b, 0, h, 0, w + 1.2, 4.6, d + 1, '#3f3f46', { ridge: 'z' });
+        if (!attic) b('gable', 0, h, d / 2 + 0.15, w + 1.2, 4.6, 0.3, '#b91c1c', { mat: 'flat' });
         if (!hollow) {
             b('box', 0, 0, d / 2 + 0.05, 5.5, 4.6, 0.2, '#f5f5f4');
             b('box', 0, 0.15, d / 2 + 0.1, 5, 4.3, 0.2, '#7f1d1d');
@@ -4002,8 +4334,8 @@ const A = {
         for (let y = 4; y <= 16; y += 4) b('box', 0, y, 0, 4.5, 0.3, 4.5, '#9a3412', { mat: 'metal' });
         b('cylc', 0, 17, 0, 0.4, 3.4, 3.4, '#3f3f46', { rz: PI / 2 });
         if (o.bare) return 3;
-        const { r } = body(sub(b, 0, -8, PI / 2), rng, 8, 8, 1, '#a8a29e', { mat: 'stone', furn: 'store', frame: '#7c2d12', winP: 0.5, backDoor: false, partition: false, doorColor: '#7c2d12' });
-        gableRoof(r, 0, WALL_H, 0, 8.6, 1.8, 8.6, '#7c2d12');
+        const { r, attic } = body(sub(b, 0, -8, PI / 2), rng, 8, 8, 1, '#a8a29e', { mat: 'stone', furn: 'store', frame: '#7c2d12', winP: 0.5, backDoor: false, partition: false, doorColor: '#7c2d12', attic: { ridge: 'x', color: '#7c2d12' } });
+        if (!attic) gableRoof(r, 0, WALL_H, 0, 8.6, 1.8, 8.6, '#7c2d12');
         return 5;
     },
     shed(b, rng, o = {}) {
@@ -4086,7 +4418,8 @@ const A = {
         const W = 24, D = 12, h = 2 * WALL_H, ww = 8, wx = W / 2 + CELL + ww / 2;
         b.g('rect', 0, D / 2 + 5, 30, 7, GC.gravel, { tex: 6 });   // explanada de grava delante
         const opts = { mat: 'stone', furn: 'home', frame: trim, inner: '#f5f0e6', doorColor: '#78350f', lintel: stone, shutters: shut };
-        const { r: m, hollow, wallAt } = body(b, rng, W, D, 2, wall, opts);
+        opts.attic = { ridge: 'hip', color: roof };
+        const { r: m, hollow, wallAt, attic } = body(b, rng, W, D, 2, wall, opts);
         if (hollow) { ring(m, W, D, 0, 0.8, '#d6d3d1', 0.2); ring(m, W, D, WALL_H - 0.1, 0.3, stone, 0.15); }
         else { b('box', 0, 0, 0, W + 0.4, 0.8, D + 0.4, '#d6d3d1'); b('box', 0, WALL_H - 0.1, 0, W + 0.3, 0.3, D + 0.3, stone); }
         // Sillares en las esquinas y cornisa con canecillos (cuelgan de su pared)
@@ -4097,9 +4430,8 @@ const A = {
         ring(m, W, D, h - 0.7, 0.45, stone, 0.2);
         ring(m, W, D, h - 0.25, 0.25, stone, 0.5);
         for (let i = 0; i < 15; i++) for (const sg of [-1, 1]) m('box', -W / 2 + 0.8 + i * (W - 1.6) / 14, h - 0.55, sg * (D / 2 + 0.35), 0.22, 0.25, 0.4, stone);
-        hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
-        for (const s of [-1, 1]) m('box', s * 6, h, -2, 1.2, 4.6, 1.2, '#a8a29e');
-        for (const s of [-1, 1]) m('box', s * 6, h + 4.6, -2, 1.4, 0.25, 1.4, stone);
+        if (!attic) hipRoof(m, 0, h, 0, W + 2, 4, D + 2, roof);
+        for (const s of [-1, 1]) chimney(m, s * 6, h, -2, 1.2, attic, 4.6, '#a8a29e');
         if (!hollow) windowGrid(b, W, D, 2, WALL_H, 0, { spacing: 3, ww: 1.3, wh: 2.2, frame: trim, skipDoor: true });
         if (!hollow) b('box', 0, 0, D / 2 + 0.05, 2.2, 3.4, 0.15, '#78350f');
         // Pórtico (objeto de piedra: escalinata, columnas con basa y capitel, entablamento y frontón)
@@ -4122,10 +4454,10 @@ const A = {
         // Alas: huecas (se entra y tienen cofres), con su tejado
         for (const s of [-1, 1]) {
             const wb = sub(b, s * wx, 0);
-            const { r: wr, hollow: wh } = body(wb, rng, ww, D, 1, wall, opts);
+            const { r: wr, hollow: wh, attic: wa } = body(wb, rng, ww, D, 1, wall, opts);
             if (wh) { ring(wr, ww, D, 0, 0.6, '#d6d3d1', 0.15); ring(wr, ww, D, WALL_H - 0.45, 0.4, stone, 0.25); }
             else windowGrid(wb, ww, D, 1, WALL_H, 0, { spacing: 2.8, ww: 1.3, wh: 2.2, frame: trim });
-            hipRoof(wr, 0, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
+            if (!wa) hipRoof(wr, 0, WALL_H, 0, ww + 1, 2.6, D + 1, roof);
             // Columnata entre el cuerpo central y el ala
             const cx = s * (W / 2 + CELL / 2);
             asProp('colonnade', () => {
@@ -4373,9 +4705,9 @@ const A = {
     },
     longhouse(b, rng) {
         b.fit(8, 12);
-        const { r, hollow } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false });
-        gableRoof(r, 0, WALL_H, 0, 9.6, 5.5, 13, '#a16207', { ridge: 'z' });
-        for (const z of [-6.6, 6.6]) { r('box', -1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: 0.5 }); r('box', 1.5, 8, z, 0.4, 2.6, 0.4, '#3f2a1d', { rz: -0.5 }); }
+        const { r, hollow, attic } = body(b, rng, 8, 12, 1, '#5b3a1e', { mat: 'wood', furn: 'home', frame: '#3f2a1d', inner: '#a16207', floor: '#6b4226', winP: 0.3, doorColor: '#27180e', partition: false, attic: { ridge: 'z', color: '#a16207', thatch: true, trim: '#3f2a1d', verge: 0.6 } });
+        if (!attic) gableRoof(r, 0, WALL_H, 0, 9.6, 5.5, 13, '#a16207', { ridge: 'z' });
+        for (const z of [-6.6, 6.6]) { const y = attic ? 7 : 8, x = attic ? 0.75 : 1.5; r('box', x, y, z, 0.3, 2.6, 0.3, '#3f2a1d', { rz: 0.78 }); r('box', -x, y, z, 0.3, 2.6, 0.3, '#3f2a1d', { rz: -0.78 }); }
         if (!hollow) b('box', 0, 0, 6.05, 2, 2.6, 0.15, '#27180e');
         for (const z of [-4, 0, 4]) r('cyl', 4.1, 1.6, z, 1.4, 0.15, 1.4, pick(rng, ['#dc2626', '#facc15', '#2563eb']), { rz: PI / 2 });
         return 9;
@@ -4448,8 +4780,8 @@ const A = {
     // Taller de carpintería con caballetes y tablones
     workshop(b, rng) {
         b.fit(12, 8);
-        const { r, hollow } = body(b, rng, 12, 8, 1, '#8b5a2b', { mat: 'wood', furn: 'store', bigDoor: 3.4, frame: '#3f2a1d', inner: '#c8a27a', floor: '#7a4b2a', winP: 0.4, glass: '#fde68a', doorColor: '#3f2a1d', partition: false });
-        gableRoof(r, 0, 4, 0, 13, 2.6, 9, '#57534e');
+        const { r, hollow, attic } = body(b, rng, 12, 8, 1, '#8b5a2b', { mat: 'wood', furn: 'store', attic: { ridge: 'x', color: '#57534e' }, bigDoor: 3.4, frame: '#3f2a1d', inner: '#c8a27a', floor: '#7a4b2a', winP: 0.4, glass: '#fde68a', doorColor: '#3f2a1d', partition: false });
+        if (!attic) gableRoof(r, 0, 4, 0, 13, 2.6, 9, '#57534e');
         if (!hollow) {
             b('box', 0, 0, 4.05, 5, 3.4, 0.12, '#3f2a1d');
             b('box', -4, 1.6, 4.05, 1.6, 1.1, 0.1, '#fde68a', { mat: 'glass' });
@@ -4606,40 +4938,133 @@ const A = {
     },
     // Campo de fútbol: líneas pintadas, porterías, gradas, focos y vestuarios
     pitch(b, rng) {
-        const W = 30, L = 46;
-        b.fit(16, 8, 0, -L / 2 - 9);
-        b.g('rect', 0, 0, W + 6, L + 6, '#3f9a3a');
-        for (let i = 0; i < 9; i++) b.g('rect', 0, -L / 2 + (i + 0.5) * L / 9, W, L / 18, '#4fae46');
-        const line = (x, z, w, d) => b.g('rect', x, z, w, d, '#f8fafc');
-        line(0, -L / 2, W, 0.25); line(0, L / 2, W, 0.25); line(-W / 2, 0, 0.25, L); line(W / 2, 0, 0.25, L); line(0, 0, W, 0.25);
-        b.g('ring', 0, 0, 10, 10, '#f8fafc', { lw: 0.25 });
-        for (const s of [-1, 1]) {
-            line(0, s * (L / 2 - 7), 18, 0.25); line(-9, s * (L / 2 - 3.5), 0.25, 7); line(9, s * (L / 2 - 3.5), 0.25, 7);
-            line(0, s * (L / 2 - 2.5), 8, 0.25); line(-4, s * (L / 2 - 1.25), 0.25, 2.5); line(4, s * (L / 2 - 1.25), 0.25, 2.5);
-            const z = s * L / 2;
-            b('box', -3.6, 0, z, 0.2, 2.4, 0.2, '#f8fafc'); b('box', 3.6, 0, z, 0.2, 2.4, 0.2, '#f8fafc');
-            b('box', 0, 2.4, z, 7.4, 0.2, 0.2, '#f8fafc');
-            b('box', 0, 0.1, z + s * 1, 7.2, 2.2, 0.05, '#e5e7eb', { rx: s * 0.4 });
+        // Pabellón cubierto: nave de ladrillo blanco con cubierta curva de chapa sobre cerchas, pista de césped con su valla
+        // de carteles, grada, banquillos y, al fondo, los vestuarios con una galería encima. Todo en la cuadrícula
+        b.fit(16, 8, 0, -32);
+        // (antes aquí había un campo al aire libre con una caseta de vestuarios: se hace en vacío para gastar el mismo
+        // azar del pueblo y que lo que viene detrás salga igual)
+        if (MAP) {
+            const p0 = MAP.pieces.length, i0 = MAP.indoor.length, mute = Object.assign(() => {}, b), props = PROPS ? PROPS.length : 0;
+            body(sub(mute, 0, -32), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'sport', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false });
+            MAP.pieces.length = p0; MAP.indoor.length = i0; if (PROPS) PROPS.length = props;
         }
-        for (const side of [-1, 1]) {
-            for (let r = 0; r < 5; r++) b('box', side * (W / 2 + 4.5 + r * 1.6), 0, 0, 1.6, 0.9 + r * 0.9, L * 0.8, r % 2 ? (side > 0 ? '#2563eb' : '#dc2626') : '#e5e7eb');
-            b('box', side * (W / 2 + 7.7), 5.6, 0, 8, 0.3, L * 0.82, '#475569');
-            for (const z of [-L * 0.38, 0, L * 0.38]) b('box', side * (W / 2 + 11.4), 0, z, 0.4, 5.6, 0.4, '#9ca3af', { mat: 'metal' });
-            b('box', side * (W / 2 + 1.8), 0, 0, 1.4, 2.2, 6, '#e5e7eb'); // banquillo
-            b('box', side * (W / 2 + 1.8 - side * 0.6), 0.2, 0, 0.1, 1.8, 5.6, PAL.glass, { mat: 'glass' });
+        const W = 40, D = 52, blue = '#2f6fb5', orange = '#e07b2c', white = '#eef0ee', grey = '#b9bec4', lr = localRng(b, 83);
+        const HIGH = { w: 3, z0: 1.3, z1: 3.1, win: true, nx: 4, ny: 2 }, TALL = { w: 1.4, z0: 1.7, z1: 3.75, win: true, nx: 2, ny: 3 }, TALL2 = { ...TALL, z0: 0.3, z1: 2.9 };
+        // Casillas: x de 0 a 9, z de 0 a 12. Vestuarios en las filas 0 y 1; pista, columnas 1-7 y filas 3-11; grada, columna 9
+        const gate = (i) => i === 2 || i === 6, walls = [], fences = [];
+        for (let i = 0; i < 10; i++) walls.push([i, 1, 'z', { 2: blue, 5: grey, 7: orange }[i] || null]);
+        for (const i of [3, 5]) for (const j of [0, 1]) walls.push([i, j, 'x', null]);
+        for (let j = 3; j <= 11; j++) if (j !== 7) fences.push([0, j, 'x'], [7, j, 'x']);
+        for (let i = 1; i <= 7; i++) if (!gate(i)) fences.push([i, 2, 'z'], [i, 11, 'z']);
+        const seat = (i, j) => i === 9 && j >= 4 && j <= 10, goal = (i, j) => i === 4 && (j === 3 || j === 11), dug = (i, j) => i === 0 && (j === 5 || j === 9);
+        const hb = sub(b, 0, 2);
+        const info = body(hb, lr, W, D, 2, white, { mat: 'stone', furn: 'sport', furnP: 1, inner: '#e9ebe8', floor: '#8d949c', frame: '#4b5563', glass: '#cfe6f2', corner: '#cfd3d2', doorColor: blue, bigDoor: 3.6, door: 6, partition: false,
+            arch: { rise: 4, color: '#566069', trim: '#3a424b', truss: '#7f8a94', lamp: true },
+            nave: { slab: (i, j) => j < 2, stair: [[4, 0], [5, 0]], back: 5, walls, fences, furn: (i, j, f) => f === 0 && j === 0 && i !== 5 && i !== 4,
+                window: (face, k, f) => (face === 0 ? (k === 6 ? null : f ? TALL2 : TALL) : face === 1 ? (f && k % 2 ? HIGH : null) : f && k > 1 ? HIGH : null),
+                floor: (i, j, lv) => (lv || j < 2 ? null : i >= 1 && i <= 7 && j >= 3 && j <= 11 ? (j % 2 ? '#4c9f43' : '#59b04e') : '#7d848c'),
+                full: (i, j, f) => f === 0 && (seat(i, j) || goal(i, j) || (j === 1 && (i === 0 || i === 9))), aside: (i, j, f) => (f === 0 && dug(i, j) ? [0.9, 0] : null) } });
+        b.g('rect', 0, 31, 24, 6, GC.paving);
+        if (!info.hollow) { hb('box', 0, 8, 0, W, 1, D, '#566069', { mat: 'metal' }); return 32; }
+        const s = info.r, on = (x, z) => ({ nr: true, piece: info.floorAt(x, z, 0) });
+        const solid = (x, z, fn, lv = 0) => { PROP_ON = [info.floorAt(x, z, lv)].filter(Boolean); try { asProp('mueble', fn)(); } finally { PROP_ON = null; } };
+        // Franjas azul y naranja por dentro y por fuera
+        for (const [face, n] of [[0, 10], [1, 10], [2, 13], [3, 13]]) for (let k = 0; k < n; k++) {
+            if ((face === 0 && k === 6) || (face === 1 && k === 5)) continue;
+            const t = -n * 2 + (k + 0.5) * CELL, sg = face % 2 ? -1 : 1, e = (face < 2 ? D : W) / 2;
+            const piece = face < 2 ? info.wallAt(t, 1, sg * e) : info.wallAt(sg * e, 1, t);
+            for (const o of [0.17, -0.17]) for (const [y, h, c] of [[0.85, 0.36, blue], [1.27, 0.15, orange]]) {
+                if (o < 0 && (face === 1 || (face > 1 && k < 2))) continue;   // (en los vestuarios, no)
+                face < 2 ? s('box', t, y, sg * (e + o), CELL, h, 0.04, c, { nr: true, piece, mat: 'flat' }) : s('box', sg * (e + o), y, t, 0.04, h, CELL, c, { nr: true, piece, mat: 'flat' });
+            }
         }
-        for (const x of [-1, 1]) for (const z of [-1, 1]) {
-            b('cyl', x * (W / 2 + 3), 0, z * (L / 2 + 3), 0.6, 18, 0.6, '#9ca3af', { mat: 'metal' });
-            b('box', x * (W / 2 + 3), 18, z * (L / 2 + 3), 3.6, 2.2, 0.6, '#f8fafc', { mat: 'lamp', ry: Math.atan2(-x, -z) });
+        // Líneas de la pista (centro en (-2, 4)), por casillas: caen con su trozo de suelo
+        const px = -2, pz = 4, Y = 0.205, lh = 0.02;
+        const line = (x0, z0, x1, z1) => {
+            const v = Math.abs(x1 - x0) < 1e-6, a0 = Math.min(v ? z0 : x0, v ? z1 : x1), a1 = Math.max(v ? z0 : x0, v ? z1 : x1);
+            for (let a = a0; a < a1 - 0.01;) {
+                const n = Math.min(a1, (Math.floor(a / CELL + 1e-6) + 1) * CELL), m = (a + n) / 2;
+                v ? s('box', x0, Y, m, 0.14, lh, n - a, '#f8fafc', { ...on(x0, m), mat: 'flat' }) : s('box', m, Y, z0, n - a, lh, 0.14, '#f8fafc', { ...on(m, z0), mat: 'flat' });
+                a = n;
+            }
+        };
+        const arc = (cx, cz, r, a0, a1, n) => { for (let k = 0; k < n; k++) { const a = a0 + (a1 - a0) * (k + 0.5) / n, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r; s('box', x, Y, z, 0.14, lh, Math.abs(a1 - a0) * r / n + 0.05, '#f8fafc', { ...on(x, z), mat: 'flat', ry: -a }); } };
+        const gx = 12.6, gz = 15.4;
+        line(px - gx, pz - gz, px + gx, pz - gz); line(px - gx, pz + gz, px + gx, pz + gz); line(px - gx, pz - gz, px - gx, pz + gz); line(px + gx, pz - gz, px + gx, pz + gz);
+        line(px - gx, pz, px + gx, pz); arc(px, pz, 4.2, 0, PI * 2, 28); s('box', px, Y, pz, 0.4, lh, 0.4, '#f8fafc', { ...on(px, pz + 0.1), mat: 'flat' });
+        for (const e of [-1, 1]) {
+            arc(px, pz + e * gz, 7, e > 0 ? PI : 0, e > 0 ? PI * 2 : PI, 18);
+            // Portería: postes, larguero y red de cuerda
+            const z = pz + e * gz, G = { mat: 'metal' };
+            solid(px, z + e, () => {
+                for (const x of [-3, 3]) { s('box', px + x, 0.2, z, 0.16, 2.6, 0.16, '#f8fafc', G); s('box', px + x, 0.2, z + e * 1.3, 0.08, 2, 0.08, '#cbd5e1', G); s('box', px + x, 0.2, z + e * 0.65, 0.08, 0.08, 1.3, '#cbd5e1', G); }
+                s('box', px, 2.8, z, 6.16, 0.16, 0.16, '#f8fafc', G); s('box', px, 0.2, z + e * 1.3, 6, 0.08, 0.08, '#cbd5e1', G);
+                for (let k = 1; k < 15; k++) s('box', px - 3 + k * 0.4, 0.2, z + e * 1.3, 0.03, 2, 0.03, '#e8ebee');
+                for (let k = 1; k < 6; k++) s('box', px, 0.2 + k * 0.4, z + e * 1.3, 6, 0.03, 0.03, '#e8ebee');
+            });
+            for (let k = 0; k < 15; k++) s('box', px - 3 + k * 0.43, 2.45, z + e * 0.65, 0.03, 0.03, 1.45, '#e8ebee', { ...on(px, z + e), rx: e * 0.43 });
         }
-        const { r: vs, hollow } = body(sub(b, 0, -L / 2 - 9), rng, 16, 8, 1, '#e7e5e4', { mat: 'stone', furn: 'sport', frame: '#1e3a8a', doorColor: '#1e3a8a', partition: false }); // vestuarios
-        vs('box', 0, WALL_H, 0, 16.4, 0.4, 8.4, '#1e3a8a');
-        if (!hollow) {
-            b('box', 0, 0, -L / 2 - 4.95, 2, 2.6, 0.12, '#1e3a8a');
-            b('box', 5, 0.8, -L / 2 - 4.95, 3, 1.2, 0.08, PAL.glass, { mat: 'glass' });
+        // Valla baja con carteles de marcas inventadas, a tramos de una casilla
+        const FONT = { P: '111101111100100', I: '010010010010010', A: '010101111101101', S: '111100111001111', G: '111100101101111', O: '111101101101111', L: '100100100100111', Z: '111001010100111', C: '111100100100111', H: '101101111101101', U: '101101101101111', T: '111010010010010', M: '101111111101101', R: '110101110101101', N: '111101101101101', E: '111100110100111' };
+        const word = (t, x, z, ry, y, c) => {   // letras de 3 × 5 puntos, uniendo los de una misma columna
+            const u = Math.min(0.13, 3.3 / (t.length * 4)), q = sub(s, x, z, ry, y);
+            [...t].forEach((ch, n) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) {
+                if (FONT[ch][j * 3 + i] !== '1' || (j && FONT[ch][j * 3 - 3 + i] === '1')) continue;
+                let h = 1; while (j + h < 5 && FONT[ch][(j + h) * 3 + i] === '1') h++;
+                q('box', (n * 4 + i - (t.length * 4 - 2) / 2) * u, (5 - j - h) * u, 0, u, h * u, 0.03, c);
+            } });
+        };
+        const ADS = [['PIPAS', '#f4c430', '#7a1f1f'], ['GOLAZO', '#1f4f8f', '#f8fafc'], ['CHUT', '#e07b2c', '#ffffff'], ['PISTA', '#1f7a5a', '#fef3c7'], ['TURRON', '#6b2f7a', '#fde68a']];
+        let ad = 0;
+        for (const [i, j, ax] of fences) {
+            const cx = -W / 2 + (i + 0.5) * CELL, cz = -D / 2 + (j + 0.5) * CELL, v = ax === 'x', x = v ? cx + 2 : cx, z = v ? cz : cz + 2, [t, bg, fg] = ADS[ad++ % ADS.length];
+            const into = v ? (i === 0 ? 1 : -1) : (j === 2 ? 1 : -1), ry = v ? into * PI / 2 : into > 0 ? 0 : PI;
+            solid(cx, cz, () => {
+                const q = sub(s, x, z, ry);
+                q('box', 0, 0.2, 0, CELL, 1.0, 0.22, grey); q('box', 0, 1.2, 0, CELL, 0.08, 0.32, '#8b929a');
+                q('box', 0, 0.3, 0.13, CELL - 0.24, 0.8, 0.05, bg);
+                word(t, x + (v ? into * 0.17 : 0), z + (v ? 0 : into * 0.17), ry, 0.38, fg);
+            });
         }
-        b('box', 0, 4.4, -L / 2 - 6, 8, 2, 0.3, '#111827');
-        b('box', 0, 4.6, -L / 2 - 5.8, 7, 1.4, 0.05, '#f59e0b', { mat: 'neon' });
+        // Grada: cuatro peldaños por tramo, con asientos rojos y azules y barandilla
+        for (let j = 4; j <= 10; j++) solid(18, -D / 2 + (j + 0.5) * CELL, () => {
+            const z = -D / 2 + (j + 0.5) * CELL, c = j % 2 ? '#c23a34' : '#2f5fae';
+            for (let r = 0; r < 4; r++) {
+                s('box', 16.55 + r * 0.9, 0.2, z, 0.9, 0.5 + r * 0.5, CELL, '#a9afb5');
+                for (let k = 0; k < 5; k++) { const sz = z - 1.6 + k * 0.8; s('box', 16.75 + r * 0.9, 0.7 + r * 0.5, sz, 0.42, 0.1, 0.6, c); s('box', 16.95 + r * 0.9, 0.78 + r * 0.5, sz, 0.08, 0.36, 0.6, shade(c, 0.86)); }
+            }
+        });
+        // Banquillos cubiertos
+        for (const j of [5, 9]) { const z = -D / 2 + (j + 0.5) * CELL, c = j === 5 ? blue : orange; solid(-18, z, () => {
+            s('box', -19.75, 0.2, z, 0.1, 2.1, 3.6, c); s('box', -19.3, 2.2, z, 1.1, 0.12, 3.8, c);
+            for (const e of [-1, 1]) s('box', -19.3, 0.2, z + e * 1.8, 0.9, 2.0, 0.08, '#d7e3ea');
+            for (let k = 0; k < 4; k++) { s('box', -19.35, 0.55, z - 1.2 + k * 0.8, 0.5, 0.12, 0.6, '#f1f5f9'); s('box', -19.62, 0.67, z - 1.2 + k * 0.8, 0.08, 0.6, 0.6, '#f1f5f9'); }
+        }); }
+        // Galería sobre los vestuarios: antepecho y rótulo; marcador en el testero de la entrada
+        for (let i = 0; i < 10; i++) solid(-W / 2 + (i + 0.5) * CELL, -19, () => {
+            const x = -W / 2 + (i + 0.5) * CELL;
+            s('box', x, 4.2, -18.1, CELL, 0.9, 0.12, i % 2 ? white : '#dfe3e2'); s('box', x, 5.1, -18.1, CELL, 0.1, 0.2, i < 5 ? blue : orange);
+        }, 1);
+        for (let i = 0; i < 10; i++) s('box', -W / 2 + (i + 0.5) * CELL, 3.62, -17.86, CELL, 0.5, 0.06, i < 5 ? blue : orange, { nr: true, mat: 'flat', piece: info.floorAt(-W / 2 + (i + 0.5) * CELL, -19, 1) });
+        { const piece = info.wallAt(4, 6, D / 2), T = { nr: true, piece };
+            s('box', 6, 4.4, D / 2 - 0.32, 5.4, 2.2, 0.3, '#1b2027', T); s('box', 6, 4.55, D / 2 - 0.5, 5.1, 1.9, 0.05, '#2b323c', T);
+            for (const [x, c] of [[4.6, '#fbbf24'], [7.4, '#fbbf24']]) for (const [dx, dy, w2, h2] of [[0, 0, 0.9, 0.14], [0, 1.26, 0.9, 0.14], [-0.4, 0, 0.14, 1.4], [0.4, 0, 0.14, 1.4]]) s('box', x + dx, 4.8 + dy, D / 2 - 0.55, w2, h2, 0.05, c, { ...T, mat: 'neon' });
+            for (const y of [5.15, 5.75]) s('box', 6, y, D / 2 - 0.55, 0.16, 0.16, 0.05, '#ef4444', { ...T, mat: 'neon' }); }
+        // Bancos largos de vestuario y un par de balones
+        for (const x of [-17.6, 17.6]) solid(x, -20, () => { s('box', x, 0.55, -20.2, 0.6, 0.12, 3, '#b07a45'); for (const e of [-1, 1]) s('box', x, 0.2, -20.2 + e * 1.2, 0.5, 0.36, 0.1, '#4b5563', { mat: 'metal' }); });
+        for (const x of [-15, -13, -6, 6, 13, 15]) solid(x, -19, () => {
+            const D3 = FURN_DIMS.taquillas; CUR_MDL = 'taquillas:' + (x < 0 ? 0 : 1); CUR_MDLK = 0.9;
+            try { s('box', x, 0.2, -18.55, D3[0] * 0.9, D3[1] * 0.9, D3[2] * 0.9, '#a8a29e', { ry: PI }); } finally { CUR_MDL = null; CUR_MDLK = 1; }
+        });
+        for (const [x, z] of [[px, pz], [-9, 14], [-17, 23]]) s('sphere', x, 0.4, z, 0.42, 0.42, 0.42, '#f8fafc', on(x, z + 0.1));
+        // Fuera: pilastras, marquesina de la entrada y rótulo con un balón
+        for (let j = 0; j <= 13; j++) if (j % 2 === 0 || j === 13) for (const e of [-1, 1]) for (const f of [0, 1]) s('box', e * (W / 2 + 0.32), f * 4, clamp(-D / 2 + j * CELL, -D / 2 + 0.3, D / 2 - 0.3), 0.5, f ? 3.6 : 4, 0.7, '#cfd3d2');
+        s('box', 6, 3.75, D / 2 + 1.5, 7, 0.25, 3, blue); s('box', 6, 3.68, D / 2 + 3.02, 7.1, 0.4, 0.1, orange);
+        for (const e of [-1, 1]) s('box', 6 + e * 3.2, 0, D / 2 + 2.8, 0.22, 3.75, 0.22, '#9ca3af', { mat: 'metal' });
+        const sT = { nr: true, piece: info.wallAt(-6, 6, D / 2) };
+        s('box', -6, 4.6, D / 2 + 0.3, 11, 2.4, 0.3, '#1f4f8f', sT); s('box', -6, 4.5, D / 2 + 0.34, 11.3, 0.12, 0.4, orange, sT);
+        { const q = sub(s, -4.6, D / 2 + 0.5, 0, 4.98), u = 0.3; [...'GOLAZO'].forEach((ch, n) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) if (FONT[ch][j * 3 + i] === '1') q('box', (n * 4 + i - 11) * u, (4 - j) * u, 0, u, u, 0.12, '#fff7e0', { ...sT, mat: 'neon' }); }); }
+        s('cylc', -10.2, 5.8, D / 2 + 0.5, 1.7, 0.12, 1.7, '#f8fafc', { ...sT, rx: PI / 2 }); s('cylc', -10.2, 5.8, D / 2 + 0.58, 0.6, 0.1, 0.6, '#1b2027', { ...sT, rx: PI / 2 });
         return 32;
     },
     grandstand(b, rng, o = {}) {
@@ -4893,11 +5318,13 @@ const A = {
     },
     teaHouse(b, rng) {
         b.fit(8, 8);
-        const { r, hollow } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'tea', frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
+        const teaC = pick(localRng(b, 71), ['#b91c1c', '#0f766e']);
+        const { r, hollow, attic } = body(b, rng, 8, 8, 1, '#fef2f2', { mat: 'wood', furn: 'tea', attic: { ridge: 'hip', color: teaC, eave: 0.9 }, frame: '#7f1d1d', inner: '#fef2f2', floor: '#a16207', winP: 0.6, doorColor: '#7f1d1d', partition: false });
         if (hollow) ring(b, 8, 8, 0, 0.6, '#78716c', 0.3);
         else b('box', 0, 0, 0, 9, 0.6, 9, '#78716c');
         for (const x of [-3, 0, 3]) if (!hollow || x) r('box', x, 0.6, 4.05, 0.25, WALL_H - 0.6, 0.15, '#7f1d1d');
-        hipRoof(r, 0, WALL_H, 0, 11, 2.2, 11, pick(rng, ['#b91c1c', '#0f766e']));
+        rng();   // (el color sale ahora de teaC: el reparto del pueblo, igual)
+        if (!attic) hipRoof(r, 0, WALL_H, 0, 11, 2.2, 11, teaC);
         b('box', 0, 0, 5.2, 3, 0.4, 1.6, '#a8a29e');
         return 6;
     },
@@ -6076,13 +6503,14 @@ function makeXform(e, t, pivot) {
         for (let k = 0; k < q; k++) {
             if (p.kind === 'wall') {
                 const ex = p.ex, ey = p.ey;
-                if (p.ax === 'h') { p.ax = 'v'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx) - 1); p.dir = 3; }
+                if (p.ax === 'h') { p.ax = 'v'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx) - 1); p.dir = 3; if (p.poly) p.poly = p.poly.map(([u, v]) => [1 - u, v]); }
                 else { p.ax = 'h'; p.ex = R(cx + ey - cy); p.ey = R(cy - (ex - cx)); p.dir = 0; }
                 p.gx = p.ex; p.gy = p.ey;
             } else {
                 const gx = p.gx, gy = p.gy;
                 p.gx = R(cx + (gy - cy)); p.gy = R(cy - (gx - cx) - 1);
                 if (p.kind === 'ramp') p.dir = (p.dir + 3) % 4;
+                if (p.tj) p.tj = p.tj.map(d => (d + 3) % 4);
             }
         }
         p.gx += tx; p.gy += ty;
@@ -6265,7 +6693,7 @@ function mergeSharedWalls(towns) {
     const keyOf = (ax, ex, ey, y) => ax + ex + ',' + ey + ',' + Math.round(y);
     const isDoor = (q) => q.hole && q.hole.z0 < 0.2;
     for (const q of towns.mapPieces) {
-        if (q.kind !== 'wall') continue;
+        if (q.kind !== 'wall' || q.poly) continue;
         const k = keyOf(q.ax, q.ex, q.ey, q.base + q.lvl * WALL_H), p = at.get(k);
         if (!p) { at.set(k, q); continue; }
         // (una puerta entre los dos se respeta; si no, la más resistente)

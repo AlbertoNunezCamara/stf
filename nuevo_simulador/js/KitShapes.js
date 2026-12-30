@@ -185,6 +185,48 @@ function roundBox() {
     g.setAttribute('aStfCut', new THREE.Float32BufferAttribute(cut, 4)); g.clearGroups();
     return g;
 }
+// Casilla de tejado (caja unidad: 4 m de lado y 4 m de subida): una losa que sube a 45° desde cada uno de los lados de
+// dirs (vectores [x, z] hacia donde sube) y se queda con el más bajo. Uno: rampa; dos enfrentados: cumbrera; dos
+// seguidos: esquina a cuatro aguas; tres o cuatro: remates. th: grueso en vertical
+export const ROOF_TILES = { falda1: [[0, 1]], falda2: [[0, 1], [0, -1]], faldaE: [[0, 1], [1, 0]], falda3: [[0, 1], [0, -1], [1, 0]], falda4: [[0, 1], [0, -1], [1, 0], [-1, 0]] };
+function roofTile(dirs, th = 0.07) {
+    const T = (d, [x, z]) => 0.5 + d[0] * x + d[1] * z, H = (p) => Math.min(...dirs.map(d => T(d, p))), pos = [];
+    const tri = (a, b, c, n) => {   // (orientado hacia n)
+        const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), k = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        pos.push(...a, ...(k[0] * n[0] + k[1] * n[1] + k[2] * n[2] > 0 ? [...b, ...c] : [...c, ...b]));
+    };
+    for (const d of dirs) {
+        let P = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+        for (const e of dirs) if (e !== d) {
+            const f = (p) => T(d, p) - T(e, p), Q = [];
+            P.forEach((a, i) => {
+                const b = P[(i + 1) % P.length], fa = f(a), fb = f(b);
+                if (fa <= 1e-9) Q.push(a);
+                if ((fa < -1e-9 && fb > 1e-9) || (fa > 1e-9 && fb < -1e-9)) { const t = fa / (fa - fb); Q.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+            });
+            P = Q;
+        }
+        const up = P.map(p => [p[0], H(p), p[1]]), dn = P.map(p => [p[0], H(p) - th, p[1]]);
+        for (let i = 1; i < P.length - 1; i++) { tri(up[0], up[i], up[i + 1], [0, 1, 0]); tri(dn[0], dn[i], dn[i + 1], [0, -1, 0]); }
+        P.forEach((a, i) => {   // cantos, en los bordes de la casilla
+            const j = (i + 1) % P.length, b = P[j];
+            for (const k of [0, 1]) if (Math.abs(a[k] - b[k]) < 1e-9 && Math.abs(Math.abs(a[k]) - 0.5) < 1e-9) { const n = k ? [0, 0, a[1]] : [a[0], 0, 0]; tri(up[i], up[j], dn[j], n); tri(up[i], dn[j], dn[i], n); }
+        });
+    }
+    return flatShape(pos);
+}
+function flatShape(pos) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+    g.computeVertexNormals();
+    return g;
+}
+// Cuña: triángulo rectángulo de grueso z que sube hacia +x (los piñones de las casas)
+const wedge = () => {
+    const A = (z) => [-0.5, 0, z], B = (z) => [0.5, 0, z], C = (z) => [0.5, 1, z], f = 0.5, k = -0.5;
+    return flatShape([A(f), B(f), C(f), A(k), C(k), B(k), B(f), B(k), C(k), B(f), C(k), C(f), A(f), C(f), C(k), A(f), C(k), A(k), A(k), B(k), B(f), A(k), B(f), A(f)].flat());
+};
 const plain = () => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); return g; };
 // trim: remates que no paran balas por su cuenta (detrás hay pared o tejado) ni dan sombra
 export const TRIM = new Set(['tejas', 'cornisa', 'canalon', 'lamas', 'flores']);
@@ -194,6 +236,7 @@ export function newShapes() {
         tejas: tag(shingles(), { far: 48 }), cornisa: tag(cornice(), { far: 260 }), canalon: tag(gutter(), { far: 120 }),
         lamas: tag(plain(), { fine: shutter(), split: [24, 6] }),
         seto: hedgeGeometry(), prensado: tag(plain(), { fine: crushed(), split: [30, 18] }), flores: tag(plain(), { fine: blooms(), split: [26, 14], far: 150 }),
+        ...Object.fromEntries(Object.entries(ROOF_TILES).map(([k, d]) => [k, roofTile(d)])), cuna: wedge(),
         caja: tag(plain(), { fine: roundBox(), split: [40, 26] }),
     };
 }

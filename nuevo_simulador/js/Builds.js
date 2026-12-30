@@ -821,6 +821,7 @@ function inPoly(poly, x, y) {
 }
 // ¿Hay pared / suelo en (u, v)?
 function solidAt(q, u, v) {
+    if (q.poly) return inPoly(q.poly, u, v);   // (piñón de una casa: la pared llega hasta el tejado)
     if (!q.edit) return true;
     const n = q.kind === 'wall' ? 3 : 2;
     const poly = q.kind === 'wall' ? WALL_SHAPES[q.edit] : FLOOR_SHAPES[q.edit];
@@ -856,6 +857,13 @@ export function surfaceHeight(q, u, v) {
         return coneSplitBC(m)
             ? (u + v <= 1 ? A + (B - A) * u + (C - A) * v : D + (C - D) * (1 - u) + (B - D) * (1 - v))
             : (u >= v ? A + (B - A) * u + (D - B) * v : A + (D - C) * u + (C - A) * v);
+    }
+    if (q.tj) {
+        // Tejado de una casa (Towns3D): sube a 45° desde cada lado de q.tj y manda el más bajo (dos lados
+        // enfrentados, la cumbrera; dos seguidos, la esquina de un tejado a cuatro aguas)
+        let t = 1;
+        for (const d of q.tj) t = Math.min(t, d === 0 ? 1 - v : d === 1 ? u : d === 2 ? v : 1 - u);
+        return q.arc ? q.arc[0] + (q.arc[1] - q.arc[0]) * t : t * LEVEL_H;   // (arc: cubierta curva, de una altura a otra)
     }
     if (q.shape === 'u') {
         // Escalera en U de los edificios del mapa (Towns3D): en una casilla, tramo A (lado s < 0,5) de la
@@ -979,7 +987,7 @@ export function commitEdit(match, q, sel, strokes, now = Date.now()) {
 // Lo quitado en la edición deja pasar (salvo raw: la pieza entera, para apuntar al editarla).
 function hitPiece(q, ax, ay, az, bx, by, bz, raw = false) {
     const t = hitShape(q, ax, ay, az, bx, by, bz, raw);
-    if (t === null || raw || !q.edit || (q.kind !== 'wall' && q.kind !== 'floor')) return t;
+    if (t === null || raw || (!q.edit && !q.poly) || (q.kind !== 'wall' && q.kind !== 'floor')) return t;
     const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
     if (q.kind === 'wall') {
         const horiz = q.ax === 'h';
@@ -1532,7 +1540,7 @@ function pieceSpan(q, u, v) {
     const h = surfaceHeight(q, u, v);
     if (h === null) return null;
     if (q.kind === 'cone' && !q.edit) return [b, b + h];          // pirámide maciza
-    if (q.kind === 'ramp' && q.static) return [b, b + h];         // escalera de un edificio: peldaños macizos
+    if (q.kind === 'ramp' && q.static && !q.tj) return [b, b + h];         // escalera de un edificio: peldaños macizos
     return [b + h - (q.kind === 'ramp' ? RAMP_UNDER : PIECE_TH), b + h];
 }
 
@@ -1562,7 +1570,7 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false, tall 
     const cgx = tileOf(x), cgy = tileOf(y);
     let stairB = Infinity;
     for (const q of piecesIn(I, cgx, cgy)) {
-        if (q.kind !== 'ramp' || !q.static || q.gx !== cgx || q.gy !== cgy) continue;
+        if (q.kind !== 'ramp' || !q.static || q.tj || q.gx !== cgx || q.gy !== cgy) continue;
         const h = surfaceHeight(q, x / TILE - cgx, y / TILE - cgy);
         if (h !== null && Math.abs(bottomOf(q) + h - z) < 0.5) stairB = Math.min(stairB, bottomOf(q));
     }
@@ -1579,8 +1587,8 @@ export function bodyOverlap(match, x, y, z, only = null, airborne = false, tall 
         const px = x + ox, py = y + oy, gx = tileOf(px), gy = tileOf(py);
         for (const q of piecesIn(I, gx, gy)) {
             if (q.phased || q.kind === 'wall' || q.gx !== gx || q.gy !== gy || (only && q !== only) || isOpen(q, now)) continue;
-            if (q.static && q.kind === 'ramp' && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
-            const open = !q.static && (q.kind !== 'floor' || !!q.edit);
+            if (q.static && q.kind === 'ramp' && !q.tj && gx === cgx && gy === cgy && bottomOf(q) > stairB + 1) continue;
+            const open = (!q.static || q.tj) && (q.kind !== 'floor' || !!q.edit);
             if (arm && open !== slim) continue;
             const top = open && q.kind !== 'floor' && !airborne ? Math.min(top0, DUCK_H) : top0;
             const sp = pieceSpan(q, px / TILE - gx, py / TILE - gy);
