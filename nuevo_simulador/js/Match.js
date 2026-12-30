@@ -27,6 +27,7 @@ import * as Nerves from './ai/Nerves.js';
 import * as Human from './play/Human.js';
 import * as Loot from './Loot.js';
 import * as Cloak from './Cloak.js';
+import * as Bush from './ai/Bush.js';
 import { CHEST_R } from './reach.js';
 import * as Carry from './Carry.js';
 import * as Reload from './Reload.js';
@@ -997,18 +998,20 @@ export class Match {
             if (!bySpot.has(k)) bySpot.set(k, []);
             bySpot.get(k).push(c);
         });
+        const used = this.chests.filter(c => c.opened);   // (sitios ya cogidos: ningún cofre encima de otro)
         for (const [spot, list] of bySpot) {
             const co = SPOT_COORDS[spot];
             // (con la escala visual de los pueblos: sus casas ocupan más que la zona lógica del spot)
             const k = World.poiScale || 1;
             const inSpot = (x, y) => isWithinSpotArea(co.x + (x - co.x) / k, co.y + (y - co.y) / k, spot);
-            const spots = spot && co ? World.chestSpots(list.length, inSpot, co.x, co.y, spot) : [];
+            const spots = spot && co ? World.chestSpots(list.length, inSpot, co.x, co.y, spot, used) : [];
             list.forEach((c, i) => {
-                const s = spots[i] || World.placeChest(c.x, c.y);
+                const s = spots[i] || World.placeChest(c.x, c.y, (x, y) => !used.some(u => Math.hypot(u.x - x, u.y - y) < 0.2));
                 if (!s) return;
                 c.x = s.x; c.y = s.y;
                 c.z = typeof s.z === 'number' ? s.z : World.heightAt(s.x, s.y);
                 if (typeof s.rot === 'number') c.rot = s.rot;
+                used.push(c);
             });
         }
         placeMapBuilds(this);   // (la silla gigante, de piezas de madera)
@@ -1021,7 +1024,7 @@ export class Match {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
         const hb = b.isKnocked ? BODY.chestDown : b.crouch ? BODY.chestLow : BODY.chest; // agachado (bots) o derribado: apunta más bajo
-        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb, now - (b.lastShotTime || 0) < 1500)) return { visible: false, piece: null };
+        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb, Bush.reveals(a, b, now))) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + hb, now, null, false, true);
         // Le tapa el pecho una construcción de otro, pero le asoma la cabeza por encima: a eso se le puede tirar
         if (hit && !b.isKnocked && !Builds.isMine(hit.piece, a) && !Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + (b.crouch ? BODY.headLow : BODY.head), now, null, false, true)) return { visible: true, piece: null, head: true };

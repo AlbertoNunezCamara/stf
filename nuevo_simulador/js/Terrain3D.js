@@ -1138,6 +1138,28 @@ function dataTexture(data, n, srgb) {
     return t;
 }
 
+// Dentro de la zona de nieve no quedan claros de hierba: en la imagen del mapa hay sombras azuladas y manchas sueltas que
+// salían como agua o hierba (y el suelo, verde). Todo es nieve, menos Caserío Colesterol, que es la excepción.
+const GREEN_TOWN = 'Caserío Colesterol';
+const inGreenTown = (x, y) => { const c = SPOT_COORDS[GREEN_TOWN], a = CITY_AREAS[GREEN_TOWN]; return !!c && Math.abs(x - c.x) < (a.w / 2) * POI_VISUAL_SCALE + 0.3 && Math.abs(y - c.y) < (a.h / 2) * POI_VISUAL_SCALE + 0.3; };
+function fillSnow() {
+    const n = BRES, sea = new Uint8Array(n * n), run = [];
+    for (let i = 0; i < n; i++) for (const k of [i, (n - 1) * n + i, i * n, i * n + n - 1]) if (biomes[k] === BIOME.WATER && !sea[k]) { sea[k] = 1; run.push(k); }
+    for (let q = 0; q < run.length; q++) { const k = run[q], x = k % n; for (const [d, ok] of [[-1, x > 0], [1, x < n - 1], [-n, k >= n], [n, k < n * (n - 1)]]) if (ok && !sea[k + d] && biomes[k + d] === BIOME.WATER) { sea[k + d] = 1; run.push(k + d); } }
+    for (let pass = 0; pass < 2; pass++) {
+        const cold = new Float32Array(n * n), warm = new Float32Array(n * n);
+        for (let k = 0; k < n * n; k++) { cold[k] = biomes[k] === BIOME.SNOW ? 1 : 0; warm[k] = biomes[k] === BIOME.SNOW || biomes[k] === BIOME.WATER ? 0 : 1; }
+        const c = boxBlur(cold, n, 8), w = boxBlur(warm, n, 8);
+        for (let k = 0; k < n * n; k++) if (biomes[k] !== BIOME.SNOW && c[k] > (sea[k] ? 0.12 : 0.05) && c[k] > w[k] && !inGreenTown((k % n + 0.5) * 100 / n, (Math.floor(k / n) + 0.5) * 100 / n)) biomes[k] = BIOME.SNOW;
+    }
+    coldCache = null; iceNow = null;
+}
+const snowyLawn = (x, y) => biomeAt(x, y) === BIOME.SNOW && !inGreenTown(x, y);
+// Los árboles que quedan en la nieve, nevados
+function snowTrees(items) {
+    for (const t of ['pine', 'round']) items[t] = (items[t] || []).filter(it => { if (!snowyLawn(it[0], it[1])) return true; (items.snowPine || (items.snowPine = [])).push(it); return false; });
+}
+
 // Splat map: R hierba, G roca, B nieve, A arena (suman 255)
 let splatCtx = null;   // (para repintar solo una zona desde el editor)
 function buildSplatMap() {
@@ -1242,8 +1264,8 @@ function coldField() {
 }
 // Bloques de hielo: las paredes casi verticales de la zona de nieve (están talladas en el relieve de data/mundo.json).
 // Las laderas más suaves y los montículos sueltos (paredes de menos de ICE_MIN vértices seguidos) se quedan de roca.
-// Solo se ven de hielo las del macizo de Pico Polar (2); las demás paredes son de piedra (1), igual de rectas y sin poder treparse.
-// iceCells: los vértices que son pared; iceMask: 0..1 con su borde (all: también las de piedra)
+// Solo las del macizo de Pico Polar (2): las demás montañas son laderas de roca normales, sin paredes talladas.
+// iceCells: los vértices que son pared; iceMask: 0..1 con su borde
 const ICE_SLOPE = 1.5, ICE_MIN = 320;
 let iceNow = null;
 function iceWall(i, j) {
@@ -1264,13 +1286,13 @@ function iceCells() {
             if (on[q] && !seen[q]) { seen[q] = 1; run.push(q); }
         }
         const P = SPOT_COORDS['Pico Polar'], polar = P && run.some(q => Math.hypot((q % NV) / K - P.x, Math.floor(q / NV) / K - P.y) < 6);
-        if (run.length < ICE_MIN || polar) for (const q of run) on[q] = polar && run.length >= ICE_MIN ? 2 : 0;
+        for (const q of run) on[q] = polar && run.length >= ICE_MIN ? 2 : 0;
     }
     return (iceNow = on);
 }
-function iceMask(all = false) {
+function iceMask() {
     const m = new Float32Array(NV * NV), out = new Float32Array(NV * NV), on = iceCells();
-    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i] > (all ? 0 : 1)) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
+    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
     const w = boxBlur(m, NV, 1);
     for (let k = 0; k < out.length; k++) out[k] = Math.min(1, w[k] * 1.3);
     return out;
@@ -1412,6 +1434,7 @@ function computeAutoPaint() {
         if (gp && h > SEA_LEVEL + 0.2 && !(waterSurf && waterSurf.inland[vk])) {
             const o = (j * n + i) * 4;
             if (gp[o + 3] >= 128) { const cls = Math.round(gp[o] / 20 * 255 / gp[o + 3]); v = cls >= 1 && cls <= 10 ? cls : 0; }
+            if (v === 1 && snowyLawn(mx, my)) v = 3;   // (el césped de los pueblos nevados, nevado)
         }
         auto[j * n + i] = v;
     }
@@ -1703,23 +1726,43 @@ function addExtraVegetation(items, isOccupied) {
     console.info(`[Vegetación] +${rocks} piedras y +${trees} árboles`);
 }
 
-// Arbustos grandes para esconderse, repartidos por el campo y el bosque (siempre en los mismos sitios). No van en el JSON:
+// Arbustos grandes para esconderse (caben varios), repartidos por el campo, el bosque, la nieve y los pueblos (siempre en los mismos sitios). No van en el JSON:
 // se colocan aquí, sobre el mapa ya editado, donde no estorben a árboles, rocas, calles ni edificios
-function addBigBushes(items, isOccupied) {
+function addBigBushes(items, towns) {
+    const R = 3.4 / S, { isOccupied } = towns;   // (lo que ocupa a escala 1)
+    // En los pueblos: entre las casas, sin pisar ninguna pieza ni la calle
+    const boxes = new Map(), at = (x, y) => Math.floor(x) + ',' + Math.floor(y);
+    for (const l of towns.parts.values()) for (const it of l) {
+        const x = VEG_ENV.toMapX(it[0]), y = VEG_ENV.toMapX(it[2]), r = Math.hypot(it[3], it[5]) / 2 / S;
+        if (!(it[4] > 0.2) || !(r < 6)) continue;
+        for (let j = Math.floor(y - r); j <= Math.floor(y + r); j++) for (let i = Math.floor(x - r); i <= Math.floor(x + r); i++) { const k = i + ',' + j; if (!boxes.has(k)) boxes.set(k, []); boxes.get(k).push([x, y, it[3] / 2 / S, it[5] / 2 / S, Math.cos(it[8] || 0), Math.sin(it[8] || 0)]); }
+    }
+    const free = (x, y) => {
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) for (const [bx, by, hw, hd, co, si] of boxes.get(at(x + a, y + b)) || []) {
+            const dx = x - bx, dy = y - by;
+            if (Math.hypot(Math.max(0, Math.abs(dx * co - dy * si) - hw), Math.max(0, Math.abs(dx * si + dy * co) - hd)) < R + 0.12) return false;
+        }
+        for (const r of towns.indoor) if (x > r.x0 - R - 0.25 && x < r.x1 + R + 0.25 && y > r.y0 - R - 0.25 && y < r.y1 + R + 0.25) return false;
+        return !groundKind.some(p => p.no && Math.hypot(Math.max(0, Math.abs((x - p.x) * p.co - (y - p.y) * p.si) - p.hw), Math.max(0, Math.abs((x - p.x) * p.si + (y - p.y) * p.co) - p.hd)) < R);
+    };
+    // (figuras del suelo que no son césped, tierra ni nieve: calles, aceras, plazas, agua)
+    const groundKind = getGroundPlan().filter(p => !p.decal && !p.glow).map(p => { const c = new THREE.Color(p.c), h = c.getHSL({}); return { x: p.x, y: p.y, co: Math.cos(p.r || 0), si: Math.sin(p.r || 0), hw: (p.w || 0) / (p.t === 'rect' ? 2 : 1) / S, hd: (p.h || p.w || 0) / (p.t === 'rect' ? 2 : 1) / S, no: !(h.h > 0.17 && h.h < 0.42 && h.s > 0.2) && Math.max(p.w || 0, p.h || 0) < 60 }; });
     const rand = mulberry32(90210), list = items.bush || (items.bush = []), near = new Map(), key = (x, y) => Math.floor(x) + ',' + Math.floor(y);
     for (const l of Object.values(items)) for (const it of l) { const k = key(it[0], it[1]); if (!near.has(k)) near.set(k, []); near.get(k).push(it); }
     const clear = (x, y, d) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const it of near.get(key(x + a, y + b)) || []) if (Math.hypot(it[0] - x, it[1] - y) < d) return false; return true; };
     for (let gy = 2; gy < 98; gy += 2) for (let gx = 2; gx < 98; gx += 2) {
-        const go = rand() < 0.42, s = 0.9 + rand() * 0.35, ry = rand() * Math.PI * 2;
-        for (let t = 0; t < 4; t++) {
+        const go = rand() < 0.55, s = 0.9 + rand() * 0.3, ry = rand() * Math.PI * 2;
+        for (let t = 0; t < 8; t++) {
             const x = gx + rand() * 1.8, y = gy + rand() * 1.8;
             if (!go) continue;
             const b = biomeAt(x, y), e = 0.3;
-            if (b !== BIOME.GRASS && b !== BIOME.FOREST && b !== BIOME.DRY || !vegAllowed(x, y) || !clear(x, y, 0.42)) continue;
+            if (b === BIOME.WATER || b === BIOME.SAND || !vegAllowed(x, y) || !clear(x, y, 0.5)) continue;
             const g = groundAt(x, y), h = [[e, 0], [-e, 0], [0, e], [0, -e]].map(([a, c]) => groundAt(x + a, y + c));
-            if (terrainAt(x, y) < 0.6 || Math.max(...h) - Math.min(...h) > 1.5) continue;
+            if (terrainAt(x, y) < 0.6 || Math.max(...h) - Math.min(...h) > 1.6) continue;
+            const town = isOccupied(x, y);
+            if (town && !free(x, y)) continue;
             let ok = true;
-            for (let a = 0; a < 8 && ok; a++) { const u = x + Math.cos(a * Math.PI / 4) * 0.45, v = y + Math.sin(a * Math.PI / 4) * 0.45; ok = !isOccupied(u, v) && !roadAt(u, v) && !isWaterAt(u, v); }
+            for (let a = 0; a < 8 && ok; a++) { const u = x + Math.cos(a * Math.PI / 4) * 0.48, v = y + Math.sin(a * Math.PI / 4) * 0.48; ok = isOccupied(u, v) === town && !roadAt(u, v) && !isWaterAt(u, v); }
             if (!ok) continue;
             list.push([x, y, g, s, s * (0.95 + rand() * 0.12), s, 0, ry, 0]);
             break;
@@ -1775,7 +1818,7 @@ let worldData = null;
 // Paredes de las montañas sin estrías ni dientes: se alisan un poco (medio metro como mucho) las laderas
 // fuertes que no son de ningún pueblo. Cambia `heights`, así que lo ven igual los jugadores, los bots y las balas.
 function softenCliffs(isOccupied) {
-    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(true), sm = (t) => t * t * (3 - 2 * t);
+    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(), sm = (t) => t * t * (3 - 2 * t);
     for (let j = 2; j < RES - 1; j++) for (let i = 2; i < RES - 1; i++) {
         const k = j * NV + i, s = Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / (2 * cell);
         if (s < 0.6 || heights[k] < SEA_LEVEL + 1) continue;
@@ -1829,6 +1872,7 @@ export function generateWorldData() {
             setWaterBodies(water);
             const hasBodies = bodyCache.rivers.length + bodyCache.lakes.length > 0 || bodies.original;
             if (hasBodies) recomputeHeights(0, 0, RES, RES);
+            fillSnow();
             if (!isEditor()) softenCliffs(towns.isOccupied);   // (el editor trabaja con el relieve tal cual)
             if (edits?.vegetation) {
                 vegetation = itemsFromJSON(edits.vegetation, VEG_ENV);
@@ -1837,8 +1881,9 @@ export function generateWorldData() {
             try {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);
                 if (cells) paintCells = cells;
+                if (cells && !isEditor()) for (let k = 0; k < cells.length; k++) if (cells[k] === 1 && snowyLawn((k % PAINT_RES + 0.5) * 100 / PAINT_RES, (Math.floor(k / PAINT_RES) + 0.5) * 100 / PAINT_RES)) cells[k] = 3;
             } catch (e) { console.warn('[Mundo] Pintura del terreno ilegible:', e); }
-            if (!isEditor()) addBigBushes(vegetation, towns.isOccupied);
+            if (!isEditor()) { snowTrees(vegetation); addBigBushes(vegetation, towns); }
             addTownTrees(vegetation, towns.trees);   // (los de los pueblos, con los modelos del pack)
             // El mar, al final: pueblos y vegetación se han colocado con el nivel original
             const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;

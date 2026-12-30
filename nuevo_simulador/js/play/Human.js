@@ -630,7 +630,7 @@ function vertical(p, match, inp, dt, now) {
             if (z + HEAD_H > ceil && !underLip(p, match, inp, z0)) { z = Math.max(z0, ceil - HEAD_H); p.vz = 0; }
         }
         p._fallFrom = Math.max(p._fallFrom ?? z, z);
-        const land = Math.max(groundUnder(match, p.x, p.y, z - 1.0, z0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0), World.thinSurfaceAt(p.x, p.y, z0 - 0.55));   // superficies hasta 0,3 m por encima de los pies
+        const land = Math.max(groundUnder(match, p.x, p.y, Math.max(z - 1.0, p.vz < 0 ? z0 - 1.3 : -Infinity), z0), World.furnSurfaceAt(p.x, p.y, z0 - 1.0), World.thinSurfaceAt(p.x, p.y, z0 - 0.55));   // superficies hasta 0,3 m por encima de los pies (cayendo, todo lo cruzado en este paso: con pocos FPS se colaba por los suelos finos)
         if (p.vz <= 0 && z <= land) {
             const drop = (p._fallFrom ?? land) - land;
             z = land; p.vz = 0; p.airborne = false; p._fallFrom = null;

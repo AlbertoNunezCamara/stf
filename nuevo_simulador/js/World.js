@@ -280,7 +280,7 @@ export const World = {
         const ob = this.bushAt && mx >= 0 && my >= 0 && mx <= 100 && my <= 100 && this.bushAt[idxOf(mx, my)] ? this.bushes[this.bushAt[idxOf(mx, my)] - 1] : null;
         return ob && ob.alive && Math.hypot(mx - ob.x, my - ob.y) * S < ob.r && (typeof z !== 'number' || z < ob.g + 0.9) ? ob : null;
     },
-    // Al que está dentro de un arbusto no se le ve desde fuera, salvo a menos de 3 m; él sí ve lo de fuera. known: se sabe que está
+    // Al que está dentro de un arbusto no se le ve desde fuera, salvo a menos de 1,5 m; él sí ve lo de fuera. known: se sabe que está
     // (acaba de disparar: Match.sightBetween)
     hasLineOfSight(ax, ay, bx, by, eyeA = 1.52, eyeB = 1.24, known = false) {
         const za = this._groundAt(ax, ay) + eyeA, zb = this._groundAt(bx, by) + eyeB;
@@ -289,7 +289,7 @@ export const World = {
         if (steps < 2) return true;
         const k0 = idxOf(ax, ay), k1 = idxOf(bx, by);
         const inA = this.bushOf(ax, ay, this._groundAt(ax, ay) + eyeA - 1.52), inB = this.bushOf(bx, by, this._groundAt(bx, by) + eyeB - 1.24), bush = this.bushAt;
-        if (inB && inB !== inA && !known && dist > 0.38) return false;
+        if (inB && inB !== inA && !known && dist > 0.19) return false;
         const ground = this.ground, canopy = this.canopy, high = this.canopyHi, low = this.canopyLo;
         let foliage = 0;
         for (let s = 1; s < steps; s++) {
@@ -412,6 +412,14 @@ export const World = {
                 if (score >= bestScore) continue;
                 bestScore = score; best = { x, y, exposure: ex };
             }
+        }
+        // Un arbusto grande también vale: no para las balas, pero dentro no se le ve
+        for (const q of this.bushes || []) {
+            const d = Math.hypot(q.x - px, q.y - py);
+            if (d > radius || !q.alive || Math.hypot(q.x - tx, q.y - ty) * S < q.r + 6) continue;
+            const x = q.x + Math.sin(q.x * 91) * 0.12, y = q.y + Math.cos(q.y * 77) * 0.12, score = d + 1.2 + (Math.hypot(x - tx, y - ty) < Math.hypot(px - tx, py - ty) ? 1.5 : 0);
+            if (score >= bestScore || !this.isWalkable(x, y) || (inZone && !inZone(x, y))) continue;
+            bestScore = score; best = { x, y, exposure: 0, bush: true };
         }
         return best;
     },
@@ -582,7 +590,9 @@ export const World = {
         const n = this.chestEdits?.[spot]?.n;
         return Number.isFinite(n) ? n : null;
     },
-    chestSpots(n, accept, cx, cy, spot) {
+    // used: los que ya tienen cofre de otro spot (las zonas de los pueblos vecinos se pisan y salían dos en el mismo sitio)
+    chestSpots(n, accept0, cx, cy, spot, used = []) {
+        const accept = used.length ? (x, y) => accept0(x, y) && !used.some(u => Math.hypot(u.x - x, u.y - y) < 0.2) : accept0;
         const pick = (cand, out, want) => {
             const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) / S);
             const minD = cand.map(c => out.length ? Math.min(...out.map(o => dist(c, o))) : -Math.hypot(c.x - cx, c.y - cy));
@@ -1447,9 +1457,10 @@ export function initWorld() {
                 W.veg.get(k).push(t);
             }
         };
-        const addCanopy = (ob, x, y, dens, lo, hi) => {
+        const addCanopy = (ob, x, y, dens, lo, hi, wide = 1) => {   // (wide: casillas a cada lado; los viejos, 2)
             const ci = cellX(x), cj = cellX(y);
-            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+            for (let dj = -wide; dj <= wide; dj++) for (let di = -wide; di <= wide; di++) {
+                if (wide > 1 && Math.hypot(di, dj) > 2.3) continue;
                 const i = ci + di, j = cj + dj;
                 if (i < 0 || j < 0 || i >= N || j >= N) continue;
                 const w = di === 0 && dj === 0 ? 1 : (di && dj ? 0.3 : 0.55);
@@ -1461,8 +1472,8 @@ export function initWorld() {
             const ob = newObject({ kind: 'tree', mat: 'wood', items: [it], x, y, g, top, r: 0.75 * s, hp: Math.round(hp * s) });
             it._ob = ob;
             ob.maxHp = ob.hp;
-            const leaves = shapeOf.get(it)?.geos[0].userData.leaves;   // (los pinos altos tienen el tronco desnudo: por ahí se ve)
-            addCanopy(ob, x, y, dens, leaves ? g + leaves[0] * s : lo, leaves ? g + leaves[1] * s : top);
+            const { leaves, wide } = shapeOf.get(it)?.geos[0].userData || {};   // (los pinos altos tienen el tronco desnudo: por ahí se ve)
+            addCanopy(ob, x, y, dens, leaves ? g + leaves[0] * s : lo, leaves ? g + leaves[1] * s : top, wide);
             const T = trunkField(shapeOf.get(it), x, y, g, s);
             addVeg({ ob, x: T.x, y: T.y, r: T.r, lo: g, hi: trunk ? top : lo + (top - lo) * 0.9 });
             if (trunk) addContrib(ob, { k: idxOf(x, y), tree: true, res: 1, resForce: true, trunk: true });
@@ -1473,7 +1484,7 @@ export function initWorld() {
         // Arbustos grandes: se atraviesan, esconden (bushOf) y se rompen a golpes
         W.bushes = []; W.bushAt = new Uint16Array(NN);
         for (const it of veg.bush || []) {
-            const [x, y, g, s, sy] = it, r = 1.85 * s, ob = newObject({ kind: 'tree', bush: true, mat: 'wood', items: [it], x, y, g, top: g + 2.3 * sy, r, hp: 60 });
+            const [x, y, g, s, sy] = it, r = 3.1 * s, ob = newObject({ kind: 'tree', bush: true, mat: 'wood', items: [it], x, y, g, top: g + 3.4 * sy, r, hp: 90 });
             it._ob = ob; ob.maxHp = ob.hp;
             W.bushes.push(ob);
             for (let j = cellX(y - r / S); j <= cellX(y + r / S); j++) for (let i = cellX(x - r / S); i <= cellX(x + r / S); i++) if (i >= 0 && j >= 0 && i < N && j < N) W.bushAt[j * N + i] = W.bushes.length;

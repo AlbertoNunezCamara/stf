@@ -67,6 +67,7 @@ export function roofTile(B, x, y) {
     const gx = Builds.tileOf(x), gy = Builds.tileOf(y);
     let top = null;
     const ghost = World._curMatch?._ghost;
+    if (Builds.piecesAt(World.mapMatch, gx, gy).some(q => q.tj && q.hp > 0 && !(ghost && ghost.get(q) <= 0))) return null;   // (tejado en rampa)
     for (const q of Builds.piecesAt(World.mapMatch, gx, gy)) if (q.static && q.kind === 'floor' && q.gx === gx && q.gy === gy && q.hp > 0 && !(ghost && ghost.get(q) <= 0) && (!top || Builds.bottomOf(q) > Builds.bottomOf(top))) top = q;
     if (!top) return null;
     return Builds.bottomOf(top) > topOf(B) + 1.5 ? top : null;       // (la de encima de la última planta, no un hueco)
