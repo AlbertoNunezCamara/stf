@@ -1785,8 +1785,8 @@ function bodyPage(kind) {
     return `${tiles}<div class="opts">${opts}</div>${NOTE(help)}`;
 }
 function naturePage() {
-    const types = [['pine', 'Pino'], ['round', 'Árbol'], ['snowPine', 'Pino nevado'], ['cactus', 'Cactus'], ['rock', 'Roca']];
-    const icons = { pine: 'tree', round: 'roundTree', snowPine: 'snowTree', cactus: 'cactus', rock: 'rock' };
+    const types = [['pine', 'Pino'], ['round', 'Árbol'], ['snowPine', 'Pino nevado'], ['cactus', 'Cactus'], ['rock', 'Roca'], ['bush', 'Arbusto grande']];
+    const icons = { pine: 'tree', round: 'roundTree', snowPine: 'snowTree', cactus: 'cactus', rock: 'rock', bush: 'roundTree' };
     return `<div class="tiles">${[['place', 'place', 'Poner', '5'], ['erase', 'erase', 'Borrar', '6'], ['select', 'move', 'Mover', '7']]
         .map(([t, icon, label, key]) => tileHTML({ tool: t, icon, label, sub: key })).join('')}</div>
         ${tool === 'place' ? `<div class="tiles">${types.map(([t, label]) => tileHTML({ type: t, icon: icons[t], label, on: type === t })).join('')}</div>` : ''}

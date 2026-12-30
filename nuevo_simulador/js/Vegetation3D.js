@@ -14,7 +14,7 @@
 //     { "type": "rock", "position": [x, y, z], "rotation": [0, 2.1, 0], "scale": 1.4 }
 //   ]
 // }
-//  - type: pine, snowPine, round, cactus o rock
+//  - type: pine, snowPine, round, cactus, rock o bush (arbusto grande en el que se puede esconder uno: World.bushOf)
 //  - position: pie del ejemplar (se apoya en lo más bajo de su base y se entierra un poco: footY)
 //  - rotation: radianes; un número gira sobre el eje Y, un array [x, y, z] es un Euler XYZ
 //  - scale: un número (uniforme) o [x, y, z]
@@ -27,11 +27,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const VEGETATION_URL = 'data/vegetacion.json';
 export const CHUNK_SIZE = 128;          // metros por lado de cada chunk
-export const VEGETATION_TYPES = ['pine', 'snowPine', 'round', 'cactus', 'rock'];
+export const VEGETATION_TYPES = ['pine', 'snowPine', 'round', 'cactus', 'rock', 'bush'];
 const BURY = 0.35;
 // Pie de cada ejemplar: el punto más bajo del terreno bajo su base (en las pendientes, el lado de abajo
 // no queda en el aire) y algo enterrado: los árboles BURY m y las rocas un cuarto de su altura.
-const FOOT = { pine: 0.9, snowPine: 0.9, round: 0.9, cactus: 0.5, rock: 1.5 };   // radio de la base (m, escala 1)
+const FOOT = { pine: 0.9, snowPine: 0.9, round: 0.9, cactus: 0.5, rock: 1.5, bush: 1.2 };   // radio de la base (m, escala 1)
 function footY(env, type, mx, my, y, sx, sy, sz) {
     if (!env.groundAt) return y - BURY;
     const r = (FOOT[type] || 0.8) * Math.max(sx, sz) / (2 * env.half / 100);   // en unidades de mapa
@@ -146,6 +146,7 @@ function buildModels() {
         snowPine: { parts: [[trunkGeo, trunkMat, null], [pineGeo, white, () => '#2b5a3a'], [pineTop, white, pick(['#e8eef3', '#f8fafc', '#dfe7ee'])]], lod: pineLod },
         round: { parts: [[trunkGeo, trunkMat, null], [crownGeo, soft, pick(['#4f9e3a', '#5cae45', '#3f8a35', '#7cb342'])]], lod: [[trunkLow, trunkMat, 0], [crownLow, soft, 1]] },
         cactus: { parts: [[cactusGeo, white, cactusGreen], [armGeo, white, cactusGreen]], cullDist: 200 },
+        bush: { parts: [[new THREE.IcosahedronGeometry(1.6, 1).scale(1.05, 0.75, 1.05).translate(0, 0.9, 0), soft, pick(['#4f9e3a', '#3f8a35'])]], cullDist: 260 },
         rock: { parts: [[rockGeo, white, pick(['#8d8a83', '#7c7a74', '#a19d94'])]], cullDist: 200 },
     };
 }

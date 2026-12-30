@@ -477,6 +477,8 @@ export class Atmosphere {
         ao.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.4, thickness: 2, scale: 1.5, samples: 8 });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
         ao.blendIntensity = 1.0;
+        // La sombra tira a azul y no llega a negro (sobre la nieve quedaban manchas grises)
+        ao.blendMaterial.fragmentShader = ao.blendMaterial.fragmentShader.replace('mix(vec3(1.), texel.rgb, intensity)', 'mix(vec3(1.), mix(vec3(0.34, 0.40, 0.54), vec3(1.), texel.rgb), intensity)');
         // El AO va a media resolución (¼ de los píxeles): es un sombreado suave, apenas se nota
         const aoSetSize = ao.setSize.bind(ao);
         ao.setSize = (w, h) => aoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));

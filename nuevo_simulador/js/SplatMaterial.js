@@ -374,28 +374,51 @@ if (ov.a < 0.995) {
     // En las zonas de nieve la roca es hielo: más oscuro y azul al pie, más claro arriba
     if (sw.y > 0.003) ice = smoothstep(0.25, 0.6, texture(tTerrainAO, splatUv).g + (nMid.b - 0.5) * 0.3) * (1.0 - painted * (1.0 - manual));   // (el suelo de los pueblos, no)
     if (ice > 0.003) {
-        vec4 ci = mix(triplanarA(6.0, vTerrainPos, tN, uExtraScale[6]), triplanarA(6.0, vTerrainPos * vec3(1.0, 0.7, 1.0) + 5.3, tN, uExtraScale[6] * 0.37), 0.4 + 0.3 * far);
-        ci.rgb *= mix(vec3(0.42, 0.63, 0.84), vec3(0.72, 0.85, 0.94), smoothstep(2.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 12.0));
-        // Vetas de hielo viejo por capas, finas, mates y rotas a trozos; y escarcha con borde de pincel (menos cristal, más glaciar)
-        float bend = nMid.g * 5.0 + nFine.a * 1.6, lay = abs(fract(vTerrainPos.y * 0.19 + bend * 0.5) - 0.5);
-        float vein = (1.0 - smoothstep(0.045, 0.085, lay)) * smoothstep(0.44, 0.50, nMid.r) * (1.0 - 0.6 * far);
-        float rime = smoothstep(0.58, 0.70, texture(tNoise, vec2(wp.x + wp.y, vTerrainPos.y * 1.7) * 0.05).b + (nFine.a - 0.47) * 0.35);
-        frost = max(vein * 0.65, rime * mix(0.28, 0.5, far));
-        ci.rgb = mix(ci.rgb, mix(vec3(0.24, 0.47, 0.66), vec3(0.52, 0.70, 0.80), rime), frost);
+        // Bloques lisos y grandes: azul hondo al pie y más claro arriba, con aguas muy anchas, cantos redondeados casi blancos y,
+        // a trozos en las paredes, estrías verticales oscuras y claras con nieve metida
+        // (en dos planos fijos, según hacia dónde mire la pared: si siguieran el giro de cada punto harían zigzag)
+        float turn = smoothstep(0.42, 0.58, abs(tN.x) / (abs(tN.x) + abs(tN.z) + 1e-4) + (nMid.a - 0.47) * 0.1);
+        vec2 pA = vec2(wp.x, vTerrainPos.y), pB = vec2(wp.y + 37.0, vTerrainPos.y);
+        #define ICE(k, o) mix(texture(tNoise, pA * (k) + (o)), texture(tNoise, pB * (k) + (o)), turn)
+        float broad = ICE(vec2(0.009, 0.013), 0.2).g * 0.6 + ICE(vec2(0.031, 0.022), 0.6).r * 0.4;
+        float lift = smoothstep(0.0, 30.0, vTerrainPos.y + (nMid.r - 0.5) * 10.0);
+        vec4 ci = vec4(mix(vec3(0.03, 0.20, 0.50), vec3(0.11, 0.42, 0.74), clamp(lift * 0.55 + (broad - 0.42) * 1.9, 0.0, 1.0)), 0.5);
+        float edge = 1.0 - smoothstep(0.24, 0.52, slope + (nFine.g - 0.5) * 0.06);
+        ci.rgb = mix(ci.rgb, vec3(0.52, 0.80, 0.93), edge * 0.75);
+        float sheet = smoothstep(0.53, 0.58, ICE(vec2(0.021, 0.034), 0.45).g + (nFine.a - 0.47) * 0.12) * (1.0 - lift * 0.6) * (1.0 - edge);
+        float groove = ICE(vec2(0.17, 0.016), (broad - 0.5) * 0.25).b;
+        ci.rgb = mix(ci.rgb, mix(vec3(0.05, 0.13, 0.30), vec3(0.62, 0.78, 0.92), smoothstep(0.40, 0.54, groove)), sheet * 0.7);
+        // Luz que atraviesa el hielo: más claro al mirarlo de refilón
+        float rim = pow(1.0 - abs(dot(normalize(cameraPosition - vTerrainPos), tN)), 3.0);
+        ci.rgb += vec3(0.06, 0.17, 0.22) * rim;
+        ci.a = 0.35 + 0.3 * broad + 0.2 * groove * sheet;
+        frost = max(edge * 0.8, sheet * 0.7);
         c1 = mix(c1, ci, ice);
     }
 #endif
     if (sw.z > 0.003) {
         c2 = splatLayer(tSnow, wp * uTileScale.z, far);
-        // Volumen de la nieve: ondas de ventisca alargadas, hondonadas y laderas azuladas, y crestas claras sin llegar al blanco puro
+        // Nieve blanda: dunas anchas de viento, claras y algo cálidas al sol, azuladas en las hondonadas y las laderas
         vec2 sq = vec2(wp.x * 0.8 + wp.y * 0.6, wp.y * 0.8 - wp.x * 0.6) + (nMid.rg - 0.5) * 14.0;
-        float drift = texture(tNoise, sq * vec2(0.011, 0.034)).g * 0.65 + nMid.b * 0.35;
-        float crest = smoothstep(0.36, 0.64, drift) * (1.0 - 0.75 * smoothstep(0.015, 0.22, slope));
-        c2.rgb *= mix(vec3(0.60, 0.75, 0.92), vec3(0.90, 0.93, 0.95), crest);
-        c2.a = c2.a * 0.6 + drift * 0.7;
+        float drift = texture(tNoise, sq * vec2(0.009, 0.026)).g * 0.7 + nMid.b * 0.3;
+        float crest = smoothstep(0.34, 0.66, drift) * (1.0 - 0.7 * smoothstep(0.02, 0.24, slope));
+        c2.rgb = mix(c2.rgb, vec3(0.90, 0.94, 0.98), 0.55) * mix(vec3(0.68, 0.79, 0.94), vec3(0.97, 0.95, 0.92), crest);
+        c2.a = c2.a * 0.35 + drift * 0.9;
     }
     if (sw.w > 0.003) c3 = splatLayer(tSand, wp * uTileScale.w, far);
-    if (wDirt > 0.003) c4 = splatLayerA(0.0, wp * uDirtScale, far);
+    // Grano fino: piedrecitas sueltas de dos tamaños. Pinta la tierra y deshace los bordes entre materiales
+    float g1 = texture(tNoise, wp * 1.35).a, g2 = texture(tNoise, mat2(0.6, 0.8, -0.8, 0.6) * wp * 3.1 + 0.4).a, grit = mix(g1, g2, 0.45);
+    if (wDirt > 0.003) {
+        c4 = splatLayerA(0.0, wp * uDirtScale, far);
+        // Tierra parda, con chinas claras y oscuras, y musgo a corros
+        c4.rgb = mix(vec3(dot(c4.rgb, vec3(0.3, 0.6, 0.1))), c4.rgb, 0.72) * vec3(0.80, 0.74, 0.70) * (0.82 + 0.36 * nFine.g);
+        float chip = (1.0 - far) * smoothstep(0.60, 0.64, g1), dot2 = (1.0 - far) * smoothstep(0.62, 0.67, g2);
+        c4.rgb = mix(c4.rgb, vec3(0.36, 0.30, 0.24), chip * 0.55);
+        c4.rgb *= 1.0 - 0.3 * dot2 * (1.0 - chip);
+        float moss = smoothstep(0.50, 0.58, nFine.b * 0.6 + nMid.g * 0.4 + (g1 - 0.47) * 0.35);
+        c4.rgb = mix(c4.rgb, vec3(0.085, 0.15, 0.03) * (0.7 + 0.9 * g2), moss * 0.55);
+        c4.a = clamp(c4.a * 0.7 + chip * 0.4, 0.0, 1.0);
+    }
     vec4 e0 = vec4(0.0), e1 = vec4(0.0), e2 = vec4(0.0), e3 = vec4(0.0), e4 = vec4(0.0);
     if (px.x > 0.003) e0 = splatLayerA(1.0, wp * uExtraScale[1], far);
     if (px.y > 0.003) e1 = splatLayerA(2.0, wp * uExtraScale[2], far);
@@ -410,7 +433,9 @@ if (ov.a < 0.995) {
     vec4 present = step(vec4(0.003), sw);
     float presentD = step(0.003, wDirt);
     vec4 h = (sw + vec4(c0.a, c1.a, c2.a, c3.a) * uHeightBlend) * present - (1.0 - present) * 10.0;
-    float hD = (wDirt + c4.a * uHeightBlend) * presentD - (1.0 - presentD) * 10.0;
+    float crumb = (grit - 0.47) * 1.1 * (1.0 - far);
+    h.xz -= crumb * vec2(0.5, 1.0) * present.xz * step(0.02, 1.0 - max(sw.x, sw.z));
+    float hD = (wDirt + c4.a * uHeightBlend + crumb * 0.6) * presentD - (1.0 - presentD) * 10.0;
     vec4 presentX = step(vec4(0.003), px);
     float presentB = step(0.003, pb);
     vec4 hX = (px + vec4(e0.a, e1.a, e2.a, e3.a) * uHeightBlend) * presentX - (1.0 - presentX) * 10.0;
@@ -441,7 +466,7 @@ if (ov.a < 0.995) {
     ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD
         + e0.rgb * bX.x + e1.rgb * bX.y + e2.rgb * bX.z + e3.rgb * bX.w + e4.rgb * bB) / bSum;
     splatHeight = (c0.a * b.x + c1.a * b.y + c2.a * b.z + c3.a * b.w + c4.a * bD + e0.a * bX.x + e1.a * bX.y + e2.a * bX.z + e3.a * bX.w + e4.a * bB) / bSum;
-    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, mix(0.34 + 0.3 * c1.a, 0.85, frost), ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
+    splatRough = (uRoughness.x * b.x + mix(uRoughness.y, mix(0.26 + 0.25 * c1.a, 0.7, frost), ice) * b.y + uRoughness.z * b.z + uRoughness.w * b.w + bD + 0.9 * dot(bX, vec4(1.0)) + 0.85 * bB) / bSum;
     // Variación sutil de brillo, saturación y tono a gran escala (sin zonas uniformes)
     float lum = dot(ground, vec3(0.2126, 0.7152, 0.0722));
     ground = mix(vec3(lum), ground, 1.0 + (nMacro.b - 0.5) * 0.5 * uVariation);
@@ -469,7 +494,7 @@ const NORMAL_MAIN = /* glsl */`
     // Bloques de hielo: caras planas y cantos marcados (la luz de la cara, no la suavizada entre vértices)
     if (ice > 0.01) {
         vec3 fN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-        normal = normalize(mix(normal, fN * (dot(fN, normal) < 0.0 ? -1.0 : 1.0), ice * 0.65));
+        normal = normalize(mix(normal, fN * (dot(fN, normal) < 0.0 ? -1.0 : 1.0), ice * 0.3));
     }
     normal = splatPerturb(-vViewPosition, normal, vec2(dFdx(bumpH), dFdy(bumpH)) * uBump * fade, faceDirection);
 }

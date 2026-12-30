@@ -1215,7 +1215,7 @@ function buildContact(towns, vegetation) {
         }
     }
     const out = boxBlur(boxBlur(m, NV, 1), NV, 1);
-    const R0 = { round: 3.2, pine: 2.6, snowPine: 2.6, rock: 2.4, cactus: 1.2 };
+    const R0 = { round: 3.2, pine: 2.6, snowPine: 2.6, rock: 2.4, cactus: 1.2, bush: 2.6 };
     for (const [type, list] of Object.entries(vegetation || {})) for (const it of list) {
         const x = (it[0] * S) / cell, y = (it[1] * S) / cell, r = (R0[type] || 2) * Math.max(it[3], it[5]) / cell;
         for (let j = Math.ceil(y - r); j <= y + r; j++) for (let i = Math.ceil(x - r); i <= x + r; i++) {
@@ -1698,6 +1698,31 @@ function addExtraVegetation(items, isOccupied) {
     console.info(`[Vegetación] +${rocks} piedras y +${trees} árboles`);
 }
 
+// Arbustos grandes para esconderse, repartidos por el campo y el bosque (siempre en los mismos sitios). No van en el JSON:
+// se colocan aquí, sobre el mapa ya editado, donde no estorben a árboles, rocas, calles ni edificios
+function addBigBushes(items, isOccupied) {
+    const rand = mulberry32(90210), list = items.bush || (items.bush = []), near = new Map(), key = (x, y) => Math.floor(x) + ',' + Math.floor(y);
+    for (const l of Object.values(items)) for (const it of l) { const k = key(it[0], it[1]); if (!near.has(k)) near.set(k, []); near.get(k).push(it); }
+    const clear = (x, y, d) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const it of near.get(key(x + a, y + b)) || []) if (Math.hypot(it[0] - x, it[1] - y) < d) return false; return true; };
+    for (let gy = 2; gy < 98; gy += 2) for (let gx = 2; gx < 98; gx += 2) {
+        const go = rand() < 0.42, s = 0.9 + rand() * 0.35, ry = rand() * Math.PI * 2;
+        for (let t = 0; t < 4; t++) {
+            const x = gx + rand() * 1.8, y = gy + rand() * 1.8;
+            if (!go) continue;
+            const b = biomeAt(x, y), e = 0.3;
+            if (b !== BIOME.GRASS && b !== BIOME.FOREST && b !== BIOME.DRY || !vegAllowed(x, y) || !clear(x, y, 0.42)) continue;
+            const g = groundAt(x, y), h = [[e, 0], [-e, 0], [0, e], [0, -e]].map(([a, c]) => groundAt(x + a, y + c));
+            if (terrainAt(x, y) < 0.6 || Math.max(...h) - Math.min(...h) > 1.5) continue;
+            let ok = true;
+            for (let a = 0; a < 8 && ok; a++) { const u = x + Math.cos(a * Math.PI / 4) * 0.45, v = y + Math.sin(a * Math.PI / 4) * 0.45; ok = !isOccupied(u, v) && !roadAt(u, v) && !isWaterAt(u, v); }
+            if (!ok) continue;
+            list.push([x, y, g, s, s * (0.95 + rand() * 0.12), s, 0, ry, 0]);
+            break;
+        }
+    }
+    console.info(`[Vegetación] ${list.length} arbustos grandes`);
+}
+
 // JSON de la vegetación actual (para guardarlo como data/vegetacion.json y editarlo a mano o con otra herramienta)
 export async function exportVegetationJSON() {
     const data = await generateWorldData();
@@ -1808,6 +1833,7 @@ export function generateWorldData() {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);
                 if (cells) paintCells = cells;
             } catch (e) { console.warn('[Mundo] Pintura del terreno ilegible:', e); }
+            if (!isEditor()) addBigBushes(vegetation, towns.isOccupied);
             addTownTrees(vegetation, towns.trees);   // (los de los pueblos, con los modelos del pack)
             // El mar, al final: pueblos y vegetación se han colocado con el nivel original
             const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;

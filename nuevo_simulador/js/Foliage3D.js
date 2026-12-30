@@ -55,10 +55,12 @@ const SOLID = { round: [0.5, 0.5], pine: [0.5, 0.96] };   // (punto opaco del di
 const mats = {};
 export function foliageMaterial(kind = 'round') {
     if (mats[kind]) return mats[kind];
-    const m = mats[kind] = new THREE.MeshStandardMaterial({ map: leafTexture(kind), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
+    const m = mats[kind] = new THREE.MeshStandardMaterial({ map: kind === 'arbusto' ? foliageMaterial('round').map : leafTexture(kind), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
     m.name = 'follaje-' + kind;
     m.onBeforeCompile = (sh) => {
         sh.uniforms.uWind = wind;
+        const big = kind === 'arbusto';
+        if (big) sh.uniforms.uSeen = bushSeen;
         sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', /* glsl */`
             #include <begin_vertex>
             {
@@ -74,8 +76,22 @@ export function foliageMaterial(kind = 'round') {
             }`);
         // Las dos caras de una hoja reciben la luz de la copa (sin dar la vuelta a la normal)
         sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+        if (!big) return;
+        sh.vertexShader = 'varying vec3 vBush;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+            vBush = transformed;
+            #ifdef USE_INSTANCING
+                vBush = (instanceMatrix * vec4(vBush, 1.0)).xyz;
+            #endif`);
+        // Pegado a la cámara, y en el que estás metido, se dibuja solo parte de los píxeles, en rejilla
+        sh.fragmentShader = 'varying vec3 vBush;\nuniform vec4 uSeen;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+            {
+                float keep = smoothstep(0.6, 2.6, distance(cameraPosition, vBush));
+                if (uSeen.w > 0.5 && distance(vBush.xz, uSeen.xz) < 4.2) keep = min(keep, 0.3);
+                vec2 px = floor(gl_FragCoord.xy);
+                if (keep < 0.99 && fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715)))) > keep) discard;
+            }`);
     };
-    m.customProgramCacheKey = () => 'stf-foliage';
+    m.customProgramCacheKey = () => kind === 'arbusto' ? 'stf-arbusto' : 'stf-foliage';
     return m;
 }
 
@@ -250,6 +266,13 @@ const PINES = [   // (alto, pisos, ancho, forma)
     [10.6, 6, 2.35, { base: 3.1, pow: 1.5, wild: 0.42, ramp: ['#1d5a35', '#3a944a', '#86c95c'] }],        // viejo: tronco a la vista y pisos desiguales
     [6.6, 5, 2.0, { base: 0.75, pow: 0.85, ramp: ['#1a6044', '#33a05c', '#84d673'] }],                    // joven
 ];
+// Arbustos grandes, huecos por dentro: cabe una persona de pie y desde fuera no se la ve (World.bushOf)
+const BIG_BUSH = [
+    [[0, 1.25, 0, 1.25], [1.25, 0.95, 0.35, 1.0], [-1.25, 1.0, -0.25, 1.05], [0.15, 0.85, 1.2, 0.95], [-0.15, 0.95, -1.2, 1.0]],
+    [[0.5, 1.35, 0.2, 1.2], [-0.8, 1.15, -0.1, 1.2], [1.5, 0.8, -0.5, 0.85], [-0.2, 0.85, 1.25, 0.95], [0.2, 0.9, -1.25, 0.95], [-1.7, 0.75, 0.5, 0.75]],
+];
+// Dentro de cuál está tu jugador: ese se ve a medias, para no jugar a ciegas (Viewer3D). xyz en metros, w: 1 = dentro
+export const bushSeen = { value: new THREE.Vector4() };
 const BUSH = [[[0, 0.55, 0, 0.75], [0.6, 0.42, 0.2, 0.52], [-0.55, 0.42, -0.2, 0.55], [0.05, 0.38, -0.55, 0.45]], [[0, 0.5, 0, 0.62], [0.45, 0.42, -0.3, 0.5], [-0.3, 0.38, 0.42, 0.48]]];
 export function bushGeometry(i = 0, ramp = GREEN) {
     const B = new Builder('round', 40 + i);
@@ -377,6 +400,13 @@ export function foliageVariants() {
     const mk = ({ near, far }, kind, tones) => ({ parts: [[near, foliageMaterial(kind), tint(tones)]], lod: [[far, foliageMaterial(kind), 0]], box: near.boundingBox.clone(), snow: false });
     const g = ['#ffffff', '#f2ffd9', '#e3f7e0', '#fff6cf'], p = ['#ffffff', '#e6fff2', '#f3ffdc'], s = ['#ffffff', '#f1f7ff'];
     return {
+        bush: BIG_BUSH.map((b, i) => {
+            const B = new Builder('round', 201 + i), F = new Builder('round', 211 + i), ramp = i === 1 ? ['#1f5a2e', '#4a9a35', '#a3d150'] : ['#27602a', '#5c9f33', '#b4d957'];
+            crown(B, b, ramp, { per: 4.6, leaf: 0.46, core: 0, hollow: true, y0: 0 });
+            crown(F, b, ramp, { per: 1.1, leaf: 0.9, core: 0, hollow: true, y0: 0 });
+            const near = B.build(), far = F.build();
+            return { parts: [[near, foliageMaterial('arbusto'), tint(g)]], lod: [[far, foliageMaterial('round'), 0]], box: near.boundingBox.clone(), snow: false };
+        }),
         round: ROUND.map((d, i) => mk(roundTree(d, 11 + i), 'round', g)),
         cerezo: ROUND.slice(0, 2).map((d, i) => mk(roundTree({ ...d, bark: ['#4a2f2a', '#7a5148'], ramp: ['#d8628f', '#f59cc0', '#ffd9e6'] }, 51 + i), 'round', ['#ffffff', '#fff0f5'])),
         pine: PINES.map((q, i) => mk(pineTree(21 + i, false, ...q), 'pine', p)),

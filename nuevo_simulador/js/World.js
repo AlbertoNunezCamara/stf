@@ -231,12 +231,21 @@ export const World = {
 
     // ¿Puede A ver a B? (ojos a eyeA/eyeB metros sobre el suelo). Lo que para una bala tapa del todo
     // (con su forma: ShotLine.js); las copas de los árboles van "acumulando" opacidad.
-    hasLineOfSight(ax, ay, bx, by, eyeA = 1.52, eyeB = 1.24) {
+    // Arbusto grande en pie en el que está metido alguien con los pies en z (sin z: en el suelo), o null
+    bushOf(mx, my, z) {
+        const ob = this.bushAt && mx >= 0 && my >= 0 && mx <= 100 && my <= 100 && this.bushAt[idxOf(mx, my)] ? this.bushes[this.bushAt[idxOf(mx, my)] - 1] : null;
+        return ob && ob.alive && Math.hypot(mx - ob.x, my - ob.y) * S < ob.r && (typeof z !== 'number' || z < ob.g + 0.9) ? ob : null;
+    },
+    // Al que está dentro de un arbusto no se le ve desde fuera, salvo a menos de 3 m; él sí ve lo de fuera. known: se sabe que está
+    // (acaba de disparar: Match.sightBetween)
+    hasLineOfSight(ax, ay, bx, by, eyeA = 1.52, eyeB = 1.24, known = false) {
         const za = this._groundAt(ax, ay) + eyeA, zb = this._groundAt(bx, by) + eyeB;
         const dist = Math.hypot(bx - ax, by - ay);
         const steps = Math.ceil(dist / (CELL * 0.5));
         if (steps < 2) return true;
         const k0 = idxOf(ax, ay), k1 = idxOf(bx, by);
+        const inA = this.bushOf(ax, ay, this._groundAt(ax, ay) + eyeA - 1.52), inB = this.bushOf(bx, by, this._groundAt(bx, by) + eyeB - 1.24), bush = this.bushAt;
+        if (inB && inB !== inA && !known && dist > 0.38) return false;
         const ground = this.ground, canopy = this.canopy, high = this.canopyHi, low = this.canopyLo;
         let foliage = 0;
         for (let s = 1; s < steps; s++) {
@@ -245,6 +254,10 @@ export const World = {
             if (k === k0 || k === k1) continue;
             const z = za + (zb - za) * t;
             if (ground[k] > z + 1.5) return false;   // (una loma de sobra: no hace falta mirar más fino)
+            if (bush && bush[k]) {   // (un arbusto en medio tapa del todo)
+                const q = this.bushes[bush[k] - 1];
+                if (q !== inA && q !== inB && q.alive && z < q.top - 0.25 && Math.hypot(ax + (bx - ax) * t - q.x, ay + (by - ay) * t - q.y) * S < q.r * 0.85) return false;
+            }
             if (canopy[k] > 0 && high[k] > z && low[k] < z) {
                 // dos muestras por celda: ~4 celdas de bosque cerrado (8 m) tapan del todo,
                 // un bosque normal deja ver entre los troncos a 15-25 m
@@ -1382,6 +1395,15 @@ export function initWorld() {
         for (const it of veg.pine.concat(veg.snowPine)) tree(it, 0.55, it[2] + 1.1, it[2] + 9 * it[4], 150, true);
         for (const it of veg.round) tree(it, 0.45, it[2] + 2.3 * it[4], it[2] + 7 * it[4], 150, true);
         for (const it of veg.cactus) tree(it, 0.15, it[2], it[2] + 3.4 * it[4], 70, false);
+        // Arbustos grandes: se atraviesan, esconden (bushOf) y se rompen a golpes
+        W.bushes = []; W.bushAt = new Uint16Array(NN);
+        for (const it of veg.bush || []) {
+            const [x, y, g, s, sy] = it, r = 1.85 * s, ob = newObject({ kind: 'tree', bush: true, mat: 'wood', items: [it], x, y, g, top: g + 2.3 * sy, r, hp: 60 });
+            it._ob = ob; ob.maxHp = ob.hp;
+            W.bushes.push(ob);
+            for (let j = cellX(y - r / S); j <= cellX(y + r / S); j++) for (let i = cellX(x - r / S); i <= cellX(x + r / S); i++) if (i >= 0 && j >= 0 && i < N && j < N) W.bushAt[j * N + i] = W.bushes.length;
+            addContrib(ob, { k: idxOf(x, y), trunk: true });
+        }
         for (const it of veg.rock) {
             const [x, y, g, s, sy] = it;
             const rad = 1.05 * s, top = g - 0.2 + 1.1 * sy;

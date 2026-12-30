@@ -16,6 +16,7 @@ import { Atmosphere, timeOf, canvasAA } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
 import { GrassField } from './Grass3D.js';
+import { bushSeen } from './Foliage3D.js';
 import { lightMatrices } from './ActorMatrices.js';
 import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
@@ -869,6 +870,8 @@ export class Viewer3D {
         this.atmosphere.update(dt, this.controls.target);
 
         if (this.cameraMode !== 'free') this.controls.update();
+        const mine = this.human ? this.human() : null, bush = mine && mine.alive && World.bushOf ? World.bushOf(mine.x, mine.y, mine.z) : null;
+        if (bush) bushSeen.value.set(toWorldX(bush.x), bush.g, toWorldZ(bush.y), 1); else bushSeen.value.w = 0;
         if (this.grass) this.grass.update(this.camera, match, this.atmosphere.quality);
         (this.contact || (this.contact = new ContactShadows(this.scene))).update(this.actors.values(), this.camera.position,
             (x, z, y) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, y), p => this.veilOf(p, now) > 0);
