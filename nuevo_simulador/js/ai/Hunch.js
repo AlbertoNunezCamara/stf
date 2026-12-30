@@ -9,6 +9,7 @@
 import { World } from '../World.js';
 import * as Builds from '../Builds.js';
 import * as Cloak from '../Cloak.js';
+import * as Bush from './Bush.js';
 import { SPOT_COORDS } from '../constants_utils.js';
 import * as Phase from './Phase.js';
 
@@ -50,7 +51,7 @@ export function reason(match, p, b, now, remember) {
     const dEdge = s.radius - hyp(p.x, p.y, s.x, s.y);
     if (phase >= 1 && dEdge >= 0 && dEdge < 6) {
         for (const e of match.alivePlayers) {
-            if (!isFoe(p, e) || e.inBus || e.isFlying || Cloak.hides(e, p, now)) continue;
+            if (!isFoe(p, e) || e.inBus || e.isFlying || Cloak.hides(e, p, now) || Bush.inside(e)) continue;
             const eOut = hyp(e.x, e.y, s.x, s.y) - s.radius;
             if (eOut < 0.5 || hyp(e.x, e.y, p.x, p.y) > 16) continue;
             if (Math.random() > 0.15 + g * 0.6) continue;

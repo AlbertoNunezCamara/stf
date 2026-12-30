@@ -42,6 +42,7 @@ import * as Harass from './Harass.js';
 import * as Cubes from './Cubes.js';
 import * as Endgame from './Endgame.js';
 import * as Mist from './Mist.js';
+import * as Bush from './Bush.js';
 import * as Lead from './Lead.js';
 import * as Gaps from './Gaps.js';
 import * as ThirdParty from './ThirdParty.js';
@@ -321,7 +322,7 @@ export function perceive(match, p, now) {
         const g = (per + st(p, 'fightPick')) / 2;
         b.nextHunch = now + 1200 + (1 - g) * 3000 + rnd() * 1500;
         for (const e of match.alivePlayers) {
-            if (!isFoe(p, e) || b.mem.has(e.id) || Cloak.hides(e, p, now)) continue;   // (de un invisible, solo lo que se oiga)
+            if (!isFoe(p, e) || b.mem.has(e.id) || Cloak.hides(e, p, now) || Bush.inside(e)) continue;   // (de un invisible o de uno metido en un arbusto, solo lo que se oiga)
             const d = hyp(p.x, p.y, e.x, e.y);
             if (d > 24 || rnd() > 0.1 + g * 0.4) continue;
             const err = 2.5 + (1 - g) * 6;
@@ -1470,6 +1471,7 @@ export function act(match, p, now) {
     Prefire.tick(match, p, b, now);   // le espera apuntando a donde va a salir (ai/Prefire.js)
     Look.tick(match, p, b, now);   // vistazos atrás, esquinas y tejados (ai/Look.js)
     Awake.tick(match, p, b, now);   // nadie se queda plantado (ai/Awake.js)
+    Bush.tick(match, p, b, now);   // escondido en un arbusto, o buscando al que se ha metido en uno (ai/Bush.js)
     Doors.tick(match, p, b, now);   // y la puerta que acaba de cruzar, ¿la cierra? (ai/Doors.js)
     if (Mist.lost(p, p.shootTarget, now)) { p.shootTarget = null; p.shootMode = null; }   // (pase lo que pase, a uno invisible no le apunta)
     return watchdog(match, p, b, now, move);
@@ -2609,7 +2611,7 @@ export function healWalk(match, p, now) {
         let to = null, foe = null, fd = 12;
         for (const m of b.mem.values()) if (m.by !== 'intuición' && !m.ref.isKnocked && m.ref.alive && now - m.t < 4000) { const d = hyp(p.x, p.y, m.x, m.y); if (d < fd) { fd = d; foe = m; } }
         if (!b.healWit2 || b.healWit2.at !== p._healStart) b.healWit2 = { at: p._healStart, yes: rnd() < 0.3 + st(p, 'positioning') * 0.7 };
-        if (Ahead.out(p)) to = null;
+        if (Ahead.out(p) || Bush.inside(p) && !p.inStorm) to = null;
         else if (p.inStorm) to = freeEntry(match, p, b, now) || safePoint(match, p);
         else if (b.healWit2.yes && Builds.enclosure(match, p).walls < 2) {
             if (foe) {
@@ -2646,6 +2648,11 @@ function healMove(match, p, b, threat, td, now, inZone) {
     if (shotBy && shotBy !== threat) { const ds = hyp(p.x, p.y, shotBy.x, shotBy.y); if (!threat || td >= 10 || ds < td) { threat = shotBy; td = ds; } }
     // Con un rival a la vista: a cubierto primero (los que gestionan bien) o encajarse en una caja
     const lowC = LowHp.care(p);
+    // Metido en un arbusto y sin nadie que le esté viendo: se cura ahí, sin levantar paredes que le delaten
+    if (World.ready && Bush.inside(p) && !p.inStorm && now - (p.lastAttackerTime || 0) > 1500 && !(threat && match.sightBetween(threat, p, now).visible)) {
+        p._healCtx = { at: now, phase: Phase.stage(match), danger: false, walls: 4, box: 0, hid: true };
+        if (p.useHeal(false, match.storm, known) || p.isHealing) return null;
+    }
     p._healCtx = { at: now, phase: Phase.stage(match), danger: !!(threat && td < 7), walls: threat && td < 12 ? Builds.enclosure(match, p).walls : 4 };
     p._healCtx.box = threat && td < 12 ? p._healCtx.walls : 0;
     // Nadie a la vista, pero queda gente cerca: los que saben se ponen la caja antes de sacar la cura, que el que

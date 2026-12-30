@@ -95,7 +95,7 @@ export function foliageMaterial(kind = 'round') {
         sh.fragmentShader = 'varying vec3 vBush;\nuniform vec4 uSeen;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
             {
                 float keep = smoothstep(0.6, 2.6, distance(cameraPosition, vBush));
-                if (uSeen.w > 0.5 && distance(vBush.xz, uSeen.xz) < 4.2) keep = min(keep, 0.3);
+                if (uSeen.w > 0.5 && distance(vBush.xz, uSeen.xz) < 5.2) keep = min(keep, 0.3);
                 vec2 px = floor(gl_FragCoord.xy);
                 if (keep < 0.99 && fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715)))) > keep) discard;
             }`);
@@ -222,6 +222,7 @@ const ROUND = [   // (copa a escala 1: unos 7,5 m de alto)
     { old: 1, bark: ['#4f3323', '#8f6240'], ramp: ['#1f5f2c', '#46993a', '#a9cf4a'], blobs: [[0.35, 7.3, -0.2, 2.3], [2.5, 5.7, 0.8, 1.75], [-2.3, 6.1, 0.6, 1.9], [0.1, 5.5, 2.4, 1.6], [-0.5, 5.8, -2.3, 1.7]] },
     { old: -1, bark: ['#553a2a', '#96704e'], ramp: ['#2a6a2a', '#5aa838', '#c0d852'], blobs: [[-0.7, 6.9, 0.3, 2.15], [1.8, 6.4, -0.8, 1.9], [-2.6, 5.3, -0.7, 1.65], [0.7, 5.2, 2.2, 1.65], [3.0, 5.0, 1.2, 1.25]] },
 ];
+const OLD = 1.5;   // (los viejos, de copa ancha: unos 14 m de alto)
 function roundTree(d, seed) {
     const B = new Builder('round', seed);
     B.bark = d.bark.map(c => new THREE.Color(c));
@@ -231,12 +232,16 @@ function roundTree(d, seed) {
     // Ramas: cada una sale del tronco hacia arriba y se curva hacia su bola de hojas
     d.blobs.slice(1).forEach(([x, y, z], i) => B.limb(V(0.03, (d.old ? 2.9 : 1.8) + (i % 3) * 0.28, 0), V(x * 0.8, y - 0.35, z * 0.8), d.old ? 0.27 : 0.17));
     B.trunk = B.pos.length / 3;
-    crown(B, d.blobs, d.ramp, d.old ? { per: 1.9, leaf: 0.8 } : {});
+    crown(B, d.blobs, d.ramp, d.old ? { per: 2.1, leaf: 0.7 } : {});   // (la hoja, del mismo tamaño que la de los demás)
     const F = new Builder('round', seed);
     F.bark = B.bark;
     F.tube(V(0, -0.4, 0), top, d.old ? 0.68 : 0.5, d.old ? 0.45 : 0.3, 4);
     crown(F, d.blobs, d.ramp, { per: 0.36, leaf: 1.35, core: 0 });
-    return { near: B.build(), far: F.build() };
+    const near = B.build(), far = F.build();
+    if (d.old) for (const q of [near, far]) { q.scale(OLD, OLD, OLD); q.computeBoundingBox(); q.computeBoundingSphere(); }
+    const lo = Math.min(...d.blobs.map(b => b[1] - b[3] * 0.8)), hi = Math.max(...d.blobs.map(b => b[1] + b[3] * 0.8)), k = d.old ? OLD : 1;
+    near.userData.leaves = [lo * k, hi * k]; near.userData.wide = d.old ? 2 : 1;
+    return { near, far };
 }
 // Pino: pisos de ramas anchas que caen, separados para que se lean uno a uno, con la punta clara y el interior oscuro
 // form: base (altura de la primera rama, m), pow (panza: < 1 afilado, > 1 lleno), wild (pisos desiguales), droop (lo que caen las puntas), girth (tronco)
@@ -289,10 +294,10 @@ const PINES = [   // (alto, pisos, ancho, forma)
     [7.8, 6, 2.3, { base: 1.5, pow: 1.05, wild: 0.2, ramp: MOSS }],
     [10.6, 8, 2.35, { base: 2.3, pow: 0.95, wild: 0.24, ramp: TEAL }],
 ];
-// Arbustos grandes, huecos por dentro: cabe una persona de pie y desde fuera no se la ve (World.bushOf)
+// Arbustos grandes, huecos por dentro: caben varias personas de pie y desde fuera no se las ve (World.bushOf)
 const BIG_BUSH = [
-    [[0, 1.25, 0, 1.25], [1.25, 0.95, 0.35, 1.0], [-1.25, 1.0, -0.25, 1.05], [0.15, 0.85, 1.2, 0.95], [-0.15, 0.95, -1.2, 1.0]],
-    [[0.5, 1.35, 0.2, 1.2], [-0.8, 1.15, -0.1, 1.2], [1.5, 0.8, -0.5, 0.85], [-0.2, 0.85, 1.25, 0.95], [0.2, 0.9, -1.25, 0.95], [-1.7, 0.75, 0.5, 0.75]],
+    [[0, 1.75, 0, 1.95], [2.0, 1.35, 0.5, 1.6], [-2.0, 1.45, -0.4, 1.65], [0.3, 1.25, 2.0, 1.55], [-0.3, 1.35, -2.0, 1.6]],
+    [[0.8, 1.85, 0.3, 1.85], [-1.2, 1.6, -0.2, 1.8], [2.2, 1.2, -0.7, 1.45], [-0.4, 1.25, 2.0, 1.55], [0.3, 1.3, -2.0, 1.55], [-2.3, 1.15, 0.8, 1.35]],
 ];
 // Dentro de cuál está tu jugador: ese se ve a medias, para no jugar a ciegas (Viewer3D). xyz en metros, w: 1 = dentro
 export const bushSeen = { value: new THREE.Vector4() };
@@ -423,12 +428,13 @@ export function foliageVariants() {
     const mk = ({ near, far }, kind, tones) => ({ parts: [[near, foliageMaterial(kind), tint(tones)]], lod: [[far, foliageMaterial(kind), 0]], box: near.boundingBox.clone(), snow: false });
     const g = ['#ffffff', '#f2ffd9', '#e3f7e0', '#fff6cf'], p = ['#ffffff', '#e6fff2', '#f3ffdc'], s = ['#ffffff', '#f1f7ff'];
     return {
-        bush: BIG_BUSH.map((b, i) => {
-            const B = new Builder('round', 201 + i), F = new Builder('round', 211 + i), ramp = i === 1 ? ['#1f5a2e', '#4a9a35', '#a3d150'] : ['#27602a', '#5c9f33', '#b4d957'];
-            crown(B, b, ramp, { per: 4.6, leaf: 0.46, core: 0, hollow: true, y0: 0 });
-            crown(F, b, ramp, { per: 1.1, leaf: 0.9, core: 0, hollow: true, y0: 0 });
+        bush: [...BIG_BUSH, ...BIG_BUSH].map((b, i) => {
+            const snow = i >= BIG_BUSH.length;   // (en la nieve, escarchados)
+            const B = new Builder('round', 201 + i), F = new Builder('round', 211 + i), ramp = snow ? ['#2f5f58', '#8fb8ba', '#f7fcff'] : i === 1 ? ['#1f5a2e', '#4a9a35', '#a3d150'] : ['#27602a', '#5c9f33', '#b4d957'];
+            crown(B, b, ramp, { per: 3.5, leaf: 0.58, core: 0, hollow: true, y0: 0 });
+            crown(F, b, ramp, { per: 0.6, leaf: 1.25, core: 0, hollow: true, y0: 0 });
             const near = B.build(), far = F.build();
-            return { parts: [[near, foliageMaterial('arbusto'), tint(g)]], lod: [[far, foliageMaterial('round'), 0]], box: near.boundingBox.clone(), snow: false };
+            return { parts: [[near, foliageMaterial('arbusto'), tint(snow ? s : g)]], lod: [[far, foliageMaterial('round'), 0]], box: near.boundingBox.clone(), snow };
         }),
         round: ROUND.map((d, i) => mk(roundTree(d, 11 + i), 'round', g)),
         cerezo: ROUND.slice(0, 2).map((d, i) => mk(roundTree({ ...d, bark: ['#4a2f2a', '#7a5148'], ramp: ['#d8628f', '#f59cc0', '#ffd9e6'] }, 51 + i), 'round', ['#ffffff', '#fff0f5'])),
