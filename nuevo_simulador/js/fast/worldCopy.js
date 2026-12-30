@@ -2,6 +2,7 @@
 // Los hilos de la simulación a cámara rápida (worker.js) no pueden generar el mapa (Three.js, canvas), así
 // que la página les manda una copia de los datos de World ya generado: sin vistas, funciones ni mallas.
 import { World, initWorld } from '../World.js';
+import { kerbField } from '../Sidewalks.js';
 import * as CU from '../constants_utils.js';
 
 const SKIP = new Set(['vis', '_vis', '_setVis']);
@@ -41,8 +42,8 @@ function clean(root) {
 }
 
 // Alturas con las que se calcula el suelo (las mismas que Terrain3D.groundAt)
-export function groundFrom({ heights, water, inland, NV, sea }) {
-    const RES = NV - 1, K = RES / 100;
+export function groundFrom({ heights, water, inland, NV, sea, kerbs }) {
+    const kerb = kerbField(kerbs), RES = NV - 1, K = RES / 100;
     return (mx, my) => {
         const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
         const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, o = j * NV + i;
@@ -52,7 +53,7 @@ export function groundFrom({ heights, water, inland, NV, sea }) {
             const k = Math.max(0, Math.min(RES, Math.round(my * K))) * NV + Math.max(0, Math.min(RES, Math.round(mx * K)));
             if (inland[k]) ws = water[k];
         }
-        return Math.max(h, sea + 0.1, ws === ws ? ws - 1.0 : -Infinity);
+        return Math.max(h, sea + 0.1, ws === ws ? ws - 1.0 : -Infinity) + (kerb ? kerb.at(mx, my) : 0);
     };
 }
 
@@ -74,7 +75,7 @@ export async function worldCopy() {
     const { MAG_SIZE } = await import('../Loot.js');
     return {
         world: clean(World),
-        ground: { heights: data.heights, water: data.waterSurf || null, inland: data.waterSurf ? data.waterSurf.inland : null, NV: data.NV, sea: T3.SEA_LEVEL },
+        ground: { heights: data.heights, water: data.waterSurf || null, inland: data.waterSurf ? data.waterSurf.inland : null, NV: data.NV, sea: T3.SEA_LEVEL, kerbs: data.kerbFigs },
         tables: clean(Object.fromEntries(TABLES.map(t => [t, CU[t]]))),
         mag: { ...MAG_SIZE },
     };

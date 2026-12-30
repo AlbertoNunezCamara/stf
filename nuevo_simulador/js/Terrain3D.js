@@ -9,6 +9,8 @@ import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits, addTownTrees } from './Towns3D.js';
 import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
+import { kerbFigures, kerbField } from './Sidewalks.js';
+import { buildSidewalks } from './Sidewalks3D.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
@@ -588,7 +590,8 @@ export function waterSurfaceAt(mx, my) {
     return waterSurf.inland[k] ? waterSurf[k] : NaN;
 }
 
-// Altura del suelo (mundo) en coordenadas de mapa, interpolada bilinealmente
+let kerb = null;   // aceras con bordillo (Sidewalks.js); se activan con el mundo ya colocado
+// Altura del suelo (mundo) en coordenadas de mapa, interpolada bilinealmente, con lo que suben las aceras
 export function groundAt(mx, my) {
     if (!heights) return 0;
     const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
@@ -598,7 +601,7 @@ export function groundAt(mx, my) {
     const h = (h00 * (1 - fx) + h10 * fx) * (1 - fy) + (h01 * (1 - fx) + h11 * fx) * fy;
     // en el agua, "flotan" cerca del nivel del agua (en ríos y lagos, con el agua por la cintura)
     const ws = waterSurf ? waterSurfaceAt(mx, my) : NaN;
-    return Math.max(h, SEA_LEVEL + 0.1, ws === ws ? ws - 1.0 : -Infinity);
+    return Math.max(h, SEA_LEVEL + 0.1, ws === ws ? ws - 1.0 : -Infinity) + (kerb ? kerb.at(mx, my) : 0);
 }
 
 // Altura real del terreno (incluido el fondo del agua)
@@ -1840,7 +1843,10 @@ export function generateWorldData() {
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
             if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
-            return { gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, iceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            // (en el editor, no: allí el terreno y los edificios se mueven)
+            const kerbFigs = isEditor() ? null : kerbFigures(getGroundPlan(), towns.indoor);
+            kerb = kerbField(kerbFigs);
+            return { kerbFigs, gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, iceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }
@@ -1859,6 +1865,7 @@ export async function buildWorld3D(scene) {
     scene.add(seaFloor);
 
     buildTownMeshes(scene, data.towns);
+    buildSidewalks(scene, kerb, data.heights, NV);
     const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };
