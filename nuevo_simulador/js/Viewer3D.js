@@ -15,6 +15,7 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D
 import { Atmosphere, timeOf, canvasAA } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
+import { GrassField } from './Grass3D.js';
 import { lightMatrices } from './ActorMatrices.js';
 import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
@@ -483,6 +484,7 @@ export class Viewer3D {
         this.worldPromise = Promise.all([buildWorld3D(scene), gunsReady]).then(([info]) => {
             for (const a of this.actors.values()) for (const k of Object.keys(GUNS)) dressGun(a.held[k], k);
             this.atmosphere.createWater(info);
+            this.grass = new GrassField(scene, info);
             createDecor(scene, info);   // matas, flores, troncos... (solo decoración)
             this.buildsView = new BuildsView(scene);
             for (const n of ['terrain', 'towns', 'vegetation']) { const g = scene.getObjectByName(n); if (g) freezeStatic(g); }
@@ -867,6 +869,7 @@ export class Viewer3D {
         this.atmosphere.update(dt, this.controls.target);
 
         if (this.cameraMode !== 'free') this.controls.update();
+        if (this.grass) this.grass.update(this.camera, match, this.atmosphere.quality);
         (this.contact || (this.contact = new ContactShadows(this.scene))).update(this.actors.values(), this.camera.position,
             (x, z, y) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, y), p => this.veilOf(p, now) > 0);
         const cull = this.actorCull || (this.actorCull = new ActorCull(this.scene));

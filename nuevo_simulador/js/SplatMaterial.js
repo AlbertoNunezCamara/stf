@@ -53,6 +53,9 @@ function tileFbm(u, v, base, oct = 4) {
 // Color lineal de cada capa (se multiplica por la luminancia del patrón). La hierba usa el tono de
 // referencia de GRASS_REF para que el mapa de tono por bioma la pueda recolorear.
 export const GRASS_REF = new THREE.Color('#6cbf47');
+// Corros de hierba oscura y fresca, y seca (por cuánto se multiplica el color); los usa también la hierba de cerca (Grass3D.js)
+export const GRASS_DARK = [0.6, 0.74, 0.7], GRASS_DRY = [1.5, 1.05, 0.95];
+const v3 = (a) => `vec3(${a.map(x => x.toFixed(3)).join(', ')})`;
 const LAYER_GEN = {
     grass: { color: GRASS_REF.clone().multiplyScalar(2.2), lum: (u, v, x, y) => 0.38 + tileFbm(u, v, 6) * 0.24 + (hash(x, y) > 0.82 ? 0.12 : 0), range: [0.38, 0.74] },
     rock: {
@@ -431,8 +434,8 @@ if (ov.a < 0.995) {
     vec2 r1 = mat2(0.80, -0.60, 0.60, 0.80) * wp, r2 = mat2(0.39, 0.92, -0.92, 0.39) * wp;
     float dk = (texture(tNoise, r1 * 0.0317 + 0.2).g - 0.5) * 0.75 + (texture(tNoise, r2 * 0.0113 + 0.7).g - 0.5) * 0.75;
     float dr = (texture(tNoise, r2 * 0.0229 + 0.6).g - 0.5) * 0.75 + (texture(tNoise, r1 * 0.0083 + 0.4).b - 0.45) * 0.65;
-    col0 *= mix(vec3(1.0), vec3(0.42, 0.62, 0.72), 0.8 * calm * smoothstep(0.03, 0.10, dk + brush));
-    col0 *= mix(vec3(1.0), vec3(2.1, 0.94, 0.9), 0.75 * calm * smoothstep(0.05, 0.13, dr + brush));
+    col0 *= mix(vec3(1.0), ${v3(GRASS_DARK)}, 0.8 * calm * smoothstep(0.03, 0.10, dk + brush));
+    col0 *= mix(vec3(1.0), ${v3(GRASS_DRY)}, 0.75 * calm * smoothstep(0.05, 0.13, dr + brush));
     col0 *= 1.0 - 0.22 * smoothstep(0.04, 0.25, slope);
     vec3 col4 = c4.rgb * mix(vec3(1.0), vec3(1.08, 0.95, 0.85), nMid.r);
     ground = (col0 * b.x + col1 * b.y + c2.rgb * uLayerColors[2] * b.z + c3.rgb * uLayerColors[3] * b.w + col4 * bD

@@ -1069,10 +1069,10 @@ const BIOME_COLORS = {          // tono de la hierba según el bioma (recolorea 
     [BIOME.WATER]: '#6cbf47',
     [BIOME.SNOW]: '#7fb36a',
     [BIOME.SAND]: '#c9b45a',
-    [BIOME.GRASS]: '#6cbf47',
-    [BIOME.DRY]: '#c4c13e',
-    [BIOME.FOREST]: '#3f8f35',
-    [BIOME.PAVED]: '#6cbf47',
+    [BIOME.GRASS]: '#93b83c',
+    [BIOME.DRY]: '#cdb443',
+    [BIOME.FOREST]: '#6f9a34',
+    [BIOME.PAVED]: '#8ab53e',
 };
 const ROAD_COLOR = new THREE.Color('#5f6773');
 const PLAZA_COLOR = new THREE.Color('#b9b6ae');
