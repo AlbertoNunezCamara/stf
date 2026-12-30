@@ -15,6 +15,8 @@ import { S, HALF, groundAt, toWorldX, toWorldZ, buildWorld3D } from './Terrain3D
 import { Atmosphere, timeOf, canvasAA } from './Atmosphere3D.js';
 import { World } from './World.js';
 import { createDecor } from './Decor3D.js';
+import { GrassField } from './Grass3D.js';
+import { bushSeen } from './Foliage3D.js';
 import { lightMatrices } from './ActorMatrices.js';
 import { AnimPlan, Governor, freezeStatic, skipHidden } from './FrameBudget.js';
 import { GUNS, gunsReady, dressGun, isGun, poseWeapon, resetArms, reloadProgress, drawnMuzzle } from './Weapons3D.js';
@@ -47,6 +49,7 @@ import { BuildsView } from './Builds3D.js';
 import { stormClosed } from './stormConfig.js';
 import { DeathDrones } from './DeathDrone3D.js';   // eliminación: el farol que se lleva al personaje
 import { ActorCull } from './ActorCull.js';
+import { ContactShadows } from './ContactShadows3D.js';
 
 const BUS_ALT = 420;   // = play/Human.js BUS_ALT
 const GLIDE_MAX_ALT = 110;
@@ -482,6 +485,7 @@ export class Viewer3D {
         this.worldPromise = Promise.all([buildWorld3D(scene), gunsReady]).then(([info]) => {
             for (const a of this.actors.values()) for (const k of Object.keys(GUNS)) dressGun(a.held[k], k);
             this.atmosphere.createWater(info);
+            this.grass = new GrassField(scene, info);
             createDecor(scene, info);   // matas, flores, troncos... (solo decoración)
             this.buildsView = new BuildsView(scene);
             for (const n of ['terrain', 'towns', 'vegetation']) { const g = scene.getObjectByName(n); if (g) freezeStatic(g); }
@@ -866,6 +870,12 @@ export class Viewer3D {
         this.atmosphere.update(dt, this.controls.target);
 
         if (this.cameraMode !== 'free') this.controls.update();
+        const mine = this.human ? this.human() : null, bush = mine && mine.alive && World.bushOf ? World.bushOf(mine.x, mine.y, mine.z) : null;
+        if (bush) bushSeen.value.set(toWorldX(bush.x), bush.g, toWorldZ(bush.y), 1); else bushSeen.value.w = 0;
+        this.scene.userData.treeFar = { low: 60, medium: 75, high: 130 }[this.atmosphere.quality] || 170;   // (m: desde ahí, el árbol simple; InstanceCull)
+        if (this.grass) this.grass.update(this.camera, match, this.atmosphere.quality);
+        (this.contact || (this.contact = new ContactShadows(this.scene))).update(this.actors.values(), this.camera.position,
+            (x, z, y) => groundUnder(match, (x + HALF) / S, (z + HALF) / S, y), p => this.veilOf(p, now) > 0);
         const cull = this.actorCull || (this.actorCull = new ActorCull(this.scene));
         cull.before(this.actors.values(), this.camera, this.atmosphere.sun, this.renderer.shadowMap);   // (personajes que no se ven o están lejos)
         this.atmosphere.render();

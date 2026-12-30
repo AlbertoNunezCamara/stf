@@ -9,6 +9,8 @@ import { mapGrid, CITY_AREAS, SPOT_COORDS } from './constants_utils.js';
 import { layoutTowns, buildTownMeshes, getGroundPlan, applyElementEdits, addTownTrees } from './Towns3D.js';
 import { VegetationSystem, loadDetailModels, fetchVegetationJSON, itemsFromJSON, itemsToJSON, stringifyVegetation, VEGETATION_URL } from './Vegetation3D.js';
 import { installRenderHooks } from './FpsMeter.js';
+import { kerbFigures, kerbField } from './Sidewalks.js';
+import { buildSidewalks } from './Sidewalks3D.js';
 import { decodeHeightmap } from './HeightmapImport.js';
 import { createSplatMaterial, loadSplatLayers } from './SplatMaterial.js';
 import { loadWorldEdits, decodeRelief, decodePaint, isEditor } from './WorldEdits.js';
@@ -588,7 +590,8 @@ export function waterSurfaceAt(mx, my) {
     return waterSurf.inland[k] ? waterSurf[k] : NaN;
 }
 
-// Altura del suelo (mundo) en coordenadas de mapa, interpolada bilinealmente
+let kerb = null;   // aceras con bordillo (Sidewalks.js); se activan con el mundo ya colocado
+// Altura del suelo (mundo) en coordenadas de mapa, interpolada bilinealmente, con lo que suben las aceras
 export function groundAt(mx, my) {
     if (!heights) return 0;
     const x = Math.max(0, Math.min(99.999, mx)) * K, y = Math.max(0, Math.min(99.999, my)) * K;
@@ -598,7 +601,7 @@ export function groundAt(mx, my) {
     const h = (h00 * (1 - fx) + h10 * fx) * (1 - fy) + (h01 * (1 - fx) + h11 * fx) * fy;
     // en el agua, "flotan" cerca del nivel del agua (en ríos y lagos, con el agua por la cintura)
     const ws = waterSurf ? waterSurfaceAt(mx, my) : NaN;
-    return Math.max(h, SEA_LEVEL + 0.1, ws === ws ? ws - 1.0 : -Infinity);
+    return Math.max(h, SEA_LEVEL + 0.1, ws === ws ? ws - 1.0 : -Infinity) + (kerb ? kerb.at(mx, my) : 0);
 }
 
 // Altura real del terreno (incluido el fondo del agua)
@@ -1069,10 +1072,10 @@ const BIOME_COLORS = {          // tono de la hierba según el bioma (recolorea 
     [BIOME.WATER]: '#6cbf47',
     [BIOME.SNOW]: '#7fb36a',
     [BIOME.SAND]: '#c9b45a',
-    [BIOME.GRASS]: '#6cbf47',
-    [BIOME.DRY]: '#c4c13e',
-    [BIOME.FOREST]: '#3f8f35',
-    [BIOME.PAVED]: '#6cbf47',
+    [BIOME.GRASS]: '#93b83c',
+    [BIOME.DRY]: '#cdb443',
+    [BIOME.FOREST]: '#6f9a34',
+    [BIOME.PAVED]: '#8ab53e',
 };
 const ROAD_COLOR = new THREE.Color('#5f6773');
 const PLAZA_COLOR = new THREE.Color('#b9b6ae');
@@ -1215,7 +1218,7 @@ function buildContact(towns, vegetation) {
         }
     }
     const out = boxBlur(boxBlur(m, NV, 1), NV, 1);
-    const R0 = { round: 3.2, pine: 2.6, snowPine: 2.6, rock: 2.4, cactus: 1.2 };
+    const R0 = { round: 3.2, pine: 2.6, snowPine: 2.6, rock: 2.4, cactus: 1.2, bush: 2.6 };
     for (const [type, list] of Object.entries(vegetation || {})) for (const it of list) {
         const x = (it[0] * S) / cell, y = (it[1] * S) / cell, r = (R0[type] || 2) * Math.max(it[3], it[5]) / cell;
         for (let j = Math.ceil(y - r); j <= y + r; j++) for (let i = Math.ceil(x - r); i <= x + r; i++) {
@@ -1239,7 +1242,8 @@ function coldField() {
 }
 // Bloques de hielo: las paredes casi verticales de la zona de nieve (están talladas en el relieve de data/mundo.json).
 // Las laderas más suaves y los montículos sueltos (paredes de menos de ICE_MIN vértices seguidos) se quedan de roca.
-// iceCells: los vértices que son pared de hielo; iceMask: 0..1 con su borde
+// Solo se ven de hielo las del macizo de Pico Polar (2); las demás paredes son de piedra (1), igual de rectas y sin poder treparse.
+// iceCells: los vértices que son pared; iceMask: 0..1 con su borde (all: también las de piedra)
 const ICE_SLOPE = 1.5, ICE_MIN = 320;
 let iceNow = null;
 function iceWall(i, j) {
@@ -1259,13 +1263,14 @@ function iceCells() {
             const q = run[n] + b * NV + a;
             if (on[q] && !seen[q]) { seen[q] = 1; run.push(q); }
         }
-        if (run.length < ICE_MIN) for (const q of run) on[q] = 0;
+        const P = SPOT_COORDS['Pico Polar'], polar = P && run.some(q => Math.hypot((q % NV) / K - P.x, Math.floor(q / NV) / K - P.y) < 6);
+        if (run.length < ICE_MIN || polar) for (const q of run) on[q] = polar && run.length >= ICE_MIN ? 2 : 0;
     }
     return (iceNow = on);
 }
-function iceMask() {
+function iceMask(all = false) {
     const m = new Float32Array(NV * NV), out = new Float32Array(NV * NV), on = iceCells();
-    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
+    for (let j = 1; j < RES; j++) for (let i = 1; i < RES; i++) if (on[j * NV + i] > (all ? 0 : 1)) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m[(j + b) * NV + i + a] = 1;
     const w = boxBlur(m, NV, 1);
     for (let k = 0; k < out.length; k++) out[k] = Math.min(1, w[k] * 1.3);
     return out;
@@ -1698,6 +1703,31 @@ function addExtraVegetation(items, isOccupied) {
     console.info(`[Vegetación] +${rocks} piedras y +${trees} árboles`);
 }
 
+// Arbustos grandes para esconderse, repartidos por el campo y el bosque (siempre en los mismos sitios). No van en el JSON:
+// se colocan aquí, sobre el mapa ya editado, donde no estorben a árboles, rocas, calles ni edificios
+function addBigBushes(items, isOccupied) {
+    const rand = mulberry32(90210), list = items.bush || (items.bush = []), near = new Map(), key = (x, y) => Math.floor(x) + ',' + Math.floor(y);
+    for (const l of Object.values(items)) for (const it of l) { const k = key(it[0], it[1]); if (!near.has(k)) near.set(k, []); near.get(k).push(it); }
+    const clear = (x, y, d) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const it of near.get(key(x + a, y + b)) || []) if (Math.hypot(it[0] - x, it[1] - y) < d) return false; return true; };
+    for (let gy = 2; gy < 98; gy += 2) for (let gx = 2; gx < 98; gx += 2) {
+        const go = rand() < 0.42, s = 0.9 + rand() * 0.35, ry = rand() * Math.PI * 2;
+        for (let t = 0; t < 4; t++) {
+            const x = gx + rand() * 1.8, y = gy + rand() * 1.8;
+            if (!go) continue;
+            const b = biomeAt(x, y), e = 0.3;
+            if (b !== BIOME.GRASS && b !== BIOME.FOREST && b !== BIOME.DRY || !vegAllowed(x, y) || !clear(x, y, 0.42)) continue;
+            const g = groundAt(x, y), h = [[e, 0], [-e, 0], [0, e], [0, -e]].map(([a, c]) => groundAt(x + a, y + c));
+            if (terrainAt(x, y) < 0.6 || Math.max(...h) - Math.min(...h) > 1.5) continue;
+            let ok = true;
+            for (let a = 0; a < 8 && ok; a++) { const u = x + Math.cos(a * Math.PI / 4) * 0.45, v = y + Math.sin(a * Math.PI / 4) * 0.45; ok = !isOccupied(u, v) && !roadAt(u, v) && !isWaterAt(u, v); }
+            if (!ok) continue;
+            list.push([x, y, g, s, s * (0.95 + rand() * 0.12), s, 0, ry, 0]);
+            break;
+        }
+    }
+    console.info(`[Vegetación] ${list.length} arbustos grandes`);
+}
+
 // JSON de la vegetación actual (para guardarlo como data/vegetacion.json y editarlo a mano o con otra herramienta)
 export async function exportVegetationJSON() {
     const data = await generateWorldData();
@@ -1745,7 +1775,7 @@ let worldData = null;
 // Paredes de las montañas sin estrías ni dientes: se alisan un poco (medio metro como mucho) las laderas
 // fuertes que no son de ningún pueblo. Cambia `heights`, así que lo ven igual los jugadores, los bots y las balas.
 function softenCliffs(isOccupied) {
-    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(), sm = (t) => t * t * (3 - 2 * t);
+    const cell = 100 * S / RES, w = new Float32Array(NV * NV), first = heights.slice(), ice = iceMask(true), sm = (t) => t * t * (3 - 2 * t);
     for (let j = 2; j < RES - 1; j++) for (let i = 2; i < RES - 1; i++) {
         const k = j * NV + i, s = Math.hypot(heights[k + 1] - heights[k - 1], heights[k + NV] - heights[k - NV]) / (2 * cell);
         if (s < 0.6 || heights[k] < SEA_LEVEL + 1) continue;
@@ -1808,13 +1838,17 @@ export function generateWorldData() {
                 const cells = await decodePaint(edits?.paint, PAINT_RES);
                 if (cells) paintCells = cells;
             } catch (e) { console.warn('[Mundo] Pintura del terreno ilegible:', e); }
+            if (!isEditor()) addBigBushes(vegetation, towns.isOccupied);
             addTownTrees(vegetation, towns.trees);   // (los de los pueblos, con los modelos del pack)
             // El mar, al final: pueblos y vegetación se han colocado con el nivel original
             const sea = Number.isFinite(edits?.sea) ? edits.sea : BASE_SEA;
             applySeaLevel(sea);
             // (en la partida no salen los árboles y rocas que quedan bajo el agua; el editor los conserva)
             if ((sea > BASE_SEA || hasBodies) && !isEditor()) for (const t of Object.keys(vegetation)) vegetation[t] = vegetation[t].filter(it => terrainAt(it[0], it[1]) > sea - 0.6 && !(bodyWaterAt(it[0], it[1]) - terrainAt(it[0], it[1]) > 0.3));
-            return { gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, iceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
+            // (en el editor, no: allí el terreno y los edificios se mueven)
+            const kerbFigs = isEditor() ? null : kerbFigures(getGroundPlan(), towns.indoor);
+            kerb = kerbField(kerbFigs);
+            return { kerbFigs, gridY0: GRID_Y0, bodyWaterAt, waterSurfaceAt, iceAt, heights, baseHeights, baseVegetation, edits, waterSurf, seaLevel: sea, paintAt, NV, HALF, S, towns, vegetation, vegEnv: VEG_ENV, isOccupied: towns.isOccupied, groundAt, terrainAt, biomeAt, roadAt, isWaterAt, BIOME };
         })();
         worldData.catch(() => { worldData = null; });
     }
@@ -1833,6 +1867,7 @@ export async function buildWorld3D(scene) {
     scene.add(seaFloor);
 
     buildTownMeshes(scene, data.towns);
+    buildSidewalks(scene, kerb, data.heights, NV);
     const vegetation = new VegetationSystem(scene, data.vegetation, VEG_ENV, await loadDetailModels()); // InstancedMesh + recorte por chunks de 128 m (de cerca, modelos detallados)
     installRenderHooks(scene); // contador de FPS + recorte por distancia de piezas pequeñas
     return { ...data, vegetationSystem: vegetation };

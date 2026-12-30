@@ -1021,7 +1021,7 @@ export class Match {
         const ga = World.heightAt(a.x, a.y), gb = World.heightAt(b.x, b.y);
         const za = typeof a.z === 'number' ? a.z : ga, zb = typeof b.z === 'number' ? b.z : gb;
         const hb = b.isKnocked ? BODY.chestDown : b.crouch ? BODY.chestLow : BODY.chest; // agachado (bots) o derribado: apunta más bajo
-        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb)) return { visible: false, piece: null };
+        if (!World.hasLineOfSight(a.x, a.y, b.x, b.y, za - ga + BODY.eye, zb - gb + hb, now - (b.lastShotTime || 0) < 1500)) return { visible: false, piece: null };
         const hit = Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + hb, now, null, false, true);
         // Le tapa el pecho una construcción de otro, pero le asoma la cabeza por encima: a eso se le puede tirar
         if (hit && !b.isKnocked && !Builds.isMine(hit.piece, a) && !Builds.segmentHit(this, a.x, a.y, za + BODY.eye, b.x, b.y, zb + (b.crouch ? BODY.headLow : BODY.head), now, null, false, true)) return { visible: true, piece: null, head: true };

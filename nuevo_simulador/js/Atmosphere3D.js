@@ -453,6 +453,7 @@ export class Atmosphere {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         geo.setIndex(tris);
+        geo.computeVertexNormals();   // (sin normales, el AO de Alta y Ultra salía inválido y el agua se veía negra)
         geo.computeBoundingSphere();
         // Mismos uniformes que el mar (el tiempo de las olas avanza a la vez) salvo la profundidad
         const mat = new THREE.ShaderMaterial({
@@ -476,10 +477,48 @@ export class Atmosphere {
         ao.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.4, thickness: 2, scale: 1.5, samples: 8 });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
         ao.blendIntensity = 1.0;
+        // La sombra tira a azul y no llega a negro (sobre la nieve quedaban manchas grises)
+        ao.blendMaterial.fragmentShader = ao.blendMaterial.fragmentShader.replace('mix(vec3(1.), texel.rgb, intensity)', 'mix(vec3(1.), mix(vec3(0.34, 0.40, 0.54), vec3(1.), texel.rgb), intensity)');
         // El AO va a media resolución (¼ de los píxeles): es un sombreado suave, apenas se nota
         const aoSetSize = ao.setSize.bind(ao);
         ao.setSize = (w, h) => aoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
         ao.setSize(width, height);
+        // Lo recortado por su textura (hojas) y lo transparente no entra con lo demás: contaría como tarjetas enteras y dejaría
+        // flecos oscuros alrededor de los árboles. Las hojas se dibujan aparte, recortadas y en negro, y donde hay negro no se
+        // oscurece nada (si no, sobre los troncos y las copas se veía la sombra de lo que tienen detrás).
+        // Se quitan por su capa y no con visible: InstanceCull puede volver a repartir las piezas a mitad del fotograma y las encendía
+        const aoHide = ao.overrideVisibility.bind(ao), aoShow = ao.restoreVisibility.bind(ao), cut = (m) => m && (m.transparent || m.alphaTest > 0), out = [], LEAF = 29, marks = new Map();
+        const mark = (m) => {
+            if (!marks.has(m)) {
+                const k = new THREE.MeshBasicMaterial({ color: 0x000000, map: m.map, alphaTest: m.alphaTest, side: m.side, fog: false, toneMapped: false });
+                k.onBeforeCompile = m.onBeforeCompile; k.customProgramCacheKey = () => 'marca' + m.customProgramCacheKey();
+                marks.set(m, k);
+            }
+            return marks.get(m);
+        };
+        ao.overrideVisibility = () => {
+            aoHide();   // (apunta lo que se ve; restoreVisibility lo devuelve)
+            this.scene.traverse(o => { if (o.layers.mask && (o.isSprite || o.userData.noAO || o.isMesh && (Array.isArray(o.material) ? o.material.every(cut) : cut(o.material)))) { out.push([o, o.layers.mask, o.material]); o.layers.mask = 0; } });
+        };
+        ao.restoreVisibility = () => {
+            const leaves = out.filter(([o, k, m]) => k & 1 && o.visible && m.alphaTest > 0 && !m.transparent && !o.isSprite && !o.userData.noAO);
+            if (leaves.length) {
+                const r = this.renderer, auto = r.autoClear, cam = this.camera.layers.mask, bg = this.scene.background;
+                for (const [o, , m] of leaves) { o.layers.set(LEAF); o.material = mark(m); }
+                r.autoClear = false; this.scene.background = null; this.camera.layers.set(LEAF);
+                r.setRenderTarget(ao.normalRenderTarget); r.render(this.scene, this.camera);
+                r.autoClear = auto; this.scene.background = bg; this.camera.layers.mask = cam;
+            }
+            for (const [o, k, m] of out) { o.layers.mask = k; if (o.material !== m) o.material = m; }
+            out.length = 0;
+            aoShow();
+        };
+        for (const m of [ao.gtaoMaterial, ao.pdMaterial]) {
+            const was = m.fragmentShader;
+            m.fragmentShader = was.replace(/vec3 viewNormal = getViewNormal\(vUv\);/, '$& if (dot(viewNormal, viewNormal) > 2.5) { gl_FragColor = vec4(1.0); return; }');
+            if (m.fragmentShader === was) console.warn('Sombra ambiental: no se ha podido poner la marca de las hojas');
+            m.needsUpdate = true;
+        }
         composer.addPass(ao);
         const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.2, 0.5, 0.96);
         // Un solo píxel inválido (NaN, de una derivada nula con MSAA) se extendía por todo el desenfoque y dejaba la pantalla en
